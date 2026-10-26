@@ -1,7 +1,9 @@
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 
-export type PasswordOutcome = { redirect: string } | { title: string; message: string }
+export type PasswordOutcome =
+  | { redirect: string; password_changed?: boolean }
+  | { title: string; message: string }
 
 type FormBody = Record<string, string>
 
@@ -30,6 +32,7 @@ export function passwordApi(api: ApiClient) {
       token: string
       password: string
       confirm_password: string
+      next: string
     }) => post('/auth/password/reset/confirm', body),
     confirmSetup: (body: {
       email: string

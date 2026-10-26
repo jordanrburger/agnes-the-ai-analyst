@@ -1,8 +1,13 @@
 # Playbook: web pages
 
 A new page is React. Jinja is only for changing a page that has no React head
-yet. Read `web/src/patterns/README.md` (the pattern catalogue) before planning
-either. For any UI change also follow `ui.md` (the UI work procedure).
+yet. Before planning either, read `web/src/patterns/README.md` (the pattern
+catalogue), then `.claude/rules/frontend-patterns.md` and
+`.claude/rules/frontend-decisions.md`: those rules load on their own only once a
+file under `web/` is edited, which is after the layout is decided. They win
+over generic Keboola UI skills that suggest importing `@keboola/design`
+components straight into a page. For any UI change also follow `ui.md` (the UI
+work procedure).
 
 ## New page (React, web/)
 
@@ -135,7 +140,8 @@ Use canonical classes (`.btn`, `.btn-primary`, `.search-input`, `.data-table`,
 `#RRGGBB` hex → use `var(--ds-*)`; `.container:has(.X-page)` opt-out → use the
 `container--wide`/`--narrow` modifier block; bare `:root{}` in a leaf template
 (only base/theme files may); deprecated aliases (`.modal-btn`, `.users-table`,
-`.btn-warning`).
+`.btn-warning`). Page CSS goes in `{% block head_extra %}`, never inline in
+the body.
 
 ### Steps
 

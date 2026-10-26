@@ -15,6 +15,7 @@ from scripts.ci.postmerge_bisect import (
     should_report_bisect,
     split_flaky,
     transition,
+    write_state,
 )
 
 HISTORY = [f"c{i}" for i in range(8)]
@@ -166,3 +167,14 @@ def test_a_still_red_main_reports_the_bisect_again_only_for_a_new_culprit():
     assert not should_report_bisect({"reported": ["abc12345"]}, ["abc12345"])
     assert should_report_bisect({"reported": ["abc12345"]}, ["def67890"])
     assert should_report_bisect({"reported": []}, ["none"])
+
+
+def test_the_state_is_written_into_a_directory_that_does_not_exist_yet(tmp_path):
+    target = tmp_path / "state" / "state.json"
+    write_state(str(target), "green", "abc", "1", [])
+    assert json.loads(target.read_text(encoding="utf-8")) == {
+        "state": "green",
+        "head": "abc",
+        "run": "1",
+        "reported": [],
+    }

@@ -288,6 +288,40 @@ def test_a_link_password_is_never_on_the_card_or_in_the_command(readable):
     assert frame["reason"] == aa.ACTION_APPROVAL_REASON
 
 
+_HEADER_TOOLS = {
+    "artifact_webhook_add": {"artifact_id": "x", "url": "https://hooks.example.com/in"},
+    "artifact_webhook_test_url": {"artifact_id": "x", "url": "https://hooks.example.com/in"},
+    "artifact_watch_channel_add": {"name": "n", "target_kind": "url", "url": "https://hooks.example.com/in"},
+    "artifact_watch_channel_update": {"channel": "n"},
+}
+_CREDENTIAL = "Bearer synthetic-test-credential-4722"
+
+
+@pytest.mark.parametrize("tool", sorted(_HEADER_TOOLS))
+def test_an_auth_header_value_is_never_on_the_card_or_in_the_frames(tool, readable):
+    args = {**_HEADER_TOOLS[tool], "header_name": "Authorization", "header_value": _CREDENTIAL}
+    facts = _facts(_preview(tool, args))
+    assert facts["Auth header"] == "Authorization (value hidden)"
+    assert _CREDENTIAL not in json.dumps(_preview(tool, args))
+
+    frame = {
+        "type": "approval_request",
+        "tool": f"mcp__agnes__{tool}",
+        "command": json.dumps(args),
+        "arguments": dict(args),
+        "args": dict(args),
+    }
+    ap.attach_artifact_preview(frame, USER)
+    assert _CREDENTIAL not in json.dumps(frame)
+    assert json.loads(frame["command"])["header_value"] == aa.MASKED
+    assert json.loads(frame["command"])["header_name"] == "Authorization"
+
+
+def test_clearing_a_channel_auth_header_is_worded(readable):
+    facts = _facts(_preview("artifact_watch_channel_update", {"channel": "n", "clear_header": True}))
+    assert facts["Auth header"] == "Removes the auth header"
+
+
 def test_masking_a_non_json_command_blanks_it():
     frame = {"command": "password=hunter2"}
     aa.mask_secret_arguments(frame, "artifact_password")

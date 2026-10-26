@@ -30,7 +30,8 @@ from src.ingest.spreadsheet import (
     open_xlsx,
 )
 from src.parquet_publish import atomic_publish
-from src.repositories import table_registry_repo
+from src.registry_view_name import collection_label, upload_description
+from src.repositories import file_corpora_repo, table_registry_repo
 from src.sql_ident import quote_ident
 
 logger = logging.getLogger(__name__)
@@ -166,6 +167,7 @@ def ingest_tabular(
     out_dir = _extracts_dir() / source_name
     data_dir = out_dir / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
+    label = _collection_name(corpus_id)
 
     base = table_base or _table_base(filename or storage_path, _table_name_room(corpus_id, file_id))
     # Append a slice of the unique file_id so two files whose names sanitize to
@@ -226,7 +228,7 @@ def ingest_tabular(
             ec.execute("DELETE FROM _meta WHERE table_name = ?", [table_id])
             ec.execute(
                 "INSERT INTO _meta VALUES (?, ?, ?, ?, ?, 'local')",
-                [table_id, f"Uploaded file in collection {corpus_id}", rows, size_bytes, datetime.now(timezone.utc)],
+                [table_id, f"Uploaded file in collection {label}", rows, size_bytes, datetime.now(timezone.utc)],
             )
             safe_pq2 = str(parquet_path).replace("'", "''")
             ec.execute(f"CREATE OR REPLACE VIEW {quote_ident(table_id)} AS SELECT * FROM read_parquet('{safe_pq2}')")
@@ -240,7 +242,7 @@ def ingest_tabular(
         bucket=corpus_id,
         source_table=table_id,
         query_mode="local",
-        description=f"Uploaded file {base} in collection {corpus_id}",
+        description=upload_description(base, label),
         registered_by=registered_by,
     )
 
@@ -253,6 +255,15 @@ def ingest_tabular(
     ingested = IngestedTable(table_id)
     ingested.columns_read_as_text = columns_read_as_text
     return ingested
+
+
+def _collection_name(corpus_id: str) -> str:
+    try:
+        corpus = file_corpora_repo().get(corpus_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("collection %s name lookup for an uploaded table failed: %s", corpus_id, exc)
+        corpus = None
+    return collection_label(str((corpus or {}).get("name") or ""), corpus_id)
 
 
 def _rebuild_source(source_name: str) -> None:

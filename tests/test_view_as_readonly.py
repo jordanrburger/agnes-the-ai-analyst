@@ -87,7 +87,7 @@ def va(monkeypatch, seeded_app):
 def _mint_csrf(client) -> str:
     """Load the Access page (which mints + sets the ``web_csrf`` cookie) and
     return the token, exactly as a browser would have it."""
-    r = client.get("/admin/access")
+    r = client.get("/_legacy/admin/access")
     assert r.status_code == 200, r.status_code
     token = client.cookies.get("web_csrf")
     assert token, "GET /admin/access must set the web_csrf double-submit cookie"
@@ -661,9 +661,7 @@ def test_exit_falls_back_to_the_person_deep_link_when_no_origin_was_recorded(va)
 
     assert r.status_code == 303
     location = r.headers["location"]
-    assert location.startswith("/admin/access?")
-    assert "lens=simulate" in location
-    assert f"user={ANALYST}" in location
+    assert location == f"/admin/users/{ANALYST}#library"
 
 
 def test_exit_takes_no_destination_from_the_caller(va):
@@ -819,7 +817,7 @@ class TestTheOfferIsWithheldWhereItCannotSucceed:
     def test_the_page_tells_the_lens_who_is_asking(self, va) -> None:
         """Withholding the offer needs the caller's id client-side; without
         it the guard cannot be written at all."""
-        r = va["client"].get("/admin/access", headers={"Accept": "text/html"})
+        r = va["client"].get("/_legacy/admin/access", headers={"Accept": "text/html"})
         assert r.status_code == 200
         # The id travels in the page's boot blob and is read by the module.
         # Both halves are asserted: the page must SEND it, and the script
@@ -850,7 +848,7 @@ class TestTheOfferIsWithheldWhereItCannotSucceed:
 
         assert r.status_code == 400
         assert "There is no view of yourself to open" in r.text
-        assert "/admin/access?lens=simulate" in r.text
+        assert "/admin/users" in r.text
         assert not client.cookies.get(VIEW_AS_COOKIE)
 
 
@@ -913,7 +911,7 @@ def test_a_hostile_origin_at_entry_is_refused_not_signed(va):
         r = _exit(client)
         assert r.status_code == 303
         location = r.headers["location"]
-        assert location.startswith("/admin/access?"), (hostile, location)
+        assert location.startswith("/admin/users/"), (hostile, location)
         assert "evil.example.com" not in location, (hostile, location)
 
 
@@ -981,6 +979,58 @@ def test_reads_made_while_in_view_as_are_attributed_to_the_viewer(va):
 
         params = json.loads(params)
     assert params.get("viewed_as") == ANALYST, "a row written through view-as says so"
+
+
+def _params(row: dict) -> dict:
+    params = row["params"]
+    if isinstance(params, str):
+        import json
+
+        params = json.loads(params)
+    return params or {}
+
+
+def test_reading_the_targets_own_records_in_view_as_is_audited_once_per_resource(va):
+    from app.middleware.audit_fallback import _VIEW_AS_READ_GATE
+
+    _VIEW_AS_READ_GATE.reset()
+    client = va["client"]
+    assert client.get("/api/me/effective-access").status_code == 200
+    assert not _audit_rows("view_as.read"), "an admin reading their own records is not a view-as read"
+
+    assert _enter(client).status_code == 303
+    for _ in range(3):
+        assert client.get("/api/me/effective-access").status_code == 200
+    client.get("/api/notifications/unread-count")
+
+    rows = _audit_rows("view_as.read")
+    by_route = {_params(r)["route"]: r for r in rows}
+    assert sorted(by_route) == ["/api/me/effective-access", "/api/notifications/unread-count"], rows
+    assert len(rows) == 2, "repeated reads of one resource inside the window collapse to one row"
+    row = by_route["/api/me/effective-access"]
+    assert row["user_id"] == ADMIN
+    assert _params(row)["viewed_as"] == ANALYST
+    assert _params(row)["status"] == 200
+
+    from src.repositories import user_group_members_repo
+
+    _VIEW_AS_READ_GATE.reset()
+    user_group_members_repo().remove_member(ADMIN, va["admin_gid"])
+    assert client.get("/api/me/effective-access").status_code == 200
+    assert len(_audit_rows("view_as.read")) == 2, "a ticket the auth layer ignored reads the admin's own records"
+
+
+def test_a_declared_read_written_by_the_fallback_in_view_as_names_the_viewer(va):
+    client = va["client"]
+    assert _enter(client).status_code == 303
+    assert client.get("/api/collections/search", params={"q": "view-as-probe"}).status_code == 200
+
+    from src.repositories import audit_repo
+
+    rows, _ = audit_repo().query(action="collection.search", limit=50)
+    assert rows, "the route's declared read action is written"
+    assert {r["user_id"] for r in rows} == {ADMIN}
+    assert _params(rows[0]).get("viewed_as") == ANALYST
 
 
 # ---------------------------------------------------------------------------
@@ -1264,3 +1314,193 @@ def test_the_configured_identity_fallback_is_off_outside_dev_mode(monkeypatch):
     monkeypatch.setattr("app.auth.dependencies.is_local_dev_mode", lambda: True)
     assert va_mod.local_dev_viewer_id() == "dev-user-1"
     assert va_mod.session_matches_viewer(None, ticket) is True
+
+
+def test_identity_fingerprint_cookie_follows_who_is_reading(va):
+    from app.auth.identity_fingerprint import COOKIE, HEADER
+
+    client = va["client"]
+
+    def read_as_current() -> str:
+        r = client.get("/me/profile")
+        assert r.status_code == 200
+        assert r.headers[HEADER] == client.cookies.get(COOKIE)
+        return r.headers[HEADER]
+
+    admin_fp = read_as_current()
+    assert ADMIN not in admin_fp and ADMIN_EMAIL not in admin_fp
+
+    csrf = _mint_csrf(client)
+    entered = _enter(client, csrf=csrf)
+    assert entered.status_code in (302, 303)
+    assert client.cookies.get(COOKIE) is None
+    viewing_fp = read_as_current()
+    assert viewing_fp != admin_fp
+
+    _exit(client)
+    assert client.cookies.get(COOKIE) is None
+    assert read_as_current() == admin_fp
+
+    client.cookies.set("access_token", va["analyst_token"])
+    analyst_fp = read_as_current()
+    assert analyst_fp not in (admin_fp, viewing_fp)
+
+    client.post("/auth/logout", data={"csrf_token": client.cookies.get("web_csrf") or ""}, follow_redirects=False)
+    assert client.cookies.get(COOKIE) is None
+
+
+ROOT = "root1"
+ROOT_EMAIL = "root@test.com"
+AUDITOR = "auditor1"
+AUDITOR_EMAIL = "auditor@test.com"
+
+
+def _hold_right(user_id: str, right):
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    group = user_groups_repo().create(name=f"Holders {user_id} {right.value}", description="test", created_by="test")
+    user_group_members_repo().add_member(user_id=user_id, group_id=group["id"], source="admin", added_by="test")
+    resource_grants_repo().create(
+        group_id=group["id"], resource_type=right.value, resource_id=right.value, assigned_by="test"
+    )
+    return group
+
+
+def _create_user(user_id: str, email: str) -> None:
+    from src.repositories import users_repo
+
+    users_repo().create(id=user_id, email=email, name=user_id)
+
+
+def _json_enter(client, target_id: str, csrf: str):
+    return client.post("/api/admin/view-as", json={"user_id": target_id}, headers={"X-CSRF-Token": csrf})
+
+
+def _viewed_email(client) -> str:
+    return client.get("/api/me/profile").json()["account"]["email"]
+
+
+def test_view_as_needs_transcript_access_in_super_admin_mode(va, super_admin_on):
+    from app.resource_types import ResourceType
+
+    client = va["client"]
+    csrf = _mint_csrf(client)
+    assert _enter(client, csrf=csrf).status_code == 303
+    _exit(client)
+
+    super_admin_on([ROOT_EMAIL])
+
+    refused = _enter(client, csrf=csrf)
+    assert refused.status_code == 403
+    assert refused.json()["detail"] == "transcript_access_required"
+    assert not client.cookies.get(VIEW_AS_COOKIE)
+
+    refused_json = _json_enter(client, ANALYST, csrf)
+    assert refused_json.status_code == 403
+    assert refused_json.json()["detail"] == "transcript_access_required"
+    assert not client.cookies.get(VIEW_AS_COOKIE)
+
+    _hold_right(ADMIN, ResourceType.AUDIT_LOG_ACCESS)
+    still_refused = _enter(client, csrf=csrf)
+    assert still_refused.status_code == 403
+    assert still_refused.json()["detail"] == "transcript_access_required"
+
+    _hold_right(ADMIN, ResourceType.TRANSCRIPT_ACCESS)
+    assert _enter(client, csrf=csrf).status_code == 303
+    assert _viewed_email(client) == ANALYST_EMAIL
+
+
+def test_a_holder_who_is_not_an_admin_still_cannot_enter_view_as(va, super_admin_on):
+    from app.resource_types import ResourceType
+
+    client = va["client"]
+    csrf = _mint_csrf(client)
+    super_admin_on([ROOT_EMAIL])
+    _hold_right(ANALYST, ResourceType.TRANSCRIPT_ACCESS)
+    client.cookies.set("access_token", va["analyst_token"])
+
+    refused = _enter(client, target_id=ADMIN2, csrf=csrf)
+
+    assert refused.status_code == 403
+    assert refused.json()["detail"] == "Admin access required"
+    assert not client.cookies.get(VIEW_AS_COOKIE)
+
+
+def test_view_as_into_a_protected_account_is_refused(va, super_admin_on):
+    from app.resource_types import ResourceType
+
+    _create_user(ROOT, ROOT_EMAIL)
+    _create_user(AUDITOR, AUDITOR_EMAIL)
+    client = va["client"]
+    csrf = _mint_csrf(client)
+    super_admin_on([ROOT_EMAIL])
+    _hold_right(ADMIN, ResourceType.TRANSCRIPT_ACCESS)
+    _hold_right(AUDITOR, ResourceType.AUDIT_LOG_ACCESS)
+
+    for target in (ROOT, AUDITOR):
+        refused = _enter(client, target_id=target, csrf=csrf)
+        assert refused.status_code == 403, target
+        assert refused.json()["detail"] == "super_admin_required"
+        refused_json = _json_enter(client, target, csrf)
+        assert refused_json.status_code == 403, target
+        assert refused_json.json()["detail"] == "super_admin_required"
+        assert not client.cookies.get(VIEW_AS_COOKIE)
+
+    assert _enter(client, target_id=ANALYST, csrf=csrf).status_code == 303
+
+
+def test_a_super_admin_may_view_as_a_protected_account(va, super_admin_on):
+    from app.auth.jwt import create_access_token
+    from app.resource_types import ResourceType
+
+    _create_user(ROOT, ROOT_EMAIL)
+    _create_user(AUDITOR, AUDITOR_EMAIL)
+    super_admin_on([ROOT_EMAIL])
+    _hold_right(AUDITOR, ResourceType.AUDIT_LOG_ACCESS)
+    client = va["client"]
+    client.cookies.set("access_token", create_access_token(ROOT, ROOT_EMAIL))
+    csrf = _mint_csrf(client)
+
+    entered = _enter(client, target_id=AUDITOR, csrf=csrf)
+
+    assert entered.status_code == 303
+    assert _viewed_email(client) == AUDITOR_EMAIL
+
+
+def test_view_as_ends_when_the_viewer_loses_the_right(va, super_admin_on):
+    from app.resource_types import ResourceType
+    from src.repositories import user_group_members_repo
+
+    super_admin_on([ROOT_EMAIL])
+    holders = _hold_right(ADMIN, ResourceType.TRANSCRIPT_ACCESS)
+    client = va["client"]
+    assert _enter(client).status_code == 303
+    assert _viewed_email(client) == ANALYST_EMAIL
+
+    user_group_members_repo().remove_member(ADMIN, holders["id"])
+
+    assert _viewed_email(client) == ADMIN_EMAIL
+
+
+def test_view_as_ends_when_the_target_becomes_protected(va, super_admin_on):
+    from app.resource_types import ResourceType
+
+    super_admin_on([ROOT_EMAIL])
+    _hold_right(ADMIN, ResourceType.TRANSCRIPT_ACCESS)
+    client = va["client"]
+    assert _enter(client).status_code == 303
+    assert _viewed_email(client) == ANALYST_EMAIL
+
+    _hold_right(ANALYST, ResourceType.AUDIT_LOG_ACCESS)
+
+    assert _viewed_email(client) == ADMIN_EMAIL
+
+
+def test_view_as_is_unchanged_while_the_mode_is_off(va):
+    from app.resource_types import ResourceType
+
+    _hold_right(ANALYST, ResourceType.AUDIT_LOG_ACCESS)
+    client = va["client"]
+
+    assert _enter(client).status_code == 303
+    assert _viewed_email(client) == ANALYST_EMAIL

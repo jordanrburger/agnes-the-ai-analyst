@@ -134,8 +134,8 @@
         {% endif %}
         <div class="error-actions">
             {% if message and 'view_as_self' in message %}
-            {{ ds.button('Back to the person lens', variant='primary',
-                         href='/admin/access?lens=simulate') }}
+            {{ ds.button('Back to People', variant='primary',
+                         href='/admin/users') }}
             {% elif _va_err %}
             {# Somewhere the mode CAN go, plus the exit above. Deliberately not
                "Go home": the dashboard is the admin's, and this identity may

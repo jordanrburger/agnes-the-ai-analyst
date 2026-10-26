@@ -1,0 +1,767 @@
+[
+ {
+  "doc": "legal-0413",
+  "kind": "keyword",
+  "q": "Juniper P010 Szymała Berthold Köberl"
+ },
+ {
+  "doc": "legal-0413",
+  "kind": "paraphrase",
+  "q": "How much remaining money from the contract automation initiative is being sent back to the contingency fund?"
+ },
+ {
+  "doc": "sales-0233",
+  "kind": "identifier",
+  "q": "A&N-77-B"
+ },
+ {
+  "doc": "sales-0233",
+  "kind": "keyword",
+  "q": "Angerer Nöbauer Roth Riegler Titanium"
+ },
+ {
+  "doc": "sales-0233",
+  "kind": "paraphrase",
+  "q": "What alternative metal was suggested to fix the supply chain delays for the customer's automation components?"
+ },
+ {
+  "doc": "intranet-0038",
+  "kind": "keyword",
+  "q": "Novotná Svoboda Urbanová Coates DMG"
+ },
+ {
+  "doc": "intranet-0038",
+  "kind": "paraphrase",
+  "q": "What is the total monetary value of the new healthcare sector framework agreement starting in spring 2025?"
+ },
+ {
+  "doc": "intranet-0022",
+  "kind": "identifier",
+  "q": "Wiki-H"
+ },
+ {
+  "doc": "intranet-0022",
+  "kind": "keyword",
+  "q": "Wiki-H Buchberger Marsden Varga EBITDA"
+ },
+ {
+  "doc": "intranet-0022",
+  "kind": "paraphrase",
+  "q": "When is the new machining facility in Moravia expected to begin manufacturing operations?"
+ },
+ {
+  "doc": "marketing-0323",
+  "kind": "identifier",
+  "q": "CBW-992"
+ },
+ {
+  "doc": "marketing-0323",
+  "kind": "keyword",
+  "q": "CBW-992 Chlebda Rok Zemanová coolant"
+ },
+ {
+  "doc": "marketing-0323",
+  "kind": "paraphrase",
+  "q": "By what percentage did fluid recycling improvements decrease hazardous runoff during the high-precision valve project?"
+ },
+ {
+  "doc": "legal-0532",
+  "kind": "identifier",
+  "q": "Havlíček a.s. (C045)"
+ },
+ {
+  "doc": "legal-0532",
+  "kind": "keyword",
+  "q": "Havlíček C045 ESPI Eurofer Prokopczuk"
+ },
+ {
+  "doc": "legal-0532",
+  "kind": "paraphrase",
+  "q": "Why did the company grant a sixty-day invoice settlement window instead of the standard thirty days for the vehicle component deal?"
+ },
+ {
+  "doc": "sales-0298",
+  "kind": "identifier",
+  "q": "Opportunity C041"
+ },
+ {
+  "doc": "sales-0298",
+  "kind": "keyword",
+  "q": "Pokorná Kučera Bodner Marešová PrecisionTech"
+ },
+ {
+  "doc": "sales-0298",
+  "kind": "paraphrase",
+  "q": "How did the sales team overcome rival PrecisionTech's lower pricing to secure the automotive supply contract?"
+ },
+ {
+  "doc": "sales-0269",
+  "kind": "keyword",
+  "q": "Gajownik SP-2854 Melcer Teufl AlSi1MgMn"
+ },
+ {
+  "doc": "sales-0269",
+  "kind": "paraphrase",
+  "q": "How many minutes does it take to machine a single unit of the aluminum drive shaft in the Moravian factory?"
+ },
+ {
+  "doc": "hr-0134",
+  "kind": "keyword",
+  "q": "Parker Holubová Piersa Beneš payroll"
+ },
+ {
+  "doc": "hr-0134",
+  "kind": "paraphrase",
+  "q": "How many staff members across the Czech, Austrian, and Polish entities will the new compensation coordinator oversee?"
+ },
+ {
+  "doc": "operations-0468",
+  "kind": "identifier",
+  "q": "P-N 883-X"
+ },
+ {
+  "doc": "operations-0468",
+  "kind": "keyword",
+  "q": "CNC-304 4492-B Taranek Wenger Schüller"
+ },
+ {
+  "doc": "operations-0468",
+  "kind": "paraphrase",
+  "q": "Why was the production lot for Moss Inc quarantined during the third line shift?"
+ },
+ {
+  "doc": "marketing-0414",
+  "kind": "identifier",
+  "q": "P011"
+ },
+ {
+  "doc": "marketing-0414",
+  "kind": "keyword",
+  "q": "Kestrel Schneeberger Poláková 118,450 retrofit"
+ },
+ {
+  "doc": "marketing-0414",
+  "kind": "paraphrase",
+  "q": "How much leftover money from the Czech facility power upgrade will be sent back to the core promotional budget?"
+ },
+ {
+  "doc": "marketing-0324",
+  "kind": "identifier",
+  "q": "V-77-CNC"
+ },
+ {
+  "doc": "marketing-0324",
+  "kind": "keyword",
+  "q": "Vávra V-77-CNC Ostrava Chlebda Zemanová"
+ },
+ {
+  "doc": "marketing-0324",
+  "kind": "paraphrase",
+  "q": "What was the electrical power required per part during the automated assembly line component production?"
+ },
+ {
+  "doc": "engineering-0405",
+  "kind": "identifier",
+  "q": "P003"
+ },
+ {
+  "doc": "engineering-0405",
+  "kind": "keyword",
+  "q": "Cobalt P003 Mach Hughes 132,450"
+ },
+ {
+  "doc": "engineering-0405",
+  "kind": "paraphrase",
+  "q": "What total expense reduction was realized by optimizing machining for the medical product line?"
+ },
+ {
+  "doc": "engineering-0387",
+  "kind": "identifier",
+  "q": "ECN-3102"
+ },
+ {
+  "doc": "engineering-0387",
+  "kind": "keyword",
+  "q": "ECN-3102 RB-8558 Mohr Beránek deburring"
+ },
+ {
+  "doc": "engineering-0387",
+  "kind": "paraphrase",
+  "q": "How was the human edge-smoothing step eliminated in the robotic arm joint manufacturing process?"
+ },
+ {
+  "doc": "legal-0531",
+  "kind": "keyword",
+  "q": "Hewitt C051 Marshall agricultural steel"
+ },
+ {
+  "doc": "legal-0531",
+  "kind": "paraphrase",
+  "q": "Which executive granted sixty-day invoice settlement terms for the agricultural component contract?"
+ },
+ {
+  "doc": "engineering-0435",
+  "kind": "keyword",
+  "q": "Zenith P024 Hofstätter titanium paused"
+ },
+ {
+  "doc": "engineering-0435",
+  "kind": "paraphrase",
+  "q": "Where were team members temporarily assigned when the medical prototype initiative was put on hold?"
+ },
+ {
+  "doc": "sales-0236",
+  "kind": "keyword",
+  "q": "King-Cole Bárta Teufl brass fittings"
+ },
+ {
+  "doc": "sales-0236",
+  "kind": "paraphrase",
+  "q": "What caused the short delay in delivering the late-winter shipment of motor vehicle housing components?"
+ },
+ {
+  "doc": "hr-0158",
+  "kind": "keyword",
+  "q": "Legal Counsel Ashley Jones Brno Czechia"
+ },
+ {
+  "doc": "hr-0158",
+  "kind": "paraphrase",
+  "q": "How many years of relevant corporate background are required for the open attorney position in Moravia?"
+ },
+ {
+  "doc": "sales-0248",
+  "kind": "identifier",
+  "q": "C049"
+ },
+ {
+  "doc": "sales-0248",
+  "kind": "keyword",
+  "q": "Kloiber C049 Kolářová Zeilinger robotic"
+ },
+ {
+  "doc": "sales-0248",
+  "kind": "paraphrase",
+  "q": "How much additional income is anticipated from securing the production of gear housing assemblies for collaborative robotics?"
+ },
+ {
+  "doc": "sales-0280",
+  "kind": "keyword",
+  "q": "Young Group Kleina Schrammel Thompson Ostrava"
+ },
+ {
+  "doc": "sales-0280",
+  "kind": "paraphrase",
+  "q": "What caused the punctuality rate of shipments to fall short of the quarterly target for the British automation partner?"
+ },
+ {
+  "doc": "marketing-0403",
+  "kind": "identifier",
+  "q": "P002"
+ },
+ {
+  "doc": "marketing-0403",
+  "kind": "keyword",
+  "q": "Basalt Krakow retrofit Chlebda Köberl"
+ },
+ {
+  "doc": "marketing-0403",
+  "kind": "paraphrase",
+  "q": "Where will the unspent 15 thousand euros from the Polish site energy upgrade be reallocated?"
+ },
+ {
+  "doc": "intranet-0067",
+  "kind": "identifier",
+  "q": "Technology Park North"
+ },
+ {
+  "doc": "intranet-0067",
+  "kind": "keyword",
+  "q": "Vienna hub opening Kubíček Stevenson"
+ },
+ {
+  "doc": "intranet-0067",
+  "kind": "paraphrase",
+  "q": "How many senior technical specialists are transferring from Czech headquarters to staff the new Austrian facility?"
+ },
+ {
+  "doc": "hr-0151",
+  "kind": "identifier",
+  "q": "ISO/IEC 17025"
+ },
+ {
+  "doc": "hr-0151",
+  "kind": "keyword",
+  "q": "Test Engineer Brno recruitment Pavlíková"
+ },
+ {
+  "doc": "hr-0151",
+  "kind": "paraphrase",
+  "q": "To which executive post does the newly recruited quality assurance inspector in Moravia report?"
+ },
+ {
+  "doc": "engineering-0392",
+  "kind": "identifier",
+  "q": "ECN-3107"
+ },
+ {
+  "doc": "engineering-0392",
+  "kind": "keyword",
+  "q": "bearing sleeve groove ECN Wons"
+ },
+ {
+  "doc": "engineering-0392",
+  "kind": "paraphrase",
+  "q": "How much additional service life is achieved by expanding the internal oil channel depth on the bearing unit?"
+ },
+ {
+  "doc": "finance-0080",
+  "kind": "keyword",
+  "q": "September close revenue Stępka Neubauer"
+ },
+ {
+  "doc": "finance-0080",
+  "kind": "paraphrase",
+  "q": "What operational factors caused the profit margin compression during the early autumn financial closing?"
+ },
+ {
+  "doc": "legal-0530",
+  "kind": "keyword",
+  "q": "Pauer Reiner supply agreement Morgan"
+ },
+ {
+  "doc": "legal-0530",
+  "kind": "paraphrase",
+  "q": "What is the agreed advance notification period if the client decides to terminate the medical components procurement contract for convenience?"
+ },
+ {
+  "doc": "operations-0457",
+  "kind": "identifier",
+  "q": "SOP-OPS-CNC-004"
+ },
+ {
+  "doc": "operations-0457",
+  "kind": "keyword",
+  "q": "SOP CNC maintenance Kadlec Ostrava"
+ },
+ {
+  "doc": "operations-0457",
+  "kind": "paraphrase",
+  "q": "Which individual should be contacted if cutting liquid levels are repeatedly found to be insufficient during daily machinery checks?"
+ },
+ {
+  "doc": "intranet-0034",
+  "kind": "keyword",
+  "q": "Newsletter November Shepherd contract Stevenson"
+ },
+ {
+  "doc": "intranet-0034",
+  "kind": "paraphrase",
+  "q": "What was the total financial value of the North American healthcare equipment contract announced in late autumn 2024?"
+ },
+ {
+  "doc": "finance-0107",
+  "kind": "identifier",
+  "q": "HP-C-992"
+ },
+ {
+  "doc": "finance-0107",
+  "kind": "keyword",
+  "q": "Board finance Q4 EBITDA Plebanek"
+ },
+ {
+  "doc": "finance-0107",
+  "kind": "paraphrase",
+  "q": "By how much was the company's total net debt lowered in the final quarter of 2024?"
+ },
+ {
+  "doc": "marketing-0318",
+  "kind": "identifier",
+  "q": "GP-900"
+ },
+ {
+  "doc": "marketing-0318",
+  "kind": "keyword",
+  "q": "Gajownik actuator sustainability Hejduk Kašpar"
+ },
+ {
+  "doc": "marketing-0318",
+  "kind": "paraphrase",
+  "q": "What percentage reduction in cutting fluid usage was accomplished through the closed-loop system during the actuator manufacturing overhaul?"
+ },
+ {
+  "doc": "hr-0183",
+  "kind": "keyword",
+  "q": "learning budget Vasyl Beneš Kraków"
+ },
+ {
+  "doc": "hr-0183",
+  "kind": "paraphrase",
+  "q": "How many days in advance of an educational course must workforce members submit a funding request via the administrative portal?"
+ },
+ {
+  "doc": "sales-0256",
+  "kind": "identifier",
+  "q": "HP-WH-2026-0084"
+ },
+ {
+  "doc": "sales-0256",
+  "kind": "keyword",
+  "q": "Wade-Hill SP-2077 Elżbieta Stawczyk Krochmal"
+ },
+ {
+  "doc": "sales-0256",
+  "kind": "paraphrase",
+  "q": "What is the per-unit cost for ordering between 1001 and 2500 pieces of the servo motor shaft?"
+ },
+ {
+  "doc": "finance-0083",
+  "kind": "identifier",
+  "q": "Month-End Close Memo 2024-12"
+ },
+ {
+  "doc": "finance-0083",
+  "kind": "keyword",
+  "q": "December 2024 Judita Švecová Marsden Lelonek"
+ },
+ {
+  "doc": "finance-0083",
+  "kind": "paraphrase",
+  "q": "How much did exchange rate fluctuations involving Czech currency reduce monthly financial performance at the end of 2024?"
+ },
+ {
+  "doc": "finance-0102",
+  "kind": "identifier",
+  "q": "Month-End Close Memo 2026-07"
+ },
+ {
+  "doc": "finance-0102",
+  "kind": "keyword",
+  "q": "July 2026 Bednář Hewitt Thurner"
+ },
+ {
+  "doc": "finance-0102",
+  "kind": "paraphrase",
+  "q": "What operational factor compressed gross margins during mid-2026 despite higher than expected sales revenues?"
+ },
+ {
+  "doc": "sales-0229",
+  "kind": "keyword",
+  "q": "Pachuta-Sus Leoniak Krawczyk Masny"
+ },
+ {
+  "doc": "sales-0229",
+  "kind": "paraphrase",
+  "q": "What equipment miscalibration was identified as the cause for client quality rejections in late July 2026?"
+ },
+ {
+  "doc": "engineering-0432",
+  "kind": "keyword",
+  "q": "Willow Kerschbaumer Beranová EUR 394,500"
+ },
+ {
+  "doc": "engineering-0432",
+  "kind": "paraphrase",
+  "q": "What was the final total cost of the tooling consolidation initiative upon project closure?"
+ },
+ {
+  "doc": "sales-0197",
+  "kind": "identifier",
+  "q": "batch #99210"
+ },
+ {
+  "doc": "sales-0197",
+  "kind": "keyword",
+  "q": "Young Group Thompson HP-7740 Drej"
+ },
+ {
+  "doc": "sales-0197",
+  "kind": "paraphrase",
+  "q": "Through what date must full quality checks continue for outgoing sensor housings following recent edge-rounding defects?"
+ },
+ {
+  "doc": "sales-0252",
+  "kind": "keyword",
+  "q": "Fundacja Pitala Dybka Brenda Stone"
+ },
+ {
+  "doc": "sales-0252",
+  "kind": "paraphrase",
+  "q": "How long does machining take per individual bearing sleeve for variant B?"
+ },
+ {
+  "doc": "intranet-0007",
+  "kind": "identifier",
+  "q": "Effective Date: 2025-08-20"
+ },
+ {
+  "doc": "intranet-0007",
+  "kind": "keyword",
+  "q": "Health Safety Kate Stevenson cleanroom"
+ },
+ {
+  "doc": "intranet-0007",
+  "kind": "paraphrase",
+  "q": "How frequently are machine operators on the shop floor required to undertake safety training?"
+ },
+ {
+  "doc": "hr-0162",
+  "kind": "keyword",
+  "q": "IT Support Specialist Olgierd Piersa"
+ },
+ {
+  "doc": "hr-0162",
+  "kind": "paraphrase",
+  "q": "How many years of technical helpdesk experience are required for the open desktop administrator position in Brno?"
+ },
+ {
+  "doc": "sales-0194",
+  "kind": "identifier",
+  "q": "HC-992-M"
+ },
+ {
+  "doc": "sales-0194",
+  "kind": "keyword",
+  "q": "Coates King Cooper deburring titanium HC-992-M"
+ },
+ {
+  "doc": "sales-0194",
+  "kind": "paraphrase",
+  "q": "What caused the high defect rate during final assembly of the medical device parts supplied to Coates?"
+ },
+ {
+  "doc": "legal-0536",
+  "kind": "keyword",
+  "q": "Burešová Navrátilová C058 LME penalty Leoniak"
+ },
+ {
+  "doc": "legal-0536",
+  "kind": "paraphrase",
+  "q": "What late delivery fine structure was agreed upon for the Czech automotive component contract?"
+ },
+ {
+  "doc": "legal-0545",
+  "kind": "keyword",
+  "q": "Tomasz Klucznik supplier code conduct SCoC"
+ },
+ {
+  "doc": "legal-0545",
+  "kind": "paraphrase",
+  "q": "What operational penalty will be applied to suppliers that fail to execute the ethics policy by January 2025?"
+ },
+ {
+  "doc": "intranet-0066",
+  "kind": "identifier",
+  "q": "Opernring 1, 1010 Wien"
+ },
+ {
+  "doc": "intranet-0066",
+  "kind": "keyword",
+  "q": "Vienna technical sales hub Opernring Stecher"
+ },
+ {
+  "doc": "intranet-0066",
+  "kind": "paraphrase",
+  "q": "How many team members will initially operate out of the new Austrian office when it opens?"
+ },
+ {
+  "doc": "intranet-0006",
+  "kind": "identifier",
+  "q": "HPC-POL-2026-004"
+ },
+ {
+  "doc": "intranet-0006",
+  "kind": "keyword",
+  "q": "HPC-POL-2026-004 whistleblowing policy reporting misconduct"
+ },
+ {
+  "doc": "intranet-0006",
+  "kind": "paraphrase",
+  "q": "How quickly must compliance acknowledge an employee submission regarding potential policy violations?"
+ },
+ {
+  "doc": "engineering-0445",
+  "kind": "keyword",
+  "q": "Pioneer P016 Charlotte Gill metrology Alpha"
+ },
+ {
+  "doc": "engineering-0445",
+  "kind": "paraphrase",
+  "q": "What is the expected delay for receiving high-precision actuators required for the new quality system prototype?"
+ },
+ {
+  "doc": "finance-0105",
+  "kind": "keyword",
+  "q": "Board finance pack Q2 2024 EBITDA Davies"
+ },
+ {
+  "doc": "finance-0105",
+  "kind": "paraphrase",
+  "q": "Which customer payment balance is under evaluation regarding the 56-day accounts receivable target?"
+ },
+ {
+  "doc": "operations-0454",
+  "kind": "keyword",
+  "q": "SOP-OPS-042 non-conforming material Barbara Ward"
+ },
+ {
+  "doc": "operations-0454",
+  "kind": "paraphrase",
+  "q": "How many years must records of rejected components be stored in the enterprise management system?"
+ },
+ {
+  "doc": "operations-0485",
+  "kind": "identifier",
+  "q": "IR-512"
+ },
+ {
+  "doc": "operations-0485",
+  "kind": "keyword",
+  "q": "IR-512 coolant leak Brandon Allen Kadlec"
+ },
+ {
+  "doc": "operations-0485",
+  "kind": "paraphrase",
+  "q": "What component failure caused the fluid spill near production line four in August 2025?"
+ },
+ {
+  "doc": "hr-0138",
+  "kind": "keyword",
+  "q": "Sales Engineer job description Thurner Postl"
+ },
+ {
+  "doc": "hr-0138",
+  "kind": "paraphrase",
+  "q": "What travel percentage and language abilities are required for the new technical sales role?"
+ },
+ {
+  "doc": "intranet-0056",
+  "kind": "keyword",
+  "q": "September 2026 Williams Hewitt Nowak Varga"
+ },
+ {
+  "doc": "intranet-0056",
+  "kind": "paraphrase",
+  "q": "What was the total monetary value of the supplier deal secured with Williams Group for drive mechanism enclosures?"
+ },
+ {
+  "doc": "finance-0103",
+  "kind": "keyword",
+  "q": "August 2026 Marková Pauer Reiner Bednář"
+ },
+ {
+  "doc": "finance-0103",
+  "kind": "paraphrase",
+  "q": "Why were operational costs lower than projected for the main plant in Brno during August 2026?"
+ },
+ {
+  "doc": "operations-0471",
+  "kind": "identifier",
+  "q": "HP-9921"
+ },
+ {
+  "doc": "operations-0471",
+  "kind": "keyword",
+  "q": "Line 6 M-404 Poláková B-2"
+ },
+ {
+  "doc": "operations-0471",
+  "kind": "paraphrase",
+  "q": "What surface defect led quality control to pause delivery for Polakova on November 9 2025?"
+ },
+ {
+  "doc": "marketing-0312",
+  "kind": "identifier",
+  "q": "Campaign Brief 10"
+ },
+ {
+  "doc": "marketing-0312",
+  "kind": "keyword",
+  "q": "Project Titan Precision-X Michał Klęczar Schneeberger"
+ },
+ {
+  "doc": "marketing-0312",
+  "kind": "paraphrase",
+  "q": "Who is assigned to host the online live broadcast for introducing the new sensor product line?"
+ },
+ {
+  "doc": "intranet-0045",
+  "kind": "keyword",
+  "q": "October 2025 Novotná Böhm barbecue PPE"
+ },
+ {
+  "doc": "intranet-0045",
+  "kind": "paraphrase",
+  "q": "Which client chose Halvorsen to produce high-tolerance pins for diagnostic medical devices in autumn 2025?"
+ },
+ {
+  "doc": "legal-0535",
+  "kind": "keyword",
+  "q": "King-Cole Clemens Schütz Teufl 700,000"
+ },
+ {
+  "doc": "legal-0535",
+  "kind": "paraphrase",
+  "q": "What late delivery penalty rate was agreed upon for orders fulfilled out of the Ostrava site for King-Cole?"
+ },
+ {
+  "doc": "sales-0200",
+  "kind": "identifier",
+  "q": "HP-771-B"
+ },
+ {
+  "doc": "sales-0200",
+  "kind": "keyword",
+  "q": "Urbanová Dorota Drej 7075-T6 HP-771-B"
+ },
+ {
+  "doc": "sales-0200",
+  "kind": "paraphrase",
+  "q": "What exact measurement variance limit is allowed for the prototype transmission shafts built for Urbanova?"
+ },
+ {
+  "doc": "finance-0121",
+  "kind": "identifier",
+  "q": "FY23-01"
+ },
+ {
+  "doc": "finance-0121",
+  "kind": "keyword",
+  "q": "FY2023 audit Havel Partner Marcin Foit"
+ },
+ {
+  "doc": "finance-0121",
+  "kind": "paraphrase",
+  "q": "What software vulnerability caused potential double vendor payments according to the 2023 audit report?"
+ },
+ {
+  "doc": "sales-0232",
+  "kind": "identifier",
+  "q": "Part P-550"
+ },
+ {
+  "doc": "sales-0232",
+  "kind": "keyword",
+  "q": "Angerer Nöbauer Roth P-550 A-2026-X"
+ },
+ {
+  "doc": "sales-0232",
+  "kind": "paraphrase",
+  "q": "What proportion of P-550 component manufacturing was reallocated to Ostrava to address supply shortages in Linz?"
+ },
+ {
+  "doc": "sales-0286",
+  "kind": "identifier",
+  "q": "TI-G5-MED"
+ },
+ {
+  "doc": "sales-0286",
+  "kind": "keyword",
+  "q": "Coates King Cooper Mary Baker PVA-08"
+ },
+ {
+  "doc": "sales-0286",
+  "kind": "paraphrase",
+  "q": "Which manufacturing workstation experienced unscheduled outages that delayed the delivery of PVA-08 units?"
+ }
+]

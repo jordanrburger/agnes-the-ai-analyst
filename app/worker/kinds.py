@@ -281,6 +281,7 @@ from app.worker.registry import (
 from src.anonymization_key import ANONYMIZATION_HMAC_KEY_ENV_DEFAULT
 from src.anonymization_key import AnonymizationKeyError as _AnonymizationKeyError
 from src.audit_helpers import log_safe
+from src.ops_export.settings import RUN_LEASE_S
 
 logger = logging.getLogger(__name__)
 
@@ -309,6 +310,7 @@ _DEFAULT_JIRA_REFRESH_LEASE_S = 300
 # follow-up.
 _DEFAULT_JIRA_ORG_REFRESH_LEASE_S = 1800
 _DEFAULT_LIGHT_LEASE_S = 300
+_PRIVATE_BATCH_PURGE_LEASE_S = 1800
 _WALLET_CATALOG_SYNC_LEASE_S = 1200
 # merge_adjacent_files/expire_snapshots/cleanup_old_files/VACUUM can each
 # take a while over a large lake — same shape of issue
@@ -1417,22 +1419,30 @@ def _run_artifact_webhook_deliver(payload: dict) -> None:
             return
 
     from app.chat.webhook_delivery import _post_to_pinned_ip, validate_and_resolve, webhook_max_failures
+    from src.artifacts import auth_header
 
     body = payload.get("body") or {}
     ok = False
     try:
-        pinned_ip = validate_and_resolve(webhook["url"])
-    except ValueError:
-        logger.warning("artifact-webhook-deliver %s: SSRF re-validation denied delivery at send time", webhook_id)
+        headers = auth_header.headers_for_send(auth_header.PURPOSE_WEBHOOK, webhook)
+    except auth_header.AuthHeaderUnreadable:
+        logger.warning("artifact-webhook-deliver %s: %s", webhook_id, auth_header.UNREADABLE_MESSAGE)
     else:
         try:
-            # Signed with the stored `signing_key` — the very value the owner
-            # was shown once as `secret` — so a receiver verifies with
-            # HMAC-SHA256(secret, raw body) and nothing else.
-            ok = _post_to_pinned_ip(webhook["url"], webhook["signing_key"], pinned_ip, body)
-        except Exception:
-            logger.warning("artifact-webhook-deliver %s: delivery request failed", webhook_id, exc_info=True)
-            ok = False
+            pinned_ip = validate_and_resolve(webhook["url"])
+        except ValueError:
+            logger.warning("artifact-webhook-deliver %s: SSRF re-validation denied delivery at send time", webhook_id)
+        else:
+            try:
+                ok = _post_to_pinned_ip(webhook["url"], webhook["signing_key"], pinned_ip, body, headers)
+            except Exception as exc:
+                if headers:
+                    logger.warning(
+                        "artifact-webhook-deliver %s: delivery request failed (%s)", webhook_id, type(exc).__name__
+                    )
+                else:
+                    logger.warning("artifact-webhook-deliver %s: delivery request failed", webhook_id, exc_info=True)
+                ok = False
 
     if ok:
         repo.record_success(webhook_id)
@@ -1466,6 +1476,12 @@ def _run_artifacts_summarize(payload: dict) -> dict:
     from src.artifacts.summaries import run_summarize_job
 
     return run_summarize_job(payload)
+
+
+def _run_knowledge_repository_index(payload: dict) -> dict:
+    from src.knowledge_repository.indexer import run
+
+    return run(payload)
 
 
 def _run_artifacts_index(payload: dict) -> dict:
@@ -1980,7 +1996,7 @@ def _run_sharepoint_folder_reindex(payload: dict) -> dict:
     if not feature_enabled("sharepoint", "enabled", env_var="AGNES_SHAREPOINT_ENABLED", default=False):
         raise RuntimeError("sharepoint-folder-reindex: sharepoint.enabled is false — refusing to run")
 
-    from app.auth.access import can_access_collection
+    from app.auth.access import can_user_access_collection
     from connectors.sharepoint.folder_reindex import (
         FolderReindexFailed,
         ReindexFailure,
@@ -1998,9 +2014,9 @@ def _run_sharepoint_folder_reindex(payload: dict) -> dict:
             "collection", frozenset()
         )
         return run_folder_reindex(payload, can_access=lambda collection_id: collection_id in allowed, read_scope=scope)
-    requested_by = str(payload["requested_by"])
+    requester = {"id": str(payload["requested_by"]), "credential_surface": payload.get("credential_surface") or "all"}
     return run_folder_reindex(
-        payload, can_access=lambda collection_id: can_access_collection(requested_by, collection_id), read_scope=scope
+        payload, can_access=lambda collection_id: can_user_access_collection(requester, collection_id), read_scope=scope
     )
 
 
@@ -2121,6 +2137,12 @@ def _run_client_session_projection(payload: dict) -> dict:
     return run_client_session_projection(payload)
 
 
+def _run_private_batch_purge(payload: dict) -> dict:
+    from app.worker.kinds_private_batch_purge import run_private_batch_purge
+
+    return run_private_batch_purge(payload)
+
+
 def _run_session_facets(payload: dict) -> dict:
     """``session-facets`` — extract conversation facets for the chat corpus
     (design 2026-09-14). All logic lives in
@@ -2195,6 +2217,12 @@ def _run_session_taxonomy_name(payload: dict) -> dict:
 
 def _run_session_failure_issues(payload: dict) -> dict:
     from app.worker.kinds_session_failure_issues import run
+
+    return run()
+
+
+def _run_session_topic_findings(payload: dict) -> dict:
+    from app.worker.kinds_session_topic_findings import run
 
     return run()
 
@@ -2299,6 +2327,12 @@ def _run_artifact_mention_deliver(payload: dict) -> None:
     from app.worker.kinds_artifact_mentions import run_mention_delivery
 
     run_mention_delivery(payload)
+
+
+def _run_artifact_reply_deliver(payload: dict) -> None:
+    from app.worker.kinds_artifact_replies import run_reply_delivery
+
+    run_reply_delivery(payload)
 
 
 def _run_artifacts_expiry_reminders(payload: dict) -> dict:
@@ -2469,6 +2503,18 @@ def _run_product_events_flush(payload: dict) -> dict:
     return flush()
 
 
+def _run_ops_export(payload: dict) -> dict:
+    from src.ops_export.runner import tick
+
+    days = payload.get("days")
+    return tick(
+        force=bool(payload.get("force")),
+        days=int(days) if days else None,
+        trigger=str(payload.get("trigger") or "scheduler"),
+    )
+
+
+
 def _run_product_events_prune(payload: dict) -> dict:
     from src.product_events.sink import prune
 
@@ -2515,27 +2561,9 @@ def _run_support_sync(payload: dict) -> dict | None:
 
 
 def _run_report_action_start(payload: dict) -> dict:
-    import asyncio
+    from src.artifacts.action_runs import retire_queued_start
 
-    from app.chat.manager import get_current_chat_loop, get_current_chat_manager
-    from src.artifacts.action_runs import start_run
-
-    from src.artifacts.action_runs import settle_failed_start
-
-    manager = get_current_chat_manager()
-    loop = get_current_chat_loop()
-    try:
-        if manager is None or loop is None:
-            raise RuntimeError("report-action-start: chat is disabled on this worker process")
-        future = asyncio.run_coroutine_threadsafe(start_run(manager, payload["run_id"]), loop)
-        try:
-            return {"outcome": future.result(timeout=300)}
-        except BaseException:
-            future.cancel()
-            raise
-    except BaseException:
-        settle_failed_start(payload["run_id"])
-        raise
+    return {"outcome": retire_queued_start(payload["run_id"]) or "skipped"}
 
 
 def register_all_kinds() -> None:
@@ -2755,6 +2783,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="knowledge-repository-index",
+            handler=_run_knowledge_repository_index,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=120,
+        )
+    )
+    register_kind(
+        JobKind(
             name="artifact-follow-backfill",
             handler=_run_artifact_follow_backfill,
             lane=LIGHT_LANE,
@@ -2921,6 +2958,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="artifact-mention-deliver",
             handler=_run_artifact_mention_deliver,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifact-reply-deliver",
+            handler=_run_artifact_reply_deliver,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=60,
@@ -3161,6 +3207,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="ops-export",
+            handler=_run_ops_export,
+            lane=LIGHT_LANE,
+            lease_seconds=RUN_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="product-events-prune",
             handler=_run_product_events_prune,
             lane=LIGHT_LANE,
@@ -3363,6 +3418,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="private-session-batch-purge",
+            handler=_run_private_batch_purge,
+            lane=LIGHT_LANE,
+            lease_seconds=_PRIVATE_BATCH_PURGE_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
             name="corporate-memory-improve",
             handler=_run_corporate_memory_improve,
             lane=LIGHT_LANE,
@@ -3434,18 +3498,27 @@ def register_all_kinds() -> None:
             retry_in_seconds=3600,
         )
     )
+    register_kind(
+        JobKind(
+            name="session-topic-findings",
+            handler=_run_session_topic_findings,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=3600,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="report-action-start",
+            handler=_run_report_action_start,
+            lane=AGENT_LANE,
+            lease_seconds=60,
+            retry_in_seconds=None,
+        )
+    )
     from app.chat.manager import get_current_chat_manager
 
     if get_current_chat_manager() is not None:
-        register_kind(
-            JobKind(
-                name="report-action-start",
-                handler=_run_report_action_start,
-                lane=AGENT_LANE,
-                lease_seconds=420,
-                retry_in_seconds=None,
-            )
-        )
         register_kind(
             JobKind(
                 name="agent_response",

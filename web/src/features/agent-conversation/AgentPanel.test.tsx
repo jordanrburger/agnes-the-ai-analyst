@@ -115,6 +115,7 @@ function mount(extra: Partial<Parameters<typeof AgentPanel>[0]> = {}, runs = RUN
         schedules={[SCHEDULE]}
         schedulesLoading={false}
         client={client}
+        runStopping={{ enabled: false, offText: '' }}
         scheduleClient={{ runNow: vi.fn() } as unknown as AgentSchedulesApi}
         onSchedulesChanged={() => undefined}
         onClose={() => undefined}
@@ -205,7 +206,7 @@ describe('AgentPanel', () => {
     expect(screen.queryByText('All balanced')).toBeNull()
     await userEvent.clear(screen.getByRole('searchbox', { name: 'Search runs' }))
     await userEvent.type(screen.getByRole('searchbox', { name: 'Search runs' }), 'zzz')
-    expect(await screen.findByText('Nothing matches.')).toBeInTheDocument()
+    expect(await screen.findByText('No runs match.')).toBeInTheDocument()
   })
 
   it('puts Run now first in a schedule’s menu', async () => {

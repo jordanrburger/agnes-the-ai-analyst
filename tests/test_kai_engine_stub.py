@@ -26,7 +26,9 @@ import uuid
 from pathlib import Path
 
 import pytest
+from pydantic import TypeAdapter
 
+from app.chat.frames import ServerFrame
 from app.chat.kai_engine_provider import KaiEngineProvider
 
 _SECRET = "test-stub-secret"
@@ -106,6 +108,10 @@ def stub_env():
         server.should_exit = True
         thread.join(timeout=10)
         env.undo()
+
+
+_MANAGER_ONLY_FRAMES = {"run_progress", "run_end", "continue_attachment_delivery"}
+server_frames = TypeAdapter(ServerFrame)
 
 
 def _provider(stub_api) -> KaiEngineProvider:
@@ -203,6 +209,9 @@ def test_every_non_blocking_scenario_completes_a_turn(stub_env, monkeypatch):
         probe = "something with no script" if keyword == "default" else keyword
         frames = asyncio.run(_turn(stub_env, probe))
         assert frames and frames[-1]["type"] == "done", f"scenario {keyword!r} never finished"
+        for frame in frames:
+            if frame["type"] not in _MANAGER_ONLY_FRAMES:
+                server_frames.validate_python(frame)
 
 
 def test_tabular_scenario_streams_the_table_head_across_deltas(stub_env):

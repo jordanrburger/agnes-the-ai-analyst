@@ -590,10 +590,10 @@ def test_consent_post_rejects_agent_surface_session_jwt(seeded_app):
     surface. Letting it consent would let an 8-hour connector token re-mint
     itself an endless chain of fresh 30-day refresh tokens. Same rule applies
     to the web-chat sandbox JWT (`scope="chat"`)."""
-    from app.auth.jwt import create_access_token
+    from tests.helpers.auth import mint_mcp_oauth_token
 
     client = seeded_app["client"]
-    connector_jwt = create_access_token("admin1", "admin@test.com", extra_claims={"scope": "mcp-oauth"})
+    connector_jwt = mint_mcp_oauth_token("admin1", "admin@test.com")
     pending = _pending_for_new_client(client)
 
     r = client.post(
@@ -1212,6 +1212,8 @@ def test_public_client_revokes_access_token(seeded_app_fresh):
         # Sanity: the token drives an authenticated JSON-RPC call.
         r = _initialize_call(client, access_token)
         assert r.status_code == 200, r.text
+        bearer = {"Authorization": f"Bearer {access_token}"}
+        assert client.get("/api/me/profile", headers=bearer).status_code == 200
 
         r = client.post(
             f"{MCP_MOUNT}/revoke",
@@ -1225,6 +1227,10 @@ def test_public_client_revokes_access_token(seeded_app_fresh):
         # …and the MCP endpoint rejects it.
         r = _initialize_call(client, access_token)
         assert r.status_code == 401, f"revoked token must not authenticate: {r.status_code}"
+
+        for method, path in (("GET", "/api/me/profile"), ("GET", "/auth/tokens"), ("GET", "/api/sync/manifest")):
+            r = client.request(method, path, headers=bearer)
+            assert r.status_code == 401, f"revoked token must not authenticate {path}: {r.status_code}"
 
 
 def test_public_client_revocation_accepts_empty_client_secret(seeded_app_fresh):
@@ -1766,7 +1772,7 @@ def test_bearer_token_issued_for_an_unrelated_resource_is_refused(seeded_app, mo
             client_id=client_id,
             scopes=["read"],
             expires_at=int(_time.time()) + 600,
-            subject="audience-test",
+            subject="admin1",
             resource=resource,
         )
         return token
@@ -2098,3 +2104,75 @@ def test_registration_accepts_random_loopback_port(seeded_app):
     uri = f"http://127.0.0.1:{secrets.randbelow(60000) + 1024}/callback"
     response = _register_redirects(seeded_app["client"], [uri])
     assert response.status_code == 201, response.text
+
+
+def test_deactivated_user_connector_is_refused_and_cannot_refresh(seeded_app_fresh):
+    import asyncio
+
+    from app.auth.mcp_oauth import AgnesMCPOAuthProvider
+    from src.repositories import users_repo
+
+    with seeded_app_fresh["client"] as client:
+        reg = _register_client(client)
+        tok = _authorize_and_mint(client, seeded_app_fresh["analyst_token"], reg)
+        access_token = tok["access_token"]
+        assert _initialize_call(client, access_token).status_code == 200
+
+        users_repo().update("analyst1", active=False)
+
+        assert asyncio.run(AgnesMCPOAuthProvider().load_access_token(access_token)) is None
+        r = _initialize_call(client, access_token)
+        assert r.status_code == 401, f"a deactivated user's connector must not authenticate: {r.status_code}"
+
+        r = client.post(
+            f"{MCP_MOUNT}/token",
+            data={
+                "grant_type": "refresh_token",
+                "refresh_token": tok["refresh_token"],
+                "client_id": reg["client_id"],
+                "client_secret": reg.get("client_secret", ""),
+            },
+        )
+        assert r.status_code == 400, f"a deactivated user's grant must not rotate: {r.status_code} {r.text}"
+        assert r.json()["error"] == "invalid_grant"
+
+        r = client.post(
+            f"{MCP_MOUNT}/revoke",
+            data={
+                "token": access_token,
+                "client_id": reg["client_id"],
+                "client_secret": reg.get("client_secret", ""),
+            },
+        )
+        assert r.status_code == 200, r.text
+
+        users_repo().update("analyst1", active=True)
+        r = _initialize_call(client, access_token)
+        assert r.status_code == 401, f"a token revoked while deactivated must stay revoked: {r.status_code}"
+
+    import time as _time
+
+    from app.auth.mcp_oauth import KAI_BROKER_CLIENT_ID
+    from app.auth.public_url import mcp_issuer_url
+    from src.repositories import oauth_clients_repo
+
+    def _stored(client_id: str, subject: str) -> str:
+        token = "subject-gate-" + secrets.token_urlsafe(16)
+        oauth_clients_repo().save_access_token(
+            token=token,
+            client_id=client_id,
+            scopes=["read"],
+            expires_at=int(_time.time()) + 600,
+            subject=subject,
+            resource=mcp_issuer_url(),
+        )
+        return token
+
+    def _loads(token: str) -> bool:
+        return asyncio.run(AgnesMCPOAuthProvider().load_access_token(token)) is not None
+
+    assert _loads(_stored(KAI_BROKER_CLIENT_ID, "agent-session:some-session")), (
+        "a broker token whose subject is an agent session, not a user, must still load"
+    )
+    assert not _loads(_stored(reg["client_id"], "agent-session:some-session"))
+    assert not _loads(_stored(reg["client_id"], "deleted-user-id"))

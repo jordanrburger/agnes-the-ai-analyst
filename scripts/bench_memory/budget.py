@@ -5,7 +5,16 @@ from dataclasses import dataclass, field
 
 from scripts.bench_memory.cost import GenerationLedger
 
-PRIOR_ESTIMATES_USD = {"relay": 0.25, "answer": 0.08, "judge": 0.02, "diagnose": 0.03, "ingest": 0.5, "checks": 3.0}
+PRIOR_ESTIMATES_USD = {
+    "relay": 0.25,
+    "turn": 0.2,
+    "capture": 0.5,
+    "answer": 0.08,
+    "judge": 0.02,
+    "diagnose": 0.03,
+    "ingest": 0.5,
+    "checks": 3.0,
+}
 
 
 class BudgetExceeded(Exception):

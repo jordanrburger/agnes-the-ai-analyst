@@ -2,6 +2,7 @@
 
 import logging
 import uuid
+from urllib.parse import urlsplit
 
 import duckdb
 from argon2 import PasswordHasher
@@ -13,7 +14,10 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.auth.jwt import create_access_token
 from app.auth.provider_registry import require_provider
 from app.auth.rate_limit import limiter as _rate_limiter
+from app.auth.super_admin import SuperAdminGroupUnavailable, add_super_admin_member, list_super_admin_members
 from src.db import SYSTEM_ADMIN_GROUP
+from src.ops_export.provision import repo_dependency as ops_export_repo_dependency
+from src.ops_export.schemas import OpsExportSetupBody, OpsExportSetupResult
 from src.repositories import (
     audit_repo,
     user_group_members_repo,
@@ -90,40 +94,13 @@ async def create_token(
     # Strip only — case is folded by the lookup (SQL). A pasted address
     # carries whitespace and must not be a hard auth failure.
     email = (body.email or "").strip()
-    canonical = repo.get_by_email_ci(email)
-    if not canonical:
-        raise HTTPException(status_code=401, detail="User not found")
 
     from app.auth.providers.sso import sso_forced_for_email
 
-    if sso_forced_for_email(email):
-        # Forced to the sso door — the copy this endpoint already answers
-        # for accounts with no password hash. Judged AFTER the existence
-        # lookup so an unknown address answers the same 401 on both sides
-        # of the allowlist (no domain oracle for arbitrary strings).
-        raise HTTPException(
-            status_code=401,
-            detail="This account uses external authentication. Please log in via your configured provider.",
-        )
+    if not body.password or sso_forced_for_email(email):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
 
-    # `canonical` answers "which account is this address" (oldest wins), which
-    # is the wrong resolution for a credential: where two case variants of one
-    # address coexist, the password hash may sit on the newer row. So the
-    # password selects the row — see `_row_verifying_password` in the password
-    # provider, whose contract this mirrors — and only then is `active` judged,
-    # on the row that actually proved the credential.
     from app.auth.providers.password import _row_verifying_password
-
-    if not body.password:
-        # Distinguishing "no password set" from "password required" needs no
-        # per-row resolution: an address whose every row lacks a hash is an
-        # external-auth account either way.
-        if not any(u.get("password_hash") for u in repo.list_by_email_ci(email)):
-            raise HTTPException(
-                status_code=401,
-                detail="This account uses external authentication. Please log in via your configured provider.",
-            )
-        raise HTTPException(status_code=401, detail="Password required")
 
     try:
         user, any_hash = _row_verifying_password(repo, email, body.password)
@@ -131,16 +108,16 @@ async def create_token(
         logger.exception("Unexpected error during password verification")
         raise HTTPException(status_code=500, detail="Internal server error")
     if user is None:
-        if not any_hash:
-            raise HTTPException(
-                status_code=401,
-                detail="This account uses external authentication. Please log in via your configured provider.",
-            )
-        _audit(canonical["id"], "login_failed", result="invalid_password")
-        raise HTTPException(status_code=401, detail="Invalid password")
+        if any_hash:
+            canonical = repo.get_by_email_ci(email)
+            if canonical:
+                _audit(canonical["id"], "login_failed", result="invalid_password")
+        raise HTTPException(status_code=401, detail="Invalid email or password")
     if not bool(user.get("active", True)):
         _audit(user["id"], "login_failed", result="deactivated")
         raise HTTPException(status_code=401, detail="Account deactivated")
+    if user.get("must_change_password"):
+        raise HTTPException(status_code=403, detail="password_change_required")
 
     role_label = "admin" if is_user_admin(user["id"], conn) else "user"
     token = create_access_token(
@@ -216,6 +193,7 @@ async def bootstrap(
 
     admin_group = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
     admin_members = user_group_members_repo().list_members_for_group(admin_group["id"]) if admin_group else []
+    admin_members = admin_members + list_super_admin_members()
     admin_exists = any(m.get("email") != SCHEDULER_USER_EMAIL for m in admin_members)
     users_with_password = [u for u in existing if u.get("password_hash")]
 
@@ -287,6 +265,10 @@ async def bootstrap(
             source="system_seed",
             added_by="auth.bootstrap",
         )
+    try:
+        add_super_admin_member(user_id, "system_seed", "auth.bootstrap")
+    except SuperAdminGroupUnavailable:
+        logger.error("bootstrap user %s was not made a super admin: the Super Admin group name is taken", user_id)
 
     # Issue #748: also grant Everyone. Bootstrap is a first-install flow that runs
     # for both the create and activate-existing-seed branches above, so this
@@ -433,3 +415,42 @@ async def refresh_groups(
         removed=removed,
         current=current,
     )
+
+
+@router.post("/ops-export/provision", response_model=OpsExportSetupResult)
+@_rate_limiter.limit("3/minute")
+def ops_export_provision(request: Request, body: OpsExportSetupBody, _repo=Depends(ops_export_repo_dependency)):
+    """Configure the ops export on this instance, authenticated by the
+    instance's `X-Bootstrap-Token` (the same operator secret as the bootstrap
+    escape hatch). Creates no account and no session. It writes the destination
+    settings and the Storage token, marks the instance provisioned and queues
+    the first run; `ops_export.enabled` is set to true only when the instance
+    has never stated a value, so an admin's `false` is never overwritten
+    (`409 opted_out`)."""
+    from src.audit_helpers import log_safe
+    from src.ops_export import provision, status
+
+    if not provision.bootstrap_token_matches(request.headers.get("x-bootstrap-token", "")):
+        raise HTTPException(status_code=403, detail={"error": "forbidden"})
+    try:
+        result = provision.provision(
+            endpoint=body.endpoint,
+            bucket=body.bucket,
+            instance_slug=body.instance_slug,
+            token=body.token,
+            interval_hours=body.interval_hours,
+        )
+    except provision.Refused as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail()) from exc
+    log_safe(
+        user_id=None,
+        action="ops_export.provisioned",
+        resource="ops_export",
+        params={
+            "endpoint_host": urlsplit(body.endpoint).hostname,
+            "bucket": body.bucket,
+            "enabled_by_provision": result["enabled_by_provision"],
+        },
+        client_kind="api",
+    )
+    return {**result, "status": status.build()}

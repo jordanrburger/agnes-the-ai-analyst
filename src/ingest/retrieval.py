@@ -60,9 +60,6 @@ DB fetch order, not relevance. Fixed by:
 1. IDF-weighting the lexical score over the in-memory candidate set (a chunk
    matching a term unique to it outweighs one matching only terms common to
    most candidates), normalized to the query's total IDF mass.
-2. Min-max normalizing each component (lexical, cosine) across the candidate
-   set before the fixed 0.5/0.5 blend, so a noisy/degenerate component can't
-   silently dominate.
 3. A stable ``(-score, chunk_id)`` sort key, so equal-scoring chunks resolve
    deterministically instead of by DB fetch order.
 4. A calibrated ``confidence`` ("high"/"medium"/"low") derived from the
@@ -124,6 +121,30 @@ def _max_candidate_chunks() -> int:
         return n if n > 0 else _DEFAULT_MAX_CANDIDATE_CHUNKS
     except Exception:
         return _DEFAULT_MAX_CANDIDATE_CHUNKS
+
+
+_DEFAULT_MIN_LEXICAL = 0.3
+_DEFAULT_MIN_COSINE = 0.58
+
+
+def _float_setting(key: str, default: float) -> float:
+    try:
+        from app.instance_config import get_value
+
+        v = get_value("knowledge", "retrieval", key, default=default)
+        n = float(v) if v is not None else default
+        return n if 0.0 <= n <= 1.0 else default
+    except Exception:
+        return default
+
+
+def relevance_floor_enabled() -> bool:
+    try:
+        from app.switches import switch_value
+
+        return bool(switch_value("knowledge_search_relevance_floor"))
+    except Exception:
+        return False
 
 
 class SearchResults(list):
@@ -400,6 +421,7 @@ def rank_chunks(
     *,
     k: int = 10,
     q_vec: Any = _Q_VEC_UNSET,
+    relevance_floor: bool | None = None,
 ) -> tuple[list[tuple[float, dict[str, Any]]], str]:
     """Score+rank a candidate chunk set (the #756 hybrid pipeline).
 
@@ -436,19 +458,29 @@ def rank_chunks(
                 vec_raw[i] = max(0.0, _cosine(q_vec, list(emb)))
 
     lex_norm = _minmax_normalize(lex_raw)
-    vec_norm = _minmax_normalize(vec_raw) if q_vec is not None else None
 
     fused: list[float] = []
     for i in range(len(chunks)):
-        if vec_norm is not None:
-            fused.append(0.5 * lex_norm[i] + 0.5 * vec_norm[i])
+        if q_vec is not None:
+            fused.append(0.5 * lex_norm[i] + 0.5 * vec_raw[i])
         else:
             fused.append(lex_norm[i])
 
     # Keep only candidates with a real signal (raw, not normalized — the
     # degenerate all-zero-becomes-uniform case in `_minmax_normalize` must
     # never resurrect a chunk with no actual lexical or vector match).
-    scored = [(fused[i], ch) for i, ch in enumerate(chunks) if lex_raw[i] > 0 or vec_raw[i] > 0]
+    if relevance_floor_enabled() if relevance_floor is None else relevance_floor:
+        content_terms = q_terms - _QUERY_STOP_TOKENS
+        lex_content = _lexical_scores(content_terms, texts)
+        min_lexical = _float_setting("min_lexical", _DEFAULT_MIN_LEXICAL)
+        min_cosine = _float_setting("min_cosine", _DEFAULT_MIN_COSINE)
+        if q_vec is None:
+            relevant = [lex_content[i] > 0 for i in range(len(chunks))]
+        else:
+            relevant = [lex_content[i] >= min_lexical or vec_raw[i] >= min_cosine for i in range(len(chunks))]
+    else:
+        relevant = [lex_raw[i] > 0 or vec_raw[i] > 0 for i in range(len(chunks))]
+    scored = [(fused[i], ch) for i, ch in enumerate(chunks) if relevant[i] and (lex_raw[i] > 0 or vec_raw[i] > 0)]
     # Deterministic ordering: fused score descending, then chunk id ascending
     # as a stable tie-break — no longer dependent on DB fetch order (#756).
     scored.sort(key=lambda x: (-x[0], str(x[1].get("id") or "")))

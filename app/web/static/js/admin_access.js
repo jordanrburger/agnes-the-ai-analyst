@@ -155,6 +155,20 @@
   const cssEsc = (v) => (window.CSS && CSS.escape ? CSS.escape(String(v)) : String(v));
   const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;")
     .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const STATUS_SHAPE = { "needs-you": "triangle-alert", stuck: "triangle-alert", failed: "octagon-alert", running: "loader-circle" };
+  const STATUS_COLOR = { "needs-you": "warning", stuck: "warning", failed: "destructive", running: "info", ready: "success" };
+  const sentence = (word) => {
+    const text = String(word || "").replace(/_/g, " ").trim();
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  };
+  const statusMark = (tone, label, title) => {
+    const shape = STATUS_SHAPE[tone];
+    const mark = shape
+      ? `<svg class="ds-icon status-mark__shape${tone === "running" ? " status-mark__spin" : ""}" aria-hidden="true"><use href="#${shape}"/></svg>`
+      : "";
+    return `<span class="status-mark" data-tone="${tone}" data-color="${STATUS_COLOR[tone] || "neutral"}"${
+      title ? ` title="${esc(title)}"` : ""}>${mark}<span class="status-mark__label">${esc(label)}</span></span>`;
+  };
   // datetime.js is loaded `defer`, so window.AgnesTime does not exist until
   // parsing finishes — but boot() starts its fetch during parse. On a cold
   // load the overview endpoint can answer first, and reaching through an
@@ -820,6 +834,7 @@
     corpus_file: "file", knowledge_digest: "digest", data_app: "app",
     table: "table", marketplace_plugin: "plugin", store_entity: "skill",
     agent: "agent", chat: "chat", slack_channel: "slack", mcp_source: "mcp",
+    data_app_authoring: "apps",
   };
   const kindWord = (t) => KIND_WORD[t.type_key] || t.type_display;
 
@@ -864,7 +879,7 @@
   const waitingForAgent = (aid) => stillWaiting().filter((r) => r.resource_id === aid);
   const sharesWaiting = (n) => `${n} ${n === 1 ? "share" : "shares"} waiting`;
   const waitingTag = (n) => (n
-    ? `<span class="ax-gs__wait">${sharesWaiting(n)}</span>`
+    ? `<span class="ax-gs__wait">${statusMark("needs-you", sharesWaiting(n))}</span>`
     : "");
   const requestHref = (req) => `${SHARE_REQUESTS_PAGE}#request-${encodeURIComponent(req.id)}`;
   const reviewLink = (req) => {
@@ -878,7 +893,7 @@
     const n = waitingForGroup(gid).length;
     return n
       ? `<button type="button" class="ax-gs__wait" data-wait-jump="${esc(gid)}"
-          aria-label="${esc(sharesWaiting(n))}, show them">${n} waiting</button>`
+          aria-label="${esc(sharesWaiting(n))}, show them">${statusMark("needs-you", `${n} waiting`)}</button>`
       : "";
   };
   const agoWords = (iso) => {
@@ -1110,7 +1125,7 @@
           <span class="ax-gs__id ax-gs__id--g">
             <span class="ax-gs__line">
               <span class="ax-g__name">${esc(label)}</span>
-              ${origin !== "custom" ? `<span class="ax-orig ax-orig--${esc(origin)}">${esc(origin.replace("_", " "))}</span>` : ""}
+              ${origin !== "custom" ? `<span class="ax-orig ax-orig--${esc(origin)}">${esc(sentence(origin))}</span>` : ""}
               <span class="ax-gs__reach">${esc(meta)}</span>
               ${waitingChip(g.id)}
               ${q && !nameHit(g) ? `<span class="ax-gs__why">${
@@ -1196,7 +1211,7 @@
           <span class="ax-gs__id ax-gs__id--g">
             <span class="ax-gs__line">
               <span class="ax-g__name">Everyone</span>
-              <span class="ax-orig ax-orig--system">audience</span>
+              <span class="ax-orig ax-orig--system">Audience</span>
               <span class="ax-gs__reach">every account · ${grants} granted</span>
               ${waitingChip(cid)}
             </span>
@@ -1247,7 +1262,7 @@
 
     const orig = el("ax-what-origin");
     const origin = group && group.origin ? group.origin : "";
-    orig.textContent = origin ? origin.replace("_", " ") : "";
+    orig.textContent = origin ? sentence(origin) : "";
     orig.className = "ax-orig" + (origin ? ` ax-orig--${origin}` : "");
     orig.hidden = !origin;
 
@@ -1701,7 +1716,7 @@
         <span class="ax-r__nm"><code>${esc(g.resource_id)}</code>
           <span class="ax-r__d">${detail}</span>
         </span>
-        <span class="ax-r__ctl"><span class="ax-chip warn">${chipLabel}</span></span>
+        <span class="ax-r__ctl">${statusMark("needs-you", chipLabel)}</span>
         <span class="ax-r__rd ax-r__manage">${manageCell({
           typeKey: "data_package", resourceId: g.resource_id, managedBy: g.managed_by,
         })}</span>
@@ -1714,7 +1729,7 @@
       .map((r) => `
       <div class="ax-r ax-r--waiting" data-type="agent" data-rid="${esc(r.resource_id)}">
         ${kindTag(agentType)}
-        <span class="ax-r__nm">${esc(r.resource_name)} <span class="ax-chip warn ax-chip--inline">Waiting</span>
+        <span class="ax-r__nm">${esc(r.resource_name)} ${statusMark("needs-you", "Waiting")}
           <span class="ax-r__d">${askedLine(r)}</span>
         </span>
         <span class="ax-r__ctl"></span>
@@ -1805,8 +1820,53 @@
            Nobody in it can reach anything until something is added.</div>
            ${addRow}
          </div>`);
-    host.innerHTML = painted;
+    host.innerHTML = capsStripHtml() + painted;
     paintBucketBoxes();
+  }
+
+  const CAPABILITY_ID = "data_app_authoring";
+  function capabilityGrant(groupId) {
+    return (overview.grants || []).find((g) => g.group_id === groupId && g.resource_type === CAPABILITY_ID);
+  }
+  function capsStripHtml() {
+    if (!selectedGroup || selectedGroup === everyoneGroupId()) return "";
+    const on = !!capabilityGrant(selectedGroup);
+    return `
+      <div class="ax-caps" data-caps>
+        <div class="ax-caps__txt"><strong>Can build apps</strong>
+          <span>Create, push and deploy data apps. Opening an app is granted per app.</span></div>
+        <button type="button" class="ax-caps__tog${on ? " is-on" : ""}" role="switch" aria-checked="${on}"
+                data-cap-toggle="${CAPABILITY_ID}" data-cap-group="${esc(selectedGroup)}" aria-label="Can build apps"></button>
+      </div>`;
+  }
+  async function toggleCapability(groupId) {
+    const held = capabilityGrant(groupId);
+    try {
+      if (held) await deleteGrant(held);
+      else await writeGrant(CAPABILITY_ID, CAPABILITY_ID, "available", groupId);
+      toast(held ? "That group can no longer build apps." : "That group can now build apps.", true);
+    } catch (err) {
+      if (err.message !== "changed_elsewhere") toast(err.message || "Could not change that.", false);
+    }
+    await repaint();
+    paintCapabilityPanel();
+  }
+  function paintCapabilityPanel() {
+    const host = document.getElementById("ax-cap-panel");
+    if (!host) return;
+    if (new URLSearchParams(location.search).get("capability") !== CAPABILITY_ID) { host.hidden = true; return; }
+    const groups = (overview.groups || []).filter((g) => !g.is_system && !g.is_everyone);
+    host.hidden = false;
+    host.innerHTML = `
+      <div class="ax-cap-panel">
+        <span class="ax-cap-panel__lbl">Who can build apps</span>
+        ${groups.length ? groups.map((g) => {
+          const on = !!capabilityGrant(g.id);
+          return `<button type="button" class="ax-cap-chip${on ? " is-on" : ""}" aria-pressed="${on}"
+            data-cap-toggle="${CAPABILITY_ID}" data-cap-group="${esc(g.id)}">${on ? "✓ " : ""}${esc(titleOf(g))}</button>`;
+        }).join("") : `<span class="ax-cap-panel__none">No groups yet.</span>`}
+        <a class="ax-cap-panel__x" href="?" aria-label="Close">×</a>
+      </div>`;
   }
 
   /* `indeterminate` is a DOM property, not an attribute — it cannot be set
@@ -2746,8 +2806,8 @@
      a tab that could not match them and bundles on a tab that had none. It
      now says what THIS lens searches. */
   const FIND_PLACEHOLDER = {
-    group: "Search groups, what they hold, or people in them…",
-    resource: "Search resources by name, id or block…",
+    group: "Search groups…",
+    resource: "Search resources…",
     person: "Search people…",
   };
   /* `LEDE` stood here — one sentence per lens, rendered under the strip.
@@ -2903,8 +2963,11 @@
     if (viewMode !== "resource" && facetOn("reach")) facets.get("reach").clear();
 
     const wrap = btn.closest(".ax-filter");
+    if (wrap) wrap.hidden = false;
+    btn.disabled = viewMode === "person";
     if (viewMode === "person") {
-      if (wrap) wrap.hidden = true;
+      menu.hidden = true;
+      btn.setAttribute("aria-expanded", "false");
       chips.hidden = true;
       return;
     }
@@ -3325,6 +3388,7 @@
     await renderMembers();
     bindFind();
     renderResources();
+    paintCapabilityPanel();
   }
 
   //: Repaint whatever view is on. Grant writes happen in both.
@@ -3603,7 +3667,7 @@
           : g ? memberLabel(g.member_count ?? 0) : "";
         return `
       <div class="ax-r ax-r--waiting" data-type="agent" data-rid="${esc(r.i.resource_id)}" data-gid="${esc(req.requested_group_id)}">
-        <span class="ax-r__nm ax-r__nm--g">${AgnesKindGlyph.groupTile()}<span title="${esc(label)}">${esc(label)}</span> <span class="ax-chip warn ax-chip--inline">Waiting</span></span>
+        <span class="ax-r__nm ax-r__nm--g">${AgnesKindGlyph.groupTile()}<span title="${esc(label)}">${esc(label)}</span> ${statusMark("needs-you", "Waiting")}</span>
         <span class="ax-r__d">${detail ? `${esc(detail)}<span class="ax-r__sep"> · </span>` : ""}<span class="ax-r__who">${askedLine(req)}</span></span>
         <span class="ax-r__ctl"></span>
         <span class="ax-r__rd ax-r__manage">${reviewLink(req)}</span>
@@ -3832,7 +3896,7 @@
           ${(() => {
             const n = nobody.filter((r) => r.t.type_key === "agent"
               && waitingForAgent(r.i.resource_id).length).length;
-            return n ? `<span class="ax-gs__wait">${n} ${n === 1 ? "agent has" : "agents have"} a share waiting, listed first</span>` : "";
+            return n ? `<span class="ax-gs__wait">${statusMark("needs-you", `${n} ${n === 1 ? "agent has" : "agents have"} a share waiting, listed first`)}</span>` : "";
           })()}
           <span class="ax-nobody__more">${nobodyOpen ? "Hide" : "Show them"}</span>
         </summary>
@@ -4099,6 +4163,12 @@
       return;
     }
 
+    const capToggle = e.target.closest("[data-cap-toggle]");
+    if (capToggle) {
+      toggleCapability(capToggle.dataset.capGroup);
+      return;
+    }
+
     if (e.target.closest("[data-add-grant]")) {
       if (selectedGroup) openPicker(selectedGroup);
       return;
@@ -4169,6 +4239,12 @@
     const byBtn = e.target.closest("[data-by]");
     if (byBtn) {
       const next = _normalizeBy(byBtn.dataset.by) || "group";
+      if (next === "resource") {
+        const carried = new URLSearchParams(window.location.search);
+        carried.set("by", "resource");
+        window.location.assign(`/admin/access?${carried.toString()}`);
+        return;
+      }
       if (next !== viewMode) {
         viewMode = next;
         // The view rides the URL, so a link can hand someone the direction
@@ -4181,6 +4257,8 @@
         if (viewMode === "person") loadUsers();
         paintTabState();
         await repaint();
+        const strip = el("ax-by");
+        if (strip && document.documentElement.dataset.look === "next" && strip.getBoundingClientRect().top < 0) strip.scrollIntoView({ block: "start" });
       }
       return;
     }
@@ -4962,7 +5040,7 @@
       return paintGroupPicker(els);
     }
     const cands = pickerCandidates();
-    const families = overview.families || [];
+    const families = [...(overview.families || [])].sort((a, b) => (b.key === "capability") - (a.key === "capability"));
     const total = [...cands.values()].reduce((n, a) => n + a.length, 0);
     if (!total) {
       els.list.innerHTML = pickerState.q
@@ -5635,10 +5713,10 @@
     const grantedBands = preview.sections.map((sec) => {
       const rows = (sec.items || []).map((it) => {
         const state = it.requirement === "required"
-          ? `<span class="ax-chip ok" title="${esc(WORDS.tier_automatic_help)}">Automatic — set by you</span>`
+          ? statusMark("ready", "Automatic — set by you", WORDS.tier_automatic_help)
           : it.in_stack
-            ? `<span class="ax-chip ok" title="${it.materialized ? "In their Library, and downloaded on their next pull" : "In their Library"}">In their Library</span>`
-            : `<span class="ax-chip info" title="${esc(WORDS.tier_optional_help)}">Optional — no local copy yet</span>`;
+            ? statusMark("ready", "In their Library", it.materialized ? "In their Library, and downloaded on their next pull" : "In their Library")
+            : statusMark("draft", "Optional — no local copy yet", WORDS.tier_optional_help);
         const href = previewHref(sec.kind, it);
         const name = href ? `<a href="${esc(href)}">${esc(it.name)}</a>` : esc(it.name);
         return row(name, viaText(sec.kind, it.id), state);
@@ -5686,8 +5764,8 @@
         // person — they reach it regardless, and saying "cannot use" to one
         // was the loudest wrong answer on a page about who reaches what.
         const state = isAdmin
-          ? `<span class="ax-chip info" title="Granted to no group at all. This person reaches it as an admin; nobody else does.">Granted to nobody</span>`
-          : `<span class="ax-chip no" title="No group this person is in has been granted this package.">No group of theirs</span>`;
+          ? statusMark("draft", "Granted to nobody", "Granted to no group at all. This person reaches it as an admin; nobody else does.")
+          : statusMark("unavailable", "No group of theirs", "No group this person is in has been granted this package.");
         return row(`<a href="${esc(href)}">${esc(p.name)}</a>`, "", state);
       }).join("");
       // Never a silent cut: the count in the label is the true one and the
@@ -5722,7 +5800,7 @@
           viaText("data_package", p.resource_id) || (g0
             ? `<span class="ax-preview__via">via ${esc(g0.group_name || g0.group_id)}</span>`
             : ""),
-          `<span class="ax-chip warn" title="A grant still points at this id, but nothing this page can list answers to it — the package was deleted, or it is private to its owner. Open the group to remove the grant.">Deleted or unlisted</span>`,
+          statusMark("needs-you", "Deleted or unlisted", "A grant still points at this id, but nothing this page can list answers to it — the package was deleted, or it is private to its owner. Open the group to remove the grant."),
         );
       }).join("");
       gaps += band("Dangling grants", dangling.length, rows, "", " ax-preview__band--gap");

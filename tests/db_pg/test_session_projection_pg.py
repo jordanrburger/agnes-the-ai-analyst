@@ -281,3 +281,23 @@ def test_the_session_key(client_session_id, expected):
 
     hashed = f"telemetry/{hashlib.sha256(client_session_id.encode()).hexdigest()[:32]}.jsonl"
     assert session_file_for(client_session_id) == (expected or hashed)
+
+
+def test_a_private_mark_queues_one_batch_purge_that_the_worker_runs(pg_factories):
+    from app.worker.kinds_private_batch_purge import KIND, enqueue_batch_purge, run_private_batch_purge
+    from app.worker.registry import Deferred
+    from src.repositories import client_sessions_repo
+
+    sid = _ingest(pg_factories, "claude_rich", PERSON)
+    client_session_id = client_sessions_repo().get(sid)["client_session_id"]
+    mark = client_sessions_repo().mark_private(client_session_id, "u-anna")
+    assert enqueue_batch_purge(client_session_id, "u-anna", mark.batches_since) is True
+    assert enqueue_batch_purge(client_session_id, "u-anna", mark.batches_since) is False
+    [(payload,)] = _all(pg_factories, "select payload_json from jobs where kind = :k", k=KIND)
+
+    with pg_factories.begin() as conn:
+        conn.execute(sa.text("select pg_advisory_xact_lock(7301302, 0)"))
+        assert isinstance(run_private_batch_purge(json.loads(payload)), Deferred)
+
+    assert run_private_batch_purge(json.loads(payload))["deleted"] > 0
+    assert _all(pg_factories, "select count(*) from telemetry_batches") == [(0,)]

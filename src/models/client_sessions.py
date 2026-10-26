@@ -18,7 +18,7 @@ from sqlalchemy import (
     false,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -109,8 +109,17 @@ class TelemetryBatch(Base):
     token_id: Mapped[str | None] = mapped_column(String, nullable=True)
     owner_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
     body: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    session_refs: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
 
-    __table_args__ = ({"postgresql_partition_by": "RANGE (received_on)"},)
+    __table_args__ = (
+        Index(
+            "ix_telemetry_batches_session_refs",
+            "session_refs",
+            postgresql_using="gin",
+            postgresql_where=text("session_refs IS NOT NULL"),
+        ),
+        {"postgresql_partition_by": "RANGE (received_on)"},
+    )
 
 
 class PrivateClientSession(Base):
@@ -119,5 +128,6 @@ class PrivateClientSession(Base):
     client_session_id: Mapped[str] = mapped_column(String, primary_key=True)
     user_id: Mapped[str] = mapped_column(String, primary_key=True)
     marked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    batches_purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (Index("ix_private_client_sessions_user", "user_id"),)

@@ -54,7 +54,7 @@ DETACH_BODY = {"confirm_detach": True}
 DETACH_UNAVAILABLE = ((501, "requires_postgres_backend"),)
 UPLOAD_KIND = "upload"
 UPLOAD_PROVENANCE = "ossie_upload"
-RUN_PREFIX_RE = re.compile(r"^rcqa-[A-Za-z0-9]+-$")
+RUN_PREFIX_RE = re.compile(r"^rcqa-(?:(?![gG][hH]-)[A-Za-z0-9]+|gh-[0-9]+-[0-9]+(?:-baseline)?)-$")
 
 
 class PurgeError(RuntimeError):
@@ -180,7 +180,7 @@ def _design_systems(admin: RemoteClient, prefix: str) -> list[Resource]:
     return [
         Resource(f"design system {row.get('slug')} ({row['id']})", f"{DESIGN_SYSTEMS_PATH}/{row['id']}")
         for row in rows
-        if _prefixed(prefix, row.get("slug"), row.get("owner_email"))
+        if _prefixed(prefix, row.get("slug"), row.get("name"), row.get("owner_email"))
     ]
 
 
@@ -397,8 +397,8 @@ def _remove(admin: RemoteClient, resource: Resource) -> httpx.Response:
 def purge(admin: RemoteClient, prefix: str) -> PurgeResult:
     if not RUN_PREFIX_RE.match(prefix):
         raise PurgeError(
-            f"refusing to purge with prefix {prefix!r}: the run id must be letters and digits only, "
-            "so that no other run's prefix starts with it"
+            f"refusing to purge with prefix {prefix!r}: the run id must be letters and digits only, or a "
+            "workflow's gh-<run id>-<attempt>[-baseline] (never gh alone), so that no other run's prefix starts with it"
         )
     result = PurgeResult()
     deferred: dict[str, str] = {}
@@ -457,7 +457,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"purge: {MISSING_ENV_REASON}", file=sys.stderr)
         return EXIT_UNUSABLE
     if not RUN_PREFIX_RE.match(cfg.prefix):
-        print(f"purge: {ENV_RUN_ID} must be letters and digits only, got {cfg.run_id!r}", file=sys.stderr)
+        print(
+            f"purge: {ENV_RUN_ID} must be letters and digits only, or gh-<run id>-<attempt>, got {cfg.run_id!r}",
+            file=sys.stderr,
+        )
         return EXIT_UNUSABLE
     with RemoteClient(cfg.base_url, cfg.admin_token, cfg.http_timeout_s, label="admin") as admin:
         try:

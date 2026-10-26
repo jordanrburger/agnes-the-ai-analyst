@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime, timedelta, timezone
 import pytest
 import sqlalchemy as sa
 
+from src.repositories.usage_turns_pg import refresh_turn_days_in
 from src.session_telemetry.events import make_event
 from tests._wait import wait_until
 
@@ -245,9 +246,9 @@ def test_an_owner_change_without_new_events_advances_the_revision(repo):
     from src.repositories.client_sessions_pg import Owner
 
     repo.append(_turn(), source="telemetry", owner=Owner("u1", "client", "id1"), received_at=T0)
-    [result] = repo.append(_turn(), source="telemetry", owner=Owner("u2", "token"), received_at=T0)
+    [result] = repo.append(_turn(), source="telemetry", owner=Owner("u1", "token"), received_at=T0)
     assert result.inserted == 0 and result.changed and result.revision == 2
-    [again] = repo.append(_turn(), source="telemetry", owner=Owner("u2", "token"), received_at=T0)
+    [again] = repo.append(_turn(), source="telemetry", owner=Owner("u1", "token"), received_at=T0)
     assert not again.changed and again.revision == 2
 
 
@@ -268,10 +269,30 @@ def test_a_session_without_an_owner_takes_the_first_one(repo):
 
 @pytest.mark.parametrize("weak", ["management", "client", "admin"])
 @pytest.mark.parametrize("strong", ["token", "upload"])
-def test_a_verified_owner_replaces_a_claimed_or_assigned_one_whole(repo, weak, strong):
+def test_a_verified_owner_confirms_their_own_claimed_or_assigned_session(repo, weak, strong):
     from src.repositories.client_sessions_pg import Owner
 
-    assert _owner_after(repo, Owner("u1", weak, "id1"), Owner("u2", strong)) == ("u2", strong, None)
+    assert _owner_after(repo, Owner("u1", weak, "id1"), Owner("u1", strong)) == ("u1", strong, None)
+
+
+@pytest.mark.parametrize(
+    "current",
+    [("u1", "management", "id1"), ("u1", "client", "id1"), ("u1", "admin", "id1"), (None, None, "id1"), None],
+)
+def test_a_token_cannot_take_over_another_persons_session_by_its_id(repo, current):
+    from src.repositories.client_sessions_pg import Owner, SessionOwnerConflict
+
+    repo.append(_turn()[:1], source="telemetry", owner=Owner(*current) if current else None, received_at=T0)
+    with pytest.raises(SessionOwnerConflict):
+        repo.append(_turn()[1:], source="telemetry", owner=Owner("u2", "token"), received_at=T0)
+    assert repo.find("claude_code", "s1")["owner_user_id"] == (current[0] if current else None)
+
+
+@pytest.mark.parametrize("weak", ["management", "client", "admin"])
+def test_an_upload_of_the_transcript_adopts_a_claimed_or_assigned_session(repo, weak):
+    from src.repositories.client_sessions_pg import Owner
+
+    assert _owner_after(repo, Owner("u1", weak, "id1"), Owner("u2", "upload")) == ("u2", "upload", None)
 
 
 def test_a_verified_owner_is_kept_for_the_same_user(repo):
@@ -633,8 +654,24 @@ def test_purge_owner_removes_sessions_events_and_batches(repo, pg_engine_with_sc
     gone_id = repo.find("claude_code", "p1")["id"]
     repo.ensure_day(T0)
     with pg_engine_with_schema.begin() as conn:
-        repo.insert_batch_in(conn, received_at=T0, signal="logs", token_id=None, owner_user_id="u-gone", body=b"x")
-        repo.insert_batch_in(conn, received_at=T0, signal="logs", token_id=None, owner_user_id="u-stays", body=b"y")
+        repo.insert_batch_in(
+            conn,
+            received_at=T0,
+            signal="logs",
+            token_id=None,
+            owner_user_id="u-gone",
+            body=b"x",
+            session_refs=[repo.find("claude_code", "p1")["id"]],
+        )
+        repo.insert_batch_in(
+            conn,
+            received_at=T0,
+            signal="logs",
+            token_id=None,
+            owner_user_id="u-stays",
+            body=b"y",
+            session_refs=[repo.find("claude_code", "p2")["id"]],
+        )
     assert repo.purge_owner("u-gone") == 1
     assert repo.find("claude_code", "p1") is None and repo.find("claude_code", "p2") is not None
     assert repo.events(gone_id) == [] and _events_in(pg_engine_with_schema, "p2") == 5
@@ -812,6 +849,7 @@ def _projected(engine, key: str) -> None:
             sa.text("insert into usage_turns (id, session_file, turn_uuid) values (:i, :k, 't1')"),
             {"i": f"turn-{key}", "k": key},
         )
+        refresh_turn_days_in(conn, [key])
         conn.execute(
             sa.text(
                 "insert into usage_events (id, session_id, session_file, username, event_type, source, "
@@ -828,6 +866,7 @@ def _projected_count(engine, key: str) -> int:
             for t in (
                 "usage_session_summary",
                 "usage_turns",
+                "usage_turn_days",
                 "usage_events",
                 "session_annotations",
                 "session_processor_state",
@@ -887,8 +926,8 @@ def test_prune_deletes_the_projected_rows_of_the_sessions_it_removes(repo, pg_en
     _projected(pg_engine_with_schema, "u1/upload.jsonl")
     assert repo.prune_sessions(1, now=T0) == 1
     assert _projected_count(pg_engine_with_schema, "telemetry/dead.jsonl") == 0
-    assert _projected_count(pg_engine_with_schema, "telemetry/live.jsonl") == 5
-    assert _projected_count(pg_engine_with_schema, "u1/upload.jsonl") == 5
+    assert _projected_count(pg_engine_with_schema, "telemetry/live.jsonl") == 6
+    assert _projected_count(pg_engine_with_schema, "u1/upload.jsonl") == 6
 
 
 def test_purge_owner_deletes_the_projected_rows_of_the_owners_sessions(repo, pg_engine_with_schema):
@@ -903,7 +942,7 @@ def test_purge_owner_deletes_the_projected_rows_of_the_owners_sessions(repo, pg_
         _projected(pg_engine_with_schema, f"telemetry/{name}.jsonl")
     assert repo.purge_owner("u-gone") == 1
     assert _projected_count(pg_engine_with_schema, "telemetry/p1.jsonl") == 0
-    assert _projected_count(pg_engine_with_schema, "telemetry/p2.jsonl") == 5
+    assert _projected_count(pg_engine_with_schema, "telemetry/p2.jsonl") == 6
 
 
 def test_ingest_status_counts_a_session_that_also_has_an_uploaded_summary(repo, pg_engine_with_schema):
@@ -1067,7 +1106,7 @@ def test_adopting_a_key_clears_the_old_projection_and_moves_its_annotation(repo,
     assert repo.adopt_legacy_key(sid, "u1/a1.jsonl") == "u1/a1.jsonl"
     session = repo.get(sid)
     assert session["legacy_key"] == "u1/a1.jsonl" and session["projected_revision"] is None
-    for table in ("usage_session_summary", "usage_turns", "usage_events"):
+    for table in ("usage_session_summary", "usage_turns", "usage_turn_days", "usage_events"):
         assert _rows(pg_engine_with_schema, table, "telemetry/a1.jsonl") == 0
     assert _rows(pg_engine_with_schema, "session_annotations", "u1/a1.jsonl") == 1
     assert _rows(pg_engine_with_schema, "session_annotations", "telemetry/a1.jsonl") == 0

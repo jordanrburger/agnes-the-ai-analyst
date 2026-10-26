@@ -8,6 +8,7 @@ export interface CodeBlockProps {
   id?: string
   compareTo?: string
   tooLarge?: string
+  wrap?: boolean
 }
 
 const MARK = { same: '  ', added: '+ ', removed: '- ' } as const
@@ -47,6 +48,7 @@ export function CodeBlock({
   id,
   compareTo,
   tooLarge = 'Too many lines to compare here.',
+  wrap = false,
 }: CodeBlockProps) {
   const ref = useRef<HTMLPreElement>(null)
   const [moreRight, setMoreRight] = useState(false)
@@ -92,6 +94,7 @@ export function CodeBlock({
           id={preId}
           className="pattern-code__pre"
           data-expanded={expanded ? 'true' : 'false'}
+          data-wrap={wrap ? 'true' : 'false'}
           role="region"
           aria-label={label}
           tabIndex={scrollable ? 0 : undefined}

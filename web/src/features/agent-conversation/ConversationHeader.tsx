@@ -1,20 +1,26 @@
 import { Button, DropdownMenu } from '@keboola/design'
 import { CheckIcon, ChevronDownIcon, PanelRightIcon } from '@keboola/design/icons'
-import { useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { OverflowMenu, useNarrow, type OverflowMenuItem } from '../../patterns'
+import { OverflowMenu, StatusMark, useNarrow, type OverflowMenuItem } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { ApiError } from '../../api/errors'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { useLookNext } from '../../patterns/look'
+import { useAvatarLife } from '../../patterns/motion'
 import {
   agentDisplayName,
   agentStatus,
   builderHref,
+  faceState,
+  rowStatus,
   isRecipient,
   isUnpublished,
+  runOutcome,
   type AgentIndexRow,
 } from '../agents-list/model'
 import type { ScheduleRow } from '../agent-schedules/types'
+import { canChangeLook } from '../agents-list/AgentLookDialog'
 import { conversationApi, DONE_TOPICS_KEY } from './api'
 import {
   historyLabel,
@@ -201,6 +207,51 @@ function pickConversation(detail: ConversationDetail, item: ConversationListItem
   else openSession(item.id, detail.agentId, item.archived)
 }
 
+function historyPainted(sessionId: string | null): boolean {
+  return (
+    window.parent === window ||
+    sessionId === null ||
+    (window as { __agnesPaintedChat?: string }).__agnesPaintedChat === sessionId
+  )
+}
+
+function useHistoryPainted(sessionId: string | null): boolean {
+  const [paintedId, setPaintedId] = useState<string | null>(null)
+  useEffect(() => {
+    const onRendered = (e: Event) => {
+      if ((e as CustomEvent<{ chatId?: string }>).detail?.chatId === sessionId)
+        setPaintedId(sessionId)
+    }
+    document.addEventListener('agnes:history-rendered', onRendered)
+    const fallback = window.setTimeout(() => setPaintedId(sessionId), 4000)
+    return () => {
+      document.removeEventListener('agnes:history-rendered', onRendered)
+      window.clearTimeout(fallback)
+    }
+  }, [sessionId])
+  return historyPainted(sessionId) || paintedId === sessionId
+}
+
+function useNewestMessage() {
+  const newest = useRef<HTMLElement | null>(null)
+  const [key, setKey] = useState<string | undefined>(undefined)
+  useEffect(() => {
+    const list = document.getElementById('chat-messages')
+    if (!list) return
+    const read = () => {
+      const all = list.querySelectorAll<HTMLElement>('article.msg')
+      const last = all[all.length - 1] ?? null
+      newest.current = last
+      setKey(last ? (last.dataset.messageId ?? String(all.length)) : undefined)
+    }
+    read()
+    const observer = new MutationObserver(read)
+    observer.observe(list, { childList: true })
+    return () => observer.disconnect()
+  }, [])
+  return { newest, key }
+}
+
 function pageDocument(): Document | null {
   try {
     return window.parent !== window ? window.parent.document : null
@@ -221,6 +272,8 @@ export function ConversationHeader({
   onDuplicate,
   onDelete,
   onTogglePanel,
+  onChangeLook,
+  parentTopics,
 }: {
   agent: AgentIndexRow
   brand: string
@@ -233,13 +286,25 @@ export function ConversationHeader({
   onDuplicate: () => void
   onDelete: () => void
   onTogglePanel?: () => void
+  onChangeLook?: () => void
+  parentTopics?: { items: TopicItem[] | null | undefined }
 }) {
   const recipient = isRecipient(agent)
   const owner = !recipient && agent.mine && agent.ownership.kind === 'mine'
   const phone = useNarrow()
+  const lookNext = useLookNext()
+  const message = useNewestMessage()
+  const life = useAvatarLife({
+    running: agent.running,
+    outcome: runOutcome(agent),
+    lookAt: message.newest,
+    lookKey: message.key,
+  })
+  const painted = useHistoryPainted(detail.sessionId)
   const list = useQuery({
     queryKey: [HISTORY_KEY, detail.agentId],
     queryFn: () => conversationApi.list(detail.agentId),
+    enabled: painted,
     retry: false,
   })
   const conversations: ConversationListItem[] = list.data?.items ?? []
@@ -254,13 +319,13 @@ export function ConversationHeader({
       detail.topic?.closed ?? null,
     ],
     queryFn: () => conversationApi.topics(detail.agentId),
-    enabled: withTopics,
+    enabled: withTopics && painted && !parentTopics,
     retry: false,
   })
   const doneQuery = useQuery({
     queryKey: [DONE_TOPICS_KEY, detail.agentId, detail.sessionId, detail.topic?.closed ?? null],
     queryFn: () => conversationApi.doneTopics(detail.agentId),
-    enabled: withTopics,
+    enabled: withTopics && painted,
     retry: false,
   })
   useEffect(() => {
@@ -277,11 +342,13 @@ export function ConversationHeader({
   }, [withTopics, queryClient, detail.agentId])
   const topics = !withTopics
     ? null
-    : topicsQuery.isSuccess
-      ? topicsQuery.data
-      : topicsQuery.isPending
-        ? undefined
-        : null
+    : parentTopics
+      ? parentTopics.items
+      : topicsQuery.isSuccess
+        ? topicsQuery.data
+        : topicsQuery.isPending
+          ? undefined
+          : null
   const hasHistory = conversations.length > 1
   const showSwitcher = (withTopics || hasHistory) && !listShown
   const topic = detail.topic
@@ -300,6 +367,9 @@ export function ConversationHeader({
     ...topicItems,
     ...(owner && named && agent.editable
       ? [{ label: 'Edit agent', href: builderHref(agent) }]
+      : []),
+    ...(owner && onChangeLook && canChangeLook(agent)
+      ? [{ label: 'Change look…', onSelect: onChangeLook }]
       : []),
     ...(owner && named ? [{ label: 'Save as template…', onSelect: onSaveTemplate }] : []),
     ...(named ? [{ label: 'Duplicate', onSelect: onDuplicate }] : []),
@@ -320,16 +390,39 @@ export function ConversationHeader({
 
   const name = agentDisplayName(agent, brand)
   const line = statusLine(agent, schedules, new Date(), phone)
+  const loud = isRecipient(agent) ? null : rowStatus(agent)
+  const said = line ? (
+    <>
+      {loud ? <StatusMark tone={loud.tone} bare /> : null}
+      {loud ? ' ' : null}
+      {line}
+    </>
+  ) : null
   return (
     <div className="agent-conv-header" data-tone={agentStatus(agent).tone}>
-      <AgentAvatar
-        seed={agent.id}
-        kind={agent.is_default ? 'default' : 'named'}
-        size={32}
-        state={agentStatus(agent).avatar}
-        flat={isUnpublished(agent)}
-        outline={isUnpublished(agent)}
-      />
+      {lookNext ? (
+        <span ref={life.ref} className={life.className}>
+          <AgentAvatar
+            seed={agent.id}
+            kind={agent.is_default ? 'default' : 'named'}
+            size={40}
+            state={faceState(agentStatus(agent))}
+            flat={isUnpublished(agent)}
+            outline={isUnpublished(agent)}
+            look={agent.avatar}
+          />
+        </span>
+      ) : (
+        <AgentAvatar
+          seed={agent.id}
+          kind={agent.is_default ? 'default' : 'named'}
+          size={32}
+          state={agentStatus(agent).avatar}
+          flat={isUnpublished(agent)}
+          outline={isUnpublished(agent)}
+          look={agent.avatar}
+        />
+      )}
       <div className="agent-conv-header__who">
         <h2 className="agent-conv-header__name">{name}</h2>
         {showSwitcher ? (
@@ -339,18 +432,19 @@ export function ConversationHeader({
               topics={topics}
               done={doneQuery.data ?? []}
               history={conversations}
-              onTopicsChanged={() =>
+              onTopicsChanged={() => {
                 void queryClient.invalidateQueries({ queryKey: [TOPICS_KEY, detail.agentId] })
-              }
+                pageDocument()?.dispatchEvent(new CustomEvent('agnes:agent-conversations-updated'))
+              }}
             />
-            {line && !detail.topic ? <p className="agent-conv-header__line">{line}</p> : null}
+            {line && !detail.topic ? <p className="agent-conv-header__line">{said}</p> : null}
           </div>
         ) : topic ? (
           <p className="agent-conv-header__line agent-conv-header__topic">
             {topic.closed ? `${topic.title} · Done` : topic.title}
           </p>
         ) : line ? (
-          <p className="agent-conv-header__line">{line}</p>
+          <p className="agent-conv-header__line">{said}</p>
         ) : null}
       </div>
       {detail.readOnly && !showSwitcher ? (

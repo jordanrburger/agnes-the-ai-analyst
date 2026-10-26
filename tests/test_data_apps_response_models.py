@@ -55,7 +55,11 @@ def test_data_app_out_keeps_every_field_serialize_returns():
     expected = {
         **_serialize(row, {"subdomain_base": ""}),
         "owner_email": "owner@example.com",
+        "owner_name": "Owner Person",
+        "visibility": "workspace",
+        "sent_to_me": False,
         "cover_url": None,
+        "visible_as_admin": False,
         "my_role": "owner",
         "can_edit": True,
         "opens_total": None,

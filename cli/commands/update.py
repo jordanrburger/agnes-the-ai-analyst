@@ -255,6 +255,12 @@ def _step_cli(*, quiet: bool, report: list[dict]) -> None:
         )
         return
 
+    relocation = su.relocate_out_of_package(quiet=quiet)
+    if relocation is not None:
+        status = relocation["status"] if relocation["status"] in ("staged", "deferred") else "error"
+        report.append({"stage": "cli", "status": status, "detail": relocation["detail"]})
+        return
+
     info = su._resolve_info(force=False)
     if isinstance(info, su._Redirected):
         # THIS is the unattended path: `agnes init` installs one detached
@@ -488,7 +494,7 @@ def _step_workspace_template(workspace: Path, *, server_url: str, token: str, re
             report.append({"stage": "env", "status": "error", "detail": f"{type(exc).__name__}: {exc}"})
         else:
             if env_path is not None:
-                report.append({"stage": "env", "status": "ok", "detail": f"wrote {env_path.name}"})
+                report.append({"stage": "env", "status": "ok", "detail": f"{env_path.name} matches the server"})
             else:
                 report.append(
                     {
@@ -739,7 +745,11 @@ def _step_global(*, report: list[dict], quiet: bool = False) -> None:
         {
             "stage": "global",
             "status": "error" if bad else "ok",
-            "detail": "; ".join(f"{r['stage']}={r['status']}" for r in sub_report),
+            "detail": "; ".join(
+                f"{r['stage']}={r['status']}"
+                + (f" ({r['detail']})" if r["status"] == "error" and r.get("detail") else "")
+                for r in sub_report
+            ),
         }
     )
 
@@ -790,7 +800,7 @@ def _step_telemetry(*, report: list[dict]) -> None:
     token_ok = record is not None and str(record.get("server") or "").rstrip("/") == server
     rows: list[dict] = []
     if isinstance(grants.get("claude-code"), dict):
-        row = telemetry_setup.apply_claude(server, force=False, previous=grants["claude-code"])
+        row = telemetry_setup.install_claude(server, force=False, previous=grants["claude-code"])
         if not token_ok and row["status"] in ("installed", "unchanged"):
             owner = (
                 f"the token belongs to {record.get('server') or 'another server'}"
@@ -868,26 +878,36 @@ def _step_content_export_policy(workspace: Path, *, report: list[dict]) -> None:
 
 def _step_private_removal(workspace: Path, *, report: list[dict]) -> None:
     from cli.commands.push import retract_pending_private
+    from cli.lib.removal_outcome import TIMEOUT
+
+    def add(status: str, detail: str) -> None:
+        report.append({"stage": "private-removal", "status": status, "detail": detail})
 
     outcome = retract_pending_private(workspace)
-    if not outcome:
+    if outcome is None:
+        add("skipped", "another push is running; removal is retried on the next update")
         return
-    if outcome["retracted"]:
-        report.append(
-            {
-                "stage": "private-removal",
-                "status": "ok",
-                "detail": f"{outcome['retracted']} private session(s) removed from the server",
-            }
+    unresolved: dict[str, list[dict]] = outcome["private_unresolved"]
+    removed = [sid for sid in outcome["private_removed"] if sid not in unresolved]
+    if removed:
+        add("ok", f"{len(removed)} private session(s) removed from the server")
+    causes = {
+        sid: [failure["cause"] for failure in failures if failure["kind"] != TIMEOUT]
+        for sid, failures in sorted(unresolved.items())
+    }
+    stuck = {sid: reasons for sid, reasons in causes.items() if reasons}
+    if stuck:
+        named = ", ".join(f"{sid} ({'; '.join(reasons)})" for sid, reasons in stuck.items())
+        add(
+            "error",
+            f"{len(stuck)} private session(s) still on the server: {named}; removal is retried by a later update",
         )
-    still_uploaded = outcome["retract_failed"] + outcome["retract_unsupported"]
-    if still_uploaded:
-        report.append(
-            {
-                "stage": "private-removal",
-                "status": "error",
-                "detail": f"{still_uploaded} private session(s) still on the server; removal is retried on the next update",
-            }
+    unconfirmed = [sid for sid in causes if sid not in stuck]
+    if unconfirmed:
+        add(
+            "warning",
+            f"{len(unconfirmed)} private session(s) not confirmed removed, the server did not answer in time: "
+            f"{', '.join(unconfirmed)}; checked again on the next update",
         )
 
 
@@ -1006,6 +1026,7 @@ def update(
             if not quiet and not as_json:
                 typer.echo("Another `agnes update` is already running — exiting.")
             raise typer.Exit(0)
+        started = _utc_stamp()
 
         # `agnes update` is the repair path, so read ALL persisted-config
         # values under the best-effort boundary: get_server_url/get_token AND
@@ -1122,6 +1143,7 @@ def update(
         _run_step("telemetry", lambda: _step_telemetry(report=report), report)
 
         entry = {
+            "started": started,
             "ts": _utc_stamp(),
             "agnes_version": _agnes_version(),
             "workspace": str(workspace) if workspace else None,

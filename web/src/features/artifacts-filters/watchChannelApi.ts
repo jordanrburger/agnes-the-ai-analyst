@@ -29,6 +29,20 @@ export const WATCH_CHANNEL_KEYS = {
 
 export const NEW_CHANNEL = '__new'
 
+export const AUTH_HEADER_HELP =
+  'For receivers that need their own key, for example Authorization: Bearer … Stored encrypted and never shown again.'
+
+export function authHeaderFrom(
+  name: string,
+  value: string,
+): { name: string; value: string } | null {
+  const n = name.trim()
+  if (!n && !value.trim()) return null
+  if (!n || !value.trim())
+    throw new Error('Fill in both the auth header name and its value, or leave both empty.')
+  return { name: n, value }
+}
+
 export const DEFAULT_INSTRUCTION =
   'When an artifact I watch changes, read the change, tell me in two sentences what changed and whether it affects me.'
 
@@ -86,7 +100,9 @@ export function describeChannel(c: WatchChannel): string {
     c.target_kind === 'agent'
       ? `your agent ${c.agent_slug ?? ''} → ${SURFACE_LABELS[c.deliver_to as Surface] ?? c.deliver_to}`
       : `a signed POST to ${c.url || 'your URL'}`
-  return `${target}, ${digestLabel(c.digest_minutes)}`
+  const header =
+    c.auth_header_set && c.auth_header_name ? `, auth header ${c.auth_header_name}` : ''
+  return `${target}${header}, ${digestLabel(c.digest_minutes)}`
 }
 
 export function channelItems(

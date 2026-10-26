@@ -1106,7 +1106,11 @@ terminal. Each connection's own `GET …/extraction/status` gains
 `provider_limit` (the active condition, if any, matching THAT connection's
 resolved facts provider) — the source card's facts line renders it as
 "paused: provider limit" in place of the ordinary "N pending · continuing/
-not running" wording. A condition written by scan OCR (below) carries an
+not running" wording. Every one of these surfaces lists only a condition
+that still suppresses work — uncleared AND within its cooldown, the same
+test the streamed trigger applies. An uncleared row past its cooldown
+pauses nothing, so it is not shown; it stays in the table as a record until
+a clean pass for its provider clears it. A condition written by scan OCR (below) carries an
 `ocr_`-prefixed `reason` (`ocr_workspace_limit`, `ocr_http_400`, …) — the
 only thing distinguishing it from a facts-authored row in that shared,
 kindless table — and every rendering surface reads that prefix to say "OCR
@@ -1141,7 +1145,11 @@ and `POST …/extraction/retry-empty` replays them once an operator fixes the
 provider. The run report's `scan_ocr` block gains `disabled_reason`/
 `provider_error` alongside its triage counters, and the SAME fleet-level
 condition mechanism above is written (`ocr_`-prefixed reason) so the pause
-is visible fleet-wide, not just in that one crawl's own report. A 429
+is visible fleet-wide, not just in that one crawl's own report. The first
+scan-OCR call a provider answers in a run that has not paused itself clears
+the `ocr_`-prefixed conditions for that provider, so an OCR condition does
+not wait for a facts pass that may never run on an instance whose facts
+stage is idle. A 429
 `classify_provider_limit_error` recognizes as `quota_exceeded` still gets
 its full retry ladder first — same as the facts pass — since a 429 is
 retryable-SHAPED and might be a transient spike rather than a zero-

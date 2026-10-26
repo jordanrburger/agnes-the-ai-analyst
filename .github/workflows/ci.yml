@@ -25,7 +25,7 @@ on:
     # PRs targeting `integration` must run the full suite too — without
     # this filter GitHub fires no workflow at all for them and the PR shows
     # a green rollup that asserted nothing.
-    branches: [main, integration]
+    branches: [main, integration, "release/**"]
     types: [opened, synchronize, reopened, labeled, ready_for_review]
   # Inert until a merge queue is enabled on `main` (a ruleset rule). Once it
   # is, the queue builds the merged result once and needs this event to run
@@ -75,7 +75,7 @@ concurrency:
 
 jobs:
   decide:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     permissions:
       contents: read
       actions: read
@@ -159,7 +159,7 @@ jobs:
               if [ "$FULL_CI_LABEL" = true ]; then
                 echo "the full-ci label asks for the full suite"
               else
-                scope+=(--impacted --selector "$PR_SELECTION" --also-file "$RUNNER_TEMP/retest.txt")
+                scope+=(--impacted --selector "$PR_SELECTION" --sample-hot-scopes --also-file "$RUNNER_TEMP/retest.txt")
                 if [ -n "$COVERAGE_MAP" ]; then
                   scope+=(--coverage-map "$COVERAGE_MAP")
                 fi
@@ -188,7 +188,7 @@ jobs:
     needs: decide
     if: needs.decide.outputs.scope == 'docs'
     timeout-minutes: 30
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -223,7 +223,7 @@ jobs:
       (needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
        needs.decide.outputs.scope == 'sample')
     timeout-minutes: 10
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     permissions:
       contents: read
       actions: write
@@ -291,7 +291,7 @@ jobs:
     needs: decide
     if: needs.decide.outputs.main_groups != '[]'
     timeout-minutes: 45
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1p5cpu' || 'ubuntu-latest' }}
     permissions:
       contents: read
       actions: write
@@ -353,7 +353,7 @@ jobs:
           fi
           python3 scripts/ci/shard_files.py --splits ${{ strategy.job-total }} --group ${{ matrix.group }} "${only[@]}" --ignore tests/db_pg tests connectors > "$shard_list"
           echo "shard ${{ matrix.group }} ($SCOPE): $(wc -l < "$shard_list") test files"
-          if grep -qE '^tests/(test_phone_width_[a-z_]+|test_rc_ui_offenders)\.py(::.*)?$' "$shard_list"; then
+          if grep -qE '^tests/(test_narrow_width_[a-z_]+|test_rc_ui_offenders)\.py(::.*)?$' "$shard_list"; then
             python -m playwright install --with-deps chromium
             export AGNES_REQUIRE_BROWSER=1
           fi
@@ -446,7 +446,7 @@ jobs:
     needs: decide
     if: needs.decide.outputs.pg_groups != '[]'
     timeout-minutes: 45
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1p5cpu' || 'ubuntu-latest' }}
     permissions:
       contents: read
       actions: write
@@ -570,7 +570,7 @@ jobs:
     needs: [decide, test-shard, test-pg]
     if: needs.decide.outputs.scope == 'full' && (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
     timeout-minutes: 15
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -605,7 +605,7 @@ jobs:
     # re-locked would ship a dependency set nobody tested — and the lock had
     # quietly fallen six releases behind before this gate existed. Blocking:
     # the `test` rollup below needs it. Fix is `uv lock` + commit the result.
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     permissions:
       contents: read
       actions: write
@@ -629,7 +629,7 @@ jobs:
     name: Web static (types, lint, format, typecheck, build)
     needs: decide
     if: needs.decide.outputs.web == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     permissions:
       contents: read
       actions: write
@@ -654,10 +654,18 @@ jobs:
             echo "::error::A generated file is stale. src/api/schema.d.ts comes from tests/snapshots/openapi.json, so an API change refreshing that snapshot must regenerate it too — 'make update-openapi-snapshot' does both. Run 'pnpm --dir web gen:api' and commit the result."
             exit 1
           fi
-      - name: Lint
+      - name: Regenerate chat frame types
+        run: pnpm gen:frames
+      - name: Generated chat frame types are committed and current
+        run: |
+          if ! git diff --exit-code -- src/api/chatFrames.d.ts; then
+            echo "::error::A generated file is stale. src/api/chatFrames.d.ts comes from tests/snapshots/chat_frames.json — 'make update-chat-frames' regenerates both. Run it and commit the result."
+            exit 1
+          fi
+      - name: Precheck (oxfmt + oxlint)
+        run: pnpm precheck:check
+      - name: Lint (Agnes ESLint rules)
         run: pnpm lint
-      - name: Format
-        run: pnpm format
       - name: Typecheck
         run: pnpm typecheck
       - name: Build
@@ -677,7 +685,7 @@ jobs:
     name: Web unit tests (shard ${{ matrix.shard }}/3)
     needs: decide
     if: needs.decide.outputs.web == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1p5cpu' || 'ubuntu-latest' }}
     permissions:
       contents: read
       actions: write
@@ -727,7 +735,7 @@ jobs:
       github.event_name == 'pull_request' &&
       (needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
        needs.decide.outputs.scope == 'sample')
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     continue-on-error: true
     permissions:
       contents: read
@@ -748,7 +756,7 @@ jobs:
 
   suite-cost:
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -756,7 +764,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          filter: blob:none
           persist-credentials: false
 
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -772,7 +779,7 @@ jobs:
   test:
     needs: [decide, docs-tests, queue-guards, test-shard, test-pg, lock-check, web-static, web-unit, suite-cost]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     steps:
       - name: Verify all test shards passed
         run: |
@@ -837,7 +844,7 @@ jobs:
   ejection-retest:
     needs: [decide, test-shard, test-pg]
     if: ${{ always() && github.event_name == 'pull_request' && needs.decide.outputs.ejected == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     steps:
       - name: The tests the merge queue left failed or unfinished passed on this head
         env:
@@ -868,7 +875,7 @@ jobs:
     if: >
       !inputs.suite_only && (needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
       needs.decide.outputs.scope == 'sample')
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -903,7 +910,7 @@ jobs:
     if: >
       !inputs.suite_only && (needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
        needs.decide.outputs.scope == 'sample') && needs.decide.outputs.light != 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu-docker' || 'ubuntu-latest' }}
     env:
       DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USER }}
     steps:
@@ -1003,7 +1010,7 @@ jobs:
     if: >
       !inputs.suite_only && (needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
        needs.decide.outputs.scope == 'sample') && needs.decide.outputs.light != 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu-docker' || 'ubuntu-latest' }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -1084,7 +1091,7 @@ jobs:
     # Not part of the default matrix: both extras pull torch, so this install
     # is minutes and gigabytes. Scheduled + manual, like docker-e2e, plus any
     # PR that touches the ingest path or the image's extras.
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     if: >
       github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.suite_only) ||
       contains(github.event.pull_request.labels.*.name, 'rich-extras')
@@ -1140,7 +1147,7 @@ jobs:
           retention-days: 30
 
   docker-e2e:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu-docker' || 'ubuntu-latest' }}
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     needs: docker-build
     steps:
@@ -1183,8 +1190,8 @@ jobs:
 
   nightly-report:
     needs: [test, test-shard, test-pg, web-static, web-unit, rich-extras, docker-e2e, feature-coverage, cli-wheel-clean-install, docker-build, lint, lock-check]
-    if: ${{ always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
-    runs-on: ubuntu-latest
+    if: ${{ always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.suite_only)) }}
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read

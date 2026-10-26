@@ -28,7 +28,7 @@ const STATUS_ORDER: {
 }[] = [
   { value: 'active', label: 'Active', tone: 'success' },
   { value: 'expiring', label: 'Expiring soon', tone: 'warn' },
-  { value: 'expired', label: 'Expired', tone: 'danger' },
+  { value: 'expired', label: 'Expired', tone: 'muted' },
   { value: 'revoked', label: 'Revoked', tone: 'muted' },
 ]
 
@@ -99,7 +99,6 @@ export function TokenFilterBar({
       <Select
         className="tok-sort-select tw:w-52 tw:shrink-0"
         aria-label={currentSortLabel ? `Sort tokens ${currentSortLabel}` : 'Sort tokens'}
-        sizing="medium"
         items={SORT_OPTIONS}
         value={sortValue}
         onValueChange={(value) => {

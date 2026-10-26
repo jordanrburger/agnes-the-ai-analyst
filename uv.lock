@@ -86,7 +86,7 @@ wheels = [
 
 [[package]]
 name = "agnes-the-ai-analyst"
-version = "2026.43.0"
+version = "2026.44.0"
 source = { editable = "." }
 dependencies = [
     { name = "anthropic", extra = ["vertex"] },
@@ -164,6 +164,7 @@ server = [
     { name = "cachetools" },
     { name = "claude-agent-sdk" },
     { name = "cryptography" },
+    { name = "defusedxml" },
     { name = "docker" },
     { name = "dulwich" },
     { name = "eth-account" },
@@ -206,7 +207,6 @@ slack-socket = [
     { name = "slack-sdk" },
 ]
 telegram = [
-    { name = "aiohttp" },
     { name = "matplotlib" },
 ]
 
@@ -237,7 +237,6 @@ requires-dist = [
     { name = "adbc-driver-snowflake", marker = "extra == 'server'", specifier = ">=1.0.0" },
     { name = "aiohttp", marker = "extra == 'dev'", specifier = ">=3.14.3" },
     { name = "aiohttp", marker = "extra == 'slack-socket'", specifier = ">=3.14.3" },
-    { name = "aiohttp", marker = "extra == 'telegram'", specifier = ">=3.14.3" },
     { name = "alembic", marker = "extra == 'server'", specifier = ">=1.13" },
     { name = "anthropic", extras = ["vertex"], specifier = ">=0.30.0" },
     { name = "argon2-cffi", marker = "extra == 'server'", specifier = ">=23.1.0" },
@@ -250,6 +249,7 @@ requires-dist = [
     { name = "certifi", specifier = ">=2024.2.2" },
     { name = "claude-agent-sdk", marker = "extra == 'server'", specifier = ">=0.2.163,<0.3.0" },
     { name = "cryptography", marker = "extra == 'server'", specifier = ">=42.0.0" },
+    { name = "defusedxml", marker = "extra == 'server'", specifier = ">=0.7.1" },
     { name = "docker", marker = "extra == 'server'", specifier = ">=7.1.0" },
     { name = "docling", marker = "extra == 'docling'", specifier = ">=2.0" },
     { name = "duckdb", specifier = ">=1.5.6" },

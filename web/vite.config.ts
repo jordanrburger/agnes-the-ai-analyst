@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import { tanstackRouter } from '@tanstack/router-plugin/vite'
 import { pageSkeletonHtml } from './src/build-plugins/page-skeleton'
+import { dropRemoteFontFacesPostcss } from './src/build-plugins/drop-remote-font-faces'
 import { scopeDesignTokensPostcss } from './src/build-plugins/scope-design-tokens'
 
 // `base` matches SPA_PUBLIC_BASE in app/web/spa.py. It applies in dev too, so the
@@ -13,6 +14,7 @@ const domTestsInTs = [
   'src/islands/agent-avatar/main.test.ts',
   'src/features/library/library.test.ts',
   'src/patterns/savedViews.test.ts',
+  'src/patterns/askHandoff.test.ts',
 ]
 
 export default defineConfig({
@@ -25,7 +27,7 @@ export default defineConfig({
     pageSkeletonHtml(),
   ],
   base: '/static/spa/',
-  css: { postcss: { plugins: [scopeDesignTokensPostcss()] } },
+  css: { postcss: { plugins: [scopeDesignTokensPostcss(), dropRemoteFontFacesPostcss()] } },
   build: {
     manifest: true,
     outDir: '../app/web/static/spa',
@@ -41,6 +43,9 @@ export default defineConfig({
         'decision-panel': 'src/islands/decision-panel/main.tsx',
         'transcript-items': 'src/islands/transcript-items/main.tsx',
         'agent-avatar': 'src/islands/agent-avatar/main.ts',
+        'thinking-orb': 'src/islands/thinking-orb/main.tsx',
+        'ask-anywhere': 'src/islands/ask-anywhere/main.ts',
+        'chat-starters': 'src/islands/chat-starters/main.ts',
         'run-cards': 'src/islands/run-cards/main.tsx',
         'agent-panel': 'src/islands/agent-panel/main.tsx',
       },

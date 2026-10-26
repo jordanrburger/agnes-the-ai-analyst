@@ -22,10 +22,13 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
+
+from src.observability.llm_context import PERSONAL_MEMORY_PURPOSE, PERSONAL_PURPOSES
 
 #: Columns :meth:`insert_batch` writes, in statement order — exactly
 #: ``LlmCallRecord.to_row()``'s keys (``src/observability/llm_record.py``),
@@ -75,12 +78,14 @@ _TOKEN_COLUMNS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_c
 #: ``by`` -> the SQL group-by expression. A fixed lookup table, never a
 #: user-supplied string spliced into SQL: an unknown ``by`` raises
 #: ``ValueError`` before any query is built.
+_PERSONAL_PURPOSES_SQL = ", ".join(f"'{purpose}'" for purpose in sorted(PERSONAL_PURPOSES))
+
 _GROUP_EXPR: dict[str, str] = {
     "workload": "workload",
     "agent": "agent_id",
     "user": "user_id",
     "model": "COALESCE(model_response, model_requested)",
-    "purpose": "purpose",
+    "purpose": f"CASE WHEN purpose IN ({_PERSONAL_PURPOSES_SQL}) THEN '{PERSONAL_MEMORY_PURPOSE}' ELSE purpose END",
 }
 
 
@@ -159,6 +164,24 @@ class LlmCallsPgRepository:
 
     # ------------------------------------------------------------------- read
 
+    def turn_usage(self, turn_id: str) -> dict[str, Any]:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT COUNT(*) AS calls, "
+                        "COALESCE(SUM(cost_usd), 0) AS cost_usd, "
+                        "COALESCE(BOOL_AND("
+                        "(input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens) > 0), FALSE) "
+                        "AS complete FROM llm_calls WHERE turn_id = :turn_id"
+                    ),
+                    {"turn_id": turn_id},
+                )
+                .mappings()
+                .one()
+            )
+        return {"calls": int(row["calls"]), "cost_usd": Decimal(row["cost_usd"]), "complete": bool(row["complete"])}
+
     def list_calls(
         self,
         *,
@@ -169,8 +192,13 @@ class LlmCallsPgRepository:
         limit: int = 100,
         before: datetime | None = None,
         before_id: str | None = None,
+        viewer_user_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """Detail rows for one turn/session/job/user, newest first.
+
+        A call made for a person's own memory (``PERSONAL_PURPOSES``) is
+        listed only to that person (``viewer_user_id``); every aggregate
+        still counts it.
 
         ``before`` is the pagination cursor: pass the previous page's last
         ``created_at`` (a ``datetime``, not the ISO string this method
@@ -182,8 +210,12 @@ class LlmCallsPgRepository:
         under load. ``before`` without ``before_id`` keeps the old,
         single-column clause for backward compatibility.
         """
-        clauses: list[str] = []
-        params: dict[str, Any] = {"limit": limit}
+        clauses: list[str] = ["(purpose IS NULL OR NOT purpose = ANY(:personal_purposes) OR user_id = :viewer)"]
+        params: dict[str, Any] = {
+            "limit": limit,
+            "personal_purposes": sorted(PERSONAL_PURPOSES),
+            "viewer": viewer_user_id,
+        }
         if session_id is not None:
             clauses.append("session_id = :session_id")
             params["session_id"] = session_id
@@ -203,7 +235,7 @@ class LlmCallsPgRepository:
         elif before is not None:
             clauses.append("created_at < :before")
             params["before"] = before
-        where = " AND ".join(clauses) if clauses else "TRUE"
+        where = " AND ".join(clauses)
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(

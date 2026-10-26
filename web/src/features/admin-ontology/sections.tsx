@@ -79,7 +79,7 @@ export function textToAttrs(
     const [rawName, rawType] = part.split(':')
     const name = rawName?.trim()
     if (!name) continue
-    attrs[name] = { ...(before[name] ?? {}), type: rawType?.trim() || 'string' }
+    attrs[name] = { ...before[name], type: rawType?.trim() || 'string' }
   }
   return attrs
 }
@@ -581,15 +581,18 @@ export function SaveToSemanticLayerButton({ onSave }: { onSave: () => Promise<un
 
 export function draftStatus(draft: Draft, pending: PendingState): PageHeaderStatus {
   if (pending === 'imported') {
-    return { label: 'Imported — press Save to publish', color: 'orange-inverse' }
+    return { label: 'Imported — press Save to publish', tone: 'needs-you' }
   }
   if (pending === 'edited') {
-    return { label: 'Draft edited — press Save to publish', color: 'orange-inverse' }
+    return { label: 'Draft edited — press Save to publish', tone: 'needs-you' }
   }
   return draft.saved_model_slug
-    ? { label: `Saved as "${draft.saved_model_slug}"`, color: 'green-inverse' }
-    : { label: 'Draft — not saved yet', color: 'gray' }
+    ? { label: `Saved as "${draft.saved_model_slug}"`, tone: 'ready' }
+    : { label: 'Draft — not saved yet', tone: 'draft' }
 }
+
+export const GRAPH_OFF_MESSAGE =
+  'The ontology builder is part of the fact-graph feature, which is off on this instance (graph.enabled). Ask an admin to enable it in instance.yaml or via AGNES_GRAPH_ENABLED=1.'
 
 export function failureMessage(error: unknown): {
   blocked: boolean
@@ -600,8 +603,7 @@ export function failureMessage(error: unknown): {
     return {
       blocked: true,
       database: false,
-      message:
-        'The ontology builder is part of the fact-graph feature, which is off on this instance (graph.enabled). Ask an admin to enable it in instance.yaml or via AGNES_GRAPH_ENABLED=1.',
+      message: GRAPH_OFF_MESSAGE,
     }
   }
   if (error instanceof ApiError && error.status === 501) {

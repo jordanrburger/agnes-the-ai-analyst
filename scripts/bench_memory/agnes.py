@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import json
 import secrets
+import threading
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -17,6 +20,18 @@ from scripts.eval.arms import ChatSurface
 SIDE_WORKLOADS = frozenset({"auto_title"})
 LEDGER_FLUSH_S = 35.0
 TOKEN_KINDS = ("calls", "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "cost_usd")
+JOB_TERMINAL = ("done", "failed", "dead", "cancelled")
+CAPTURE_SECTIONS: dict[str, dict[str, Any]] = {
+    "features": {"personal_memory_capture": True},
+    "session_analysis": {"enabled": True, "corpora": ["chat"]},
+    "corporate_memory_v2": {"enabled": True, "check_daily_budget_usd": 0},
+}
+CAPTURE_ROUNDS = 40
+_capture_lock = threading.Lock()
+
+
+class CaptureFailed(RuntimeError):
+    pass
 
 
 @dataclass(frozen=True)
@@ -73,15 +88,41 @@ class Admin:
 
     def person(self, email: str, name: str | None = None) -> tuple[str, str]:
         user_id = self._create_user(email, name)
+        jwt = self.sign_in(user_id, email)
+        pat = self.request("POST", "/auth/tokens", token=jwt, json={"name": "memory-bench"}).json()["token"]
+        return user_id, pat
+
+    def sign_in(self, user_id: str, email: str) -> str:
         password = secrets.token_hex(16)
         reset_url = self.request("POST", f"/api/users/{user_id}/reset-password").json()["reset_url"]
         token = parse_qs(urlparse(reset_url).query)["token"][0]
         form = {"email": email, "token": token, "password": password, "confirm_password": password}
         httpx.post(f"{self.base_url}/auth/password/reset/confirm", data=form, timeout=60.0, follow_redirects=False)
         login = self.request("POST", "/auth/password/login", json={"email": email, "password": password}).json()
-        jwt = login["access_token"]
-        pat = self.request("POST", "/auth/tokens", token=jwt, json={"name": "memory-bench"}).json()["token"]
-        return user_id, pat
+        return str(login["access_token"])
+
+    def configure(self, sections: dict[str, dict[str, Any]]) -> None:
+        self.request("POST", "/api/admin/server-config", json={"sections": sections})
+
+    def job_cost(self, job_id: str) -> float:
+        total = 0.0
+        params: dict[str, Any] = {"job_id": job_id, "limit": 1000}
+        while True:
+            body = self.request("GET", "/api/admin/telemetry/llm-calls", params=params).json()
+            total += sum(float(row.get("cost_usd") or 0) for row in body["rows"])
+            if len(body["rows"]) < params["limit"]:
+                return total
+            params |= {"before": body["next_before"], "before_id": body["next_before_id"]}
+
+    def run_job(self, kind: str, *, timeout_s: float) -> dict:
+        job = self.request("POST", "/api/jobs", json={"kind": kind, "payload": {}}).json()["job"]
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            job = self.request("GET", f"/api/jobs/{job['id']}").json()["job"]
+            if job["status"] in JOB_TERMINAL:
+                return dict(job)
+            time.sleep(3)
+        raise CaptureFailed(f"job {kind} {job['id']} still {job['status']} after {timeout_s:.0f}s")
 
     def default_agent(self, pat: str) -> str:
         self.request("POST", "/api/chat/sessions", token=pat, json={})
@@ -151,6 +192,216 @@ def relay(base_url: str, user: BenchUser, prompt: str, *, timeout_s: float) -> d
     return result
 
 
+def _unmetered(send: Callable[[], None]) -> None:
+    send()
+
+
+class WebChat:
+    def __init__(self, base_url: str, session_token: str) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.session_token = session_token
+
+    def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        response = httpx.request(
+            method,
+            f"{self.base_url}{path}",
+            headers={"Authorization": f"Bearer {self.session_token}"},
+            timeout=60.0,
+            **kwargs,
+        )
+        response.raise_for_status()
+        return response
+
+    def open(self) -> tuple[str, str]:
+        body = self._request("POST", "/api/chat/sessions", json={"surface": "web"}).json()
+        parsed = urlparse(self.base_url)
+        scheme = "wss" if parsed.scheme == "https" else "ws"
+        return str(body["id"]), f"{scheme}://{parsed.netloc}{body['ws_url']}"
+
+    def conversation(
+        self, messages: list[str], *, timeout_s: float, metered: Callable[[Callable[[], None]], None] = _unmetered
+    ) -> dict[str, Any]:
+        from websockets.sync.client import connect
+
+        session_id, ws_url = self.open()
+        started = time.monotonic()
+        try:
+            with connect(ws_url, max_size=None, open_timeout=60) as socket:
+                for text in messages:
+                    metered(partial(_turn, socket, text, timeout_s=timeout_s))
+        except BaseException:
+            self.archive_quietly(session_id)
+            raise
+        return {"session_id": session_id, "seconds": round(time.monotonic() - started, 1), "turns": len(messages)}
+
+    def ask(self, text: str, *, timeout_s: float) -> dict[str, Any]:
+        from src.tool_call_capture import extract_tool_calls
+
+        result = self.conversation([text], timeout_s=timeout_s)
+        try:
+            messages = self.messages(result["session_id"])
+        finally:
+            self.archive_quietly(result["session_id"])
+        replies = [m for m in messages if m.get("role") == "assistant"]
+        return result | {
+            "answer": str((replies[-1].get("content") if replies else "") or ""),
+            "tools": [call.name for call in extract_tool_calls(messages)],
+        }
+
+    def messages(self, session_id: str) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {"limit": 500}
+        out: list[dict[str, Any]] = []
+        while True:
+            body = self._request("GET", f"/api/chat/sessions/{session_id}/messages", params=params).json()
+            out += body["messages"]
+            if not body.get("next_cursor"):
+                return out
+            params = {"limit": 500, "cursor": body["next_cursor"]}
+
+    def archive(self, session_id: str) -> None:
+        self._request("DELETE", f"/api/chat/sessions/{session_id}")
+
+    def archive_quietly(self, session_id: str) -> None:
+        try:
+            self.archive(session_id)
+        except httpx.HTTPError:
+            pass
+
+    def archive_history(self) -> int:
+        live: list[str] = []
+        params: dict[str, Any] = {"limit": 100}
+        while True:
+            body = self._request("GET", "/api/chat/sessions", params=params).json()
+            live += [str(session["id"]) for session in body["sessions"]]
+            if not body.get("next_cursor"):
+                break
+            params = {"limit": 100, "cursor": body["next_cursor"]}
+        for session_id in live:
+            self.archive(session_id)
+        return len(live)
+
+
+def _turn(socket: Any, text: str, *, timeout_s: float) -> None:
+    client_msg_id = str(uuid.uuid4())
+    socket.send(json.dumps({"type": "user_msg", "text": text, "client_msg_id": client_msg_id}))
+    deadline = time.monotonic() + timeout_s
+    error: str | None = None
+    acknowledged = False
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"web chat turn did not finish within {timeout_s:.0f}s")
+        frame = json.loads(socket.recv(timeout=remaining))
+        kind = frame.get("type")
+        if kind == "user_message_nack" and frame.get("client_msg_id") == client_msg_id:
+            raise RuntimeError(f"web chat did not keep the turn: {frame.get('reason')} ({error or 'no message'})")
+        if kind == "user_message_ack" and frame.get("client_msg_id") == client_msg_id:
+            if frame.get("duplicate"):
+                raise RuntimeError("web chat dropped the turn as a duplicate of an earlier one")
+            acknowledged = True
+        if kind == "error":
+            error = f"{frame.get('kind')}: {frame.get('message')}"
+            if frame.get("kind") in SENDER_REFUSALS:
+                raise RuntimeError(f"web chat refused the turn: {error}")
+        if kind == "done" and acknowledged:
+            if error:
+                raise RuntimeError(f"web chat turn failed: {error}")
+            return
+
+
+SENDER_REFUSALS = frozenset({"daily_budget", "max_session_tokens", "rate_limit", "message_too_long"})
+
+
+def require_capture(user: BenchUser) -> None:
+    from app.chat.user_memory import personal_mode
+    from app.instance_config import get_memory_config, get_session_analysis_config
+    from src.corporate_memory.personal_capture import personal_capture_on
+
+    analysis = get_session_analysis_config()
+    refusals = [
+        reason
+        for reason, refused in (
+            ("the personal_memory_capture switch or chat user memory is off", not personal_capture_on()),
+            ("corporate memory is off", get_memory_config() is None),
+            ("session analysis does not read the chat corpus", analysis is None or "chat" not in analysis["corpora"]),
+            (f"{user.email}'s memory setting is not Auto", personal_mode(user.user_id) != "auto"),
+        )
+        if refused
+    ]
+    if refusals:
+        raise CaptureFailed("automatic capture would not run on the bench instance: " + "; ".join(refusals))
+
+
+def unrouted_signals(user: BenchUser) -> list[dict]:
+    from src.corporate_memory.personal_capture import PERSONAL_LOOKBACK_DAYS
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import memory_signals_repo
+
+    return list(
+        memory_signals_repo().unconsumed_personal_signals(
+            owner_user_id=user.user_id,
+            since=datetime.now(UTC) - timedelta(days=PERSONAL_LOOKBACK_DAYS),
+            reader=MemoryReader.personal_router(user.user_id),
+        )
+    )
+
+
+def retire_unrouted_signals(user: BenchUser) -> int:
+    from src.repositories import memory_signals_repo
+
+    pending = unrouted_signals(user)
+    for row in pending:
+        memory_signals_repo().mark_personal_routed(row["id"], note_id=None)
+    return len(pending)
+
+
+def captured(thread_ids: list[str]) -> dict[str, bool]:
+    from scripts.bench_memory.cbb_agnes import capture_status
+    from src.repositories import session_facets_repo
+    from src.repositories.memory_signals_pg import CAPTURE_COMPLETE
+    from src.session_analysis.record import facets_prompt_version
+
+    wanted = facets_prompt_version(knowledge_signals=True, personal_signals=True)
+    facets = session_facets_repo().get_cache_keys("chat", thread_ids)
+    return {
+        thread: int((facets.get(thread) or (None, 0))[1] or 0) >= wanted
+        and capture_status(thread, source="chat") == CAPTURE_COMPLETE
+        for thread in thread_ids
+    }
+
+
+def drain_capture(
+    admin: Admin, user: BenchUser, thread_ids: list[str], *, settled_at: float, job_timeout_s: float
+) -> dict[str, Any]:
+    from src.conversation_export import SETTLE_WINDOW
+
+    wait = settled_at + SETTLE_WINDOW.total_seconds() + 5 - time.time()
+    if wait > 0:
+        time.sleep(wait)
+    job_ids: list[str] = []
+    with _capture_lock:
+        for _ in range(CAPTURE_ROUNDS):
+            if all(captured(thread_ids).values()):
+                break
+            job = admin.run_job("session-facets", timeout_s=job_timeout_s)
+            job_ids.append(str(job["id"]))
+            if job["status"] != "done":
+                raise CaptureFailed(f"session-facets job {job['id']} ended {job['status']}: {job.get('error')}")
+        else:
+            missing = sorted(t for t, done in captured(thread_ids).items() if not done)
+            raise CaptureFailed(f"capture never completed for {len(missing)} conversations: {missing}")
+    unrouted = unrouted_signals(user)
+    if unrouted:
+        raise CaptureFailed(f"personal routing left {len(unrouted)} captured signals without a note or a decision")
+    return {"jobs": len(job_ids), "cost_usd": round(sum(admin.job_cost(job_id) for job_id in job_ids), 6)}
+
+
+def notes_with_ids(user: BenchUser, ids: set[str]) -> list[dict]:
+    from src.repositories import memory_notes_repo
+
+    return [note for note in memory_notes_repo().list(reader=_notebook_reader(user.agent_id)) if str(note["id"]) in ids]
+
+
 def _notebook_reader(agent_id: str) -> Any:
     from src.corporate_memory.scope import MemoryReader
     from src.repositories import agents_repo
@@ -166,6 +417,15 @@ def reset_notebook(agent_id: str) -> None:
     notes = memory_notes_repo()
     for note in notes.list(reader=reader):
         notes.erase(str(note["id"]), reader=reader)
+
+
+def erase_notes(user: BenchUser, ids: set[str]) -> None:
+    from src.repositories import memory_notes_repo
+
+    reader = _notebook_reader(user.agent_id)
+    notes = memory_notes_repo()
+    for note_id in sorted(ids):
+        notes.erase(note_id, reader=reader)
 
 
 class NotebookNotDelivered(RuntimeError):
@@ -191,11 +451,16 @@ def backdate_notes(ids: set[str], moment: datetime) -> int:
 
     if not ids:
         return 0
-    statement = sa.text("UPDATE memory_items SET created_at = :moment WHERE id IN :ids").bindparams(
+    items = sa.text("UPDATE memory_items SET created_at = :moment WHERE id IN :ids").bindparams(
+        sa.bindparam("ids", expanding=True)
+    )
+    revisions = sa.text("UPDATE memory_item_revisions SET observed_at = :moment WHERE item_id IN :ids").bindparams(
         sa.bindparam("ids", expanding=True)
     )
     with get_engine().begin() as conn:
-        return int(conn.execute(statement, {"moment": moment, "ids": sorted(ids)}).rowcount or 0)
+        params = {"moment": moment, "ids": sorted(ids)}
+        conn.execute(revisions, params)
+        return int(conn.execute(items, params).rowcount or 0)
 
 
 def next_conversation(user: BenchUser) -> Any:
@@ -217,32 +482,29 @@ def next_conversation(user: BenchUser) -> Any:
 
 
 def read_notebook(user: BenchUser) -> Notebook:
-    from app.api.kai import _active_notes_in_budget, _user_memory_agent, _user_memory_arcname, _user_memory_members
-    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, select_in_budget
-    from app.chat.user_memory import write_mode_of
-    from app.chat.user_memory_rules import render_user_memory_rules
+    from app.chat.session_memory import note_files, select_session_memory
+    from src.memory_rules import USER_NOTES_PATH, render_personal_notes
     from src.repositories import memory_notes_repo
 
     session = next_conversation(user)
-    agent = _user_memory_agent(session, {"id": user.user_id, "email": user.email})
-    if agent is None:
+    selection = select_session_memory(session, {"id": user.user_id, "email": user.email})
+    if selection.personal is None:
         raise NotebookNotDelivered(
             f"{user.email}'s notebook does not reach a new conversation: check the chat_user_memory switch, "
-            "agent profiles and Postgres app state on the bench instance"
+            "agent profiles, the memory setting and Postgres app state on the bench instance"
         )
-    rendered = _user_memory_members(session, agent).get(_user_memory_arcname())
+    rendered = note_files(selection).get(USER_NOTES_PATH)
     if rendered is None:
         raise NotebookNotDelivered(f"{user.email}'s agnes_memory.md was not rendered (memory off or a render error)")
-    write_mode = write_mode_of(agent)
     active = memory_notes_repo().list_active(reader=_notebook_reader(user.agent_id))
-    delivered = _active_notes_in_budget(agent, session)
-    shadowed = select_in_budget(active, _MEMORY_BUDGET_CHARS)[1]
+    delivered = selection.personal
+    delivered_ids = {note["id"] for note in delivered}
     return Notebook(
-        text=rendered.decode("utf-8"),
-        all_notes_text=render_user_memory_rules(active, write_mode=write_mode),
+        text=rendered,
+        all_notes_text=render_personal_notes(active, recipe=selection.recipe),
         active_notes=len(active),
         delivered_notes=len(delivered),
-        shadowed_notes=len(shadowed),
+        shadowed_notes=sum(1 for note in active if note["id"] not in delivered_ids),
         delivered_chars=sum(len(str(note.get("content") or "")) for note in delivered),
     )
 

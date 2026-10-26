@@ -110,6 +110,7 @@ class ChatSession:
     profile_context: Optional[dict] = None
     origin: Optional[str] = None
     private_since: datetime | None = None
+    knowledge_repository_touched_at: datetime | None = None
     delegated_from: str | None = None
     agent_thread: str | None = None
     thread_agent_post_seq: int = 0
@@ -170,6 +171,13 @@ class ChatMessage:
     llm_calls: Optional[int] = None
     llm_duration_ms: Optional[int] = None
     llm_ttfb_ms: Optional[int] = None
+
+
+@dataclass
+class ConversationHead:
+    first_question: str
+    questions: int
+    last_speaker: str | None
 
 
 @dataclass

@@ -9,26 +9,84 @@ from src.corporate_memory.scope import MemoryReader
 
 RESOLVE_CONFLICT = "resolve_conflict"
 SIGNAL_EVIDENCE = "signal"
+ORGANISATION_SCOPE = "all"
+STATEMENT_AUTHOR_KEY = "statement_author"
+SESSION_ANALYSIS_ORIGIN = "session_analysis"
+TYPED_DIRECT_ORIGINS = frozenset({"explicit_capture", "open_question", "item_report"})
+
+
+def _ids(value: Any) -> list[Any]:
+    return list(value) if isinstance(value, list) else []
 
 
 def contradicted_item_ids(proposal: dict[str, Any]) -> list[str]:
     payload = proposal.get("payload") or {}
     named = [proposal.get("target_id")] if proposal.get("action") == RESOLVE_CONFLICT else []
-    named += list(payload.get("conflict_item_ids") or [])
-    return list(dict.fromkeys(i for i in named if i))
+    named += _ids(payload.get("conflict_item_ids"))
+    return list(dict.fromkeys(str(i) for i in named if i))
+
+
+def reached_item_ids(proposal: dict[str, Any]) -> list[str]:
+    target = [str(proposal["target_id"])] if proposal.get("target_id") else []
+    return list(dict.fromkeys([*contradicted_item_ids(proposal), *target]))
 
 
 def is_conflict(proposal: dict[str, Any]) -> bool:
     return (proposal.get("target_kind") or "memory") == "memory" and bool(contradicted_item_ids(proposal))
 
 
-def statement_author(proposal: dict[str, Any]) -> str | None:
-    first = next(
-        (row for row in proposal.get("evidence") or [] if row.get("evidence_kind") == SIGNAL_EVIDENCE), None
-    )
-    if first is None or first.get("withdrawn_at") is not None or first.get("confirmed_by_user") is False:
+def _confirmed(row: dict[str, Any]) -> bool:
+    return row.get("confirmed_by_user") is True
+
+
+def signal_author(signal: dict[str, Any]) -> str | None:
+    if signal.get("withdrawn_at") is not None or not _confirmed(signal):
         return None
-    return first.get("user_id") or None
+    if signal.get("origin") == SESSION_ANALYSIS_ORIGIN:
+        author = signal.get("author_user_id")
+        return author if author and author == signal.get("user_id") else None
+    if signal.get("origin") in TYPED_DIRECT_ORIGINS:
+        return signal.get("user_id") or None
+    return None
+
+
+def _typed(text: Any) -> str:
+    from src.repositories.improvement_proposals_pg import normalise_statement
+
+    return normalise_statement(text)
+
+
+def authored_by(signal: dict[str, Any], statement: Any) -> dict[str, str] | None:
+    author = signal_author(signal)
+    typed = _typed(signal.get("statement"))
+    if author is None or not typed or typed != _typed(statement):
+        return None
+    return {
+        "user_id": author,
+        "source": str(signal.get("source") or ""),
+        "thread_id": str(signal.get("thread_id") or ""),
+        "statement": typed,
+    }
+
+
+def statement_author(proposal: dict[str, Any]) -> str | None:
+    payload = proposal.get("payload") or {}
+    stored = payload.get(STATEMENT_AUTHOR_KEY)
+    if not isinstance(stored, dict) or not stored.get("user_id"):
+        return None
+    if not stored.get("statement") or stored["statement"] != _typed(payload.get("statement")):
+        return None
+    for row in proposal.get("evidence") or []:
+        if (
+            row.get("evidence_kind") == SIGNAL_EVIDENCE
+            and row.get("withdrawn_at") is None
+            and _confirmed(row)
+            and row.get("user_id") == stored["user_id"]
+            and str(row.get("source") or "") == stored.get("source")
+            and str(row.get("thread_id") or "") == stored.get("thread_id")
+        ):
+            return str(stored["user_id"])
+    return None
 
 
 def owns_all(user_id: str, domain_sets: Sequence[Sequence[str]]) -> bool:
@@ -59,6 +117,29 @@ def item_domains(item_ids: Sequence[str], *, conn: Connection | None = None) -> 
         return items.domain_ids_for(list(item_ids), conn=own, reader=MemoryReader.organisation())
 
 
+def organisation_wide(proposal: dict[str, Any], items: Sequence[dict[str, Any]]) -> bool:
+    scopes = [(proposal.get("payload") or {}).get("scope"), *(i.get("scope") for i in items)]
+    return all((scope or ORGANISATION_SCOPE) == ORGANISATION_SCOPE for scope in scopes)
+
+
+def _items(item_ids: Sequence[str], conn: Connection) -> list[dict[str, Any] | None]:
+    from src.repositories import memory_items_repo
+
+    items = memory_items_repo()
+    return [items.get(i, conn=conn, reader=MemoryReader.organisation()) for i in item_ids]
+
+
+def _reaches_only_the_organisation(proposal: dict[str, Any], item_ids: Sequence[str], conn: Connection | None) -> bool:
+    from src.repositories import memory_items_repo
+
+    if conn is not None:
+        found = _items(item_ids, conn)
+    else:
+        with memory_items_repo().transaction() as own:
+            found = _items(item_ids, own)
+    return all(i is not None for i in found) and organisation_wide(proposal, [i for i in found if i is not None])
+
+
 def conflict_owner(proposal: dict[str, Any], *, conn: Connection | None = None) -> str | None:
     if not is_conflict(proposal):
         return None
@@ -66,6 +147,17 @@ def conflict_owner(proposal: dict[str, Any], *, conn: Connection | None = None) 
     if author is None:
         return None
     named = contradicted_item_ids(proposal)
+    if not _reaches_only_the_organisation(proposal, reached_item_ids(proposal), conn):
+        return None
     domains = item_domains(named, conn=conn)
-    proposed = list((proposal.get("payload") or {}).get("domain_ids") or [])
+    proposed = _ids((proposal.get("payload") or {}).get("domain_ids"))
+    if not _keeps_domains(proposal, named, domains, proposed):
+        return None
     return author if owns_all(author, [*(domains.get(i, []) for i in named), proposed]) else None
+
+
+def _keeps_domains(
+    proposal: dict[str, Any], named: Sequence[str], domains: dict[str, list[str]], proposed: Sequence[str]
+) -> bool:
+    revised = [proposal["target_id"]] if proposal.get("target_id") else list(named)
+    return all(set(proposed) <= set(domains.get(i, [])) for i in revised)

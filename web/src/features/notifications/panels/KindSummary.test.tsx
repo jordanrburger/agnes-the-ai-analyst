@@ -59,6 +59,6 @@ describe('KindSummary', () => {
       resolved_at: '2026-10-08T10:00:00Z',
       resolution: 'Expiry date changed',
     })
-    expect(screen.getByText('Handled: Expiry date changed')).toBeInTheDocument()
+    expect(screen.getByText('Expiry date changed')).toBeInTheDocument()
   })
 })

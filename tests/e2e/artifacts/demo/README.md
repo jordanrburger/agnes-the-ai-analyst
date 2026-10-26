@@ -88,7 +88,7 @@ token on the main origin is ignored. There is no dev login switch or
 **In a browser: admin view-as, then the reader handoff.** Open a private
 window per person:
 
-1. `http://localhost:8010/admin/access?lens=simulate`, pick the person, press
+1. `http://localhost:8010/_legacy/admin/access?lens=simulate`, pick the person, press
    **View a page as them**. The main origin is now read-only as that person
    (banner on top).
 2. In the same window, open the artifact's reader link

@@ -55,6 +55,9 @@ DESTINATION_WATCH_RELAY = "watch_relay"
 
 NOT_DISPATCHED_ERROR = "agent job ended before its prompt was sent"
 UNKNOWN_OUTCOME_ERROR = "agent turn outcome unknown: the prompt may or may not have run"
+SERVER_RESTART_ERROR = "Interrupted by a server restart before it finished. Run it again."
+UNKNOWN_OUTCOME_ERRORS = frozenset({UNKNOWN_OUTCOME_ERROR, SERVER_RESTART_ERROR})
+SERVER_RESTART_INTERRUPTIONS = frozenset({"server_shutdown", "gateway_handover"})
 
 _RUN_STATUS_FOR_JOB_STATUS = {"done": "succeeded", "failed": "failed"}
 _CREATE_ATTEMPTS = 4
@@ -950,7 +953,9 @@ class AgentJobProtocolPgRepository:
             kind = row["error_kind"] or "turn_failed"
             message = row["error_message"] or kind
             return {"status": "failed", "outcome": OUTCOME_FAILED, "error": f"{kind}: {message}"}
-        return {"status": "failed", "outcome": OUTCOME_UNKNOWN, "error": UNKNOWN_OUTCOME_ERROR}
+        restarted = row is None or row["error_kind"] is None or row["error_kind"] in SERVER_RESTART_INTERRUPTIONS
+        error = SERVER_RESTART_ERROR if restarted else UNKNOWN_OUTCOME_ERROR
+        return {"status": "failed", "outcome": OUTCOME_UNKNOWN, "error": error}
 
     def reconcile_terminal(
         self, job_id: str, *, deliveries_for: Callable[[str], Iterable[Mapping[str, Any]]] | None = None

@@ -169,6 +169,12 @@ def _gate_standing_instructions() -> bool:
     return bool(switch_value("standing_instructions"))
 
 
+def _gate_knowledge_repository() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("knowledge_repository"))
+
+
 def _gate_chat_data_overview() -> bool:
     from app.switches import switch_value
 
@@ -179,6 +185,12 @@ def _gate_product_events() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("product_events"))
+
+
+def _gate_ops_export() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("ops_export"))
 
 
 def _gate_notifications() -> bool:
@@ -223,6 +235,12 @@ def _gate_semantic_annotations() -> bool:
     return annotations_enabled()
 
 
+def _gate_home_dashboard() -> bool:
+    from app.instance_config import get_home_dashboard_enabled
+
+    return get_home_dashboard_enabled()
+
+
 def _gate_company_decisions() -> bool:
     from app.web.router import _company_decisions_available
 
@@ -259,6 +277,9 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "semantic_annotations": _gate_semantic_annotations,
     "company_decisions": _gate_company_decisions,
     "product_events": _gate_product_events,
+    "ops_export": _gate_ops_export,
+    "knowledge_repository": _gate_knowledge_repository,
+    "home_dashboard": _gate_home_dashboard,
 }
 
 
@@ -377,6 +398,7 @@ GATED_PATHS: dict[str, str] = {
     "/features/whats-new": "agnes_features",
     "/metric-catalog": "metric_governance",
     "/inbox": "notifications",
+    "/dashboard": "home_dashboard",
     "/memory/items": "corporate_memory_v2",
     "/channels/new": "chat_channels",
 }
@@ -466,7 +488,8 @@ def _snippet(prose: str, terms: list[str], *, brand: str, width: int = 200) -> s
         text = line.strip()
         if not text or text.startswith("#") or set(text) <= set("|-: "):
             continue
-        hits = sum(t in substitute(text, brand=brand, server_url="").lower() for t in terms)
+        shown = substitute(text, brand=brand, server_url="").lower()
+        hits = sum(t in shown for t in terms)
         if hits > best_hits:
             best, best_hits = text, hits
     clean = re.sub(r"[`*_]", "", _MD_LINK_RE.sub(r"\1", best)).strip(" -|>")
@@ -489,7 +512,7 @@ def search(query: str, *, brand: str, limit: int = 10) -> list[tuple[DocPage, in
     the pages titled with it; the snippet is substituted the same way.
     """
     words = _WORD_RE.findall(query.lower())
-    terms = [w for w in words if w not in _STOP_WORDS] or words
+    terms = list(dict.fromkeys([w for w in words if w not in _STOP_WORDS] or words))
     pages = visible_pages()
     if not terms:
         return [(p, 0, "") for p in pages[:limit]]

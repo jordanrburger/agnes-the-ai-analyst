@@ -1,0 +1,83 @@
+import { Button, FormGroup, Label, Textarea, TextInput } from '@keboola/design'
+import { useEffect, useId, useState } from 'react'
+import { DialogShell } from '../../patterns/DialogShell'
+
+export interface GroupDialogProps {
+  open: boolean
+  mode: 'create' | 'rename'
+  initial: { name: string; description: string }
+  nameLocked?: boolean
+  onSave: (values: { name: string; description: string }) => Promise<void>
+  onClose: () => void
+}
+
+export function GroupDialog({
+  open,
+  mode,
+  initial,
+  nameLocked,
+  onSave,
+  onClose,
+}: GroupDialogProps) {
+  const nameId = useId()
+  const descriptionId = useId()
+  const [name, setName] = useState(initial.name)
+  const [description, setDescription] = useState(initial.description)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | undefined>()
+
+  useEffect(() => {
+    if (!open) return
+    setName(initial.name)
+    setDescription(initial.description)
+    setError(undefined)
+  }, [open, initial.name, initial.description])
+
+  const save = async () => {
+    setBusy(true)
+    setError(undefined)
+    try {
+      await onSave({ name: name.trim(), description: description.trim() })
+      onClose()
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <DialogShell
+      open={open}
+      title={mode === 'create' ? 'New group' : 'Edit group'}
+      error={error}
+      initialFocusId={nameLocked ? descriptionId : nameId}
+      onDismiss={busy ? () => {} : onClose}
+      actions={
+        <>
+          <Button variant="invisible" onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button disabled={busy || name.trim() === ''} onClick={() => void save()}>
+            {busy ? 'Saving…' : mode === 'create' ? 'Create group' : 'Save'}
+          </Button>
+        </>
+      }
+    >
+      <FormGroup>
+        <Label htmlFor={nameId}>Name</Label>
+        <TextInput id={nameId} value={name} disabled={nameLocked} onValueChange={setName} />
+      </FormGroup>
+      <FormGroup>
+        <Label htmlFor={descriptionId}>Description</Label>
+        <Textarea
+          id={descriptionId}
+          minRows={2}
+          maxRows={5}
+          value={description}
+          onValueChange={setDescription}
+        />
+      </FormGroup>
+    </DialogShell>
+  )
+}

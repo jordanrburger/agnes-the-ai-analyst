@@ -14,21 +14,27 @@ import {
 } from '../../patterns'
 import type { ImprovementApi } from './api'
 import { ChecksList } from './checks'
+import { ConversationLink } from './ConversationLink'
 import { EvidenceTable } from './evidence'
 import { DomainCell } from './DomainCell'
 import { ITEM_VERIFICATION_LABELS, label } from './format'
+import { disputingProposal } from './item-open-proposals'
+import { PersonName } from './PersonName'
 import { ReachCell } from './ReachCell'
 import { StatementBody } from './StatementBody'
 import { CONFLICTS_PATH, ITEMS_PATH, proposalPath } from './paths'
 import type { Domain, ItemDetail, Revision, Usage, UsageResponse } from './types'
 
 export function itemNotes(item: ItemDetail) {
-  if (!item.disputed) return null
+  if (!item.disputed || item.status !== 'active') return null
+  const conflict = disputingProposal(item.open_proposals)
   return (
     <Note
       tone="warn"
       heading="A newer statement contradicts this item"
-      actions={[{ label: 'Open the conflict', href: CONFLICTS_PATH }]}
+      actions={[
+        { label: 'Open the conflict', href: conflict ? proposalPath(conflict.id) : CONFLICTS_PATH },
+      ]}
     >
       Agents receive it marked as disputed until someone decides which statement holds.
     </Note>
@@ -44,7 +50,7 @@ export function itemHeader(item: ItemDetail, onRetire: () => void): DetailHeader
     back: { href: ITEMS_PATH, label: 'Corporate memory' },
     status: {
       label: item.status === 'active' ? 'Active' : 'Retired',
-      color: item.status === 'active' ? 'green-inverse' : 'gray-inverse',
+      tone: item.status === 'active' ? 'ready' : 'stopped',
     },
     facts: [
       { label: 'Revision', value: String(item.revision) },
@@ -55,7 +61,7 @@ export function itemHeader(item: ItemDetail, onRetire: () => void): DetailHeader
   }
 }
 
-const REVISION_COLUMNS: Column<Revision>[] = [
+const revisionColumns = (isAdmin: boolean): Column<Revision>[] => [
   { id: 'revision', header: 'Revision', cell: (row) => row.revision },
   { id: 'statement', header: 'Statement', cell: (row) => row.statement },
   {
@@ -64,14 +70,31 @@ const REVISION_COLUMNS: Column<Revision>[] = [
     cell: (row) =>
       row.proposal_id ? <AppLink href={proposalPath(row.proposal_id)}>Open</AppLink> : '–',
   },
-  { id: 'by', header: 'By', cell: (row) => row.created_by ?? 'Policy' },
+  {
+    id: 'by',
+    header: 'By',
+    cell: (row) =>
+      row.created_by ? (
+        <PersonName userId={row.created_by} name={row.created_by_name} isAdmin={isAdmin} />
+      ) : (
+        'Policy'
+      ),
+  },
   { id: 'when', header: 'When', cell: (row) => <Timestamp value={row.created_at} /> },
 ]
+
+const NO_USAGE = 'No conversation has used this item yet.'
 
 const OUTCOMES: Record<string, string> = { true: 'Succeeded', false: 'Did not succeed' }
 
 const USAGE_COLUMNS: Column<Usage>[] = [
-  { id: 'conversation', header: 'Conversation', cell: (row) => `${row.source} · ${row.thread_id}` },
+  {
+    id: 'conversation',
+    header: 'Conversation',
+    cell: (row) => (
+      <ConversationLink source={row.source} threadId={row.thread_id} url={row.conversation_url} />
+    ),
+  },
   {
     id: 'kind',
     header: 'How',
@@ -91,6 +114,7 @@ function usageBody(usage: UseQueryResult<UsageResponse>) {
   if (usage.isPending) return <StateView state="loading" message="Loading usage" />
   if (usage.isError) return <StateView state="failed" message="Could not load the usage." />
   const { totals, usage: rows } = usage.data
+  if (totals.conversations === 0) return <StateView state="empty" message={NO_USAGE} />
   return (
     <>
       <FactStrip
@@ -111,7 +135,7 @@ function usageBody(usage: UseQueryResult<UsageResponse>) {
         rows={rows}
         rowKey={(row) => `${row.source}/${row.thread_id}/${row.revision}/${row.kind}`}
         state={rows.length ? 'ready' : 'empty'}
-        messages={{ loading: null, empty: 'No chat conversation has used this item yet.' }}
+        messages={{ loading: null, empty: NO_USAGE }}
       />
     </>
   )
@@ -132,7 +156,7 @@ export function itemSections(
       title: 'Revisions',
       body: (
         <IndexBody
-          columns={REVISION_COLUMNS}
+          columns={revisionColumns(ctx.isAdmin)}
           rows={item.revisions}
           rowKey={(row) => String(row.revision)}
           state={item.revisions.length ? 'ready' : 'empty'}
@@ -154,7 +178,13 @@ export function itemSections(
     {
       id: 'checks',
       title: 'Checks',
-      body: <ChecksList client={ctx.client} params={{ item_id: item.id }} />,
+      body: (
+        <ChecksList
+          client={ctx.client}
+          params={{ item_id: item.id }}
+          emptyText="This item has no checks."
+        />
+      ),
     },
     { id: 'usage', title: 'Usage', body: usageBody(ctx.usage) },
   ]
@@ -188,7 +218,6 @@ export function itemAside(item: ItemDetail, domains: Domain[]): DetailSection[] 
                 />
               ),
             },
-            { label: 'Provenance', value: item.provenance },
             ...(item.entities.length
               ? [{ label: 'Entities', value: item.entities.join(', ') }]
               : []),

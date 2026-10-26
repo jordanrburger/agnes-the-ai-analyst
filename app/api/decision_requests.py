@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.api.company_decisions import CompanyDecisionRef, CompanyDecisionSourceRef, require_company_decisions
 from app.auth.dependencies import get_current_user, require_person_credential
 from app.auth.session_binding import request_chat_session_id
+from app.cursor import MAX_OFFSET
 from src.audit_helpers import client_kind_from_user, identity_for_audit, log_safe
 from src.company_decisions import requests as service
 from src.company_decisions.errors import DecisionError
@@ -205,7 +206,7 @@ def list_decision_requests(
     domain_id: str | None = None,
     q: str | None = Query(default=None, max_length=200),
     limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
     user: Any = Depends(get_current_user),
 ) -> DecisionRequestListOut:
     """List decision requests: `mine` (filed or voted on, drafts included), `routed` (in domains you decide for) or `all` (admins).
@@ -299,6 +300,34 @@ def update_decision_request(
     return _out(caller, row)
 
 
+def _audit_memory_change(user: Any, row: dict[str, Any], choice: str, decision_id: str) -> None:
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from src.company_decisions.memory_conflicts import CHOICE_NEW
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import RequiresPostgresBackend, improvement_proposals_repo
+
+    user_id, _email = identity_for_audit(user)
+    try:
+        proposal = improvement_proposals_repo().get(row["origin_ref"], reader=MemoryReader.organisation()) or {}
+    except (SQLAlchemyError, RequiresPostgresBackend):
+        proposal = {}
+    log_safe(
+        user_id=user_id,
+        action="memory.proposal_decide",
+        resource=f"improvement_proposal:{row['origin_ref']}",
+        params={
+            "decision": "approve" if choice == CHOICE_NEW else "reject",
+            "action": proposal.get("action"),
+            "via": "decision_request",
+            "request_id": row["id"],
+            "decision_id": decision_id,
+        },
+        result="success",
+        client_kind=client_kind_from_user(user),
+    )
+
+
 @router.post("/{request_id}/decision", response_model=DecisionRequestDecidedOut)
 def decide_decision_request(
     request_id: str, body: DecisionRequestDecideIn, request: Request, user: dict = Depends(require_person_credential)
@@ -321,6 +350,8 @@ def decide_decision_request(
         else {}
     )
     _audit(user, action, row, decision_id=decision["id"], decision_status=decision["status"], **conflict)
+    if body.memory_conflict_choice:
+        _audit_memory_change(user, row, body.memory_conflict_choice, decision["id"])
     return DecisionRequestDecidedOut(
         request=_out(caller, row), decision_id=decision["id"], decision_status=decision["status"]
     )

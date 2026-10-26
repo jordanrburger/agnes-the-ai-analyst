@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.instance_config import get_memory_config
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError, LLMUnsupportedError
+from src.corporate_memory.check_actor import CHECK_RUNNER_ACTOR
 from src.company_decisions.memory_conflicts import file_for_proposal
 from src.corporate_memory.check_budget import CHECK_DRAFT_PURPOSE, CHECK_WORKLOAD, LEDGER_LAG, CheckBudget
 from src.corporate_memory.check_drafting import draft_checks
@@ -58,7 +59,7 @@ MAX_PROPOSALS_PER_TICK = 3
 STALE_AFTER = timedelta(hours=2)
 COST_SETTLE_WINDOW = timedelta(days=7)
 MAX_EVALUATIONS_PER_PROPOSAL = 2
-CHECK_RUNNER_ACTOR = "memory-check-runner"
+BUDGET_WAIT_S = 5.0
 CHECK_RUN_LOCK = "corporate-memory-check"
 RUN_IN_PROGRESS = {"status": "skipped", "reason": "another check run is in progress"}
 
@@ -185,13 +186,27 @@ def _settle(
 
 
 def _finish(evaluation: Mapping, proposal_id: str, reason: str) -> str:
-    _settle(evaluation, proposal_id, STATUS_UNVERIFIED, reason, (None, None), _evaluation_cost(evaluation))
+    if _settle(evaluation, proposal_id, STATUS_UNVERIFIED, reason, (None, None), _evaluation_cost(evaluation)):
+        file_for_proposal(proposal_id)
     return FINISHED
 
 
 def _exhaust(evaluation: Mapping, proposal_id: str) -> str:
     _finish(evaluation, proposal_id, _BUDGET)
     return EXHAUSTED
+
+
+def _retry_or_file(proposal_id: str) -> None:
+    if memory_checks_repo().evaluation_count(proposal_id, reader=MemoryReader.organisation()) < MAX_EVALUATIONS_PER_PROPOSAL:
+        improvement_proposals_repo().requeue_for_evaluation(proposal_id)
+    else:
+        file_for_proposal(proposal_id)
+
+
+def _retry_after_error(evaluation: Mapping, proposal_id: str) -> str:
+    if _settle(evaluation, proposal_id, STATUS_UNVERIFIED, "error", (None, None), _evaluation_cost(evaluation)):
+        _retry_or_file(proposal_id)
+    return FINISHED
 
 
 def _abandon(evaluation: Mapping) -> str:
@@ -214,11 +229,8 @@ def _sweep_stale(now: datetime, owner: str) -> int:
             continue
         checks.abandon_running_attempts(evaluation["id"])
         proposal_id = evaluation["proposal_id"]
-        settled = _settle(
-            evaluation, proposal_id, STATUS_UNVERIFIED, "stale", (None, None), _evaluation_cost(evaluation)
-        )
-        if settled and checks.evaluation_count(proposal_id, reader=MemoryReader.organisation()) < MAX_EVALUATIONS_PER_PROPOSAL:
-            improvement_proposals_repo().requeue_for_evaluation(proposal_id)
+        if _settle(evaluation, proposal_id, STATUS_UNVERIFIED, "stale", (None, None), _evaluation_cost(evaluation)):
+            _retry_or_file(proposal_id)
         swept += 1
     return swept
 
@@ -237,15 +249,10 @@ def _leasable_for(proposal_ids: Sequence[str] | None) -> list[dict]:
     return checks.leasable_evaluations(limit=len(proposal_ids), proposal_ids=proposal_ids, reader=MemoryReader.organisation())
 
 
-def _chat_cap_reached(executor) -> bool:
-    return bool(executor.chat_cap_reached())
-
-
 def _open_or_resume(
     config: Mapping,
     owner: str,
     stats: dict,
-    executor,
     proposal_ids: Sequence[str] | None,
     budget: CheckBudget,
 ) -> list[tuple[dict, dict]]:
@@ -264,7 +271,7 @@ def _open_or_resume(
     if work:
         return work
     room = MAX_PROPOSALS_PER_TICK if proposal_ids is None else len(proposal_ids)
-    if not budget.has_room() or _chat_cap_reached(executor):
+    if budget.spent():
         return work
     if proposal_ids is None:
         stats["requeued"] = len(requeue_budget_waiting(room))
@@ -285,6 +292,13 @@ def _open_or_resume(
         work.append((proposal, evaluation))
         stats["claimed"] += 1
     return work
+
+
+def _await_room(budget: CheckBudget, deadline: float) -> None:
+    while _time_left(deadline) >= ATTEMPT_MARGIN_S + BUDGET_WAIT_S and not budget.has_room():
+        if budget.spent():
+            return
+        time.sleep(BUDGET_WAIT_S)
 
 
 def _draft_timeout(deadline: float) -> float:
@@ -464,12 +478,12 @@ def _run_attempt(
         return _LOST
     attempt = repo.attempt_for_session(outcome.session_id, reader=MemoryReader.organisation()) if outcome.session_id else None
     if attempt is None:
-        return _BUDGET if outcome.error == _BUDGET else _UNRECORDED
+        return _UNRECORDED
     problem = _attempt_problem(outcome, attempt)
     if problem is not None:
         cost = _session_cost(outcome.session_id)
         repo.finish_attempt(outcome.session_id, status=_ERROR, detail={"reason": problem}, cost_usd=cost)
-        return _BUDGET if outcome.error == _BUDGET else _ERROR
+        return _ERROR
     try:
         grade = grade_attempt(
             parse_expect(check["expectations"]),
@@ -549,7 +563,9 @@ def _close(
     settled = _settle(
         evaluation, proposal_id, verdict.status, verdict.reason, rates, total + _drafting_cost(evaluation)
     )
-    if settled:
+    if settled and verdict.reason == "error":
+        _retry_or_file(proposal_id)
+    elif settled:
         applied = _auto_apply(proposal_id) if verdict.status == STATUS_VERIFIED else None
         if applied is None:
             file_for_proposal(proposal_id)
@@ -594,10 +610,13 @@ def _run_position(
         if stop.is_set():
             return None
         with budget.attempt() as granted:
-            if not granted:
+            result = _run_attempt(executor, check, run, ordinal, arm, proposal_id, judge) if granted else None
+        if result is None:
+            if budget.spent():
                 return _BUDGET
-            result = _run_attempt(executor, check, run, ordinal, arm, proposal_id, judge)
-        if result in (_LOST, _BUDGET):
+            stop.wait(BUDGET_WAIT_S)
+            continue
+        if result == _LOST:
             return result
         if result == _UNRECORDED:
             unrecorded += 1
@@ -697,7 +716,7 @@ def _execute(
         _close(evaluation, proposal_id, plan, runs, positions_failed=_POSITION_FAILED in reasons)
         return EXHAUSTED
     if reason == _ERROR:
-        return _finish(evaluation, proposal_id, "error")
+        return _retry_after_error(evaluation, proposal_id)
     return _close(evaluation, proposal_id, plan, runs, positions_failed=_POSITION_FAILED in reasons)
 
 
@@ -714,6 +733,7 @@ def evaluate_proposal(
     budget: CheckBudget,
 ) -> str:
     proposal_id = proposal["id"]
+    _await_room(budget, deadline)
     if not _hold_lease(evaluation, owner):
         return PAUSED
     current = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
@@ -728,7 +748,7 @@ def evaluate_proposal(
     try:
         with budget.attempt() as granted:
             if not granted:
-                return _exhaust(evaluation, proposal_id)
+                return _exhaust(evaluation, proposal_id) if budget.spent() else PAUSED
             checks = _ensure_checks(
                 proposal,
                 evaluation,
@@ -742,7 +762,7 @@ def evaluate_proposal(
         return STALLED
     except LLMUnsupportedError as exc:
         logger.warning("memory checks: the model provider refused to draft checks for %s: %s", proposal_id, exc)
-        return _finish(evaluation, proposal_id, "error")
+        return _retry_after_error(evaluation, proposal_id)
     if checks is None:
         return _abandon(evaluation)
     if not checks:
@@ -793,7 +813,7 @@ def _tick(
     if not _room_for_an_attempt(deadline):
         return stats
     budget = CheckBudget(config)
-    work = _open_or_resume(config, owner, stats, executor, proposal_ids, budget)
+    work = _open_or_resume(config, owner, stats, proposal_ids, budget)
     checks = memory_checks_repo()
     try:
         for proposal, evaluation in work:

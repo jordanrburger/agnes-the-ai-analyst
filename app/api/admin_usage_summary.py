@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
-from app.api.activity import _should_audit
+from app.api.activity import _should_audit, audit_filtered_read
 from app.services import usage_stats
 
 from src.repositories import (
@@ -184,7 +184,7 @@ def usage_kpis(
     event_type: Optional[str] = None,
     only_errors: bool = False,
     q: Optional[str] = None,
-    _user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin),
 ):
     """Four headline numbers, scoped to the same filters as /query — plus what
     the window cost.
@@ -218,6 +218,20 @@ def usage_kpis(
     )
     total = k["events_total"]
     error_rate = (k["errors"] / total) if total else 0.0
+    if username:
+        audit_filtered_read(
+            user,
+            "usage.kpis",
+            {
+                "username": username,
+                "window_minutes": since_minutes,
+                "tool_name": tool_name,
+                "source": source,
+                "event_type": event_type,
+                "only_errors": only_errors,
+            },
+            text_filter=q,
+        )
     return {
         "window_minutes": since_minutes,
         "events_total": total,
@@ -267,7 +281,7 @@ def usage_query(
     sort: str = Query(default="invocations:desc"),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0, le=50000),
-    _user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin),
 ):
     """Filtered + optionally grouped read against usage_events.
 
@@ -285,6 +299,24 @@ def usage_query(
     since = _usage_window_cutoff(since_minutes)
     sort_col, _, sort_dir = sort.partition(":")
     sort_dir = "ASC" if (sort_dir or "desc").lower() == "asc" else "DESC"
+
+    audit_filtered_read(
+        user,
+        "usage.events_query",
+        {
+            "username": username,
+            "group_by": group_by,
+            "window_minutes": since_minutes,
+            "tool_name": tool_name,
+            "source": source,
+            "event_type": event_type,
+            "only_errors": only_errors,
+            "sort": sort,
+            "limit": limit,
+            "offset": offset,
+        },
+        text_filter=q,
+    )
 
     return usage_repo().usage_query(
         {

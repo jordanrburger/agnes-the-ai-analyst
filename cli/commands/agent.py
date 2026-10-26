@@ -56,11 +56,11 @@ import shlex
 import sys
 import time
 import uuid
+from enum import StrEnum
 from pathlib import Path
 from typing import Optional
 from urllib.parse import quote
 
-import click
 import typer
 from typer.core import TyperGroup
 
@@ -70,6 +70,34 @@ from cli.error_render import agent_not_found_access_hint, render_error
 from cli.session_handoff import announce_session, session_files
 from cli.toolset_render import render_toolset
 from cli.v2_client import V2ClientError, api_get_stream
+
+
+class AgentStatusChoice(StrEnum):
+    draft = "draft"
+    ready = "ready"
+
+
+class GraphModeChoice(StrEnum):
+    all = "all"
+    none = "none"
+
+
+class MemoryWriteModeChoice(StrEnum):
+    off = "off"
+    propose = "propose"
+    auto = "auto"
+
+
+class ScopeModeChoice(StrEnum):
+    all = "all"
+    selected = "selected"
+
+
+class VoiceLanguageChoice(StrEnum):
+    auto = "auto"
+    cs = "cs"
+    en = "en"
+
 
 agent_app = typer.Typer(help="Create and run agents, and manage their access, schedules and memory.")
 _SECTION_AGENTS = "Agents"
@@ -675,16 +703,15 @@ def create_agent(
     model: str | None = typer.Option(
         None, "--model", help="Model override (omit for server default — no model policy)"
     ),
-    budget: int | None = typer.Option(None, "--budget", help="Monthly token budget"),
+    budget: int | None = typer.Option(None, "--budget", min=0, max=2**63 - 1, help="Monthly token budget"),
     role: str | None = typer.Option(None, "--role", help="Agent role"),
     tone: str | None = typer.Option(None, "--tone", help="Response tone"),
     greeting: str | None = typer.Option(None, "--greeting", help="Agent greeting"),
-    status: str | None = typer.Option(None, "--status", click_type=click.Choice(["draft", "ready"])),
+    status: AgentStatusChoice | None = typer.Option(None, "--status"),
     template: str | None = typer.Option(None, "--template", help="Agent template id (see `agnes agent templates`)"),
-    graph_mode: str | None = typer.Option(
+    graph_mode: GraphModeChoice | None = typer.Option(
         None,
         "--graph-mode",
-        click_type=click.Choice(["all", "none"]),
         help="Knowledge graph access: all (default) or none",
     ),
     as_json: bool = typer.Option(False, "--json"),
@@ -732,25 +759,20 @@ def update_agent(
     prompt_file: str | None = typer.Option(None, "--prompt-file", help="System prompt file (- reads stdin)"),
     model: str | None = typer.Option(None, "--model", help="Model override"),
     clear_model: bool = typer.Option(False, "--clear-model", help="Use the server default model"),
-    budget: int | None = typer.Option(None, "--budget", help="Monthly token budget"),
+    budget: int | None = typer.Option(None, "--budget", min=0, max=2**63 - 1, help="Monthly token budget"),
     clear_budget: bool = typer.Option(False, "--clear-budget", help="Remove the monthly token budget"),
     role: str | None = typer.Option(None, "--role", help="Agent role"),
     tone: str | None = typer.Option(None, "--tone", help="Response tone"),
     greeting: str | None = typer.Option(None, "--greeting", help="Agent greeting"),
-    status: str | None = typer.Option(None, "--status", click_type=click.Choice(["draft", "ready"])),
-    memory_write_mode: str | None = typer.Option(
-        None, "--memory-write-mode", click_type=click.Choice(["off", "propose", "auto"])
-    ),
-    plugins_mode: str | None = typer.Option(None, "--plugins-mode", click_type=click.Choice(["all", "selected"])),
-    connections_mode: str | None = typer.Option(
-        None, "--connections-mode", click_type=click.Choice(["all", "selected"])
-    ),
-    tables_mode: str | None = typer.Option(None, "--tables-mode", click_type=click.Choice(["all", "selected"])),
-    memory_mode: str | None = typer.Option(None, "--memory-mode", click_type=click.Choice(["all", "selected"])),
-    graph_mode: str | None = typer.Option(
+    status: AgentStatusChoice | None = typer.Option(None, "--status"),
+    memory_write_mode: MemoryWriteModeChoice | None = typer.Option(None, "--memory-write-mode"),
+    plugins_mode: ScopeModeChoice | None = typer.Option(None, "--plugins-mode"),
+    connections_mode: ScopeModeChoice | None = typer.Option(None, "--connections-mode"),
+    tables_mode: ScopeModeChoice | None = typer.Option(None, "--tables-mode"),
+    memory_mode: ScopeModeChoice | None = typer.Option(None, "--memory-mode"),
+    graph_mode: GraphModeChoice | None = typer.Option(
         None,
         "--graph-mode",
-        click_type=click.Choice(["all", "none"]),
         help="Knowledge graph access: all (default) or none",
     ),
     as_json: bool = typer.Option(False, "--json"),
@@ -2080,8 +2102,8 @@ def webhooks_delete(
 def _memory_in_budget_marker(row: dict) -> str:
     """`in_budget` is only present on `active` rows (see `_serialize_memory`
     in `app/api/agents_admin.py`) — C4: an approved memory can still be
-    shadowed behind newer active content past the ~6000-token materialize
-    budget, so "active" alone doesn't mean "in effect"."""
+    shadowed behind newer active content past the agent's share of the
+    session memory budget, so "active" alone doesn't mean "in effect"."""
     if row.get("status") != "active":
         return "-"
     return "in effect" if row.get("in_budget") else "shadowed"
@@ -2111,10 +2133,10 @@ def memory_list(
 ):
     """List an agent's private memory notebook.
 
-    Every `active` row is marked "in effect" or "shadowed" — the same
-    newest-first, ~6000-token materialize-budget split the server applies
-    when spawning a fresh session, so an owner who just approved a memory
-    can tell whether it will actually land in the agent's next run.
+    Every `active` row is marked "in effect" or "shadowed" — newest first,
+    within the notebook's guaranteed share of the session memory budget a
+    fresh session receives, so an owner who just approved a memory can tell
+    whether it will actually land in the agent's next run.
     """
     row = _resolve_agent(slug)
     params: dict = {}
@@ -3025,9 +3047,7 @@ def agent_voice_settings(
     slug: str = typer.Argument(..., help="Agent slug"),
     enabled: bool | None = typer.Option(None, "--enabled/--disabled", help="Turn calls to the agent on or off"),
     voice: str | None = typer.Option(None, "--voice", help="Voice name; an empty value restores the default voice"),
-    language: str | None = typer.Option(
-        None, "--language", click_type=click.Choice(["auto", "cs", "en"]), help="Language the agent expects"
-    ),
+    language: VoiceLanguageChoice | None = typer.Option(None, "--language", help="Language the agent expects"),
     twilio_number: str | None = typer.Option(
         None, "--twilio-number", help="E.164 phone number that reaches the agent; an empty value removes it"
     ),

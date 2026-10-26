@@ -22,8 +22,9 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 
 import duckdb
 from fastapi import Request
@@ -48,6 +49,7 @@ ResolutionReason = Literal[
     "task_yielded",
     "pat_scope_forbidden",
     "pat_parent_revoked",
+    "pat_parent_expired",
     "session_revoked",
     "wrong_token_type",
     "channel_capability_not_allowed",
@@ -200,6 +202,99 @@ def pat_is_expired(record: dict) -> bool:
     if exp_at.tzinfo is None:
         exp_at = exp_at.replace(tzinfo=UTC)
     return datetime.now(UTC) > exp_at
+
+
+def revocable_lineage(payload: Mapping[str, Any]) -> tuple[str, ...]:
+    if payload.get("typ") not in _PAT_LIKE_TYPES or not payload.get("jti"):
+        return ()
+    parent_id = payload.get(PARENT_TOKEN_ID_CLAIM)
+    return (payload["jti"], parent_id) if parent_id else (payload["jti"],)
+
+
+def lineage_refusal(tokens_repo: Any, token_ids: Iterable[str]) -> ResolutionReason | None:
+    for token_id in token_ids:
+        row = tokens_repo.get_by_id(token_id)
+        if not row or row.get("revoked_at") is not None:
+            return "pat_parent_revoked"
+        if pat_is_expired(row):
+            return "pat_parent_expired"
+    return None
+
+
+SESSION_CLAIM = "parent_session"
+_SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
+OAUTH_TOKEN_HASH_CLAIM = "parent_oauth_token_hash"
+
+
+def credential_anchor_claims(payload: Mapping[str, Any], token: str | None) -> dict[str, Any]:
+    claims: dict[str, Any] = {}
+    if payload.get("typ") == "session" and payload.get("iat") is not None and payload.get("sub"):
+        claims[SESSION_CLAIM] = {"sub": payload["sub"], "iat": int(payload["iat"]), "exp": payload.get("exp")}
+    elif SESSION_CLAIM in payload:
+        claims[SESSION_CLAIM] = payload[SESSION_CLAIM]
+    if payload.get("scope") == "mcp-oauth" and token:
+        claims[OAUTH_TOKEN_HASH_CLAIM] = hashlib.sha256(token.encode()).hexdigest()
+    elif OAUTH_TOKEN_HASH_CLAIM in payload:
+        claims[OAUTH_TOKEN_HASH_CLAIM] = payload[OAUTH_TOKEN_HASH_CLAIM]
+    return claims
+
+
+def _is_storable_text(value: Any) -> bool:
+    if not isinstance(value, str) or not value or "\x00" in value:
+        return False
+    try:
+        value.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _is_epoch_seconds(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _session_anchor_refusal(
+    user: Mapping[str, Any], session: Any, *, check_expiry: bool = True
+) -> ResolutionReason | None:
+    if not isinstance(session, Mapping):
+        return "invalid_token"
+    sub, iat, exp = session.get("sub"), session.get("iat"), session.get("exp")
+    if not _is_storable_text(sub) or not _is_epoch_seconds(iat) or not _is_epoch_seconds(exp):
+        return "invalid_token"
+    try:
+        issued_at = datetime.fromtimestamp(iat, tz=UTC)
+        expires_at = datetime.fromtimestamp(exp, tz=UTC)
+    except (OverflowError, OSError, ValueError):
+        return "invalid_token"
+    if check_expiry and expires_at <= datetime.now(UTC):
+        return "invalid_token"
+    if sub == user.get("id"):
+        session_user: Mapping[str, Any] | None = user
+    else:
+        from src.repositories import users_repo
+
+        session_user = users_repo().get_by_id(sub)
+    if not session_user or not bool(session_user.get("active", True)):
+        return "session_revoked"
+    return "session_revoked" if session_revoked(dict(session_user), issued_at) else None
+
+
+def credential_anchor_refusal(
+    user: Mapping[str, Any], payload: Mapping[str, Any], *, check_expiry: bool = True
+) -> ResolutionReason | None:
+    if SESSION_CLAIM in payload:
+        refusal = _session_anchor_refusal(user, payload[SESSION_CLAIM], check_expiry=check_expiry)
+        if refusal:
+            return refusal
+    if OAUTH_TOKEN_HASH_CLAIM in payload:
+        from app.auth.mcp_oauth import access_token_hash_is_live
+
+        oauth_token_hash = payload[OAUTH_TOKEN_HASH_CLAIM]
+        if not isinstance(oauth_token_hash, str) or not _SHA256_HEX_RE.fullmatch(oauth_token_hash):
+            return "invalid_token"
+        if not access_token_hash_is_live(oauth_token_hash, check_expiry=check_expiry):
+            return "invalid_token"
+    return None
 
 
 def _stash_payload(request: Request | None, payload: dict) -> None:
@@ -646,6 +741,10 @@ def resolve_token_to_user(
         if payload.get(ADMIN_GATE_CLOSED_CLAIM) is True:
             user["admin_gate_closed"] = True
         if payload.get("scope") == "mcp-oauth":
+            from app.auth.mcp_oauth import issued_access_token
+
+            if issued_access_token(token) is None:
+                return None, "invalid_token"
             # F0 audit-context (Task 1): stamp so
             # src.audit_helpers.client_kind_from_user classifies every
             # request authenticated by an MCP-OAuth connector token (Claude
@@ -695,10 +794,12 @@ def resolve_token_to_user(
     # A parent row that has vanished outright counts as revoked (fail closed):
     # the alternative is a successor that outlives a hard-deleted PAT.
     parent_id = payload.get(PARENT_TOKEN_ID_CLAIM)
-    if parent_id:
-        parent = tokens_repo.get_by_id(parent_id)
-        if not parent or parent.get("revoked_at") is not None:
-            return None, "pat_parent_revoked"
+    parent_refusal = lineage_refusal(tokens_repo, (parent_id,)) if parent_id else None
+    if parent_refusal:
+        return None, parent_refusal
+    anchor_refusal = credential_anchor_refusal(user, payload)
+    if anchor_refusal:
+        return None, anchor_refusal
 
     if pat_is_expired(record):
         return None, "pat_expired"

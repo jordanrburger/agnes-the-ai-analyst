@@ -518,6 +518,20 @@ class TableRegistryPgRepository:
             )
         return self._decode_row(dict(row)) if row else None
 
+    def get_many(self, table_ids: List[str]) -> List[Dict[str, Any]]:
+        if not table_ids:
+            return []
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text("SELECT * FROM table_registry WHERE id = ANY(:ids) ORDER BY name"),
+                    {"ids": list(table_ids)},
+                )
+                .mappings()
+                .all()
+            )
+        return [self._decode_row(dict(r)) for r in rows]
+
     def get_by_name(self, name: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:
             row = (

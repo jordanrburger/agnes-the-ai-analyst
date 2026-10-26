@@ -92,7 +92,12 @@ def _reason(tool: dict[str, Any], source: dict[str, Any], caller_view: Any) -> s
         return "source_hidden"
     from app.auth.access import _user_group_ids
 
-    if not tool_registry_repo().is_granted_to_groups(tool.get("tool_id"), list(_user_group_ids(caller_id))):
+    groups = sorted(_user_group_ids(caller_id))
+    granted_ids = memoized(
+        ("granted_tool_ids", tuple(groups)),
+        lambda: tool_registry_repo().granted_tool_ids_for_groups(groups),
+    )
+    if tool.get("tool_id") not in granted_ids:
         return "no_grant"
     return "source_hidden"
 

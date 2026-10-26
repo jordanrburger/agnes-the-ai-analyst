@@ -13,8 +13,8 @@ import type {
   CaptureHealth,
   CostRow,
   JudgementRow,
+  LevelImpact,
   Stage,
-  TopicImpact,
   UnbackedProposal,
 } from './types'
 
@@ -197,8 +197,8 @@ function rate(succeeded: number, total: number): string {
   return total ? percent(succeeded / total) : '—'
 }
 
-export const TOPIC_COLUMNS: Column<TopicImpact>[] = [
-  { id: 'topic', header: 'Topic', cell: (row) => row.name },
+export const NODE_COLUMNS: Column<LevelImpact>[] = [
+  { id: 'node', header: 'Name', cell: (row) => row.name ?? 'Not named yet' },
   { id: 'with', header: 'With an item', cell: (row) => row.attributed },
   {
     id: 'with-rate',

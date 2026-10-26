@@ -2,8 +2,14 @@ name: CI cost report
 
 on:
   schedule:
+    - cron: "30 4 * * *"
     - cron: "0 5 * * 1"
   workflow_dispatch:
+    inputs:
+      days:
+        description: "Window length in days (1 = daily, 7 = weekly)"
+        required: false
+        default: "7"
 
 permissions: {}
 
@@ -23,6 +29,7 @@ jobs:
       COST_SLACK_RED: "#E01E5A"
       COST_SLACK_MAX_DRIVERS: "5"
       COST_SLACK_TIMEOUT_S: "30"
+      REPORT_DAYS: ${{ github.event_name == 'workflow_dispatch' && inputs.days || (github.event.schedule == '0 5 * * 1' && '7' || '1') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -41,6 +48,7 @@ jobs:
         run: >
           python3 -m scripts.ci.actions_cost
           --cache-dir .ci-cost-cache
+          --days "$REPORT_DAYS"
           --budget "${CI_MONTHLY_BUDGET_USD:-3000}"
           --markdown report.md --json report.json
           >> "$GITHUB_STEP_SUMMARY"
@@ -54,7 +62,7 @@ jobs:
       - name: Upload the report
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: ci-cost-report
+          name: ci-cost-report-${{ env.REPORT_DAYS }}d
           path: |
             report.md
             report.json

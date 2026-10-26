@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import email
+import email.policy
 import json
 import time
 import weakref
@@ -49,6 +51,10 @@ KNOWLEDGE_K = 50
 PREVIEW_MAX_PAGES = 500
 GROUP_GRANTEE = "A"
 DERIVED_TABLE_KEY = "derived_table_id"
+UNSUPPORTED_TYPE = "unsupported_type"
+TABULAR_NOT_SEARCHED_NOTE = "not in collection text search"
+ATTACHMENT_NAMES_SHOWN = 10
+ATTACHMENT_NAME_CHARS = 80
 
 
 def entry_id(entry: dict) -> str:
@@ -103,6 +109,23 @@ def detail(row: dict) -> dict:
         except json.JSONDecodeError:
             return {"raw": value}
     return value if isinstance(value, dict) else {}
+
+
+def disclosure(row: dict | None) -> str:
+    info = detail(row or {})
+    return " ".join(str(info.get(key) or "") for key in ("note", "reason"))
+
+
+def eml_attachment_names(entry: dict) -> list[str]:
+    message = email.message_from_bytes(_corpus.corpus_path(entry["path"]).read_bytes(), policy=email.policy.default)
+    return [name for part in message.walk() if (name := part.get_filename())]
+
+
+def attachments_skip_disclosed(row: dict | None, entry: dict) -> bool:
+    told = disclosure(row)
+    names = eml_attachment_names(entry)
+    shown = [name[:ATTACHMENT_NAME_CHARS] for name in names[:ATTACHMENT_NAMES_SHOWN]]
+    return bool(names) and f"Skipped {len(names)} attachment(s)" in told and all(name in told for name in shown)
 
 
 def awaiting_vision(row: dict) -> bool:

@@ -8,6 +8,7 @@ from typing import Any, Optional, List, Dict
 import duckdb
 
 from src.audit_context import (
+    apply_broker_replay_attribution,
     apply_view_as_attribution,
     auto_client_ip,
     auto_client_kind,
@@ -143,6 +144,7 @@ class AuditRepository:
         # (a request-scoped fact no call site can be expected to thread
         # through); mirrored verbatim in audit_pg.py.
         user_id, params = apply_view_as_attribution(user_id, params)
+        client_kind, params = apply_broker_replay_attribution(client_kind, params)
         self.conn.execute(
             """INSERT INTO audit_log
                (id, timestamp, user_id, action, resource, params, result, duration_ms,
@@ -661,6 +663,32 @@ class AuditRepository:
             [since],
         ).fetchall()
         return [{"day": r[0], "user_id": r[1], "client_ip": r[2], "client": r[3], "calls": int(r[4]), "last_at": r[5]} for r in rows]
+
+    def data_app_query_totals(self, slug: str, since: datetime, until: datetime) -> "list[dict[str, Any]]":
+        rows = self.conn.execute(
+            """SELECT CAST(timestamp AS DATE) AS day, user_id,
+                      COUNT(*) FILTER (WHERE result = 'success') AS calls,
+                      COUNT(*) FILTER (WHERE COALESCE(result, '') != 'success') AS failed,
+                      COALESCE(SUM(TRY_CAST(json_extract_string(params, '$.bytes_scanned') AS BIGINT)), 0) AS bytes_scanned,
+                      COALESCE(SUM(TRY_CAST(json_extract_string(params, '$.bytes_billed') AS BIGINT)), 0) AS bytes_billed
+                 FROM audit_log
+                WHERE action IN ('query.remote', 'query.local', 'query.internal')
+                  AND json_extract_string(params, '$.data_app_slug') = ?
+                  AND timestamp >= ? AND timestamp < ?
+                GROUP BY 1, 2""",
+            [slug, since, until],
+        ).fetchall()
+        return [
+            {
+                "day": r[0],
+                "user_id": r[1],
+                "calls": int(r[2]),
+                "failed": int(r[3]),
+                "bytes_scanned": int(r[4]),
+                "bytes_billed": int(r[5]),
+            }
+            for r in rows
+        ]
 
     def kpis(self, *, since: datetime, trail: Optional[str] = None, **filters: "Any") -> "dict[str, Any]":
         """Headline KPIs over the window, across the unified timeline

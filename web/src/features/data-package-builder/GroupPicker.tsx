@@ -1,26 +1,36 @@
-import { Checkbox, Label, ToggleGroup } from '@keboola/design'
+import { Checkbox, Label } from '@keboola/design'
 import { useId, useState } from 'react'
-import { ListSearch, StateView, matchesAllTerms } from '../../patterns'
+import { ListSearch, StateView, TIER_LABEL, matchesAllTerms } from '../../patterns'
 import type { Group } from './api'
 import type { Requirement } from './draft'
+import { Segmented } from '../../patterns/Segmented'
 
 const NOUN = { one: 'group', other: 'groups' }
 
 export interface GroupPickerProps {
-  groups: Group[]
+  groups: Pick<Group, 'id' | 'name' | 'member_count'>[]
   chosen: Record<string, Requirement>
   disabled: boolean
   onChange: (chosen: Record<string, Requirement>) => void
+  tiered?: boolean
+  subject?: string
 }
 
-export function GroupPicker({ groups, chosen, disabled, onChange }: GroupPickerProps) {
+export function GroupPicker({
+  groups,
+  chosen,
+  disabled,
+  onChange,
+  tiered = true,
+  subject = 'this package',
+}: GroupPickerProps) {
   const [term, setTerm] = useState('')
   const idPrefix = useId()
   if (groups.length === 0)
     return (
       <StateView
         state="empty"
-        message="No groups yet. Make one in Access, then share this package with it."
+        message={`No groups yet. Make one in Access, then share ${subject} with it.`}
         action={<a href="/admin/groups">Open Access</a>}
       />
     )
@@ -65,19 +75,21 @@ export function GroupPicker({ groups, chosen, disabled, onChange }: GroupPickerP
                     </span>
                   </Label>
                 </span>
-                <ToggleGroup
-                  type="single"
-                  size="small"
-                  aria-label={`How ${group.name} gets this package`}
-                  aria-hidden={!requirement}
-                  style={requirement ? undefined : { visibility: 'hidden' }}
-                  value={requirement ?? ''}
-                  disabled={disabled || !requirement}
-                  onValueChange={(value) => value && set(group.id, value as Requirement)}
-                >
-                  <ToggleGroup.Item value="available">Optional</ToggleGroup.Item>
-                  <ToggleGroup.Item value="required">Automatic</ToggleGroup.Item>
-                </ToggleGroup>
+                {tiered && (
+                  <Segmented
+                    type="single"
+                    size="small"
+                    aria-label={`How ${group.name} gets ${subject}`}
+                    aria-hidden={!requirement}
+                    style={requirement ? undefined : { visibility: 'hidden' }}
+                    value={requirement ?? ''}
+                    disabled={disabled || !requirement}
+                    onValueChange={(value) => value && set(group.id, value as Requirement)}
+                  >
+                    <Segmented.Item value="available">{TIER_LABEL.available}</Segmented.Item>
+                    <Segmented.Item value="required">{TIER_LABEL.required}</Segmented.Item>
+                  </Segmented>
+                )}
               </li>
             )
           })}

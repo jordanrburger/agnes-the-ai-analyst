@@ -181,12 +181,12 @@ Every token needs a `$type`. Emitted as CSS: `color`, `dimension`,
 finding. Nothing is edited in place: an update is a new version.
 
 **Fonts.** Use `{"href": "/_static/fonts/fonts.css"}` — the bundled
-families (Archivo, Crimson Pro, IBM Plex Mono, IBM Plex Sans, Inter,
-JetBrains Mono, Manrope, Nunito, Source Serif 4) load inside a published
+families (Archivo, Crimson Pro, DM Sans, IBM Plex Mono, IBM Plex Sans, Inter, JetBrains Mono, Lato, Lora, Manrope, Merriweather, Montserrat, Nunito, Open Sans, Playfair Display, Poppins, Raleway, Roboto, Source Sans 3, Source Serif 4 and Work Sans) load inside a published
 artifact. A bundle may also list Google Fonts stylesheets
-(`fonts.googleapis.com` is the default allowed host), but those do NOT load
-in a published artifact — its policy blocks external stylesheets — so the
-document falls back to the font stack's next family.
+(`fonts.googleapis.com` is the default allowed host); validation accepts them
+with a warning that names each family and whether Agnes bundles it, but they
+are never loaded, in a published artifact or in the preview, so the document
+falls back to the next family in the font stack (Markdown pages fall back to Inter).
 
 Default limits: 20 systems per owner, 50 versions per system (20 per UTC
 day), 5000 tokens, 100 components, a 12-colour palette, 4 font links.

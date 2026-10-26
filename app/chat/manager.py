@@ -30,6 +30,7 @@ from app.chat import (
     approval_policy,
     approval_preview,
     artifact_state_notes,
+    crash_recovery,
     inbound,
     routing,
     runner,
@@ -72,7 +73,13 @@ from app.chat.artifact_sources import (
 )
 from app.chat.audit import hash_args, write_audit
 from app.chat.channel_seat import ChannelBufferSink, ChannelSeatRefused
-from app.chat.config import ChatConfig, concurrency_cap_for, foundation_mcp_enabled, sandbox_rails_url
+from app.chat.config import (
+    ChatConfig,
+    concurrency_cap_for,
+    daily_spend_cap_for,
+    foundation_mcp_enabled,
+    sandbox_rails_url,
+)
 from app.chat.document_links import attach_document_urls
 from app.chat.durable_turns import ChatTurnQuiescing, DurableTurns, TurnAlreadySettled
 from app.chat.frame_seq import stamp_frame
@@ -224,6 +231,8 @@ _PAUSED_SWEEP_LEASE_TTL_SEC = 90
 # a crashed gateway's leftovers on the following tick.
 _ORPHAN_SWEEP_MIN_AGE_SEC = 120
 
+_CRASH_PUMP_DRAIN_SEC = 5.0
+
 # How many times a spawn may free a slot and try again before giving up
 # (`_spawn_with_capacity_reclaim`). Each attempt reclaims exactly one
 # sandbox, so this bounds how much of a full host one attach may evict —
@@ -249,6 +258,25 @@ _ARTIFACT_STATE_RECHECK_S = 0.25
 # interval (app/coordination/leases.py) — a single missed reaper tick must
 # not lose the lease.
 _ROUTING_LEASE_TTL_SEC = 180
+TURN_FAILED_REASON = "turn_failed"
+_UNPERSISTED_TURN_ERRORS = frozenset(
+    {
+        "human_input_timeout",
+        "delivery_failed",
+        "agent_access",
+        "companion_access",
+        "job_session_busy",
+        "session_plugins_changed",
+    }
+)
+
+
+def _is_budget_refusal(kind: str) -> bool:
+    from app.api.broker_agent_policy import BUDGET_REFUSAL_CODES
+
+    return kind in BUDGET_REFUSAL_CODES
+
+
 _ASSISTANT_MESSAGE_FIELDS = (
     "content",
     "tool_calls",
@@ -908,6 +936,7 @@ class LiveSession:
     # chat activity per surface without a chat_sessions join.
     surface: str = Surface.WEB.value
     crash_count: int = 0
+    turn_sandbox_restarts: dict[str, int] = field(default_factory=dict)
     cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
     tasks: list[asyncio.Task] = field(default_factory=list)
     # Latest pump-subprocess-to-ws task. Each crash respawn replaces this
@@ -999,6 +1028,7 @@ class LiveSession:
     #: ``turn_in_flight`` to ``False``), so a later, unrelated turn on the
     #: same session starts clean.
     turn_interrupted_notice_persisted: bool = False
+    turn_interrupted_notice_frames: int = 0
     #: Observability (spec 3.2). The id minted for the turn currently in
     #: flight — stamped onto every frame the turn broadcasts, written to
     #: ``usage_turns.turn_uuid``, and published under ``chat:turn:{id}`` so
@@ -3457,14 +3487,15 @@ class ChatManager:
         so it is included here while a local PAUSED one is not — both uses err
         toward safety for sessions we cannot see the state of.
         """
+        live = dict(self._live)
         open_ids = {
             chat_id
-            for chat_id, s in self._live.items()
+            for chat_id, s in live.items()
             if s.state in (SessionState.NEW, SessionState.ACTIVE, SessionState.IDLE)
             and (s.user_email == user_email or user_email in getattr(s, "participant_emails", []))
         }
         try:
-            open_ids |= foreign_lease_session_ids(self._repo, user_email, skip_chat_ids=self._live)
+            open_ids |= foreign_lease_session_ids(self._repo, user_email, skip_chat_ids=live)
         except Exception:
             logger.warning(
                 "cross-gateway session lookup for %s failed — falling back to the local sessions",
@@ -3836,7 +3867,7 @@ class ChatManager:
                     return
                 if live.state == SessionState.ACTIVE:
                     try:
-                        await self._pause_live(live, kill_on_failure=False)
+                        await self._pause_live(live, kill_on_failure=False, interrupt_reason="server_shutdown")
                         await self._release_routing_lease_on_shutdown(chat_id)
                         return
                     except Exception:
@@ -4182,8 +4213,9 @@ class ChatManager:
         corporate memory, never the session.
         """
         try:
-            from app.chat.memory_rules import render_memory_rule_files
+            from app.chat.memory_rules import decisions_payload
             from app.chat.session_identity import content_principal, narrows_the_caller
+            from app.chat.session_memory import organisation_rule_files, select_session_memory
             from src.repositories import users_repo
 
             owner = users_repo().get_by_email(session.user_email)
@@ -4193,7 +4225,13 @@ class ChatManager:
             principal = content_principal(session, owner)
             if not narrows_the_caller(principal, owner):
                 return None
-            files = render_memory_rule_files(session.user_email, principal=principal) if principal else None
+            files = None
+            if principal:
+                selection = select_session_memory(session, owner)
+                files = organisation_rule_files(
+                    selection,
+                    decisions_payload(selection.subject, session.user_email, getattr(session, "started_at", None)),
+                )
             self._workdir_mgr.override_session_memory_rules(session_dir, session.user_email, files or {})
             return principal if files is not None else _RULES_WITHHELD
         except Exception:
@@ -4532,21 +4570,12 @@ class ChatManager:
                     logger.exception("preview skill materialization failed for session=%s", chat_id)
 
         standing_version: str | None = None
-        # V1c Task 3: materialize this agent's active memories into the
-        # workdir BEFORE spawn — the same host-dir-then-uploaded seam
-        # build_profile's persona took above. session_dir is a host path;
-        # _spawn_runner (next line) is what actually uploads it into the
-        # remote sandbox, so this must run first or the agent never sees
-        # its memories. Never raises — see agent_profile.materialize_memories.
         narrowed_subject: Any = None
         if agent_row is not None and not is_action_mode_session(session) and not channel_seat:
             if companion is None:
-                agent_profile.materialize_memories(
-                    agent_row,
-                    session_dir,
-                    agent_profile.memory_reader_ids(session),
-                    shared_only=agent_profile.memory_audience_is_public(session),
-                )
+                from app.chat.session_memory import write_agent_notes
+
+                write_agent_notes(session, session_dir)
             # A companion materializes NO notebook (B1): not the pinned
             # agent's — it contributes instructions only — and not the
             # reader's default agent's either, which would otherwise ride
@@ -5088,7 +5117,9 @@ class ChatManager:
             return  # a sink came back, or state already changed
         await self._pause_live(live)
 
-    async def _pause_live(self, live: LiveSession, *, kill_on_failure: bool = True) -> None:
+    async def _pause_live(
+        self, live: LiveSession, *, kill_on_failure: bool = True, interrupt_reason: str = "session_paused"
+    ) -> None:
         """Snapshot the sandbox and mark the session PAUSED.
 
         Sets state=PAUSED FIRST so _wait_for_exit_and_respawn (which holds
@@ -5133,7 +5164,7 @@ class ChatManager:
             logger.exception("pause failed for %s — falling back to kill", live.chat_id)
             await self.kill(live.chat_id, reason="pause_failed")
             return
-        self._interrupt_bound_turns(live, "session_paused")
+        self._interrupt_bound_turns(live, interrupt_reason)
         await self._install_runner(live, None)
         # A turn still in flight when the session parks has no future writer
         # in THIS process: the run id and the turn span live only in this
@@ -6104,14 +6135,22 @@ class ChatManager:
         already-answered one (Devin review on #1030).
         """
         assert live.handle is not None
-        msgs = [
+        recent = [
             m
             for m in self._repo.list_recent_messages(live.chat_id, limit=50)
             if not str(getattr(m, "client_msg_id", None) or "").startswith("personal_agent")
-        ][:1]
+        ]
+        crashed: list[Any] = []
+        for message in recent:
+            if not crash_recovery.is_crash_row(message):
+                break
+            crashed.append(message)
+        msgs = recent[len(crashed) : len(crashed) + 1]
         if not msgs or msgs[0].role != "user":
             return
         last = msgs[0]
+        if last.turn_id and any(row.turn_id and row.turn_id != last.turn_id for row in crashed):
+            return
         author = getattr(last, "sender_email", None) or live.user_email
         if live.participant_emails and author not in set(live.participant_emails):
             return  # SR-11
@@ -6136,6 +6175,7 @@ class ChatManager:
                 turn_id=last.turn_id,
                 message_id=last.id,
                 sender_email=getattr(last, "sender_email", None),
+                continuation_note=crash_recovery.continuation_note(crashed[::-1]),
             )
         except TurnAlreadySettled:
             logger.info("session %s: pending turn %s is already settled, not redelivered", live.chat_id, last.turn_id)
@@ -6216,7 +6256,7 @@ class ChatManager:
             "AGNES_SERVER": agnes_server_url(getattr(self._config, "provider", "")),
             "AGNES_SESSION_ID": session.id,
             "AGNES_USER_EMAIL": session.user_email,
-            "AGNES_DAILY_BUDGET_USD": str(self._config.daily_anthropic_spend_usd),
+            "AGNES_DAILY_BUDGET_USD": str(daily_spend_cap_for(self._config, session.user_email)),
             "AGNES_PER_TOOL_CALL_SECONDS": str(self._config.per_tool_call_seconds),
             "AGNES_TOOL_CALLS_PER_TURN": str(self._config.tool_calls_per_turn_budget),
             # ApprovalGate window for a pending approval_request (runner
@@ -6566,6 +6606,7 @@ class ChatManager:
     async def _handle_run_end_frame(self, live: LiveSession, frame: dict) -> None:
         turn_id = frame.get("turn_id")
         run_id = live.run_bindings.get(turn_id) if isinstance(turn_id, str) else None
+        frame["sandbox_restarts"] = live.turn_sandbox_restarts.get(turn_id, 0) if isinstance(turn_id, str) else 0
         try:
             outcome = await asyncio.to_thread(record_turn_end_frame, live.chat_id, run_id, frame)
             logger.debug("run end frame for session %s turn %s: %s", live.chat_id, turn_id, outcome)
@@ -6573,6 +6614,7 @@ class ChatManager:
             logger.warning("run end frame failed for session %s (non-fatal)", live.chat_id, exc_info=True)
         if frame.get("type") == "run_end" and isinstance(turn_id, str):
             live.run_bindings.pop(turn_id, None)
+            live.turn_sandbox_restarts.pop(turn_id, None)
 
     async def _pump_frames(self, live: LiveSession) -> None:
         assert live.handle is not None
@@ -6975,11 +7017,13 @@ class ChatManager:
                     # ended — that answer disappearing behind the stop-failed
                     # notice would be a worse bug than the duplicate row this
                     # flag exists to prevent.
+                    notice_frames = len(live.turn_buffer)
                     persisted = await self._persist_interrupted_message(
                         live, reason="human_input_timeout", content=live.turn_error_message
                     )
                     if persisted and frame.get("resumable"):
                         live.turn_interrupted_notice_persisted = True
+                        live.turn_interrupted_notice_frames = notice_frames
             elif ftype == "confirmation_required":
                 # The turn is parked on the tool-call budget, not finished —
                 # but when it does end, "budget" is the honest label for why.
@@ -7037,6 +7081,21 @@ class ChatManager:
                     live.turn_error_message = str(frame.get("interrupted_message") or interrupted_reason)
                     frame["tool_calls"] = [
                         {"interrupted": True, "reason": interrupted_reason},
+                        *(frame.get("tool_calls") or []),
+                    ]
+                elif (
+                    live.turn_error_kind
+                    and live.turn_error_kind not in _UNPERSISTED_TURN_ERRORS
+                    and (not str(frame.get("content") or "").strip() or _is_budget_refusal(live.turn_error_kind))
+                ):
+                    interrupted_reason = TURN_FAILED_REASON
+                    frame["tool_calls"] = [
+                        {
+                            "interrupted": True,
+                            "reason": TURN_FAILED_REASON,
+                            "error_kind": live.turn_error_kind,
+                            "error_message": live.turn_error_message or live.turn_error_kind,
+                        },
                         *(frame.get("tool_calls") or []),
                     ]
                 # Broker-observed usage: drain once per turn, hydrate a
@@ -7125,6 +7184,7 @@ class ChatManager:
                 # The executing turn is over; the next queued one (if any)
                 # starts now, with its own delegation budget.
                 finished_turn_id = _executing_turn_id(live)
+                await self._persist_turn_failure(live, finished_turn_id)
                 answered_turn = bool(live.turns_undone)
                 self._capture_bound_turn_end(live, finished_turn_id)
                 self._record_turn_completion(live, finished_turn_id, frame.get("completion"), answered_turn)
@@ -7763,6 +7823,14 @@ class ChatManager:
                 await self._teardown_lost_ownership(live.chat_id, live)
                 return
             # Crash path
+            logger.warning(
+                "session %s: runner exited mid-session (rc=%s, sandbox=%s, crash %d of 3)",
+                live.chat_id,
+                rc,
+                getattr(live.handle, "sandbox_id", None),
+                live.crash_count + 1,
+            )
+            await self._save_crashed_lifetime(live)
             self._interrupt_bound_turns(live, "runner_gone")
             live.crash_count += 1
             await self._broadcast(
@@ -8148,6 +8216,7 @@ class ChatManager:
         turn_id: str | None = None,
         sender_email: str | None = None,
         response_format: dict | None = None,
+        continuation_note: str = "",
     ) -> None:
         """Write ``text`` as a ``user_msg`` stdin frame to ``live``'s runner
         and update local turn-state.
@@ -8262,6 +8331,8 @@ class ChatManager:
                 # The turn id rides the frame so a turn-targeted cancel can
                 # name a turn the runner has queued rather than started.
                 wire_text = await self._text_with_voice_handoff(live, text)
+                if continuation_note:
+                    wire_text = f"{continuation_note}\n{wire_text}"
                 standing_session, standing_version, standing_note = await self._standing_instructions_turn(
                     live,
                     turn_id=new_turn_id,
@@ -10572,7 +10643,9 @@ class ChatManager:
         async with self._get_session_lock(chat_id):
             await self._kill_locked(chat_id, reason=reason, revoke_preview_tokens=revoke_preview_tokens)
 
-    async def _persist_interrupted_message(self, live: LiveSession, *, reason: str, content: str) -> bool:
+    async def _persist_interrupted_message(
+        self, live: LiveSession, *, reason: str, content: str, marker: dict[str, str] | None = None
+    ) -> bool:
         """Persist one assistant row for a turn that did not end normally:
         ``tool_calls=[{"interrupted": True, "reason": reason}]`` ahead of the
         ordered ``parts`` of whatever tool calls the turn had already made
@@ -10595,7 +10668,7 @@ class ChatManager:
         persist and leave the turn with none at all.
         """
         parts = build_message_parts(live.turn_buffer) if live.turn_buffer else None
-        tool_calls: list[dict] = [{"interrupted": True, "reason": reason}]
+        tool_calls: list[dict] = [{"interrupted": True, "reason": reason, **(marker or {})}]
         if parts:
             tool_calls.extend(parts_to_tool_calls(parts) or [])
         try:
@@ -10626,6 +10699,46 @@ class ChatManager:
             logger.exception("interrupted-turn persist failed for %s (reason=%s)", live.chat_id, reason)
             return False
         return stored
+
+    async def _persist_turn_failure(self, live: LiveSession, turn_id: str | None) -> None:
+        kind = live.turn_error_kind
+        if (
+            not kind
+            or kind in _UNPERSISTED_TURN_ERRORS
+            or not live.turn_in_flight
+            or live.turn_last_assistant is not None
+            or live.turn_interrupted_notice_persisted
+            or self._agent_job_turns.get(live.chat_id, turn_id) is not None
+        ):
+            return
+        await self._persist_interrupted_message(
+            live,
+            reason=TURN_FAILED_REASON,
+            content="",
+            marker={"error_kind": kind, "error_message": live.turn_error_message or kind},
+        )
+
+    async def _save_crashed_lifetime(self, live: LiveSession) -> None:
+        if not live.turn_in_flight and not live.turn_buffer:
+            return
+        pump = live.current_pump
+        if pump is not None and not pump.done() and pump is not asyncio.current_task():
+            await asyncio.wait({pump}, timeout=_CRASH_PUMP_DRAIN_SEC)
+        if not live.turn_in_flight and not live.turn_buffer:
+            return
+        turn_id = self._interrupted_turn_id(live)
+        if turn_id:
+            live.turn_sandbox_restarts[turn_id] = live.turn_sandbox_restarts.get(turn_id, 0) + 1
+        if self._durable.tracks(live, turn_id):
+            return
+        if live.turn_interrupted_notice_persisted:
+            del live.turn_buffer[: live.turn_interrupted_notice_frames]
+            live.turn_interrupted_notice_frames = 0
+            if not live.turn_buffer:
+                return
+        partial = "".join(f.get("text", "") for f in live.turn_buffer if f.get("type") == "token").strip()
+        if await self._persist_interrupted_message(live, reason=crash_recovery.CRASH_REASON, content=partial):
+            live.turn_buffer.clear()
 
     def _interrupted_turn_id(self, live: LiveSession) -> str | None:
         executing = _executing_turn_id(live)
@@ -11988,17 +12101,16 @@ async def enforce_sender_limits(
     # Enforce daily Anthropic spend cap — see daily_token_totals. ``0``
     # disables it, and then the day's counters are not even read (no
     # coordination round trip, no DB re-seed).
-    if config.daily_anthropic_spend_usd > 0:
+    spend_cap = daily_spend_cap_for(config, sender)
+    if spend_cap > 0:
         spent_usd = daily_spend_usd(repo, sender)
-        if spent_usd >= config.daily_anthropic_spend_usd:
+        if spent_usd >= spend_cap:
             if on_limit is not None:
                 await on_limit(
                     {
                         "type": "error",
                         "kind": "daily_budget",
-                        "message": (
-                            f"Daily spend cap of ${config.daily_anthropic_spend_usd:.2f} reached. Try again tomorrow."
-                        ),
+                        "message": f"Daily spend cap of ${spend_cap:.2f} reached. Try again tomorrow.",
                     }
                 )
             raise RuntimeError("daily_budget_exhausted")

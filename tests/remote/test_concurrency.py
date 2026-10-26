@@ -16,6 +16,23 @@ SHORT_PROMPT = "Reply with exactly the word PONG and nothing else."
 TERMINAL_EVENTS = ("RUN_FINISHED", "RUN_ERROR")
 RATE_LIMIT_MARKER = "429"
 PROBE_JOB_KIND = "webhook-deliver"
+SEMANTIC_APPLIES = 6
+SEMANTIC_DOCUMENT = """version: "0.2.0.dev0"
+semantic_model:
+  - name: {name}
+    description: RC regression concurrency probe model, safe to delete
+    datasets:
+      - name: {name}_ds
+        source: rcqa.concurrency.nothing
+        primary_key: [id]
+        description: probe dataset
+        fields:
+          - name: id
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: id
+"""
 
 
 @dataclass
@@ -126,3 +143,41 @@ def test_job_enqueue_dedups_on_idempotency_key(admin, remote_config):
     assert again.status_code == 202 and again_id in ids, (
         f"JobQueue idempotency: a repeat enqueue while the job is live must return the same job; {brief(again)}"
     )
+
+
+def _burst(base_url: str, token: str, timeout_s: float, count: int, method: str, path: str, body: dict | None):
+    barrier = threading.Barrier(count, timeout=timeout_s)
+
+    def send() -> tuple[int, dict]:
+        with RemoteClient(base_url, token, timeout_s) as client:
+            barrier.wait()
+            response = client.request(method, path, json=body)
+            parsed = json_or_none(response)
+            return response.status_code, parsed if isinstance(parsed, dict) else {"code": error_code(response)}
+
+    with ThreadPoolExecutor(max_workers=count) as pool:
+        return [f.result() for f in [pool.submit(send) for _ in range(count)]]
+
+
+def test_concurrent_identical_semantic_apply_never_500s(admin, remote_config):
+    name = f"{remote_config.slug_prefix.replace('-', '_')}concurrent_model"
+    document = SEMANTIC_DOCUMENT.format(name=name)
+    try:
+        results = _burst(
+            remote_config.base_url,
+            remote_config.admin_token,
+            remote_config.http_timeout_s,
+            SEMANTIC_APPLIES,
+            "POST",
+            "/api/semantic-models/apply",
+            {"document": document},
+        )
+    finally:
+        cleanup = admin.delete(f"/api/admin/semantic-models/{name}")
+    statuses = sorted(status for status, _ in results)
+    assert all(status == 200 for status in statuses), (
+        f"C5-005: {SEMANTIC_APPLIES} concurrent applies of one document must each create-or-replace (200), "
+        f"never 500; statuses={statuses}"
+    )
+    assert {b.get("outcome") for _, b in results} == {"applied"}, f"C5-005: every apply must be applied; {results}"
+    assert cleanup.status_code in (200, 204), f"C5-005 cleanup: deleting the probe model failed; {brief(cleanup)}"

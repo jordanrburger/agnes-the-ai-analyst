@@ -67,6 +67,16 @@ def _visible_source(reader: MemoryReader, table: Any) -> sa.ColumnElement:
     return sa.and_(has_source, sa.not_(sa.or_(hidden_item, hidden_proposal)))
 
 
+def _after_statement_edit(evaluations: Any) -> sa.ColumnElement:
+    proposals = ImprovementProposal.__table__
+    edited_at = (
+        sa.select(sa.cast(proposals.c.payload["statement_edited_at"].astext, evaluations.c.started_at.type))
+        .where(proposals.c.id == evaluations.c.proposal_id)
+        .scalar_subquery()
+    )
+    return sa.or_(edited_at.is_(None), evaluations.c.started_at > edited_at)
+
+
 class MemoryChecksPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -225,7 +235,12 @@ class MemoryChecksPgRepository:
         return len(rows)
 
     def retire_checks(
-        self, *, proposal_id: str | None = None, item_id: str | None = None, conn: Connection | None = None
+        self,
+        *,
+        proposal_id: str | None = None,
+        item_id: str | None = None,
+        created_by: str | None = None,
+        conn: Connection | None = None,
     ) -> int:
         if proposal_id is None and item_id is None:
             raise ValueError("retire_checks_needs_a_scope")
@@ -239,8 +254,33 @@ class MemoryChecksPgRepository:
             stmt = stmt.where(checks.c.proposal_id == proposal_id)
         if item_id is not None:
             stmt = stmt.where(checks.c.item_id == item_id)
+        if created_by is not None:
+            stmt = stmt.where(checks.c.created_by == created_by)
         with self._conn(conn) as c:
             return c.execute(stmt).rowcount
+
+    def move_authored_checks(self, from_id: str, to_id: str, *, runner: str, conn: Connection) -> int:
+        checks = self._checks
+        rows = conn.execute(
+            sa.select(checks.c.id, checks.c.expectations)
+            .where(
+                checks.c.proposal_id == from_id,
+                checks.c.status == CHECK_ACTIVE,
+                checks.c.created_by.is_distinct_from(runner),
+            )
+            .with_for_update()
+        ).all()
+        placeholder = {"memory_item": candidate_item_id(from_id)}
+        for check_id, expectations in rows:
+            moved = dict(expectations or {})
+            if moved.get("expected_source") == placeholder:
+                moved["expected_source"] = {"memory_item": candidate_item_id(to_id)}
+            conn.execute(
+                sa.update(checks)
+                .where(checks.c.id == check_id)
+                .values(proposal_id=to_id, expectations=moved, updated_at=sa.func.now())
+            )
+        return len(rows)
 
     def open_evaluation(
         self,
@@ -525,6 +565,7 @@ class MemoryChecksPgRepository:
                 .where(
                     evaluations.c.proposal_id == proposal_id,
                     _not_recheck(evaluations),
+                    _after_statement_edit(evaluations),
                     _visible_source(reader, evaluations),
                 )
                 .order_by(evaluations.c.started_at.desc(), evaluations.c.id.desc())
@@ -541,7 +582,11 @@ class MemoryChecksPgRepository:
         stmt = (
             sa.select(evaluations)
             .distinct(evaluations.c.proposal_id)
-            .where(evaluations.c.proposal_id.in_(wanted), _visible_source(reader, evaluations))
+            .where(
+                evaluations.c.proposal_id.in_(wanted),
+                _after_statement_edit(evaluations),
+                _visible_source(reader, evaluations),
+            )
             .order_by(evaluations.c.proposal_id, evaluations.c.started_at.desc(), evaluations.c.id.desc())
         )
         with self._engine.connect() as conn:
@@ -558,6 +603,7 @@ class MemoryChecksPgRepository:
                     .where(
                         evaluations.c.proposal_id == proposal_id,
                         _not_recheck(evaluations),
+                        _after_statement_edit(evaluations),
                         _visible_source(reader, evaluations),
                     )
                 ).scalar()

@@ -358,19 +358,6 @@ EXEMPT_WITH_REASON: dict[str, str] = {
 EXEMPT: frozenset[str] = frozenset(
     {
         # ── the chat citation panel (app/api/chat_citation.py, #2258) ──
-        # `_table` resolves a `table:` chip: the registry row, its sync state,
-        # its parent packages and its COLUMN list. The column list is §11
-        # content, and it is filtered — but by
-        # `app/web/catalog_view.py::table_columns`, the shared helper
-        # `/catalog/t/{id}` also calls, which is a COVERED node above. This
-        # function's own body holds the RBAC gate (`can_access_table` plus the
-        # Data Package check, the same sequence the detail page applies) and
-        # nothing else that touches row or column content, so the enforcement
-        # point is the helper, not here. It never reads rows, a parquet, or a
-        # stored profile's stats: `table_columns` returns name/type/nullable
-        # and no caller of it forwards min/max/sample_values/top_values,
-        # because it never returns them.
-        "app/api/chat_citation.py::_table",
         "app/api/catalog.py::table_parent_packages_and_access",
         # `_metric` resolves a `metric:` chip out of `metric_definitions` —
         # a DEFINITION (description, grain, expression, the SQL text as
@@ -559,7 +546,6 @@ EXEMPT: frozenset[str] = frozenset(
         # names.
         "app/api/semantic_model_builder.py::_table_candidates",
         "app/api/sync.py::_build_manifest_for_user",
-        "app/web/router.py::_chat_capability_snapshot",
         # Was "app/web/router.py::library_page" -- the row-gathering body
         # (incl. this `get_accessible_tables` hit, part of the Definitions
         # strip's metric-visibility filter, same catalog-metadata shape as
@@ -646,7 +632,7 @@ EXEMPT: frozenset[str] = frozenset(
         # a chat answer applies the same reach gate; `router.py::
         # _chat_queryable_tables` is now a thin delegate with no call of its
         # own.
-        "app/services/chat_reach.py::queryable_tables",
+        "app/services/chat_reach.py::accessible_tables",
         # ── estimate-only: a BQ dry-run byte/row/cost NUMBER, never row
         # content or a column list. select/where/order_by are validated
         # against `build_schema`'s (COVERED) effective schema via

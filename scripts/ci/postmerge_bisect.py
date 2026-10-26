@@ -11,11 +11,13 @@ import sys
 import tempfile
 import time
 import uuid
+import xml.etree.ElementTree as ET
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+from scripts.ci.annotate_test_failures import read_failures
 from scripts.rc.slack_message import escape, link, message
 from scripts.rc.slack_message import field as slack_field
 
@@ -28,6 +30,9 @@ CI_WORKFLOW = "ci.yml"
 DEFAULT_OWNER = "jhvlk-keb"
 QUARANTINE_FILE = "tests/quarantine.json"
 STATE_ARTIFACT = "postmerge-state"
+JUNIT_ARTIFACT_PREFIX = "nightly-junit-"
+ADOPTABLE_BRANCH = "main"
+ADOPTABLE_EVENTS = frozenset({"workflow_dispatch", "schedule"})
 STATE_RED = "red"
 STATE_GREEN = "green"
 STATE_UNKNOWN = "unknown"
@@ -39,7 +44,7 @@ MAX_REVERTS_PER_DAY = 4
 SKIPPED_REVERT_LABELS = frozenset({"release-cut"})
 USAGE_ERROR_EXIT_CODE = 4
 NO_TESTS_EXIT_CODE = 5
-BROWSER_TESTS = re.compile(r"^tests/(test_phone_width_[a-z_]+|test_rc_ui_offenders)\.py")
+BROWSER_TESTS = re.compile(r"^tests/(test_narrow_width_[a-z_]+|test_rc_ui_offenders)\.py")
 _OUTCOME = re.compile(r"(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b")
 FAILED_CONCLUSIONS = frozenset({"failure", "timed_out"})
 
@@ -275,6 +280,7 @@ def should_report_bisect(previous: dict, current_keys: list[str]) -> bool:
 
 
 def write_state(path: str, state: str, head: str, run_id: str, reported: list[str]) -> None:
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(
         json.dumps({"state": state, "head": head, "run": run_id, "reported": reported}), encoding="utf-8"
     )
@@ -315,6 +321,10 @@ def red_payload(repo: str, result: dict, *, colour: str, max_tests: int, dry_run
     if result["unattributed_jobs"]:
         sections.append(
             slack_field("Jobs that failed without a failing test", escape(", ".join(result["unattributed_jobs"])))
+        )
+    if result.get("unreadable_jobs"):
+        sections.append(
+            slack_field("Jobs whose test results could not be read", escape(", ".join(result["unreadable_jobs"])))
         )
     if not sections:
         sections.append(slack_field("Failing tests", "none could be read from the logs. Read the run."))
@@ -398,24 +408,87 @@ def failed_jobs(repo: str, run_id: int) -> list[dict]:
     return [j for j in jobs if j.get("conclusion") in FAILED_CONCLUSIONS and j["name"].startswith("test-")]
 
 
-def collect_failures(repo: str, run_id: int) -> tuple[list[str], list[str]]:
+def junit_artifact_name(job_name: str) -> str:
+    return JUNIT_ARTIFACT_PREFIX + re.sub(r"[^a-z0-9]+", "-", job_name.lower()).strip("-")
+
+
+def _warn(text: str) -> None:
+    print(f"::warning::{text}")
+
+
+def _detail(proc: subprocess.CompletedProcess[str]) -> str:
+    return (proc.stderr or proc.stdout or "").strip().replace("\n", " ")[:500] or "no output"
+
+
+def download_junit_reports(repo: str, run_id: int, target: Path) -> None:
+    proc = _sh(
+        "gh",
+        "run",
+        "download",
+        str(run_id),
+        "--repo",
+        repo,
+        "--pattern",
+        f"{JUNIT_ARTIFACT_PREFIX}*",
+        "--dir",
+        str(target),
+        check=False,
+    )
+    if proc.returncode != 0:
+        _warn(f"could not download the JUnit reports of run {run_id} (exit {proc.returncode}): {_detail(proc)}")
+
+
+def junit_failures(report_dir: Path) -> list[str] | None:
+    reports = sorted(report_dir.glob("*.xml")) if report_dir.is_dir() else []
+    if not reports:
+        return None
+    found: list[str] = []
+    for report in reports:
+        try:
+            failures = read_failures(report)
+        except ET.ParseError as error:
+            _warn(f"unreadable JUnit report {report}: {error}")
+            return None
+        found.extend(f.test_id for f in failures if f.test_id not in found)
+    return found
+
+
+def log_failures(repo: str, job: dict) -> list[str] | None:
+    proc = _sh("gh", "api", f"repos/{repo}/actions/jobs/{job['id']}/logs", check=False)
+    if proc.returncode != 0 or not proc.stdout.strip():
+        _warn(f"could not read the log of {job['name']} (exit {proc.returncode}): {_detail(proc)}")
+        return None
+    return parse_summary_failures(proc.stdout)
+
+
+def collect_failures(repo: str, run_id: int) -> tuple[list[str], list[str], list[str]]:
     tests: list[str] = []
     unattributed: list[str] = []
-    for job in failed_jobs(repo, run_id):
-        log = _sh("gh", "api", f"repos/{repo}/actions/jobs/{job['id']}/logs", check=False).stdout
-        found = parse_summary_failures(log)
-        if not found:
-            unattributed.append(job["name"])
-        tests.extend(t for t in found if t not in tests)
-    return tests, unattributed
+    unreadable: list[str] = []
+    jobs = failed_jobs(repo, run_id)
+    with tempfile.TemporaryDirectory(prefix="postmerge-junit-") as tmp:
+        if jobs:
+            download_junit_reports(repo, run_id, Path(tmp))
+        for job in jobs:
+            found = junit_failures(Path(tmp) / junit_artifact_name(job["name"]))
+            if found is None:
+                found = log_failures(repo, job)
+            if found is None:
+                unreadable.append(job["name"])
+                continue
+            if not found:
+                unattributed.append(job["name"])
+            tests.extend(t for t in found if t not in tests)
+    return tests, unattributed, unreadable
 
 
-def pytest_runner(extra_args: Sequence[str]) -> RunAt:
-    installed_lock = {"hash": None}
+def lock_hash() -> str:
+    lock = REPO_ROOT / "uv.lock"
+    return hashlib.sha256(lock.read_bytes()).hexdigest() if lock.exists() else ""
 
-    def lock_hash() -> str:
-        lock = REPO_ROOT / "uv.lock"
-        return hashlib.sha256(lock.read_bytes()).hexdigest() if lock.exists() else ""
+
+def pytest_runner(extra_args: Sequence[str], installed_hash: str | None = None) -> RunAt:
+    installed_lock = {"hash": installed_hash}
 
     def ensure_deps() -> None:
         current = lock_hash()
@@ -527,6 +600,7 @@ def empty_result(bad: str, run_url: str) -> dict[str, object]:
         "good_sha": None,
         "failed": [],
         "unattributed_jobs": [],
+        "unreadable_jobs": [],
         "quarantined": [],
         "flaky": [],
         "confirmed": [],
@@ -542,12 +616,15 @@ def cmd_triage(args: argparse.Namespace) -> int:
     quarantine = read_quarantine(REPO_ROOT / args.quarantine, _today())
     result = empty_result(args.bad, f"https://github.com/{args.repo}/actions/runs/{args.run_id}")
     result["run_id"] = args.run_id
-    failed, unattributed = collect_failures(args.repo, args.run_id)
+    installed_hash = lock_hash()
+    _sh("git", "checkout", "--detach", "--force", args.bad)
+    failed, unattributed, unreadable = collect_failures(args.repo, args.run_id)
     result["failed"] = failed
     result["unattributed_jobs"] = unattributed
+    result["unreadable_jobs"] = unreadable
     candidates = [t for t in failed if not is_quarantined(t, quarantine)]
     result["quarantined"] = [t for t in failed if t not in candidates]
-    run_at = pytest_runner(["-n", "logical"] if len(candidates) > 8 else [])
+    run_at = pytest_runner(["-n", "logical"] if len(candidates) > 8 else [], installed_hash)
     confirmed: list[str] = []
     try:
         if candidates:
@@ -596,6 +673,8 @@ def render_summary(result: dict, dry_run: bool) -> str:
         lines.append(
             f"- jobs that failed without a failing test (timeout, crash, collection): {', '.join(result['unattributed_jobs'])}"
         )
+    if result.get("unreadable_jobs"):
+        lines.append(f"- jobs whose test results could not be read: {', '.join(result['unreadable_jobs'])}")
     if result["note"]:
         lines.append(f"- note: {result['note']}")
     for culprit in result["culprits"]:
@@ -788,6 +867,31 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_adopt(args: argparse.Namespace) -> int:
+    run = _gh_json("api", f"repos/{args.repo}/actions/runs/{args.run_id}")
+    if (
+        not isinstance(run, dict)
+        or run.get("path", "").split("/")[-1].split("@")[0] != CI_WORKFLOW
+        or run.get("status") != "completed"
+        or run.get("head_branch") != ADOPTABLE_BRANCH
+        or run.get("event") not in ADOPTABLE_EVENTS
+    ):
+        print(
+            f"::error::run {args.run_id} is not a completed {CI_WORKFLOW} full-suite run on {ADOPTABLE_BRANCH} "
+            f"(event {'/'.join(sorted(ADOPTABLE_EVENTS))})"
+        )
+        return USAGE_ERROR_EXIT_CODE
+    _output(
+        {
+            "run_id": run["id"],
+            "run_sha": run["head_sha"],
+            "run_url": run["html_url"],
+            "conclusion": run.get("conclusion") or "timed_out",
+        }
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -799,6 +903,10 @@ def build_parser() -> argparse.ArgumentParser:
     dispatch.add_argument("--ref", default="main")
     dispatch.add_argument("--timeout", type=int, default=9000)
     dispatch.set_defaults(func=cmd_dispatch)
+    adopt = sub.add_parser("adopt")
+    adopt.add_argument("--repo", required=True)
+    adopt.add_argument("--run-id", type=int, required=True)
+    adopt.set_defaults(func=cmd_adopt)
     triage = sub.add_parser("triage")
     triage.add_argument("--repo", required=True)
     triage.add_argument("--bad", required=True)

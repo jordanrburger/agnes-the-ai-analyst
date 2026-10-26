@@ -1910,12 +1910,12 @@ def test_a_lowered_cap_sheds_warm_spares(gateway, tmp_path, monkeypatch, shared_
 def test_a_transient_read_failure_does_not_pin_a_stale_cap(gateway, tmp_path, monkeypatch):
     _set_cap(tmp_path, 7)
     assert gw._cfg().max_total_sandboxes == 7
-    _set_cap(tmp_path, 9)
+    _set_cap(tmp_path, 12)
     real_read = Path.read_text
     monkeypatch.setattr(Path, "read_text", lambda self, *a, **k: (_ for _ in ()).throw(PermissionError("denied")))
     assert gw._cfg().max_total_sandboxes == 7
     monkeypatch.setattr(Path, "read_text", real_read)
-    assert gw._cfg().max_total_sandboxes == 9
+    assert gw._cfg().max_total_sandboxes == 12
 
 
 def test_readiness_counts_a_spare_the_pool_just_started(gateway, monkeypatch):

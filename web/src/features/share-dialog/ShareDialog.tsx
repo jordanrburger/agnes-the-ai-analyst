@@ -32,6 +32,8 @@ import {
   type Tone,
 } from './model'
 import { StateView } from '../../patterns/StateView'
+import { StatusMark } from '../../patterns/StatusMark'
+import type { StatusTone } from '../../patterns/statusWords'
 import { formatTimestamp } from '../../patterns/timeFormat'
 
 const C = {
@@ -49,6 +51,13 @@ const BADGE: Record<Tone, BadgeColor> = {
   warn: 'amber-inverse',
   danger: 'orange-inverse',
 }
+function rowState(r: Row): StatusTone | null {
+  if (r.removing) return null
+  if (r.kind === 'pending') return 'draft'
+  if (r.kind === 'declined') return 'stopped'
+  return null
+}
+
 const TILE: Record<Tone, { background: string; color: string }> = {
   neutral: { background: 'var(--ds-surface-sunken)', color: 'var(--ds-text-secondary)' },
   info: { background: 'var(--ds-accent-info-bg)', color: 'var(--ds-accent-info-ink)' },
@@ -364,7 +373,6 @@ export function ShareDialog({
                 <Combobox<ShareGroup>
                   key={pickerKey}
                   id="share-dialog-search"
-                  variant="primary"
                   prefix={<Search aria-hidden size={16} />}
                   placeholder="Search groups, or Everyone"
                   items={options}
@@ -560,6 +568,7 @@ function ShareRow({
   onLevel: (level: string) => void
 }) {
   const tile = TILE[r.tone]
+  const state = rowState(r)
   return (
     <li
       data-group-id={r.id}
@@ -588,10 +597,14 @@ function ShareRow({
           >
             {r.name}
           </span>
-          {!(r.level && r.kind === 'granted') && (
-            <Badge variant="pill" color={BADGE[r.tone]}>
-              {r.status}
-            </Badge>
+          {state ? (
+            <StatusMark tone={state} label={r.status} />
+          ) : (
+            !(r.level && r.kind === 'granted') && (
+              <Badge variant="pill" color={BADGE[r.tone]}>
+                {r.status}
+              </Badge>
+            )
           )}
         </span>
         {r.meta && (
@@ -609,7 +622,6 @@ function ShareRow({
         {r.level && (
           <Select
             aria-label={`Access for ${r.name}`}
-            sizing="small"
             items={LEVELS.map(([value, label]) => ({ value, label }))}
             value={r.level}
             onValueChange={(v) => v && onLevel(v)}

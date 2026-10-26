@@ -11,7 +11,6 @@ selector, and the real HTML shape of the leaderboard + team roll-up).
 
 from __future__ import annotations
 
-import re
 from datetime import UTC, datetime, timedelta
 
 import duckdb
@@ -36,7 +35,7 @@ def conn(tmp_path, monkeypatch):
     db_path = tmp_path / "system.duckdb"
     c = duckdb.connect(str(db_path))
     c.execute(_SYSTEM_SCHEMA)
-    monkeypatch.setattr("src.repositories.get_system_db", lambda: c)
+    monkeypatch.setattr("src.repositories.get_system_db", lambda: c.cursor())
     yield c
     c.close()
 
@@ -48,15 +47,27 @@ def _seed_user(conn, uid, email, name=None):
     )
 
 
-def _seed_session(conn, *, session_file, username, user_id, started_at, user_messages=0, distinct_tools=0):
+def _seed_session(
+    conn, *, session_file, username, user_id, started_at, user_messages=0, distinct_tools=0, input_tokens=0
+):
     conn.execute(
         """
         INSERT INTO usage_session_summary
           (session_file, session_id, username, user_id, started_at, ended_at,
-           user_messages, distinct_tools, processor_version)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 2)
+           user_messages, distinct_tools, input_tokens, processor_version)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 2)
         """,
-        [session_file, session_file, username, user_id, started_at, started_at, user_messages, distinct_tools],
+        [
+            session_file,
+            session_file,
+            username,
+            user_id,
+            started_at,
+            started_at,
+            user_messages,
+            distinct_tools,
+            input_tokens,
+        ],
     )
 
 
@@ -72,7 +83,6 @@ def _seed_membership(conn, user_id, group_id, source="admin"):
 
 
 class TestResolvePeriodDays:
-
     def test_unrecognised_value_falls_back_to_default(self):
         assert act.resolve_period_days("14") == 30
         assert act.resolve_period_days("not-a-number") == 30
@@ -152,13 +162,6 @@ class TestPendingSessions:
         assert strip["sessions"] == 1
         assert strip["pending_sessions"] == 0
 
-    def test_page_says_sessions_are_waiting_not_fresh_start(self, seeded_app, tmp_path, monkeypatch):
-        self._drop_upload(tmp_path, monkeypatch, "analyst1")
-        resp = seeded_app["client"].get("/_legacy/me/activity", headers=_auth(seeded_app["analyst_token"]))
-        assert resp.status_code == 200
-        assert "waiting to be processed" in resp.text
-        assert "A fresh start" not in resp.text
-
 
 class TestToolkitIsAccountScoped:
     def test_top_tools_read_never_matches_on_the_email_local_part(self, monkeypatch):
@@ -230,7 +233,6 @@ class TestDistinctTables:
 
 
 class TestMilestones:
-
     def test_threshold_exceeding_the_period_is_too_far(self):
         """10 and 20 active days cannot happen inside a 7-day window; 5
         still can, so it stays a normal countdown."""
@@ -293,8 +295,15 @@ class TestBuildActivityStrip:
         assert strip["distinct_resources"] == 2
 
 
-class TestBuildActivityLeaderboard:
+def _join_leaderboard_refresh() -> None:
+    import threading
 
+    for thread in threading.enumerate():
+        if thread.name == "leaderboard-refresh":
+            thread.join(timeout=30)
+
+
+class TestBuildActivityLeaderboard:
     def test_empty_state_when_no_one_has_a_session_in_the_window(self, conn, monkeypatch):
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
         result = act.build_activity_leaderboard("u1", 30)
@@ -303,30 +312,84 @@ class TestBuildActivityLeaderboard:
     def test_ranking_ties_share_a_rank_and_the_next_rank_skips(self, conn, monkeypatch):
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
         now = datetime.now(UTC)
-        for uid, prompts in [("u1", 3), ("u2", 3), ("u3", 1)]:
+        for uid in ("u1", "u2", "u3"):
             _seed_user(conn, uid, f"{uid}@example.com", uid.upper())
+        for i in range(3):
+            day = now - timedelta(days=i)
             _seed_session(
                 conn,
-                session_file=f"{uid}.jsonl",
-                username=f"{uid}@example.com",
-                user_id=uid,
-                started_at=now,
-                user_messages=prompts,
+                session_file=f"u1-{i}.jsonl",
+                username="u1@example.com",
+                user_id="u1",
+                started_at=day,
+                input_tokens=100,
             )
+            _seed_session(
+                conn,
+                session_file=f"u2-{i}.jsonl",
+                username="u2@example.com",
+                user_id="u2",
+                started_at=day,
+                input_tokens=100,
+            )
+        _seed_session(
+            conn, session_file="u3-0.jsonl", username="u3@example.com", user_id="u3", started_at=now, input_tokens=100
+        )
 
         result = act.build_activity_leaderboard("u3", 30)
         assert result["state"] == "ready"
         ranks = {r["user_id"]: r["rank"] for r in result["rows"]}
         assert ranks["u1"] == 1
         assert ranks["u2"] == 1
-        assert ranks["u3"] == 3  # next distinct value skips to its position
-        assert result["rows"][0]["prompts"] == 3
-        assert "sessions" not in result["rows"][0]
+        assert ranks["u3"] == 3
+        mine = next(r for r in result["rows"] if r["user_id"] == "u3")
+        assert (mine["tokens"], mine["prompts"], mine["active_days"]) == (100, 0, 1)
+
+    def test_the_rows_are_shared_until_a_refresh_for_the_next_day_replaces_them(self, conn, monkeypatch):
+        from app.services import usage_stats
+
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        now = datetime.now(UTC)
+        for uid in ("u1", "u2"):
+            _seed_user(conn, uid, f"{uid}@example.com", uid.upper())
+        _seed_session(conn, session_file="u1.jsonl", username="u1@example.com", user_id="u1", started_at=now)
+        assert [r["user_id"] for r in act.build_activity_leaderboard("u1", 30)["rows"]] == ["u1"]
+
+        _seed_session(conn, session_file="u2.jsonl", username="u2@example.com", user_id="u2", started_at=now)
+        assert [r["user_id"] for r in act.build_activity_leaderboard("u2", 30)["rows"]] == ["u1"]
+
+        class _Tomorrow(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now + timedelta(days=1)
+
+        monkeypatch.setattr(usage_stats, "datetime", _Tomorrow)
+        assert [r["user_id"] for r in act.build_activity_leaderboard("u2", 30)["rows"]] == ["u1"]
+        _join_leaderboard_refresh()
+        assert {r["user_id"] for r in act.build_activity_leaderboard("u2", 30)["rows"]} == {"u1", "u2"}
+
+    def test_stale_rows_are_served_while_one_refresh_recomputes_them(self, conn, monkeypatch):
+        import json
+
+        from app.coordination import coordination
+
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        now = datetime.now(UTC)
+        for uid in ("u1", "u2"):
+            _seed_user(conn, uid, f"{uid}@example.com", uid.upper())
+        _seed_session(conn, session_file="u1.jsonl", username="u1@example.com", user_id="u1", started_at=now)
+        assert [r["user_id"] for r in act.build_activity_leaderboard("u1", 30)["rows"]] == ["u1"]
+
+        _seed_session(conn, session_file="u2.jsonl", username="u2@example.com", user_id="u2", started_at=now)
+        key = act._leaderboard_rows_key(30)
+        entry = json.loads(coordination().kv_get(key))
+        coordination().kv_set(key, json.dumps({**entry, "computed_at": 0}), ttl_s=60)
+
+        assert [r["user_id"] for r in act.build_activity_leaderboard("u2", 30)["rows"]] == ["u1"]
+        _join_leaderboard_refresh()
+        assert {r["user_id"] for r in act.build_activity_leaderboard("u2", 30)["rows"]} == {"u1", "u2"}
 
     def test_top_count_reports_tied_places_past_ten(self, conn, monkeypatch):
-        """Twelve people tied at one active day all hold rank 1 — the board
-        draws twelve rows under a "top 10" heading, so it reports the count
-        for the heading to say so."""
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
         day = datetime.now(UTC)
         for i in range(12):
@@ -338,7 +401,6 @@ class TestBuildActivityLeaderboard:
 
     def test_caller_appears_even_when_outside_the_top_ten(self, conn, monkeypatch):
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
-        now = datetime.now(UTC)
         for i in range(11):
             uid = f"u{i}"
             _seed_user(conn, uid, f"{uid}@example.com", uid.upper())
@@ -347,14 +409,14 @@ class TestBuildActivityLeaderboard:
                 session_file=f"{uid}.jsonl",
                 username=f"{uid}@example.com",
                 user_id=uid,
-                started_at=now,
-                user_messages=11 - i,
+                started_at=datetime.now(UTC),
+                input_tokens=(11 - i) * 100,
             )
 
         caller = "u10"
         result = act.build_activity_leaderboard(caller, 30)
         assert result["state"] == "ready"
-        assert len(result["rows"]) == 11  # top 10 + the caller appended
+        assert len(result["rows"]) == 11
         mine = [r for r in result["rows"] if r["user_id"] == caller]
         assert len(mine) == 1
         assert mine[0]["is_me"] is True
@@ -371,30 +433,167 @@ class TestBuildActivityLeaderboard:
         assert row["display_name"] == "nomeaname"
         assert "@" not in row["display_name"]
 
-    def test_team_rollup_covers_named_groups_and_a_no_team_bucket(self, conn, monkeypatch):
+    def test_teams_under_five_members_are_pooled_into_other(self, conn, monkeypatch):
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
-        _seed_user(conn, "u1", "u1@example.com", "U1")
-        _seed_user(conn, "u2", "u2@example.com", "U2")  # in the team, inactive
-        _seed_user(conn, "u3", "u3@example.com", "U3")  # no team
-        _seed_group(conn, "g1", "Data Team")
         _seed_group(conn, "gsys", "Admin", is_system=True)
-        _seed_membership(conn, "u1", "g1")
-        _seed_membership(conn, "u2", "g1")
-        _seed_session(
-            conn, session_file="u1.jsonl", username="u1@example.com", user_id="u1", started_at=datetime.now(UTC)
-        )
-        _seed_session(
-            conn, session_file="u3.jsonl", username="u3@example.com", user_id="u3", started_at=datetime.now(UTC)
-        )
+        for team, size, tokens in (("Data", 5, 100), ("Sales", 3, 30), ("Ops", 4, 40)):
+            _seed_group(conn, team, team)
+            for i in range(size):
+                uid = f"{team}{i}"
+                _seed_user(conn, uid, f"{uid}@example.com", uid)
+                _seed_membership(conn, uid, team)
+            _seed_session(
+                conn,
+                session_file=f"{team}.jsonl",
+                username=f"{team}0@example.com",
+                user_id=f"{team}0",
+                started_at=datetime.now(UTC),
+                input_tokens=tokens,
+            )
 
-        result = act.build_activity_leaderboard("u1", 30)
-        teams = {t["name"]: t for t in result["teams"]}
-        assert "Admin" not in teams  # system groups are excluded
-        assert teams["Data Team"]["members"] == 2
-        assert teams["Data Team"]["active_members"] == 1  # u2 never showed up
-        assert teams["Data Team"]["participation_pct"] == 50
-        assert teams["No team"]["members"] == 1
-        assert teams["No team"]["active_members"] == 1
+        teams = {t["name"]: t for t in act.build_activity_leaderboard("Data0", 30)["teams"]}
+        assert set(teams) == {"Data", act.OTHER_TEAM}
+        assert (teams["Data"]["members"], teams["Data"]["active_members"], teams["Data"]["tokens"]) == (5, 1, 100)
+        other = teams[act.OTHER_TEAM]
+        assert (other["members"], other["active_members"], other["tokens"], other["participation_pct"]) == (
+            7,
+            2,
+            70,
+            29,
+        )
+        assert act._pooled_small_teams([("Pair", ["p1", "p2"])]) == []
+
+    def test_other_leaves_out_people_a_shown_team_already_counts(self):
+        data = ["a", "b", "c", "d", "e"]
+        teams = [("Data", data), ("Pilot", ["a", "b", "c", "d"]), ("Solo", ["f"])]
+        assert act._pooled_small_teams(teams) == [("Data", data)]
+        teams.append(("Ops", ["g", "h", "i", "j"]))
+        assert act._pooled_small_teams(teams) == [("Data", data), (act.OTHER_TEAM, ["f", "g", "h", "i", "j"])]
+
+
+def _seed_skill_event(conn, n, skill, source, ref_id, user_id, occurred_at, username=None):
+    conn.execute(
+        "INSERT INTO usage_events (id, session_id, session_file, username, event_type, skill_name, source, ref_id,"
+        " occurred_at, processor_version, user_id) VALUES (?, 's', 's.jsonl', ?, 'tool_use', ?, ?, ?, ?, 2, ?)",
+        [f"e{n}", username or user_id, skill, source, ref_id, occurred_at, user_id],
+    )
+
+
+def _skills_switch(monkeypatch, on: bool) -> None:
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: on if name == "activity_skills" else real(name))
+
+
+class TestBuildActivitySkills:
+    def test_switch_off_returns_none(self, conn, monkeypatch):
+        monkeypatch.delenv("AGNES_ACTIVITY_LEADERBOARD", raising=False)
+        _skills_switch(monkeypatch, True)
+        assert act.build_activity_skills(30) is None
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        _skills_switch(monkeypatch, False)
+        assert act.build_activity_skills(30) is None
+
+    def test_only_skills_three_people_used_are_listed(self, conn, monkeypatch):
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        _skills_switch(monkeypatch, True)
+        now = datetime.now(UTC).replace(tzinfo=None)
+        people = {
+            "solo-watch": [("u1", None)] * 5,
+            "pair-poll": [("u1", None), ("u2", None), ("u2", None)],
+            "legacy-pair": [("u1", None), (None, "u1@example.com"), ("u2", None)],
+            "shared-plan": [("u1", None), ("u2", None), ("u3", None)],
+        }
+        events = [(skill, uid, name) for skill, ids in people.items() for uid, name in ids]
+        for n, (skill, uid, name) in enumerate(events):
+            _seed_skill_event(conn, n, skill, "builtin", None, uid, now, username=name)
+
+        result = act.build_activity_skills(30)
+
+        assert [(r["skill"], r["users"]) for r in result["top_skills"]] == [("shared-plan", 3)]
+
+    def test_authors_come_from_the_store_or_the_marketplace_and_unknown_otherwise(self, conn, monkeypatch):
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        _skills_switch(monkeypatch, True)
+        monkeypatch.setattr(act, "_SKILLS_MIN_USERS", 1)
+        now = datetime.now(UTC).replace(tzinfo=None)
+        old = now - timedelta(days=60)
+        _seed_user(conn, "u1", "alice@example.com", "Alice")
+        _seed_user(conn, "u2", "bob@example.com", "Bob")
+        for mid, name in (("mk", "Team Market"), ("mk2", "Other Market")):
+            conn.execute(
+                "INSERT INTO marketplace_registry (id, name, url, registered_at) VALUES (?, ?, 'https://x', ?)",
+                [mid, name, old],
+            )
+        for mid, plugin, author, created in (
+            ("mk", "grpn", None, old),
+            ("mk", "shared", "Dana", old),
+            ("mk2", "shared", "Eve", old),
+            ("mk", "fresh", "Carol", now - timedelta(days=1)),
+        ):
+            conn.execute(
+                "INSERT INTO marketplace_plugins (marketplace_id, name, author_name, created_at) VALUES (?, ?, ?, ?)",
+                [mid, plugin, author, created],
+            )
+        history = (
+            f'[{{"n": 1, "created_at": "{(now - timedelta(days=2)).isoformat()}", "created_by": "u1"}},'
+            f' {{"n": 2, "created_at": "{(now - timedelta(days=1)).isoformat()}", "created_by": "u2"}},'
+            f' {{"n": 3, "created_at": "{(now - timedelta(hours=6)).isoformat()}", "created_by": "u2",'
+            f' "submission_id": "sub-rejected"}}]'
+        )
+        conn.execute(
+            "INSERT INTO store_submissions (id, entity_id, submitter_id, type, name, status, created_at, updated_at)"
+            " VALUES ('sub-rejected', 'e1', 'u2', 'skill', 'xlsx', 'blocked_llm', ?, ?)",
+            [now, now],
+        )
+        conn.execute(
+            "INSERT INTO store_entities (id, owner_user_id, owner_username, type, name, version, visibility_status,"
+            " title, synthetic_name, created_at, updated_at)"
+            " VALUES ('e3', 'u2', 'bob', 'skill', 'old__archived__1700000000', 'h1', 'archived', 'Old',"
+            " 'old__archived__1700000000-by-bob', ?, ?)",
+            [old, old],
+        )
+        conn.execute(
+            "INSERT INTO store_entities (id, owner_user_id, owner_username, type, name, version, visibility_status,"
+            " version_no, version_history, title, synthetic_name, created_at, updated_at)"
+            " VALUES ('e1', 'u1', 'alice', 'skill', 'xlsx', 'h2', 'approved', 2, ?, 'Xlsx', 'xlsx-by-alice', ?, ?)",
+            [history, now - timedelta(days=2), now - timedelta(days=1)],
+        )
+        conn.execute(
+            "INSERT INTO store_entities (id, owner_user_id, owner_username, type, name, version, visibility_status,"
+            " title, synthetic_name, created_at, updated_at)"
+            " VALUES ('e2', 'u2', 'bob', 'skill', 'secret', 'h1', 'hidden', 'Secret', 'secret-by-bob', ?, ?)",
+            [now, now],
+        )
+        events = [
+            ("grpn:design", "curated", "grpn", "u1", now),
+            ("grpn:design", "curated", "grpn", "u2", now),
+            ("grpn:design", "builtin", None, "u2", now),
+            ("grpn:design", "curated", "grpn", "u1", now - timedelta(days=40)),
+            ("flea:xlsx-by-alice", "flea", None, "u2", now),
+            ("flea:old-by-bob", "flea", None, "u1", now),
+            ("shared:x", "curated", "shared", "u1", now),
+            ("mystery", "builtin", None, "u1", now),
+        ]
+        for n, event in enumerate(events):
+            _seed_skill_event(conn, n, *event)
+
+        result = act.build_activity_skills(30)
+
+        assert result["state"] == "ready"
+        skills = {r["skill"]: (r["author"], r["invocations"], r["users"]) for r in result["top_skills"]}
+        assert skills == {
+            "grpn:design": ("Team Market", 3, 2),
+            "flea:xlsx-by-alice": ("Alice", 1, 1),
+            "flea:old-by-bob": ("Bob", 1, 1),
+            "shared:x": ("Unknown", 1, 1),
+            "mystery": ("Unknown", 1, 1),
+        }
+        contributors = {r["author"]: (r["new"], r["updates"]) for r in result["contributors"]}
+        assert contributors == {"Alice": (1, 0), "Bob": (0, 1)}
+        assert sum(w["new"] for w in result["weeks"]) == 1
+        assert sum(w["updates"] for w in result["weeks"]) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -403,134 +602,15 @@ class TestBuildActivityLeaderboard:
 
 
 class TestMeActivityPageRendering:
-
-    def test_view_param_selects_the_open_view_and_is_validated(self, seeded_app):
-        """`?view=` (and the older `?tab=`) opens that detail view; anything
-        unknown falls back to Sessions rather than echoing caller text."""
-        client = seeded_app["client"]
-        headers = _auth(seeded_app["analyst_token"])
-        resp = client.get("/_legacy/me/activity?view=tokens", headers=headers)
-        assert resp.status_code == 200
-        assert 'data-view="tokens"' in resp.text.split('class="activity-page"', 1)[1][:80]
-        assert re.search(
-            r'id="panel-tokens"[^>]*class="[^"]*is-active|class="act-view is-active" id="panel-tokens"', resp.text
-        )
-        # Period links keep the reader's view.
-        assert 'href="/me/activity?days=7&view=tokens"' in resp.text
-        resp = client.get("/_legacy/me/activity?tab=queries", headers=headers)
-        assert 'class="act-view is-active" id="panel-queries"' in resp.text
-        resp = client.get("/_legacy/me/activity?view=<script>", headers=headers)
-        assert resp.status_code == 200
-        assert "<script>" not in resp.text.split('class="activity-page"', 1)[1][:200]
-        assert 'class="act-view is-active" id="panel-sessions"' in resp.text
-
-    def test_chart_axis_does_not_repeat_the_max_as_its_midpoint(self, seeded_app):
-        """A busiest day of 1 put "1" at both the top and the half-height
-        tick ("1, 1, 0"). Half of an odd maximum is not a count, so the
-        middle tick is left blank then."""
-        from src.db import get_system_db
-
-        conn = get_system_db()
-        _seed_session(
-            conn, session_file="ax.jsonl", username="analyst@test.com", user_id="analyst1", started_at=datetime.now(UTC)
-        )
-        conn.close()
-        text = seeded_app["client"].get("/_legacy/me/activity?days=7", headers=_auth(seeded_app["analyst_token"])).text
-        axis = text.split('id="act-chart-sessions"', 1)[1].split('class="act-chart__bars"', 1)[0]
-        assert "<span>1</span><span></span><span>0</span>" in axis
-
-    def test_view_links_land_on_the_record_card(self, seeded_app):
-        text = seeded_app["client"].get("/_legacy/me/activity", headers=_auth(seeded_app["analyst_token"])).text
-        assert 'id="act-record"' in text
-        views = text.split('class="act-seg act-views"', 1)[1].split("</nav>", 1)[0]
-        assert views.count("#act-record\"") == views.count("<a ") > 0
-
-    def test_the_toolkit_lists_tools_and_data_when_present(self, seeded_app, monkeypatch):
-        from app.services import activity_summary
-
-        class _Repo:
-            def summary_active_days_by_user(self, since, user_id=None):
-                return [
-                    {
-                        "user_id": user_id,
-                        "active_days": 2,
-                        "sessions": 3,
-                        "prompts": 6,
-                        "prompted_sessions": 3,
-                        "tools_used": 4,
-                    }
-                ]
-
-            def adoption_user_top_tools(self, since, user_id, username, limit=10):
-                return [{"tool_name": "mcp__agnes__query", "invocations": 9}, {"tool_name": "Read", "invocations": 4}]
-
-        class _Audit:
-            def query(self, **kw):
-                return ([{"resource": "table:orders"}, {"resource": "table:orders"}, {"resource": "adhoc"}], None)
-
-        monkeypatch.setattr(activity_summary, "usage_repo", lambda: _Repo())
-        monkeypatch.setattr(activity_summary, "audit_repo", lambda: _Audit())
-        strip = activity_summary.build_activity_strip("analyst1", 30, username="analyst")
-        assert strip["tools_explored"] == 2
-        assert strip["top_tools"][0] == {"name": "agnes · query", "count": 9}
-        assert strip["top_resources"] == [{"name": "orders", "count": 2}, {"name": "Ad-hoc SQL", "count": 1}]
-        # "Distinct tables": ad-hoc SQL is a target the list names, not a table.
-        assert strip["distinct_resources"] == 1
-
-        resp = seeded_app["client"].get("/_legacy/me/activity", headers=_auth(seeded_app["analyst_token"]))
-        text = resp.text
-        assert "Your go-to toolkit" in text
-        assert "agnes · query" in text and 'title="orders"' in text
-
     def test_community_section_absent_entirely_when_switch_is_off(self, seeded_app):
-        resp = seeded_app["client"].get("/_legacy/me/activity", headers=_auth(seeded_app["analyst_token"]))
+        resp = seeded_app["client"].get("/api/me/stats/summary", headers=_auth(seeded_app["analyst_token"]))
         assert resp.status_code == 200
         assert "A little friendly competition" not in resp.text
         assert "Better together" not in resp.text
 
-    def test_community_section_shows_no_email_or_prompt_text_for_another_user(self, seeded_app, monkeypatch):
-        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
-        from src.db import get_system_db
-
-        conn = get_system_db()
-        now = datetime.now(UTC)
-        _seed_session(
-            conn, session_file="v.jsonl", username="viewer@test.com", user_id="viewer1", started_at=now, user_messages=1
-        )
-        conn.close()
-
-        resp = seeded_app["client"].get("/_legacy/me/activity", headers=_auth(seeded_app["analyst_token"]))
-        assert resp.status_code == 200
-        text = resp.text
-        assert "A little friendly competition" in text
-        # The other person's identity is a display name, never their raw email.
-        assert "viewer@test.com" not in text
-        assert "Viewer" in text
-        # The community payload carries only aggregate counts — no per-session
-        # row (and therefore no session identifier) for anyone but the caller.
-        assert "v.jsonl" not in text
-
-    def test_ready_leaderboard_marks_the_caller_you_and_shows_team_roll_up(self, seeded_app, monkeypatch):
-        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
-        from src.db import get_system_db
-
-        conn = get_system_db()
-        now = datetime.now(UTC)
-        _seed_session(conn, session_file="a.jsonl", username="analyst@test.com", user_id="analyst1", started_at=now)
-        _seed_group(conn, "g1", "Data Team")
-        _seed_membership(conn, "analyst1", "g1")
-        conn.close()
-
-        resp = seeded_app["client"].get("/_legacy/me/activity", headers=_auth(seeded_app["analyst_token"]))
-        assert resp.status_code == 200
-        text = resp.text
-        assert "act-lb-you-badge" in text
-        assert "Data Team" in text
-        assert "Better together" in text
-
 
 class TestLeaderboardAudit:
-    """`GET /me/activity` declares `usage.leaderboard_view` and is in
+    """`GET /api/me/stats/summary` declares `usage.leaderboard_view` and is in
     READ_SELF_AUDITING, so the ONLY writer is the handler — and it writes only
     when other people's rows actually rendered. A default instance (switch off)
     must not accumulate audit rows claiming a cross-user read that never
@@ -544,13 +624,13 @@ class TestLeaderboardAudit:
 
     def test_switch_off_writes_no_leaderboard_audit_row(self, seeded_app, monkeypatch):
         monkeypatch.delenv("AGNES_ACTIVITY_LEADERBOARD", raising=False)
-        resp = seeded_app["client"].get("/_legacy/me/activity", headers=_auth(seeded_app["analyst_token"]))
+        resp = seeded_app["client"].get("/api/me/stats/summary", headers=_auth(seeded_app["analyst_token"]))
         assert resp.status_code == 200
         assert self._rows() == []
 
     def test_switch_on_with_nobody_active_writes_no_row(self, seeded_app, monkeypatch):
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
-        resp = seeded_app["client"].get("/_legacy/me/activity", headers=_auth(seeded_app["analyst_token"]))
+        resp = seeded_app["client"].get("/api/me/stats/summary", headers=_auth(seeded_app["analyst_token"]))
         assert resp.status_code == 200
         assert self._rows() == []
 
@@ -563,7 +643,7 @@ class TestLeaderboardAudit:
             conn, session_file="lb.jsonl", username="viewer@test.com", user_id="viewer1", started_at=datetime.now(UTC)
         )
         conn.close()
-        resp = seeded_app["client"].get("/_legacy/me/activity", headers=_auth(seeded_app["analyst_token"]))
+        resp = seeded_app["client"].get("/api/me/stats/summary", headers=_auth(seeded_app["analyst_token"]))
         assert resp.status_code == 200
         rows = self._rows()
         assert len(rows) == 1, rows

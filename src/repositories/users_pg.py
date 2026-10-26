@@ -6,7 +6,7 @@ is SQLAlchemy Core over the singleton engine from ``src.db_pg``.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from typing import Any, Dict, List, Optional
 
 import sqlalchemy as sa
@@ -15,7 +15,7 @@ from sqlalchemy.engine import Engine
 # The duplicate-group folding is shared with the DuckDB repo on purpose:
 # both backends run the same SQL and the contract test asserts identical
 # structure, so reimplementing the fold here would be two chances to drift.
-from src.repositories.users import _DUPLICATE_SQL, _group_case_variants
+from src.repositories.users import _DUPLICATE_SQL, SlackIdentityConflictError, _group_case_variants
 
 
 class UsersPgRepository:
@@ -131,6 +131,28 @@ class UsersPgRepository:
                 .first()
             )
         return dict(row) if row else None
+
+    def rebind_slack_user_id(self, id: str, slack_user_id: str) -> None:
+        now = datetime.now(UTC)
+        try:
+            with self._engine.begin() as conn:
+                conn.execute(
+                    sa.text("SELECT id FROM users WHERE id = :id OR slack_user_id = :sid ORDER BY id FOR UPDATE"),
+                    {"sid": slack_user_id, "id": id},
+                )
+                conn.execute(
+                    sa.text(
+                        "UPDATE users SET slack_user_id = NULL, updated_at = :now "
+                        "WHERE slack_user_id = :sid AND id <> :id"
+                    ),
+                    {"sid": slack_user_id, "id": id, "now": now},
+                )
+                conn.execute(
+                    sa.text("UPDATE users SET slack_user_id = :sid, updated_at = :now WHERE id = :id"),
+                    {"sid": slack_user_id, "id": id, "now": now},
+                )
+        except sa.exc.IntegrityError as exc:
+            raise SlackIdentityConflictError(slack_user_id) from exc
 
     def list_all(self) -> List[Dict[str, Any]]:
         """Exhaustive enumeration of users (no pagination).

@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import HTTPException
+from fastapi import Depends, HTTPException
 
+from app.auth.dependencies import get_current_user
 from app.chat.types import ChatSession
 
 MAIN_THREAD = "main"
@@ -29,7 +30,7 @@ def conversations_enabled() -> bool:
     return bool(switch_value("agent_conversations"))
 
 
-def require_conversations_enabled() -> None:
+def require_conversations_enabled(user: Any = Depends(get_current_user)) -> None:
     if not conversations_enabled():
         raise HTTPException(status_code=409, detail={"code": CONVERSATIONS_DISABLED_CODE})
 
@@ -40,7 +41,7 @@ def topics_enabled() -> bool:
     return conversations_enabled() and bool(switch_value("agent_topics"))
 
 
-def require_topics_enabled() -> None:
+def require_topics_enabled(user: Any = Depends(get_current_user)) -> None:
     if not topics_enabled():
         raise HTTPException(status_code=409, detail={"code": TOPICS_DISABLED_CODE})
 
@@ -119,6 +120,7 @@ def conversation_view(session: ChatSession) -> dict:
         "read_seq": session.thread_read_seq,
         "unread": session.thread_agent_post_seq > session.thread_read_seq,
         "segment_started_at": session.thread_segment_started_at,
+        "memory_off": bool(getattr(session, "memory_off", False) or False),
     }
 
 

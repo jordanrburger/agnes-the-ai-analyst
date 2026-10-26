@@ -360,7 +360,7 @@ export function AudienceDialog({
       {groups === undefined ? (
         <StateView state="loading" message="Loading groups…" />
       ) : groups.length === 0 ? (
-        <p>No groups yet.</p>
+        <StateView state="empty" message="No groups yet." />
       ) : (
         <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0">
           {groups.map((group) => (

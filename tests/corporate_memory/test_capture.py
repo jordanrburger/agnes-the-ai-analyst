@@ -240,6 +240,8 @@ def test_a_personal_signal_is_never_stored_as_an_organisation_signal(memory_on, 
     capture_mod.capture_memory_signals(_facets(off), off, model="m", repo_factory=lambda: repo)
     assert [row["signal_kind"] for row in repo.calls[0]["rows"]] == ["user_corrected"]
     assert off.calls == 3
+    off_ledger = repo.calls[0]["knowledge_signals"]
+    assert repo.personal == []
 
     passes, routed = [], []
 
@@ -267,9 +269,50 @@ def test_a_personal_signal_is_never_stored_as_an_organisation_signal(memory_on, 
         _facets(on), on, model="m", arrived_at=datetime.now(UTC), repo_factory=lambda: repo
     )
     assert [(row["signal_kind"], row["owner_user_id"]) for row in repo.calls[0]["rows"]] == [("user_corrected", None)]
-    assert [(row["signal_kind"], row["owner_user_id"]) for row in repo.personal] == [("user_stated_self", "u1")]
-    assert passes == [("user_stated_self", 2)]
+    assert [(row["signal_kind"], row["owner_user_id"]) for row in repo.personal] == [
+        ("user_stated_self", "u1"),
+        ("user_stated_self", "u1"),
+    ]
+    assert passes == [("user_stated_self", 2), ("user_stated_self", 1)]
     assert routed == ["u1"]
+    ledger = repo.calls[0]["knowledge_signals"]
+    assert ledger == off_ledger == [
+        {"kind": "user_corrected", "subject": "definition of bench", "turn_ids": [2], "outcome": "stored"},
+        {"kind": "user_taught", "outcome": "dropped:personal_audience"},
+    ]
+
+
+def test_a_conversation_offers_at_most_three_personal_notes_its_own_statements_first(memory_on, monkeypatch):
+    from src.corporate_memory.signal_pass import MemorySignalDraft
+
+    facets_reply = dict(
+        FACETS_REPLY,
+        knowledge_signals=[
+            {"kind": "user_taught", "subject": f"preference {n}", "turn_ids": [2]} for n in range(3)
+        ]
+        + [{"kind": "user_stated_self", "subject": f"user's role {n}", "turn_ids": [0]} for n in range(2)],
+    )
+    passes = []
+
+    def personal_pass(record, ref, ordinal, extractor, *, owner_user_id, timeout_s=None):
+        passes.append(ordinal)
+        return MemorySignalDraft(
+            ordinal, ref.kind, ref.subject, f"note {ordinal}", "q q q", ref.turn_ids, "personal", (), (),
+            owner_user_id=owner_user_id,
+        )
+
+    monkeypatch.setattr(capture_mod, "personal_owner", lambda record, *, arrived_at: "u1")
+    monkeypatch.setattr(capture_mod, "run_personal_signal_pass", personal_pass)
+    monkeypatch.setattr(capture_mod, "route_personal", lambda owner: {})
+    personal_reply = dict(SIGNAL_REPLY, audience_hint="personal")
+    extractor = Sequenced(facets_reply, personal_reply, personal_reply, personal_reply)
+    repo = FakeRepo()
+    capture_mod.capture_memory_signals(
+        _facets(extractor), extractor, model="m", arrived_at=datetime.now(UTC), repo_factory=lambda: repo
+    )
+    assert passes == [3, 4, 0]
+    assert [row["signal_ordinal"] for row in repo.personal] == [3, 4, 0]
+    assert repo.calls[0]["rows"] == []
 
 
 def test_a_duckdb_backend_is_a_quiet_no_op(memory_on):
@@ -411,3 +454,32 @@ def test_a_named_agents_lesson_goes_to_the_agent_and_its_open_question_to_the_or
     corrected = [row for row in repo.calls[0]["rows"] if row["signal_kind"] == "user_corrected"]
     assert corrected and corrected[0]["pii_findings"]
     assert list(repo.calls[0]["agent_rows"]) == []
+
+
+def _draft(kind="user_taught", audience="org-wide", pii=(), owner=None):
+    from src.corporate_memory.signal_pass import MemorySignalDraft
+
+    return MemorySignalDraft(0, kind, "s", "a statement", "q q q", (0,), audience, (), pii, owner_user_id=owner)
+
+
+@pytest.mark.parametrize(
+    ("draft", "owner", "agent", "source", "expected"),
+    [
+        (_draft(owner="u1", audience="personal", kind="user_stated_self"), "u1", None, "conversation", ("personal_note",)),
+        (_draft(audience="personal"), "u1", {"id": "a"}, "conversation", ("personal_note",)),
+        (_draft(audience="personal"), None, {"id": "a"}, "conversation", ("dropped",)),
+        (_draft(kind="knowledge_missing", audience=None), "u1", {"id": "a"}, "conversation", ("open_question",)),
+        (_draft(), None, {"id": "a"}, "conversation", ("organisation", "agent_lesson")),
+        (_draft(pii=("email",)), None, {"id": "a"}, "conversation", ("organisation",)),
+        (_draft(audience="team"), None, {"id": "a"}, "conversation", ("organisation",)),
+        (_draft(), "u1", None, "conversation", ("organisation",)),
+        (_draft(), "u1", {"id": "a"}, "personal_repo", ("personal_note",)),
+        (_draft(kind="knowledge_missing", audience=None), None, {"id": "a"}, "personal_repo", ("dropped",)),
+    ],
+)
+def test_route_signal_sends_each_draft_to_one_place_and_never_a_personal_one_to_the_organisation(
+    draft, owner, agent, source, expected
+):
+    from src.corporate_memory.signal_routing import route_signal
+
+    assert route_signal(draft, owner=owner, agent=agent, source=source) == expected

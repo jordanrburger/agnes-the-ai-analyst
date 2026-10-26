@@ -72,7 +72,7 @@ def test_allocation_count_survives_turn_end_and_pause():
     assert "recommended_test_concurrency" not in turns
 
 
-def test_rehearsal_requires_allocation_evidence_and_current_complete_host_budget():
+def test_rehearsal_uses_native_residency_and_preserves_full_host_budget():
     import sys
     from datetime import datetime, timedelta
 
@@ -116,18 +116,74 @@ def test_rehearsal_requires_allocation_evidence_and_current_complete_host_budget
     observed = {
         "instance": "example",
         "collected_at": now.isoformat(),
-        "window_start": (now - timedelta(days=30)).isoformat(),
+        "window_start": (now - timedelta(minutes=10)).isoformat(),
         "window_end": now.isoformat(),
         "measurement": "sandbox_allocations",
+        "runtime": "docker",
+        "application_image": config["application_image"],
+        "sandbox_tag": config["sandbox_tag"],
         "includes_paused": True,
         "coverage_complete": True,
         "source_evidence": "allocation-lifecycle.json",
         "peak_allocated_sandboxes": 3,
         "host_inventory": inventory,
+        "allocation_intervals": [
+            {
+                "sandbox_id": name,
+                "state": state,
+                "started_at": (now - timedelta(minutes=start)).isoformat(),
+                "ended_at": (now - timedelta(minutes=end)).isoformat(),
+            }
+            for name, state, start, end in (
+                ("a", "running", 10, 8),
+                ("a", "paused", 8, 7),
+                ("a", "stopped", 7, 0),
+                ("b", "running", 10, 0),
+                ("c", "running", 10, 0),
+                ("d", "running", 7, 0),
+            )
+        ],
     }
+    report["allocation_evidence_sha256"] = digest(
+        {key: value for key, value in observed.items() if key not in {"host_inventory", "collected_at"}}
+    )
     assert validate(config, report, observed)["verified"]
+    background = config | {"workspace_migration": "background"}
+    with pytest.raises(ValueError, match="passing evidence"):
+        validate(background, report, observed)
+    background_report = report | {
+        "cases": report["cases"] + [{"name": "background_import", "passed": True, "evidence": "background.json"}]
+    }
+    assert validate(background, background_report, observed)["verified"]
+    background_report["cases"][-1]["passed"] = False
+    with pytest.raises(ValueError, match="passing evidence"):
+        validate(background, background_report, observed)
     with pytest.raises(ValueError, match="turn overlap is insufficient"):
         validate(config, report, observed | {"measurement": "turn_intervals"})
+    for change in (
+        {"runtime": "e2b"},
+        {"peak_allocated_sandboxes": 2},
+        {"allocation_intervals": observed["allocation_intervals"][:-1]},
+        {"application_image": "different-image"},
+    ):
+        with pytest.raises(ValueError):
+            validate(config, report, observed | change)
+    for intervals in (
+        [row for row in observed["allocation_intervals"] if row["sandbox_id"] != "b"],
+        observed["allocation_intervals"] + [observed["allocation_intervals"][3] | {"sandbox_id": "overflow"}],
+        [row for row in observed["allocation_intervals"] if row["state"] != "paused"],
+    ):
+        changed = observed | {"allocation_intervals": intervals}
+        rebound = report | {
+            "allocation_evidence_sha256": digest(
+                {key: value for key, value in changed.items() if key not in {"host_inventory", "collected_at"}}
+            )
+        }
+        with pytest.raises(ValueError):
+            validate(config, rebound, changed)
+    incomplete = report | {"cases": [case for case in report["cases"] if case["name"] != "paused_capacity_reclaim"]}
+    with pytest.raises(ValueError):
+        validate(config, incomplete, observed)
     inventory["containers"].append({"name": "new-app", "memory_limit": 3 * 1024**3})
     with pytest.raises(ValueError, match="exceed host RAM"):
         validate(config, report, observed)

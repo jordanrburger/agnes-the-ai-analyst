@@ -147,6 +147,20 @@ in migration `0098_everyone_becomes_a_scope` — an instance-wide mandatory plug
 `requirement='required'` grant at `scope='everyone'`; the column survives only
 as a legacy read for the DuckDB-side reconcile.
 
+Installing a curated plugin checks the same set the served feed delivers
+(`served_plugin_keys`, the grant plus the instance switch and local-directory
+checks `resolve_allowed_plugins` applies), so an admin's god-mode no longer lets
+them subscribe to a plugin the feed would never serve:
+`POST /api/marketplace/curated/{id}/{name}/install` and `agnes library add`
+answer 409, "grant it to one of your groups first" when no grant reaches the
+plugin, or a "not available on this server" message when it is granted but not
+servable. The detail's `installed` / `installable` follow the same set. A subscription left
+without a grant (made before the check, or whose grant was revoked) is listed in
+`GET /api/my-stack` as `undelivered` with a reason (`no_grant`, or `unavailable`
+when the plugin is disabled, removed or not synced), which `agnes my-stack
+show` and `agnes refresh-marketplace` print. The `marketplace.git_fetch` audit
+row records the `included` plugins and the `dropped` subscriptions.
+
 **Two filtering layers — `admin_disabled` gates above RBAC.** Before the
 grant/group join runs, a plugin an admin disables via the `/admin/marketplaces`
 Details modal (`marketplace_plugins.admin_disabled = TRUE`) is removed
@@ -183,6 +197,23 @@ deleted". To retire a plugin permanently, tick **"Also revoke all group
 grants"** in the disable dialog (or POST the disable endpoint with
 `{"revoke_grants": true}`) — the grants are deleted in the same action and the
 response reports the count as `revoked_grants`.
+
+**A built-in plugin whose feature is off is hidden the same way, but not
+from admins' controls.** `agent-wallet`, `artifact-publisher` and
+`data-app-builder` belong to the `wallet`, `artifacts` and `data_apps` switches
+(`_FEATURE_GATED_PLUGINS` in `src/marketplace_filter.py`). While its switch is
+off, the plugin is neither served nor listed: the browse page and its category
+counts, `agnes marketplace search` and MCP `marketplace_search`, the Library
+and the admin person page's "What their Library shows", the v2 `/skills`
+endpoint and knowledge search leave it out, and the per-plugin curated
+endpoints (detail, inner skill/agent pages, `/doc/`, `POST …/install`) answer
+404, and `agnes library show|add|remove` answer `not_found`; the two cover-art
+paths (including mirrored docs under `…/mirrored/`) keep serving, and
+`DELETE …/install` still drops a user's own subscription (or answers 409 for a
+required plugin), as for a disabled plugin. The switch is read on every call, so the plugin is listed again as soon
+as its feature is switched on, with its grants untouched. Unlike an admin
+disable, the group Access tab's grant UI still lists it, so an admin can grant
+it before switching the feature on.
 
 The disable/enable pair is also scriptable: `agnes admin marketplace
 disable-plugin <marketplace>/<plugin> [--revoke-grants]` and

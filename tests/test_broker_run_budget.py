@@ -89,7 +89,7 @@ def test_the_refusal_tells_an_sdk_not_to_retry_and_leaves_a_marker_for_the_engin
     monkeypatch,
 ):
     import app.api.broker as broker_mod
-    from app.api.broker_agent_policy import consume_run_budget_refusal
+    from app.api.broker_agent_policy import consume_budget_refusal
     from app.coordination.factory import reset_coordination_for_tests
 
     reset_coordination_for_tests()
@@ -100,14 +100,14 @@ def test_the_refusal_tells_an_sdk_not_to_retry_and_leaves_a_marker_for_the_engin
 
     assert r.status_code == 429, r.text
     assert r.headers["x-should-retry"] == "false"
-    assert consume_run_budget_refusal(ctx["session_id"]) is True
-    assert consume_run_budget_refusal(ctx["session_id"]) is False
+    assert consume_budget_refusal(ctx["session_id"]) == "run_budget_exhausted"
+    assert consume_budget_refusal(ctx["session_id"]) is None
     reset_coordination_for_tests()
 
 
 def test_an_allowed_completion_leaves_no_marker(broker_app, broker_agent_session, monkeypatch):  # noqa: F811
     import app.api.broker as broker_mod
-    from app.api.broker_agent_policy import consume_run_budget_refusal
+    from app.api.broker_agent_policy import consume_budget_refusal
     from app.coordination.factory import reset_coordination_for_tests
 
     reset_coordination_for_tests()
@@ -118,7 +118,7 @@ def test_an_allowed_completion_leaves_no_marker(broker_app, broker_agent_session
     r = _call(broker_app, ctx["tok"])
 
     assert r.status_code == 200, r.text
-    assert consume_run_budget_refusal(ctx["session_id"]) is False
+    assert consume_budget_refusal(ctx["session_id"]) is None
     reset_coordination_for_tests()
 
 

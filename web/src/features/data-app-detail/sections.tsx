@@ -11,6 +11,7 @@ import {
 import {
   Trash2,
   BarChart3,
+  Coins,
   Database,
   FileText,
   History,
@@ -58,9 +59,11 @@ import {
 } from './cacheTtl'
 import { FilesUnavailableNotice } from './FilesUnavailableNotice'
 import { useFilesQuery } from './useFilesQuery'
+import { QueryCostSection } from './queryCost'
 import { UsageSection } from './usage'
 import { IDENTITY_COPY, OWNER_SHARED_WARNING } from './identityCopy'
-import { sharingReadout } from './present'
+import { appStatusLabel, sharingReadout } from './present'
+import { ownerOf } from '../data-apps-index/types'
 import { collaboratorLabel, useCollaborators } from './collaborators'
 import {
   DETAIL_QUERY_KEY,
@@ -69,7 +72,13 @@ import {
   TABLES_QUERY_KEY,
   FILES_QUERY_KEY,
 } from './keys'
-import type { DataAppDetail, DataAppFile, DataAppPatchResult, DataAppTable } from './types'
+import {
+  queryCostEnabledOf,
+  type DataAppDetail,
+  type DataAppFile,
+  type DataAppPatchResult,
+  type DataAppTable,
+} from './types'
 
 const IDENTITY_OPTIONS: SelectOption[] = [
   {
@@ -1106,7 +1115,7 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
   const collaborators = useCollaborators(ctx.api, app.slug, ctx.canManage)
   const collaboratorNames = (collaborators.data?.collaborators ?? []).map(collaboratorLabel)
   const facts: Fact[] = [
-    { label: 'Status', value: app.state_label },
+    { label: 'Status', value: appStatusLabel(app) },
     { label: 'Reach', value: sharingReadout(app) },
   ]
   if (hosted) {
@@ -1115,16 +1124,17 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
       value: <code>{(app.deployed_sha || '—').slice(0, 7)}</code>,
     })
   }
+  const owner = ownerOf(app)
   facts.push(
     { label: 'Your role', value: role },
     { label: 'Updated', value: <Timestamp value={app.updated_at} /> },
-    { label: 'Owner', value: app.owner_email },
   )
+  if (owner) facts.push({ label: 'Owner', value: owner })
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
       <Block title="Who can open it" icon={<Users aria-hidden size={14} />}>
         <strong style={{ fontSize: 14 }}>{reachText(app, ctx.instanceName)}</strong>
-        <span style={{ fontSize: 14 }}>{app.owner_email} owns it.</span>
+        {owner && <span style={{ fontSize: 14 }}>{owner} owns it.</span>}
         {ctx.canManage && ctx.openShare && (
           <span>
             <ButtonInline type="button" onClick={ctx.openShare}>
@@ -1297,6 +1307,16 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
         collapsible: 'closed',
         body: <UsageSection api={ctx.api} app={app} form={ctx.form} />,
       })
+      if (queryCostEnabledOf(app)) {
+        sections.push({
+          id: 'query-cost',
+          icon: <Coins aria-hidden size={16} />,
+          title: 'Query cost',
+          meta: 'Queries the app ran, data scanned and who was using it',
+          collapsible: 'closed',
+          body: <QueryCostSection api={ctx.api} app={app} isAdmin={ctx.isAdmin} />,
+        })
+      }
     }
     sections.push({
       id: 'logs',

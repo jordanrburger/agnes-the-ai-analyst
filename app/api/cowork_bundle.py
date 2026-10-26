@@ -64,8 +64,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from app.api.tokens import disable_push_devices
 from app.auth.dependencies import _get_db, get_current_user, require_session_token
 from app.auth.jwt import create_access_token
+from src.audit_helpers import log_safe
 from src.repositories import (
     access_token_repo,
     audit_repo,
@@ -1454,8 +1456,50 @@ def generate_bundle(
     """
     repo = setup_tokens_repo()
 
-    active_count = repo.count_active_for_user(user["id"])
+    raw_token = _generate_setup_token()
+    token_hash = _hash_token(raw_token)
+    token_id = str(uuid.uuid4())
+    expires_at = datetime.now(timezone.utc) + _SETUP_TOKEN_TTL
+    server_url = (os.environ.get("AGNES_BASE_URL") or str(request.base_url)).rstrip("/")
+
+    # Pre-bake a short-lived PAT (same TTL as the bundle) so setup.py can
+    # save credentials without any outbound HTTP — works inside Claude
+    # Desktop's sandboxed Bash tool which blocks external network calls.
+    import hashlib as _hl
+
+    pat_id = token_id
+    pat_jwt = create_access_token(
+        user_id=user["id"],
+        email=user.get("email", ""),
+        token_id=pat_id,
+        typ="pat",
+        expires_delta=_SETUP_TOKEN_TTL,
+        extra_claims={"scope": "cowork-bundle"},
+    )
+    pats = access_token_repo()
+    pats.create(
+        id=pat_id,
+        user_id=user["id"],
+        name="Agnes Cowork Setup (auto-generated)",
+        token_hash=_hl.sha256(pat_jwt.encode()).hexdigest(),
+        prefix=pat_id.replace("-", "")[:8],
+        expires_at=expires_at,
+        # v106: Cowork onboarding is an analyst surface — stack default.
+        surface="stack",
+    )
+    try:
+        active_count = repo.create_unless_at_cap(
+            id=token_id,
+            user_id=user["id"],
+            token_hash=token_hash,
+            expires_at=expires_at,
+            cap=_MAX_ACTIVE_TOKENS,
+        )
+    except Exception:
+        pats.delete(pat_id)
+        raise
     if active_count >= _MAX_ACTIVE_TOKENS:
+        pats.delete(pat_id)
         raise HTTPException(
             status_code=400,
             detail={
@@ -1466,44 +1510,6 @@ def generate_bundle(
                 "active_count": active_count,
             },
         )
-
-    raw_token = _generate_setup_token()
-    token_hash = _hash_token(raw_token)
-    token_id = str(uuid.uuid4())
-    expires_at = datetime.now(timezone.utc) + _SETUP_TOKEN_TTL
-    server_url = (os.environ.get("AGNES_BASE_URL") or str(request.base_url)).rstrip("/")
-
-    repo.create(
-        id=token_id,
-        user_id=user["id"],
-        token_hash=token_hash,
-        expires_at=expires_at,
-    )
-
-    # Pre-bake a short-lived PAT (same TTL as the bundle) so setup.py can
-    # save credentials without any outbound HTTP — works inside Claude
-    # Desktop's sandboxed Bash tool which blocks external network calls.
-    import hashlib as _hl
-
-    pat_id = str(uuid.uuid4())
-    pat_jwt = create_access_token(
-        user_id=user["id"],
-        email=user.get("email", ""),
-        token_id=pat_id,
-        typ="pat",
-        expires_delta=_SETUP_TOKEN_TTL,
-        extra_claims={"scope": "cowork-bundle"},
-    )
-    access_token_repo().create(
-        id=pat_id,
-        user_id=user["id"],
-        name="Agnes Cowork Setup (auto-generated)",
-        token_hash=_hl.sha256(pat_jwt.encode()).hexdigest(),
-        prefix=pat_id.replace("-", "")[:8],
-        expires_at=expires_at,
-        # v106: Cowork onboarding is an analyst surface — stack default.
-        surface="stack",
-    )
 
     _audit(conn, user["id"], "cowork_bundle.create", token_id, {"server_url": server_url})
 
@@ -1553,14 +1559,35 @@ def revoke_setup_token(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Revoke (delete) a setup token. Only the owner may revoke their own tokens."""
+    """Revoke (delete) a setup token and the access token baked into the same bundle.
+
+    Only the owner may revoke their own tokens.
+    """
     repo = setup_tokens_repo()
-    rows = repo.list_active_for_user(user["id"])
-    owned = {r["id"] for r in rows}
-    if token_id not in owned:
+    row = repo.get_unexpired_for_user(token_id, user["id"])
+    if row is None:
         raise HTTPException(status_code=404, detail="Setup token not found")
+    bundle_pat_revoked = _revoke_bundle_pat(token_id, user["id"])
+    claimed = repo.mark_used(token_id)
     repo.delete(token_id)
-    _audit(conn, user["id"], "cowork_bundle.revoke", token_id)
+    log_safe(
+        user_id=user["id"],
+        action="setup_token.revoke",
+        resource=f"setup_token:{token_id}",
+        params={"bundle_pat_revoked": bundle_pat_revoked, "bundle_exchanged": row["used_at"] is not None or not claimed},
+    )
+
+
+def _revoke_bundle_pat(setup_token_id: str, user_id: str) -> bool:
+    tokens = access_token_repo()
+    pat = tokens.get_by_id(setup_token_id)
+    if not pat or pat["user_id"] != user_id:
+        return False
+    newly_revoked = pat.get("revoked_at") is None
+    if newly_revoked:
+        tokens.revoke(setup_token_id)
+    disable_push_devices(setup_token_id, "token_revoked")
+    return newly_revoked
 
 
 @auth_router.post("/exchange-setup-token", response_model=ExchangeResponse)

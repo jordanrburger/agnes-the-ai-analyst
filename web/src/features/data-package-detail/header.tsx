@@ -8,13 +8,13 @@ type Status = NonNullable<DetailHeader['status']>
 function packageStatus(overview: PackageOverview): Status {
   const { package: pkg, delivery } = overview
   if (delivery.withheld === 'hidden' || pkg.status === 'draft') {
-    return { label: 'Draft', color: 'gray-inverse' }
+    return { label: 'Draft', tone: 'draft' }
   }
   if (delivery.withheld === 'undeliverable' || pkg.status === 'coming-soon') {
-    return { label: 'Coming soon', color: 'gray-inverse' }
+    return { label: 'Coming soon', tone: 'unavailable' }
   }
-  if (pkg.status === 'poc') return { label: 'Proof of concept', color: 'blue-inverse' }
-  return { label: 'Live', color: 'green-inverse' }
+  if (pkg.status === 'poc') return { label: 'Proof of concept', tone: 'draft' }
+  return { label: 'Live', tone: 'ready' }
 }
 
 function headerFacts(overview: PackageOverview): StripFact[] {
@@ -49,7 +49,7 @@ export function packageHeader(overview: PackageOverview): DetailHeader {
     status: packageStatus(overview),
     subtitle: pkg.description || 'No description yet — analysts see this text in their Library.',
     back: preview
-      ? { href: preview.back_href, label: `${preview.name}'s access preview` }
+      ? { href: preview.back_href, label: preview.name }
       : group
         ? { href: group.back_href, label: `${group.name} access` }
         : { href: '/admin/data-packages', label: 'All data packages' },

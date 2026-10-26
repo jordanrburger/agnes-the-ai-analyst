@@ -8,10 +8,12 @@ export const MODE_LABELS: Record<string, string> = {
   remote: 'Live query',
   materialized: 'Saved query',
   internal: 'Internal',
+  server_only: 'Server only',
 }
 
 export function modeLabel(row: RegistryRow): string {
   if (row.source_type === 'internal') return 'Internal'
+  if (row.server_only === true) return 'Server only'
   const mode = row.query_mode ?? 'local'
   return MODE_LABELS[mode] ?? mode
 }

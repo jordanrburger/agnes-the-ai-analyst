@@ -440,6 +440,42 @@ html.agnes-presenting.agnes-present-scroll body {
     for (var i = 0; i < marked.length; i++) { marked[i].removeAttribute("data-agnes-slide-hidden"); }
   }
 
+  var forcedDisplay = [];
+
+  function clearCurrent() {
+    forcedDisplay.forEach(function (f) {
+      var s = f.el.style;
+      if (s.getPropertyValue("display") === "block" && s.getPropertyPriority("display") === "important") {
+        if (f.value) { s.setProperty("display", f.value, f.priority); } else { s.removeProperty("display"); }
+        if (!f.hadStyle && !f.el.getAttribute("style")) { f.el.removeAttribute("style"); }
+      }
+    });
+    forcedDisplay = [];
+  }
+
+  function isAuthorHidden(el) {
+    return typeof window.getComputedStyle === "function" && window.getComputedStyle(el).display === "none";
+  }
+
+  function hiddenOnPath(el) {
+    var out = [];
+    for (var node = el; node && node.nodeType === 1; node = node.parentNode) {
+      if (isAuthorHidden(node)) { out.push(node); }
+      if (node === document.body) { break; }
+    }
+    return out;
+  }
+
+  function documentHidesItsOwnSlides() {
+    var root = pickContentRoot();
+    var marks = root.querySelectorAll("[data-slide], .slide");
+    if (marks.length < 2) { return false; }
+    for (var i = 0; i < marks.length; i++) {
+      if (hiddenOnPath(marks[i]).length) { return true; }
+    }
+    return false;
+  }
+
   /* Rule 1 (explicit): walking from the slide mark up to the content root,
      at every level hide the siblings NOT on the path and keep the one on
      it. Ancestors themselves are never hidden, so wrappers and their
@@ -678,6 +714,7 @@ html.agnes-presenting.agnes-present-scroll body {
     if (!detection || !detection.slides.length) { return; }
     current = Math.max(0, Math.min(i, detection.slides.length - 1));
     clearHidden();
+    clearCurrent();
     restoreFit();
     var slide = detection.slides[current];
     if (detection.rule === "explicit") {
@@ -690,6 +727,18 @@ html.agnes-presenting.agnes-present-scroll body {
        reaches its presented position once it is on — and at scroll (0, 0).
        `fitElements` (via `refitCurrent`) measures after both. */
     applyHtmlClasses(false);
+    if (detection.rule === "explicit") {
+      var markNow = elements[slide.nodeIndexes[0]];
+      hiddenOnPath(markNow).forEach(function (el) {
+        forcedDisplay.push({
+          el: el,
+          hadStyle: el.hasAttribute("style"),
+          value: el.style.getPropertyValue("display"),
+          priority: el.style.getPropertyPriority("display")
+        });
+        el.style.setProperty("display", "block", "important");
+      });
+    }
     window.scrollTo(0, 0);
     refitCurrent();
     renderChrome();
@@ -1008,6 +1057,7 @@ html.agnes-presenting.agnes-present-scroll body {
     if (hideTimer) { window.clearTimeout(hideTimer); hideTimer = null; }
     if (document.fullscreenElement) { document.exitFullscreen(); }
     clearHidden();
+    clearCurrent();
     restoreFit();
     unwrapBareDepthZeroText();
     destroyChrome();
@@ -1065,7 +1115,7 @@ html.agnes-presenting.agnes-present-scroll body {
     var match = HASH_RE.exec(window.location.hash);
     if (match) {
       enter(match[1] ? parseInt(match[1], 10) : undefined);
-    } else if (presentationMode === "start") {
+    } else if (presentationMode === "start" && !documentHidesItsOwnSlides()) {
       enter();
     }
   }

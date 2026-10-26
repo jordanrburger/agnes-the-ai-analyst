@@ -5,37 +5,73 @@ import { toast } from '../../../../patterns/toast'
 import { DetailPage, StateView } from '../../../../patterns'
 import { improvementApi } from '../../../../features/improvement/api'
 import { DecisionDialog } from '../../../../features/improvement/DecisionDialog'
+import { EditStatementDialog } from '../../../../features/improvement/EditStatementDialog'
+import { MergeDialog } from '../../../../features/improvement/MergeDialog'
+import { allWaiting, mergeMessage, mergeTargets } from '../../../../features/improvement/merge'
+import { statementEditMessage } from '../../../../features/improvement/edit-statement'
 import {
   errorCode,
+  PROPOSAL_EVALUATING,
   PROPOSAL_NOT_OPEN,
   PROPOSAL_NOT_REEVALUABLE,
   refreshAfterDecision,
+  STATEMENT_CHANGED,
+  TARGET_NOT_ACTIVE,
 } from '../../../../features/improvement/decide'
 import { RejectDialog } from '../../../../features/improvement/RejectDialog'
-import { itemPath, proposalPath } from '../../../../features/improvement/paths'
+import { itemPath, proposalPath, reviewRoles } from '../../../../features/improvement/paths'
+import { proposalFacets } from '../../../../features/improvement/proposal-columns'
 import {
   type ProposalHandlers,
   proposalAside,
+  proposalBack,
   proposalHeader,
   proposalNotes,
   proposalSections,
 } from '../../../../features/improvement/proposal-sections'
 import { PromoteDialog } from '../../../../features/improvement/PromoteDialog'
 import { RetargetDialog } from '../../../../features/improvement/RetargetDialog'
+import { RetiredTargetNote } from '../../../../features/improvement/RetiredTargetNote'
+import {
+  approvalAddsNewItem,
+  retiredTargetApproveLabel,
+} from '../../../../features/improvement/retired-target'
+import {
+  nextWaitingProposal,
+  queuedProposalHref,
+  reviewListHref,
+  type ReviewSearch,
+  viewSearch,
+} from '../../../../features/improvement/reviewQueue'
+import { listSearch } from '../../../../features/improvement/listState'
 import type {
+  Decision,
   DecisionBody,
+  MergeBody,
+  Proposal,
   PromoteBody,
   RetargetBody,
+  StatementEditBody,
 } from '../../../../features/improvement/types'
 
 export const Route = createFileRoute('/admin/improvement/proposals/$proposal_id')({
+  validateSearch: (raw: Record<string, unknown>): ReviewSearch => ({
+    ...listSearch(raw),
+    ...viewSearch(raw),
+  }),
   component: ProposalRoute,
 })
 
-type Dialog = 'approve' | 'reject' | 'retarget' | 'promote' | null
+type Dialog = 'approve' | 'reject' | 'edit' | 'retarget' | 'promote' | 'merge' | null
+
+const decisionMessage = (decision: Decision, gap: boolean): string => {
+  if (decision.proposal.status === 'applied') return 'Approved and applied.'
+  return gap ? 'Dismissed.' : 'Rejected.'
+}
 
 function ProposalRoute() {
   const { proposal_id } = Route.useParams()
+  const search = Route.useSearch()
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
@@ -53,6 +89,27 @@ function ProposalRoute() {
   })
   const domains = useQuery({ queryKey: ['improvement', 'domains'], queryFn: client.domains })
   const audiences = useQuery({ queryKey: ['improvement', 'audiences'], queryFn: client.audiences })
+  const waiting = useQuery({
+    queryKey: ['improvement', 'proposals', 'open'],
+    queryFn: () => allWaiting(client),
+    enabled: dialog === 'merge',
+  })
+  const isAdmin = bootstrap.user.is_admin
+  const reviewHref = reviewListHref(search)
+
+  const nextInFilter = async (current: Proposal) => {
+    if (gap) return null
+    const known = await queryClient.ensureQueryData({
+      queryKey: ['improvement', 'domains'],
+      queryFn: client.domains,
+    })
+    return nextWaitingProposal(
+      client,
+      reviewRoles(bootstrap),
+      { search, facets: proposalFacets(known, isAdmin) },
+      current,
+    )
+  }
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['improvement'] })
   const failed = (what: string) => (error: Error) => {
@@ -70,25 +127,63 @@ function ProposalRoute() {
       void refresh()
       return
     }
+    if (errorCode(error) === STATEMENT_CHANGED) {
+      toast('Someone edited this statement meanwhile. Showing the latest.', 'error')
+      setDialog(null)
+      void refresh()
+      return
+    }
+    if (errorCode(error) === TARGET_NOT_ACTIVE) {
+      toast('The item it changes no longer exists. Showing the latest.', 'error')
+      setDialog(null)
+      void refresh()
+      return
+    }
+    if (errorCode(error) === PROPOSAL_EVALUATING) {
+      toast('The checks are running. Edit the statement when they finish.', 'error')
+      setDialog(null)
+      void refresh()
+      return
+    }
     toast(`${what}: ${errorCode(error)}`, 'error')
   }
 
   const decide = useMutation({
-    mutationFn: (body: DecisionBody) => client.decide(proposal_id, body),
-    onSuccess: (result) => {
+    mutationFn: async (body: DecisionBody) => {
+      const decision = await client.decide(proposal_id, body)
+      const next = await nextInFilter(decision.proposal).catch(() => null)
+      return { decision, next }
+    },
+    onSuccess: ({ decision, next }) => {
       setDialog(null)
+      const item = decision.item
       toast(
-        result.proposal.status === 'applied'
-          ? 'Approved and applied.'
-          : gap
-            ? 'Dismissed.'
-            : 'Rejected.',
+        decisionMessage(decision, gap),
         'success',
+        item
+          ? {
+              action: {
+                label: 'View item',
+                onClick: () => void navigate({ to: itemPath(item.id) }),
+              },
+            }
+          : {},
       )
       void refreshAfterDecision(queryClient)
-      if (result.item) void navigate({ to: itemPath(result.item.id) })
+      if (gap || !proposal.data) return
+      void navigate({
+        href: next
+          ? queuedProposalHref(next.id, search)
+          : proposalBack(proposal.data, isAdmin, reviewHref).href,
+      })
     },
-    onError: failed('Could not save the decision'),
+    onError: (error: Error) => {
+      if (errorCode(error) === STATEMENT_CHANGED) {
+        void refresh()
+        return
+      }
+      failed('Could not save the decision')(error)
+    },
   })
   const requeue = useMutation({
     mutationFn: () => client.requeueChecks(proposal_id),
@@ -97,6 +192,15 @@ function ProposalRoute() {
       return refresh()
     },
     onError: failed('Could not queue the checks'),
+  })
+  const editStatement = useMutation({
+    mutationFn: (body: StatementEditBody) => client.editStatement(proposal_id, body),
+    onSuccess: (result) => {
+      setDialog(null)
+      toast(statementEditMessage(result.checks), 'success')
+      void refresh()
+    },
+    onError: failed('Could not save the statement'),
   })
   const retarget = useMutation({
     mutationFn: (body: RetargetBody) => client.retarget(proposal_id, body),
@@ -119,27 +223,49 @@ function ProposalRoute() {
     onError: failed('Could not promote it'),
   })
 
+  const merge = useMutation({
+    mutationFn: ({ keepId, body }: { keepId: string; body: MergeBody }) =>
+      client.merge(keepId, body),
+    onSuccess: (result) => {
+      setDialog(null)
+      toast(mergeMessage(result.checks), 'success')
+      void refresh()
+      void navigate({ to: proposalPath(result.proposal.id) })
+    },
+    onError: failed('Could not merge the proposals'),
+  })
+
   const handlers: ProposalHandlers = {
-    isAdmin: bootstrap.user.is_admin,
+    isAdmin,
+    approveLabel: proposal.data
+      ? retiredTargetApproveLabel(proposal.data, current.data ?? null)
+      : undefined,
     approve: () => setDialog('approve'),
     reject: () => setDialog('reject'),
     requeue: () => {
       if (!requeue.isPending) requeue.mutate()
     },
+    edit: () => setDialog('edit'),
     retarget: () => setDialog('retarget'),
     promote: () => setDialog('promote'),
+    merge: () => setDialog('merge'),
   }
 
   return (
     <DetailPage
       query={proposal}
-      header={(p) => proposalHeader(p, handlers, domains.data ?? [])}
-      notes={(p) => proposalNotes(p, domains.data ?? [], handlers)}
+      header={(p) => proposalHeader(p, handlers, domains.data ?? [], reviewHref)}
+      notes={(p) => (
+        <>
+          <RetiredTargetNote proposal={p} current={current.data ?? null} />
+          {proposalNotes(p, domains.data ?? [], handlers)}
+        </>
+      )}
       sections={(p) =>
         proposalSections(p, {
           client,
           current: current.data ?? null,
-          isAdmin: bootstrap.user.is_admin,
+          isAdmin,
         })
       }
       aside={(p) => proposalAside(p, domains.data ?? [])}
@@ -149,15 +275,36 @@ function ProposalRoute() {
     >
       {proposal.data && (
         <>
-          <DecisionDialog
-            open={dialog === 'approve'}
-            proposal={proposal.data}
-            domains={domains.data ?? []}
-            audiences={audiences.data ?? []}
-            busy={decide.isPending}
-            onCancel={() => setDialog(null)}
-            onApprove={(body) => decide.mutate(body)}
-          />
+          {dialog === 'approve' && (
+            <DecisionDialog
+              open
+              proposal={proposal.data}
+              domains={domains.data ?? []}
+              audiences={audiences.data ?? []}
+              busy={decide.isPending}
+              asNewItem={approvalAddsNewItem(proposal.data, current.data ?? null)}
+              onCancel={() => setDialog(null)}
+              onApprove={(body) => decide.mutate(body)}
+            />
+          )}
+          {dialog === 'edit' && (
+            <EditStatementDialog
+              proposal={proposal.data}
+              busy={editStatement.isPending}
+              canDiscardOriginal={isAdmin}
+              onCancel={() => setDialog(null)}
+              onSave={(body) => editStatement.mutate(body)}
+            />
+          )}
+          {dialog === 'merge' && (
+            <MergeDialog
+              proposal={proposal.data}
+              targets={waiting.data ? mergeTargets(proposal.data, waiting.data) : undefined}
+              busy={merge.isPending}
+              onCancel={() => setDialog(null)}
+              onMerge={(keepId, body) => merge.mutate({ keepId, body })}
+            />
+          )}
           {proposal.data.target_kind === 'source_gap' && (
             <PromoteDialog
               open={dialog === 'promote'}

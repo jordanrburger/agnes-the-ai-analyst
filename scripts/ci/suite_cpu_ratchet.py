@@ -14,7 +14,9 @@ BUDGET_SECONDS = 5.0
 UNRECORDED_TEST_SECONDS = 0.5
 UNKNOWN_PARAMETRIZE_WIDTH = 3
 DURATIONS = ".test_durations"
-EXCEPTIONS = "tests/suite_cpu_exceptions.json"
+EXCEPTIONS_DIR = "tests/suite_cpu_exceptions"
+LEGACY_EXCEPTIONS = "tests/suite_cpu_exceptions.json"
+ENTRY_SHAPE = '{"file": "tests/test_x.py", "exception": "<name>"}'
 EXCEPTION_NAMES = (
     "new_feature",
     "bug",
@@ -25,13 +27,18 @@ EXCEPTION_NAMES = (
 )
 TEST_FILE = re.compile(r"^(tests|connectors)/(?:[A-Za-z0-9_.-]+/)*(test_[A-Za-z0-9_]+|[A-Za-z0-9_]+_test)\.py$")
 SHA = re.compile(r"^[0-9a-f]{7,40}$")
+EXCEPTION_ENTRY = re.compile(rf"^{re.escape(EXCEPTIONS_DIR)}/[A-Za-z0-9_.-]+\.json$")
 
 
-def git(*args: str, check: bool = True) -> str:
+class UnreadableBlobError(RuntimeError):
+    pass
+
+
+def git(*args: str) -> str:
     result = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
-    if check and result.returncode != 0:
+    if result.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
-    return result.stdout if result.returncode == 0 else ""
+    return result.stdout
 
 
 def parametrize_width(decorator: ast.expr) -> int:
@@ -91,13 +98,22 @@ def file_cost(path: str, source: str, totals: dict[str, tuple[float, int]]) -> f
 def load_durations(*refs: str) -> dict[str, tuple[float, int]]:
     merged: dict[str, float] = {}
     for ref in refs:
-        text = git("show", f"{ref}:{DURATIONS}", check=False)
+        text = show(ref, DURATIONS)
         merged.update(json.loads(text) if text else {})
     return recorded_seconds(merged)
 
 
 def show(ref: str, path: str) -> str:
-    return git("show", f"{ref}:{path}", check=False)
+    if not git("ls-tree", "--name-only", ref, "--", path).strip():
+        return ""
+    try:
+        return git("show", f"{ref}:{path}")
+    except RuntimeError as error:
+        raise UnreadableBlobError(
+            f"{path} exists at {ref} but its contents could not be read, so its cost cannot be compared. "
+            f"The checkout must hold or be able to fetch that blob (a blob:none partial clone needs its "
+            f"credentials to fetch it). {error}"
+        ) from error
 
 
 def changed_test_files(base: str, head: str) -> list[str]:
@@ -117,20 +133,81 @@ def growth(base: str, head: str) -> tuple[dict[str, float], str]:
     return per_file, merge_base
 
 
-def declared_exceptions(head: str) -> dict[str, str]:
-    text = show(head, EXCEPTIONS)
-    return {path: name for path, name in json.loads(text).items()} if text else {}
+def parse_entry(entry: str, text: str) -> tuple[str, str]:
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"{entry} is not valid JSON ({error}); it must hold {ENTRY_SHAPE}") from error
+    if not (
+        isinstance(data, dict)
+        and set(data) == {"file", "exception"}
+        and all(isinstance(value, str) for value in data.values())
+    ):
+        raise ValueError(f"{entry} must hold exactly {ENTRY_SHAPE}")
+    if not TEST_FILE.match(data["file"]):
+        raise ValueError(f"{entry} names {data['file']!r}, which is not a test file under tests/ or connectors/")
+    if data["exception"] not in EXCEPTION_NAMES:
+        raise ValueError(
+            f"{entry} gives {data['file']} the exception {data['exception']!r}, "
+            f"which is not one of: {', '.join(EXCEPTION_NAMES)}"
+        )
+    return data["file"], data["exception"]
 
 
-def evaluate(per_file: dict[str, float], exceptions: dict[str, str]) -> tuple[float, float, list[str]]:
-    problems = [
-        f"{path} is listed in {EXCEPTIONS} with '{name}', which is not one of: {', '.join(EXCEPTION_NAMES)}"
-        for path, name in sorted(exceptions.items())
-        if name not in EXCEPTION_NAMES
+def collect_exceptions(entries: dict[str, str]) -> tuple[dict[str, str], list[str]]:
+    exceptions: dict[str, str] = {}
+    declared_in: dict[str, str] = {}
+    problems: list[str] = []
+    for entry, text in sorted(entries.items()):
+        if not EXCEPTION_ENTRY.match(entry):
+            problems.append(f"{entry} is not a <slug>.json file directly inside {EXCEPTIONS_DIR}/")
+            continue
+        try:
+            path, name = parse_entry(entry, text)
+        except ValueError as error:
+            problems.append(str(error))
+            continue
+        if path in exceptions and exceptions[path] != name:
+            problems.append(
+                f"{path} has two different exceptions: '{exceptions[path]}' in {declared_in[path]} "
+                f"and '{name}' in {entry}; keep one"
+            )
+            continue
+        exceptions[path] = name
+        declared_in.setdefault(path, entry)
+    return exceptions, problems
+
+
+def legacy_exceptions(merge_base: str, head: str) -> tuple[dict[str, str], list[str]]:
+    text = show(head, LEGACY_EXCEPTIONS)
+    if not text:
+        return {}, []
+    if text != show(merge_base, LEGACY_EXCEPTIONS):
+        return {}, [
+            (
+                f"{LEGACY_EXCEPTIONS} was replaced by the {EXCEPTIONS_DIR}/ directory: move the entry you added into "
+                f"its own {EXCEPTIONS_DIR}/<slug>.json holding {ENTRY_SHAPE} and leave {LEGACY_EXCEPTIONS} as it was"
+            )
+        ]
+    return dict(json.loads(text)), []
+
+
+def declared_exceptions(merge_base: str, head: str) -> tuple[dict[str, str], list[str]]:
+    listed = git("ls-tree", "-r", "--name-only", head, "--", f"{EXCEPTIONS_DIR}/").splitlines()
+    exceptions, problems = collect_exceptions({entry: show(head, entry) for entry in listed})
+    legacy, legacy_problems = legacy_exceptions(merge_base, head)
+    conflicts = [
+        f"{path} has two different exceptions: '{legacy[path]}' in {LEGACY_EXCEPTIONS} "
+        f"and '{exceptions[path]}' in {EXCEPTIONS_DIR}/; keep one"
+        for path in sorted(legacy.keys() & exceptions.keys())
+        if legacy[path] != exceptions[path]
     ]
-    excused = sum(delta for path, delta in per_file.items() if exceptions.get(path) in EXCEPTION_NAMES)
-    counted = sum(per_file.values()) - excused
-    return counted, excused, problems
+    return {**legacy, **exceptions}, legacy_problems + problems + conflicts
+
+
+def evaluate(per_file: dict[str, float], exceptions: dict[str, str]) -> tuple[float, float]:
+    excused = sum(delta for path, delta in per_file.items() if path in exceptions)
+    return sum(per_file.values()) - excused, excused
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -143,12 +220,16 @@ def main(argv: list[str] | None = None) -> int:
         if not SHA.match(sha):
             print(f"{sha!r} does not look like a git SHA", file=sys.stderr)
             return 2
-    per_file, merge_base = growth(args.base, args.head)
-    exceptions = declared_exceptions(args.head)
-    counted, excused, problems = evaluate(per_file, exceptions)
+    try:
+        per_file, merge_base = growth(args.base, args.head)
+        exceptions, problems = declared_exceptions(merge_base, args.head)
+    except RuntimeError as error:
+        print(f"::error title=Suite CPU budget::{' '.join(str(error).split())}")
+        return 2
+    counted, excused = evaluate(per_file, exceptions)
     print(f"suite CPU growth against {merge_base[:10]}: {sum(per_file.values()):+.1f}s recorded-or-estimated")
     for path, delta in sorted(per_file.items(), key=lambda item: -item[1]):
-        mark = f" (exception: {exceptions[path]})" if exceptions.get(path) in EXCEPTION_NAMES else ""
+        mark = f" (exception: {exceptions[path]})" if path in exceptions else ""
         print(f"  {delta:+8.1f}s  {path}{mark}")
     for problem in problems:
         print(f"::error::{problem}")
@@ -159,7 +240,8 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"::error title=Suite CPU budget::this change adds {counted:.1f}s of test CPU, over the "
             f"{args.budget:.0f}s budget ({math.ceil(counted / UNRECORDED_TEST_SECONDS)} unrecorded tests' worth). "
-            f"Trim it, or name the CLAUDE.md exception ({', '.join(EXCEPTION_NAMES)}) for the file in {EXCEPTIONS}: {names}"
+            f"Trim it, or name the CLAUDE.md exception ({', '.join(EXCEPTION_NAMES)}) for each file in a new "
+            f"{EXCEPTIONS_DIR}/<slug>.json holding {ENTRY_SHAPE}: {names}"
         )
         return 1
     print(f"within the {args.budget:.0f}s budget ({counted:.1f}s counted, {excused:.1f}s under a named exception)")

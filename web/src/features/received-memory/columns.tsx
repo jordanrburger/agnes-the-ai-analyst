@@ -1,5 +1,5 @@
-import { ReadMore, RowActions, StatusLabel, type Column, type RowAction } from '../../patterns'
-import { DISPUTED_LABEL } from '../improvement/format'
+import { ReadMore, RowActions, StatusMark, type Column, type RowAction } from '../../patterns'
+import { DISPUTED_LABEL } from '../memory-common/words'
 import type { ReceivedItem } from './api'
 
 export type ReceivedView = 'used' | 'dismissed'
@@ -32,7 +32,7 @@ export const RECEIVED_COLUMNS: Column<ReceivedItem>[] = [
       <>
         {item.disputed && (
           <>
-            <StatusLabel status="warning" label={DISPUTED_LABEL} />{' '}
+            <StatusMark tone="needs-you" label={DISPUTED_LABEL} />{' '}
           </>
         )}
         {item.title || 'Untitled'}

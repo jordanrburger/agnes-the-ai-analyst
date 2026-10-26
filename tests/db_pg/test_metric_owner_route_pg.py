@@ -115,6 +115,7 @@ def _owner_items(user_id):
 
 def test_a_finding_on_an_owned_metric_reaches_its_owner_who_decides_it(owners):
     from app.services.metric_owner_notify import NOTHING_LEFT, run_metric_owner_notifications
+    from src.repositories import improvement_proposals_repo
 
     c = owners["client"]
     finding = _finding()
@@ -134,7 +135,25 @@ def test_a_finding_on_an_owned_metric_reaches_its_owner_who_decides_it(owners):
     detail = c.get(f"/api/memory/proposals/{finding}", headers=owners["owner_a"]).json()
     assert (detail["evidence"], detail["evidence_withheld"]) == ([], True)
     assert (detail["evidence_summary"]["conversations"], detail["evidence_summary"]["people"]) == (1, 1)
+    improvement_proposals_repo().add_evidence(
+        finding,
+        [
+            {"evidence_kind": "reviewer", "user_id": "owner_b", "statement": "Refunds are excluded."},
+            {
+                "evidence_kind": "signal",
+                "source": "memory_item",
+                "thread_id": "mitem_1",
+                "user_id": "owner_b",
+                "statement": "Refunds are missing.",
+            },
+        ],
+    )
+    detail = c.get(f"/api/memory/proposals/{finding}", headers=owners["owner_a"]).json()
+    summary = detail["evidence_summary"]
+    assert (detail["evidence_conversations"], detail["evidence_people"]) == (summary["conversations"], summary["people"])
+    assert (summary["conversations"], summary["people"], detail["evidence_added_by"]) == (1, 2, [])
     admin_detail = c.get(f"/api/memory/proposals/{finding}", headers=owners["admin"]).json()
+    assert admin_detail["evidence_added_by"] == ["Owner B"]
     assert admin_detail["evidence"][0]["evidence_quote"] == "the March export left the refund rows out"
 
     decided = c.patch(f"/api/memory/proposals/{finding}", json={"decision": "reject"}, headers=owners["owner_a"])

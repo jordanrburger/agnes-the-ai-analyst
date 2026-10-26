@@ -15,7 +15,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--arms",
         default=None,
-        help="comma-separated subset of a0,a1,a2,b1,b1i,b1e2e (dev: a0,a1,a2,b1,b1i; otherwise all six)",
+        help=(
+            "comma-separated subset of a0,a1,a2,b1,b1i,b2,b1e2e (dev: a0,a1,a2,b1,b1i; otherwise all but b2); "
+            "b2 runs on LoCoMo only"
+        ),
     )
     parser.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/instance"))
     parser.add_argument(

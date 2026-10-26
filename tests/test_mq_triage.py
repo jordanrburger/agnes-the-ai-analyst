@@ -126,6 +126,32 @@ def test_a_failed_step_with_no_test_output_is_killed_when_it_runs_tests_and_a_st
     assert (step.kind, step.signature) == (mq.STEP, "step:lint/ruff check")
 
 
+def test_a_log_line_keeps_its_text_and_loses_every_terminal_control():
+    line = "2026-10-24T10:00:00Z \x1b[1;31mFAILED\x1b[0m \x1b]8;;https://x\x1b\\link\x1b]8;;\x07 OK\b\bNO \x1b[?25l\x1b(B\a žluťoučký\x1b]0;title"
+    assert mq.clean_line(line) == "FAILED link OKNO  žluťoučký"
+
+
+@pytest.mark.parametrize(
+    ("help_text", "flag"),
+    [("      --allow-escape-sequences   Allow printing terminal escape sequences", True), ("  -i, --include", False)],
+)
+def test_a_job_log_is_fetched_with_escape_sequences_allowed_only_when_gh_supports_it(monkeypatch, help_text, flag):
+    calls: list[list[str]] = []
+
+    def run(argv, **_):
+        calls.append(argv)
+        out = help_text if argv[1:] == ["api", "--help"] else "\x1b[31mlog\x1b[0m"
+        return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+
+    monkeypatch.setattr(mq.subprocess, "run", run)
+    gh = mq.GitHub("o/r")
+    assert gh.text("repos/o/r/actions/jobs/1/logs") == "\x1b[31mlog\x1b[0m"
+    gh.text("repos/o/r/actions/jobs/2/logs")
+    fetches = [argv for argv in calls if argv[1:] != ["api", "--help"]]
+    assert len(calls) - len(fetches) == 1
+    assert all(("--allow-escape-sequences" in argv) is flag for argv in fetches)
+
+
 def test_failing_jobs_go_by_the_failed_step_and_skip_the_aggregators():
     jobs = _events("jobs_run38452104346.json")
     picked = mq.failing_jobs(jobs, CFG)

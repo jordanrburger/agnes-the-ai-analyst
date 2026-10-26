@@ -7,6 +7,7 @@ import re
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,12 +17,15 @@ import yaml
 
 from scripts.bench_memory import agnes, locomo, longmemeval, retrieval, scoring
 from scripts.bench_memory import answer as answerer
-from scripts.bench_memory.budget import Unlimited
-from scripts.bench_memory.items import Item, Question
+from scripts.bench_memory.budget import BudgetExceeded, Unlimited
+from scripts.bench_memory.items import Item, Question, Session
 from scripts.bench_memory.refusal import ProviderRefused, map_until_refused, raise_if_refused
 
-NOTEBOOK_ARMS = ("b1", "b1i")
-CONTEXT_ARMS = ("a0", "a1", "a2", "b1", "b1i")
+CAPTURE_ARM = "b2"
+CAPTURE_DATASETS = ("locomo",)
+NOTEBOOK_ARMS = ("b1", "b1i", CAPTURE_ARM)
+INGEST_ORDER = (CAPTURE_ARM, "b1", "b1i")
+CONTEXT_ARMS = ("a0", "a1", "a2", "b1", "b1i", CAPTURE_ARM)
 E2E_ARM = "b1e2e"
 ALL_ARMS = (*CONTEXT_ARMS, E2E_ARM)
 ARM_NAMES = {
@@ -31,11 +35,13 @@ ARM_NAMES = {
     "b1": "B1 Memory Notes, neutral relay",
     "b1i": "B1 Memory Notes, instructed relay (diagnostic)",
     "b1e2e": "B1 end-to-end agent answer (secondary)",
+    "b2": "B2 Memory Notes, automatic capture",
 }
 A2_TOP_K = 10
 RELAY_BACKOFF_S = (30, 60, 0)
 TIERS_FILE = Path(__file__).with_name("tiers.yaml")
 _write_lock = threading.Lock()
+_session_tokens: dict[str, str] = {}
 
 
 @dataclass
@@ -151,16 +157,28 @@ def _e2e_missing(settings: Settings, arm: str, item: Item) -> bool:
     return any(q.question_id not in answered for q in _e2e_questions(settings, item))
 
 
-def _relay_with_retry(settings: Settings, user: agnes.BenchUser, prompt: str) -> dict[str, Any]:
+def _web_relay_with_retry(chat: agnes.WebChat, send: Callable[[agnes.WebChat], dict[str, Any]]) -> dict[str, Any]:
     for attempt, pause in enumerate(RELAY_BACKOFF_S):
         try:
-            return agnes.relay(settings.base_url, user, prompt, timeout_s=settings.relay_timeout_s)
-        except Exception as exc:  # noqa: BLE001
+            return send(chat)
+        except Exception as exc:
             raise_if_refused(exc)
             if attempt == len(RELAY_BACKOFF_S) - 1:
                 raise
             time.sleep(pause)
     raise RuntimeError("unreachable")
+
+
+def _signed_in_chat(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser) -> agnes.WebChat:
+    with _write_lock:
+        token = _session_tokens.get(user.user_id)
+    if token is None:
+        token = admin.sign_in(user.user_id, user.email)
+        with _write_lock:
+            _session_tokens[user.user_id] = token
+    chat = agnes.WebChat(settings.base_url, token)
+    chat.archive_history()
+    return chat
 
 
 def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, arm: str, item: Item) -> None:
@@ -173,13 +191,17 @@ def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, 
     ingest_id = uuid.uuid4().hex
     agnes.reset_notebook(user.agent_id)
     agnes.read_notebook(user)
+    chat = _signed_in_chat(settings, admin, user)
     for session in item.sessions:
         estimate = settings.budget.reserve("relay")
         before_costs = admin.user_costs()
         before_ids = agnes.note_ids(user.agent_id)
         before_notes = agnes.active_note_count(user.agent_id)
+        prompt = item.relay(session, instructed=arm == "b1i")
         try:
-            result = _relay_with_retry(settings, user, item.relay(session, instructed=arm == "b1i"))
+            result = _web_relay_with_retry(
+                chat, lambda c, p=prompt: c.conversation([p], timeout_s=settings.relay_timeout_s)
+            )
             status, error = "ok", None
         except ProviderRefused:
             raise
@@ -202,9 +224,12 @@ def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, 
         if status != "ok":
             (directory / "failed.json").write_text(json.dumps(row))
             return
-    if arm == "b1" and E2E_ARM in settings.arms and not _e2e_item(settings, admin, user, item, ingest_id):
+    _freeze_notebook(directory, user, arm, item, ingest_id)
+    if arm == "b1" and E2E_ARM in settings.arms and not _e2e_item(settings, admin, user, chat, item, ingest_id):
         (directory / "failed.json").write_text(json.dumps({"reason": "an end-to-end question failed"}))
-        return
+
+
+def _freeze_notebook(directory: Path, user: agnes.BenchUser, arm: str, item: Item, ingest_id: str) -> None:
     notebook = agnes.read_notebook(user)
     (directory / "notebook.md").write_text(notebook.text)
     (directory / "notebook_all.md").write_text(notebook.all_notes_text)
@@ -215,7 +240,136 @@ def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, 
     )
 
 
-def _e2e_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, item: Item, ingest_id: str) -> bool:
+class CaptureRelayRefused(ValueError):
+    pass
+
+
+def capture_turns(item: Item, session: Session) -> list[str]:
+    from src.corporate_memory.personal_signal_pass import typed_text
+
+    turns = item.owner_turns(session)
+    for text in turns:
+        owner_line = text.rsplit("\n\n", 1)[-1]
+        if owner_line not in typed_text(text):
+            raise CaptureRelayRefused(
+                f"{item.item_id} session {session.index}: the personal signal pass would drop this owner line, so "
+                f"B2 would score capture on text it never reads: {owner_line[:120]!r}"
+            )
+    return turns
+
+
+def _metered_turns(
+    settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, spent: list[dict]
+) -> Callable[[Callable[[], None]], None]:
+    def metered(send: Callable[[], None]) -> None:
+        estimate = settings.budget.reserve("turn")
+        before = admin.user_costs()
+        try:
+            send()
+        finally:
+            delta = agnes.cost_delta(before, admin.user_costs(), user.user_id)
+            settings.budget.settle("turn", estimate, delta["cost_usd"])
+            spent.append(delta)
+
+    return metered
+
+
+def _converse_with_retry(
+    settings: Settings, chat: agnes.WebChat, turns: list[str], metered: Callable[[Callable[[], None]], None]
+) -> dict[str, Any]:
+    for attempt, pause in enumerate(RELAY_BACKOFF_S, start=1):
+        try:
+            return chat.conversation(turns, timeout_s=settings.relay_timeout_s, metered=metered) | {"attempts": attempt}
+        except BudgetExceeded:
+            raise
+        except Exception as exc:
+            raise_if_refused(exc)
+            if attempt == len(RELAY_BACKOFF_S):
+                raise
+            time.sleep(pause)
+    raise RuntimeError("unreachable")
+
+
+def _ingest_captured(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, item: Item) -> None:
+    directory = _item_dir(settings, CAPTURE_ARM, item)
+    if (directory / "notebook.json").exists():
+        return
+    directory.mkdir(parents=True, exist_ok=True)
+    for name in ("ingest.jsonl", "failed.json", "capture.json"):
+        (directory / name).unlink(missing_ok=True)
+    ingest_id = uuid.uuid4().hex
+    agnes.require_capture(user)
+    agnes.reset_notebook(user.agent_id)
+    agnes.retire_unrouted_signals(user)
+    agnes.read_notebook(user)
+    chat = _signed_in_chat(settings, admin, user)
+    before_ids = agnes.note_ids(user.agent_id)
+    conversations: dict[str, Session] = {}
+    for session in item.sessions:
+        turns = capture_turns(item, session)
+        spent: list[dict] = []
+        try:
+            result = _converse_with_retry(settings, chat, turns, _metered_turns(settings, admin, user, spent))
+            status, error = "ok", None
+        except (ProviderRefused, BudgetExceeded):
+            raise
+        except Exception as exc:  # noqa: BLE001
+            result, status, error = {}, "error", str(exc)[:500]
+        row: dict[str, Any] = {
+            "session_index": session.index,
+            "session_date": session.date_text,
+            "status": status,
+            "error": error,
+            "turns": len(turns),
+            "attempts": result.get("attempts"),
+            "seconds": result.get("seconds"),
+            "chat_session_id": result.get("session_id"),
+            "notes_after": agnes.active_note_count(user.agent_id),
+            "cost": {k: round(sum(d[k] for d in spent), 6) for k in agnes.TOKEN_KINDS},
+        }
+        append_jsonl(directory / "ingest.jsonl", row)
+        if status != "ok":
+            (directory / "failed.json").write_text(json.dumps(row))
+            return
+        conversations[str(result["session_id"])] = session
+    estimate = settings.budget.reserve("capture")
+    try:
+        drained = agnes.drain_capture(
+            admin, user, list(conversations), settled_at=time.time(), job_timeout_s=settings.relay_timeout_s
+        )
+    except agnes.CaptureFailed as exc:
+        settings.budget.settle("capture", estimate)
+        (directory / "failed.json").write_text(json.dumps({"reason": str(exc)[:500]}))
+        return
+    settings.budget.settle("capture", estimate, drained["cost_usd"])
+    written = agnes.notes_with_ids(user, agnes.note_ids(user.agent_id) - before_ids)
+    foreign = {
+        str(n["id"]) for n in written if n.get("captured_signal_id") and n.get("source_session_id") not in conversations
+    }
+    agnes.erase_notes(user, foreign)
+    written = [n for n in written if str(n["id"]) not in foreign]
+    backdated = 0
+    for session_id, session in conversations.items():
+        ids = {str(n["id"]) for n in written if n.get("source_session_id") == session_id}
+        backdated += agnes.backdate_notes(ids, session.date)
+    summary = drained | {
+        "conversations": len(conversations),
+        "turns": sum(len(item.owner_turns(s)) for s in conversations.values()),
+        "notes_written": len(written),
+        "captured_active": sum(1 for n in written if n.get("captured_signal_id") and n.get("status") == "active"),
+        "captured_waiting": sum(1 for n in written if n.get("captured_signal_id") and n.get("status") == "pending"),
+        "saved_by_agent": sum(1 for n in written if not n.get("captured_signal_id")),
+        "notes_backdated": backdated,
+        "notes_unattributed": len(written) - backdated,
+        "notes_from_other_conversations_erased": len(foreign),
+    }
+    (directory / "capture.json").write_text(json.dumps(summary))
+    _freeze_notebook(directory, user, CAPTURE_ARM, item, ingest_id)
+
+
+def _e2e_item(
+    settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, chat: agnes.WebChat, item: Item, ingest_id: str
+) -> bool:
     path = settings.run_dir / E2E_ARM / "answers.jsonl"
     done = {r["question_id"] for r in read_jsonl(path) if not r.get("error") and r.get("notebook_id") == ingest_id}
     ok = True
@@ -224,8 +378,10 @@ def _e2e_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, ite
             continue
         estimate = settings.budget.reserve("relay")
         before_costs = admin.user_costs()
+        prompt = f"On {question.today}: {question.question}"
+        result: dict[str, Any] = {}
         try:
-            result = _relay_with_retry(settings, user, f"On {question.today}: {question.question}")
+            result = _web_relay_with_retry(chat, lambda c, p=prompt: c.ask(p, timeout_s=settings.relay_timeout_s))
             response, error = str(result.get("answer") or "").strip(), None
         except ProviderRefused:
             raise
@@ -234,11 +390,15 @@ def _e2e_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, ite
             ok = False
         spent = agnes.cost_delta(before_costs, admin.user_costs(), user.user_id)
         settings.budget.settle("relay", estimate, spent["cost_usd"])
-        session_id = result.get("session_id") if error is None else None
         append_jsonl(
             path,
             _answer_row(item, question, response, error, 0)
-            | {"cost": spent, "notebook_id": ingest_id, "chat_session_id": session_id},
+            | {
+                "cost": spent,
+                "notebook_id": ingest_id,
+                "chat_session_id": result.get("session_id") if error is None else None,
+                "tools": result.get("tools") if error is None else None,
+            },
         )
     return ok
 
@@ -267,12 +427,15 @@ def ingest(settings: Settings, items: list[Item]) -> None:
 
 
 def _ingest_arms(settings: Settings, admin: agnes.Admin, pool: list[agnes.BenchUser], items: list[Item]) -> None:
-    for arm in NOTEBOOK_ARMS:
+    for arm in INGEST_ORDER:
         if arm not in settings.arms:
             continue
+        if arm == CAPTURE_ARM:
+            admin.configure(agnes.CAPTURE_SECTIONS)
         work: queue.Queue[Item] = queue.Queue()
         for item in items:
-            work.put(item)
+            if arm != CAPTURE_ARM or item.dataset in CAPTURE_DATASETS:
+                work.put(item)
         refused = threading.Event()
 
         def worker(
@@ -284,7 +447,10 @@ def _ingest_arms(settings: Settings, admin: agnes.Admin, pool: list[agnes.BenchU
                 except queue.Empty:
                     return
                 try:
-                    _ingest_item(settings, admin, user, arm, item)
+                    if arm == CAPTURE_ARM:
+                        _ingest_captured(settings, admin, user, item)
+                    else:
+                        _ingest_item(settings, admin, user, arm, item)
                 except ProviderRefused:
                     refused.set()
                     raise

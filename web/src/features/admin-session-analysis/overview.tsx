@@ -6,6 +6,7 @@ import {
   IndexBody,
   KpiTiles,
   ListSearch,
+  Note,
   StateView,
   matchesAllTerms,
   type Column,
@@ -13,7 +14,8 @@ import {
   formatAbsolute,
 } from '../../patterns'
 import {
-  UNCLASSIFIED,
+  UNPLACED,
+  UNPLACED_LABEL,
   type CategoryRow,
   type Corpus,
   type FailureTypeRow,
@@ -21,6 +23,8 @@ import {
   type SessionAnalysisApi,
   type SourceRow,
   type Summary,
+  type TaxonomyAvailability,
+  type ThemeRow,
   type ToolUsageRow,
 } from './api'
 import { fmtMoney, fmtN, fmtTokens, humanize, pct } from './format'
@@ -101,8 +105,16 @@ export const CATEGORY_ORDERINGS = [
 
 export type CategoryOrdering = (typeof CATEGORY_ORDERINGS)[number]['value']
 
-function rateOf(row: CategoryRow): number {
+function rateOf(row: ThemeRow): number {
   return pct(row.succeeded, row.total)
+}
+
+function categoryName(row: CategoryRow): string {
+  return row.category_name ?? UNPLACED_LABEL
+}
+
+function themeName(row: ThemeRow): string {
+  return row.theme_name ?? UNPLACED_LABEL
 }
 
 function sortCategories(rows: CategoryRow[], ordering: CategoryOrdering): CategoryRow[] {
@@ -113,24 +125,25 @@ function sortCategories(rows: CategoryRow[], ordering: CategoryOrdering): Catego
     tokens: (a, b) => b.tokens - a.tokens,
     cost: (a, b) => b.cost - a.cost,
     tool_errors: (a, b) => b.tool_errors - a.tool_errors,
-    name: (a, b) => humanize(a.task_category).localeCompare(humanize(b.task_category)),
+    name: (a, b) => categoryName(a).localeCompare(categoryName(b)),
   }
   return rows.slice().sort(by[ordering])
 }
 
-function SuccessBadge({ rate }: { rate: number }) {
-  const color = rate >= 70 ? 'green-inverse' : rate < 40 ? 'red' : 'gray-inverse'
+export function SuccessCell({ rate }: { rate: number }) {
+  if (rate >= 40) return <>{`${rate}%`}</>
   return (
-    <Badge variant="pill" color={color}>
+    <Badge variant="pill" color="orange-inverse">
       {`${rate}%`}
     </Badge>
   )
 }
 
 const CATEGORY_COLUMNS: Column<CategoryRow>[] = [
-  { id: 'category', header: 'Category', cell: (row) => humanize(row.task_category) },
+  { id: 'category', header: 'Category', cell: categoryName },
+  { id: 'theme', header: 'Theme', cell: (row) => (row.category_id ? themeName(row) : '—') },
   { id: 'total', header: 'Conversations', cell: (row) => fmtN(row.total) },
-  { id: 'rate', header: 'Success', cell: (row) => <SuccessBadge rate={rateOf(row)} /> },
+  { id: 'rate', header: 'Success', cell: (row) => <SuccessCell rate={rateOf(row)} /> },
   { id: 'tokens', header: 'Tokens', cell: (row) => fmtTokens(row.tokens) },
   { id: 'cost', header: 'Cost', cell: (row) => fmtMoney(row.cost) },
   {
@@ -141,7 +154,70 @@ const CATEGORY_COLUMNS: Column<CategoryRow>[] = [
 ]
 
 export function categoryKey(row: CategoryRow): string {
-  return row.task_category || UNCLASSIFIED
+  return row.category_id ?? UNPLACED
+}
+
+export const NO_CATEGORIES = 'No Conversation Categories yet'
+
+function sentence(text: string | null | undefined): string {
+  if (!text) return ''
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`
+}
+
+export function CategoriesUnavailable({
+  taxonomy,
+  analysisOn,
+  clusteringOn,
+}: {
+  taxonomy: TaxonomyAvailability
+  analysisOn: boolean
+  clusteringOn: boolean
+}) {
+  if (!analysisOn) return <StateView state="empty" message={`${NO_CATEGORIES}.`} />
+  return (
+    <Note
+      tone="neutral"
+      heading={NO_CATEGORIES}
+      action={
+        clusteringOn
+          ? undefined
+          : { label: 'Configure', href: '/admin/server-config#session_analysis' }
+      }
+    >
+      {clusteringOn
+        ? `${sentence(taxonomy.reason)} Refit topics in the Topics section to start one.`
+        : sentence(taxonomy.reason)}
+    </Note>
+  )
+}
+
+export function ThemesTable({
+  rows,
+  selectedId = null,
+  onOpen,
+}: {
+  rows: ThemeRow[]
+  selectedId?: string | null
+  onOpen?: (themeId: string) => void
+}) {
+  const total = rows.reduce((sum, row) => sum + row.total, 0)
+  return (
+    <IndexBody<ThemeRow>
+      columns={[
+        { id: 'theme', header: 'Theme', cell: themeName },
+        { id: 'total', header: 'Conversations', cell: (row) => fmtN(row.total) },
+        { id: 'share', header: 'Share', cell: (row) => `${pct(row.total, total)}%` },
+        { id: 'rate', header: 'Success', cell: (row) => <SuccessCell rate={rateOf(row)} /> },
+      ]}
+      rows={rows}
+      rowKey={(row) => row.theme_id ?? UNPLACED}
+      selectedKey={selectedId}
+      state={rows.length === 0 ? 'empty' : 'ready'}
+      tableClassName="ds-table"
+      onRowActivate={onOpen ? (row) => onOpen(row.theme_id ?? UNPLACED) : undefined}
+      messages={{ loading: 'Loading themes…', empty: 'No conversations analyzed yet.' }}
+    />
+  )
 }
 
 export function CategoriesTable({
@@ -156,7 +232,7 @@ export function CategoriesTable({
   onOpen: (category: string) => void
 }) {
   const shown = sortCategories(
-    rows.filter((row) => matchesAllTerms(humanize(row.task_category), term)),
+    rows.filter((row) => matchesAllTerms([categoryName(row), themeName(row)].join(' '), term)),
     ordering,
   )
   return (
@@ -285,7 +361,7 @@ export function SourceTable({ rows }: { rows: SourceRow[] }) {
     <IndexBody<SourceRow>
       columns={SOURCE_COLUMNS}
       rows={rows}
-      rowKey={(row) => row.source ?? UNCLASSIFIED}
+      rowKey={(row) => row.source ?? UNPLACED}
       state={rows.length === 0 ? 'empty' : 'ready'}
       tableClassName="ds-table"
       messages={{ loading: 'Loading corpora…', empty: 'No data yet.' }}

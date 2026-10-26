@@ -1,6 +1,7 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
+import type { StatusTone } from '../../patterns'
 import { DECISIONS_PATH } from './types'
 
 export type DecisionRequest = components['schemas']['DecisionRequestOut']
@@ -90,20 +91,19 @@ const STATUS_LABELS: Record<string, string> = {
   withdrawn: 'Withdrawn',
 }
 
-export type RequestTone = 'green' | 'amber-inverse' | 'gray-inverse' | 'blue-inverse'
-
-export function requestStatusBadge(row: Pick<DecisionRequest, 'status' | 'pending_decision_id'>): {
+export function requestStatusBadge(
+  row: Pick<DecisionRequest, 'status' | 'pending_decision_id' | 'can_confirm'>,
+): {
   label: string
-  color: RequestTone
+  tone: StatusTone
 } {
   if (row.status === 'open' && row.pending_decision_id) {
-    return { label: 'Waiting for its decider', color: 'amber-inverse' }
+    return { label: 'Waiting for its decider', tone: row.can_confirm ? 'needs-you' : 'draft' }
   }
   const label = STATUS_LABELS[row.status] ?? row.status
-  if (row.status === 'decided') return { label, color: 'green' }
-  if (row.status === 'open') return { label, color: 'blue-inverse' }
-  if (row.status === 'draft') return { label, color: 'amber-inverse' }
-  return { label, color: 'gray-inverse' }
+  if (row.status === 'decided') return { label, tone: 'ready' }
+  if (row.status === 'open' || row.status === 'draft') return { label, tone: 'draft' }
+  return { label, tone: 'stopped' }
 }
 
 const ERROR_TEXT: Record<string, string> = {
@@ -112,6 +112,8 @@ const ERROR_TEXT: Record<string, string> = {
     'The chosen statement is longer than a decision allows. Decide the change in memory review instead.',
   memory_conflict_not_organisation_wide:
     'This knowledge is kept for a group, not the whole organisation, so it is decided in memory review.',
+  memory_conflict_statement_empty:
+    'The chosen statement is empty, so it cannot become a decision. Choose the other statement or decide the change in memory review.',
   memory_conflict_statement_mismatch:
     'For a conflict in corporate memory, the decision states the chosen statement. Leave the statement out.',
   memory_conflict_needs_new_decision:

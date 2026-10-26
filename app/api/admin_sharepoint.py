@@ -182,6 +182,15 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
+from app.api.admin_sharepoint_models import (
+    SCOPE_RESPONSE,
+    SCOPES_RESPONSE,
+    SEARCH_RESPONSE,
+    TREE_RESPONSE,
+    ScopeCollectionRef,
+    ScopeRemovalOut,
+)
+
 from app.auth.access import require_admin, require_graph_enabled
 from app.auth.public_url import public_base_url
 from app.resource_types import ResourceType
@@ -227,7 +236,7 @@ GRANT_SOURCE = "sharepoint_wizard"
 logger = logging.getLogger(__name__)
 
 
-def _require_sharepoint_enabled() -> None:
+def _require_sharepoint_enabled(admin: dict = Depends(require_admin)) -> None:
     """Router-level dependency: refuse the whole SharePoint admin surface
     with a typed ``409 feature_disabled`` when the ``sharepoint`` switch
     (``app/switches.py``) is off.
@@ -342,24 +351,6 @@ class ConfirmScopeBody(BaseModel):
     # ``400 invalid_min_modified`` for anything that is not a parseable ISO
     # date.
     min_modified: Optional[str] = None
-
-
-class ScopeCollectionRef(BaseModel):
-    """The collection a scope maps to — same trio ``_scope_out`` projects."""
-
-    id: str
-    slug: str
-    name: str
-
-
-class ScopeRemovalOut(BaseModel):
-    """What untick did to the scope's collection (see :func:`remove_scope`):
-    ``collection_kept=True`` carries the kept collection's ref so the wizard
-    can point the admin at the Library for the deliberate delete; ``False``
-    means it was empty and tidied away (or already gone)."""
-
-    collection_kept: bool
-    collection: Optional[ScopeCollectionRef] = None
 
 
 class AddManualSiteBody(BaseModel):
@@ -1394,7 +1385,7 @@ def _dispatch_extraction_if_due(row: Dict[str, Any], schedule: str, now: datetim
 # ---------------------------------------------------------------------------
 
 
-@router.get("/connections/{connection_id}/tree")
+@router.get("/connections/{connection_id}/tree", **TREE_RESPONSE)
 async def browse_tree(
     connection_id: str,
     site_id: Optional[str] = None,
@@ -1625,7 +1616,7 @@ _SEARCH_MAX_VISITED_CAP = 20000
 _SEARCH_TRUNCATED_HINT = "Scope the search to a site or folder, or narrow the pattern."
 
 
-@router.get("/connections/{connection_id}/tree/search")
+@router.get("/connections/{connection_id}/tree/search", **SEARCH_RESPONSE)
 async def search_tree(
     connection_id: str,
     q: str = Query(..., min_length=2),
@@ -1761,8 +1752,8 @@ def read_acl_snapshot(
     return result
 
 
-@router.get("/connections/{connection_id}/scopes")
-async def list_scopes(
+@router.get("/connections/{connection_id}/scopes", **SCOPES_RESPONSE)
+def list_scopes(
     connection_id: str,
     user: dict = Depends(require_admin),
 ):
@@ -1832,8 +1823,8 @@ def facts_graph_counts(
     return {"facts": nodes_count, "edges": edges_count, "graph_counts_kind": "approximate"}
 
 
-@router.post("/connections/{connection_id}/scopes", status_code=201)
-async def confirm_scope(
+@router.post("/connections/{connection_id}/scopes", status_code=201, **SCOPE_RESPONSE)
+def confirm_scope(
     connection_id: str,
     body: ConfirmScopeBody,
     user: dict = Depends(require_admin),

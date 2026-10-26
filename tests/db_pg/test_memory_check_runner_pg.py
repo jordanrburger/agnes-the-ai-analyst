@@ -193,7 +193,7 @@ def test_a_candidate_attempt_without_an_overlay_fingerprint_is_an_error(world, m
     _run(executor)
     latest = _latest(proposal["id"])
     proposal_status = _status(proposal["id"])
-    assert latest["reason"] == "error" and proposal_status == "unverified"
+    assert latest["reason"] == "error" and proposal_status == "drafted"
     assert latest["status"] == "unverified"
     assert executor.calls == 3
     candidates = [a for a in _attempts(latest["id"]) if a["arm"] == "candidate"]
@@ -256,7 +256,7 @@ def test_two_errors_at_one_position_end_the_evaluation_as_error(world):
     _run(executor)
     latest = _latest(proposal["id"])
     assert (latest["status"], latest["reason"]) == ("unverified", "error")
-    assert _status(proposal["id"]) == "unverified"
+    assert _status(proposal["id"]) == "drafted"
     assert executor.calls == 3
 
 
@@ -343,19 +343,35 @@ def test_a_budget_stop_after_every_arm_has_enough_answers_scores_the_evaluation(
     assert stats["finished"] == 1
 
 
-def test_parallel_attempts_stop_where_the_budget_would_be_crossed(world, monkeypatch):
-    from src.corporate_memory import check_budget
+def test_parallel_attempts_wait_where_the_budget_would_be_crossed(world, monkeypatch):
+    from src.corporate_memory import check_budget, check_runner
 
     monkeypatch.setattr(check_budget, "DEFAULT_ATTEMPT_ESTIMATE_USD", 0.5)
+    monkeypatch.setattr(check_budget, "LEDGER_LAG", timedelta(milliseconds=200))
+    monkeypatch.setattr(check_runner, "BUDGET_WAIT_S", 0.05)
     use_check_config(world, monkeypatch, check_runs_per_arm=3, check_parallel_attempts=4, check_daily_budget_usd=2.0)
     proposal = _create_proposal()
     flight, meet = _in_flight_counter(4)
-    executor = _executor(on_call=meet)
+    executor = _executor(on_call=lambda call, session_id: meet(call, session_id) if call <= 4 else None)
     _run(executor)
     latest = _latest(proposal["id"])
     assert flight["peak"] == 4
-    assert executor.calls == 4
+    assert executor.calls == 6
     assert (latest["status"], latest["reason"]) == ("verified", "verified")
+
+
+def test_an_engine_failure_that_spent_nothing_never_reads_as_a_spent_budget(world, monkeypatch):
+    from src.corporate_memory import check_budget, check_runner
+
+    monkeypatch.setattr(check_budget, "LEDGER_LAG", timedelta(milliseconds=200))
+    monkeypatch.setattr(check_runner, "BUDGET_WAIT_S", 0.05)
+    use_check_config(world, monkeypatch, check_daily_budget_usd=0.9, check_parallel_attempts=1)
+    proposal, _ = _update_proposal(world)
+    executor = _executor(errors={1: "turn_failed"})
+    _run(executor)
+    latest = _latest(proposal["id"])
+    assert (latest["status"], latest["reason"]) == ("verified", "verified")
+    assert executor.calls == PLANNED_ONE_CHECK + 1
 
 
 def test_a_proposal_the_budget_stopped_is_checked_once_the_budget_has_room(world):
@@ -394,42 +410,6 @@ def test_a_proposal_waiting_on_a_spent_budget_knows_its_place_and_the_reset(worl
         "budget_spent": True,
         "budget_too_small": False,
     }
-
-
-def test_a_chat_budget_error_ends_the_evaluation_without_a_retry(world):
-    proposal, _ = _update_proposal(world)
-    executor = _executor(errors={1: "budget_exhausted"})
-    _run(executor)
-    latest = _latest(proposal["id"])
-    assert (latest["status"], latest["reason"]) == ("unverified", "budget_exhausted")
-    assert executor.calls == 1
-
-
-def test_a_reached_chat_cap_claims_nothing(world):
-    proposal = _create_proposal("BENCH-NEW capped.")
-    executor = _executor(chat_capped=True)
-    extractor = DraftingExtractor()
-    stats = _run(executor, extractor=extractor)
-    assert stats["claimed"] == 0
-    assert _status(proposal["id"]) == "drafted"
-    assert _latest(proposal["id"]) is None
-    assert executor.calls == 0 and extractor.calls == 0
-
-
-def test_a_budget_exhausted_attempt_stops_the_tick(world):
-    first = _create_proposal("BENCH-NEW first.")
-    second = _create_proposal("BENCH-NEW second.")
-    executor = _executor(errors={1: "budget_exhausted"})
-    stats = _run(executor)
-    assert stats["claimed"] == 2 and stats["finished"] == 1
-    assert executor.calls == 1
-    ended = [p for p in (first, second) if _latest(p["id"])["status"] != "running"]
-    [untouched] = [p for p in (first, second) if _latest(p["id"])["status"] == "running"]
-    assert [(_latest(p["id"])["reason"], _status(p["id"])) for p in ended] == [("budget_exhausted", "unverified")]
-    held = _latest(untouched["id"])
-    assert held["leased_by"] is None
-    assert _attempts(held["id"]) == []
-    assert _status(untouched["id"]) == "evaluating"
 
 
 def test_a_deadline_pauses_and_the_next_tick_resumes_without_rerunning_attempts(world, monkeypatch):
@@ -1121,6 +1101,7 @@ def test_a_provider_that_refuses_the_draft_request_ends_the_evaluation_as_error(
     _run(executor, extractor=RefusingExtractor())
     latest = _latest(proposal["id"])
     assert (latest["status"], latest["reason"]) == ("unverified", "error")
+    assert _status(proposal["id"]) == "drafted"
     assert executor.calls == 0
 
 
@@ -1335,9 +1316,12 @@ def test_a_requested_run_evaluates_only_those_proposals(world):
     assert _status(second["id"]) != "drafted"
 
 
-def test_a_requested_run_ignores_the_per_tick_cap(world):
+def test_a_requested_run_ignores_the_per_tick_cap(world, monkeypatch):
+    from src.corporate_memory import check_budget, check_runner
     from src.corporate_memory.check_runner import MAX_PROPOSALS_PER_TICK
 
+    monkeypatch.setattr(check_budget, "LEDGER_LAG", timedelta(milliseconds=200))
+    monkeypatch.setattr(check_runner, "BUDGET_WAIT_S", 0.05)
     proposals = [_create_proposal(f"Statement {n} BENCH-NEW") for n in range(MAX_PROPOSALS_PER_TICK + 1)]
     stats = _run(_executor(), proposal_ids=[p["id"] for p in proposals])
     assert stats["claimed"] == MAX_PROPOSALS_PER_TICK + 1
@@ -1379,7 +1363,7 @@ def test_a_request_after_the_job_passed_the_proposal_is_not_absorbed(world):
     assert request_key(_eligible(ids)[0]) == key_before
 
     _run(_executor(errors={1: "turn_failed", 2: "timeout"}), proposal_ids=[first["id"]])
-    assert _status(first["id"]) == "unverified"
+    assert _status(first["id"]) == "drafted"
     assert _latest(first["id"])["reason"] == "error"
 
     after, skipped = _eligible(ids)

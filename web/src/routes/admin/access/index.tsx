@@ -1,0 +1,57 @@
+import { createFileRoute } from '@tanstack/react-router'
+import { useEffect } from 'react'
+import { sectionTabsFor } from '../../../bootstrap'
+import { SectionTabs } from '../../../patterns'
+import { AccessByGroup } from '../../../features/admin-access/AccessByGroup'
+
+type Dialog = 'new' | 'edit' | 'grant'
+type AccessSearch = { open?: string; q?: string; dialog?: Dialog; elsewhere?: boolean }
+
+const DIALOGS = new Set<string>(['new', 'edit', 'grant'])
+
+function validateSearch(raw: Record<string, unknown>): AccessSearch {
+  const text = (value: unknown) => (typeof value === 'string' && value !== '' ? value : undefined)
+  const dialog = text(raw.dialog)
+  const resource = text(raw.resource) ?? ''
+  const elsewhere =
+    text(raw.lens) === 'simulate' ||
+    ['person', 'resource', 'bundle'].includes(text(raw.by) ?? '') ||
+    text(raw.user) !== undefined ||
+    resource.startsWith('table:')
+  return {
+    elsewhere: elsewhere || undefined,
+    open: text(raw.open) ?? text(raw.group),
+    q: text(raw.q),
+    dialog: dialog && DIALOGS.has(dialog) ? (dialog as Dialog) : undefined,
+  }
+}
+
+export const Route = createFileRoute('/admin/access/')({
+  validateSearch,
+  component: AccessRoute,
+})
+
+function AccessRoute() {
+  const { api, bootstrap } = Route.useRouteContext()
+  const search = Route.useSearch()
+  const navigate = Route.useNavigate()
+  useEffect(() => {
+    if (search.elsewhere) window.location.replace(window.location.href)
+  }, [search.elsewhere])
+  return (
+    <AccessByGroup
+      api={api}
+      tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/access')} />}
+      open={search.open}
+      term={search.q ?? ''}
+      dialog={search.dialog}
+      onSearch={(next, push) =>
+        void navigate({
+          search: (prev) => validateSearch({ ...prev, ...next }),
+          replace: !push,
+          resetScroll: false,
+        })
+      }
+    />
+  )
+}

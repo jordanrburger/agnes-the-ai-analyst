@@ -35,7 +35,7 @@
       <strong>Viewing as {{ _va.target_email }}</strong>
       <span class="view-as-banner__note">Read-only — nothing you do here can change anything.</span>
     </span>
-    <form class="view-as-banner__exit" method="post" action="/admin/view-as/exit">
+    <form class="view-as-banner__exit" method="post" action="/admin/view-as/exit" onsubmit="try{new BroadcastChannel('agnes-identity').postMessage({type:'changed'})}catch(e){}">
       <input type="hidden" name="csrf_token" value="{{ _va.csrf_token }}">
       <button type="submit" class="view-as-banner__button">Exit view-as</button>
     </form>

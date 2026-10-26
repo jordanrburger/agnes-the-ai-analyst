@@ -260,14 +260,26 @@ def _host_header(parsed) -> str:
     return host
 
 
-def _post_to_pinned_ip(url: str, secret: str, pinned_ip: str, payload: dict) -> bool:
+def _post_to_pinned_ip(
+    url: str, secret: str, pinned_ip: str, payload: dict, extra_headers: dict[str, str] | None = None
+) -> bool:
     """Whether :func:`_post_status_to_pinned_ip` got a 2xx answer — the
     boolean every queued delivery needs."""
-    status = _post_status_to_pinned_ip(url, secret, pinned_ip, payload)
+    status = _post_status_to_pinned_ip(url, secret, pinned_ip, payload, extra_headers)
     return 200 <= status < 300
 
 
-def post_signed_once(url: str, secret: str, payload: dict) -> int:
+def _request_headers(parsed, secret: str, body: bytes, extra_headers: dict[str, str] | None) -> dict[str, str]:
+    from src.artifacts.auth_header import is_reserved
+
+    headers = {name: value for name, value in (extra_headers or {}).items() if not is_reserved(name)}
+    headers["Host"] = _host_header(parsed)
+    headers["Content-Type"] = "application/json"
+    headers["x-agnes-signature"] = sign(secret, body)
+    return headers
+
+
+def post_signed_once(url: str, secret: str, payload: dict, extra_headers: dict[str, str] | None = None) -> int:
     """Validate, pin and POST one signed payload; return the HTTP status.
 
     The synchronous, single-shot form of a delivery — for an owner's "send a
@@ -277,10 +289,12 @@ def post_signed_once(url: str, secret: str, payload: dict) -> int:
     propagate, so the caller can say which of the two happened.
     """
     pinned_ip = validate_and_resolve(url)
-    return _post_status_to_pinned_ip(url, secret, pinned_ip, payload)
+    return _post_status_to_pinned_ip(url, secret, pinned_ip, payload, extra_headers)
 
 
-def _post_status_to_pinned_ip(url: str, secret: str, pinned_ip: str, payload: dict) -> int:
+def _post_status_to_pinned_ip(
+    url: str, secret: str, pinned_ip: str, payload: dict, extra_headers: dict[str, str] | None = None
+) -> int:
     """Connect to ``pinned_ip`` directly (never the hostname — see the
     module docstring's C10) with the original ``Host`` header and TLS SNI,
     HMAC-signed body, no redirect following, short timeout. Returns the
@@ -298,11 +312,7 @@ def _post_status_to_pinned_ip(url: str, secret: str, pinned_ip: str, payload: di
     """
     parsed = urlparse(url)
     body = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
-    headers = {
-        "Host": _host_header(parsed),
-        "Content-Type": "application/json",
-        "x-agnes-signature": sign(secret, body),
-    }
+    headers = _request_headers(parsed, secret, body, extra_headers)
     target_url = _pinned_url(url, pinned_ip)
     timeout_s = _delivery_timeout_s()
     deadline = time.monotonic() + timeout_s

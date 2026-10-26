@@ -223,6 +223,17 @@ STATE_CASES = [
         Verdict.ESCALATE,
     ),
     ({"devin_status": DevinStatus("ERROR", "Review failed", _at(1))}, 30, State.DEVIN_ERRORED, Verdict.ESCALATE),
+    (
+        {
+            "devin_status": DevinStatus(
+                "SUCCESS", "Full review skipped: trial expired and no credits remaining", _at(1)
+            ),
+            "review_decision": "REVIEW_REQUIRED",
+        },
+        30,
+        State.DEVIN_SKIPPED,
+        Verdict.ESCALATE,
+    ),
     ({}, 4, State.DEVIN_SETTLING, Verdict.WAIT),
     ({"threads": (_devin_thread(resolved=False),)}, 30, State.DEVIN_FINDINGS_OPEN, Verdict.ACT),
     (

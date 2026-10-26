@@ -27,6 +27,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 from src.audit_context import (
+    apply_broker_replay_attribution,
     apply_view_as_attribution,
     auto_client_ip,
     auto_client_kind,
@@ -127,6 +128,7 @@ def insert_audit_row(
     if client_kind is None:
         client_kind = auto_client_kind()
     user_id, params = apply_view_as_attribution(user_id, params)
+    client_kind, params = apply_broker_replay_attribution(client_kind, params)
     entry_id = str(uuid.uuid4())
     conn.execute(
         sa.text(
@@ -667,6 +669,35 @@ class AuditPgRepository:
                 {"since": since},
             ).fetchall()
         return [{"day": r[0], "user_id": r[1], "client_ip": r[2], "client": r[3], "calls": int(r[4]), "last_at": r[5]} for r in rows]
+
+    def data_app_query_totals(self, slug: str, since: datetime, until: datetime) -> "list[dict[str, Any]]":
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    """SELECT CAST((timestamp AT TIME ZONE 'UTC') AS DATE) AS day, user_id,
+                              COUNT(*) FILTER (WHERE result = 'success') AS calls,
+                              COUNT(*) FILTER (WHERE COALESCE(result, '') <> 'success') AS failed,
+                              COALESCE(SUM(CAST(params ->> 'bytes_scanned' AS BIGINT)), 0) AS bytes_scanned,
+                              COALESCE(SUM(CAST(params ->> 'bytes_billed' AS BIGINT)), 0) AS bytes_billed
+                         FROM audit_log
+                        WHERE action IN ('query.remote', 'query.local', 'query.internal')
+                          AND params ->> 'data_app_slug' = :slug
+                          AND timestamp >= :since AND timestamp < :until
+                        GROUP BY 1, 2"""
+                ),
+                {"slug": slug, "since": since, "until": until},
+            ).fetchall()
+        return [
+            {
+                "day": r[0],
+                "user_id": r[1],
+                "calls": int(r[2]),
+                "failed": int(r[3]),
+                "bytes_scanned": int(r[4]),
+                "bytes_billed": int(r[5]),
+            }
+            for r in rows
+        ]
 
     def kpis(self, *, since: datetime, trail: Optional[str] = None, **filters: Any) -> "dict[str, Any]":
         """Mirror of the DuckDB sibling — same filter kwargs, same output

@@ -30,8 +30,12 @@ def test_link_skills_creates_relative_links_and_prunes(tmp_path):
     (tmp_path / ".agents/skills").mkdir(parents=True)
     os.symlink("../../.claude/skills/gone", tmp_path / ".agents/skills/gone")
     assert W.link_skills(tmp_path) == ["one"]
-    assert os.readlink(tmp_path / ".agents/skills/one") == "../../.claude/skills/one"
+    link = tmp_path / ".agents/skills/one"
+    assert os.readlink(link) == "../../.claude/skills/one"
     assert not (tmp_path / ".agents/skills/gone").is_symlink()
+    os.utime(link, ns=(1_000_000_000, 1_000_000_000), follow_symlinks=False)
+    assert W.link_skills(tmp_path) == ["one"]
+    assert link.lstat().st_mtime_ns == 1_000_000_000
 
 
 def test_cli_access_grant_merges_and_revoke_takes_back_only_its_own(tmp_path):
@@ -575,6 +579,35 @@ def test_a_config_agnes_never_granted_is_left_alone_on_removal(tmp_path, monkeyp
     (ws / ".codex" / "config.toml").write_text(mine)
     W.remove_files(ws)
     assert (ws / ".codex" / "config.toml").read_text() == mine
+
+
+def test_on_windows_cli_access_writes_only_the_writable_roots_and_reports_degraded(tmp_path, monkeypatch):
+    monkeypatch.setattr(W, "_network_on_this_platform", lambda: False)
+    cfg = tmp_path / ".codex" / "config.toml"
+    for _ in range(2):
+        row = W.converge_cli_access(tmp_path, "https://agnes.example.com")
+        assert row.state == "degraded" and "approval" in row.detail
+        assert tomllib.loads(cfg.read_text()) == {"sandbox_workspace_write": {"writable_roots": W.WRITABLE_ROOTS}}
+    mine = cfg.read_text() + "\n[features.network_proxy]\nenabled = true\n"
+    cfg.write_text(mine)
+    assert W.converge_cli_access(tmp_path, "https://agnes.example.com").state == "drifted"
+    assert cfg.read_text() == mine
+    W.remove_files(tmp_path)
+    assert tomllib.loads(cfg.read_text()) == {"features": {"network_proxy": {"enabled": True}}}
+
+
+def test_on_windows_converge_takes_back_the_network_keys_an_earlier_version_granted(tmp_path, monkeypatch):
+    cfg = tmp_path / ".codex" / "config.toml"
+    cfg.parent.mkdir()
+    cfg.write_text('model = "x"\n')
+    original = tomllib.loads(cfg.read_text())
+    W.converge_cli_access(tmp_path, "https://agnes.example.com")
+    monkeypatch.setattr(W, "_network_on_this_platform", lambda: False)
+    assert W.converge_cli_access(tmp_path, "https://agnes.example.com").state == "degraded"
+    roots = {"sandbox_workspace_write": {"writable_roots": W.WRITABLE_ROOTS}}
+    assert tomllib.loads(cfg.read_text()) == {**original, **roots}
+    W.remove_files(tmp_path)
+    assert tomllib.loads(cfg.read_text()) == original
 
 
 def test_adding_a_client_to_an_unsafe_directory_is_refused_before_any_write(tmp_path, monkeypatch):

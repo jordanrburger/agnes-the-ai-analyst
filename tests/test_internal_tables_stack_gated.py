@@ -227,6 +227,157 @@ def test_admin_unscoped_view_unchanged(gated):
     assert _count(resp) == 3
 
 
+ADMIN_ID = "admin1"
+
+
+def _stack_surface_admin_token(kind: str) -> str:
+    import hashlib
+    import time
+    import uuid
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo, oauth_clients_repo
+
+    if kind == "mcp-oauth":
+        token = create_access_token(ADMIN_ID, "admin@test.com", extra_claims={"scope": "mcp-oauth"})
+        oauth_clients_repo().save_access_token(
+            token=token,
+            client_id="test-connector",
+            scopes=[],
+            expires_at=int(time.time()) + 3600,
+            subject=ADMIN_ID,
+        )
+        return token
+    token_id = str(uuid.uuid4())
+    token = create_access_token(ADMIN_ID, "admin@test.com", token_id=token_id, typ="pat")
+    access_token_repo().create(
+        id=token_id,
+        user_id=ADMIN_ID,
+        name="stack-surface-pat",
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+        surface="stack",
+    )
+    return token
+
+
+@pytest.fixture(params=["stack-pat", "mcp-oauth"])
+def stack_surface_admin(gated, request):
+    conn = get_system_db()
+    try:
+        _grant_usage_package(conn, ADMIN_ID)
+        conn.execute(
+            "INSERT INTO usage_session_summary "
+            "(session_file, session_id, username, user_id, tool_calls, tool_errors, processor_version) "
+            "VALUES ('admin/s1.jsonl', 's-ad-1', 'admin', ?, 1, 0, 1)",
+            [ADMIN_ID],
+        )
+    finally:
+        conn.close()
+    return _auth(_stack_surface_admin_token(request.param))
+
+
+def test_stack_surface_admin_query_is_filtered_to_own_rows(gated, stack_surface_admin):
+    sql = "SELECT session_id FROM agnes_sessions ORDER BY session_id"
+    real = gated["client"].post("/api/query", json={"sql": sql}, headers=stack_surface_admin)
+    dry = gated["client"].post("/api/query", json={"sql": sql, "dry_run": True}, headers=stack_surface_admin)
+
+    assert real.status_code == 200, real.text
+    assert [r[0] for r in real.json()["rows"]] == ["s-ad-1"]
+    assert real.json()["row_scope"] is not None
+    assert dry.status_code == 200, dry.text
+    assert dry.json()["row_scope"] == real.json()["row_scope"]
+
+
+def test_stack_surface_admin_sample_is_filtered_to_own_rows(gated, stack_surface_admin):
+    resp = gated["client"].get("/api/v2/sample/agnes_sessions?n=10", headers=stack_surface_admin)
+
+    assert resp.status_code == 200, resp.text
+    assert {r["session_id"] for r in resp.json()["rows"]} == {"s-ad-1"}
+
+
+@pytest.fixture
+def usage_visible_to_everyone(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: True if name == "usage_visible_to_everyone" else real(name)
+    )
+
+
+def test_usage_switch_lifts_the_row_filter_not_the_package_gate(gated, usage_visible_to_everyone):
+    headers = _auth(gated["analyst_token"])
+
+    query = gated["client"].post("/api/query", json={"sql": "SELECT COUNT(*) FROM agnes_sessions"}, headers=headers)
+    sample = gated["client"].get("/api/v2/sample/agnes_sessions?n=10", headers=headers)
+
+    assert query.status_code == 403, query.text
+    assert sample.status_code == 403, sample.text
+
+
+def test_usage_switch_shows_a_grantee_everyones_usage_rows(gated, usage_visible_to_everyone):
+    conn = get_system_db()
+    try:
+        _grant_usage_package(conn, ANALYST_ID)
+    finally:
+        conn.close()
+    headers = _auth(gated["analyst_token"])
+    sql = "SELECT session_id FROM agnes_sessions ORDER BY session_id"
+
+    real = gated["client"].post("/api/query", json={"sql": sql}, headers=headers)
+    dry = gated["client"].post("/api/query", json={"sql": sql, "dry_run": True}, headers=headers)
+    sample = gated["client"].get("/api/v2/sample/agnes_sessions?n=10", headers=headers)
+
+    assert real.status_code == 200, real.text
+    assert [r[0] for r in real.json()["rows"]] == ["s-an-1", "s-an-2", "s-vi-1"]
+    assert real.json()["row_scope"] is None
+    assert dry.status_code == 200, dry.text
+    assert dry.json()["row_scope"] is None
+    assert sample.status_code == 200, sample.text
+    assert {r["session_id"] for r in sample.json()["rows"]} == {"s-an-1", "s-an-2", "s-vi-1"}
+
+
+def test_usage_switch_leaves_the_audit_log_to_its_owner(gated, usage_visible_to_everyone):
+    conn = get_system_db()
+    try:
+        _grant_usage_package(conn, ANALYST_ID)
+        conn.execute(
+            "INSERT INTO audit_log (id, user_id, action, result) VALUES ('a-vi-1', ?, 'session.transcript_view', 'success')",
+            [VIEWER_ID],
+        )
+    finally:
+        conn.close()
+    sql = (
+        "SELECT (SELECT COUNT(*) FROM agnes_sessions) AS sessions, "
+        f"(SELECT COUNT(*) FROM agnes_audit WHERE user_id <> '{ANALYST_ID}') AS others_audit"
+    )
+
+    resp = gated["client"].post("/api/query", json={"sql": sql}, headers=_auth(gated["analyst_token"]))
+
+    assert resp.status_code == 200, resp.text
+    assert [int(v) for v in resp.json()["rows"][0]] == [3, 0]
+    assert resp.json()["row_scope"]["policied_tables"] == ["agnes_audit"]
+
+
+@pytest.mark.parametrize(
+    "caller",
+    [
+        "principal",
+        {"id": "svc1", "email": "svc1@service.local", "kind": "service"},
+        {"id": "scheduler", "email": "scheduler@system.local"},
+    ],
+)
+def test_usage_switch_does_not_reach_principals_or_service_identities(gated, usage_visible_to_everyone, caller):
+    from app.api.query import internal_rows_shared
+    from app.auth.session_principal import SessionPrincipal
+
+    if caller == "principal":
+        caller = SessionPrincipal("chat_1", [ANALYST_ID], ["analyst@example.com"], {"table": frozenset()})
+
+    assert internal_rows_shared(caller, "agnes_sessions", None) is False
+
+
 # ---------------------------------------------------------------------------
 # Catalog / sample — these already route through the rbac helpers
 # ---------------------------------------------------------------------------

@@ -47,6 +47,12 @@ export const AllVisible: Story = {
   args: { items: RELEASES.slice(0, 3) },
 }
 
+export const OneStartsOpen: Story = {
+  args: {
+    items: RELEASES.slice(0, 3).map((item, index) => ({ ...item, defaultOpen: index === 1 })),
+  },
+}
+
 export const SummariesOnly: Story = {
   args: {
     label: 'Tables',

@@ -25,6 +25,18 @@ Two rules hold for every agent:
   directly are not narrowed by what you attach. A collection you attach
   brings the tables made from spreadsheets and CSV files uploaded to it. Any
   other data you can see in chat but did not attach is out of its reach.
+- **It reads and comments on the artifacts you can open.** Artifacts you own,
+  that were shared with you or your groups, or that everyone on the instance
+  can see are readable by your agent, and it can comment on them after you
+  approve the comment, as long as comments are open on that artifact. When
+  someone else runs a shared agent, only the artifacts both of you can open
+  are in reach, and its comments are posted under the name of the person
+  running it. In Slack and team channels the agent does not reach artifacts.
+  Live data that depends on who is looking stays unavailable to it; shared
+  snapshots can be read. It never edits an artifact it did not publish
+  itself. An agent that has no limits set already runs with your own
+  sign-in, unchanged. This applies once your administrator turns on agents'
+  artifact reach.
 - **Outside its scope it says it cannot help**, rather than guessing from
   data it was not given.
 
@@ -70,14 +82,16 @@ sharing aren't copied. People an agent is shared with can duplicate it too.
 To turn an agent you built into a template, choose **Save as template** from
 its **More actions** menu. The template copies the role, instructions, tone and greeting, and
 never the agent's data, connections, memory, schedules or sharing. It stays
-private until you share it.
+private until you share it. Saving again under a name you already use creates
+another template with the next free name (`-2`, `-3`, ...).
 
 **Manage templates** in the New agent window opens your own templates. There
 you can **Edit** a template's name and description, **Update from agent** to
 copy the role, instructions, tone and greeting again from the agent you saved
 it from, **Share** it with groups or with everyone after a review, or
 **Delete** it. Deleting a template doesn't change the agents already made from
-it.
+it. If the store's review flagged a template, the template says so and you can't
+delete it until an admin resolves it.
 
 The builder pairs a conversation with the configuration. Describe what you
 need ("an agent that answers revenue questions from our sales data") and it
@@ -122,6 +136,13 @@ The configuration panel's sections:
 | **Surfaces** | Where it runs — web chat today; other surfaces can be marked as planned |
 | **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run. **Credentials** holds the agent's git tokens. A trigger can run the agent only for the deliveries you want: besides an event filter, **Run only when** takes one condition per line on the delivery's content, such as `data.labels[].name contains bot`, and a delivery that fails one starts no run |
 | **Boundaries** | Shown read-only: the agent's model and monthly token cap (its own settings, not your admin's), your daily AI spend limit and how much of it you have used today, and that sensitive actions need confirmation. When the agent's data includes a table with an access policy or a SharePoint collection, a warning says that a schedule, **Run now** or an inbound trigger runs the agent with your access, and lists what that means for each: a table shows only the rows you can see; a SharePoint collection shows all documents in the collection, or, while SharePoint document-level access is on, only the documents you can open in SharePoint |
+
+The builder's **Name** field takes up to 40 characters. Through the API or
+`agnes agent create` / `agnes agent update`, a name is one line of at most
+120 characters, without control or invisible formatting characters, and a
+description is at most 500 characters; a request that breaks either rule is
+refused and says which. A schedule's name follows the same rule for line
+breaks and control characters. The monthly token cap cannot be negative.
 
 Try it in **Preview** before you finish. Preview is a real conversation with
 the agent. Your changes are saved before each message, and the conversation
@@ -228,7 +249,10 @@ Open the agent and each scheduled run shows up as a card in its conversation,
 with one next step:
 
 - **Run again** for a problem that is usually temporary (the model was busy,
-  a restart). The card says what went wrong.
+  a restart). The card says what went wrong. A run that a server restart cut
+  short says "Interrupted by a server restart before it finished. Run it
+  again." Agnes cannot tell how far such a run got, so if it was buying
+  something or sending messages, check those before you run it again.
 - **Answer** opens a run that asked you something, with its question and the
   conversation it had.
 - A run that asked a contact, not you, is not counted: it finished with a
@@ -247,6 +271,11 @@ next run, and the agent's run history, which you can filter by schedule.
 A run that reaches its run budget stops there: the conversation says the
 run budget was reached, and the run is recorded as failed for that reason, so
 it is never filed as a generic engine error. Raising the budget is the fix.
+On the Kai engine, an agent that has used up its monthly token cap is
+refused the same way: a new run fails at once, before the AI is asked
+anything, and says the monthly token budget is used up; raising the cap or
+waiting for the next month is the fix. On the built-in Docker runner such a
+run also fails quickly, but as a general error.
 
 A later successful run clears a schedule's earlier failures on its own, and
 its card then reads "fixed by the next run". The failed runs stay in the
@@ -262,6 +291,18 @@ fails, that failure needs you as usual.
 
 If the agents page tells you that you cannot chat yet, web chat has not been
 turned on for any of your groups — ask an admin.
+
+## What your agents did today
+
+The [Agents](/agents) page opens with **Today**: what your own agents did since the start of your day, finished, failed, still running or waiting on you, newest first, with one line per schedule. A failed run or one that waits on you offers the same one-click fix as your [Inbox](/inbox) (Retry, Allow tool, Sign in again). Chat turns you had with an agent are not listed; Today is the work agents did on their own.
+
+The same fixes appear on a run's card inside the conversation, so a run that needed a tool or lost a sign-in can be fixed where you read about it.
+
+## How an agent looks
+
+Where your admin has turned agent looks on, each named agent appears as a small bot with its own colour and shape, and an accessory that shows its role. {{ brand }} picks a look from what the agent is for and keeps it different from your other agents. The bot also shows what the agent is doing: thinking, working, waiting on you, failed or paused.
+
+To choose a look yourself, open the agent's menu and pick **Change look…**, then a shape and a colour. **Let Agnes choose** hands the choice back. Only someone who may edit the agent can change its look. If you prefer less motion, your system's reduced-motion setting keeps every bot still.
 
 ## Which tools will my agent get?
 
@@ -289,6 +330,28 @@ An Admin can look at the same list for a named person with
 `agnes admin mcp effective-tools <agent id> --user <email>`. It only reads: it
 starts no run, uses no sign-in of that person and is recorded in the audit
 trail.
+
+## How your agent looks
+
+When your administrator turns on agent looks, each named agent you see is
+drawn as a small glass bot with its own colour and one of six shapes, so your
+agents are easy to tell apart in lists and chats. Agnes picks the look for
+you and avoids repeating a colour and shape you already use on another
+agent. The bot's face and motion show what the agent is doing:
+thinking, working, waiting for you, failed or paused. In lists the bots stay
+calm and only look around when your pointer comes near; with reduced motion
+turned on in your system settings they stay still. A browser without WebGL
+keeps the plain round avatar.
+
+To choose the look yourself, open an agent you own on [Agents](/agents), open
+its **⋯** menu and pick **Change look…**. Pick a shape and a colour, check the preview and
+select **Save look**. Your choice stays until you change it. To hand the
+choice back, open **Change look…** again and select **Let Agnes choose**.
+
+Only the agent's owner can change its look, and the default agent keeps
+Agnes's own mark. Choosing a look by hand needs an instance that stores app
+state in Postgres; on other instances Agnes still picks a look, but
+**Change look…** is not shown.
 
 ## Sharing an agent
 
@@ -542,6 +605,10 @@ Your default agent is the exception: its notebook holds what the chat
 remembers about you, and it saves automatically unless you choose otherwise
 on [Settings › Memory](/settings/memory). See
 [What the chat remembers about you](/documentation/chat-memory).
+
+An agent you own also reads those notes about you, in conversations that are
+yours alone; it cannot add to them. Agents other people own never receive
+them.
 
 **Who a note reaches.** Every note records whose run wrote it.
 
@@ -834,7 +901,8 @@ and downloads a small one itself. For a larger file it hands you a link: open
 it in your browser within the validity period, or ask Claude for a fresh one.
 Whoever holds a link can open that file until it expires, so do not paste it
 where others should not read it. A link stops working when the person who made
-it is deactivated or loses access to chat. The list in `agent_ask`'s result
+it is deactivated or loses access to chat, and a link made with a personal
+access token stops working once that token is revoked or expires. The list in `agent_ask`'s result
 leaves out uploaded files and helper scripts, and `agnes agent ask` leaves out
 uploaded files; `agent_session_files` and `agnes agent files` list everything.
 
@@ -854,10 +922,10 @@ a warning; the entry is still kept.
 
 ## Limiting an agent to specific tools (action policy)
 
-An agent that will run an action on someone's behalf, such as creating one
-task or posting one message, can be limited to exactly the tools it needs and
-to fixed values for arguments like a destination channel. Only the agent's owner
-or an admin sets this:
+An agent can be limited to exactly the tools it needs and to fixed values for
+arguments like a destination channel. Report actions do not need a policy: they
+open an ordinary chat with the agent. Only the agent's owner or an admin sets
+this:
 
 ```bash
 agnes agent action-policy <slug>                                   # show the policy

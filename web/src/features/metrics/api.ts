@@ -5,6 +5,7 @@ import type {
   ApprovalPreview,
   CatalogSearch,
   Contract,
+  ContractFields,
   MetricCatalog,
   MetricRow,
   MetricWaiting,
@@ -59,12 +60,22 @@ export function metricsApi(api: ApiClient) {
       ),
     detail: (metricId: string): Promise<MetricRow> =>
       unwrap(api.GET('/api/metrics/{metric_id}', { params: { path: { metric_id: metricId } } })),
-    preview: (metricId: string, timeColumnCast?: 'DATE' | 'TIMESTAMP'): Promise<ApprovalPreview> =>
+    preview: (metricId: string): Promise<ApprovalPreview> =>
       unwrap(
         api.GET('/api/metric-approvals/{metric_id}/preview', {
-          params: {
-            path: { metric_id: metricId },
-            query: timeColumnCast ? { time_column_cast: timeColumnCast } : {},
+          params: { path: { metric_id: metricId }, query: {} },
+        }),
+      ),
+    previewDraft: (metricId: string, draft: ContractFields): Promise<ApprovalPreview> =>
+      unwrap(
+        api.POST('/api/metric-approvals/{metric_id}/preview', {
+          params: { path: { metric_id: metricId } },
+          body: {
+            time_column: draft.time_column,
+            required_predicates: draft.required_predicates,
+            dimensions: draft.dimensions,
+            grains: draft.grains,
+            ...(draft.time_column_cast ? { time_column_cast: draft.time_column_cast } : {}),
           },
         }),
       ),

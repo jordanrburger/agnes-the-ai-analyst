@@ -178,7 +178,10 @@ def move_request(
     domain: str = typer.Option(..., "--domain", help="The memory domain it belongs to instead"),
     as_json: bool = typer.Option(False, "--json", help="Print JSON"),
 ):
-    """Move an open request to another domain (owners of both domains, or admins)."""
+    """Move an open request to another domain (owners of both domains, or admins).
+
+    A request about a memory conflict follows the domains of its items and cannot move.
+    """
     _show(_done(api_patch(_path(request_id), json={"domain_id": domain}), as_json), as_json)
 
 

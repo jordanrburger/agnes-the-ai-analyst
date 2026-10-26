@@ -122,11 +122,14 @@ class Gate:
         self._built = extractor is not None
         self._check = check
 
-    def passes(self, statement: str, subject_id: str) -> bool:
+    def model(self) -> StructuredExtractor | None:
         if not self._built:
             self._extractor = gate_extractor()
             self._built = True
-        return may_apply(self._check, statement, self._extractor, subject_id=subject_id)
+        return self._extractor
+
+    def passes(self, statement: str, subject_id: str) -> bool:
+        return may_apply(self._check, statement, self.model(), subject_id=subject_id)
 
 
 def gate_extractor() -> StructuredExtractor | None:

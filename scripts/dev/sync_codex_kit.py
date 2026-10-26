@@ -59,7 +59,7 @@ def command_skill(stem: str, description: str) -> str:
         f"Codex version of the `/{stem}` command.\n\n"
         f"1. Read `.claude/commands/{stem}.md` at the repository root and follow it as your instructions.\n"
         "2. The user's message that invoked this skill is the command's arguments (`$ARGUMENTS`).\n"
-        '3. For Claude tool names in it, use the Codex equivalents in `CLAUDE.md`, section "Codex and other agents".\n'
+        '3. For Claude tool names in it, use the Codex equivalents in `docs/codex-development.md`, section "What you get".\n'
         "4. Where it calls for named agents, spawn the Codex subagents of those names. Invoking this skill is\n"
         "   the explicit request to delegate.\n"
     )
@@ -83,7 +83,7 @@ def agent_toml(name: str, description: str) -> str:
     instructions = (
         f"Your complete instructions are in .claude/agents/{name}.md at the repository root. "
         "Read that file first and follow it as your system prompt. Claude-specific tool names in it map "
-        'as described in CLAUDE.md, section "Codex and other agents".'
+        'as described in `docs/codex-development.md`, section "What you get".'
     )
     return (
         f"name = {_quote(name)}\ndescription = {_quote(description)}\ndeveloper_instructions = {_quote(instructions)}\n"

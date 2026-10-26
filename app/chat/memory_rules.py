@@ -16,8 +16,7 @@ Both go through :func:`render_memory_rule_files`, and both render through
 note reads identically wherever an agent meets it.
 
 Never raises. A memory-delivery failure must cost the user their corporate
-memory for that session, never the session — the same posture as
-``agent_profile.materialize_memories`` at the neighbouring seam.
+memory for that session, never the session.
 """
 
 from __future__ import annotations
@@ -105,14 +104,14 @@ def render_memory_rule_files(
                 return None
             subject = dict(user)
         bundle = build_agent_bundle(subject, conn, now=now, delivery=delivery)
-        decisions = None if delivery is not None else _decisions_payload(subject, user_email, now)
+        decisions = None if delivery is not None else decisions_payload(subject, user_email, now)
         return _rendered(bundle, decisions)
     except Exception:
         logger.exception("corporate memory render failed for %s — session continues without it", user_email)
         return None
 
 
-def _decisions_payload(subject: Any, user_email: str, now: datetime | None) -> dict | None:
+def decisions_payload(subject: Any, user_email: str, now: datetime | None) -> dict | None:
     try:
         from app.auth.system_users import is_check_runner
         from src.company_decisions.delivery import bundle_for
@@ -182,7 +181,9 @@ def materialize_memory_rules(user_email: str, workspace: Path, *, conn: Any | No
         return 0
 
 
-def delivered_memory_refs(session: Any, *, owner: dict | None = None) -> list[tuple[str, int]]:
+def delivered_memory_refs(
+    session: Any, *, owner: dict | None = None, selection: Any = None
+) -> list[tuple[str, int]]:
     from src.corporate_memory.delivery import delivery_enabled
 
     if session is None or getattr(session, "is_co_session", False) or not delivery_enabled():
@@ -194,23 +195,15 @@ def delivered_memory_refs(session: Any, *, owner: dict | None = None) -> list[tu
 
     if is_check_runner(user_email):
         return []
-    from app.api.memory import build_agent_bundle
-    from app.chat.session_identity import content_principal, narrows_the_caller
+    from app.chat.session_memory import delivered_refs, select_session_memory
     from src.repositories import users_repo
 
-    person = owner or users_repo().get_by_email(user_email)
-    if not person:
-        return []
-    person = dict(person)
-    subject: Any = person
-    if getattr(session, "agent_id", None):
-        principal = content_principal(session, person)
-        if principal is None:
+    if selection is None:
+        person = owner or users_repo().get_by_email(user_email)
+        if not person:
             return []
-        if narrows_the_caller(principal, person):
-            subject = principal
-    bundle = build_agent_bundle(subject, None, now=getattr(session, "started_at", None))
-    return [(item["id"], item["revision"]) for item in bundle.get("approved") or [] if "revision" in item]
+        selection = select_session_memory(session, dict(person))
+    return delivered_refs(selection)
 
 
 def links_user_rules(session: Any) -> bool:
@@ -243,9 +236,9 @@ def user_memory_refs(user_email: str) -> list[tuple[str, int]]:
     return [(item["id"], item["revision"]) for item in bundle.get("approved") or [] if "revision" in item]
 
 
-def record_session_memory_delivery(session: Any, *, owner: dict | None = None) -> int:
+def record_session_memory_delivery(session: Any, *, owner: dict | None = None, selection: Any = None) -> int:
     try:
-        refs = delivered_memory_refs(session, owner=owner)
+        refs = delivered_memory_refs(session, owner=owner, selection=selection)
         if not refs:
             return 0
         from src.corporate_memory.usage import CHAT_SOURCE, record_delivered

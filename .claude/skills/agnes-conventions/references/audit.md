@@ -43,7 +43,22 @@ Everything else is `exempt:<reason>` from the closed vocabulary
 (`health`, `self`, `ui_support`, `static`, `noise`). The vocabulary is
 closed on purpose: wanting a reason outside it is a signal the surface
 probably deserves an action. `tests/test_audit_read_posture.py` pins the
-categories that may never be exempt.
+categories that may never be exempt, and refuses `exempt:ui_support` on an
+`/api/admin/.../users/{user_id}/...` read outside a short, named set of
+access-configuration lookups.
+
+`exempt:self` holds only while the caller is the person. Under read-only
+view-as it is not, so `AuditFallbackMiddleware` writes `view_as.read` for
+those routes on the viewer's trail, one row per resource per five minutes.
+Declare a route that returns the caller's own records `exempt:self` and that
+coverage comes with it; an admin route reading someone else's records still
+needs its own action.
+
+A request the chat broker replays from a sandbox writes its rows with
+`client_kind` `broker` and `params.broker_session_id`, filled in by the
+repositories (`apply_broker_replay_attribution`), so a handler never threads
+that through. A kind the handler passed itself is kept in
+`params.replayed_client_kind`, never in the column.
 
 ## Naming
 

@@ -1,0 +1,119 @@
+import { dayAndClock } from '../../patterns'
+import type { ProposalSummary } from './types'
+
+export type CheckKind =
+  | 'queued'
+  | 'checking'
+  | 'verified'
+  | 'no_gain'
+  | 'failed'
+  | 'could_not_check'
+  | 'decided_without'
+  | 'not_checked'
+
+export const CHECK_WORDS: Record<Exclude<CheckKind, 'decided_without'>, string> = {
+  queued: 'Queued',
+  checking: 'Checking',
+  verified: 'Verified',
+  no_gain: 'No clear gain',
+  failed: 'Failed',
+  could_not_check: "Couldn't check",
+  not_checked: 'Not checked',
+}
+
+export interface CheckState {
+  kind: CheckKind
+  label: string
+  reason?: string
+  detail?: string
+  failed: boolean
+  retriable: boolean
+  passed: boolean
+}
+
+type CheckWait = NonNullable<ProposalSummary['check_wait']>
+
+export type CheckSubject = Pick<ProposalSummary, 'status' | 'target_kind'> & {
+  evaluation?: { status: string; reason?: string | null } | null
+  check_wait?: CheckWait | null
+}
+
+const COULD_NOT_CHECK: Record<string, string> = {
+  no_checks: 'no checks could be drafted',
+  error: 'a run errored',
+  budget_exhausted: 'the daily check budget was spent',
+  incomplete: 'the run never finished',
+  stale: 'the run never finished',
+  abandoned: 'the run stopped',
+  audience_not_checkable: 'checks cannot run as a group',
+  directive_flagged: 'it reads as an instruction',
+}
+
+const RETRIABLE_REASONS = new Set(['no_checks', 'error', 'stale', 'budget_exhausted'])
+
+const DECIDED_WITHOUT: Record<string, string> = {
+  applied: 'Applied without checks',
+  rejected: 'Rejected without checks',
+}
+
+const NOT_DECIDED = { failed: false, retriable: false, passed: false }
+
+export const checkWaitText = (wait: CheckWait): string => {
+  const place = `this proposal is number ${wait.position} in the queue`
+  if (wait.budget_too_small)
+    return `The daily check budget is smaller than one check, so no check can run until an admin raises it; ${place}.`
+  if (wait.runs_at)
+    return `Today's check budget is spent. The checks run after it resets (${dayAndClock(wait.runs_at)}); ${place}.`
+  return `The checks run again on the next check run; ${place}.`
+}
+
+const plain = (kind: Exclude<CheckKind, 'decided_without'>, detail?: string): CheckState => ({
+  kind,
+  label: CHECK_WORDS[kind],
+  detail,
+  ...NOT_DECIDED,
+})
+
+const queuedDetail = (subject: CheckSubject): string | undefined => {
+  if (subject.check_wait) return checkWaitText(subject.check_wait)
+  return subject.status === 'drafted' ? 'Queued for the next check run' : undefined
+}
+
+const couldNotCheck = (subject: CheckSubject, reason: string): CheckState => ({
+  kind: 'could_not_check',
+  label: CHECK_WORDS.could_not_check,
+  reason: COULD_NOT_CHECK[reason] ?? (reason || undefined),
+  detail: subject.check_wait ? checkWaitText(subject.check_wait) : undefined,
+  failed: false,
+  retriable: RETRIABLE_REASONS.has(reason),
+  passed: false,
+})
+
+export const checkState = (subject: CheckSubject): CheckState => {
+  const evaluation = subject.evaluation
+  if (subject.target_kind !== 'memory') return plain('not_checked')
+  if (subject.status === 'evaluating' || evaluation?.status === 'running') return plain('checking')
+  const decidedWithout = DECIDED_WITHOUT[subject.status]
+  if (decidedWithout && (!evaluation || evaluation.status === 'abandoned'))
+    return {
+      kind: 'decided_without',
+      label: decidedWithout,
+      detail: evaluation ? 'Decided while the checks were running' : undefined,
+      ...NOT_DECIDED,
+    }
+  if (!evaluation || subject.status === 'drafted') return plain('queued', queuedDetail(subject))
+  if (evaluation.status === 'verified') return { ...plain('verified'), passed: true }
+  if (evaluation.status === 'abandoned') return couldNotCheck(subject, 'abandoned')
+  const reason = evaluation.reason ?? ''
+  if (reason === 'no_lift')
+    return { ...plain('no_gain'), reason: 'not enough gain to pass', failed: true }
+  if (reason === 'regression')
+    return { ...plain('failed'), reason: 'a check got worse with it', failed: true }
+  return couldNotCheck(subject, reason)
+}
+
+export const checkText = (state: CheckState): string =>
+  state.reason ? `${state.label}: ${state.reason}` : state.label
+
+export const isPending = (state: CheckState): boolean =>
+  state.kind === 'queued' || state.kind === 'checking'

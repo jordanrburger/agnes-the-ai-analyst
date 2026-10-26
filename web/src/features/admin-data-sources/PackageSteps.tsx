@@ -24,6 +24,7 @@ import {
   type Shares,
   type Tray,
 } from './bundle'
+import { useKeyedRows } from './keyedRows'
 import type { Group, PackageOption } from './types'
 
 export type Seed = 'one' | 'bucket' | 'none'
@@ -39,6 +40,7 @@ const tablesText = (n: number) => `${n} ${n === 1 ? 'table' : 'tables'}`
 
 export interface BundleBodyProps {
   board: Board
+  version: number
   trays: readonly Tray[]
   assign: Readonly<Record<string, string>>
   labels: ReadonlyMap<string, string>
@@ -54,6 +56,7 @@ export interface BundleBodyProps {
 
 export function BundleBody({
   board,
+  version,
   trays,
   assign,
   labels,
@@ -67,6 +70,7 @@ export function BundleBody({
   onAssign,
 }: BundleBodyProps) {
   const existing = packages.data ?? []
+  const trayRows = useKeyedRows(trays, (t) => t.key)
   const counts = new Map<string, number>()
   for (const value of Object.values(assign)) counts.set(value, (counts.get(value) ?? 0) + 1)
 
@@ -113,7 +117,6 @@ export function BundleBody({
             <Label htmlFor="ds-bundle-existing">Or put every table into an existing package</Label>
             <Select
               id="ds-bundle-existing"
-              sizing="medium"
               placeholder="Choose a package"
               items={existing.map((p) => ({ value: p.id, label: p.name }))}
               value={existingChoice}
@@ -124,8 +127,9 @@ export function BundleBody({
       </SidePanelSection>
       <SidePanelSection title="New packages">
         <EditableRows<Tray>
+          key={`trays-${version}`}
           label="New packages"
-          rows={board.trays}
+          rows={trayRows}
           rowKey={(t) => t.key}
           rowLabel={(t) => t.name || UNNAMED}
           describe={{
@@ -136,7 +140,7 @@ export function BundleBody({
                 : tablesText(counts.get(trayValue(t.key)) ?? 0),
           }}
           columns={trayColumns}
-          initial={(t) => ({ name: t.name })}
+          initial={(t) => ({ name: trays.find((x) => x.key === t.key)?.name ?? t.name })}
           add={{ label: 'New package', create: () => ({ key: newTrayKey(), name: '' }) }}
           removable
           empty="No new packages. Start from One package or One per bucket, or add one."
@@ -147,13 +151,14 @@ export function BundleBody({
       </SidePanelSection>
       <SidePanelSection title="Tables" description="Pick the package each table goes into.">
         <EditableRows<BundleTable>
+          key={`tables-${version}`}
           label="Tables to bundle"
           rows={board.tables}
           rowKey={(t) => t.id}
           rowLabel={(t) => labels.get(t.id) ?? t.id}
           describe={{ header: 'Table', cell: (t) => labels.get(t.id) ?? t.id }}
           columns={tableColumns}
-          initial={(t) => ({ package: board.assign[t.id] ?? LEAVE_OUT })}
+          initial={(t) => ({ package: assign[t.id] ?? LEAVE_OUT })}
           onChange={(entries) =>
             onAssign(
               Object.fromEntries(

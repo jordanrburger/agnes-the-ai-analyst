@@ -13,6 +13,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--inventory", action="store_true", help="List conversations that may need a Kai workspace export"
     )
+    parser.add_argument(
+        "--background",
+        action="store_true",
+        help="Stage a Kai workspace while the native Postgres instance serves chats",
+    )
     parser.add_argument("--chat-id")
     parser.add_argument("--archive", type=Path, help="Complete workspace tar collected from the stopped source sandbox")
     parser.add_argument(
@@ -29,14 +34,23 @@ def main(argv: list[str] | None = None) -> int:
     from app.chat.config import load_chat_config
     from app.chat.persistence import ChatRepository
     from app.chat.runtime_handoff import ENGINE_REF_PREFIX, engine_chat_key, runtime_state
-    from app.chat.runtime_workspace import WorkspaceTransferError, import_workspace_archive
+    from app.chat.runtime_workspace import (
+        WorkspaceTransferError,
+        background_import_refusal,
+        import_workspace_archive,
+        prepared,
+    )
     from app.secrets import _state_dir
     from src.repositories import chat_session_repo, use_pg
 
     try:
-        if load_chat_config(_state_dir() / "instance.yaml").provider != "kai-agent":
-            raise WorkspaceTransferError("Prepare the migration while chat.provider is still kai-agent")
+        provider = load_chat_config(_state_dir() / "instance.yaml").provider
         pg = use_pg()
+        if args.background:
+            if provider != "docker" or not pg:
+                raise WorkspaceTransferError("Background import requires chat.provider=docker and Postgres persistence")
+        elif provider != "kai-agent":
+            raise WorkspaceTransferError("Prepare the migration while chat.provider is still kai-agent")
         repo = ChatRepository(None) if pg else chat_session_repo()
         if pg and repo._sessions_pg is None:
             raise WorkspaceTransferError("Postgres chat persistence could not be initialized")
@@ -45,6 +59,8 @@ def main(argv: list[str] | None = None) -> int:
 
             rows = []
             for session in repo.list_runtime_migration_sessions():
+                if args.background and background_import_refusal(session) is not None:
+                    continue
                 state = runtime_state(session.id)
                 try:
                     UUID(session.id)
@@ -56,7 +72,10 @@ def main(argv: list[str] | None = None) -> int:
                     or state.get("runtime") == "kai-agent"
                     or (engine_born and state.get("runtime") != "docker")
                 ):
-                    rows.append({"chat_id": session.id, "engine_chat_id": engine_chat_key(session.id)})
+                    row = {"chat_id": session.id, "engine_chat_id": engine_chat_key(session.id)}
+                    if args.background:
+                        row["prepared"] = prepared(session.id)
+                    rows.append(row)
             print(json.dumps(rows, indent=2))
             return 0
         session = repo.get_session(args.chat_id)
@@ -68,7 +87,10 @@ def main(argv: list[str] | None = None) -> int:
             raise WorkspaceTransferError(
                 "Conversation still has a live gateway owner; stop writers before preparing it"
             )
-        count = import_workspace_archive(session, repo, args.archive)
+        if args.background:
+            count = import_workspace_archive(session, repo, args.archive, background=True)
+        else:
+            count = import_workspace_archive(session, repo, args.archive)
         print(json.dumps({"chat_id": session.id, "prepared": True, "files": count}))
         return 0
     except (WorkspaceTransferError, OSError, ValueError) as exc:

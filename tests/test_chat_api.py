@@ -150,6 +150,48 @@ def test_list_sessions(api_client: TestClient, logged_in_user):
     assert arr[0]["surface"] == "web"
 
 
+def test_list_sessions_collapses_repeated_questions_and_says_which_were_answered(
+    api_client: TestClient, logged_in_user, monkeypatch
+):
+    repo = api_client.app.state.chat_repo
+
+    def ask(question: str) -> str:
+        chat_id = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()["id"]
+        repo.append_message(session_id=chat_id, role="user", content=question)
+        return chat_id
+
+    older = ask("Summarize a document")
+    newer = ask("Summarize a document")
+    answered = ask("Which region sells more?")
+    repo.append_message(session_id=answered, role="assistant", content="North.")
+
+    classic = {row["id"]: row for row in api_client.get("/api/chat/sessions?collapse=1").json()}
+    overview = {row["id"]: row for row in api_client.get("/api/chat/overview").json()["rows"]}
+
+    assert {older, newer, answered} <= set(classic)
+    assert "answered" not in classic[answered]
+    assert overview[answered]["last_message_preview"] == ""
+    assert "north" not in overview[answered]["search"]
+
+    monkeypatch.setattr("app.api.chat.look_next", lambda request: True)
+    rows = {row["id"]: row for row in api_client.get("/api/chat/sessions?collapse=1").json()}
+    overview = {row["id"]: row for row in api_client.get("/api/chat/overview").json()["rows"]}
+
+    assert overview[answered]["last_message_preview"] == "North."
+    assert "north" in overview[answered]["search"]
+
+    assert older not in rows
+    assert rows[newer]["answered"] is False
+    assert rows[answered]["answered"] is True
+    assert rows[answered]["title"] == "Which region sells more"
+
+    plain = {row["id"]: row for row in api_client.get("/api/chat/sessions").json()}
+
+    assert {older, newer, answered} <= set(plain)
+    assert plain[answered]["answered"] is True
+    assert plain[answered]["title"] == "Which region sells more"
+
+
 def test_created_session_and_its_list_row_say_whether_memory_is_off(api_client: TestClient, logged_in_user):
     created = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
     assert created["memory_off"] is False
@@ -2597,13 +2639,11 @@ def test_a_reload_resolves_each_artifact_once_per_request(api_client: TestClient
 
 def test_the_reload_projection_runs_off_the_event_loop():
     """`_message_rows` runs a verdict pass plus repository lookups per row."""
-    import pathlib
+    import inspect
 
-    src = (pathlib.Path(__file__).resolve().parents[1] / "app" / "api" / "chat.py").read_text(encoding="utf-8")
-    body = src[src.index("async def list_messages(") : src.index("async def archive_session(")]
-    assert body.count("await asyncio.to_thread(") >= 3 and "_message_rows(" not in body.replace(
-        "asyncio.to_thread(\n            _message_rows,", ""
-    ).replace("asyncio.to_thread(_message_rows,", ""), "every _message_rows call in the route goes through to_thread"
+    from app.api.chat import list_messages
+
+    assert not inspect.iscoroutinefunction(list_messages), "FastAPI runs a sync route in its threadpool"
 
 
 def test_the_strip_window_is_the_newest_slice_like_the_live_path():

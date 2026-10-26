@@ -107,6 +107,12 @@ export function meProfileApi(api: ApiClient) {
       ),
     setLanguage: (language: 'cs' | 'en' | null) =>
       unwrap(api.PUT('/api/me/preferences/language', { body: { language } })),
+    setArtifactCommentEmails: (value: 'all' | 'mentions' | 'none') =>
+      unwrap(
+        api.PUT('/api/me/preferences/artifact-comment-emails', {
+          body: { artifact_comment_emails: value },
+        }),
+      ),
     setPin: (pin: string) => unwrap(api.PUT('/api/me/phone-pin', { body: { pin } })),
     removePin: async () => {
       const { error, response } = await api.DELETE('/api/me/phone-pin')

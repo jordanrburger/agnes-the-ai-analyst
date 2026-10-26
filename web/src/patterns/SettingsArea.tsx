@@ -48,6 +48,7 @@ export interface SettingsAreaProps<T> {
   settings: (data: T) => SettingItem[]
   preview?: (data: T, view: SettingsView) => ReactNode
   notices?: (data: T) => { id: string; tone: 'bad' | 'warn'; text: string; action?: ReactNode }[]
+  readOnly?: string
   connections?: (data: T) => ReactNode
   restart?: (data: T) => RestartState
   historyHref?: string
@@ -96,6 +97,7 @@ function SettingsAreaBody<T>({
   settings,
   preview,
   notices,
+  readOnly,
   connections,
   restart,
   historyHref,
@@ -205,8 +207,10 @@ function SettingsAreaBody<T>({
     withResolver: true,
   })
 
-  const edit = (item: SettingItem, next: DraftEntry) =>
+  const edit = (item: SettingItem, next: DraftEntry) => {
+    if (readOnly) return
     setDraft((d) => withEdit(d, item.key, next, isSecret(item) && !next.reset ? '' : item.value))
+  }
   const undo = (key: string) =>
     setDraft((d) => {
       const rest = { ...d }
@@ -244,6 +248,7 @@ function SettingsAreaBody<T>({
           value={value}
           compact={compact}
           lockSaid={!!lockSaid && item.lockedReason === lockSaid}
+          readOnly={!!readOnly}
           pending={pendingKeys.has(item.key) && !draft[item.key]}
           inUse={isEmptyValue(value) && !isSecret(item) ? inUse?.(item, view) : undefined}
           onEdit={(next) => edit(item, next)}
@@ -283,6 +288,11 @@ function SettingsAreaBody<T>({
             }
           />
           {restartState && <RestartBanner state={restartState} />}
+          {readOnly && (
+            <div className="settings__banner" data-tone="info" role="note">
+              <span>{readOnly}</span>
+            </div>
+          )}
           {notices?.(data).map((n) => (
             <div key={n.id} className="settings__banner" data-tone="warn" role="note">
               <span>{n.text}</span>

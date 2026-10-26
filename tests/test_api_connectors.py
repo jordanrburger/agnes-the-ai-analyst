@@ -458,15 +458,9 @@ def _agent_session_token(user: dict) -> dict:
 
 
 def _mcp_oauth_token(user: dict) -> dict:
-    from app.auth.jwt import create_access_token
+    from tests.helpers.auth import mint_mcp_oauth_token
 
-    token = create_access_token(
-        user_id=user["id"],
-        email=user["email"],
-        typ="session",
-        extra_claims={"scope": "mcp-oauth"},
-    )
-    return {"Authorization": f"Bearer {token}"}
+    return {"Authorization": f"Bearer {mint_mcp_oauth_token(user['id'], user['email'])}"}
 
 
 def _data_app_service_token(user: dict) -> dict:
