@@ -60,7 +60,6 @@ import { FilesUnavailableNotice } from './FilesUnavailableNotice'
 import { useFilesQuery } from './useFilesQuery'
 import { UsageSection } from './usage'
 import { IDENTITY_COPY, OWNER_SHARED_WARNING } from './identityCopy'
-import { appStatusLabel, sharingReadout } from './present'
 import { ownerOf } from '../data-apps-index/types'
 import { collaboratorLabel, useCollaborators } from './collaborators'
 import {
@@ -1106,10 +1105,7 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
     ROLE_LABELS[app.my_role ?? (ctx.isOwner ? 'owner' : ctx.isAdmin ? 'admin' : 'viewer')]
   const collaborators = useCollaborators(ctx.api, app.slug, ctx.canManage)
   const collaboratorNames = (collaborators.data?.collaborators ?? []).map(collaboratorLabel)
-  const facts: Fact[] = [
-    { label: 'Status', value: appStatusLabel(app) },
-    { label: 'Reach', value: sharingReadout(app) },
-  ]
+  const facts: Fact[] = []
   if (hosted) {
     facts.push({
       label: 'Head',
@@ -1121,9 +1117,8 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
     { label: 'Your role', value: role },
     { label: 'Updated', value: <Timestamp value={app.updated_at} /> },
   )
-  if (owner) facts.push({ label: 'Owner', value: owner })
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <Block title="Who can open it" icon={<Users aria-hidden size={14} />}>
         <strong style={{ fontSize: 14 }}>{reachText(app, ctx.instanceName)}</strong>
         {owner && <span style={{ fontSize: 14 }}>{owner} owns it.</span>}
@@ -1147,9 +1142,17 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
           <strong style={{ fontSize: 14 }}>
             {app.data_identity === 'viewer' ? "Each viewer's own grants" : "The owner's grants"}
           </strong>
-          <InfoTip label="What does this mean?">
-            {IDENTITY_COPY[app.data_identity === 'viewer' ? 'viewer' : 'owner'].long}
-          </InfoTip>
+          {ctx.canManage ? (
+            <InfoTip label="What does this mean?">
+              {IDENTITY_COPY[app.data_identity === 'viewer' ? 'viewer' : 'owner'].long}
+            </InfoTip>
+          ) : (
+            <span style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
+              {app.data_identity === 'viewer'
+                ? IDENTITY_NOTE_VIEWER
+                : identityNoteOwner(app.owner_email)}
+            </span>
+          )}
           {ctx.canManage && app.my_role !== 'collaborator' && (
             <span>
               <Link to="/apps/detail/$slug" params={{ slug: app.slug }} hash="identity">
@@ -1224,7 +1227,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       ),
     })
   }
-  if (app.kind === 'hosted') {
+  if (app.kind === 'hosted' && ctx.canManage) {
     sections.push({
       id: 'identity',
       icon: <Database aria-hidden size={16} />,
