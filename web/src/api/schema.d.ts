@@ -13467,7 +13467,8 @@ export interface paths {
          *     empty page as any other filter that matches nothing, never a 404.
          *     Each row adds ``owner_name``, ``owner_email``, ``via_group_ids``,
          *     ``open_comments``, ``opens_total``/``opens_unique``
-         *     (``null`` unless readership is on and the caller may see it),
+         *     (``null`` unless readership is on and the caller may see it; with the
+         *     ``open_counts`` switch on, set on every row for every caller),
          *     ``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,
          *     ``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and
          *     ``created_by_agent_name``. ``keyword`` matches the normalized topic;

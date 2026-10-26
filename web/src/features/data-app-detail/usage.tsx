@@ -20,7 +20,7 @@ import { usageTrackingOf, type DataAppDetail, type DataAppUsage } from './types'
 const USAGE_DAYS = 14
 
 const TRACKING_HELP =
-  'Records each time a signed-in person opens the app, at most once per person per 15 minutes. It stores who opened the app and when, never what they did in it. Only the owner and admins see the numbers, and people who use the app should be told that opens are recorded.'
+  'Records who opened the app and when, at most once per person per 15 minutes, never what they did in it. Only the owner, collaborators and admins see who opened it, and people who use the app should be told that their opens are recorded.'
 
 function errMessage(error: unknown): string {
   return humanError(error)
@@ -101,7 +101,7 @@ export function UsageSection({
       message={
         tracking
           ? 'Nobody has opened the app since tracking was turned on.'
-          : 'Usage tracking is off, so nothing has been recorded yet. Turn it on to see how often this app is opened.'
+          : 'No opens recorded yet. Turn on usage tracking to see how often and by whom this app is opened.'
       }
     />
   )
