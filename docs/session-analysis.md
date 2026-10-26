@@ -1374,7 +1374,7 @@ the page that shows the taxonomy comes in a later slice.
 ### Taxonomy API, CLI and admin edits
 
 `app/api/admin_session_taxonomy.py` serves the taxonomy under
-`/api/admin/session-analysis/taxonomy` (Postgres-only; the reads need `require_transcript_access` and the edits and rebuilds `require_admin` as well, and with super admin mode off the right is the admin check):
+`/api/admin/session-analysis/taxonomy` (Postgres-only, behind the `session_analysis_hierarchy` switch, see [The hierarchy page](#the-hierarchy-page); the reads need `require_transcript_access` and the edits and rebuilds `require_admin` as well, and with super admin mode off the right is the admin check):
 the tree, one node with its members, and the events, plus the four admin
 edits and a rebuild. The CLI is `agnes admin session-analysis taxonomy
 list|show|events|rename|move|merge|retire|rebuild|refit`. The MCP tool
@@ -1593,7 +1593,11 @@ off by default) puts the taxonomy on the React page
 (`web/src/features/admin-session-analysis/taxonomy.tsx`). `GET /status`
 reports it as `hierarchy`, so the page reads one flag. While it is off the
 page keeps its Themes, Categories and Topics tables, and the
-parameters below answer `404 session_analysis_hierarchy_disabled`.
+parameters below and every `/taxonomy` route except `/taxonomy/findings`
+(the tree, nodes, events, health, the four edits and rebuilds) answer
+`404 session_analysis_hierarchy_disabled`, after the admin check. The CLI's
+`taxonomy` commands and the `admin_session_taxonomy` tool read those routes,
+so they refuse too; `taxonomy refit` (`POST /topics/refit?cold=true`) does not.
 
 - **Overview.** Themes (with an Unplaced line), the Conversation Taxonomy
   table and What changed replace the Categories and Topics sections. The

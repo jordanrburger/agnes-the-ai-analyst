@@ -35,7 +35,8 @@ def _fail(resp, what: str) -> None:
         detail = resp.text
     message = detail.get("message") if isinstance(detail, dict) else detail
     typer.echo(f"Failed to {what}: {_plain(message or resp.text)}", err=True)
-    if resp.status_code == 404:
+    disabled = isinstance(detail, dict) and detail.get("code") == "session_analysis_hierarchy_disabled"
+    if resp.status_code == 404 and not disabled:
         typer.echo(_LIST_HINT, err=True)
     raise typer.Exit(1)
 

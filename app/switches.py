@@ -836,8 +836,10 @@ SWITCHES: tuple[Switch, ...] = (
             "a drill-through panel with rename, move, merge and retire, and the Theme, Topic and "
             "text search filters on the Conversations tab (the `q`, `theme`, `topic` parameters "
             "of /facets and `trend` of /taxonomy). Off: the page keeps its Themes, Categories and "
-            "Topics tables and those parameters answer 404. Needs `session_analysis` on. "
-            "Postgres-only. Read on every request."
+            "Topics tables, those parameters and every /taxonomy route except /taxonomy/findings "
+            "(the tree, nodes, events, health, the edits and rebuilds) answer 404, so `agnes admin "
+            "session-analysis taxonomy` and the `admin_session_taxonomy` tool refuse too. Needs "
+            "`session_analysis` on. Postgres-only. Read on every request."
         ),
     ),
     Switch(
