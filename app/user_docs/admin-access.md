@@ -336,6 +336,15 @@ only through the grants of your other groups.
 - **Keep Admin small.** Admins bypass every grant and see every table.
   An admin can pause their own admin mode from their
   [Access settings](/settings/access#admin-mode) to avoid using admin powers by accident.
+  The pause belongs to that browser: pages and admin actions behave as the
+  admin's groups allow, while commands signed in with a token keep admin
+  powers. When your admin has turned on **Paused admin mode also applies to
+  reads** in [Instance settings](/admin/server-config), the pause also
+  filters the admin's rows by every table access policy, like any other
+  person, and the tables, plugins, decision rights, usage tables, hidden
+  data packages and other people's collections the admin reaches follow the
+  admin's groups too. Your access summary on the same page shows the
+  tables and counts the pause leaves you while it lasts.
 - **Keep super admins fewer still, and give the two rights to groups.** If
   your instance uses super admin mode, name a few super admins and give
   Transcript access and Audit log access to the small groups that need them,

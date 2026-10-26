@@ -54,14 +54,28 @@ def helper_body() -> bytes:
             "exit /b 1",
         ]
         return ("\r\n".join(lines) + "\r\n").encode("ascii")
+    from src.session_telemetry.folder import FINGERPRINT_LENGTH, FOLDER_DOMAIN
+
     lines = [
         "#!/bin/sh",
         f"f={shlex.quote(str(headers_path()))}",
-        'if [ -r "$f" ] && cat "$f" 2>/dev/null; then',
-        "  exit 0",
+        'if ! h=$(cat "$f" 2>/dev/null); then',
+        f"  echo {shlex.quote(HELPER_REFUSAL)} >&2",
+        "  exit 1",
         "fi",
-        f"echo {shlex.quote(HELPER_REFUSAL)} >&2",
-        "exit 1",
+        "fp=unknown",
+        "d=$(pwd -P 2>/dev/null)",
+        "case $d in */) d=/ ;; esac",
+        'if [ -n "$d" ]; then',
+        "  for t in sha256sum 'shasum -a 256' 'openssl dgst -sha256 -r'; do",
+        f"    v=$(printf '{FOLDER_DOMAIN}%s' \"$d\" | $t 2>/dev/null | cut -c1-{FINGERPRINT_LENGTH} 2>/dev/null)",
+        f"    case $v in {'[0-9a-f]' * FINGERPRINT_LENGTH}) fp=$v; break ;; esac",
+        "  done",
+        "fi",
+        "case $h in",
+        """  '{"'*) printf '{"X-Agnes-Folder": "%s", %s\\n' "$fp" "${h#?}" ;;""",
+        "  *) printf '%s\\n' \"$h\" ;;",
+        "esac",
     ]
     return ("\n".join(lines) + "\n").encode("utf-8")
 

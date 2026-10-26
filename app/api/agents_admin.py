@@ -2218,7 +2218,7 @@ def _plugin_visible(plugin_id: str, user: dict, conn: duckdb.DuckDBPyConnection)
 
 class DroppedKind(BaseModel):
     type: str = Field(
-        description="What was left out: data_package, memory_domain, collection, connection, skill, or missing (attached but no longer exists)."
+        description="What was left out: data_package, memory_domain, collection, table, connection, skill, or missing (attached but no longer exists)."
     )
     count: int
 
@@ -2291,6 +2291,12 @@ async def duplicate_agent(
             kept_connections.append(connection_id)
         else:
             _leave_out("connection")
+    kept_tables: list[str] = []
+    for table_id in dict.fromkeys(r["item_id"] for r in scope if r["item_type"] == "table"):
+        if first_inaccessible_data_item(user["id"], [("table", table_id)]) is None:
+            kept_tables.append(table_id)
+        else:
+            _leave_out("table")
 
     is_owner = row["owner_user_id"] == user["id"]
     status = "draft" if is_owner and row.get("status") == "draft" else "ready"
@@ -2318,6 +2324,9 @@ async def duplicate_agent(
         user=user,
         conn=conn,
     )
+    if kept_tables:
+        copy_scope = [(r["item_type"], r["item_id"]) for r in agents_repo().get_scope(created["id"])]
+        agents_repo().set_scope(created["id"], copy_scope + [("table", t) for t in kept_tables], granted_by=user["id"])
     _audit(user["id"], "agent.duplicate", created["id"], {"source_agent_id": agent_id, "dropped": dropped})
     return DuplicatedAgentOut(
         id=created["id"],

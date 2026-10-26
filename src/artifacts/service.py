@@ -655,6 +655,12 @@ class ArtifactsService:
 
         return bool(switch_value("artifact_web_editor"))
 
+    @staticmethod
+    def _open_counts_on() -> bool:
+        from app.switches import switch_value
+
+        return bool(switch_value("open_counts"))
+
     @classmethod
     def _markdown_page(cls, content: Any) -> bool:
         return isinstance(content, dict) and isinstance(content.get("markdown"), str) and cls._web_editor_on()
@@ -3135,16 +3141,11 @@ class ArtifactsService:
         anonymous: bool = False,
         source: str = "page",
     ) -> bool:
-        """Record one read, when the artifact opted in.
-
-        A no-op (returns ``False``) when ``readership_enabled`` is off — the
-        feature is off by default (spec §3), and a reader route that calls
-        this unconditionally must stay silent rather than branch on the
-        setting itself. Best-effort: a repository failure here must never
-        fail the document response it's riding on.
-        """
         artifact = self.repo.get(artifact_id)
-        if artifact is None or not artifact.get("readership_enabled"):
+        if artifact is None:
+            return False
+        named = bool(artifact.get("readership_enabled"))
+        if not named and not self._open_counts_on():
             return False
         try:
             recorded = self.reads.record(
@@ -3154,11 +3155,12 @@ class ArtifactsService:
                 anonymous=anonymous,
                 source=source,
                 window_s=READ_WINDOW_SECONDS,
+                named=named,
             )
         except Exception:
             log.exception("record_read failed for artifact=%s", artifact_id)
             return False
-        if recorded:
+        if recorded and named:
             self.notify_changed(artifact_id, "read")
         return recorded
 
@@ -3171,7 +3173,7 @@ class ArtifactsService:
         self._require(artifact_id)
         limit = int(self.limits.get("max_reads_listed", 200) or 200)
         return {
-            "summary": self.reads.summary(artifact_id),
+            "summary": self.reads.summary(artifact_id, every_read=self._open_counts_on()),
             "recent": self.reads.list(artifact_id, limit=limit),
             "readers": self._named_readers(artifact_id, self.reads.readers(artifact_id, limit=limit)),
         }

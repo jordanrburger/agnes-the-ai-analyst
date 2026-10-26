@@ -289,6 +289,18 @@ def smoke_tests(repo: Path) -> list[str]:
     return [*repo_wide_gates(repo), *(path for path in SMOKE_TESTS if (repo / path).is_file())]
 
 
+GUARDS_LANE_FILE = "scripts/dev/guards_lane.txt"
+
+
+def guards_tests(repo: Path) -> list[str]:
+    entries = (repo / GUARDS_LANE_FILE).read_text(encoding="utf-8").split()
+    return [entry for entry in entries if (repo / entry.split("::", 1)[0]).is_file()]
+
+
+def guards_selects(entries: list[str], nodeid: str) -> bool:
+    return any(nodeid == entry or nodeid.startswith((entry + "::", entry + "[")) for entry in entries)
+
+
 def select_for_paths(repo: Path, changed: list[str]) -> tuple[list[str], str]:
     """Return ``(paths, reason)``. ``paths`` is what to hand pytest."""
     if not changed:
