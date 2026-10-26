@@ -245,17 +245,17 @@ def _segment(value: str, what: str) -> str:
     return quote(value, safe="")
 
 
-def _resolve_runtime_ref(ref: str) -> str:
+def resolve_agent_ref(ref: str) -> str:
     ref = ref.strip()
-    segment = _segment(ref, "agent reference")
+    _segment(ref, "agent reference")
     if _is_uuid(ref):
-        return segment
+        return ref
     rows = _list_accessible_agents()
     if rows is None:
-        return segment
+        return ref
     matches = [r for r in rows if ref in (r.get("id"), r.get("slug"), r.get("owner_slug"))]
     if not matches:
-        return segment
+        return ref
     owned = [r for r in matches if r.get("mine")]
     others = [r for r in matches if not r.get("mine")]
     if len(owned) == 1:
@@ -266,7 +266,7 @@ def _resolve_runtime_ref(ref: str) -> str:
                 "pass that id to use it instead.",
                 err=True,
             )
-        return segment
+        return ref
     if len(matches) > 1:
         typer.echo(f"'{ref}' matches {len(matches)} agents you can use. Pass the id of the one you mean:", err=True)
         for r in matches:
@@ -275,8 +275,12 @@ def _resolve_runtime_ref(ref: str) -> str:
         raise typer.Exit(2)
     match = matches[0]
     if not match.get("id"):
-        return segment
-    return quote(str(match["id"]), safe="")
+        return ref
+    return str(match["id"])
+
+
+def _resolve_runtime_ref(ref: str) -> str:
+    return quote(resolve_agent_ref(ref), safe="")
 
 
 def _print_agent(row: dict) -> None:
