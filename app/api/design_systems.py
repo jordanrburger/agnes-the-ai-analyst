@@ -45,8 +45,10 @@ from app.api.artifacts_models import (
 from app.artifacts.access import human_id, require_artifacts_enabled, require_person
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user
+from app.resource_types import ResourceType
 from src.artifacts.designs import BundleError, DesignLimits, validate_bundle
 from src.audit_helpers import log_safe
+from src.repositories import resource_grants_repo
 
 router = APIRouter(
     prefix="/api/design-systems", tags=["design-systems"], dependencies=[Depends(require_artifacts_enabled)]
@@ -352,6 +354,9 @@ def delete_design_system(ref: str, user: Any = Depends(get_current_user), repo: 
     _require_owner(user, ds)
     keys = repo.delete(ds["id"])
     _enqueue_deletions(repo, keys)
+    grants = resource_grants_repo()
+    for resource_id in {ds["id"], ds["slug"]}:
+        grants.delete_by_resource(ResourceType.DESIGN_SYSTEM.value, resource_id)
     log_safe(user_id=human_id(user), action="design_system.delete", resource=ds["id"], params={"slug": ds["slug"]})
 
 

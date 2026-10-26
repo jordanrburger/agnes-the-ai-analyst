@@ -1,4 +1,4 @@
-import { Editor, type AnyExtension } from '@tiptap/core'
+import { Editor, type AnyExtension, type JSONContent } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
 import { Node as PmNode, Slice } from '@tiptap/pm/model'
 import type { Transaction } from '@tiptap/pm/state'
@@ -173,6 +173,54 @@ export function insertSummary(
     if (parsed.childCount !== 1 || parsed.firstChild?.type.name !== 'paragraph') return 'refused'
     if (!plainSummary(parsed.firstChild)) return 'refused'
     const tr = editor.state.tr.insert(position, parsed.content)
+    if (!tr.docChanged) return 'refused'
+    tr.doc.check()
+    if (!candidateHolds(tr.doc, extensions)) return 'refused'
+    commit(editor, tr)
+    return 'applied'
+  } catch {
+    return 'refused'
+  }
+}
+
+function withoutAutolinks(node: JSONContent, source: string): JSONContent {
+  const explicit = new Set(
+    Array.from(source.matchAll(/\]\(\s*<?([^)\s>]+)/g), (match) => match[1] as string),
+  )
+  const clean = (item: JSONContent): JSONContent => ({
+    ...item,
+    ...(item.marks
+      ? {
+          marks: item.marks.filter(
+            (mark) => mark.type !== 'link' || explicit.has(String(mark.attrs?.href ?? '')),
+          ),
+        }
+      : {}),
+    ...(item.content ? { content: item.content.map(clean) } : {}),
+  })
+  return clean(node)
+}
+
+export function insertMarkdown(
+  editor: Editor,
+  position: number,
+  markdown: string,
+  extensions: () => AnyExtension[],
+): ApplyResult {
+  if (editor.isDestroyed || !editor.isEditable) return 'refused'
+  const { doc, schema } = editor.state
+  const text = markdown.replace(/\r\n/g, '\n')
+  if (!text.trim() || findRefusal(text) !== null) return 'refused'
+  if (position !== doc.content.size && !topLevelStarts(doc).includes(position)) return 'refused'
+  const manager = editor.markdown
+  if (!manager) return 'refused'
+  try {
+    const parsed = PmNode.fromJSON(schema, withoutAutolinks(manager.parse(text), text))
+    if (parsed.childCount === 0) return 'refused'
+    const blankOnly = doc.childCount === 1 && isBlankParagraph(doc.child(0))
+    const tr = blankOnly
+      ? editor.state.tr.replaceWith(0, doc.content.size, parsed.content)
+      : editor.state.tr.insert(position, parsed.content)
     if (!tr.docChanged) return 'refused'
     tr.doc.check()
     if (!candidateHolds(tr.doc, extensions)) return 'refused'

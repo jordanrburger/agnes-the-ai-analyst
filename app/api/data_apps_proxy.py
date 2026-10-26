@@ -178,12 +178,24 @@ _HOP_BY_HOP = {
 # the `access_token` session cookie (same reasoning, plus it may now carry
 # `Domain=.<parent>` in subdomain mode — see `session_cookie_domain()` — so
 # it would otherwise ride straight into a container we don't control).
-# Deliberately a separate set from `_HOP_BY_HOP` (different RFC, different
-# rationale: hop-by-hop is a *protocol* concept, this is *security*) even
-# though both end up filtered the same way on the request side. Response
-# headers are never checked against this set — a data app setting its OWN
-# `Set-Cookie` on the way back is legitimate and none of this proxy's business.
 _CREDENTIAL_HEADERS = {"authorization", "cookie"}
+
+_AGNES_COOKIE_NAMES = frozenset({"access_token", "web_csrf"})
+_AGNES_COOKIE_PREFIXES = ("agnes_", "adp_preview")
+
+
+def _cookie_leaves_app_host(set_cookie: str, host: str) -> bool:
+    pair, *attributes = set_cookie.split(";")
+    name = pair.strip().lstrip("=").strip().split("=", 1)[0].strip().lower()
+    if name in _AGNES_COOKIE_NAMES or name.startswith(_AGNES_COOKIE_PREFIXES):
+        return True
+    for attribute in attributes:
+        key, _, value = attribute.partition("=")
+        domain = value.strip().lstrip(".").lower()
+        if key.strip().lower() == "domain" and domain and domain != host:
+            return True
+    return False
+
 
 # Every inbound header in the `x-agnes-viewer*` family is stripped too, by
 # lowercase PREFIX (`VIEWER_HEADER_PREFIX`), before the proxy adds its own
@@ -773,12 +785,21 @@ async def _proxy(request: Request, slug: str, path: str, viewer_headers: Optiona
         await resp.aclose()
         await client.aclose()
 
-    return StreamingResponse(
+    response = StreamingResponse(
         resp.aiter_raw(),
         status_code=resp.status_code,
-        headers={k: v for k, v in resp.headers.items() if k.lower() not in _HOP_BY_HOP},
+        headers={
+            k: v
+            for k, v in resp.headers.items()
+            if k.lower() not in _HOP_BY_HOP and k.lower() not in ("set-cookie", "clear-site-data")
+        },
         background=BackgroundTask(_close),
     )
+    host = (request.url.hostname or "").lower()
+    for set_cookie in resp.headers.get_list("set-cookie"):
+        if not _cookie_leaves_app_host(set_cookie, host):
+            response.headers.append("set-cookie", set_cookie)
+    return response
 
 
 async def _stream_object(stream) -> AsyncIterator[bytes]:

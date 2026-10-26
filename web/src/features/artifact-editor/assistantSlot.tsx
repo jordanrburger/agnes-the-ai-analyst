@@ -12,23 +12,32 @@ import { DiagramAnchor } from './assistant/diagram'
 import { SlideBreaks } from './assistant/slides'
 import { SummaryPreview } from './assistant/summary'
 import { storeFor } from './assistant/store'
+import { setDocumentCharLimit } from './assistant/summary'
 import type { CommentThread } from './api'
 import type { QuoteSelector } from './highlight'
 import type { EditorSlotContext, PanelTab } from './slots'
 
 export const ASSISTANT_TAB = 'agnes'
 
-function useAssistantSettings(): { enabled: boolean; configured: boolean; diagrams: boolean } {
+function useAssistantSettings(): { enabled: boolean; configured: boolean } {
   const settings = useRouteContext({ from: '__root__' }).bootstrap.artifacts?.editor_assistant
   return {
     enabled: settings?.enabled === true,
     configured: settings?.configured === true,
-    diagrams: settings?.diagrams === true,
   }
 }
 
+function useDocumentLimit(): void {
+  const limit = useRouteContext({ from: '__root__' }).bootstrap.artifacts?.editor_assistant
+    ?.max_document_chars
+  useEffect(() => {
+    if (limit !== undefined) setDocumentCharLimit(limit)
+  }, [limit])
+}
+
 export function useAssistantTab(context: EditorSlotContext | null): PanelTab | null {
-  const { enabled, configured, diagrams } = useAssistantSettings()
+  const { enabled, configured } = useAssistantSettings()
+  useDocumentLimit()
   const editor = context?.editor ?? null
   const subscribe = context?.onInvalidate
   useEffect(() => {
@@ -46,7 +55,7 @@ export function useAssistantTab(context: EditorSlotContext | null): PanelTab | n
     label: 'Agnes',
     title: 'Ask Agnes',
     fill: true,
-    body: <AssistantPanel context={context} configured={configured} diagrams={diagrams} />,
+    body: <AssistantPanel context={context} configured={configured} />,
   }
 }
 

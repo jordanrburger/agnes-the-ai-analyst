@@ -30,10 +30,6 @@ test_findings.py::test_graph_off_mcp_speaks_graph_vocabulary:
   issue: TEAG-773
   note: with the knowledge graph off, MCP graph_search answers the legacy facts_disabled code
   match: 'C6-007: with graph off, MCP graph_search surfaces the raw legacy code'
-test_content_collections.py::test_tabular_file_becomes_a_queryable_table[kestrel-operations-workbook.xlsx]:
-  issue: TEAG-774
-  note: an xlsx whose type inference fails is ingested as all text, so SUM(revenue_eur) fails
-  match: "kestrel-operations-workbook\\.xlsx: owner query must answer; .*status=400 .*'sum\\(VARCHAR\\)'"
 test_content_store.py::test_upload_keeps_private_item_owner_only[plugin]:
   issue: TEAG-775
   note: a plugin whose name plus username exceeds 64 chars fails the plugin.json name check (422 validation_failed)

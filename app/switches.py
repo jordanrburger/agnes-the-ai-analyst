@@ -2308,53 +2308,15 @@ SWITCHES: tuple[Switch, ...] = (
             "`agnes.width` and `agnes.design_system` entries style the page (heading and body fonts with Inter as "
             "the default, the page width, and the colours and fonts of a pinned design system). "
             "A public tag on an artifact's page or in the artifacts list opens the list filtered by that tag. "
-            "Off: creating, saving, previewing and publishing a working copy answer 404 and a Markdown document "
-            "renders as before; the owner can still list and read their existing working copies to recover their text."
-        ),
-    ),
-    Switch(
-        name="artifact_editor_assistant",
-        purpose="rollout",
-        issue=5334,
-        introduced="2026-10-23",
-        config_keys=("features", "artifact_editor_assistant"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "An assistant in the browser artifact editor. A person selects text, asks Agnes to rewrite, shorten "
-            "or make it formal (or types a request), reads the proposal next to the text and accepts it as one "
-            "undoable change or rejects it. It also revises a passage to address an open comment and splits a whole "
-            "document into slides by proposing page breaks. The selected text, or the type and first words of each "
-            "block when splitting, goes to the instance's AI model, and so do the earlier turns of the conversation "
-            "about that selection (the person's requests, the assistant's replies and proposals) when a follow-up refines a proposal; each person has a daily spend limit. Needs `artifact_web_editor` and a configured AI model. "
-            "Off: the assistant panel and the selection button are absent and the assistant route answers 404; "
-            "writing, saving and publishing do not depend on it."
-        ),
-    ),
-    Switch(
-        name="artifact_editor_diagrams",
-        purpose="rollout",
-        issue=5334,
-        introduced="2026-10-25",
-        config_keys=("features", "artifact_editor_diagrams"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "The editor assistant draws a labelled diagram. In the Agnes tab of the browser artifact editor a "
-            "person chooses Diagram and describes it (or selects text to turn into one); Agnes shows the drawing "
-            "next to the text and the person accepts it as one undoable insertion or rejects it. The request, the "
-            "selected text and up to 2,000 characters of nearby text go to the instance's AI model; each person "
-            "has a daily spend limit. Needs `artifact_web_editor`, `artifact_editor_assistant` and a configured AI "
-            "model. Off: the Diagram button is absent and the diagram route answers 404; diagrams already in a "
-            "document keep rendering."
+            "The switch also covers everything the editor offers through Agnes: the assistant (rewrite, shorten, "
+            "formal, answer a comment, split into slides, add a summary), diagrams, and the message box that "
+            "answers, rewrites a selection, adds text or draws. The selected text, the text of the document without "
+            "code, diagrams, link targets and image contents, and what the person types are sent to the instance's "
+            "configured AI model provider, and each person has a daily spend limit; without a configured model the "
+            "panel says so. "
+            "Off: creating, saving, previewing and publishing a working copy answer 404, the assistant routes answer "
+            "404, and a Markdown document renders as before; the owner can still list and read their existing working "
+            "copies to recover their text."
         ),
     ),
     Switch(

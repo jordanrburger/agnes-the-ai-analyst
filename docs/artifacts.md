@@ -3385,7 +3385,7 @@ published.
 
 ### Editor assistant
 
-Behind the `artifact_editor_assistant` switch (#5334, needs `artifact_web_editor`),
+Behind the `artifact_web_editor` switch (#5334; one switch covers the editor, the assistant, diagrams and the message box),
 a person selects text in the editor, asks Agnes to rewrite, shorten or make it
 formal (or types a request) and gets a proposal next to the text. Nothing is
 written by the server: the editor shows the old text struck through and the new
@@ -3482,8 +3482,7 @@ text beside it, and Accept replaces the range as one undoable step.
   made for, then inserts one paragraph as one isolated history step. Audit: the same
   `artifact.working_copy.assist` event with `action: "summary"`, never the text.
 - **Draw a diagram**: `POST /api/artifacts/working-copies/{id}/assist/diagram` (web
-  only; behind the `artifact_editor_diagrams` switch, which needs the two above, all three
-  rechecked after the model answered; same daily limit, one-in-flight rule and access
+  only; behind the `artifact_web_editor` switch, rechecked before every provider attempt and after the model answered; same daily limit, one-in-flight rule and access
   recheck as `/assist` through the shared turn runner). The body is `{instruction,
   selection_markdown?, context_markdown?, base_revision}`: the request (500 characters),
   the selected text if any (6,000) and the text near the insertion point (2,000) travel as
@@ -3510,13 +3509,45 @@ text beside it, and Accept replaces the range as one undoable step.
   cases in `tests/fixtures/diagram_svg_cases.json`) before the preview and again before the
   insertion, inserts it after the top-level block holding the cursor or the end of the
   selection (the selection is never replaced; no cursor: the end of the document) as one
-  history step, and drops the proposal when the document changed while it was shown. In
+  history step; the drawing waits in the conversation after a request and is refused only when its anchor paragraph was edited. In
   the editor, only the canonical figure shows as a picture (an `<img>` with a data URI, so
   no script can run, alt text is the caption), every other HTML block stays raw source.
   The reader renders the inline SVG and `src/artifacts/builder.py` scopes
   `.agnes-diagram svg` to the page width. Switching the feature off stops new drawings only;
   diagrams in documents keep rendering. Audit: the same `artifact.working_copy.assist`
   event with `action: "diagram"`, never the request, the text or the drawing.
+- **Send a message**: `POST /api/artifacts/working-copies/{id}/assist/message` (web only;
+  behind the `artifact_web_editor` switch, rechecked before every provider attempt and after the call; the document revision is checked when the request arrives only; same daily limit, one-in-flight
+  rule and access recheck as `/assist`). The composer always sends: the body is `{message,
+  selection?, document_snapshot: {markdown, excluded}, anchor_kind, base_revision}`. The
+  snapshot is the text of the whole document the browser read (code, diagrams, link targets
+  and image contents left out and named in `excluded`, table rows kept as `a | b` lines),
+  at most 16,000 characters; over that the browser tells the person to select a part and the
+  server answers `400 invalid_content` (`reason: document_too_long`) before any call.
+  One model call (2,000 output tokens) answers `{kind, reply, markdown, drawing_brief}` and the
+  server checks the kind: `reply` is an answer only; `rewrite` needs a selection and is
+  validated exactly like an `/assist` proposal, then returned as `operation`, so follow-ups
+  on the selection use `/assist` threads unchanged and the revision is checked after the
+  call; `insert` returns `insertion: {markdown, anchor_kind}` after insertion-specific
+  validation (no HTML, code, front matter, horizontal rule, image or first-level heading;
+  links only with `http`, `https` or `mailto` and only addresses the person typed in the
+  message or that appear in the snapshot text; at most 12 blocks and 6,000 characters; the
+  final document must stay within the working-copy byte limit; text that mostly repeats the
+  document is refused as a rewrite in disguise); `diagram` chains a second turn through
+  `editor_assistant_diagram` (its sanitizer, retries and rules) with the model's
+  `drawing_brief` and the selection as source, reserved under the same per-person lock after
+  the routing turn settled. When the second turn
+  cannot be afforded the reply says the routing call was charged and the drawing was not
+  made. A refused insert or drawing answers `422 proposal_rejected` (charged; a refused
+  drawing also carries `routing_turn_id`). No answer is discarded because the document was saved while the model worked: the browser
+  maps the frozen anchor (insert, diagram) or the selected range (rewrite) through later edits,
+  keeps the proposal visible, and offers Ask again when that text was edited or Insert instead
+  when it was deleted. Only the proposal-bearing turn is
+  marked a proposal, so a request counts one proposal: the diagram turn, or the routing turn
+  for `rewrite` and `insert`. When a rewrite proposal or a summary is open, a typed message carries its history (`history` with the original selection, or `summary_history`): the router may then answer `rewrite` (a refinement validated against the original selection) or `summary` (a refined paragraph), or any other kind, which supersedes the open proposal. The browser never retries a request by itself. Audit: the same
+  `artifact.working_copy.assist` event with `action: "message"` and `routed` (the kind),
+  never the message, the document or a brief; a diagram also writes its own `action:
+  "diagram"` event for the second turn.
 - **Model**: the instance `ai:` structured-output client, or the model named in
   `artifacts.editor_assistant.model`. There are no tools: the selection, the
   text around it and the request travel as separate tagged data in the user
@@ -3549,9 +3580,8 @@ text beside it, and Accept replaces the range as one undoable step.
   working-copy ownership are rechecked; a failure answers `404` after the
   turn has been settled; that `404` (and the one for a comment closed during the
   call) still carries `turn_id` and `charged` and is audited.
-- **Errors**: `404 artifact_editor_assistant_disabled`, `409 llm_not_configured`,
-  `409 stale_revision` (checked when the request arrives and again after the model answered; a turn whose
-  document was saved meanwhile answers it with `turn_id` and `charged` and no proposal), `400 assist_history_invalid`,
+- **Errors**: `404 artifact_web_editor_disabled`, `409 llm_not_configured`,
+  `409 stale_revision` (checked when the request arrives only; a document saved while the model works does not discard the paid answer, the browser checks the selected text itself before applying), `400 assist_history_invalid`,
   `409 assist_in_progress`, `429 daily_limit`, `422 proposal_rejected` and `502
   llm_failed` (both carry `turn_id` and `charged`). Audit:
   `artifact.working_copy.assist` with `{turn_id, action, outcome, model, comment}`
@@ -5551,7 +5581,7 @@ resource is `service.name=agnes`, `service.version`,
 |---|---|---|
 | `agnes.artifact.read` | an open on the reader host, once per person (or once for all anonymous visitors) per artifact per 15 minutes, for every artifact whatever its readership setting; never for an admin's view-as open (that is not the viewed-as person reading) | `agnes.read.kind` = `user`/`agent`/`anonymous`, `agnes.read.route` = `page`/`raw`/`review` |
 | `agnes.artifact.version` | publish, head change, version delete | `agnes.version.action` = `publish`/`head.pinned`/`head.latest`/`delete`. While `artifact_web_editor` is on, a publish also carries `agnes.version.source` = `web_editor` (published from the web editor) or `other`, and for a Markdown version `agnes.page.settings_used` (a non-default heading font, body font or width, or a design system chosen in the document header; an inherited or API-set design system does not count), `agnes.page.design_system_used`, `agnes.page.font.heading`, `agnes.page.font.body` (`default`/`serif`/`sans`), `agnes.page.width` (`normal`/`wide`/`full`) and `agnes.page.slides` (Slides mode; it does not count toward `settings_used`). Versions that are not Markdown carry no `agnes.page.*` attribute |
-| `agnes.artifact.assist` | an editor assistant turn: `proposal` when a proposal passed validation and was returned, `accepted` or `rejected` when the editor reports what the person did with it. Replies, errors and failed turns are not exported. Only while `artifact_web_editor` and `artifact_editor_assistant` are on | `agnes.assist.turn_id`, `agnes.assist.action` = `rewrite`/`shorten`/`formal`/`message`/`comment`/`slides`/`summary`/`diagram`, `agnes.assist.from_comment`, `agnes.assist.followup` (the turn refined an earlier proposal), `agnes.assist.stage` = `proposal`/`accepted`/`rejected` (and `invalid` for a diagram the server check refused). A working copy of a not-yet-published artifact has no artifact: the record carries no `agnes.artifact.*` attribute and counts as `static` for `scope`. Never the model, the text or an error message |
+| `agnes.artifact.assist` | an editor assistant turn: `proposal` when a proposal passed validation and was returned, `accepted` or `rejected` when the editor reports what the person did with it. Replies, errors and failed turns are not exported. Only while `artifact_web_editor` is on | `agnes.assist.turn_id`, `agnes.assist.action` = `rewrite`/`shorten`/`formal`/`message`/`comment`/`slides`/`summary`/`diagram`, `agnes.assist.from_comment`, `agnes.assist.followup` (the turn refined an earlier proposal), `agnes.assist.stage` = `proposal`/`accepted`/`rejected` (and `invalid` for a diagram the server check refused). `agnes.assist.routed` = `rewrite`/`insert` on the proposal event of a message the assistant routed (a routed diagram is the `diagram` action). A working copy of a not-yet-published artifact has no artifact: the record carries no `agnes.artifact.*` attribute and counts as `static` for `scope`. Never the model, the text or an error message |
 | `agnes.artifact.comment` | new comment, reply, status change | `agnes.comment.action` = `create`/`reply`/`status.<status>` |
 | `agnes.artifact.sharing` | a sharing change committed that changed something (a group granted, revoked or re-levelled, a person added, removed, raised or lowered); a re-sent identical share is not an event | `agnes.sharing.groups_count`, `agnes.sharing.people_count` (with identity: `agnes.sharing.added_user_emails`) |
 | `agnes.artifact.lifecycle` | status or expiry change, expiry reminder sent | `agnes.lifecycle.action` = `status.<status>`/`expiry.set`/`expiry.cleared`/`expiry.expiring`/`expiry.expired` |

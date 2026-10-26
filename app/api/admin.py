@@ -7042,16 +7042,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "artifact_web_editor", False),
             "hint": (
                 "Write and edit Markdown artifacts in the browser, with private working copies, a preview, "
-                "slides from front matter and page settings (fonts, width, Inter by default). OFF by default. "
-                "Takes effect on the next request."
-            ),
-        },
-        "artifact_editor_assistant": {
-            "kind": "bool",
-            "default": _flag_default("features", "artifact_editor_assistant", False),
-            "hint": (
-                "An assistant in the browser editor that proposes a rewrite of the selected text, which the "
-                "person accepts or rejects. Needs the browser editor and a configured AI model. OFF by default. "
+                "slides from front matter and page settings (fonts, width, Inter by default), plus the Agnes "
+                "assistant, diagrams and the message box, which send text to the AI model. OFF by default. "
                 "Takes effect on the next request."
             ),
         },
@@ -7062,15 +7054,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Every signed-in person reads everyone's rows of agnes_sessions, not only their own, except "
                 "sessions their owner marked private. Telemetry events, turns, LLM calls, the audit log, issue "
                 "reports and transcripts stay each person's own. OFF by default. Takes effect on the next query."
-            ),
-        },
-        "artifact_editor_diagrams": {
-            "kind": "bool",
-            "default": _flag_default("features", "artifact_editor_diagrams", False),
-            "hint": (
-                "The editor assistant draws a labelled diagram that the person accepts or rejects. The request "
-                "and nearby text go to the AI model. Needs the browser editor and the editor assistant. OFF by "
-                "default. Takes effect on the next request."
             ),
         },
         "artifact_static_previews": {
@@ -9180,6 +9163,8 @@ async def get_server_config_overlay(
         for section in _EDITABLE_SECTIONS
         if isinstance(raw.get(section), dict) and _project_partial_section(section, raw[section])
     }
+    _hide_retired_keys(sections)
+    sections = {section: patch for section, patch in sections.items() if patch}
     log_safe(
         user_id=user.get("id"),
         action="server_config.read",
@@ -9190,6 +9175,7 @@ async def get_server_config_overlay(
         "sections": sections,
         "editable_sections": list(_EDITABLE_SECTIONS),
         "omitted_keys": sorted(omitted),
+        "retired_keys": sorted(".".join(path) for path in _RETIRED_CONFIG_KEYS),
     }
 
 
@@ -9292,6 +9278,18 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("data_source", "keboola", "skip_unchanged"): (
         "it was retired in 1.4 and is ignored; skipping unchanged Keboola tables is the per-table "
         "`on_change` refresh mode now. Send null to remove a leftover value."
+    ),
+    ("features", "artifact_editor_assistant"): (
+        "it is ignored; the Agnes assistant in the browser editor is covered by features.artifact_web_editor. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "artifact_editor_diagrams"): (
+        "it is ignored; diagrams in the browser editor are covered by features.artifact_web_editor. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "artifact_editor_message_routing"): (
+        "it is ignored; the message box in the browser editor is covered by features.artifact_web_editor. "
+        "Send null to remove a leftover value."
     ),
     ("data_source", "bigquery", "enforcement_mode"): (
         "it is ignored; BigQuery enforcement is set on each BigQuery source connection and, per table, "

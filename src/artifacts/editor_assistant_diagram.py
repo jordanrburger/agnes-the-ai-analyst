@@ -89,9 +89,12 @@ def generate(
     instruction: str,
     selection_markdown: str | None = None,
     context_markdown: str = "",
+    check_revision: bool = True,
+    routing_turn_id: str | None = None,
+    routed: str | None = None,
 ) -> dict:
-    row = core._authorize(svc, user_id, working_copy_id, diagrams=True)
-    if int(row["revision"]) != int(base_revision):
+    row = core._authorize(svc, user_id, working_copy_id)
+    if check_revision and int(row["revision"]) != int(base_revision):
         raise StaleRevision(
             f"the working copy is at revision {row['revision']}, not {base_revision}",
             hint="the document changed since the request was made; ask again",
@@ -134,22 +137,25 @@ def generate(
         action=ACTION,
         from_comment=False,
         followup=False,
-        diagrams=True,
         timeout_s=TIMEOUT_SECONDS,
         call_attempts=MAX_ATTEMPTS,
     )
     try:
         reply, figure, _caption = _parse(result)
     except ProposalRejected as exc:
-        core._emit_assist(row, user_id, detail["turn_id"], ACTION, False, "invalid")
+        core._emit_assist(
+            row, user_id, detail["turn_id"], ACTION, False, "invalid", routing_turn_id=routing_turn_id, routed=routed
+        )
         raise core.rejection(exc, detail, model) from None
     if figure:
-        core.record_proposal(row, user_id, detail["turn_id"], ACTION, False)
+        core.record_proposal(
+            row, user_id, detail["turn_id"], ACTION, False, routing_turn_id=routing_turn_id, routed=routed
+        )
     return {
         "model": model,
         "turn_id": detail["turn_id"],
         "reply": reply,
         "figure_html": figure,
-        "base_revision": int(base_revision),
+        "base_revision": int(row["revision"]) if not check_revision else int(base_revision),
         "charged": detail["charged"],
     }

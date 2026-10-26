@@ -146,3 +146,33 @@ export const SendDisabled: Story = {
   },
   render: () => <Live sendDisabled />,
 }
+
+function BlockedDraftDemo() {
+  const [value, setValue] = useState('Make this paragraph friendlier')
+  return (
+    <div style={{ maxWidth: 720 }}>
+      <Composer
+        label="Ask Agnes"
+        placeholder="Ask Agnes anything…"
+        value={value}
+        onChange={setValue}
+        onSubmit={() => {}}
+        sendDisabled
+        hint="This proposal can no longer be changed, so this cannot be sent."
+      />
+    </div>
+  )
+}
+
+export const BlockedDraft: Story = {
+  args: { label: '', placeholder: '', value: '', onChange: () => {}, onSubmit: () => {} },
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'A typed draft that cannot be sent: Send stays blocked and the reason shows as text under the box, so keyboard and touch users read it too. The hint appears only while the draft is not empty.',
+      },
+    },
+  },
+  render: () => <BlockedDraftDemo />,
+}

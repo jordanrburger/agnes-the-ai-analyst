@@ -45,7 +45,12 @@ function mount(
     getReadiness: () => 'ready',
     getRevision: () => 1,
     applyRange: (change: RangeChange) => applyRange(editor, change, editorExtensions),
-    api: { assist, assistSummary, assistOutcome: vi.fn(async () => undefined) },
+    api: {
+      assist,
+      assistMessage: assist,
+      assistSummary,
+      assistOutcome: vi.fn(async () => undefined),
+    },
   } as unknown as EditorSlotContext
   return render(<AssistantPanel context={ctx} configured />)
 }
@@ -99,22 +104,11 @@ describe('the assistant panel as a chat', () => {
     expect(assist).toHaveBeenCalledTimes(1)
     expect(assist.mock.calls[0]?.[1]).toMatchObject({ message: 'friendlier\nplease' })
     expect(screen.getByRole('textbox', BOX)).toBeEnabled()
+    expect(screen.getByRole('textbox', BOX)).toHaveValue('')
     await userEvent.type(screen.getByRole('textbox', BOX), 'next')
     expect(screen.getByRole('textbox', BOX)).toHaveValue('next')
     expect(screen.getByRole('button', { name: 'Working' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Cancel waiting' })).toBeInTheDocument()
-  })
-
-  it('keeps a draft without a selection and blocks only Send', async () => {
-    const editor = open()
-    const assist = vi.fn()
-    mount(editor, assist)
-    const box = screen.getByRole('textbox', BOX)
-    await userEvent.type(box, 'make it friendlier{Enter}')
-    expect(assist).not.toHaveBeenCalled()
-    expect(box).toHaveValue('make it friendlier')
-    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
-    expect(screen.getByText(/select text in the document/i)).toBeInTheDocument()
   })
 
   it('keeps both questions and both replies after a reply-only follow-up', async () => {
@@ -195,13 +189,18 @@ describe('the assistant panel as a chat', () => {
     mount(editor, assist)
     select(editor, 'quick brown fox jumps')
     await proposal(assist)
-    assist.mockReturnValueOnce(new Promise(() => undefined))
+    let resolve!: (value: ReturnType<typeof answer>) => void
+    assist.mockReturnValueOnce(
+      new Promise((res) => {
+        resolve = res
+      }),
+    )
     await userEvent.type(screen.getByRole('textbox', FOLLOW), 'shorter please{Enter}')
     select(editor, 'lazy dog')
+    resolve(answer('Shorter.', 'swifter fox'))
     const log = within(screen.getByRole('log'))
-    const accept = screen.queryByRole('button', { name: 'Accept' })
-    const text = log.queryByText('swift fox leaps')
-    expect(Boolean(accept)).toBe(Boolean(text))
+    expect(await log.findByText('swifter fox')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Accept' })).toBeInTheDocument()
   })
 
   it('names the open summary, not the selection, as what a message acts on', async () => {
@@ -219,5 +218,36 @@ describe('the assistant panel as a chat', () => {
     select(editor, 'quick brown fox')
     expect(screen.getByText(/on the proposed summary/i)).toBeInTheDocument()
     expect(screen.queryByText(/quick brown fox/)).not.toBeInTheDocument()
+  })
+
+  it('shows the summary card with its bold and italic as elements', async () => {
+    const editor = open()
+    const assistSummary = vi.fn().mockResolvedValueOnce({
+      turn_id: 's1',
+      reply: 'Here is a summary.',
+      summary: 'About **the steam engine** and *its* fuel.',
+      base_revision: 1,
+      charged: 'settled',
+    })
+    mount(editor, vi.fn(), assistSummary)
+    await userEvent.click(screen.getByRole('button', { name: 'Add a summary at the top' }))
+    const bold = await screen.findByText('the steam engine')
+    expect(bold.tagName).toBe('STRONG')
+    expect(screen.getByText('its').tagName).toBe('EM')
+    expect(screen.queryByText(/\*/)).not.toBeInTheDocument()
+  })
+
+  it('keeps markup in a summary as literal text', async () => {
+    const editor = open()
+    const assistSummary = vi.fn().mockResolvedValueOnce({
+      turn_id: 's2',
+      reply: 'Here is a summary.',
+      summary: 'About <b>x</b> only.',
+      base_revision: 1,
+      charged: 'settled',
+    })
+    mount(editor, vi.fn(), assistSummary)
+    await userEvent.click(screen.getByRole('button', { name: 'Add a summary at the top' }))
+    expect(await screen.findByText('About <b>x</b> only.')).toBeInTheDocument()
   })
 })

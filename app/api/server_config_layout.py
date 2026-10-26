@@ -3353,16 +3353,6 @@ FIELDS: dict[str, _Field] = {
         "published. A shared agent only reaches what both people can open.",
         "control": "toggle",
     },
-    "features.artifact_editor_diagrams": {
-        "label": "Diagrams from the artifact editor assistant",
-        "area": "integrations",
-        "group": "Artifacts",
-        "tier": "advanced",
-        "help": "People ask the assistant in the browser editor to draw a labelled diagram, then accept or "
-        "reject it. The request, the selected text and a little nearby text go to the AI model. Needs the "
-        "browser editor and the editor assistant.",
-        "control": "toggle",
-    },
     "features.artifact_static_previews": {
         "label": "Static artifact previews",
         "area": "integrations",
@@ -3397,16 +3387,9 @@ FIELDS: dict[str, _Field] = {
         "group": "Artifacts",
         "tier": "advanced",
         "help": "People write and edit Markdown artifacts in the browser, with a private working copy, a preview, "
-        "slides and page settings (fonts and width). Agents keep publishing as before.",
-        "control": "toggle",
-    },
-    "features.artifact_editor_assistant": {
-        "label": "Assistant in the artifact editor",
-        "area": "integrations",
-        "group": "Artifacts",
-        "tier": "advanced",
-        "help": "People select text in the browser editor and ask Agnes to rewrite, shorten or formalize it, "
-        "then accept or reject the proposal. Needs the browser editor and an AI model.",
+        "slides and page settings (fonts and width), and Agnes assistance in the editor: rewrites, summaries, slides, "
+        "diagrams and a message box, which send the selected text and the document text to the AI model. Agents keep "
+        "publishing as before.",
         "control": "toggle",
     },
     "artifacts.editor_assistant.model": {
