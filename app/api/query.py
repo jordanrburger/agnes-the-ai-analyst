@@ -10,6 +10,7 @@ import math
 import os
 import re
 import time
+from collections.abc import Callable
 from typing import Any, Literal, NoReturn
 
 import duckdb
@@ -24,8 +25,8 @@ from app.api.access_policy_http import assert_no_empty_policy_mapping
 # the handler (reaches the patched attribute on each call). Same for
 # get_bq_access — sibling module, dep direction doesn't matter (both are
 # leaves under app.api).
-from app.api.v2_quota import QuotaExceededError, _build_quota_tracker
-from app.api.v2_scan import _bq_dry_run_bytes, refuse_local_copy_in_passthrough
+from app.api.v2_quota import KIND_DAILY_BYTES, QuotaExceededError, _build_quota_tracker
+from app.api.v2_scan import _ESTIMATE_QUOTA_REASONS, _bq_dry_run_bytes, refuse_local_copy_in_passthrough
 from app.auth.access import is_unrestricted_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
@@ -39,6 +40,7 @@ from connectors.bigquery.access import (
     bq_query_parameters_from_policy_params,
     get_bq_access,
     run_bq_query_to_arrow,
+    run_bq_query_to_arrow_stream,
 )
 from connectors.bigquery.labels import job_labels_for
 from connectors.internal.access import (
@@ -5569,6 +5571,7 @@ def _execute_policied_remote_bq(
     job_info_out: dict | None = None,
     dry_run_set: list | None = None,
     dry_run: bool = False,
+    consume: Callable[[Any], Any] | None = None,
 ):
     """Execute a query that touches a policied `query_mode='remote'` table
     directly against the BigQuery jobs API (§7.1) -- never through the
@@ -5629,6 +5632,13 @@ def _execute_policied_remote_bq(
                 max_bytes_billed=max_bytes_billed,
                 timeout_s=timeout_s,
             )
+        elif consume is not None:
+            table, _job_info = run_bq_query_to_arrow_stream(
+                bq,
+                bq_sql,
+                query_parameters=query_parameters,
+                labels=labels,
+            )
         else:
             table, _job_info = run_bq_query_to_arrow(
                 bq,
@@ -5637,6 +5647,8 @@ def _execute_policied_remote_bq(
                 labels=labels,
                 timeout_s=timeout_s,
             )
+        if consume is not None:
+            table = consume(table)
     except (BqQueryTimeout, SourceAccessRefusal):
         raise
     except Exception as exc:
@@ -5660,6 +5672,7 @@ def _materialize_databricks_select(
     quota,
     policied_table_ids,
     policy_info: dict | None,
+    estimate_only: bool = False,
 ):
     """Materialize a Databricks SELECT to a full ``pyarrow.Table`` for
     ``agnes snapshot create --from-query``.
@@ -5699,6 +5712,8 @@ def _materialize_databricks_select(
     _audit_uid, _audit_email = _identity_for_audit(user)
     user_id = _audit_email or _audit_uid or "anon"
     try:
+        if estimate_only:
+            return _estimate_databricks_select(plan, quota=quota, user_id=user_id)
         with quota.acquire(user=user_id):
             table = execute_scan_to_arrow(
                 plan["sql"],
@@ -5718,7 +5733,7 @@ def _materialize_databricks_select(
         raise HTTPException(
             status_code=429,
             detail={
-                "reason": "concurrent_scans_exceeded",
+                "reason": _ESTIMATE_QUOTA_REASONS.get(exc.kind, "concurrent_scans_exceeded"),
                 "kind": exc.kind,
                 "current": exc.current,
                 "limit": exc.limit,
@@ -5727,6 +5742,87 @@ def _materialize_databricks_select(
         )
     except DatabricksRemoteError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.detail())
+
+
+@dataclasses.dataclass(frozen=True)
+class RemoteSelectEstimate:
+    engine: str
+    scan_bytes: int | None
+    result_rows: int | None = None
+
+
+def _estimate_databricks_select(plan: dict, *, quota, user_id: str) -> RemoteSelectEstimate:
+    from app.api.v2_scan import _databricks_estimate_timeout_s
+    from connectors.databricks.remote import execute_scan_to_arrow
+
+    count_sql = f"SELECT COUNT(*) AS n FROM ({terminate_subquery_body(plan['sql'])}) AS _agnes_estimate"
+    quota.check_daily_budget(user=user_id)
+    quota.check_daily_estimates(user=user_id)
+    with quota.acquire(user=user_id):
+        quota.record_estimate(user=user_id)
+        counted = execute_scan_to_arrow(
+            count_sql,
+            settings=plan["settings"],
+            cap_bytes=0,
+            timeout_s=_databricks_estimate_timeout_s(),
+            parameters=plan.get("parameters") or None,
+        )
+    quota.record_bytes(user=user_id, n=int(counted.nbytes or 0))
+    values = counted.column("n").to_pylist() if counted.num_rows else []
+    return RemoteSelectEstimate(engine="databricks", scan_bytes=None, result_rows=int(values[0] or 0) if values else 0)
+
+
+def _estimate_remote_select(
+    sql: str,
+    user,
+    bq,
+    conn,
+    allowed,
+    *,
+    engine: str | None,
+    dry_run_set: list,
+    name_lookups: list,
+    policied_table_ids: list,
+    bq_routing,
+    attach_engine: str | None = None,
+) -> RemoteSelectEstimate:
+    if not (dry_run_set or engine == "bigquery"):
+        if attach_engine:
+            return RemoteSelectEstimate(engine=attach_engine, scan_bytes=None)
+        return RemoteSelectEstimate(engine="local", scan_bytes=0)
+    _assert_googlesql_reading_agrees(sql)
+    labels = job_labels_for(user, "scan")
+    with bq_references.statement_scope():
+        _execution_sql, did_rewrite, _billing_project, _inner_sql = bq_routing.execution_plan()
+        if did_rewrite and policied_table_ids:
+            try:
+                bq_sql, policy_params, substituted = _bq_policied_execution_sql(
+                    sql, user, bq, name_lookups=name_lookups
+                )
+                _assert_policy_substitution_complete(policied_table_ids, substituted)
+            except PolicyNameCollision as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail={"reason": "policy_name_collision", "table": exc.table_id, "fix": "rename your CTE"},
+                )
+            except PolicyIdentityUnresolvable:
+                raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+            except PolicyError as exc:
+                _raise_user_sql_policy_error(exc, sql, conn, user, allowed)
+            query_parameters = bq_query_parameters_from_policy_params(policy_params)
+            from connectors.bigquery import delegated as _sa_bq
+
+            if not isinstance(bq, _sa_bq.UserBqAccess):
+                bq_references.assert_service_statement(
+                    user, bq, bq_sql, labels=labels, query_parameters=query_parameters
+                )
+            dry_run = bq_references.service_dry_run(bq, bq_sql, labels=labels, query_parameters=query_parameters)
+            return RemoteSelectEstimate(engine="bigquery", scan_bytes=int(dry_run.bytes))
+        rewritten = _rewrite_user_sql_for_bq_dry_run(sql, name_lookups, bq.projects.data)
+        return RemoteSelectEstimate(
+            engine="bigquery",
+            scan_bytes=int(_bq_dry_run_bytes(bq, rewritten, user=user, agent_name="scan")),
+        )
 
 
 def _arrow_table_to_rows(table, limit: int, max_bytes: int) -> tuple[list, list, bool]:
@@ -6248,6 +6344,44 @@ def _check_daily_budget_http(quota, user_id: str) -> None:
         )
 
 
+def _quota_exceeded_http(exc: QuotaExceededError) -> HTTPException:
+    if exc.kind == KIND_DAILY_BYTES:
+        return HTTPException(
+            status_code=429,
+            detail={
+                "reason": "daily_byte_cap_exceeded",
+                "kind": exc.kind,
+                "current": exc.current,
+                "limit": exc.limit,
+                "retry_after_seconds": exc.retry_after_seconds,
+            },
+        )
+    return _concurrent_slot_http(exc)
+
+
+def _attach_backed_engine(sql: str, references) -> str | None:
+    from src.remote_engines import get_engine
+    from src.repositories import table_registry_repo
+
+    masked = _mask_comments_for_path_scan(sql)
+    if SF_PATH.search(masked):
+        return "snowflake"
+    if KBC_PATH.search(masked):
+        return "keboola"
+    try:
+        rows = table_registry_repo().list_all()
+    except Exception:
+        return None
+    for row in rows:
+        source_type = str(row.get("source_type") or "")
+        if (row.get("query_mode") or "") != "remote" or not source_type or get_engine(source_type) is not None:
+            continue
+        name = str(row.get("name") or "").lower()
+        if name and references(name):
+            return source_type
+    return None
+
+
 def _concurrent_slot_http(exc: QuotaExceededError) -> HTTPException:
     return HTTPException(
         status_code=429,
@@ -6276,7 +6410,17 @@ def _snapshot_sql_prelude(sql: str | None) -> tuple[str, str]:
     return sql, sql_lower
 
 
-def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict | None = None):
+def run_remote_select_to_arrow(
+    conn,
+    user,
+    sql,
+    bq,
+    quota,
+    *,
+    policy_info: dict | None = None,
+    estimate_only: bool = False,
+    consume: Callable[[Any], Any] | None = None,
+):
     """Materialize a raw SELECT against a remote engine into an Arrow table (#616).
 
     Databricks statements branch out early to ``_materialize_databricks_select``
@@ -6384,6 +6528,7 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
                 quota=quota,
                 policied_table_ids=policied_table_ids,
                 policy_info=policy_info,
+                estimate_only=estimate_only,
             )
             # `None` means the planner declined because the experimental Unity
             # Catalog ATTACH gave DuckDB a local view for every referenced row.
@@ -6393,7 +6538,7 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
             # unsupported-engine refusal below, so the ATTACH path — the one
             # case this branch exists to let through — was rejected.
             if _dbx_table is not None:
-                return _dbx_table
+                return consume(_dbx_table) if consume is not None else _dbx_table
             local_gate.enforce()
             _engine = None
         if _engine is not None and _engine != "bigquery":
@@ -6450,6 +6595,20 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
             _bq_rows = _bigquery_rows_in(_bq_referenced) or referenced_remote_rows(sql, sql_lower).get("bigquery", [])
             refuse_local_copy_in_passthrough(user, _bq_rows)
             _assert_service_catalog_names(user, sql, conn)
+        if estimate_only:
+            return _estimate_remote_select(
+                sql,
+                user,
+                bq,
+                conn,
+                allowed,
+                engine=_engine,
+                dry_run_set=dry_run_set,
+                name_lookups=name_lookups,
+                policied_table_ids=policied_table_ids,
+                bq_routing=bq_routing,
+                attach_engine=_attach_backed_engine(sql, references),
+            )
         quota.check_daily_budget(user=user_id)
         with bq_references.statement_scope(), quota.acquire(user=user_id):
             # Dry-run the rewritten SQL purely to bill the user's daily byte
@@ -6511,6 +6670,7 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
                         name_lookups=name_lookups,
                         labels=job_labels_for(user, "query"),
                         expected_ids=policied_table_ids,
+                        consume=consume,
                     )
                 except PolicyNameCollision as exc:
                     raise HTTPException(
@@ -6571,7 +6731,7 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
                             # `bq.projects.billing` (quota_project_id), matching the
                             # billing_project the extension path passes as
                             # bigquery_query()'s first arg.
-                            table, _job_info = run_bq_query_to_arrow(
+                            table, _job_info = (run_bq_query_to_arrow_stream if consume else run_bq_query_to_arrow)(
                                 bq,
                                 inner_sql,
                                 labels=job_labels_for(user, "query"),
@@ -6602,6 +6762,8 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
                                 table = analytics.execute(policy_rewritten_sql).arrow()
                         else:
                             raise
+                    if consume is not None:
+                        table = consume(table)
                 except HTTPException:
                     # Don't re-wrap structured rejections raised below (RBAC,
                     # SELECT-only, registry) — let them propagate.

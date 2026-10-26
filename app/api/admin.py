@@ -6638,6 +6638,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "features": {
+        "access_policy_remote_surfaces": {
+            "kind": "bool",
+            "default": _flag_default("features", "access_policy_remote_surfaces", False),
+            "hint": (
+                "Access policies on Preview data and `agnes snapshot create` for live (remote) tables: a "
+                "policied BigQuery or Databricks table is read through the same policied execution "
+                "`agnes query` uses, and a snapshot estimate with `from_query` prices that statement. OFF refuses "
+                "a non-admin's preview or snapshot of a policied live table, as before."
+            ),
+        },
         "quiet_telemetry": {
             "kind": "bool",
             "default": _flag_default("features", "quiet_telemetry", False),

@@ -490,11 +490,19 @@ def _is_storage_read_denied(exc: BaseException) -> bool:
     return "readsessions" in str(exc) or "PERMISSION_DENIED" in str(exc)
 
 
+def _translating_batches(batches, projects):
+    try:
+        yield from batches
+    except Exception as e:
+        raise translate_bq_error(e, projects, bad_request_status="client_error")
+
+
 def run_bq_query_to_arrow_stream(
     bq: BqAccess,
     sql: str,
     *,
     labels: dict[str, str] | None = None,
+    query_parameters: list | None = None,
 ) -> tuple[pa.Table | pa.RecordBatchReader, dict]:
     """Like :func:`run_bq_query_to_arrow`, but hand the result back as a
     ``RecordBatchReader`` that downloads batch by batch.
@@ -514,7 +522,7 @@ def run_bq_query_to_arrow_stream(
     from google.cloud import bigquery
 
     client = bq.client()  # raises BqAccessError(bq_lib_missing/auth_failed) — propagates
-    job_config = bigquery.QueryJobConfig(labels=labels or {})
+    job_config = bigquery.QueryJobConfig(labels=labels or {}, query_parameters=query_parameters or [])
     try:
         job = client.query(sql, job_config=job_config)
         rows = job.result()
@@ -530,7 +538,9 @@ def run_bq_query_to_arrow_stream(
         if first is None:
             result: pa.Table | pa.RecordBatchReader = job.to_arrow(create_bqstorage_client=False)
         else:
-            result = pa.RecordBatchReader.from_batches(first.schema, itertools.chain([first], batches))
+            result = pa.RecordBatchReader.from_batches(
+                first.schema, _translating_batches(itertools.chain([first], batches), bq.projects)
+            )
     except Exception as e:
         raise translate_bq_error(e, bq.projects, bad_request_status="client_error")
 
