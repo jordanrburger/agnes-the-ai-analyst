@@ -56,6 +56,7 @@ from app.services.agent_activity import RunStates
 from app.services.agent_attention_notify import resolve_schedule_attention
 from app.services.journey import mark_journey
 from app.services.library_sharing import withdraw_pending_shares
+from src.agent_instruction_history import RevisionMeta
 from src.agent_tool_preflight import run_start_toolset, tools_unavailable_to_caller
 from src.corporate_memory.explicit_capture import SuggestRefused, suggest_memory_note
 from src.corporate_memory.notebook import notebook_reader, notebook_scope
@@ -1086,6 +1087,7 @@ async def create_agent(
                 knowledge=json.dumps(payload.knowledge) if payload.knowledge is not None else None,
                 plugins=json.dumps(payload.plugins) if payload.plugins is not None else None,
                 surfaces=json.dumps(payload.surfaces) if payload.surfaces is not None else None,
+                revision=RevisionMeta(by=user["id"]),
             )
             break
         except (duckdb.ConstraintException, duckdb.TransactionException, sa_exc.IntegrityError):
@@ -2033,7 +2035,7 @@ async def update_agent(
         )
 
     if updates:
-        agents_repo().update(agent_id, **updates)
+        agents_repo().update(agent_id, revision=RevisionMeta(by=user["id"]), **updates)
         _audit(user["id"], "agent.update", agent_id, {"fields": sorted(updates)})
         if updates.get("memory_write_mode") and before.get("is_default") and use_pg():
             from app.chat.user_memory import set_personal_mode
@@ -2216,7 +2218,7 @@ def _plugin_visible(plugin_id: str, user: dict, conn: duckdb.DuckDBPyConnection)
 
 class DroppedKind(BaseModel):
     type: str = Field(
-        description="What was left out: data_package, memory_domain, collection, connection, skill, or missing (attached but no longer exists)."
+        description="What was left out: data_package, memory_domain, collection, table, connection, skill, or missing (attached but no longer exists)."
     )
     count: int
 
@@ -2289,6 +2291,12 @@ async def duplicate_agent(
             kept_connections.append(connection_id)
         else:
             _leave_out("connection")
+    kept_tables: list[str] = []
+    for table_id in dict.fromkeys(r["item_id"] for r in scope if r["item_type"] == "table"):
+        if first_inaccessible_data_item(user["id"], [("table", table_id)]) is None:
+            kept_tables.append(table_id)
+        else:
+            _leave_out("table")
 
     is_owner = row["owner_user_id"] == user["id"]
     status = "draft" if is_owner and row.get("status") == "draft" else "ready"
@@ -2316,6 +2324,9 @@ async def duplicate_agent(
         user=user,
         conn=conn,
     )
+    if kept_tables:
+        copy_scope = [(r["item_type"], r["item_id"]) for r in agents_repo().get_scope(created["id"])]
+        agents_repo().set_scope(created["id"], copy_scope + [("table", t) for t in kept_tables], granted_by=user["id"])
     _audit(user["id"], "agent.duplicate", created["id"], {"source_agent_id": agent_id, "dropped": dropped})
     return DuplicatedAgentOut(
         id=created["id"],

@@ -541,6 +541,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/me/home/pins/order": "home.pin.reorder",
     "DELETE /api/me/home/pins/{pin_id}": "home.pin.remove",
     "PUT /api/v1/agents/{agent_id}/instruction-artifact": "agent.instructions.bind_artifact",
+    "POST /api/v1/agents/{agent_id}/instruction-revisions/{revision_id}/restore": "agent.instructions.restore",
     "DELETE /api/v1/agents/{agent_id}/instruction-artifact": "agent.instructions.unbind_artifact",
     "PUT /api/v1/agents/{agent_id}/voice-settings": "agent.voice_settings.update",
     "POST /api/v1/agents/{slug}/voice/ticket": "voice.call.ticket",
@@ -1888,15 +1889,6 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.data_apps_proxy --
     "GET /api/data-apps-tls-check": "exempt:health",
     "GET /apps/{slug}": "exempt:ui_support",
-    # High-frequency asset-fetch catch-all — stays exempt on purpose, even
-    # though a subdomain-routed request lands on this SAME route template
-    # after `DataAppSubdomainMiddleware` rewrites the path. That middleware
-    # already writes its own windowed `data_app.access` row directly (Wave 2
-    # — Task 3, see app/data_apps_subdomain.py) BEFORE routing, independent
-    # of this map. Declaring "data_app.access" here instead would make the
-    # read-path fallback re-emit an UNWINDOWED row on every within-window
-    # repeat and on every direct (non-subdomain) `/apps/<slug>/...` hit,
-    # defeating the whole point of the TTL dedup.
     "GET /apps/{slug}/{path:path}": "exempt:noise",
     # -- app.api.data_packages --
     "GET /api/admin/data-packages": "exempt:ui_support",
@@ -2100,6 +2092,8 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.prompts --
     "GET /api/admin/agents/{agent_id}/prompt-binding": "exempt:ui_support",
     "GET /api/v1/agents/{agent_id}/instruction-artifact": "exempt:ui_support",
+    "GET /api/v1/agents/{agent_id}/instruction-revisions": "agent.instructions.read",
+    "GET /api/v1/agents/{agent_id}/instruction-revisions/{revision_id}": "agent.instructions.read",
     "GET /api/v1/agents/{agent_id}/voice-settings": "exempt:ui_support",
     "GET /api/v1/voice/calls/current": "voice.call.current_read",
     "GET /api/admin/agents/prompt-bindings": "exempt:ui_support",
@@ -2560,13 +2554,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/design-systems/{ref}": "exempt:ui_support",
     "GET /api/admin/design-systems/examples": "exempt:ui_support",
     # -- app.api.artifacts_reader (host) --------------------------------
-    # Spec §17 decides this whole surface: reader-host page views are
-    # `exempt:noise`, counted by statistics rather than by one audit row per
-    # anonymous view -- a published link is meant to be read by many people
-    # many times, and a row each would drown the trail that matters. That
-    # covers every representation of the document (the page, /raw, a specific
-    # version, the review frame, the Markdown export): they are all the same
-    # act of reading one link.
     "GET /_pub/p/{share_id}": "exempt:noise",
     "GET /_pub/p/{share_id}/raw": "exempt:noise",
     "GET /_pub/p/{share_id}/v/{number}": "exempt:noise",

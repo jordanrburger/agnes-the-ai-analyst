@@ -1011,7 +1011,10 @@ def usage_app(
         typer.echo(json_lib.dumps(body, indent=2, default=str))
         return
     if not body.get("usage_tracking"):
-        typer.echo(f"Usage tracking is off for {slug}. Turn it on with: agnes app set {slug} --usage-tracking")
+        typer.echo(
+            f"Usage tracking is off for {slug}, so nobody is listed by name. "
+            f"Turn it on with: agnes app set {slug} --usage-tracking"
+        )
     summary = body["summary"]
     typer.echo(f"Opens (last {body['days']} days): {summary['opens']}")
     typer.echo(f"Unique viewers:  {summary['unique_viewers']}")
@@ -1022,6 +1025,8 @@ def usage_app(
     for entry in body["daily"]:
         if entry["opens"]:
             typer.echo(f"{entry['day']:12s} {entry['opens']:>6d} {entry['unique_viewers']:>8d}")
+    if not body["viewers"]:
+        return
     typer.echo(f"\n{'VIEWER':40s} {'OPENS':>6s} LAST OPENED")
     for viewer in body["viewers"]:
         label = viewer.get("email") or viewer["name"]
@@ -1248,7 +1253,7 @@ def set_settings(
     usage_tracking: bool | None = typer.Option(
         None,
         "--usage-tracking/--no-usage-tracking",
-        help="Record who opens the app and how often (off by default; owner and Admins read it with `agnes app usage`)",
+        help="Record who opens the app (off by default; owner and Admins read it with `agnes app usage`)",
     ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):

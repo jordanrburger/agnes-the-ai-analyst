@@ -873,6 +873,84 @@ evidence bound to its effective filters and its own `result_id`;
 cached and says so once it expired, never substituting the unfiltered
 snapshot.
 
+**Reader parameters of SQL entries.** Behind the `artifact_reader_parameters`
+rollout switch (`features.artifact_reader_parameters`, off by default, read on
+every call). A `sql` entry may declare `parameters` in the certified query
+format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
+`default`, `min`/`max` or `allowed`) and use them as `$name` placeholders:
+
+```json
+{"name": "gb_by_vertical",
+ "sql": "SELECT vertical, SUM(gb) AS gb FROM deals WHERE day BETWEEN $from AND $to GROUP BY 1",
+ "parameters": [
+   {"name": "from", "type": "date", "min": {"days_ago": 1095}, "default": {"days_ago": 30}},
+   {"name": "to", "type": "date", "min": {"days_ago": 1095}, "max": "today", "default": {"days_ago": 1}}]}
+```
+
+- **Declaration (publish).** `src/artifacts/reader_params.py` resolves the
+  relative date values (`"today"`, `{"days_ago": N}`) of `default`, `min` and
+  `max` with the UTC date, then the certified-query validator runs:
+  `parse_template` (placeholders only in value positions, so a value can never
+  become an identifier; no comments, no `?`, no dollar quotes) and
+  `check_declarations` (every placeholder declared, every declaration used).
+  On top of it every parameter needs a default (a default implies
+  `required: false`), every date parameter a `min`, and `from` and `to` go
+  together as dates with the default `from` not after the default `to`. The
+  SELECT-only guard and the remote-table refusal run on `dependency_sql` (the
+  template with `NULL` in every placeholder), at publish and on every
+  re-validation. The stored `queries.json` keeps the declaration as written, so
+  relative bounds move with the clock. With the switch off, publishing an entry
+  with `parameters` answers `422 feature_disabled`.
+- **Snapshot.** Refresh (both modes) and `Agnes.data` bind the defaults
+  (`LiveDataService._resolve_executable`), so a published report shows the
+  default range without a reader; table dependencies come from
+  `dependency_sql`. This holds with the switch off too.
+- **Reader runs.** `POST /p/{share}/data/{name}/runs` (and the authenticated
+  `POST /api/artifacts/{id}/data/{name}/runs`, `agnes artifact query --param`,
+  MCP `artifact_query(params=...)`) takes `{"params": {name: value}}`. Values
+  are typed as declared and never coerced; a date may be `"YYYY-MM-DD"`,
+  `"today"` or `{"days_ago": N}` (UTC); parameters left out take their
+  defaults. A malformed value, one outside `min`/`max`/`allowed`, an unknown
+  name or `from` after `to` answers `422` (`invalid_parameter_value`,
+  `parameter_out_of_range`, `parameter_not_allowed`, `unexpected_parameter`);
+  `filters`/`time_range` on such an entry answer `422 filters_not_allowed` and
+  `params` on any other entry `422 params_not_allowed`. Values are bound with
+  `certified_query.bind`, which renders each as a typed SQL literal and refuses
+  a bound statement whose parse tree differs from the template's. The run uses
+  the filtered-run engine (`FilteredRuns`, plan kind `params`): the same
+  `viewer`/`shared` principals (`viewer` runs inline as the reader, so table
+  grants and access policies apply; `shared` queues an `artifacts-filtered-run`
+  job under the data identity), the same in-flight lease, hourly budgets,
+  daily refresh cap, cache-size ledger and serve-time re-checks (data
+  generation, manifest hash, the switch, the identity's table grants and
+  policy revisions, the viewer security hold). The cache key is made of the
+  instance, artifact, query, manifest hash, data mode and generation, effective
+  principal, the resolved typed values and the row and size caps; a `shared`
+  result therefore serves every reader who picks the same range. The result
+  echoes the resolved values as `filters.params` and is `unverified`
+  `sql_entry`: own SQL, never a Verified number. With the switch off a run
+  with `params` answers `404 feature_disabled`.
+- **Manifest.** `GET /p/{share}/data` lists each such entry's `parameters` with
+  bounds and defaults resolved for today (omitted when the switch is off);
+  `<agnes-time-filter>` reads them to bound its Custom From/To inputs and to
+  decide which components take a period (a SQL entry with `from` and `to`, or a
+  metric entry with `reader_time_range`). A preset "Last N days" is sent as
+  `{"last_days": N}` to a metric entry and as `{"from": {"days_ago": N}, "to":
+  {"days_ago": 1}}` to a SQL entry, the same N whole days; a custom To is
+  inclusive for a SQL entry and is sent as the next day to a metric entry,
+  whose range is half-open. `scope="report"` drives every component on the
+  page whose query takes a period and is applied to components connected
+  later. The reader-host manifest carries `reader_parameters` (the switch);
+  while it is off the time filter offers no Custom range, `scope="report"`
+  drives nothing and a metric entry's "Filtered by period" note keeps the
+  half-open end it showed before, so the switch gates every new reader-side
+  behaviour. A run with an empty `params` is refused (`422 no_filters`), as
+  an empty metric filter is: the defaults alone are the published result.
+- **Artifacts or Apps.** A read-only report whose readers pick values the
+  author declared (a period, a region from a fixed list) is an artifact with
+  reader parameters; a hosted data app is for free-form input, write-back or
+  logic the SQL cannot express.
+
 **Viewer evidence.** Every successful `viewer` query is kept as one result
 record in that reader's cache entry, the same record the data response is cut
 from, so rows are stored once. The record has a random `result_id` (also
@@ -1540,7 +1618,11 @@ the caller may see), head version, age and last update, and **opens** — total 
 and distinct readers from the readership table below. Opens show only when
 readership is on for that artifact and the caller may see readership
 (owner, manager or admin); otherwise the cell is "—" and an `opens` sort
-places the row last rather than revealing its rank.
+places the row last rather than revealing its rank. With the `open_counts`
+switch on, every artifact's opens are counted and every row carries them, for
+every caller who can list it (an agent or co-session acting for a person
+included), whatever the artifact's readership setting — see
+[Open counts for every artifact](#open-counts-for-every-artifact).
 
 ### Personal labels (My labels)
 
@@ -1861,6 +1943,50 @@ open. The detail page renders these as four tiles (total opens, unique
 readers, anonymous opens, last opened) over the per-reader table. Not
 separately audited beyond the route's own read posture, since it exposes
 nothing an owner/manager could not already infer from the artifact itself.
+
+### Open counts for every artifact
+
+Behind the rollout switch `open_counts` (`features.open_counts`, off by
+default, #5398). With it on, the reader host records every open of every
+artifact, whatever `readership_enabled` says, with the same 15-minute window
+per reader. Each `artifact_reads` row carries `named`: whether readership was
+on when the open was recorded (rows from before migration 0401 are `true`).
+An admin's view-as open is never recorded as the viewed-as person's read.
+
+- **Counts include every open.** While the switch is on, `summary` (`total`,
+  `readers`, `anonymous`, `by_version`) and the artifacts list's
+  `opens_total` / `opens_unique` count every row, named or not.
+- **Names only with readership on.** The per-reader table (`readers`) and
+  `recent` list only `named` rows, so a person who opened the artifact while
+  readership was off is never shown by name, even after the owner turns it
+  on. The tiles can therefore count more readers than the table lists.
+- **The `read` webhook** fires only for a named open.
+
+With the switch off everything is as before: an open is recorded only while
+readership is on, the counts include only named rows (so opens recorded while
+the switch was on drop out again), and the list shows opens only to the
+owner, managers and admins.
+
+Cost: every signed-in reader now adds a row per artifact per 15 minutes, and
+the list computes each matched artifact's counts from these rows. On a
+measured local instance with 2,000 artifacts and a million rows the list
+query took about 0.6 s. Nothing prunes `artifact_reads` yet; a per-day rollup
+is the remedy if an instance grows that far.
+
+### Audit of opens
+
+A signed-in reader opening an artifact on the reader host (the routes that
+record reads: `GET /p/{share_id}`, `/raw`, `/v/{number}`, `/review`,
+`/review/frame`) writes `artifact.view`: the reader's user id,
+`resource` `artifact:<artifact id>`,
+`params` `{version, route}` (`route` is `page`, `raw` or `review`) and the
+client IP from the request. At most one row per user per artifact per
+15 minutes, counted per server process (`WindowedAuditGate`, like
+`data_app.access`), whichever route the reader used. An anonymous
+public-link visitor and an admin's view-as open write none. Not behind a
+switch, and independent of readership and `open_counts`. The reader-host
+routes themselves stay `exempt:noise` in the route posture, so a request
+writes no second, per-request row.
 
 ## Webhooks
 
@@ -3399,8 +3525,8 @@ text beside it, and Accept replaces the range as one undoable step.
   `reply` is plain text and `operation` is null when the model only answered.
 - **Conversation**: a proposal can be refined. The request then also carries
   `history: [{instruction, reply, proposal_markdown}]`, oldest first, at most 6
-  turns and 12000 characters in total (instruction at most 500, reply 600, proposal
-  8000 characters each); anything over answers `400 assist_history_invalid` before
+  turns and 60000 characters in total (instruction at most 500, reply 600, proposal
+  20000 characters each); anything over answers `400 assist_history_invalid` before
   anything is reserved. `selection` stays the ORIGINAL selection: the proposal is
   validated against it, never against a proposal in the history, and the history is
   sent as fenced `<history>` data (the tags are escaped like the others) with a system
@@ -3465,15 +3591,12 @@ text beside it, and Accept replaces the range as one undoable step.
   `document_too_costly`) before anything is reserved: a prefix is never summarised. A
   blank document answers `400 invalid_content`. The text travels as data inside
   `<document>` with the prompt's own tags neutralised. The model answers `{reply,
-  summary}`; `summary` must be exactly one paragraph of at most 600 characters whose only
-  formatting is bold or italics. The server parses it and answers `422 proposal_rejected`
-  (charged) for a heading, list, table, quote, second paragraph, link, bare web address,
-  image, code, HTML, hard line break, strikethrough, control character, `javascript:`-style
-  text or any character reference other than `&amp;`, `&lt;` and `&gt;`; soft line wraps
-  become spaces and those three references are decoded. The editor also refuses to insert a
-  paragraph that parses to anything but plain text with bold or italics. An empty `summary`
-  is a reply only (the model is told to reply instead when the document already opens
-  with a summary). A refinement ("shorter") sends `message` with the earlier turns in
+  summary}`; `summary` is Markdown of any shape the request
+  asks for (by default one short paragraph), at most 20000 characters, validated by the
+  same firewall as every other editor assistant text. The server answers `422
+  proposal_rejected` (charged) when it holds the things listed under Proposal checks;
+  character references other than `&amp;`, `&lt;` and `&gt;` are decoded once. An empty
+  `summary` is a reply only. A refinement ("shorter") sends `message` with the earlier turns in
   `history` (both or neither), checked like `/assist` history. The summary goes at the
   start of the body, after the header and straight after a leading level-one heading
   (leading slide breaks are skipped, so it never lands before a break); in Slides mode
@@ -3487,20 +3610,32 @@ text beside it, and Accept replaces the range as one undoable step.
   selection_markdown?, context_markdown?, base_revision}`: the request (500 characters),
   the selected text if any (6,000) and the text near the insertion point (2,000) travel as
   tagged data to the configured model provider. The model answers `{reply, caption, svg}`
-  with at most 6,000 output tokens; the reservation is the same dearest-tier worst case as
-  elsewhere (three attempts with the truncation escalation, so 42,000 output tokens), and a
-  model whose worst case passes the daily limit answers `429 daily_limit` before any call.
+  with at most 16,000 output tokens and a 150 second budget per call; the reservation is
+  the dearest-tier worst case of two attempts (so 32,000 output tokens, and the repair turn
+  reserves its own from its longer prompt), and a model whose worst case passes the daily
+  limit answers `429 daily_limit` before any call. The prompt asks for a drawing, diagram or
+  illustration in whatever style the request names: the only rules are the sanitizer's, and
+  its element and attribute lists are written into the prompt from the sanitizer's own tables
+  so they cannot drift.
   `src/artifacts/diagram_svg.py` is the security boundary: the SVG is size-checked
-  (60,000 bytes) and parsed with `defusedxml` (DTD, entities and external references
+  (200,000 bytes) and parsed with `defusedxml` (DTD, entities and external references
   forbidden; comments, processing instructions and namespace prefixes refused), then
-  checked against an element allowlist (`svg g defs title desc path rect circle ellipse
-  line polyline polygon text tspan marker`) and a value-checked attribute allowlist
-  (numbers finite and bounded, colours as hex or a short name list, `transform` limited to
-  translate/scale/rotate/matrix, marker references only to a marker of the same drawing,
-  no `style`, `class`, `href`, event handler or namespaced attribute), at most 1,500
-  elements, depth 12 and 8 KB per path, and rebuilt from the parsed tree; the model's bytes
-  are never passed through. Every `id` gets a random per-insert prefix and references are
-  rewritten, so two diagrams in one page never collide. A failing drawing answers `422
+  checked against a static profile: an element allowlist (shapes, text, `g defs symbol use
+  marker`, `linearGradient radialGradient stop pattern clipPath mask`, `filter` with
+  `feGaussianBlur feTurbulence feDisplacementMap feColorMatrix feOffset feBlend feComposite
+  feMerge feMergeNode feFlood feMorphology feDropShadow`, `title desc`) with attributes
+  defined per element and value-checked (numbers finite, colours as hex, `rgb()`, `hsl()` or
+  a CSS name, `transform` limited to translate/scale/rotate/skew/matrix), element nesting
+  rules, and typed references: `use href="#id"` and `url(#id)` in fill, stroke, filter,
+  clip-path, mask and marker attributes must name an element of the right kind in the same
+  drawing, and a reference cycle is refused. Never allowed: `script`, `style` and
+  `style=`, event handlers, animation, `foreignObject`, `image`, `feImage`, nested `svg`,
+  any external or namespaced reference. Cost bounds: 5,000 elements counting every `use`
+  expansion, depth 12, 8 KB per path, 32 filters of at most 16 steps applied at most 200
+  times, blur and morphology radius 50, turbulence octaves 6, displacement scale 500. The
+  SVG is rebuilt from the parsed tree; the model's bytes are never passed through. Every
+  `id` gets a random per-insert prefix and every reference is rewritten with it, so two
+  diagrams in one page never collide. A failing drawing answers `422
   proposal_rejected` (charged, the usage event stage is `invalid`, not `rejected`). The
   server assembles `<figure class="agnes-diagram" data-agnes-diagram="1"><figcaption>`
   caption (escaped) `</figcaption><svg ...>...</svg></figure>` with no blank line inside
@@ -3552,12 +3687,21 @@ text beside it, and Accept replaces the range as one undoable step.
   `artifacts.editor_assistant.model`. There are no tools: the selection, the
   text around it and the request travel as separate tagged data in the user
   message, and the rules on the system channel.
-- **Proposal checks** (`src/artifacts/editor_assistant.py`): types and lengths,
-  then the proposal is parsed with the builder's Markdown parser and refused
-  when it holds HTML (block or inline), any code block (Mermaid included),
-  front matter, a new horizontal rule, or a link or image destination the
-  selection did not already have (normalized scheme, host, path, query),
-  `data:` URIs included. The editor refuses selections with images, tables,
+- **Proposal checks** (`src/artifacts/editor_assistant_firewall.py`, shared by
+  rewrite, insert and summary): the text is parsed with the builder's Markdown parser
+  and refused when it holds HTML (block or inline, except the editor's own task
+  checkbox in its exact generated form), front matter, a footnote, a `mermaid` fence,
+  a control, surrogate, bidirectional override or isolate character or a Unicode tag
+  character, a character reference other than the three the editor keeps that does not
+  decode cleanly, or a horizontal rule at top level on a Slides page. Every link,
+  image, autolink, reference definition and linkified address that spells a scheme or
+  starts with `www.` must be a destination the person typed in the request (or an
+  earlier turn) or that the stored document already links to (compared after the
+  parser's own normalisation), links must be http, https or mailto and images http or
+  https, and `data:`, `javascript:`, `vbscript:` and `file:` are always refused.
+  Scheme-less bare names such as `README.md` or `example.com` are plain text. Code
+  blocks, first-level headings, repeated text and any number of blocks are allowed.
+  Output is capped at 20000 characters and 4000 output tokens (summary 1000). The editor refuses selections with images, tables,
   code or opaque blocks, and applies a proposal only when the mapped text is
   structurally identical to the text the request was made for and the document
   was not restored, rebased or reloaded in between.
@@ -3574,7 +3718,7 @@ text beside it, and Accept replaces the range as one undoable step.
   charged at the reserved amount (`unknown`, `charged: "unknown"`), and only a
   request that never reached the provider is released. Nothing moves `unknown` to
   `settled` later. One request per person and working copy at a time: `409
-  assist_in_progress` while a reservation is younger than 75 seconds.
+  assist_in_progress` while a reservation is younger than 100 seconds, longer than a text call may take (160 seconds for a drawing).
 - **Access**: before the answer is returned the user is read again (active,
   current admin status) and the Artifacts feature, both switches and
   working-copy ownership are rechecked; a failure answers `404` after the
@@ -5673,7 +5817,7 @@ a paused delivery is visible only on `/admin/server-config` and in
 
 All limits live under `artifacts.limits.*` (and
 `artifacts.design_systems.*`) in `instance.yaml` (the `artifacts:`
-section). Nine of them are also editable in `/admin/server-config` (or
+section). Ten of them are also editable in `/admin/server-config` (or
 `agnes admin config apply`) and are read on every call, so a save applies
 without a restart: `form_response_max_bytes` (1024 to 204800),
 `max_rows_per_query` (1 to 50000, the code ceiling on a query's own
@@ -5681,8 +5825,9 @@ without a restart: `form_response_max_bytes` (1024 to 204800),
 `viewer_results_per_query` (1 to 50),
 `viewer_query_concurrency_per_reader` (1 to 16),
 `viewer_query_concurrency_total` (1 to 64; see
-[Parallel per-reader refresh](#live-data)) and the three `max_filtered_*`
-caps (0 disables). `max_result_bytes` stops at 32 MiB because every read
+[Parallel per-reader refresh](#live-data)), `max_refreshes_per_day` and the
+three `max_filtered_*` caps (0 disables; every filtered run also counts
+against `max_refreshes_per_day`). `max_result_bytes` stops at 32 MiB because every read
 parses a result whole in server memory (about four to five times its
 size) and a per-reader result is also held in the coordination cache,
 once for the latest run and once per retained result. 32 MiB fits

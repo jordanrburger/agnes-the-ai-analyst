@@ -1,5 +1,7 @@
 import json
-import shlex
+import os
+import shutil
+import subprocess
 import sys
 from types import SimpleNamespace
 
@@ -8,6 +10,7 @@ import typer
 import yaml
 
 from cli.main import app
+from src.session_telemetry.folder import folder_fingerprint
 from tests._cli import CliRunner
 
 SERVER = "https://a.example.com"
@@ -547,16 +550,28 @@ def test_claude_reads_the_token_through_a_helper_script_not_the_cli(env):
     assert header_file.stat().st_mode & 0o777 == 0o600
     settings = json.loads((env.home / "claude" / "settings.json").read_text())
     assert settings["otelHeadersHelper"] == str(helper)
-    assert helper.read_text().splitlines() == [
-        "#!/bin/sh",
-        f"f={shlex.quote(str(header_file))}",
-        'if [ -r "$f" ] && cat "$f" 2>/dev/null; then',
-        "  exit 0",
-        "fi",
-        "echo 'No Agnes telemetry token for this server on this machine. Run: agnes telemetry enable' >&2",
-        "exit 1",
-    ]
     assert helper.stat().st_mode & 0o777 == 0o700
+    shell = [shutil.which("dash")] if shutil.which("dash") else [shutil.which("bash"), "--posix"]
+    folder = env.home / "Proj \u011bx" / "sub"
+    folder.mkdir(parents=True)
+    tools = env.home / "bin"
+    tools.mkdir()
+    (tools / "cat").symlink_to(shutil.which("cat"))
+
+    def headers_sent(path: str) -> dict:
+        done = subprocess.run([*shell, str(helper)], cwd=folder, env={"PATH": path}, capture_output=True, check=True)
+        assert done.stderr == b""
+        return json.loads(done.stdout)
+
+    token = {"Authorization": "Bearer SECRET-TOKEN"}
+    fingerprint = folder_fingerprint(os.path.realpath(folder))
+    assert headers_sent(os.environ["PATH"]) == {"X-Agnes-Folder": fingerprint, **token}
+    assert headers_sent(str(tools)) == {"X-Agnes-Folder": "unknown", **token}
+    header_file.unlink()
+    refused = subprocess.run([*shell, str(helper)], cwd=folder, capture_output=True, text=True, check=False)
+    assert refused.returncode == 1 and refused.stdout == ""
+    assert "Run: agnes telemetry enable" in refused.stderr
+    header_file.write_text(json.dumps(token))
     helper.chmod(0o600)
     rows = {row["stage"]: row for row in json.loads(run("status", "--json").stdout)["report"]}
     assert rows["claude-code"]["status"] == "no_token"

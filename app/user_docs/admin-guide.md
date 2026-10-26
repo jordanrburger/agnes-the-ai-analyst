@@ -348,8 +348,9 @@ instance in the instance's configuration, not in the settings page.
 ### See and tidy every app
 
 [Apps](/admin/apps) in the Content menu lists every app on the instance, whoever
-owns it, with its state, when it was last used, how often it was opened (when its
-owner switched on usage tracking) and whose data it reads. A row's menu has
+owns it, with its state, when it was last used, how often it was opened (for every
+hosted app when **Count opens of artifacts and apps** is on, otherwise only when
+its owner switched on usage tracking) and whose data it reads. A row's menu has
 **Transfer ownership…**, which moves the app and its drafts to another person,
 and **Delete…**. Transferring revokes the app's credentials, so it must be
 redeployed, and an app that reads data as its owner needs your confirmation
@@ -407,6 +408,14 @@ keeps its last numbers. Higher limits load reports faster but use more
 memory and CPU, so raise the total together with the server's size, and
 lower it if the server slows down or runs out of memory when many people
 open reports at once.
+
+**Refreshes per report per day** (`artifacts.limits.max_refreshes_per_day`,
+default 500), in the same place, caps how often one report's data may be
+refreshed in a day, all its readers together. Every run with a reader's own
+filters or date range counts as one, so a busy report with several queries
+reaches it sooner than you might expect; readers then see that the report hit
+its daily limit until the next day (UTC). Raise it for such reports, or set 0
+for no cap. The change applies from the next refresh without a restart.
 
 The **Restart processes** card on the same page restarts the scheduler,
 the worker, the API or the gateway without host access. Use it after a
@@ -636,7 +645,9 @@ each person's SharePoint permissions in every case:
   conversation export) show document passages from tool results;
 - a person who can read one document of a collection sees the collection's
   name, description and the list of SharePoint folders it covers;
-- an admin who paused admin mode still reads everything;
+- an admin who paused admin mode still reads everything, unless **Paused admin
+  mode also applies to reads** is on in Instance settings, in which case they
+  read documents as their groups allow while the pause lasts;
 - a document whose SharePoint origin is not proven follows only the
   collection rule.
 

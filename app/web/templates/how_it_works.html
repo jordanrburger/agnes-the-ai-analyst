@@ -94,9 +94,9 @@
 .aic-mode-tab-label { font-size: var(--fs-14-5, 14.5px); font-weight: var(--fw-600, 600); }
 .aic-mode-tab-sub { font-size: var(--fs-12, 12px); font-weight: var(--fw-500, 500); color: var(--ds-text-muted); }
 .aic-mode-tab:hover { color: var(--ds-text-primary); background: var(--ds-surface); }
-.aic-mode-tab.is-active, .aic-mode-tab.is-active:hover { background: var(--ds-primary); color: #fff; }
-.aic-mode-tab.is-active .aic-mode-tab-label { color: #fff; }
-.aic-mode-tab.is-active .aic-mode-tab-sub { color: rgba(255,255,255,.82); }
+.aic-mode-tab.is-active, .aic-mode-tab.is-active:hover { background: var(--ds-primary); color: var(--ds-primary-ink); }
+.aic-mode-tab.is-active .aic-mode-tab-label { color: var(--ds-primary-ink); }
+.aic-mode-tab.is-active .aic-mode-tab-sub { color: var(--ds-primary-ink); }
 .aic-mode-tab:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: -2px; }
 .aic-mode-panel { display: none; flex-direction: column; gap: 24px; padding: 24px; scroll-margin-top: calc(var(--app-header-height, 0px) + 24px); }
 .aic-mode-panel.is-active { display: flex; }
@@ -180,7 +180,7 @@
 .aic-step-tab:hover { color: var(--ds-text-primary); }
 .aic-step-tab-num { display: flex; align-items: center; justify-content: center; width: 19px; height: 19px; border-radius: 50%; background: var(--ds-surface); border: 1px solid var(--ds-border); font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); color: var(--ds-text-muted); }
 .aic-step-tab.is-active { background: var(--ds-surface); color: var(--ds-primary); font-weight: var(--fw-600, 600); box-shadow: 0 1px 2px rgba(0,0,0,.05); }
-.aic-step-tab.is-active .aic-step-tab-num { background: var(--ds-primary); border-color: var(--ds-primary); color: #fff; }
+.aic-step-tab.is-active .aic-step-tab-num { background: var(--ds-primary); border-color: var(--ds-primary); color: var(--ds-primary-ink); }
 .aic-step-tab:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 1px; }
 .aic-step-panel { display: none; }
 .aic-step-panel.is-active { display: block; }
@@ -225,7 +225,7 @@
 .aic-prompt { margin-top: 10px; font-family: var(--ds-font-mono, monospace); font-size: var(--fs-13, 13px); color: var(--ds-text-primary); background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: 8px; padding: 10px 12px; }
 
 /* ── CLI quick-install — one-click token → clipboard ─────────────── */
-.aic-oneclick { display: inline-flex; align-items: center; gap: 8px; margin-top: 6px; font-size: var(--fs-14, 14px); font-weight: var(--fw-600, 600); color: #fff; background: var(--ds-primary); border: 0; border-radius: 9px; padding: 11px 20px; cursor: pointer; transition: background var(--ds-motion-fast, .15s) var(--ds-ease-standard, ease), transform var(--ds-motion-fast, .15s) var(--ds-ease-standard, ease); }
+.aic-oneclick { display: inline-flex; align-items: center; gap: 8px; margin-top: 6px; font-size: var(--fs-14, 14px); font-weight: var(--fw-600, 600); color: var(--ds-primary-ink); background: var(--ds-primary); border: 0; border-radius: 9px; padding: 11px 20px; cursor: pointer; transition: background var(--ds-motion-fast, .15s) var(--ds-ease-standard, ease), transform var(--ds-motion-fast, .15s) var(--ds-ease-standard, ease); }
 .aic-oneclick .ui-ico { color: currentColor; }
 .aic-oneclick:hover { background: var(--ds-primary-dark, var(--ds-primary)); transform: translateY(-1px); }
 .aic-oneclick[disabled] { opacity: .7; cursor: wait; transform: none; }
@@ -263,7 +263,7 @@ a.aic-oneclick { text-decoration: none; }
 .setup-fallback-modal textarea { flex: 1; min-height: 260px; padding: 10px; border: 1px solid var(--ds-border); border-radius: 8px; background: var(--ds-surface-dim); color: var(--ds-text-primary); font-family: var(--ds-font-mono, monospace); font-size: var(--fs-12, 12px); resize: vertical; }
 .setup-fallback-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .setup-fallback-actions button { padding: 8px 16px; border: 1px solid var(--ds-border); border-radius: 8px; background: var(--ds-surface); color: var(--ds-text-primary); font-size: var(--fs-13, 13px); font-weight: var(--fw-500, 500); cursor: pointer; }
-.setup-fallback-actions button.primary { background: var(--ds-primary); border-color: var(--ds-primary); color: #fff; }
+.setup-fallback-actions button.primary { background: var(--ds-primary); border-color: var(--ds-primary); color: var(--ds-primary-ink); }
 
 /* Shared collapsible chevron (rotates on open) */
 .aic-chev { flex-shrink: 0; color: var(--ds-text-muted); transition: transform var(--ds-motion-fast, .15s) var(--ds-ease-standard, ease), color var(--ds-motion-fast, .15s) var(--ds-ease-standard, ease); }
@@ -516,7 +516,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
 /* ── #first-run — three beats ────────────────────────────────────── */
 .hiw-beats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 14px; }
 .hiw-beat { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 12px; padding: 15px; }
-.hiw-beat-n { width: 22px; height: 22px; border-radius: 50%; background: var(--ds-primary); color: #fff; display: flex; align-items: center; justify-content: center; font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-800, 800); margin-bottom: 9px; }
+.hiw-beat-n { width: 22px; height: 22px; border-radius: 50%; background: var(--ds-primary); color: var(--ds-primary-ink); display: flex; align-items: center; justify-content: center; font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-800, 800); margin-bottom: 9px; }
 .hiw-beat h3 { font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-700, 700); color: var(--ds-text-primary); margin: 0 0 4px; }
 .hiw-beat p { font-size: var(--fs-12-5, 12.5px); line-height: 1.5; color: var(--ds-text-secondary); margin: 0; }
 
@@ -1340,7 +1340,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
       <div class="aic-card">
         <div class="hiw-priv-row">
           <span class="hiw-priv-mark" aria-hidden="true">&check;</span>
-          <div><strong>Mark it inside the session, ideally at the start.</strong> In Claude Code type <span class="aic-code">/agnes-private</span>; in Codex ask it to run <span class="aic-code">agnes mark-private</span>. Work in your workspace folder. The session is then not uploaded, and a copy already uploaded is deleted together with what was derived from it. The mark cannot be undone.</div>
+          <div><strong>Mark it inside the session, ideally at the start.</strong> In Claude Code type <span class="aic-code">/agnes-private</span>; in Codex ask it to run <span class="aic-code">agnes mark-private</span>. It works in your workspace folder, and in any folder when your administrator has turned that on. The session is then not uploaded, and a copy already uploaded is deleted together with what was derived from it. The mark cannot be undone.</div>
         </div>
         {% if session_telemetry_available %}
         <div class="hiw-priv-row">

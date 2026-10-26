@@ -103,6 +103,7 @@ from app.artifacts.reader_auth import (
     view_as_refresh_refused,
 )
 from src.artifacts import covers, usage_telemetry, verified_metrics
+from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.errors import ArtifactError, NotFound, StoreUnavailable
 from src.artifacts.secrets import (
     DEFAULT_COOKIE_TTL_SECONDS,
@@ -114,10 +115,12 @@ from src.artifacts.secrets import (
     verify_secret,
 )
 from src.artifacts.store_probe import classify_error, is_store_failure
-from src.audit_helpers import log_safe
+from src.audit_helpers import WindowedAuditGate, log_safe
 from src.product_events import emit as product_events
 
 log = logging.getLogger(__name__)
+
+_VIEW_AUDIT_GATE = WindowedAuditGate(window_s=900)
 
 #: Everything ``GET /_static/{name}`` will serve, and nothing else. An
 #: allowlist rather than a sanitised join: the vendored directory holds files
@@ -1824,7 +1827,10 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
 
                 entry = edit_entry(request.app, ctx.user, pub, ctx.level)
                 if entry is not None and entry.state == "edit":
-                    edit_url = manage_url + "?edit=1"
+                    if entry.route == "agnes" and entry.agnes_url:
+                        edit_url = origin + entry.agnes_url
+                    else:
+                        edit_url = manage_url + "?edit=1"
                     edit_label = (
                         f"Edit with {get_instance_brand_short() or 'Agnes'}" if entry.route == "agnes" else "Edit"
                     )
@@ -1880,16 +1886,18 @@ def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page
     user's id, or — for a public-link caller — ``anonymous=True`` with no
     identity at all.
     """
-    try:
-        _service().record_read(
-            artifact_id=ctx.artifact_id,
-            version_number=version_number,
-            user_id=(ctx.actor or {}).get("id") if ctx.actor is not None else None,
-            anonymous=ctx.actor is None,
-            source=source,
-        )
-    except Exception:
-        log.exception("readership recording failed for artifact=%s", ctx.artifact_id)
+    if not ctx.read_only:
+        try:
+            _service().record_read(
+                artifact_id=ctx.artifact_id,
+                version_number=version_number,
+                user_id=(ctx.actor or {}).get("id") if ctx.actor is not None else None,
+                anonymous=ctx.actor is None,
+                source=source,
+            )
+        except Exception:
+            log.exception("readership recording failed for artifact=%s", ctx.artifact_id)
+    _audit_view(ctx, version_number, source)
     # Usage telemetry (spec 2026-09-26 §2): its own 15-minute dedupe, for
     # every artifact while telemetry is on, whatever `readership_enabled`
     # says. `emit` never raises. Never for a view-as open (`read_only`): an
@@ -1914,6 +1922,20 @@ def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page
             attrs={"route": source},
         )
     _mark_user_grant_seen(ctx)
+
+
+def _audit_view(ctx: ReaderContext, version_number: int, source: str) -> None:
+    if ctx.actor is None or ctx.read_only:
+        return
+    user_id = str(ctx.actor.get("id") or "")
+    if not user_id or not _VIEW_AUDIT_GATE.should_log((user_id, ctx.artifact_id)):
+        return
+    log_safe(
+        user_id=user_id,
+        action="artifact.view",
+        resource=f"artifact:{ctx.artifact_id}",
+        params={"version": version_number, "route": source},
+    )
 
 
 def _mark_user_grant_seen(ctx: ReaderContext) -> None:
@@ -3238,6 +3260,7 @@ def _viewer_hold(ctx: DataContext) -> dict | None:
 
 
 @router.get("/p/{share_id}/data", dependencies=[Depends(_require_host_scope)])
+@read_once_per_request
 def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
     """What this document may ask for, and how fresh it currently is.
 
@@ -3257,6 +3280,9 @@ def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
             entry["auto_refresh_due"] = False
     manifest["held"] = hold
     manifest["numbers"] = verifiable_numbers_capability(ctx.artifact, signed_in=ctx.user is not None)
+    from src.artifacts import reader_params
+
+    manifest["reader_parameters"] = reader_params.enabled()
     return _data_json(manifest)
 
 
@@ -3312,6 +3338,7 @@ def data_token_renew(request: Request, share_id: str) -> Response:
 
 
 @router.get("/p/{share_id}/data/{name}", dependencies=[Depends(_require_host_scope)])
+@read_once_per_request
 def data_snapshot(name: str, ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
     """One query's current result.
 
@@ -3454,9 +3481,9 @@ def _run_result_url(ctx: DataContext, name: str, run_key: str) -> str:
 
 @router.post("/p/{share_id}/data/{name}/runs", dependencies=[Depends(_require_host_scope)])
 async def data_filtered_run(request: Request, name: str, ctx: DataContext = _DATA, runs=_RUNS) -> Response:
-    """Run a verified-metric entry with the reader's own filters.
+    """Run a verified-metric entry with the reader's own filters, or a sql entry with the reader's own parameters.
 
-    Body `{filters?, time_range?}`. `200` with the result when an identical
+    Body `{filters?, time_range?}` for a metric entry, `{params}` for a sql entry that declares parameters. `200` with the result when an identical
     run is cached, `202 {run_key, result_url}` when it was queued (`shared`)
     or is already in flight; `viewer` mode runs inline as the reader. Every
     filter must be one the entry, the approved contract and the metric
@@ -3481,6 +3508,7 @@ async def data_filtered_run(request: Request, name: str, ctx: DataContext = _DAT
         viewer=ctx.user,
         requested_by=ctx.user_id,
         http_request=request,
+        raw_params=body.get("params"),
     )
     log_safe(
         user_id=ctx.user_id,
@@ -3490,6 +3518,7 @@ async def data_filtered_run(request: Request, name: str, ctx: DataContext = _DAT
             "query": name,
             "filter_keys": list(plan.filter_keys),
             "time_range": plan.used_range,
+            "param_names": list(plan.param_names),
             "run_key": plan.run_key,
             "status": payload["status"],
             "surface": "reader_host",
@@ -3650,6 +3679,7 @@ def _viewer_numbers(live: Any, runs: Any, ctx: ReaderContext, request: Request, 
 
 
 @router.get("/p/{share_id}/numbers", dependencies=[Depends(_require_host_scope)])
+@read_once_per_request
 def numbers(
     request: Request,
     ctx: ReaderContext = _READ,

@@ -464,6 +464,7 @@ jobs:
           AR_CHANNEL: ${{ steps.armirror.outputs.enabled == 'true' && format('{0}-docker.pkg.dev/{1}/{2}/agnes:{3}', vars.AR_LOCATION, vars.AR_PROJECT, vars.AR_REPO, steps.meta.outputs.channel) || '' }}
           AR_RAPID: ${{ steps.armirror.outputs.enabled == 'true' && steps.meta.outputs.channel == 'stable' && format('{0}-docker.pkg.dev/{1}/{2}/agnes:rapid', vars.AR_LOCATION, vars.AR_PROJECT, vars.AR_REPO) || '' }}
           AR_VERSIONED: ${{ steps.armirror.outputs.enabled == 'true' && format('{0}-docker.pkg.dev/{1}/{2}/agnes:{3}', vars.AR_LOCATION, vars.AR_PROJECT, vars.AR_REPO, steps.meta.outputs.versioned_tag) || '' }}
+          AR_SHA: ${{ steps.armirror.outputs.enabled == 'true' && format('{0}-docker.pkg.dev/{1}/{2}/agnes:sha-{3}', vars.AR_LOCATION, vars.AR_PROJECT, vars.AR_REPO, steps.meta.outputs.short_sha) || '' }}
           AR_DEV_SLUG: ${{ steps.armirror.outputs.enabled == 'true' && steps.meta.outputs.channel == 'dev' && format('{0}-docker.pkg.dev/{1}/{2}/agnes:dev-{3}', vars.AR_LOCATION, vars.AR_PROJECT, vars.AR_REPO, steps.meta.outputs.branch_slug) || '' }}
           AR_DEV_PREFIX_LATEST: ${{ steps.armirror.outputs.enabled == 'true' && steps.meta.outputs.channel == 'dev' && steps.meta.outputs.user_prefix != '' && format('{0}-docker.pkg.dev/{1}/{2}/agnes:dev-{3}-latest', vars.AR_LOCATION, vars.AR_PROJECT, vars.AR_REPO, steps.meta.outputs.user_prefix) || '' }}
         run: |
@@ -481,7 +482,7 @@ jobs:
             echo "list<<TAGS_EOF"
             for t in "$GHCR_CHANNEL" "$GHCR_RAPID" "$GHCR_VERSIONED" "$GHCR_SHA" \
                      "$GHCR_DEV_SLUG" "$GHCR_DEV_PREFIX_LATEST" \
-                     "$AR_CHANNEL" "$AR_RAPID" "$AR_VERSIONED" \
+                     "$AR_CHANNEL" "$AR_RAPID" "$AR_VERSIONED" "$AR_SHA" \
                      "$AR_DEV_SLUG" "$AR_DEV_PREFIX_LATEST"; do
               if [ -n "$t" ]; then echo "$t"; fi
             done

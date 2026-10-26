@@ -1031,6 +1031,14 @@ FIELDS: dict[str, _Field] = {
         "unit": "bytes",
         "help": "The largest external change a report action may ask a reader to approve, 1024 to 262144 bytes. A larger one is refused, never shortened.",
     },
+    "artifacts.limits.max_refreshes_per_day": {
+        "label": "Refreshes per report per day",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many refreshes one report may run per day, all readers together. Every filtered run counts "
+        "as one. 0 means no cap.",
+    },
     "artifacts.limits.max_filtered_runs_per_hour": {
         "label": "Filtered runs per report per hour",
         "area": "server",
@@ -2152,6 +2160,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows the Discuss in Agnes menu item on a data app's detail page, "
         "opening a chat seeded with that app. Off by default.",
     },
+    "features.issue_reply_follow_up": {
+        "label": "Open a follow-up ticket on a reply to a closed report",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "A reply on a report whose support ticket was closed opens a follow-up ticket instead "
+        "of being refused. Off by default. Turn it on only once the support intake answers rebind.",
+        "control": "toggle",
+    },
     "features.maintainer_ops": {
         "label": "Maintainer operating numbers",
         "area": "integrations",
@@ -2366,6 +2383,16 @@ FIELDS: dict[str, _Field] = {
         "to the leaderboard on the Activity center. A skill is listed only once at least 3 people used it.",
         "control": "toggle",
     },
+    "features.agnes_private_everywhere": {
+        "label": "Mark sessions private in any folder",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Installs /agnes-private for Claude Code in every folder, not only the workspace folder, "
+        "so people can keep any session's content out of live telemetry. Applied on each person's next "
+        "agnes update.",
+        "control": "toggle",
+    },
     "features.quiet_telemetry": {
         "label": "Flag people whose telemetry went quiet",
         "area": "privacy",
@@ -2382,6 +2409,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets admins import where people sit in the company, and lets everyone read one "
         "person's card or one unit from the CLI and MCP. Off, the leaderboard takes its teams from groups.",
+        "control": "toggle",
+    },
+    "features.open_counts": {
+        "label": "Count opens of artifacts and apps",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Counts how many times and by how many people every artifact and app was opened, and shows "
+        "the numbers to everyone who can see the item. Names are shown only where the owner turned tracking on.",
         "control": "toggle",
     },
     "features.telemetry_session_download": {
@@ -3353,6 +3389,15 @@ FIELDS: dict[str, _Field] = {
         "shortened, with a note saying so, before the chat model sees it.",
         "control": "toggle",
     },
+    "features.agent_instruction_history": {
+        "label": "Instruction history",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "An agent's owner sees every earlier version of the agent's instructions and can restore one. "
+        "Versions are recorded whether this is on or off.",
+        "control": "toggle",
+    },
     "features.agent_artifact_reach": {
         "label": "Agents reach their owner's artifacts",
         "area": "ai",
@@ -3371,6 +3416,15 @@ FIELDS: dict[str, _Field] = {
         "so the list opens faster.",
         "control": "toggle",
     },
+    "features.artifact_reader_parameters": {
+        "label": "Reader parameters for artifact queries",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Readers of an artifact pick their own values, such as a From/To date range, for the SQL entries "
+        "whose author declared parameters; each change re-runs the entry under the filtered-run budgets.",
+        "control": "toggle",
+    },
     "features.artifact_comment_emails": {
         "label": "Email replies to comment threads",
         "area": "integrations",
@@ -3385,9 +3439,21 @@ FIELDS: dict[str, _Field] = {
         "area": "access",
         "group": "Access policies",
         "tier": "advanced",
-        "help": "Everyone who can open the Agnes Usage tables sees all people's sessions (when each started and "
-        "ended, activity counts, model and tokens), not only their own, except sessions marked private. Tool use, "
-        "per-turn tokens, LLM costs, the audit log, issue reports and conversations stay private.",
+        "help": "Adds a table of everyone's sessions (agnes_sessions_everyone: when each started and ended, "
+        "activity counts, model and tokens) for everyone who can open the Agnes Usage tables, except sessions "
+        "marked private. Their own sessions table, tool use, per-turn tokens, LLM costs, the audit log, issue "
+        "reports and conversations stay private.",
+        "control": "toggle",
+    },
+    "features.admin_pause_covers_reads": {
+        "label": "Paused admin mode also applies to reads",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "An admin who paused admin mode is filtered by table access policies like an analyst and reads "
+        "the usage tables, hidden data packages and other people's collections only as their groups allow, and "
+        "sees only the tables and plugins their groups reach, until they resume. Commands signed in with a "
+        "token stay admins.",
         "control": "toggle",
     },
     "features.artifact_web_editor": {

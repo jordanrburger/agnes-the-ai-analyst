@@ -1262,6 +1262,7 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "viewer_query_concurrency_per_reader",
         "viewer_query_concurrency_total",
         "form_response_max_bytes",
+        "max_refreshes_per_day",
         "max_filtered_runs_per_hour",
         "max_filtered_runs_per_identity_per_hour",
         "max_filtered_cache_bytes_per_artifact",
@@ -1548,6 +1549,7 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 status_code=422, detail="artifacts.limits.viewer_results_per_query must be an integer from 1 to 50"
             )
         for field in (
+            "max_refreshes_per_day",
             "max_filtered_runs_per_hour",
             "max_filtered_runs_per_identity_per_hour",
             "max_filtered_cache_bytes_per_artifact",
@@ -3311,6 +3313,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "viewer_query_concurrency_per_reader"),
         ("limits", "viewer_query_concurrency_total"),
         ("limits", "form_response_max_bytes"),
+        ("limits", "max_refreshes_per_day"),
         ("limits", "max_filtered_runs_per_hour"),
         ("limits", "max_filtered_runs_per_identity_per_hour"),
         ("limits", "max_filtered_cache_bytes_per_artifact"),
@@ -5400,6 +5403,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "refused as result_too_large. Read per call."
                     ),
                 },
+                "max_refreshes_per_day": {
+                    "kind": "int",
+                    "default": 500,
+                    "hint": (
+                        "Refreshes one artifact may run per day, all readers and both data modes combined; "
+                        "every filtered run counts as one. 0 disables the cap. Read per call."
+                    ),
+                },
                 "max_filtered_runs_per_hour": {
                     "kind": "int",
                     "default": 60,
@@ -6628,6 +6639,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "rows already imported stay stored. Needs a Postgres-backed instance."
             ),
         },
+        "open_counts": {
+            "kind": "bool",
+            "default": _flag_default("features", "open_counts", False),
+            "hint": (
+                "Count opens of every artifact and hosted app and show the counts to everyone who can see "
+                "the item. Names of readers stay limited to items whose owner turned tracking on. OFF counts "
+                "only where the owner turned tracking on. Needs a Postgres-backed instance."
+            ),
+        },
         "telemetry_session_download": {
             "kind": "bool",
             "default": _flag_default("features", "telemetry_session_download", False),
@@ -6932,6 +6952,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "agnes update."
             ),
         },
+        "agnes_private_everywhere": {
+            "kind": "bool",
+            "default": _flag_default("features", "agnes_private_everywhere", False),
+            "hint": (
+                "Install /agnes-private in the Claude Code user configuration so a session "
+                "can be marked private in any folder. OFF by default: the command stays in "
+                "the workspace folder only. The CLI learns the value from the "
+                "X-Agnes-Accepts header on its next agnes update."
+            ),
+        },
         "mcp_fast_start_windows": {
             "kind": "bool",
             "default": _flag_default("features", "mcp_fast_start_windows", False),
@@ -6964,6 +6994,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 'The "Discuss in Agnes" header menu item on a data app\'s detail '
                 "page and the matching data-app-discuss chat profile. OFF by "
                 "default: new agent behavior on an existing managed surface."
+            ),
+        },
+        "issue_reply_follow_up": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_reply_follow_up", False),
+            "hint": (
+                "A reply on an issue report whose support ticket was closed opens a follow-up ticket "
+                "instead of being refused. OFF by default. Turn it on only once the support intake "
+                "answers op rebind. Takes effect on the next reply."
             ),
         },
         "knowledge_search_relevance_floor": {
@@ -7038,6 +7077,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "runs, and one-click fixes on failed runs. OFF by default."
             ),
         },
+        "agent_instruction_history": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_instruction_history", False),
+            "hint": (
+                "Show each agent's owner every earlier version of its instructions in the builder, the CLI and "
+                "the API, and let them restore one. Versions are recorded whether this is on or off. OFF by "
+                "default. Takes effect on the next request."
+            ),
+        },
         "agent_artifact_reach": {
             "kind": "bool",
             "default": _flag_default("features", "agent_artifact_reach", False),
@@ -7060,9 +7108,20 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "usage_visible_to_everyone", False),
             "hint": (
-                "Every signed-in person reads everyone's rows of agnes_sessions, not only their own, except "
-                "sessions their owner marked private. Telemetry events, turns, LLM calls, the audit log, issue "
-                "reports and transcripts stay each person's own. OFF by default. Takes effect on the next query."
+                "Adds the agnes_sessions_everyone table: every signed-in person who holds the agnes-usage package "
+                "reads everyone's sessions there, except sessions their owner marked private. agnes_sessions, "
+                "telemetry events, turns, LLM calls, the audit log, issue reports and transcripts stay each "
+                "person's own. OFF by default. Takes effect on the next query."
+            ),
+        },
+        "admin_pause_covers_reads": {
+            "kind": "bool",
+            "default": _flag_default("features", "admin_pause_covers_reads", False),
+            "hint": (
+                "An admin who paused admin mode is filtered by table access policies like an analyst, and "
+                "reads the usage tables, hidden data packages and other people's collections only as their "
+                "groups allow, and sees only the tables and plugins their groups reach, for as long as the pause "
+                "lasts. OFF by default. Takes effect on the next request."
             ),
         },
         "artifact_static_previews": {
@@ -7070,6 +7129,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "artifact_static_previews", False),
             "hint": (
                 "Show artifact cards in the list as the cover image or a placeholder, without a live preview. "
+                "OFF by default. Takes effect on the next request."
+            ),
+        },
+        "artifact_reader_parameters": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_reader_parameters", False),
+            "hint": (
+                "Let readers pick values, such as a date range, for artifact SQL entries that declare parameters. "
                 "OFF by default. Takes effect on the next request."
             ),
         },
@@ -16552,19 +16619,12 @@ def _profile_table_on_demand_bg(table_id: str, name: str, source_type: str | Non
     raises, just logs. The dedup entry is always released in `finally` so a
     failed run doesn't wedge the table out of ever being retried.
     """
-    from src._subprocess_runner import SubprocessJobError, run_subprocess_job
+    from src._profiler_worker import run_profiler_worker
+    from src._subprocess_runner import SubprocessJobError
 
     try:
         try:
-            profile = run_subprocess_job(
-                "src._profiler_worker",
-                {
-                    "table_name": name,
-                    "table_id": table_id,
-                    "parquet_path": parquet_target,
-                },
-                timeout_sec=60,
-            )
+            profile = run_profiler_worker(name, table_id, parquet_target, timeout_sec=60)
             profile_repo().save(table_id, profile)
         except SubprocessJobError as pe:
             logger.warning(

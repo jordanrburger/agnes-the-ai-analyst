@@ -323,6 +323,8 @@
   .ag-more-sum:focus-visible { outline: var(--ds-focus-outline); outline-offset: 2px; border-radius: var(--ds-radius-btn); }
   .ag-more-addr { padding: 0 4px 14px; }
   .ag-more-note { margin: 0 0 14px; }
+  .ag-aih-current { margin-left: 6px; font-size: 12px; font-weight: 500; color: var(--ds-accent-info-ink); }
+  .ag-aih-text { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 13px; color: var(--ds-text-muted); max-height: 320px; overflow: auto; }
 {% if builder_only %}
   .idx-head, #ag-list-notice, #ag-list-view { display: none; }
 {% endif %}
@@ -396,6 +398,7 @@
 
 <script type="application/json" id="ag-action-config">{{ {'report_actions': (true if report_actions_enabled is defined and report_actions_enabled else false)} | tojson }}</script>
 {% if standing_instructions_enabled is defined and standing_instructions_enabled %}<script type="application/json" id="ag-standing-config">true</script>{% endif %}
+{% if instruction_history_enabled is defined and instruction_history_enabled %}<script type="application/json" id="ag-instruction-history-config">true</script>{% endif %}
 {% if agent_artifact_reach is defined and agent_artifact_reach %}<script type="application/json" id="ag-artifact-reach-config">true</script>{% endif %}
 <script type="application/json" id="ag-voice-config">{{ {'available': (voice_state.available if voice_state is defined and voice_state else false), 'ready': (voice_state.ready if voice_state is defined and voice_state else false), 'worklet_url': static_url('js/voice_worklet.js')} | tojson }}</script>
 <script type="application/json" id="ag-viewer">{{ {'is_admin': (true if (session and session.user and session.user.is_admin) else false), 'chat_enabled': (true if chat_enabled else false), 'can_chat': (true if can_chat_here else false), 'builder_only': (true if builder_only else false)} | tojson }}</script>
@@ -429,6 +432,7 @@
 <script src="{{ static_url('js/agents_voice.js') }}"></script>
 <script src="{{ static_url('js/agents_action_policy.js') }}"></script>
 <script src="{{ static_url('js/agents_channels.js') }}"></script>
+<script src="{{ static_url('js/agents_instruction_history.js') }}"></script>
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
 <script src="{{ static_url('js/components/agent_mark.js') }}" defer></script>
 {# The card's "⋮" is the same row menu the chat list and the Activity table
@@ -564,6 +568,30 @@
     return JSON.stringify(o);
   }
   function setBaseline() { baseline = snapshot(current()); }
+  function historyHooks() {
+    return {
+      isCollapsed: function (k) { return !!collapsed[k]; },
+      hasUnsaved: function () { return isDirty(); },
+      onRestored: function (agentId, text, before) {
+        var a = agents.filter(function (x) { return x.id === agentId; })[0];
+        if (!a) return;
+        var untouched = (a.instructions || '') === before;
+        if (untouched) {
+          a.instructions = text;
+          a.system_prompt = text;
+        }
+        if (a !== current()) return;
+        if (baseline !== null) {
+          var saved = JSON.parse(baseline);
+          saved.instructions = text;
+          baseline = JSON.stringify(saved);
+        }
+        touch();
+        renderBuilder();
+      }
+    };
+  }
+  AgentInstructionHistory.configure(historyHooks());
   function isDirty() {
     var a = current();
     return !!a && baseline !== null && snapshot(a) !== baseline;
@@ -1613,6 +1641,7 @@
       AgentVoice.close();
       AgentActionPolicy.close();
       AgentChannels.close();
+      AgentInstructionHistory.close();
       loadReach(opened);
       loadStanding(opened);
       renderBuilder();
@@ -1636,6 +1665,7 @@
     AgentVoice.KEYS.forEach(function (k) { collapsed[k] = true; });
     collapsed[AgentActionPolicy.KEY] = true;
     collapsed[AgentChannels.KEY] = true;
+    collapsed[AgentInstructionHistory.KEY] = true;
     if (STANDING_ON) collapsed.standing = true;
     /* `opts.section` opens one section instead of the default Identity — the
        row menu's "Edit schedule", which named a section it then did not open.
@@ -1684,6 +1714,8 @@
     if (!isNewAgent) AgentActionPolicy.open(current(), { isCollapsed: function (k) { return !!collapsed[k]; } });
     AgentChannels.close();
     if (!isNewAgent) AgentChannels.open(current(), { isCollapsed: function (k) { return !!collapsed[k]; } });
+    AgentInstructionHistory.close();
+    if (!isNewAgent) AgentInstructionHistory.open(current(), historyHooks());
     // Late-arriving skills only swap the <select> options in place — a full
     // re-render here could pull the caret out of a form someone is typing in.
     loadSkills().then(refreshSkillSelect);
@@ -1727,6 +1759,7 @@
     AgentVoice.close();
     AgentActionPolicy.close();
     AgentChannels.close();
+    AgentInstructionHistory.close();
     currentId = null; baseline = null; isNewAgent = false; prefilledDraft = '';
     agents = agents.filter(function (x) { return x.id !== LOCAL_DRAFT_ID; });
     document.documentElement.removeAttribute('data-rail-hold');
@@ -4047,6 +4080,7 @@
     var voice = AgentVoice.sectionsHtml(a, voiceNo, isNewAgent);
     var actionPolicy = AgentActionPolicy.sectionsHtml(a, voiceNo + voice.count, isNewAgent);
     var channels = AgentChannels.sectionsHtml(a, voiceNo + voice.count + actionPolicy.count, isNewAgent);
+    var instrHistory = AgentInstructionHistory.sectionsHtml(a, voiceNo + voice.count + actionPolicy.count + channels.count, isNewAgent);
     var core = section('identity', 1, 'Identity', '', 'Who it is and how it behaves.',
         (a.name || 'Unnamed') + ' · ' + a.tone, identityBody(a)) +
       (standingOn ? standingSectionHtml(2) : '') +
@@ -4068,7 +4102,8 @@
       voice.html +
       actionPolicy.html +
       channels.html +
-      boundariesSection(voiceNo + voice.count + actionPolicy.count + channels.count);
+      instrHistory.html +
+      boundariesSection(voiceNo + voice.count + actionPolicy.count + channels.count + instrHistory.count);
     return core +
       '<details class="ag-more" data-ag-more' + (moreOpen(a) ? ' open' : '') + '>' +
         '<summary class="ag-more-sum">More settings</summary>' + more +

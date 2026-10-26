@@ -500,8 +500,10 @@ both, with `target` = the cut commit on `release/YYYY.W` for this path.
    `release.yml` from building a `:dev` image for it), and stops on anything but success;
 5. creates `release/YYYY.W` at the cut and dispatches `tag-release.yml` for it: tag, GitHub
    Release, the `:vYYYY.W.P` build and its `smoke-test`;
-6. opens the back-merge PR `release-cut/vYYYY.W.P` into `main`, which `release-cut-approve.yml`
-   approves and a person queues like any cut PR. Nothing in the release waits for it, and its
+6. opens the back-merge PR `release-cut/vYYYY.W.P` into `main` and dispatches
+   `release-cut-approve.yml` for it, so the approval does not wait for its `*/10` schedule, which
+   retries any cut a run left unapproved;
+   a person queues it like any cut PR. Nothing in the release waits for it, and its
    merge tags nothing: `tag-release.yml` sees `vYYYY.W.P` on an ancestor of the merge and keeps it.
 
 While a released cut is not merged back, both this workflow and `daily-cut.yml` refuse to cut
@@ -1077,22 +1079,35 @@ anything new.
 
 ### Artifact Registry mirror
 
-`release.yml`, `promote-daily.yml` and `rollback.yml` also
+`release.yml`, `image-rich.yml`, `promote-daily.yml` and `rollback.yml` also
 publish to a private Artifact Registry repository when all five repository
 variables are set: `AR_LOCATION`, `AR_PROJECT`, `AR_REPO`, `AR_WIF_PROVIDER`
 (the full Workload Identity provider resource name) and `AR_WRITER_SA` (the
 service account holding `roles/artifactregistry.writer` on that repository).
 With any of them unset, every workflow skips the mirror. The workflows
 authenticate through GitHub OIDC and Workload Identity Federation
-(`id-token: write`); no service-account key is stored in GitHub. The mirror
-carries the same channel tags as GHCR — `stable`, `rapid`, `daily`,
-`standard` — plus the `stable-YYYY.MM.N` CalVer tags of builds made while it
-was enabled, the branch (`dev`, `dev-YYYY.MM.N`) tags, and the
-`vX.Y.Z` version-tag images built while it was enabled, and the
-`deprecated-*` markers `rollback.yml` writes; `rollback.yml` re-points its
-`stable` and `rapid` together with GHCR's. Branch builds also carry
-`dev-<slug>` and `dev-<prefix>-latest` in both. GHCR alone carries `sha-*` and
-the `image-rich.yml` variants.
+(`id-token: write`); no service-account key is stored in GitHub. Every image
+tag these workflows publish to GHCR is also written to the mirror in the same
+push or copy, so a run writes the same digest to both: the channel
+tags (`stable`, `rapid`, `daily`, `standard`, `dev`), the CalVer, `vX.Y.Z`,
+`sha-*`, `dev-<slug>` and `dev-<prefix>-latest` tags, the `image-rich.yml`
+variants, and the `deprecated-*` markers; `rollback.yml` re-points `stable`
+and `rapid` in both. The two registries are not written atomically:
+- a run that fails part-way fails red and can leave them apart. Re-running a
+  rollback or a promotion with the same inputs brings the moved tags back
+  together. Re-running a `release.yml` branch or `main` build claims a new
+  CalVer tag, so it realigns the floating tags but leaves the first run's
+  CalVer tag missing from the registry it never reached. A `vX.Y.Z` build
+  cannot be re-run once its GHCR tag exists and is fixed by cutting the next
+  version;
+- two runs that publish the same floating tag at once (two `image-rich.yml`
+  dispatches with the same channel and suffix) can each succeed and still
+  leave that tag on different builds in the two registries, so dispatch rich
+  builds one at a time.
+
+Tags published before a workflow started mirroring them (2026-10-18 for
+most, later for `sha-*` and the `-rich` variants) are not backfilled. `prune-dev-tags.yml` deletes old CalVer images
+from GHCR only; the mirror repository's retention is set where it is defined.
 
 `promote-daily.yml` runs daily and re-points `:daily` and `:standard` (GHCR,
 plus the Artifact Registry mirror when configured) at the digest `:rapid` holds

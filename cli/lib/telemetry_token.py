@@ -4,8 +4,9 @@ import json
 import os
 import shlex
 import sys
-import tempfile
 from pathlib import Path
+
+from src.text_files import write_private, write_private_if_changed
 
 HEADERS_FILE = "telemetry-headers.json"
 HELPER_REFUSAL = "No Agnes telemetry token for this server on this machine. Run: agnes telemetry enable"
@@ -37,35 +38,8 @@ def load() -> dict | None:
     return data if isinstance(data, dict) and data.get("token") else None
 
 
-def _write_private(target: Path, data: bytes, mode: int) -> None:
-    fd, tmp_str = tempfile.mkstemp(prefix=f".{target.stem}.", dir=str(target.parent))
-    tmp_path = Path(tmp_str)
-    try:
-        try:
-            os.write(fd, data)
-            try:
-                os.fchmod(fd, mode)
-            except (AttributeError, NotImplementedError, OSError):
-                pass
-        finally:
-            os.close(fd)
-        os.replace(tmp_path, target)
-    except Exception:
-        tmp_path.unlink(missing_ok=True)
-        raise
-
-
-def _write_if_changed(target: Path, data: bytes, mode: int) -> None:
-    try:
-        same = target.read_bytes() == data and (sys.platform == "win32" or target.stat().st_mode & 0o777 == mode)
-    except OSError:
-        same = False
-    if not same:
-        _write_private(target, data, mode)
-
-
 def save(record: dict) -> None:
-    _write_private(_path(), json.dumps(record, indent=2).encode("utf-8"), 0o600)
+    write_private(_path(), json.dumps(record, indent=2).encode("utf-8"), 0o600)
 
 
 def helper_body() -> bytes:
@@ -80,20 +54,34 @@ def helper_body() -> bytes:
             "exit /b 1",
         ]
         return ("\r\n".join(lines) + "\r\n").encode("ascii")
+    from src.session_telemetry.folder import FINGERPRINT_LENGTH, FOLDER_DOMAIN
+
     lines = [
         "#!/bin/sh",
         f"f={shlex.quote(str(headers_path()))}",
-        'if [ -r "$f" ] && cat "$f" 2>/dev/null; then',
-        "  exit 0",
+        'if ! h=$(cat "$f" 2>/dev/null); then',
+        f"  echo {shlex.quote(HELPER_REFUSAL)} >&2",
+        "  exit 1",
         "fi",
-        f"echo {shlex.quote(HELPER_REFUSAL)} >&2",
-        "exit 1",
+        "fp=unknown",
+        "d=$(pwd -P 2>/dev/null)",
+        "case $d in */) d=/ ;; esac",
+        'if [ -n "$d" ]; then',
+        "  for t in sha256sum 'shasum -a 256' 'openssl dgst -sha256 -r'; do",
+        f"    v=$(printf '{FOLDER_DOMAIN}%s' \"$d\" | $t 2>/dev/null | cut -c1-{FINGERPRINT_LENGTH} 2>/dev/null)",
+        f"    case $v in {'[0-9a-f]' * FINGERPRINT_LENGTH}) fp=$v; break ;; esac",
+        "  done",
+        "fi",
+        "case $h in",
+        """  '{"'*) printf '{"X-Agnes-Folder": "%s", %s\\n' "$fp" "${h#?}" ;;""",
+        "  *) printf '%s\\n' \"$h\" ;;",
+        "esac",
     ]
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
 def write_script() -> None:
-    _write_if_changed(helper_path(), helper_body(), 0o700)
+    write_private_if_changed(helper_path(), helper_body(), 0o700)
 
 
 def _opens(path: Path) -> bool:
@@ -116,7 +104,7 @@ def write_header(server: str) -> bool:
         headers_path().unlink(missing_ok=True)
         return False
     header = json.dumps({"Authorization": f"Bearer {record['token']}"}) + "\n"
-    _write_if_changed(headers_path(), header.encode("utf-8"), 0o600)
+    write_private_if_changed(headers_path(), header.encode("utf-8"), 0o600)
     return True
 
 

@@ -68,7 +68,8 @@ EXCLUDED_FROM_SWEEP = {
     "chat_data_overview": "a chat session prepared while it is on keeps the overview files in its workspace",
     "chat_user_memory": "a chat session prepared while it is on keeps the person's notes in its workspace",
     "company_decisions": "a chat session prepared while it is on keeps the decisions in its rule files",
-    "usage_visible_to_everyone": "changes whose agnes_sessions rows each persona reads, which the RBAC tests assert",
+    "usage_visible_to_everyone": "decides whether agnes_sessions_everyone exists, which the RBAC tests assert",
+    "admin_pause_covers_reads": "changes which rows a paused admin reads, which the RBAC tests assert",
 }
 
 
@@ -197,6 +198,7 @@ SWEEP: dict[str, SweptFlag] = {
     "mcp_source_url_runtime_enforce": SweptFlag(("mcp", "source_url_runtime_enforce")),
     "claude_http_mcp": SweptFlag(("features", "claude_http_mcp")),
     "mcp_fast_start_windows": SweptFlag(("features", "mcp_fast_start_windows")),
+    "agnes_private_everywhere": SweptFlag(("features", "agnes_private_everywhere")),
     "activity_skills": SweptFlag(("features", "activity_skills")),
     "agent_memory_capture": SweptFlag(("features", "agent_memory_capture"), inert_while_off=("corporate_memory_v2",)),
     "agent_panel": SweptFlag(
@@ -208,6 +210,19 @@ SWEEP: dict[str, SweptFlag] = {
                 (404,),
                 (403, 404),
                 off_code="agent_panel_disabled",
+            ),
+        ),
+        surface_needs_on=("agent_profiles",),
+    ),
+    "agent_instruction_history": SweptFlag(
+        ("features", "agent_instruction_history"),
+        (
+            StatusProbe(
+                "analyst_a",
+                "/api/v1/agents/{slug_prefix}none/instruction-revisions",
+                (409,),
+                (404,),
+                off_code="agent_instruction_history_disabled",
             ),
         ),
         surface_needs_on=("agent_profiles",),
@@ -236,6 +251,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "agnes_features"),
         (StatusProbe("analyst_a", "/api/agnes-features", (404,), (200,)),),
     ),
+    "artifact_reader_parameters": SweptFlag(("features", "artifact_reader_parameters")),
     "artifact_static_previews": SweptFlag(("features", "artifact_static_previews")),
     "artifact_web_editor": SweptFlag(("features", "artifact_web_editor")),
     "artifacts_apps_merged": SweptFlag(("features", "artifacts_apps_merged_enabled")),
@@ -270,8 +286,17 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "knowledge_repository": SweptFlag(
         ("knowledge_repository", "enabled"),
-        (StatusProbe("analyst_a", "/api/me/knowledge-repository", (404,), (200, 403)),),
+        (
+            StatusProbe(
+                "analyst_a",
+                "/api/me/knowledge-repository",
+                (404,),
+                (200, 403),
+                off_code="knowledge_repository_disabled",
+            ),
+        ),
     ),
+    "issue_reply_follow_up": SweptFlag(("features", "issue_reply_follow_up")),
     "knowledge_search_relevance_floor": SweptFlag(("features", "knowledge_search_relevance_floor")),
     "library_knowledge_map": SweptFlag(("features", "library_knowledge_map")),
     "mcp_passthrough_cap": SweptFlag(("features", "mcp_passthrough_cap")),
@@ -319,6 +344,7 @@ SWEEP: dict[str, SweptFlag] = {
         ),
     ),
     "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),
+    "open_counts": SweptFlag(("features", "open_counts")),
 }
 
 

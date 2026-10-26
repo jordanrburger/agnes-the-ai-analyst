@@ -511,6 +511,13 @@ class ArtifactDataQuery(_Out):
     last_error: str | None = None
     last_attempt_at: str | None = None
     sql: str | None = Field(default=None, description="Editors only.")
+    parameters: list[dict[str, Any]] | None = Field(
+        default=None,
+        description=(
+            "Reader parameters a sql entry declares (name, type, default, min, max, allowed), with relative dates "
+            "resolved for today; run the entry with your own values through `POST .../data/{name}/runs` `params`."
+        ),
+    )
 
 
 class ArtifactVerification(_Out):
@@ -659,6 +666,15 @@ class ArtifactFilteredRunRequest(BaseModel):
         default=None,
         description="{from, to} ISO dates (UTC, half-open) or {last_days}; must lie within the entry's own range.",
     )
+    params: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "For a sql entry that declares parameters: parameter name -> value, typed as declared. A date is "
+            '"YYYY-MM-DD", "today" or {"days_ago": N}, resolved in UTC; values must lie within the declared min '
+            "and max, and 'from' must not be after 'to'. Send at least one value; parameters left out take their "
+            "defaults, and the defaults alone are the published result (GET .../data/{name})."
+        ),
+    )
 
 
 class ArtifactFilteredRun(_Out):
@@ -674,7 +690,10 @@ class ArtifactFilteredRun(_Out):
     computed_at: str | None = None
     expires_at: str | None = None
     result_id: str | None = None
-    filters: dict[str, Any] | None = Field(default=None, description="The effective filters and resolved time range.")
+    filters: dict[str, Any] | None = Field(
+        default=None,
+        description="The effective filters and resolved time range, or the resolved parameters (`params`).",
+    )
     error: str | None = None
     verification: ArtifactVerification | None = None
     verification_detail: ArtifactVerificationDetail | None = None

@@ -61,10 +61,12 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
-from src.artifacts import certified_entries, provenance, result_records, verified_metrics
+from src.artifacts import certified_entries, provenance, reader_params, result_records, verified_metrics
+from src.artifacts.data_reads import read_fresh
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import HARD_MAX_ROWS, Manifest, parse_manifest, validate_manifest
 from src.product_events import emit as product_events
+from src.request_memo import memoized
 from src.semantic.metric_compiler import CompileError
 from src.source_access import bq_references
 
@@ -187,8 +189,10 @@ class LiveDataService:
         if self._catalog is None:
             from src.repositories import table_registry_repo
 
-            self._catalog = table_registry_repo()
-        return self._catalog
+            return table_registry_repo()
+        from src.table_registry_read_scope import within_read_scope
+
+        return within_read_scope(self._catalog)
 
     # ------------------------------------------------------------------
     # reading
@@ -201,6 +205,10 @@ class LiveDataService:
         ``remote`` and ``remote_allowed`` can be switched off while the
         bundle — immutable by design — keeps saying what it said.
         """
+        key = ("artifact_manifest", artifact["id"], artifact.get("head_version"), bool(artifact.get("remote_allowed")))
+        return memoized(key, lambda: self._load_manifest(artifact))
+
+    def _load_manifest(self, artifact: dict) -> Manifest:
         raw = self._stored_manifest(artifact)
         if raw is None:
             from src.artifacts.queries import EMPTY
@@ -213,6 +221,11 @@ class LiveDataService:
     def _reader_capability(self, query: Any) -> dict[str, Any]:
         from app.instance_config import get_metric_governance_enabled
 
+        if query.parameters:
+            if not reader_params.enabled():
+                return {}
+            declared = reader_params.projection(query)
+            return {"parameters": declared} if declared is not None else {}
         if not get_metric_governance_enabled():
             return {}
         capability: dict[str, Any] = {"reader_filters": [], "reader_time_range": False}
@@ -519,6 +532,7 @@ class LiveDataService:
         due = self._auto_refresh_due(artifact, manifest, rows, datetime.now(UTC))
         return [q.name for q in manifest.queries if q.name in due]
 
+    @read_fresh
     def refresh_shared(
         self,
         artifact: dict,
@@ -581,7 +595,7 @@ class LiveDataService:
             resolution = None
             tables: list[str] | None = None
             try:
-                sql = query.sql
+                sql = reader_params.default_sql(query) if query.parameters else query.sql
                 if query.metric is not None or query.certified is not None:
                     resolution = self._resolve_entry(query, clock)
                     if resolution.lapse is not None:
@@ -737,6 +751,7 @@ class LiveDataService:
             "refreshed": True,
         }
 
+    @read_fresh
     def refresh_viewer(self, artifact: dict, *, viewer: dict, http_request: Any = None) -> dict:
         run_started = time.perf_counter()
         self._require_mode(artifact, "viewer")
@@ -1297,7 +1312,7 @@ class LiveDataService:
             if not tables:
                 raise ValueError("a pinned query without a pin names no table")
             return tables
-        return self._query_tables(query.sql)
+        return self._query_tables(reader_params.table_sql(query) if query.parameters else query.sql)
 
     def _tables_of(self, query: Any) -> list[str] | None:
         if query is None:
@@ -1312,7 +1327,7 @@ class LiveDataService:
 
     def _resolve_executable(self, query: Any) -> tuple[str, Any]:
         if query.metric is None and query.certified is None:
-            return query.sql, None
+            return (reader_params.default_sql(query) if query.parameters else query.sql), None
         try:
             resolution = self._resolve_entry(query, datetime.now(UTC))
         except CompileError as exc:

@@ -78,8 +78,13 @@ export function issueDetailSubtitle(detail: IssueDetail | undefined): string | u
   if (detail.source_surface) parts.push(detail.source_surface)
   if (detail.last_activity_at)
     parts.push('last activity ' + formatTimestamp(detail.last_activity_at))
-  const prefix = detail.external_key ? '#' + detail.number + ' · ' : ''
-  return prefix + parts.join(' · ')
+  const prefix: string[] = []
+  if (detail.external_key) {
+    prefix.push('#' + detail.number)
+    const history = detail.external_key_history ?? []
+    if (history.length > 0) prefix.push('follows ' + [...history].reverse().join(', '))
+  }
+  return [...prefix, ...parts].join(' · ')
 }
 
 function text(value: unknown): string | null {
@@ -393,7 +398,7 @@ export function IssueDetailSheetBody({
         <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
           {detail.external_category && <Badge variant="tag">{detail.external_category}</Badge>}
           {statusBadge(detail, viewer)}
-          {detail.external_replies_closed && <StatusMark tone="stopped" label="Replies closed" />}
+          {detail.replies_open === false && <StatusMark tone="stopped" label="Replies closed" />}
         </div>
 
         {reply && (
@@ -405,7 +410,7 @@ export function IssueDetailSheetBody({
         {detail.body ? (
           <IssueMarkdown>{detail.body}</IssueMarkdown>
         ) : (
-          <p className="tw:text-neutral-500">No description.</p>
+          <p className="tw:text-muted-foreground">No description.</p>
         )}
 
         {facts.length > 0 && (
@@ -454,7 +459,7 @@ export function IssueDetailSheetBody({
           )}
         </section>
 
-        {detail.external_replies_closed ? (
+        {detail.replies_open === false ? (
           <div className="tw:flex tw:flex-col tw:gap-2">
             <RepliesClosed admin={reply} onReportNew={onReportNew} />
             <PendingChips attachments={attachments} closed />
@@ -482,7 +487,11 @@ export function IssueDetailSheetBody({
                   if (canSend) composer.submit()
                 }}
                 placeholder={
-                  reply ? 'Reply to the reporter…' : 'Add more detail, or answer a question…'
+                  detail.external_replies_closed
+                    ? 'Support closed this ticket. A reply opens a follow-up ticket.'
+                    : reply
+                      ? 'Reply to the reporter…'
+                      : 'Add more detail, or answer a question…'
                 }
                 maxLength={COMMENT_MAX_LENGTH}
               />

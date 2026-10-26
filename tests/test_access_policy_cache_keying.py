@@ -205,7 +205,30 @@ class TestCacheKeyCarriesCallerIdentity:
         from src.access_policy import policy_cache_identity
 
         identity = policy_cache_identity({"id": "u_team_a", "email": "team-a@example.com"}, table_id="orders")
-        assert identity == ("u_team_a", "team-a@example.com", ("TeamA",))
+        assert identity == ("u_team_a", "team-a@example.com", ("TeamA",), False)
+
+    def test_identity_differs_when_only_the_admin_bypass_differs(self, policied_orders, monkeypatch):
+        from app import switches
+        from app.auth import elevation
+        from src.access_policy import policy_cache_identity
+
+        admin = {"id": "admin1", "email": "admin@test.com"}
+        elevated = policy_cache_identity(admin, table_id="orders")
+        real = switches.switch_value
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: True if name == "admin_pause_covers_reads" else real(name)
+        )
+        token = elevation.set_paused_for_request(True)
+        try:
+            paused = policy_cache_identity(admin, table_id="orders")
+        finally:
+            elevation.reset_for_request(token)
+
+        assert elevated[3] is True and paused[3] is False
+        assert elevated[:3] == paused[:3]
+        assert elevated != paused
+        stack_token = policy_cache_identity({**admin, "credential_surface": "stack"}, table_id="orders")
+        assert stack_token[3] is False and stack_token != elevated
 
     def test_identity_differs_when_only_the_email_differs(self, policied_orders):
         """A policy binding `$user_email` makes the response depend on the
@@ -244,7 +267,7 @@ class TestCacheKeyCarriesCallerIdentity:
         as_owner = policy_cache_identity(_agent("u_team_a", "team-a@example.com"), table_id="orders")
         as_grantee = policy_cache_identity(_agent("u_team_a", "grantee@example.com"), table_id="orders")
 
-        assert as_owner == ("u_team_a", "team-a@example.com", ("TeamA",))
+        assert as_owner == ("u_team_a", "team-a@example.com", ("TeamA",), False)
         assert as_grantee[1] == "grantee@example.com", "the CALLER's email, never the owner's"
         assert as_owner != as_grantee
 

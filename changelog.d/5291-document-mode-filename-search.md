@@ -1,2 +1,0 @@
-### Fixed
-- **Document search no longer times out for people who can read most SharePoint files.** In `sharepoint.read_model: document`, the filename part of `knowledge_search` and `collections_search` checked every chunk against all readable SharePoint files, which took more than a minute for a broad reader. It now checks only the files whose name matches. Who can see which document does not change.

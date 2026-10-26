@@ -1,7 +1,15 @@
 import { Button, Label, MessageBubble, ThinkingIndicator } from '@keboola/design'
 import type { Editor } from '@tiptap/core'
 import { useEditorState } from '@tiptap/react'
-import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react'
 import { parseEmphasis } from './emphasis'
 import {
   Composer,
@@ -47,14 +55,52 @@ async function copyText(text: string): Promise<void> {
   }
 }
 
-function Waiting({ since }: { since: number | null }) {
+const COST_NOTE_AFTER_S = 20
+
+function WaitingRow({
+  since,
+  onCancel,
+  onGrow,
+}: {
+  since: number | null
+  onCancel: () => void
+  onGrow: () => void
+}) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
   }, [])
   const seconds = since === null ? 0 : Math.max(0, Math.floor((now - since) / 1000))
-  return <span>{seconds} s</span>
+  const showCost = seconds >= COST_NOTE_AFTER_S
+  useEffect(() => {
+    if (showCost) onGrow()
+  }, [showCost, onGrow])
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+        <ThinkingIndicator label="Agnes is working on it" />
+        <span aria-hidden="true" style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
+          · {seconds} s
+        </span>
+        <Button
+          type="button"
+          variant="invisible"
+          size="small"
+          aria-label="Cancel waiting"
+          onClick={onCancel}
+        >
+          Cancel
+        </Button>
+      </div>
+      {showCost && (
+        <span style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
+          Still working. If you cancel, the answer may still arrive and count toward your daily
+          limit.
+        </span>
+      )}
+    </div>
+  )
 }
 
 function SentComment({ comment }: { comment: { body: string; truncated: boolean } }) {
@@ -313,6 +359,11 @@ export function AssistantPanel({
     if (el && stuck.current) el.scrollTop = el.scrollHeight
   }, [shownKey])
 
+  const followBottom = useCallback(() => {
+    const el = scroller.current
+    if (el && stuck.current) el.scrollTop = el.scrollHeight
+  }, [])
+
   if (!configured) {
     return (
       <StateView
@@ -410,284 +461,281 @@ export function AssistantPanel({
           gap: 'var(--space-3)',
         }}
       >
-        {empty && (
-          <span style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
-            Tell Agnes what you want: ask about the document, ask her to add something, or select
-            text to change it. You can also ask Agnes to split the whole document into slides or add
-            a summary.
-          </span>
-        )}
+        <div
+          data-testid="assistant-conversation-content"
+          style={{
+            marginTop: 'auto',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 'var(--space-3)',
+          }}
+        >
+          {empty && (
+            <span style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
+              Tell Agnes what you want: ask about the document, ask her to add something, or select
+              text to change it. You can also ask Agnes to split the whole document into slides or
+              add a summary.
+            </span>
+          )}
 
-        {state.transcript.map((entry, index) => (
-          <Turn
-            key={index}
-            entry={entry}
-            live={index === state.liveEntry}
-            editor={context.editor}
-          />
-        ))}
+          {state.transcript.map((entry, index) => (
+            <Turn
+              key={index}
+              entry={entry}
+              live={index === state.liveEntry}
+              editor={context.editor}
+            />
+          ))}
 
-        {pending && (
-          <>
-            <MessageBubble variant="user">{state.asked}</MessageBubble>
-            <ThinkingIndicator label="Agnes is working on it" />
-            <Note tone="neutral">
-              Agnes is still working. If you cancel, the answer may still arrive and count toward
-              your daily limit.
-            </Note>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Button
-                type="button"
-                variant="invisible"
-                size="small"
-                onClick={() => store.cancel(context.editor)}
-              >
-                Cancel waiting
-              </Button>
-              <span aria-hidden="true" style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
-                <Waiting since={state.startedAt} />
-              </span>
-            </div>
-          </>
-        )}
+          {pending && (
+            <>
+              <MessageBubble variant="user">{state.asked}</MessageBubble>
+              <WaitingRow
+                since={state.startedAt}
+                onCancel={() => store.cancel(context.editor)}
+                onGrow={followBottom}
+              />
+            </>
+          )}
 
-        {!pending && state.phase === 'reply' && (
-          <div>
-            <Button
-              type="button"
-              variant="secondary"
-              size="small"
-              onClick={() => {
-                store.reset(context.editor)
-                focusInput()
-              }}
-            >
-              Dismiss
-            </Button>
-          </div>
-        )}
-
-        {!pending && state.phase === 'proposal' && state.proposal !== null && (
-          <>
-            {rewriteState === 'edited' && (
-              <Note tone="warn">
-                The text you asked about was edited, so this proposal no longer fits it.
-              </Note>
-            )}
-            {rewriteState === 'deleted' && (
-              <Note tone="warn">The text you asked about was deleted.</Note>
-            )}
-            {state.applyNote && <Note tone="warn">{state.applyNote}</Note>}
-            {conversing && (
-              <div style={row}>
-                {QUICK_ACTIONS.map((item) => (
-                  <Button
-                    key={item.value}
-                    type="button"
-                    variant="secondary"
-                    size="small"
-                    disabled={!canAsk}
-                    onClick={() => store.followUp(context, { action: item.value })}
-                  >
-                    {item.label}
-                  </Button>
-                ))}
-              </div>
-            )}
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {rewriteState === 'edited' ? (
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="small"
-                  onClick={() => store.askRewriteAgain(context)}
-                >
-                  Ask again
-                </Button>
-              ) : rewriteState === 'deleted' ? (
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="small"
-                  onClick={() => {
-                    store.insertInstead(context)
-                    if (store.get().phase !== 'applied') focusInput()
-                  }}
-                >
-                  Insert instead
-                </Button>
-              ) : state.canApply ? (
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="small"
-                  onClick={() => {
-                    store.accept(context)
-                    if (store.get().phase !== 'applied') focusInput()
-                  }}
-                >
-                  Accept
-                </Button>
-              ) : (
-                <>
-                  {state.canInsertBelow && (
-                    <Button
-                      type="button"
-                      variant="primary"
-                      size="small"
-                      onClick={() => {
-                        store.insertBelow(context)
-                        if (store.get().phase !== 'applied') focusInput()
-                      }}
-                    >
-                      Insert below the selection
-                    </Button>
-                  )}
-                  <Button
-                    type="button"
-                    variant={state.canInsertBelow ? 'secondary' : 'primary'}
-                    size="small"
-                    onClick={() => {
-                      void copyText(state.proposal ?? '')
-                      focusInput()
-                    }}
-                  >
-                    Copy text
-                  </Button>
-                </>
-              )}
+          {!pending && state.phase === 'reply' && (
+            <div>
               <Button
                 type="button"
                 variant="secondary"
                 size="small"
                 onClick={() => {
-                  store.reject(context)
+                  store.reset(context.editor)
                   focusInput()
                 }}
               >
-                Reject
+                Dismiss
               </Button>
             </div>
-          </>
-        )}
+          )}
 
-        {!pending && state.phase === 'diagram' && state.diagram !== null && (
-          <>
-            {!diagramLive && state.canApply && (
-              <Note tone="warn">
-                The paragraph changed, so this diagram can no longer be added.
-              </Note>
-            )}
-            {state.applyNote && <Note tone="warn">{state.applyNote}</Note>}
-            <ProposalActions
-              live={state.canApply && diagramLive}
-              onAccept={() => store.accept(context)}
-              onAskAgain={() => store.askAgain(context)}
-              onReject={() => {
-                store.reject(context)
-                focusInput()
-              }}
-            />
-          </>
-        )}
+          {!pending && state.phase === 'proposal' && state.proposal !== null && (
+            <>
+              {rewriteState === 'edited' && (
+                <Note tone="warn">
+                  The text you asked about was edited, so this proposal no longer fits it.
+                </Note>
+              )}
+              {rewriteState === 'deleted' && (
+                <Note tone="warn">The text you asked about was deleted.</Note>
+              )}
+              {state.applyNote && <Note tone="warn">{state.applyNote}</Note>}
+              {conversing && (
+                <div style={row}>
+                  {QUICK_ACTIONS.map((item) => (
+                    <Button
+                      key={item.value}
+                      type="button"
+                      variant="secondary"
+                      size="small"
+                      disabled={!canAsk}
+                      onClick={() => store.followUp(context, { action: item.value })}
+                    >
+                      {item.label}
+                    </Button>
+                  ))}
+                </div>
+              )}
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {rewriteState === 'edited' ? (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="small"
+                    onClick={() => store.askRewriteAgain(context)}
+                  >
+                    Ask again
+                  </Button>
+                ) : rewriteState === 'deleted' ? (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="small"
+                    onClick={() => {
+                      store.insertInstead(context)
+                      if (store.get().phase !== 'applied') focusInput()
+                    }}
+                  >
+                    Insert instead
+                  </Button>
+                ) : state.canApply ? (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="small"
+                    onClick={() => {
+                      store.accept(context)
+                      if (store.get().phase !== 'applied') focusInput()
+                    }}
+                  >
+                    Accept
+                  </Button>
+                ) : (
+                  <>
+                    {state.canInsertBelow && (
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="small"
+                        onClick={() => {
+                          store.insertBelow(context)
+                          if (store.get().phase !== 'applied') focusInput()
+                        }}
+                      >
+                        Insert below the selection
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      variant={state.canInsertBelow ? 'secondary' : 'primary'}
+                      size="small"
+                      onClick={() => {
+                        void copyText(state.proposal ?? '')
+                        focusInput()
+                      }}
+                    >
+                      Copy text
+                    </Button>
+                  </>
+                )}
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="small"
+                  onClick={() => {
+                    store.reject(context)
+                    focusInput()
+                  }}
+                >
+                  Reject
+                </Button>
+              </div>
+            </>
+          )}
 
-        {!pending && state.phase === 'insert' && state.insertion !== null && (
-          <>
-            {!diagramLive && state.canApply && (
-              <Note tone="warn">The paragraph changed, so this text can no longer be added.</Note>
-            )}
-            {state.applyNote && <Note tone="warn">{state.applyNote}</Note>}
-            <ProposalActions
-              live={state.canApply && diagramLive}
-              onAccept={() => store.accept(context)}
-              onAskAgain={() => store.askAgain(context)}
-              onReject={() => {
-                store.reject(context)
-                focusInput()
-              }}
-            />
-          </>
-        )}
+          {!pending && state.phase === 'diagram' && state.diagram !== null && (
+            <>
+              {!diagramLive && state.canApply && (
+                <Note tone="warn">
+                  The paragraph changed, so this diagram can no longer be added.
+                </Note>
+              )}
+              {state.applyNote && <Note tone="warn">{state.applyNote}</Note>}
+              <ProposalActions
+                live={state.canApply && diagramLive}
+                onAccept={() => store.accept(context)}
+                onAskAgain={() => store.askAgain(context)}
+                onReject={() => {
+                  store.reject(context)
+                  focusInput()
+                }}
+              />
+            </>
+          )}
 
-        {state.phase === 'slides' && state.slides && (
-          <>
-            <span style={{ fontSize: 13 }}>
-              Agnes marked{' '}
-              {state.slides.breaks === 1 ? '1 page break' : `${state.slides.breaks} page breaks`} in
-              the document, which makes {state.slides.slides} slides. Accepting also switches the
-              page to Slides.
-            </span>
-            {!breaksShown && !state.applyNote && (
-              <Note tone="warn">The document changed, so these page breaks no longer fit.</Note>
-            )}
-            {state.applyNote && <Note tone="warn">{state.applyNote}</Note>}
-            <ProposalActions
-              live={state.canApply && breaksShown}
-              onAccept={() => store.accept(context)}
-              onAskAgain={() => store.sendSlides(context)}
-              onReject={() => {
-                store.reject(context)
-                focusInput()
-              }}
-            />
-          </>
-        )}
+          {!pending && state.phase === 'insert' && state.insertion !== null && (
+            <>
+              {!diagramLive && state.canApply && (
+                <Note tone="warn">The paragraph changed, so this text can no longer be added.</Note>
+              )}
+              {state.applyNote && <Note tone="warn">{state.applyNote}</Note>}
+              <ProposalActions
+                live={state.canApply && diagramLive}
+                onAccept={() => store.accept(context)}
+                onAskAgain={() => store.askAgain(context)}
+                onReject={() => {
+                  store.reject(context)
+                  focusInput()
+                }}
+              />
+            </>
+          )}
 
-        {state.phase === 'summary' && state.proposal !== null && (
-          <>
-            {!summaryOpen && !state.applyNote && (
-              <Note tone="warn">The document changed, so this summary no longer fits.</Note>
-            )}
-            {state.applyNote && <Note tone="warn">{state.applyNote}</Note>}
-            <ProposalActions
-              live={state.canApply && summaryOpen}
-              onAccept={() => store.accept(context)}
-              onAskAgain={() => store.sendSummary(context)}
-              onReject={() => {
-                store.reject(context)
-                focusInput()
-              }}
-            />
-          </>
-        )}
+          {state.phase === 'slides' && state.slides && (
+            <>
+              <span style={{ fontSize: 13 }}>
+                Agnes marked{' '}
+                {state.slides.breaks === 1 ? '1 page break' : `${state.slides.breaks} page breaks`}{' '}
+                in the document, which makes {state.slides.slides} slides. Accepting also switches
+                the page to Slides.
+              </span>
+              {!breaksShown && !state.applyNote && (
+                <Note tone="warn">The document changed, so these page breaks no longer fit.</Note>
+              )}
+              {state.applyNote && <Note tone="warn">{state.applyNote}</Note>}
+              <ProposalActions
+                live={state.canApply && breaksShown}
+                onAccept={() => store.accept(context)}
+                onAskAgain={() => store.sendSlides(context)}
+                onReject={() => {
+                  store.reject(context)
+                  focusInput()
+                }}
+              />
+            </>
+          )}
 
-        {state.phase === 'applied' && state.appliedInsert && (
-          <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
-            Added. Undo removes it.
-          </span>
-        )}
+          {state.phase === 'summary' && state.proposal !== null && (
+            <>
+              {!summaryOpen && !state.applyNote && (
+                <Note tone="warn">The document changed, so this summary no longer fits.</Note>
+              )}
+              {state.applyNote && <Note tone="warn">{state.applyNote}</Note>}
+              <ProposalActions
+                live={state.canApply && summaryOpen}
+                onAccept={() => store.accept(context)}
+                onAskAgain={() => store.sendSummary(context)}
+                onReject={() => {
+                  store.reject(context)
+                  focusInput()
+                }}
+              />
+            </>
+          )}
 
-        {state.phase === 'applied' && state.appliedDiagram && (
-          <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
-            Diagram added. Undo removes it.
-          </span>
-        )}
-
-        {state.phase === 'applied' && state.appliedSummary && (
-          <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
-            Summary added. Undo removes it.
-          </span>
-        )}
-
-        {state.phase === 'applied' && state.appliedSlides && (
-          <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
-            Split into slides. Undo removes the page breaks. The page stays in Slides mode: use the
-            Document / Slides toggle to switch it back.
-          </span>
-        )}
-
-        {state.phase === 'applied' &&
-          !state.appliedSlides &&
-          !state.appliedSummary &&
-          !state.appliedInsert &&
-          !state.appliedDiagram && (
+          {state.phase === 'applied' && state.appliedInsert && (
             <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
-              Applied. Undo brings the original text back.
-              {state.viaComment
-                ? " Mark the comment as Addressed on the published page when you're happy."
-                : ''}
+              Added. Undo removes it.
             </span>
           )}
+
+          {state.phase === 'applied' && state.appliedDiagram && (
+            <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
+              Diagram added. Undo removes it.
+            </span>
+          )}
+
+          {state.phase === 'applied' && state.appliedSummary && (
+            <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
+              Summary added. Undo removes it.
+            </span>
+          )}
+
+          {state.phase === 'applied' && state.appliedSlides && (
+            <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
+              Split into slides. Undo removes the page breaks. The page stays in Slides mode: use
+              the Document / Slides toggle to switch it back.
+            </span>
+          )}
+
+          {state.phase === 'applied' &&
+            !state.appliedSlides &&
+            !state.appliedSummary &&
+            !state.appliedInsert &&
+            !state.appliedDiagram && (
+              <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
+                Applied. Undo brings the original text back.
+                {state.viaComment
+                  ? " Mark the comment as Addressed on the published page when you're happy."
+                  : ''}
+              </span>
+            )}
+        </div>
       </div>
 
       <div
@@ -787,7 +835,7 @@ export function AssistantPanel({
           </span>
         )}
       </div>
-      <div style={{ flex: 'none', paddingBottom: 'var(--space-3)' }}>
+      <div style={{ flex: 'none', padding: '0 var(--space-3) var(--space-5)' }}>
         <Composer
           ref={composer}
           label={label}
