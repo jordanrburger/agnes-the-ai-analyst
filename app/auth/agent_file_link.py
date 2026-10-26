@@ -53,7 +53,7 @@ def file_link_parent_alive(claims: dict[str, Any], owner: dict[str, Any]) -> boo
     from app.auth.pat_resolver import PARENT_TOKEN_ID_CLAIM, credential_anchor_refusal, pat_is_expired
     from src.repositories import access_token_repo
 
-    if credential_anchor_refusal(owner, claims):
+    if credential_anchor_refusal(owner, claims, check_expiry=False):
         return False
     parent_id = claims.get(PARENT_TOKEN_ID_CLAIM)
     if not parent_id:
