@@ -23,6 +23,8 @@ GH_VALUE_FLAGS = frozenset({"-R", "--repo"})
 WRAPPERS = frozenset({"env", "command", "exec", "time", "nohup"})
 CACHE_NAME = "agnes-pre-pr-guards-passed"
 TAIL_LINES = 60
+SHELLS = frozenset({"bash", "sh", "zsh", "dash", "ksh"})
+MAX_SHELL_DEPTH = 4
 
 
 def _segments(command: str) -> list[list[str]]:
@@ -58,24 +60,53 @@ def _strip_prefix(segment: list[str]) -> tuple[list[str], bool]:
     return segment[index:], skip
 
 
-def match(command: str) -> tuple[bool, bool]:
+def _shell_script(rest: list[str]) -> str | None:
+    for index, token in enumerate(rest[1:], start=1):
+        if token.startswith("-") and not token.startswith("--") and "c" in token[1:]:
+            return rest[index + 1] if index + 1 < len(rest) else None
+    return None
+
+
+def _gh_pr_subcommand(rest: list[str]) -> str | None:
+    args: list[str] = []
+    index = 1
+    while index < len(rest) and len(args) < 2:
+        token = rest[index]
+        if token in GH_VALUE_FLAGS:
+            index += 2
+            continue
+        if token.startswith("-"):
+            index += 1
+            continue
+        args.append(token)
+        index += 1
+    if len(args) == 2 and args[0] == "pr" and args[1] in PR_SUBCOMMANDS and "--undo" not in rest:
+        return args[1]
+    return None
+
+
+def match(command: str, depth: int = 0) -> tuple[bool, bool]:
+    if depth > MAX_SHELL_DEPTH:
+        return True, False
     for segment in _segments(command):
         rest, skip = _strip_prefix(segment)
-        if len(rest) < 2 or rest[0] != "gh":
+        if not rest:
             continue
-        args: list[str] = []
-        index = 1
-        while index < len(rest) and len(args) < 2:
-            token = rest[index]
-            if token in GH_VALUE_FLAGS:
-                index += 2
+        program = os.path.basename(rest[0])
+        if program in SHELLS:
+            script = _shell_script(rest)
+            if script is None:
+                if any(token.startswith("-") and "c" in token[1:] for token in rest[1:] if not token.startswith("--")):
+                    return True, skip
                 continue
-            if token.startswith("-"):
-                index += 1
-                continue
-            args.append(token)
-            index += 1
-        if len(args) == 2 and args[0] == "pr" and args[1] in PR_SUBCOMMANDS:
+            nested, nested_skip = match(script, depth + 1)
+            if nested:
+                return True, skip or nested_skip
+        elif program == "eval":
+            nested, nested_skip = match(" ".join(rest[1:]), depth + 1)
+            if nested:
+                return True, skip or nested_skip
+        elif program == "gh" and _gh_pr_subcommand(rest):
             return True, skip
     return False, False
 
@@ -89,22 +120,32 @@ def _git(root: Path, *args: str) -> str | None:
 
 
 def docs_only(root: Path) -> bool:
-    from scripts.ci.ci_scope import is_markdown_only_path
+    from scripts.ci.ci_scope import is_markdown_only_path, runtime_consumer
     from scripts.dev.impacted_tests import changed_paths
 
     try:
         paths = changed_paths(root, BASE_REF)
+        return (
+            bool(paths) and all(is_markdown_only_path(path) for path in paths) and runtime_consumer(root, paths) is None
+        )
     except Exception:  # noqa: BLE001
         return False
-    return bool(paths) and all(is_markdown_only_path(path) for path in paths)
 
 
 def cache_key(root: Path) -> str | None:
     head = _git(root, "rev-parse", "HEAD")
     diff = _git(root, "diff", "HEAD")
-    if head is None or diff is None:
+    untracked = _git(root, "ls-files", "--others", "--exclude-standard", "-z")
+    if head is None or diff is None or untracked is None:
         return None
-    return f"{head.strip()}:{hashlib.sha256(diff.encode()).hexdigest()}"
+    digest = hashlib.sha256(diff.encode())
+    for name in sorted(filter(None, untracked.split("\0"))):
+        digest.update(name.encode() + b"\0")
+        try:
+            digest.update((root / name).read_bytes())
+        except OSError:
+            digest.update(b"unreadable")
+    return f"{head.strip()}:{digest.hexdigest()}"
 
 
 def cache_path(root: Path) -> Path | None:

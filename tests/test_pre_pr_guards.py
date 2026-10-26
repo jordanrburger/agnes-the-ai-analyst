@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import subprocess
+
 import pytest
 
-from scripts.dev.pre_pr_guards import decide, match
+from scripts.dev.pre_pr_guards import cache_key, decide, docs_only, match
 
 
 @pytest.mark.parametrize(
@@ -15,6 +17,11 @@ from scripts.dev.pre_pr_guards import decide, match
         "git push && gh pr create",
         "gh -R org/repo pr create",
         "ls\ngh pr ready",
+        "bash -lc 'gh pr create --fill'",
+        'sh -c "cd x && gh pr ready"',
+        "bash -c 'zsh -c \"gh pr create\"'",
+        "eval 'gh pr create'",
+        "bash -c",
     ],
 )
 def test_pr_create_and_ready_are_matched(command):
@@ -30,6 +37,9 @@ def test_pr_create_and_ready_are_matched(command):
         "echo gh pr create",
         'git commit -m "x; gh pr create"',
         "git push",
+        "gh pr ready 12 --undo",
+        "bash -c 'gh pr view 1'",
+        "bash script.sh",
     ],
 )
 def test_other_commands_are_not_matched(command):
@@ -48,3 +58,29 @@ def test_a_skip_is_allowed_through_with_a_warning(tmp_path):
 
 def test_an_unrelated_command_is_never_blocked(tmp_path):
     assert decide({"tool_input": {"command": "gh pr view 1"}}, tmp_path, {}) == (0, "")
+
+
+def _repo(tmp_path):
+    for args in (["init", "-q"], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"]):
+        subprocess.run(["git", "-C", str(tmp_path), *args], check=True)
+    (tmp_path / "a.txt").write_text("a")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-qm", "x"], check=True)
+    return tmp_path
+
+
+def test_the_pass_cache_key_changes_with_an_untracked_file(tmp_path):
+    root = _repo(tmp_path)
+    clean = cache_key(root)
+    (root / "new.py").write_text("one")
+    first = cache_key(root)
+    (root / "new.py").write_text("two")
+    assert len({clean, first, cache_key(root)}) == 3
+
+
+def test_a_markdown_file_read_at_runtime_is_not_documentation_only(monkeypatch, tmp_path):
+    monkeypatch.setattr("scripts.dev.impacted_tests.changed_paths", lambda repo, base: ["docs/api-reference.md"])
+    monkeypatch.setattr("scripts.ci.ci_scope.runtime_consumer", lambda repo, paths: ("docs/api-reference.md", "x.py"))
+    assert not docs_only(tmp_path)
+    monkeypatch.setattr("scripts.ci.ci_scope.runtime_consumer", lambda repo, paths: None)
+    assert docs_only(tmp_path)

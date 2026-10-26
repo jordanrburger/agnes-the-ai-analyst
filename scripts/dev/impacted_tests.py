@@ -293,7 +293,6 @@ GUARDS_LANE_FILE = "scripts/dev/guards_lane.txt"
 
 
 def guards_tests(repo: Path) -> list[str]:
-    """The guards lane: one test file path or node id per line in ``GUARDS_LANE_FILE``."""
     entries = (repo / GUARDS_LANE_FILE).read_text(encoding="utf-8").split()
     return [entry for entry in entries if (repo / entry.split("::", 1)[0]).is_file()]
 
