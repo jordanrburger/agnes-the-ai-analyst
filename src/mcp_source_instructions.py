@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import re
 import threading
@@ -133,11 +134,20 @@ def wait_for_pending(timeout: float = 2.0) -> None:
         wait_futures(pending, timeout=timeout)
 
 
-_ENDPOINT_KEYS = ("transport", "url", "command", "args")
+_ENDPOINT_KEYS = ("transport", "url", "command", "args", "env")
+
+
+def _endpoint_part(value: Any) -> str:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return value
+    return json.dumps(value or None, sort_keys=True, default=str)
 
 
 def _endpoint(source: Mapping[str, Any] | None) -> tuple[str, ...]:
-    return tuple(str((source or {}).get(key) or "") for key in _ENDPOINT_KEYS)
+    return tuple(_endpoint_part((source or {}).get(key)) for key in _ENDPOINT_KEYS)
 
 
 def forget_if_repointed(source_id: str, previous: Mapping[str, Any] | None, current: Mapping[str, Any] | None) -> None:

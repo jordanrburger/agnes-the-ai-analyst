@@ -144,6 +144,10 @@ class TestDelivery:
         )
         assert repo.get(SOURCE_ID) is None
 
+        repo.record_received(SOURCE_ID, newer.text, newer.sha, newer.chars, datetime(2026, 10, 26, 12, tzinfo=UTC))
+        mcp_source_instructions.forget_if_repointed(SOURCE_ID, before, {**before, "env": {"STACK_URL": "other"}})
+        assert repo.get(SOURCE_ID) is None
+
     def test_the_routes_are_hidden_while_the_switch_is_off(self, seeded_app_both):
         _seed()
         c = seeded_app_both["client"]
