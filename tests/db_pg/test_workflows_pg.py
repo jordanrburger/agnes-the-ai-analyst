@@ -947,7 +947,7 @@ def test_every_write_in_a_run_tree_queues_on_the_one_root_lock_and_none_deadlock
         workflow_dispatch_repo,
         workflow_runs_repo,
     )
-    from src.repositories.workflow_locks import lock_root
+    from src.workflows.locks import lock_root
 
     approvals, budget, dispatch, runs = (
         workflow_approvals_repo(),
@@ -1008,7 +1008,7 @@ def test_every_write_in_a_run_tree_queues_on_the_one_root_lock_and_none_deadlock
 
 def test_workflow_level_writes_queue_on_the_workflow_lock_and_the_root_lock_comes_second(svc, pg_engine):
     from src.repositories import workflow_authority_repo, workflow_runs_repo, workflows_repo
-    from src.repositories.workflow_locks import lock_root, lock_workflow
+    from src.workflows.locks import lock_root, lock_workflow
 
     authority, runs = workflow_authority_repo(), workflow_runs_repo()
     parent_saved, child_saved = _save(svc), _save(svc)
@@ -1134,7 +1134,7 @@ def _wait_until_waiting_on(pg_engine, class_id: int, key: str, timeout: float = 
 
 def test_nested_run_creation_takes_the_workflow_lock_first_and_the_root_lock_second(svc, pg_engine):
     from src.repositories import workflow_runs_repo
-    from src.repositories.workflow_locks import ROOT_RUN_LOCK_CLASS, WORKFLOW_LOCK_CLASS, lock_root, lock_workflow
+    from src.workflows.locks import ROOT_RUN_LOCK_CLASS, WORKFLOW_LOCK_CLASS, lock_root, lock_workflow
 
     runs = workflow_runs_repo()
     parent_saved, child_saved = _save(svc), _save(svc)

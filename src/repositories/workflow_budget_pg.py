@@ -6,8 +6,8 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.repositories.workflow_locks import lock_root
 from src.workflows.errors import WorkflowError, new_id
+from src.workflows.locks import lock_root
 
 
 class WorkflowBudgetPgRepository:

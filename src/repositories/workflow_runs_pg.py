@@ -8,7 +8,6 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
-from src.repositories.workflow_locks import lock_root, lock_workflow, require_root_of_run, root_of_run
 from src.workflows.dsl import MAX_NESTING_DEPTH
 from src.workflows.errors import (
     ActivationInactive,
@@ -19,6 +18,7 @@ from src.workflows.errors import (
     new_id,
 )
 from src.workflows.grants import SeedGrant
+from src.workflows.locks import lock_root, lock_workflow, require_root_of_run, root_of_run
 
 _TERMINAL = ("rejected", "failed", "cancelled", "succeeded")
 

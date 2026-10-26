@@ -6,8 +6,8 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.repositories.workflow_locks import lock_root, root_of_invocation
 from src.workflows.errors import ApprovalClosed, NotEligible, PayloadConflict, new_id
+from src.workflows.locks import lock_root, root_of_invocation
 
 
 def _row(mapping: Any) -> dict[str, Any] | None:
