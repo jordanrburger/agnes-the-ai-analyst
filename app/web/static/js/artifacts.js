@@ -710,6 +710,8 @@
         if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not open the editor")); return; }
         const copy = await res.json();
         window.location.assign("/artifacts/edit/" + encodeURIComponent(copy.id));
+      } catch (err) {
+        await window.alertModal("Could not open the editor. Check your connection and try again.");
       } finally {
         setBusy(editBtn, false, "Edit");
       }
