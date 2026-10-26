@@ -71,7 +71,9 @@ def remember(
 
         if not available():
             return
-        agent = (user_agent or "")[:MAX_ATTR_CHARS] or None if emit.enabled() else None
+        agent = None
+        if emit.enabled():
+            agent = (user_agent or "")[:MAX_ATTR_CHARS] or None
         product_events_repo().upsert_client_name(
             credential_key=credential_key,
             client_name=normalise_client(client_name, user_agent),

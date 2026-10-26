@@ -61,3 +61,8 @@ def test_tool_call_audit_carries_the_client_name_with_product_events_off(state_b
     params = rows[0]["params"]
     params = json.loads(params) if isinstance(params, str) else params
     assert params["client"] == "claude_code"
+
+    from src.product_events import client_names
+
+    stored = client_names.lookup(client_names.credential_key_for_token(token))
+    assert stored["user_agent"] is None
