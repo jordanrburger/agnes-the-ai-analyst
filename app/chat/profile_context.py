@@ -453,19 +453,24 @@ def profile_subject_summary(
     """What the web chat shows above a profiled conversation — an
     ``artifact-discuss`` or ``artifact-companion`` session's "Discussing:
     <title> (vN)" line: ``{"kind": "artifact", "title", "version", "url"}``,
-    or ``None``. ``version`` is the companion's PINNED version (the caller
-    has it from the binding); the discuss line shows the head.
+    or a ``data-app-discuss`` session's ``{"kind": "data_app", "title", "url"}``
+    (no version — a data app has none), or ``None``. ``version`` is the
+    companion's PINNED version (the caller has it from the binding); the
+    discuss line shows the head.
 
     Resolved as ``user`` under the SAME rule the discuss context and the agent
-    read routes use (``resolve_agent_artifact`` + ``agent_read_level``), so a
-    grant holder and a grantless public-link reader addressing by the current
-    share id both get it, and a caller who has lost access gets nothing. The
-    title is untrusted author text: it goes to the client (which renders it as
-    text only), truncated to :data:`SUBJECT_TITLE_MAX`, and never into a
-    prompt. Cosmetic, so it never raises.
+    read routes use (``resolve_agent_artifact`` + ``agent_read_level``, or for
+    a data app the owner-or-Admin + authoring gate ``_data_app_discuss_context``
+    uses), so a grant holder and a grantless public-link reader addressing by
+    the current share id both get it, and a caller who has lost access gets
+    nothing. The title is untrusted author text: it goes to the client (which
+    renders it as text only), truncated to :data:`SUBJECT_TITLE_MAX`, and
+    never into a prompt. Cosmetic, so it never raises.
     """
-    if profile not in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG) or not subject:
+    if profile not in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG, DATA_APP_DISCUSS_SLUG) or not subject:
         return None
+    if profile == DATA_APP_DISCUSS_SLUG:
+        return _data_app_subject_summary(subject, user)
     try:
         from app.artifacts.access import agent_read_level, at_least, resolve_agent_artifact
         from app.auth.session_principal import PRINCIPAL_TYPES
@@ -506,3 +511,41 @@ def profile_subject_summary(
     except Exception:
         logger.warning("chat: could not summarise the subject %s of a %s session", subject, profile, exc_info=True)
         return None
+
+
+def _data_app_subject_summary(subject: str, user: Any) -> dict[str, Any] | None:
+    """The ``data-app-discuss`` "Discussing: <name>" line —
+    ``{"kind": "data_app", "title", "url"}``, or ``None``.
+
+    Re-checks the SAME owner-or-Admin + authoring gate
+    :func:`_data_app_discuss_context` uses, so a session whose access was
+    revoked after creation shows nothing rather than a stale name. The name
+    is the app's own, owner-controlled title — untrusted like an artifact's,
+    so it goes to the client as text only, never into a prompt. Cosmetic, so
+    it never raises.
+    """
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict):
+        return None
+    try:
+        from app.api.data_apps import (
+            _feature_gate,
+            _get_row_or_404,
+            _require_data_app_authoring,
+            _require_owner_or_admin,
+        )
+
+        _require_data_app_authoring(user)
+        _feature_gate()
+        row = _get_row_or_404(subject)
+        _require_owner_or_admin(user, row)
+    except Exception:
+        logger.warning(
+            "chat: could not summarise the subject %s of a %s session", subject, DATA_APP_DISCUSS_SLUG, exc_info=True
+        )
+        return None
+    title = str(row.get("name") or subject)
+    if len(title) > SUBJECT_TITLE_MAX:
+        title = title[: SUBJECT_TITLE_MAX - 1] + "…"
+    return {"kind": "data_app", "title": title, "url": f"/apps/detail/{subject}"}

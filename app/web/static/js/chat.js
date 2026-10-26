@@ -1783,14 +1783,17 @@ const SUBJECT_TITLE_MAX = 120;
 const ARTIFACT_BOUND_AGENT_LABEL = "About this artifact";
 
 /** The "Discussing: <title> (vN)" line above a conversation that is ABOUT
- *  something — today an `artifact-discuss` session opened from an artifact
- *  reader's "Discuss in Agnes". `subject` is the `{kind, title, version, url}`
- *  object `POST`/`GET /api/chat/sessions` carry (null for every other
- *  session, which hides the line). Without it such a session looked exactly
- *  like the empty chat home and readers thought nothing had happened.
+ *  something — an `artifact-discuss` session opened from an artifact
+ *  reader's "Discuss in Agnes", or a `data-app-discuss` session opened from
+ *  a data app's "Discuss in Agnes" (no version — only an artifact has one).
+ *  `subject` is the `{kind, title, version, url}` object `POST`/`GET
+ *  /api/chat/sessions` carry (null for every other session, which hides the
+ *  line). Without it such a session looked exactly like the empty chat home
+ *  and readers thought nothing had happened.
  *
  *  The title is untrusted author text: textContent only, never innerHTML.
- *  The link takes only an http(s) URL, set via `href`. */
+ *  The link takes an http(s) URL (an artifact's reader link) or a bare
+ *  same-origin path (a data app's own detail page), set via `href`. */
 function _syncSubjectLine(subject) {
   _syncArtifactDock(subject);
   _syncAgentSelect();
@@ -1801,7 +1804,9 @@ function _syncSubjectLine(subject) {
   if (!line || !link || !version) return;
   // The fold-request note rides on this line and is pinned per session.
   _syncFoldCommentNote();
-  if (!subject || subject.kind !== "artifact" || typeof subject.title !== "string") {
+  const isArtifact = subject && subject.kind === "artifact";
+  const isDataApp = subject && subject.kind === "data_app";
+  if (!subject || (!isArtifact && !isDataApp) || typeof subject.title !== "string") {
     line.hidden = true;
     // No subject, no starter chips (issue #2983): every reset path — a
     // failed create, an inaccessible restore, an archive — comes through
@@ -1810,13 +1815,16 @@ function _syncSubjectLine(subject) {
     _syncArtifactStarterChips(null);
     return;
   }
-  let title = subject.title.trim() || "Untitled artifact";
+  let title = subject.title.trim() || (isArtifact ? "Untitled artifact" : "Untitled app");
   if (title.length > SUBJECT_TITLE_MAX) title = title.slice(0, SUBJECT_TITLE_MAX - 1) + "\u2026";
   link.textContent = title;
-  const url = typeof subject.url === "string" && /^https?:\/\//.test(subject.url) ? subject.url : "";
+  const url =
+    typeof subject.url === "string" && (/^https?:\/\//.test(subject.url) || /^\/(?!\/)/.test(subject.url))
+      ? subject.url
+      : "";
   if (url) link.href = url;
   else link.removeAttribute("href");
-  const shownVersion = _dockedSubject(subject).version;
+  const shownVersion = isArtifact ? _dockedSubject(subject).version : null;
   version.textContent = Number.isInteger(shownVersion) ? `\u00b7 v${shownVersion}` : "";
   line.hidden = false;
 }
