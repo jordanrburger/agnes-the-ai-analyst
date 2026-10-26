@@ -12,6 +12,7 @@ from src.session_telemetry.transcript import events_from_transcript
 from tests.session_telemetry_fixtures import batches, fixture_dir, transcript_lines
 
 FIELDS = (
+    "user_messages",
     "assistant_messages",
     "tool_calls",
     "tool_errors",
@@ -52,6 +53,7 @@ def test_summary_from_telemetry_equals_summary_from_the_file():
 
 def test_codex_summary_from_telemetry_equals_summary_from_the_file():
     fields = (
+        "user_messages",
         "assistant_messages",
         "tool_calls",
         "tool_errors",
@@ -65,6 +67,13 @@ def test_codex_summary_from_telemetry_equals_summary_from_the_file():
         from_file = _summary(convert(transcript_lines(name)))
         from_telemetry = _summary(_telemetry_turns(name, include_agents=False))
         assert {k: from_telemetry[k] for k in fields} == {k: from_file[k] for k in fields}, name
+
+
+def test_prompts_count_only_what_the_person_typed():
+    for name in ("claude_rich", "claude_slash", "claude_subagent_tool"):
+        assert _summary(transcript_lines(name))["user_messages"] == 1, name
+    for name in ("codex_basic", "codex_multi"):
+        assert _summary(convert(transcript_lines(name)))["user_messages"] == 1, name
 
 
 def test_with_agents_the_tool_calls_are_the_main_and_the_subagent_files():

@@ -87,7 +87,7 @@ from src.repositories import marketplace_plugins_repo, store_entities_repo
 # attribution and usage_events.source / ref_id are populated per-event from
 # the live marketplace_plugins + store_entities tables.)
 # (v4: #293 user_id column; v3: #303 <command-name> slash extraction.)
-USAGE_PROCESSOR_VERSION = 14
+USAGE_PROCESSOR_VERSION = 15
 
 #: The event_types that are a tool invocation by the model — one Anthropic
 #: `tool_use` block each. `slash_command` is excluded: it is a user action,
@@ -123,6 +123,41 @@ def _user_text_parts(content: Any) -> list[str]:
             if isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str)
         ]
     return []
+
+
+_INJECTED_PROMPT_PREFIXES = (
+    "<task-notification>",
+    "<local-command-stdout>",
+    "<local-command-stderr>",
+    "<local-command-caveat>",
+    "<bash-stdout>",
+    "<bash-stderr>",
+    "<ci-monitor-event>",
+    "<side-sessions-event>",
+    "<cross-session-message",
+    "<scheduled-task",
+    "<environment_context>",
+    "<user_instructions>",
+    "<recommended_plugins>",
+    "<turn_aborted>",
+    "# AGENTS.md instructions",
+    "[Request interrupted by user",
+    "This session is being continued from a previous conversation",
+)
+_LEADING_SYSTEM_REMINDERS = re.compile(r"^\s*(?:<system-reminder>.*?</system-reminder>\s*)+", re.DOTALL)
+
+
+def is_typed_prompt(turn: dict) -> bool:
+    if turn.get("type") != "user" or turn.get("isMeta") is True or turn.get("isCompactSummary") is True:
+        return False
+    origin = turn.get("origin")
+    if isinstance(origin, dict) and origin.get("kind", "human") != "human":
+        return False
+    msg = turn.get("message")
+    if not isinstance(msg, dict) or msg.get("role", "user") != "user":
+        return False
+    text = _LEADING_SYSTEM_REMINDERS.sub("", "\n".join(_user_text_parts(msg.get("content")))).lstrip()
+    return bool(text) and not text.startswith(_INJECTED_PROMPT_PREFIXES)
 
 
 def _typed_chat_command(text_parts: list[str]) -> str | None:
@@ -680,6 +715,7 @@ def compute_summary(turns: list[dict], events: list[dict]) -> dict:
     assistant_messages = 0
     model_counter: Counter = Counter()
     counted_messages: set[tuple[str, str]] = set()
+    counted_prompts: set[str] = set()
 
     for t in turns:
         ts = _parse_ts(t.get("timestamp"))
@@ -687,7 +723,12 @@ def compute_summary(turns: list[dict], events: list[dict]) -> dict:
             timestamps.append(ts)
         turn_type = t.get("type", "")
         if turn_type == "user":
-            user_messages += 1
+            if is_typed_prompt(t):
+                prompt_id = _non_empty_str(t.get("promptId"))
+                if prompt_id is None or prompt_id not in counted_prompts:
+                    user_messages += 1
+                if prompt_id is not None:
+                    counted_prompts.add(prompt_id)
         elif turn_type == "assistant":
             msg = t.get("message", {}) or {}
             if not _is_first_line_of_its_message(t, msg, counted_messages):
