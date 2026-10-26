@@ -19394,9 +19394,64 @@ function _syncComposerHeightVar() {
   }
 }
 
-/** Resize the composer textarea to fit its content, capped at 220px
- *  (matches max-height in chat.css). Reset to ``auto`` first so the
- *  scrollHeight calculation isn't dragged down by the last value. */
+const _COMPOSER_MEASURE_PROPS = [
+  "box-sizing",
+  "width",
+  "min-height",
+  "padding-top",
+  "padding-right",
+  "padding-bottom",
+  "padding-left",
+  "border-top-width",
+  "border-right-width",
+  "border-bottom-width",
+  "border-left-width",
+  "border-top-style",
+  "border-right-style",
+  "border-bottom-style",
+  "border-left-style",
+  "font-family",
+  "font-size",
+  "font-weight",
+  "font-style",
+  "font-stretch",
+  "font-variant",
+  "font-feature-settings",
+  "letter-spacing",
+  "word-spacing",
+  "line-height",
+  "text-indent",
+  "text-transform",
+  "white-space",
+  "overflow-wrap",
+  "word-break",
+  "tab-size",
+  "direction",
+];
+let _composerMeasure = null;
+
+function _composerContentHeight(ta) {
+  if (!_composerMeasure) {
+    const box = document.createElement("div");
+    box.setAttribute("aria-hidden", "true");
+    box.style.cssText =
+      "position:fixed;top:0;left:0;width:0;height:0;overflow:hidden;visibility:hidden;contain:strict";
+    _composerMeasure = document.createElement("textarea");
+    _composerMeasure.tabIndex = -1;
+    box.appendChild(_composerMeasure);
+    document.body.appendChild(box);
+  }
+  const style = getComputedStyle(ta);
+  for (const prop of _COMPOSER_MEASURE_PROPS) {
+    _composerMeasure.style.setProperty(prop, style.getPropertyValue(prop));
+  }
+  _composerMeasure.style.setProperty("height", "auto");
+  _composerMeasure.style.setProperty("overflow", "hidden");
+  _composerMeasure.rows = ta.rows;
+  _composerMeasure.value = ta.value;
+  return _composerMeasure.scrollHeight;
+}
+
 function autosizeComposer() {
   const ta = $("chat-input");
   if (!ta) return;
@@ -19404,17 +19459,18 @@ function autosizeComposer() {
   // here, which makes this the one place the tab's draft stays in step with
   // what is on screen (TEAG-205).
   _saveComposerDraft(ta.value);
-  ta.style.height = "auto";
   // Empty composer → keep the CSS height (rows / min-height). In the
   // centered empty-state column a textarea's scrollHeight comes back as
   // the column height rather than its single-line content height, which
   // would pin the composer at its 220px max on load. Only measure to
   // grow once there is actual content.
   if (ta.value.trim() === "") {
+    if (ta.style.height !== "auto") ta.style.height = "auto";
     _syncComposerHeightVar();
     return;
   }
-  ta.style.height = Math.min(ta.scrollHeight, 220) + "px";
+  const next = `${Math.min(_composerContentHeight(ta), 220)}px`;
+  if (ta.style.height !== next) ta.style.height = next;
   _syncComposerHeightVar();
 }
 
