@@ -1075,6 +1075,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "agent_job_file_download": "Download Agent Job File",
     "agent_session_files": "List Agent Session Files",
     "agent_session_file_download": "Download Agent Session File",
+    "workflow_import_bpmn": "Read A BPMN File As A Workflow Draft",
 }
 
 

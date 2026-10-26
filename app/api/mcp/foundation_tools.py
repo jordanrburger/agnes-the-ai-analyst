@@ -13943,7 +13943,7 @@ def register_foundation_tools(
         payload = {k: v for k, v in {"definition": definition, "yaml": yaml}.items() if v is not None}
         return await _artifact_call("post", "/api/workflows/validate", json=payload)
 
-    @tool(read_only=True, title="Import A BPMN File As A Workflow Draft")
+    @tool(read_only=True, title="Read A BPMN File As A Workflow Draft")
     async def workflow_import_bpmn(xml: str, process: str | None = None) -> dict:
         """Convert a BPMN 2.0 file into a workflow draft plus a report of what every element became. Saves nothing.
 

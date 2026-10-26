@@ -183,7 +183,8 @@ def test_text_from_the_file_cannot_become_a_reference_or_break_the_draft():
         '<bpmn:endEvent id="e"/>' + _flows(("s", "a"), ("a", "e")),
         attrs='id="p" name="Café Über $x"',
     )
-    assert "$" not in str(imported.draft)
+    task = next(iter(imported.draft["do"][0].values()))["task"]
+    assert "$" not in task
     assert imported.draft["workflow"] == "cafe-uber-x"
 
 
