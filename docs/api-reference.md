@@ -7370,7 +7370,9 @@ request that would add a 21st for a new device answers `409` and mints nothing
 personal access token may call it: a telemetry token, a service account or any
 other credential gets `401`/`403`. Audited as `token.create` with
 `{name, scope: "telemetry", replaced}`. CLI: `agnes telemetry enable`; no MCP
-tool by design, since minting a credential is never MCP-exposed.
+tool by design, since minting a credential is never MCP-exposed. This is the
+only route a person mints a telemetry token through: `POST /auth/tokens` with
+`scope: "telemetry"` answers `400`, whatever the expiry.
 
 ### `/api/data-apps` — Hosted data apps control plane
 

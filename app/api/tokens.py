@@ -230,6 +230,11 @@ async def create_token(
     user: dict = Depends(require_session_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
+    if payload.scope == TELEMETRY_SCOPE:
+        raise HTTPException(
+            status_code=400,
+            detail="A telemetry token is issued only by POST /auth/tokens/telemetry (agnes telemetry enable)",
+        )
     result = mint_pat(user["id"], user["email"], payload)
     _audit(
         conn,
