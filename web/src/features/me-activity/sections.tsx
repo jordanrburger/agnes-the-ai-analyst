@@ -220,7 +220,7 @@ function CountList({
     <div>
       <h3 className="tw:m-0 tw:mb-2 tw:text-sm tw:font-semibold">{title}</h3>
       {rows.length === 0 ? (
-        <p className="tw:m-0 tw:text-sm tw:text-neutral-500">{empty}</p>
+        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">{empty}</p>
       ) : (
         <FactList
           wrapLabels
@@ -400,7 +400,7 @@ const leaderboardColumns: Column<ActivityLeaderboard['rows'][number]>[] = [
             <strong>{row.display_name}</strong>
             {row.is_me ? <Badge color="blue-inverse">You</Badge> : null}
           </div>
-          <div className="tw:text-sm tw:text-neutral-500">{row.team_label}</div>
+          <div className="tw:text-sm tw:text-muted-foreground">{row.team_label}</div>
         </div>
       </div>
     ),
@@ -417,7 +417,7 @@ const teamColumns: Column<ActivityLeaderboard['teams'][number]>[] = [
     cell: (team) => (
       <div>
         <strong>{team.display_name}</strong>
-        <div className="tw:text-sm tw:text-neutral-500">
+        <div className="tw:text-sm tw:text-muted-foreground">
           {`${team.members} ${plural(team.members, 'member', 'members')}`}
         </div>
       </div>
@@ -474,7 +474,7 @@ function leaderboardSections(board: ActivityLeaderboard, days: number): DetailSe
           <h3 className="tw:m-0 tw:mb-1 tw:text-sm tw:font-semibold">
             {topCount > 10 ? `The top 10 · ${topCount} people, ties share a rank` : 'The top 10'}
           </h3>
-          <p className="tw:m-0 tw:mb-3 tw:text-sm tw:text-neutral-500">
+          <p className="tw:m-0 tw:mb-3 tw:text-sm tw:text-muted-foreground">
             Ranked by tokens used in the selected period, then prompts, then active days. Ties share
             a rank.
           </p>
@@ -540,7 +540,7 @@ function Pager({
 }
 
 function Lead({ children }: { children: ReactNode }) {
-  return <p className="tw:m-0 tw:mb-3 tw:text-sm tw:text-neutral-500">{children}</p>
+  return <p className="tw:m-0 tw:mb-3 tw:text-sm tw:text-muted-foreground">{children}</p>
 }
 
 function sessionTools(row: SelfSessionRow): number {
