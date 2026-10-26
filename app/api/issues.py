@@ -355,13 +355,19 @@ def _replies_closed() -> HTTPException:
 
 
 def _follow_up_on() -> bool:
-    from app.switches import switch_value
+    from app.services.support_sender import follow_up_on
 
-    return bool(switch_value("issue_reply_follow_up"))
+    return follow_up_on()
 
 
 def _replies_open(row: dict) -> bool:
-    return not row.get("external_replies_closed") or (bool(row.get("external_key")) and _follow_up_on())
+    from src.repositories.issue_reports_pg import takes_replies
+
+    return takes_replies(
+        closed=bool(row.get("external_replies_closed")),
+        external_key=row.get("external_key"),
+        follow_up=_follow_up_on(),
+    )
 
 
 def _add_comment(repo: Any, issue_id: str, **fields: Any) -> dict:

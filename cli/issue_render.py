@@ -50,7 +50,9 @@ def header_line(row: dict[str, Any]) -> str:
     if row.get("external_category"):
         parts.append(str(row["external_category"]))
     parts.append(str(row.get("status")))
-    if row.get("external_replies_closed"):
+    if row.get("replies_open") is False:
+        parts.append("replies closed")
+    elif row.get("external_replies_closed"):
         parts.append("ticket closed")
     who = row.get("created_by_email") or row.get("created_by")
     return " · ".join(parts) + f" · filed {row.get('created_at')} by {who}"

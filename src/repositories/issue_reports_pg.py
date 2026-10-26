@@ -92,6 +92,10 @@ class IssueAlreadyResolved(Exception):
     resolver's signature must not be overwritten."""
 
 
+def takes_replies(*, closed: bool, external_key: str | None, follow_up: bool) -> bool:
+    return not closed or (follow_up and bool(external_key))
+
+
 class IssueRepliesClosed(Exception):
     pass
 
@@ -551,7 +555,11 @@ class IssueReportsPgRepository:
             )
             if report is None:
                 raise KeyError(issue_id)
-            if report["external_replies_closed"] and not (replies_on_closed and report["external_key"]):
+            if not takes_replies(
+                closed=report["external_replies_closed"],
+                external_key=report["external_key"],
+                follow_up=replies_on_closed,
+            ):
                 raise IssueRepliesClosed(issue_id)
             owner = report["created_by"]
             conn.execute(
@@ -1192,7 +1200,11 @@ class IssueReportsPgRepository:
                 .mappings()
                 .first()
             )
-            if report and report["external_replies_closed"] and not (replies_on_closed and report["external_key"]):
+            if report and not takes_replies(
+                closed=report["external_replies_closed"],
+                external_key=report["external_key"],
+                follow_up=replies_on_closed,
+            ):
                 raise IssueRepliesClosed(issue_id)
             locked = conn.execute(
                 sa.text("SELECT id FROM issue_comments WHERE id = :id FOR UPDATE"), {"id": comment_id}
@@ -1306,7 +1318,7 @@ class IssueReportsPgRepository:
     # non-retryable outcomes only. Same exponential backoff as every other
     # queue here, and for the same starvation.
 
-    def list_pending_uploads(self, *, limit: int = 10, hold_closed: bool = False) -> list[dict[str, Any]]:
+    def list_pending_uploads(self, *, limit: int = 10, replies_on_closed: bool = False) -> list[dict[str, Any]]:
         """Files that are SENDABLE NOW, oldest schedule first.
 
         **Joined to the comment and the report, so this means "sendable" and
@@ -1352,12 +1364,12 @@ class IssueReportsPgRepository:
                        AND c.external_error IS NULL
                        AND r.external_key IS NOT NULL
                        AND r.external_error IS NULL
-                       AND NOT (:hold_closed AND r.external_replies_closed)
+                       AND NOT (:replies_on_closed AND r.external_replies_closed)
                      ORDER BY u.next_attempt_at, u.created_at
                      LIMIT :limit
                     """
                 ),
-                {"limit": max(1, min(int(limit), 500)), "hold_closed": hold_closed},
+                {"limit": max(1, min(int(limit), 500)), "replies_on_closed": replies_on_closed},
             ).mappings()
             return [dict(row) for row in rows]
 
@@ -2263,48 +2275,53 @@ class IssueReportsPgRepository:
         return {**row, "cleared_external_key": cleared, "released_comments": released_comments}
 
     def rebind_external_key(self, issue_id: str, *, from_key: str, to_key: str) -> bool:
-        moved = from_key != to_key
+        params = {"id": issue_id, "from_key": from_key, "to_key": to_key}
         with self._engine.begin() as conn:
-            if not conn.execute(
+            if from_key == to_key:
+                return bool(
+                    conn.execute(
+                        sa.text(
+                            "UPDATE issue_reports SET external_replies_closed = false, updated_at = current_timestamp "
+                            "WHERE id = :id AND external_key = :from_key AND external_replies_closed"
+                        ),
+                        params,
+                    ).rowcount
+                )
+            moved = conn.execute(
                 sa.text(
                     """
                     UPDATE issue_reports
                        SET external_key = :to_key,
-                           external_key_history = CASE
-                               WHEN :moved THEN array_append(external_key_history, CAST(:from_key AS text))
-                               ELSE external_key_history
-                           END,
+                           external_key_history = array_append(external_key_history, CAST(:from_key AS text)),
                            external_replies_closed = false,
-                           removed_attachment_ids = CASE WHEN :moved THEN NULL ELSE removed_attachment_ids END,
-                           status = CASE WHEN :moved AND status = 'resolved' THEN 'open' ELSE status END,
-                           resolved_at = CASE WHEN :moved AND status = 'resolved' THEN NULL ELSE resolved_at END,
-                           resolved_by = CASE WHEN :moved AND status = 'resolved' THEN NULL ELSE resolved_by END,
-                           resolution_note = CASE
-                               WHEN :moved AND status = 'resolved' THEN NULL
-                               ELSE resolution_note
-                           END,
-                           last_activity_at = CASE WHEN :moved THEN current_timestamp ELSE last_activity_at END,
+                           removed_attachment_ids = NULL,
+                           last_activity_at = current_timestamp,
                            updated_at = current_timestamp
-                     WHERE id = :id
-                       AND external_key = :from_key
-                       AND (:moved OR external_replies_closed)
+                     WHERE id = :id AND external_key = :from_key
                     """
                 ),
-                {"id": issue_id, "from_key": from_key, "to_key": to_key, "moved": moved},
-            ).rowcount:
+                params,
+            ).rowcount
+            if not moved:
                 return False
-            if moved:
-                conn.execute(
-                    sa.text(
-                        "UPDATE issue_comment_uploads u SET external_attachment_id = NULL, external_error = NULL, "
-                        "       attempts = 0, next_attempt_at = current_timestamp "
-                        "  FROM issue_comments c "
-                        " WHERE c.id = u.comment_id AND u.issue_id = :id "
-                        "   AND c.external_comment_id IS NULL AND c.external_error IS NULL "
-                        "   AND u.external_attachment_id IS NOT NULL AND u.removed_at IS NULL"
-                    ),
-                    {"id": issue_id},
-                )
+            conn.execute(
+                sa.text(
+                    "UPDATE issue_reports SET status = 'open', resolved_at = NULL, resolved_by = NULL, "
+                    "resolution_note = NULL WHERE id = :id AND status = 'resolved'"
+                ),
+                params,
+            )
+            conn.execute(
+                sa.text(
+                    "UPDATE issue_comment_uploads u SET external_attachment_id = NULL, external_error = NULL, "
+                    "       attempts = 0, next_attempt_at = current_timestamp "
+                    "  FROM issue_comments c "
+                    " WHERE c.id = u.comment_id AND u.issue_id = :id "
+                    "   AND c.external_comment_id IS NULL AND c.external_error IS NULL "
+                    "   AND u.external_attachment_id IS NOT NULL AND u.removed_at IS NULL"
+                ),
+                params,
+            )
         return True
 
     def mark_comment_external(self, comment_id: str, *, external_comment_id: str, issue_key: str | None = None) -> bool:

@@ -262,7 +262,7 @@ class TestTheSender:
             headers={**auth(app["analyst_token"]), "Content-Type": "application/octet-stream"},
         )
         assert r.status_code == 201, r.text
-        assert repo().list_pending_uploads(hold_closed=True) == []
+        assert repo().list_pending_uploads(replies_on_closed=True) == []
         calls = _wire(monkeypatch, rebind="EXT-42")
 
         assert sender.deliver_comment(repo().get_comment(comment["id"])) is True

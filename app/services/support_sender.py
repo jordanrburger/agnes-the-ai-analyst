@@ -574,15 +574,14 @@ def post_comment(
     return result
 
 
-def post_rebind(issue_id: str, from_key: str, issue_number: int | None = None) -> SendResult:
+def post_rebind(issue_id: str, from_key: str, issue_number: int) -> SendResult:
     payload: dict[str, Any] = {
         "contract_version": CONTRACT_VERSION,
         "op": "rebind",
         "issue_id": issue_id,
         "from_key": from_key,
+        "issue_number": int(issue_number),
     }
-    if issue_number is not None:
-        payload["issue_number"] = int(issue_number)
     return _delivered_id(_post(payload, op="rebind"), "issue_key", op="rebind", ref=issue_id)
 
 
@@ -1296,7 +1295,7 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
     # the ordering guard above on purpose: only the thread's oldest unsent
     # comment spends a single byte on the wire.
     issue_key = str(issue["external_key"])
-    if issue.get("external_replies_closed") and _follow_up_on():
+    if issue.get("external_replies_closed") and follow_up_on():
         rebound = _rebind(comment, issue, repo)
         if rebound is None:
             return False
@@ -1313,30 +1312,26 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
         return _post_comment_with_files(comment, repo, issue_key=issue_key, named=files.named, links=links)
 
 
-def _follow_up_on() -> bool:
+def follow_up_on() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("issue_reply_follow_up"))
 
 
-def _audit_rebound(issue_id: str, from_key: str, to_key: str) -> None:
-    from src.audit_helpers import log_safe
-
-    log_safe(
-        user_id=None,
-        action="issue.external_rebound",
-        resource=issue_id,
-        params={"from_key": from_key, "external_key": to_key},
-    )
-
-
 def _rebind(comment: dict[str, Any], issue: dict[str, Any], repo: Any) -> str | None:
     issue_id, comment_id, from_key = str(issue["id"]), str(comment["id"]), str(issue["external_key"])
-    result = post_rebind(issue_id, from_key, issue.get("number"))
+    result = post_rebind(issue_id, from_key, issue["number"])
     if result.ok and result.external_id:
         if repo.rebind_external_key(issue_id, from_key=from_key, to_key=result.external_id):
             if result.external_id != from_key:
-                _audit_rebound(issue_id, from_key, result.external_id)
+                from src.audit_helpers import log_safe
+
+                log_safe(
+                    user_id=None,
+                    action="issue.external_rebound",
+                    resource=issue_id,
+                    params={"from_key": from_key, "external_key": result.external_id},
+                )
             return result.external_id
         current = repo.get(issue_id) or {}
         if not current.get("external_key") or current.get("external_replies_closed"):
@@ -1560,7 +1555,7 @@ def send_pending_uploads(
     # instance without the Postgres backend that resolution raises.
     return _drain(
         _UPLOAD_DRAIN_LOCK,
-        lambda: _repo().list_pending_uploads(limit=limit, hold_closed=_follow_up_on()),
+        lambda: _repo().list_pending_uploads(limit=limit, replies_on_closed=follow_up_on()),
         lambda row, _deadline: _guarded(
             "comment_attachment", str(row.get("id")), lambda: _send_upload(row, _repo())[0].ok
         ),
