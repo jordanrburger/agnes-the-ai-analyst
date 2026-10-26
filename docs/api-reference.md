@@ -9567,6 +9567,14 @@ is refused `413` with `detail.error: "sql_too_long"`, `sql_bytes` and
 to the `where` and `from_query` of `POST /api/v2/scan` and
 `/api/v2/scan/estimate`.
 
+With `features.access_policy_remote_surfaces` on, `POST /api/v2/scan/estimate`
+with `from_query` prices that statement after the same guards and access-policy
+rewrite `POST /api/v2/scan` applies to it (a BigQuery dry run with the policy
+body bound as query parameters; on Databricks a `COUNT(*)` over the policied
+plan with `estimated_scan_bytes: null`), and `engine` names which branch priced
+it. With the switch off the estimate ignores `from_query` and prices the whole
+table named by `table_id`.
+
 Before a statement runs, Agnes parses it with DuckDB and checks every table and
 function it uses. Refusals:
 
