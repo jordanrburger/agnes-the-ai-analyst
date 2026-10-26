@@ -169,6 +169,8 @@ def search(
         elif t == "knowledge":
             disputed = " (disputed: a newer statement contradicts it)" if r.get("disputed") else ""
             line = f"[{r.get('score')}] know {r.get('title')}{disputed}: {(r.get('snippet') or '')[:110]}"
+        elif t == "decision":
+            line = f"[{r.get('score')}] dec  {r.get('title')}: {(r.get('snippet') or '')[:110]}"
         elif t == "metric":
             label = r.get("display_name") or r.get("name") or r.get("id") or "?"
             line = f"[{r.get('score')}] mtrc {label}: {(r.get('description') or '')[:110]}"
