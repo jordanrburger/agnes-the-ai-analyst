@@ -133,6 +133,18 @@ def test_with_open_counts_on_a_read_without_readership_is_counted_but_never_name
     assert jobs == 0
 
 
+def test_with_open_counts_off_again_the_counts_leave_out_unnamed_reads(service, artifact, monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "open_counts" else real(name))
+    assert service.record_read(artifact_id=artifact["id"], version_number=1, user_id="u1") is True
+    assert service.reads_summary(artifact["id"])["summary"]["total"] == 1
+
+    monkeypatch.setattr(switches, "switch_value", real)
+    assert service.reads_summary(artifact["id"])["summary"]["total"] == 0
+
+
 def test_a_second_read_in_the_window_does_not_enqueue_again(service, artifact, pg_engine):
     service.update_settings(actor={"id": OWNER}, artifact_id=artifact["id"], readership_enabled=True)
 

@@ -101,7 +101,7 @@ export function UsageSection({
       message={
         tracking
           ? 'Nobody has opened the app since tracking was turned on.'
-          : 'No opens recorded yet. Turn on usage tracking to see how often and by whom this app is opened.'
+          : 'No opens recorded yet. Turn on usage tracking to see who opens this app.'
       }
     />
   )

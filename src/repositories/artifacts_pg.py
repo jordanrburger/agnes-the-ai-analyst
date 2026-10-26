@@ -596,7 +596,7 @@ class ArtifactsPgRepository:
               LEFT JOIN LATERAL (
                 SELECT COUNT(*) AS opens_total,
                        COUNT(DISTINCT r.user_id) FILTER (WHERE NOT r.anonymous) AS opens_unique
-                  FROM artifact_reads r WHERE r.artifact_id = p.id
+                  FROM artifact_reads r WHERE r.artifact_id = p.id AND (:opens_for_all OR r.named)
               ) rd ON TRUE
              WHERE {where}
              ORDER BY {_LIST_SORTS[sort]}, p.id

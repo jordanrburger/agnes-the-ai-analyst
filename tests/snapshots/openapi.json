@@ -158863,7 +158863,7 @@
     },
     "/api/data-apps/{slug}/usage": {
       "get": {
-        "description": "Opens, unique viewers, last opened, a daily series and the viewers of a hosted data app.\n\nOwner, collaborator or Admin only. Recorded only while ``usage_tracking`` is on; an app\nwith tracking off answers zeros. An open is one signed-in person loading\nthe app's page, counted at most once per person per 15 minutes.",
+        "description": "Opens, unique viewers, last opened, a daily series and the viewers of a hosted data app.\n\nOwner, collaborator or Admin only. Opens are counted for every app while the instance's\n``open_counts`` switch is on, otherwise only while ``usage_tracking`` is on; ``viewers``\nlists only opens recorded with ``usage_tracking`` on. An open is one signed-in person\nloading the app's page, counted at most once per person per 15 minutes.",
         "operationId": "get_data_app_usage_api_data_apps__slug__usage_get",
         "parameters": [
           {

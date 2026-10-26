@@ -196,12 +196,13 @@ def admin_data_apps_usage(_admin: dict = Depends(require_admin)) -> AdminUsageRe
     _feature_gate()
     rows = _list_apps()
     emails = _owner_emails(rows)
-    if counts_every_open():
+    every_open = counts_every_open()
+    if every_open:
         counted = {r["id"] for r in rows if r.get("repo_mode") != "linked"}
     else:
         counted = {r["id"] for r in rows if r.get("usage_tracking")}
     try:
-        totals = data_app_usage_repo().totals(list(counted))
+        totals = data_app_usage_repo().totals(list(counted), every_open=every_open)
     except RequiresPostgresBackend:
         totals = {}
     table_counts = _table_counts()

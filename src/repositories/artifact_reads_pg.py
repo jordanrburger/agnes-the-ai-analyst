@@ -8,8 +8,7 @@ the API). Schema: migration ``0154_artifacts_live_data``, model
 ``src.models.artifacts.ArtifactRead``. Spec:
 ``docs/superpowers/specs/2026-09-22-artifacts-wave2-design.md`` §3.
 
-Readership is opt-in per artifact and disclosed on the page. Two properties
-shape this module:
+Two properties shape this module:
 
 - **One row per reader per artifact per window** (15 minutes by default).
   :meth:`record` does it in ONE transaction with three guards: a
@@ -137,7 +136,7 @@ class ArtifactReadsPgRepository:
             )
         return [dict(r) for r in rows]
 
-    def summary(self, artifact_id: str) -> dict[str, Any]:
+    def summary(self, artifact_id: str, *, every_read: bool = True) -> dict[str, Any]:
         """``{readers, anonymous, last_read_at, by_version}`` for one artifact.
 
         ``readers`` counts DISTINCT signed-in readers,
@@ -157,10 +156,10 @@ class ArtifactReadsPgRepository:
                           COUNT(*) FILTER (WHERE anonymous) AS anonymous,
                           COUNT(*) AS total,
                           MAX(read_at) AS last_read_at
-                        FROM artifact_reads WHERE artifact_id = :pid
+                        FROM artifact_reads WHERE artifact_id = :pid AND (:every OR named)
                         """
                     ),
-                    {"pid": artifact_id},
+                    {"pid": artifact_id, "every": bool(every_read)},
                 )
                 .mappings()
                 .one()
@@ -169,9 +168,9 @@ class ArtifactReadsPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT version_number, COUNT(*) AS reads FROM artifact_reads "
-                        "WHERE artifact_id = :pid GROUP BY version_number ORDER BY version_number"
+                        "WHERE artifact_id = :pid AND (:every OR named) GROUP BY version_number ORDER BY version_number"
                     ),
-                    {"pid": artifact_id},
+                    {"pid": artifact_id, "every": bool(every_read)},
                 )
                 .mappings()
                 .all()

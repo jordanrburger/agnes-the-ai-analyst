@@ -36,7 +36,7 @@ class _FakeReads:
         self.calls.append(kwargs)
         return self._record_result
 
-    def summary(self, artifact_id: str) -> dict:
+    def summary(self, artifact_id: str, *, every_read: bool = True) -> dict:
         return {"readers": 1, "anonymous": 0, "last_read_at": "now", "by_version": {1: 1}}
 
     def list(self, artifact_id: str, *, limit: int = 200) -> list[dict]:

@@ -1950,20 +1950,28 @@ Behind the rollout switch `open_counts` (`features.open_counts`, off by
 default, #5398). With it on, the reader host records every open of every
 artifact, whatever `readership_enabled` says, with the same 15-minute window
 per reader. Each `artifact_reads` row carries `named`: whether readership was
-on when the open was recorded (rows from before migration 0398 are `true`).
+on when the open was recorded (rows from before migration 0399 are `true`).
+An admin's view-as open is never recorded as the viewed-as person's read.
 
-- **Counts include every open.** `summary` (`total`, `readers`,
-  `anonymous`, `by_version`) and the artifacts list's `opens_total` /
-  `opens_unique` count every row, named or not.
+- **Counts include every open.** While the switch is on, `summary` (`total`,
+  `readers`, `anonymous`, `by_version`) and the artifacts list's
+  `opens_total` / `opens_unique` count every row, named or not.
 - **Names only with readership on.** The per-reader table (`readers`) and
   `recent` list only `named` rows, so a person who opened the artifact while
   readership was off is never shown by name, even after the owner turns it
   on. The tiles can therefore count more readers than the table lists.
 - **The `read` webhook** fires only for a named open.
 
-With the switch off nothing changes: an open is recorded only while
-readership is on, and the list shows opens only to the owner, managers and
-admins.
+With the switch off everything is as before: an open is recorded only while
+readership is on, the counts include only named rows (so opens recorded while
+the switch was on drop out again), and the list shows opens only to the
+owner, managers and admins.
+
+Cost: every signed-in reader now adds a row per artifact per 15 minutes, and
+the list computes each matched artifact's counts from these rows. On a
+measured local instance with 2,000 artifacts and a million rows the list
+query took about 0.6 s. Nothing prunes `artifact_reads` yet; a per-day rollup
+is the remedy if an instance grows that far.
 
 ### Audit of opens
 

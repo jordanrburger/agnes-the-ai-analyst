@@ -3178,7 +3178,7 @@ class ArtifactsService:
         self._require(artifact_id)
         limit = int(self.limits.get("max_reads_listed", 200) or 200)
         return {
-            "summary": self.reads.summary(artifact_id),
+            "summary": self.reads.summary(artifact_id, every_read=self._open_counts_on()),
             "recent": self.reads.list(artifact_id, limit=limit),
             "readers": self._named_readers(artifact_id, self.reads.readers(artifact_id, limit=limit)),
         }

@@ -1880,22 +1880,23 @@ def _has_verifiable_numbers(ctx: ReaderContext) -> bool:
 
 
 def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page") -> None:
-    """Best-effort readership recording (spec §3, off by default).
+    """Best-effort readership recording.
 
     Reader identity mirrors :attr:`ReaderContext.service_actor`: a signed-in
     user's id, or — for a public-link caller — ``anonymous=True`` with no
     identity at all.
     """
-    try:
-        _service().record_read(
-            artifact_id=ctx.artifact_id,
-            version_number=version_number,
-            user_id=(ctx.actor or {}).get("id") if ctx.actor is not None else None,
-            anonymous=ctx.actor is None,
-            source=source,
-        )
-    except Exception:
-        log.exception("readership recording failed for artifact=%s", ctx.artifact_id)
+    if not ctx.read_only:
+        try:
+            _service().record_read(
+                artifact_id=ctx.artifact_id,
+                version_number=version_number,
+                user_id=(ctx.actor or {}).get("id") if ctx.actor is not None else None,
+                anonymous=ctx.actor is None,
+                source=source,
+            )
+        except Exception:
+            log.exception("readership recording failed for artifact=%s", ctx.artifact_id)
     _audit_view(ctx, version_number, source)
     # Usage telemetry (spec 2026-09-26 §2): its own 15-minute dedupe, for
     # every artifact while telemetry is on, whatever `readership_enabled`

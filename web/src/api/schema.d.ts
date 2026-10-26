@@ -18633,9 +18633,10 @@ export interface paths {
          * Get Data App Usage
          * @description Opens, unique viewers, last opened, a daily series and the viewers of a hosted data app.
          *
-         *     Owner, collaborator or Admin only. Recorded only while ``usage_tracking`` is on; an app
-         *     with tracking off answers zeros. An open is one signed-in person loading
-         *     the app's page, counted at most once per person per 15 minutes.
+         *     Owner, collaborator or Admin only. Opens are counted for every app while the instance's
+         *     ``open_counts`` switch is on, otherwise only while ``usage_tracking`` is on; ``viewers``
+         *     lists only opens recorded with ``usage_tracking`` on. An open is one signed-in person
+         *     loading the app's page, counted at most once per person per 15 minutes.
          */
         get: operations["get_data_app_usage_api_data_apps__slug__usage_get"];
         put?: never;

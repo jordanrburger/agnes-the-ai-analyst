@@ -20,8 +20,9 @@ def tracking_enabled(row: Mapping[str, Any]) -> bool:
 
 def counts_every_open() -> bool:
     from app.switches import switch_value
+    from src.repositories import use_pg
 
-    return bool(switch_value("open_counts"))
+    return use_pg() and bool(switch_value("open_counts"))
 
 
 def is_document_navigation(method: str, headers: Mapping[str, str]) -> bool:
@@ -86,19 +87,21 @@ def build_report(row: Mapping[str, Any], days: int) -> dict[str, Any]:
     repo = data_app_usage_repo()
     today = datetime.now(UTC).date()
     since = today - timedelta(days=days - 1)
-    summary = repo.summary(row["id"], since=since)
+    every_open = counts_every_open()
+    summary = repo.summary(row["id"], since=since, every_open=every_open)
     return {
         "slug": row["slug"],
         "usage_tracking": tracking_enabled(row),
         "days": days,
         "summary": summary,
-        "daily": _filled_series(repo.daily(row["id"], since=since), since, today),
+        "daily": _filled_series(repo.daily(row["id"], since=since, every_open=every_open), since, today),
         "viewers": _named_viewers(repo.viewers(row["id"], since=since, limit=MAX_VIEWERS_LISTED)),
     }
 
 
 def attach_totals(apps: list[dict[str, Any]], user_id: str, is_admin: bool) -> None:
-    if counts_every_open():
+    every_open = counts_every_open()
+    if every_open:
         visible = [app for app in apps if app.get("kind") != "linked"]
     else:
         visible = [
@@ -108,7 +111,7 @@ def attach_totals(apps: list[dict[str, Any]], user_id: str, is_admin: bool) -> N
         return
     from src.repositories import data_app_usage_repo
 
-    totals = data_app_usage_repo().totals([app["id"] for app in visible])
+    totals = data_app_usage_repo().totals([app["id"] for app in visible], every_open=every_open)
     for app in visible:
         found = totals.get(app["id"], {})
         app["opens_total"] = found.get("opens", 0)

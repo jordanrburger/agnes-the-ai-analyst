@@ -843,18 +843,22 @@ def _record_open_if_tracked(request: Request, row: dict, user: dict, via_preview
         return
     if not usage.is_document_navigation(request.method, request.headers):
         return
+    from app.auth.view_as import active_ticket
+
+    if active_ticket() is not None:
+        return
     named = usage.tracking_enabled(row)
     if not named and not usage.counts_every_open():
         return
     asyncio.get_running_loop().run_in_executor(None, usage.record_open, row, user["id"], named)
 
 
-async def _audit_main_origin_access(request: Request, slug: str, user: dict) -> None:
-    if request.scope.get("agnes_data_app_subdomain"):
-        return
+async def _audit_access(slug: str, user: dict) -> None:
+    from app.auth.view_as import active_ticket
     from app.data_apps_subdomain import _SEEN_WINDOW_MINUTES, _should_audit_access
 
-    if not _should_audit_access(user["id"], slug):
+    ticket = active_ticket()
+    if not _should_audit_access(ticket.viewer_user_id if ticket else user["id"], slug):
         return
     from src.audit_helpers import log_safe
 
@@ -961,7 +965,7 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
     if refused is not None:
         return refused
 
-    await _audit_main_origin_access(request, slug, user)
+    await _audit_access(slug, user)
 
     if path == files.FILES_URL_SEGMENT or path.startswith(f"{files.FILES_URL_SEGMENT}/"):
         return await _serve_app_file(request, row, path[len(files.FILES_URL_SEGMENT) + 1 :])

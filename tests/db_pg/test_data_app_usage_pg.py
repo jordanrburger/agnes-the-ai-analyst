@@ -153,6 +153,36 @@ def test_unique_viewers_are_counted_per_person_across_days(world):
     assert sum(day["opens"] for day in report["daily"]) == 6
 
 
+def test_a_day_mixing_named_and_unnamed_opens_names_only_the_named_one(world):
+    from datetime import UTC, datetime
+
+    import sqlalchemy as sa
+
+    from src.repositories import data_app_usage_repo
+
+    repo = data_app_usage_repo()
+    repo.record_open(world.app_id, "owner1", named=True)
+    with world.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE data_app_usage_days SET last_opened_at = last_opened_at - interval '20 minutes', "
+                "named_last_opened_at = named_last_opened_at - interval '20 minutes' WHERE app_id = :a"
+            ),
+            {"a": world.app_id},
+        )
+        named_at = conn.execute(
+            sa.text("SELECT named_last_opened_at FROM data_app_usage_days WHERE app_id = :a"), {"a": world.app_id}
+        ).scalar()
+    repo.record_open(world.app_id, "owner1", named=False)
+
+    today = datetime.now(UTC).date()
+    viewers = repo.viewers(world.app_id, since=today)
+    assert [(v["user_id"], v["opens"], v["last_opened_at"]) for v in viewers] == [("owner1", 1, named_at)]
+    assert repo.summary(world.app_id, since=today)["opens"] == 2
+    assert repo.summary(world.app_id, since=today, every_open=False)["opens"] == 1
+    assert repo.totals([world.app_id], every_open=False)[world.app_id]["opens"] == 1
+
+
 def test_with_open_counts_on_an_untracked_app_counts_opens_without_naming_anyone(world, open_counts_on):
     assert world.client.get(f"/apps/{SLUG}/", headers={**world.owner, **DOCUMENT}).status_code == 200
 
