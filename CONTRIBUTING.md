@@ -296,19 +296,27 @@ image runs. Two rules follow:
   `--frozen` (the repo's hooks already do). A dirty `uv.lock` you did not mean
   to change is `git checkout -- uv.lock`, never a commit.
 
-Build the local venv with the extras the test lanes need:
+Build the local venv from the lock, with the extras the test lanes need:
 
 ```bash
-python3 -m venv .venv && source .venv/bin/activate
-uv pip install ".[dev,server,extraction,session-analysis]"
+uv sync --frozen --extra dev --extra server --extra extraction --extra session-analysis
+source .venv/bin/activate
 ```
 
-The image installs `extraction` and `session-analysis`, and CI's test shards
-install `dev server extraction` (`scripts/ci/install-from-lock.sh` in
-`.github/workflows/ci.yml`). Without them, tests fail locally with
-`extraction_dependencies_missing` while CI is green. This venv resolves from
-the ranges; `INSTALL_PYTHON=.venv/bin/python scripts/ci/install-from-lock.sh
-dev server extraction session-analysis` installs the exact locked set instead.
+`uv sync` creates `.venv` with the interpreter `.python-version` names (a
+`UV_PYTHON` in your shell overrides that, and 3.14 is outside the project's
+bound) and installs exactly what `uv.lock` pins; `--frozen` keeps it from
+rewriting the lock. `uv pip install ".[dev,server,extraction,session-analysis]"` is not the
+same thing: it resolves `pyproject.toml`'s ranges afresh, so the venv drifts
+from the lock as soon as a dependency releases (on 2026-10-26 it picked
+starlette 1.10.0 and click 8.5.0 against the locked 1.3.1 and 8.3.2, and the
+smoke lane failed on the newer click and starlette while CI, installing from
+the lock, was green). The image installs `extraction` and `session-analysis`,
+and CI's test shards install `dev server extraction`
+(`scripts/ci/install-from-lock.sh` in `.github/workflows/ci.yml`: the same
+locked set through `uv export --frozen` and `uv pip install`, for environments
+without a project venv). Without those extras, tests fail locally with
+`extraction_dependencies_missing` while CI is green.
 
 ## Landing a PR — the merge queue is the gate, not the review badge
 

@@ -10,8 +10,8 @@ fact-graph-over-Collections gates described in
 table for common failures.
 
 Uses ``httpx`` (a base project dependency — see ``pyproject.toml``) rather
-than ``requests`` so the pack needs nothing beyond what ``uv pip install
-".[dev,server]"`` already provides.
+than ``requests`` so the pack needs nothing beyond what ``uv sync --frozen
+--extra dev --extra server`` already provides.
 """
 
 from __future__ import annotations
