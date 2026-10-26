@@ -1191,6 +1191,22 @@ def test_a_diagram_refused_twice_raises_after_exactly_two_calls(env):
     assert extractor.calls == 2
 
 
+def test_a_repair_that_hits_the_daily_limit_keeps_the_original_refusal(env, monkeypatch):
+    extractor = _scripted(env, {"reply": "Drew it.", "caption": "Cap", "svg": BROKEN_SVG})
+    real = spend.reserve
+
+    def reserve_once(*args, **kwargs):
+        if extractor.calls:
+            raise AssistDailyLimit("the assistant's daily limit is used up")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(spend, "reserve", reserve_once)
+    answer = _draw(env)
+    assert answer.status_code == 422
+    assert answer.json()["detail"]["error"] == "proposal_rejected"
+    assert extractor.calls == 1
+
+
 def test_a_deliberate_empty_drawing_is_not_repaired(env):
     extractor = _scripted(env, {"reply": "Cannot draw that.", "caption": "", "svg": ""})
     answer = _draw(env)

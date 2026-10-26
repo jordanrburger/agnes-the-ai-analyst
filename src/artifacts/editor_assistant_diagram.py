@@ -5,7 +5,7 @@ from typing import Any
 from src.artifacts import diagram_svg
 from src.artifacts import editor_assistant as core
 from src.artifacts import editor_assistant_spend as spend
-from src.artifacts.errors import InvalidContent, ProposalRejected, StaleRevision
+from src.artifacts.errors import AssistDailyLimit, InvalidContent, ProposalRejected, StaleRevision
 
 MAX_CONTEXT_CHARS = 2000
 MAX_OUTPUT_TOKENS = 6000
@@ -159,8 +159,14 @@ def generate(
         reply, figure, _caption = _parse(result)
     except ProposalRejected as first:
         failure: ProposalRejected | None = first
+        repair: tuple[Any, dict] | None = None
         if getattr(first, "repairable", False):
-            result, detail = turn(prompt + REPAIR_NOTE.format(reason=first.reason))  # type: ignore[attr-defined]
+            try:
+                repair = turn(prompt + REPAIR_NOTE.format(reason=first.reason))  # type: ignore[attr-defined]
+            except AssistDailyLimit:
+                repair = None
+        if repair is not None:
+            result, detail = repair
             try:
                 reply, figure, _caption = _parse(result)
                 failure = None
