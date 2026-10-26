@@ -193,3 +193,20 @@ def test_download_from_a_store_that_cannot_presign_streams_under_the_default_mod
     assert response.status_code == 200
     assert response.headers["content-disposition"].startswith("attachment;")
     assert len(reads) == 1
+
+
+def test_a_view_as_open_records_no_read_and_no_view(reads, monkeypatch):
+    import app.api.artifacts_reader as reader_mod
+    from app.api.artifacts_reader import ReaderContext, _record_read
+
+    audited: list[dict] = []
+    monkeypatch.setattr(reader_mod, "log_safe", lambda **kw: audited.append(kw))
+    ctx = ReaderContext(
+        artifact={"id": "pub_1"},
+        actor={"id": "grantee1", "level": "read"},
+        level="read",
+        read_only=True,
+    )
+    _record_read(ctx, 1)
+    assert reads == []
+    assert audited == []
