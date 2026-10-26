@@ -34,13 +34,14 @@ def parse_fingerprint(value: str | None) -> str | None:
 
 
 def folder_counts(
-    sessions: Iterable[tuple[str, str | None]], cwds: Iterable[tuple[str, str | None]]
+    sessions: Iterable[tuple[str, str | None, bool]], cwds: Iterable[tuple[str, str | None]]
 ) -> tuple[int, int]:
-    folders_by_session = {session_file: {folder} if folder else set() for session_file, folder in sessions}
+    rows = list(sessions)
+    folders_by_session = {session_file: {folder} if folder else set() for session_file, folder, _ in rows}
     for session_file, cwd in cwds:
         found = folders_by_session.get(session_file)
         fingerprint = folder_fingerprint(cwd)
         if found is not None and fingerprint:
             found.add(fingerprint)
     folders = set().union(*folders_by_session.values())
-    return len(folders), sum(1 for found in folders_by_session.values() if found)
+    return len(folders), sum(1 for session_file, _, counted in rows if counted and folders_by_session[session_file])

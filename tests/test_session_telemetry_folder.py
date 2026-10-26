@@ -28,7 +28,7 @@ def test_posix_case_and_non_ascii_letters_are_kept():
 
 def test_counts_merge_sent_and_uploaded_folders_and_reject_bad_headers():
     sent = folder_fingerprint("/repo")
-    sessions = [("s1", sent), ("s2", None), ("s4", None)]
-    cwds = [("s2", "/repo/"), ("s2", "/other"), ("s9", "/elsewhere")]
-    assert folder_counts(sessions, cwds) == (2, 2)
+    sessions = [("s1", sent, True), ("s2", None, True), ("s4", None, True), ("s5", None, False)]
+    cwds = [("s2", "/repo/"), ("s2", "/other"), ("s5", "/older"), ("s9", "/elsewhere")]
+    assert folder_counts(sessions, cwds) == (3, 2)
     assert parse_fingerprint("Unknown") is None and parse_fingerprint(sent.upper()) is None

@@ -7,6 +7,7 @@ import logging
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
+from itertools import repeat
 from typing import Any
 
 import duckdb
@@ -710,19 +711,20 @@ class UsageRepository:
         sess = self.conn.execute(
             """
             SELECT
-                COUNT(*)                                 AS sessions,
-                COALESCE(SUM(user_messages), 0)          AS prompts,
-                COALESCE(SUM(input_tokens), 0)            AS input_tokens,
-                COALESCE(SUM(output_tokens), 0)           AS output_tokens,
-                COALESCE(SUM(cache_read_tokens), 0)       AS cache_read,
-                COALESCE(SUM(cache_creation_tokens), 0)   AS cache_creation,
-                LIST(session_file ORDER BY session_file)  AS files
+                COUNT(*) FILTER (WHERE started_at >= $since)                          AS sessions,
+                COALESCE(SUM(user_messages) FILTER (WHERE started_at >= $since), 0)   AS prompts,
+                COALESCE(SUM(input_tokens) FILTER (WHERE started_at >= $since), 0)    AS input_tokens,
+                COALESCE(SUM(output_tokens) FILTER (WHERE started_at >= $since), 0)   AS output_tokens,
+                COALESCE(SUM(cache_read_tokens) FILTER (WHERE started_at >= $since), 0) AS cache_read,
+                COALESCE(SUM(cache_creation_tokens) FILTER (WHERE started_at >= $since), 0) AS cache_creation,
+                LIST(session_file ORDER BY session_file)                              AS files,
+                LIST(COALESCE(started_at >= $since, false) ORDER BY session_file)     AS counted
             FROM usage_session_summary
-            WHERE (user_id = ? OR username = ?)
-              AND started_at >= ?
+            WHERE (user_id = $uid OR username = $uname)
+              AND (started_at >= $since OR ended_at >= $since)
             """,
-            [user_id, username, since],
-        ).fetchone() or (0, 0, 0, 0, 0, 0, None)
+            {"uid": user_id, "uname": username, "since": since},
+        ).fetchone() or (0, 0, 0, 0, 0, 0, None, None)
         cwds = self.conn.execute(
             """
             SELECT DISTINCT session_file, cwd FROM usage_events
@@ -733,7 +735,7 @@ class UsageRepository:
             [user_id, username, since],
         ).fetchall()
         sessions, prompts, input_t, output_t, cache_read, cache_creation = (int(x or 0) for x in sess[:6])
-        projects, covered = folder_counts(((name, None) for name in sess[6] or []), cwds)
+        projects, covered = folder_counts(zip(sess[6] or [], repeat(None), sess[7] or []), cwds)
         return {
             "sessions": sessions,
             "prompts": prompts,

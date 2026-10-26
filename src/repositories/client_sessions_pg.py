@@ -665,7 +665,7 @@ class ClientSessionsPgRepository:
                 "has_telemetry = has_telemetry or :tel, has_file = has_file or :file, "
                 "last_telemetry_at = greatest(last_telemetry_at, cast(:tel_now as timestamptz)), "
                 "owner_user_id = :u, owner_source = :os, identity_id = :i, os_type = coalesce(os_type, :ot), "
-                "folder = coalesce(folder, :fd) "
+                "folder = case when :priv then null else coalesce(folder, :fd) end "
                 "where id = :sid returning revision"
             ),
             {
@@ -680,7 +680,8 @@ class ClientSessionsPgRepository:
                 "os": resolved.source,
                 "i": resolved.identity_id,
                 "ot": os_type,
-                "fd": None if private else folder,
+                "fd": folder,
+                "priv": private,
             },
         ).scalar_one()
         return AppendResult(

@@ -68,7 +68,7 @@ def ingest(
     refs: list[str] = []
     unreferenced = False
     changed: list[str] = []
-    session_folder = folder if len(by_session) == 1 else None
+    session_folder = folder if len(by_session) == 1 or not shared else None
     with repo.engine.begin() as conn:
         conn.exec_driver_sql("set local synchronous_commit = off")
         repo.lock_private_marks_in(conn, [sid for _, sid in keys])

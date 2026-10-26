@@ -922,35 +922,43 @@ class UsagePgRepository:
                 sa.text(
                     """
                     SELECT
-                        COUNT(*)                                   AS sessions,
-                        COALESCE(SUM(s.user_messages), 0)          AS prompts,
-                        COALESCE(SUM(s.input_tokens), 0)            AS input_tokens,
-                        COALESCE(SUM(s.output_tokens), 0)           AS output_tokens,
-                        COALESCE(SUM(s.cache_read_tokens), 0)       AS cache_read,
-                        COALESCE(SUM(s.cache_creation_tokens), 0)   AS cache_creation,
-                        ARRAY_AGG(s.session_file ORDER BY s.session_file) AS files,
-                        ARRAY_AGG(cs.folder ORDER BY s.session_file)      AS folders
+                        COUNT(*) FILTER (WHERE s.started_at >= :since)                          AS sessions,
+                        COALESCE(SUM(s.user_messages) FILTER (WHERE s.started_at >= :since), 0) AS prompts,
+                        COALESCE(SUM(s.input_tokens) FILTER (WHERE s.started_at >= :since), 0)  AS input_tokens,
+                        COALESCE(SUM(s.output_tokens) FILTER (WHERE s.started_at >= :since), 0) AS output_tokens,
+                        COALESCE(SUM(s.cache_read_tokens) FILTER (WHERE s.started_at >= :since), 0) AS cache_read,
+                        COALESCE(SUM(s.cache_creation_tokens) FILTER (WHERE s.started_at >= :since), 0)
+                                                                                                AS cache_creation,
+                        ARRAY_AGG(s.session_file ORDER BY s.session_file)                       AS files,
+                        ARRAY_AGG(cs.folder ORDER BY s.session_file)                            AS folders,
+                        ARRAY_AGG(COALESCE(s.started_at >= :since, false) ORDER BY s.session_file) AS counted
                     FROM usage_session_summary s
                     LEFT JOIN client_sessions cs ON cs.legacy_key = s.session_file
                     WHERE (s.user_id = :uid OR s.username = :uname)
-                      AND s.started_at >= :since
+                      AND (s.started_at >= :since OR s.ended_at >= :since)
                     """
                 ),
                 {"uid": user_id, "uname": username, "since": since},
             ).one()
-            cwds = conn.execute(
-                sa.text(
-                    """
+            cwds = (
+                conn.execute(
+                    sa.text(
+                        """
                     SELECT DISTINCT session_file, cwd FROM usage_events
                     WHERE (user_id = :uid OR username = :uname)
                       AND cwd IS NOT NULL
                       AND occurred_at >= :since
                     """
-                ),
-                {"uid": user_id, "uname": username, "since": since},
-            ).tuples().all()
+                    ),
+                    {"uid": user_id, "uname": username, "since": since},
+                )
+                .tuples()
+                .all()
+            )
         sessions, prompts, input_t, output_t, cache_read, cache_creation = (int(x or 0) for x in sess[:6])
-        projects, covered = folder_counts(zip(sess.files or [], sess.folders or [], strict=True), cwds)
+        projects, covered = folder_counts(
+            zip(sess.files or [], sess.folders or [], sess.counted or [], strict=True), cwds
+        )
         return {
             "sessions": sessions,
             "prompts": prompts,
