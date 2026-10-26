@@ -169,6 +169,13 @@ def _gate_standing_instructions() -> bool:
     return bool(switch_value("standing_instructions"))
 
 
+def _gate_agent_instruction_history() -> bool:
+    from app.instance_config import get_agent_profiles_enabled
+    from app.switches import switch_value
+
+    return get_agent_profiles_enabled() and bool(switch_value("agent_instruction_history"))
+
+
 def _gate_knowledge_repository() -> bool:
     from app.switches import switch_value
 
@@ -271,6 +278,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "chat_channels": _gate_chat_channels,
     "agent_panel": _gate_agent_panel,
     "standing_instructions": _gate_standing_instructions,
+    "agent_instruction_history": _gate_agent_instruction_history,
     "corporate_memory_v2": _gate_corporate_memory_v2,
     "voice_calls": _gate_voice_calls,
     "push_notifications": _gate_push_notifications,

@@ -10697,6 +10697,24 @@ Covered by the path list:
 - /api/admin/chat-channels
 - /api/admin/chat-channels/{channel_id}
 - /api/admin/chat-channels/{channel_id}/archive
+### `/api/v1/agents/{agent_id}/instruction-revisions` — Instruction history
+
+Every change to an agent's own instructions (the `system_prompt` the builder calls *Instructions*) records an Instruction Revision in the same transaction: an edit in the builder, through `PUT /api/v1/agents/{agent_id}` or the CLI, a new agent, a template preview, a Personal agent's built-in rules, and a restore. A save that leaves the text as it was records nothing. The first revision of each agent was copied from its text when the history began (`source: import`). Revisions are never deleted. Postgres only (`501 requires_postgres_backend` on a DuckDB app-state instance); recorded whether or not the `agent_instruction_history` switch is on, which opens these routes (`409 agent_instruction_history_disabled` while off). The agent's owner reads and restores. An admin reads any agent they reach and restores only the system agents they may manage (`403 agent_not_owned` otherwise). Anyone else, including a person the agent is shared with, gets `404 agent_not_found`.
+
+Reads are audited as `agent.instructions.read`. Every route needs an interactive session or a full-surface personal access token; the default `surface='stack'` token is refused (`403`), as for `GET …/memories`, because a revision is free text.
+
+`GET /api/v1/agents/{agent_id}/instruction-revisions` — `{source: "server", agent_id, instructions_follow, data: [{id, previous_revision_id, source, proposal_id, restored_from_id, created_by, created_by_name, created_at, chars, preview, current}], has_more, next_cursor}`, newest first. `source` is `manual`, `proposal`, `rollback` or `import`; `current` marks the version the agent follows. `instructions_follow` is `inline`, `artifact` or `git`: when the agent follows an Instruction Artifact or a template-repo file, these revisions are the inline text it falls back to, not what it follows. `limit` (default 50, max 200) and `cursor` (the `next_cursor` of the previous page) page it; `400 invalid_cursor` for a cursor that is not one of this agent's revisions.
+
+`GET /api/v1/agents/{agent_id}/instruction-revisions/{revision_id}` — one revision with its full `text`; `404 revision_not_found`.
+
+`POST /api/v1/agents/{agent_id}/instruction-revisions/{revision_id}/restore` — copies that revision's text into a new revision (`source: rollback`, `restored_from_id`) and makes it the agent's instructions from the next session it starts; a turn in progress keeps what it started with. Returns the new revision with its text. `409 revision_already_current` when the agent already follows that text, `409 source_owned` when its instructions are bound to a template-repo file, `409 instructions_follow_artifact` when it follows an Instruction Artifact (restore an earlier version of the artifact instead), and `409 restore_needs_review` on a shared agent when the restore would undo or bring back a change that came from a suggested change.
+
+Covered by the path list:
+
+- /api/v1/agents/{agent_id}/instruction-revisions
+- /api/v1/agents/{agent_id}/instruction-revisions/{revision_id}
+- /api/v1/agents/{agent_id}/instruction-revisions/{revision_id}/restore
+
 ### `/api/v1/agents/{agent_id}/standing-instructions` — Standing instructions
 
 Lasting preferences a person gives an agent, kept per person and agent. Behind the `standing_instructions` switch (default off): every route below answers `409 {"code": "standing_instructions_disabled"}` while it is off, and `501` on a DuckDB app-state backend. The routes take the person's own credential (a signed-in session or a personal access token) and refuse every agent token, service token and sandbox credential (`403`). The path takes the agent's slug or id, resolved among the agents the caller can run (`404 agent_not_found` otherwise). Every route works on the caller's own instructions: another person's instruction id answers `404 instruction_not_found`, including to the agent's owner.

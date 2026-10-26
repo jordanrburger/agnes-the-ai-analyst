@@ -79,6 +79,7 @@ from app.auth.dependencies import get_current_user
 from app.cursor import MAX_OFFSET
 from app.instance_config import artifacts_config, get_metric_governance_enabled
 from src.artifacts import covers
+from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.errors import ArtifactError
 from src.artifacts.links import enqueue_index, snippet_html
 from src.artifacts.service import RefChange, public_webhook
@@ -1573,6 +1574,7 @@ def set_data_settings(
 
 
 @router.get("/{artifact_id}/data", response_model=ArtifactDataResponse, response_model_exclude_unset=True)
+@read_once_per_request
 def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     """Manifest + current snapshots for scripts (CLI/MCP), main-origin —
     the reader-host counterpart lives under ``/_pub/p/{share_id}/data``.
@@ -1738,6 +1740,7 @@ def _require_reader_data_parity(user: Any, pub: dict) -> None:
 
 
 @router.get("/{artifact_id}/data/{name}", response_model=ArtifactQueryResult, response_model_exclude_unset=True)
+@read_once_per_request
 def get_data_query(name: str, request: Request, ctx: Any = Depends(_require_agent_read)) -> dict:
     """One published query's current result, as the CALLER would see it.
 
