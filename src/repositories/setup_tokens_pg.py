@@ -114,6 +114,19 @@ class SetupTokenPgRepository:
             ).mappings().all()
         return [dict(r) for r in rows]
 
+    def get_unexpired_for_user(self, token_id: str, user_id: str) -> Optional[Dict[str, Any]]:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    """SELECT * FROM setup_tokens
+                       WHERE id = :id
+                         AND user_id = :uid
+                         AND expires_at > :now"""
+                ),
+                {"id": token_id, "uid": user_id, "now": datetime.now(timezone.utc)},
+            ).mappings().first()
+        return dict(row) if row else None
+
     def count_active_for_user(self, user_id: str) -> int:
         now = datetime.now(timezone.utc)
         with self._engine.connect() as conn:
