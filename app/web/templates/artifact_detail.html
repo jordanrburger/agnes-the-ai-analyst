@@ -1631,6 +1631,8 @@
        {'key': 'Reach', 'val': _reach_label},
        {'key': 'Password', 'val': ('Set' if pub.password_active else 'Stored, inactive (not a public link)') if pub.has_password else 'None'},
        {'key': 'Head', 'val': ('v' ~ pub.head_version) if pub.head_version else ''},
+       {'key': 'Content system', 'html': True, 'val': head_content_system or ''},
+       {'key': 'Design system', 'html': True, 'val': head_design_system or ''},
        {'key': 'Your role', 'val': _role.get(level, level)},
        {'key': 'Comments', 'val': _comments_label},
        {'key': 'Updated', 'html': True, 'val': rel_time(pub.updated_at) if pub.updated_at else ''},

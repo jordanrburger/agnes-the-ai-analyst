@@ -10193,6 +10193,39 @@ def _content_system_viewer(user: dict) -> str:
     return ArtifactsService.content_system_viewer(user) or human_id(user)
 
 
+def _system_link(text: str, href: str | None) -> Markup:
+    if href:
+        return Markup('<a href="{}">{}</a>').format(href, text)
+    return Markup("{}").format(text)
+
+
+def _head_content_system(ref: str | None, user: dict) -> Markup | None:
+    if not ref:
+        return None
+    from src.content_systems import resolve
+
+    try:
+        found = resolve.resolve(ref, _content_system_viewer(user))
+    except resolve.ContentSystemError:
+        return _system_link(ref, None)
+    number = found.ref.rpartition("@")[2]
+    return _system_link(f"{found.title} v{number}", f"/artifacts/content-systems/{quote(found.ref, safe='/@')}")
+
+
+def _head_design_system(ref: str | None) -> Markup | None:
+    if not ref:
+        return None
+    from src.repositories import design_systems_repo
+
+    ds_id, _, number = ref.partition("@")
+    row = design_systems_repo().get(ds_id)
+    if not row:
+        return _system_link(ref, None)
+    key = row.get("slug") or row["id"]
+    label = f"{row.get('name') or key} v{number}" if number else str(row.get("name") or key)
+    return _system_link(label, "/artifacts?" + urlencode({"view": "systems", "sel": f"design:{key}"}))
+
+
 @router.get("/artifacts/content-systems/{ref:path}", response_class=HTMLResponse)
 async def artifacts_content_system_detail_page(ref: str, request: Request, user: dict = Depends(get_current_user)):
     from app.instance_config import artifacts_config
@@ -10618,6 +10651,8 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             "versions": versions,
             "head_summary": head_row.get("summary"),
             "head_keywords": list(head_row.get("keywords") or []),
+            "head_content_system": _head_content_system(head_row.get("content_system_ref"), user),
+            "head_design_system": _head_design_system(head_row.get("design_system_ref")),
             "head_summary_source": head_row.get("summary_source"),
             # Editing a summary is for a manager or the head version's own
             # author — the same rule `ArtifactsService.set_version_summary`
