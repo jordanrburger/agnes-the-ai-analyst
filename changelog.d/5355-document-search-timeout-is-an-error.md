@@ -1,2 +1,0 @@
-### Fixed
-- **A document search that ran out of time no longer answers "nothing found".** When the per-word top-up of `knowledge_search` or `collections_search` is cut off after 10 seconds and the main search found no passage, the search now fails with the usual "search is temporarily unavailable" answer instead of an empty result, so an agent does not conclude that a document is missing. A search that finishes in time and finds nothing still answers with an empty result.
