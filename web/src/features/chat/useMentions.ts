@@ -38,7 +38,9 @@ export const useMentions = (
     queryKey: ['chat', 'mentions', 'artifacts', needle],
     queryFn: () =>
       unwrap(
-        api.GET('/api/artifacts', { params: { query: { limit: 50, q: needle || undefined } } }),
+        api.GET('/api/artifacts', {
+          params: { query: { include_trashed: false, limit: 50, q: needle || undefined } },
+        }),
       ).then((r) => artifactMentions(r.data)),
     enabled: wanted,
     placeholderData: keepPreviousData,

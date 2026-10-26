@@ -2011,7 +2011,7 @@ def _run_sharepoint_folder_reindex(payload: dict) -> dict:
     if not feature_enabled("sharepoint", "enabled", env_var="AGNES_SHAREPOINT_ENABLED", default=False):
         raise RuntimeError("sharepoint-folder-reindex: sharepoint.enabled is false — refusing to run")
 
-    from app.auth.access import can_access_collection
+    from app.auth.access import can_user_access_collection
     from connectors.sharepoint.folder_reindex import (
         FolderReindexFailed,
         ReindexFailure,
@@ -2029,9 +2029,9 @@ def _run_sharepoint_folder_reindex(payload: dict) -> dict:
             "collection", frozenset()
         )
         return run_folder_reindex(payload, can_access=lambda collection_id: collection_id in allowed, read_scope=scope)
-    requested_by = str(payload["requested_by"])
+    requester = {"id": str(payload["requested_by"]), "credential_surface": payload.get("credential_surface") or "all"}
     return run_folder_reindex(
-        payload, can_access=lambda collection_id: can_access_collection(requested_by, collection_id), read_scope=scope
+        payload, can_access=lambda collection_id: can_user_access_collection(requester, collection_id), read_scope=scope
     )
 
 
@@ -2232,6 +2232,12 @@ def _run_session_taxonomy_name(payload: dict) -> dict:
 
 def _run_session_failure_issues(payload: dict) -> dict:
     from app.worker.kinds_session_failure_issues import run
+
+    return run()
+
+
+def _run_session_topic_findings(payload: dict) -> dict:
+    from app.worker.kinds_session_topic_findings import run
 
     return run()
 
@@ -3502,6 +3508,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="session-failure-issues",
             handler=_run_session_failure_issues,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=3600,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="session-topic-findings",
+            handler=_run_session_topic_findings,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=3600,

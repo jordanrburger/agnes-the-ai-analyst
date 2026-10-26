@@ -892,6 +892,19 @@ def _session_failure_issues_schedule() -> "str | None":
     return "daily 06:30"
 
 
+def _session_topic_findings_schedule() -> "str | None":
+    try:
+        from app.instance_config import get_session_analysis_findings_config
+        from src.repositories import use_pg
+
+        if not use_pg() or get_session_analysis_findings_config() is None:
+            return None
+    except Exception:
+        logger.exception("scheduler: failed to read session_analysis.findings config")
+        return None
+    return "daily 07:00"
+
+
 def _corpus_chunks_embed_schedule() -> "str | None":
     try:
         from src.ingest.embeddings import embedding_extra_installed
@@ -1110,6 +1123,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "session-failure-issues": {
         "kind": "session-failure-issues",
         "idempotency_key": "session-failure-issues",
+    },
+    "session-topic-findings": {
+        "kind": "session-topic-findings",
+        "idempotency_key": "session-topic-findings",
     },
     "corpus-chunks-embed": {
         "kind": "corpus-chunks-embed",
@@ -1715,6 +1732,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["session-failure-issues"],
+            )
+        )
+
+    topic_findings_sched = _session_topic_findings_schedule()
+    if topic_findings_sched is not None:
+        jobs.append(
+            (
+                "session-topic-findings",
+                topic_findings_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["session-topic-findings"],
             )
         )
 

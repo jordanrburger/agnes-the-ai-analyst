@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0388_ops_export_state",
+    "0389_artifact_assist_spend"
+  ],
+  "stamp": "0390_marketplace_first_sync"
+}

@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from app import whats_new
 from app.auth.dependencies import get_current_user
+from app.cursor import MAX_OFFSET
 
 router = APIRouter(prefix="/api", tags=["whats-new"])
 
@@ -131,6 +132,7 @@ def api_whats_new(
     page: int | None = Query(
         None,
         ge=1,
+        le=MAX_OFFSET,
         description=(
             "One page of the changelog, as the `/whats-new` page shows it. "
             "Cannot be combined with `limit` or `since`; past the last page, the last page is returned."

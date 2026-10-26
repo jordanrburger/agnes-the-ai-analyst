@@ -33,7 +33,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, Literal
 from urllib.parse import quote, urlencode, urlsplit
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
@@ -42,6 +42,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from markupsafe import Markup, escape
 from starlette.routing import Match, compile_path
 
+from app.artifacts.edit_entry import EDIT_PROMPT_TEMPLATE
 from app.auth.access import require_admin, wallet_page_visible, wallet_settings_visible
 from app.auth.dependencies import (
     bearer_token,
@@ -52,7 +53,7 @@ from app.auth.dependencies import (
 )
 from app.auth.password_state import has_password
 from app.auth.provider_registry import provider_allowed
-from app.artifacts.edit_entry import EDIT_PROMPT_TEMPLATE
+from app.auth.super_admin import require_audit_log_access, require_super_admin, require_transcript_access
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.chat.agent_conversations import conversations_enabled
 from app.instance_config import (
@@ -141,6 +142,12 @@ def _corporate_memory_available() -> bool:
     return delivery_enabled()
 
 
+def _topic_findings_available() -> bool:
+    from app.switches import switch_value
+
+    return _corporate_memory_available() and bool(switch_value("session_analysis_topic_findings"))
+
+
 def _memory_reviewer_visible(user: dict[str, Any]) -> bool:
     from src.corporate_memory.curation import memory_reviewer_visible
 
@@ -159,8 +166,10 @@ def _artifacts_available() -> bool:
     return _artifacts_enabled() and use_pg()
 
 
-def _apps_page_available() -> bool:
-    return not get_artifacts_apps_merged_enabled() or _data_apps_nav_enabled()
+def _sharepoint_available() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("sharepoint"))
 
 
 def _artifact_web_editor_available() -> bool:
@@ -222,12 +231,13 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "news": get_news_enabled,
     "agnes_features": get_agnes_features_enabled,
     "corporate_memory_v2": _corporate_memory_available,
+    "topic_findings": _topic_findings_available,
     "password_login": lambda: provider_allowed("password"),
     "email_login": lambda: provider_allowed("email"),
     "password_provider": _password_provider_allowed,
     "password_change": _password_provider_allowed,
     "data_apps": _data_apps_nav_enabled,
-    "apps_page": _apps_page_available,
+    "sharepoint": _sharepoint_available,
     "chat_channels": _chat_channels_available,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
@@ -243,7 +253,6 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "password_login",
         "email_login",
         "data_apps",
-        "apps_page",
         "password_provider",
         "password_change",
     }
@@ -257,6 +266,13 @@ ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
 }
 WALLET_ACCESS: Final = frozenset({"wallet", "wallet_settings"})
 CHROMES: Final = frozenset({"admin", "app", "bare"})
+SpaRequires = Literal["admin", "transcript_access", "audit_log_access", "super_admin"]
+REQUIRES: Final[dict[str, Callable[..., Any]]] = {
+    "admin": require_admin,
+    "transcript_access": require_transcript_access,
+    "audit_log_access": require_audit_log_access,
+    "super_admin": require_super_admin,
+}
 
 
 def _agents_builder_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
@@ -543,6 +559,7 @@ class SpaRoute:
     guard: str | None = None
     access: str | None = None
     admin: bool = True
+    requires: SpaRequires = "admin"
     stylesheets: tuple[str, ...] = ()
     entity: str | None = None
     section_tabs: bool = False
@@ -566,6 +583,7 @@ _ROUTE_KEYS: Final = frozenset(
         "guard",
         "access",
         "admin",
+        "requires",
         "stylesheets",
         "entity",
         "section_tabs",
@@ -685,7 +703,7 @@ def _table_denied(table_id: str, user: dict[str, Any]) -> str | None:
         return None
     with contextmanager(_get_db)() as conn:
         _, allowed = table_parent_packages_and_access(table_id, user, conn)
-    return None if allowed else table_not_shared_detail(table, table_id)
+    return None if allowed else table_not_shared_detail(table_id)
 
 
 def _recipe_slug_exists(slug: str, user: dict[str, Any]) -> bool:
@@ -753,7 +771,7 @@ def _data_app_denied(slug: str, user: dict[str, Any]) -> str | None:
     row = data_apps_repo().get_by_slug(slug)
     if row is None or can_view_data_app(user["id"], row):
         return None
-    return f"not_shared:data app:{row.get('name') or slug}"
+    return f"not_shared:data app:{slug}"
 
 
 def _chat_channel_member(channel_id: str, user: dict[str, Any]) -> bool:
@@ -1059,6 +1077,7 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
             guard=guard,
             access=access,
             admin=_typed(raw, "admin", bool, True, where),
+            requires=_typed(raw, "requires", str, "admin", where),
             stylesheets=tuple(stylesheets),
             entity=entity,
             section_tabs=_typed(raw, "section_tabs", bool, False, where),
@@ -1082,6 +1101,13 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
             raise ValueError(f"web/pages: unknown access {route.access!r} for {route.path}")
         if route.redirect is not None and route.redirect not in REDIRECTS:
             raise ValueError(f"web/pages: unknown redirect {route.redirect!r} for {route.path}")
+        if route.requires not in REQUIRES:
+            raise ValueError(f"web/pages: unknown requires {route.requires!r} for {route.path}")
+        if route.requires != "admin" and not route.admin:
+            raise ValueError(
+                f"web/pages: {where}: 'requires' narrows an admin route, so a route without 'admin' takes none: "
+                f"{route.path!r}"
+            )
         if route.public and (route.admin or route.access is not None or route.entity is not None):
             raise ValueError(
                 f"web/pages: {where}: a public route serves signed-out visitors, so it takes "
@@ -1540,7 +1566,8 @@ def _home_features() -> dict[str, bool]:
 def _memory_review_roles(user: dict[str, Any]) -> dict[str, bool]:
     from src.corporate_memory.curation import memory_reviewer_visible, metric_owner_scope
 
-    return {"curator": memory_reviewer_visible(user), "metric_owner": bool(metric_owner_scope(user))}
+    roles = {"curator": memory_reviewer_visible(user), "metric_owner": bool(metric_owner_scope(user))}
+    return {**roles, "topic_findings": True} if _topic_findings_available() else roles
 
 
 def _graph_enabled() -> bool:
@@ -1590,6 +1617,18 @@ def _personal_agent_href(user: dict[str, Any]) -> str:
     return f"/chat?agent={quote(agent_id)}" if agent_id else "/me/personal-agent"
 
 
+def _editor_assistant_settings() -> dict[str, bool]:
+    from app.switches import switch_value
+
+    if not bool(switch_value("artifact_web_editor")):
+        return {"enabled": False, "configured": False}
+    from connectors.llm.factory import llm_configured
+
+    from src.artifacts.editor_assistant_summary import MAX_DOCUMENT_CHARS
+
+    return {"enabled": True, "configured": llm_configured(), "max_document_chars": MAX_DOCUMENT_CHARS}
+
+
 def _artifact_settings() -> dict[str, Any]:
     from app.instance_config import artifacts_config, artifacts_origin
     from app.switches import switch_value
@@ -1597,6 +1636,7 @@ def _artifact_settings() -> dict[str, Any]:
     cfg = artifacts_config() or {}
     return {
         "web_editor": bool(switch_value("artifact_web_editor")),
+        "editor_assistant": _editor_assistant_settings(),
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
         "static_previews": bool(switch_value("artifact_static_previews")),
         "public_links": cfg.get("external_access") != "deny",
@@ -1604,6 +1644,7 @@ def _artifact_settings() -> dict[str, Any]:
         "host": cfg.get("host") or None,
         "origin": artifacts_origin(str(cfg.get("host") or "")) or None,
         "apps": get_artifacts_apps_merged_enabled(),
+        "metric_governance": get_metric_governance_enabled(),
     }
 
 
@@ -1695,7 +1736,11 @@ def render_shell(
 
 def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]:
     dependency = (
-        require_admin if route.admin else get_optional_user if route.public or route.session_only else get_current_user
+        REQUIRES[route.requires]
+        if route.admin
+        else get_optional_user
+        if route.public or route.session_only
+        else get_current_user
     )
     params = _PARAM_RE.findall(route.path)
     param = params[0] if params else None

@@ -25,6 +25,9 @@ const MEMBER_SOURCE: Record<string, string> = {
   okta_sync: 'Synced from Okta',
   keboola_sync: 'Synced from Keboola',
   system_seed: 'System-managed',
+  instance_yaml: 'Listed in instance.yaml',
+  super_admin: 'Added by a super admin',
+  cli_break_glass: 'Added on the server',
   auto: 'Everyone is a member',
 }
 
@@ -46,11 +49,15 @@ export function canRename(group: OverviewGroup): boolean {
 }
 
 export function canEditMembers(group: OverviewGroup): boolean {
-  return !group.is_everyone && !isSynced(group)
+  return !group.is_everyone && !isSynced(group) && !group.super_admin_only
 }
 
 export function isAdminGroup(group: OverviewGroup): boolean {
   return group.is_system && group.name === 'Admin'
+}
+
+export function isSuperAdminGroup(group: OverviewGroup): boolean {
+  return group.is_system && group.name === 'Super Admin'
 }
 
 export function memberSource(member: GroupMember): string {

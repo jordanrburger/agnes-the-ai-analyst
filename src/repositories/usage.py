@@ -1663,6 +1663,23 @@ class UsageRepository:
         ).fetchall()
         return [{"skill_name": r[0], "invocations": int(r[1]), "distinct_users": int(r[2])} for r in rows]
 
+    def activity_top_skills(self, since: datetime, limit: int = 10, *, min_users: int) -> list[dict]:
+        rows = self.conn.execute(
+            """SELECT skill_name, COUNT(*) AS n,
+                      COUNT(DISTINCT user_id) AS users,
+                      COUNT(DISTINCT CASE WHEN source IN ('curated', 'flea')
+                                          THEN source || ':' || COALESCE(ref_id, '') END),
+                      MIN(CASE WHEN source IN ('curated', 'flea') THEN source END),
+                      MIN(CASE WHEN source IN ('curated', 'flea') THEN COALESCE(ref_id, '') END)
+                 FROM usage_events
+                 WHERE occurred_at >= ? AND skill_name IS NOT NULL
+                 GROUP BY skill_name
+                 HAVING COUNT(DISTINCT user_id) >= ?
+                 ORDER BY n DESC, skill_name LIMIT ?""",
+            [since, min_users, limit],
+        ).fetchall()
+        return [_top_skill_row(r) for r in rows]
+
     # ── per-user variants (one user_id + legacy username) ──────────────
 
     def adoption_user_kpis(self, since: datetime, user_id: str, username: str) -> dict:
@@ -2544,6 +2561,17 @@ class UsageRepository:
             except Exception:
                 pass
             raise
+
+
+def _top_skill_row(r: Sequence) -> dict:
+    attributed = int(r[3] or 0) == 1
+    return {
+        "skill_name": r[0],
+        "invocations": int(r[1]),
+        "distinct_users": int(r[2]),
+        "source": r[4] if attributed else None,
+        "ref_id": (r[5] or None) if attributed else None,
+    }
 
 
 def _decode_props(raw) -> dict:

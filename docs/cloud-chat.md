@@ -198,7 +198,7 @@ conversations finishes its turn or is deleted:
 |---|---|
 | Concurrent sessions per user (`chat.concurrency_per_user`) | 3 |
 | Idle TTL | 30 min |
-| LLM spend cap per person, per UTC day (`chat.daily_anthropic_spend_usd`) | $20 / day (`0` disables) |
+| LLM spend cap per person, per UTC day (`chat.daily_anthropic_spend_usd`); the memory check runner is capped by `corporate_memory_v2.check_daily_budget_usd` instead | $20 / day (`0` disables) |
 | Tokens billed per conversation, cumulative (`chat.max_session_tokens`) | 2 M (`0` disables) |
 | Messages per sender per hour (`chat.rate_messages_per_hour`) | 100 |
 | Per-tool-call wall clock | 90 s |
@@ -1444,7 +1444,7 @@ The provider translates each engine SSE event into at most one runner frame.
 | `tool-approval-request` | `approval_request`, or `question_request` for `AskUserQuestion` |
 | `tool-output-available`, `tool-output-error` | `tool_result` |
 | `error` | `error` |
-| `message-metadata` with `pausedReason: "turn-budget"` | nothing at once; when the turn ends, its `assistant_message` carries `interrupted_reason: "turn_paused"` and `interrupted_message` (and is sent even when the turn said nothing), followed by an `error` frame `{kind: "turn_paused", message, resumable: true}` and then `done` |
+| `message-metadata` with `pausedReason: "turn-budget"` | nothing at once; when the turn ends, its `assistant_message` carries `interrupted_reason: "turn_paused"` and `interrupted_message` (and is sent even when the turn said nothing), followed by an `error` frame `{kind: "turn_paused", message, resumable: true}` and then `done`; on a session whose agent's execution profile sets a `run_budget_usd` at or below the engine's own per-turn spend fuse ($15), an `error` frame `{kind: "run_budget_exhausted", message}` instead (see below) |
 
 **A turn the engine paused for spend.** The engine's per-turn spend fuse
 stops a turn that has used an unusually large amount of AI in one go: the
@@ -1466,6 +1466,51 @@ renders the notice under the answer. A turn bound to an agent job writes that
 row through the job protocol like any answer, with an `error` outcome of kind
 `turn_paused` whose message is `interrupted_message`. Any other
 `message-metadata` is ignored.
+
+**A turn the engine paused at the agent's run budget.** An agent whose
+execution profile sets `run_budget_usd` reaches the engine as the
+`sandbox_profile` claim's `turn_budget_usd`. The engine pauses a turn with
+`turn-budget` once its cost passes the lower of that claim and its own
+per-turn spend fuse ($15, `ENGINE_TURN_SPEND_FUSE_USD` in
+`app/agent_execution_policy.py` mirrors it), usually before the broker's own
+`run_budget_exhausted` refusal can fire. When the paused turn's session
+belongs to an agent whose run budget is at or below that fuse, the pause is
+taken to mean the run reached its budget (by the engine's own cost estimate,
+which can be a little ahead of the recorded spend), and the provider ends it
+as a run-budget refusal rather than a pause. A larger run budget leaves the
+pause as `turn_paused`: it was the engine's own fuse, and the run budget is
+enforced by the broker's refusal and the pre-turn check. For a run-budget
+refusal the provider posts a best-effort stop to the engine (whether that clears
+the engine's paused state is the engine's behaviour; once the recorded spend
+reaches the budget, the pre-turn budget check refuses the next message
+anyway), then sends an `error` frame `{kind: "run_budget_exhausted", message}`
+with the run-budget message and no `resumable`, then an `assistant_message`
+without `interrupted_reason` when the turn wrote text or called a tool, then
+`run_end` with `local_cause: "run_budget_exhausted"` and `done`. The manager
+stores that answer with the `{interrupted: true, reason: "turn_failed",
+error_kind, error_message}` marker even when it has text (for either budget
+refusal kind), so a reload shows the run-budget notice under the partial
+answer; like any failed turn's row, it is finalized as interrupted and sends
+no away-reply notification. What a caller of
+`POST /api/v1/agents/{slug}/responses` gets follows the
+`agent_job_durable_runs` switch. With it on, every agent run (synchronous or
+`background: true`) is a durable `agent_run` job whose turn is bound to the
+job, and a budget-refused turn fails with `run_budget_exhausted` and no
+answer, text or not: a synchronous call answers
+`502 {code: "run_budget_exhausted"}`. With it off (the default), the turn is
+collected by `run_one_shot`, and a turn that wrote no text fails with
+`run_budget_exhausted` (a synchronous call answers `502`, the run is
+`failed`) while a turn that wrote text first returns that text as its answer
+(`200`, the run `succeeded`), as for every failed turn that wrote text on that
+path. The same holds for a `background: true` run (the legacy
+`agent_response` job ends `done` with the text or `failed`) and for the
+continue job behind a synchronous call that returned `202`, which reads the
+stored row when another replica owns the session; its result arrives through
+`GET /api/v1/jobs/{id}`, never as a `502`. The pause keeps the `turn_paused` ending when the profile
+lookup fails, when the turn already failed on an engine `error` event, and when
+a Stop or another local cause (a question or approval timeout) ended it first;
+a turn that already failed on a broker budget refusal keeps that refusal and
+sends no `turn_paused` frames.
 
 Dropped on purpose:
 
@@ -1915,6 +1960,8 @@ A refusal the engine answers on `POST /api/chat` is passed to the chat by name w
 Before it sends a turn to the engine, the provider checks the session's agent against the same two budgets the broker enforces (`app/api/broker_agent_policy.py::session_budget_refusal`): an agent past its `token_budget_monthly` or a session past its `run_budget_usd` fails the turn at once with `budget_exhausted` or `run_budget_exhausted`, and the engine never receives the message. Without this the engine kept retrying the broker's refusal for about two minutes and then reported a generic failure. A failed check is logged and the turn goes ahead, because the broker still refuses every completion.
 
 A turn the engine accepted and later fails with a generic stream `error` event is `engine_error`, unless the LLM broker refused a completion of that chat session for its run budget or its agent's monthly token budget in the preceding five minutes, in which case the frame is `run_budget_exhausted` or `budget_exhausted`. Both broker refusals carry `x-should-retry: false`. The broker records that refusal in the coordination backend (`agent-run-budget-refused:<session id>`) and the engine provider consumes it when the turn's error arrives, so the marker works across replicas and never leaves the instance. Every turn clears any marker left from before it started (a refused turn that was cancelled, or ended without an error event), so a stale marker can never name a later turn's unrelated failure.
+
+A Stop on an engine turn belongs to that turn: repeated Stops merge into one engine stop, and the turn does not end, so the next queued message does not start, until that stop has landed or its 5-second budget has run out (a stop that overruns is cancelled). This holds for a turn that ends without ever being submitted as well, so a stop can never reach the next message in the ordinary case. A stop already on the wire when its 5-second budget runs out cannot be recalled, so a very slow engine can still process it late. A Stop pressed while the previous turn's stop is still landing is ignored, so a double press never cancels the next queued message.
 
 ### Pre-warm — engine wire contract
 

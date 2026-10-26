@@ -6,11 +6,11 @@ import shlex
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-import click
 import typer
 
 from cli.client import (
@@ -35,6 +35,13 @@ access_app = typer.Typer(
 wallet_app.add_typer(access_app, name="access")
 
 _API = "/api/v1/wallet"
+
+
+class AccessUsageGroupChoice(StrEnum):
+    user = "user"
+    agent = "agent"
+    group = "group"
+    tool = "tool"
 
 
 def _fail(resp) -> None:
@@ -865,8 +872,8 @@ def access_share(
 def access_usage(
     access_id: str = typer.Argument(..., help="Access id"),
     since: str | None = typer.Option(None, "--since", help="ISO time; only calls started since then"),
-    group_by: str = typer.Option(
-        "user", "--group-by", click_type=click.Choice(["user", "agent", "group", "tool"]), help="How to group calls"
+    group_by: AccessUsageGroupChoice = typer.Option(
+        AccessUsageGroupChoice.user, "--group-by", help="How to group calls"
     ),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):

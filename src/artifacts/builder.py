@@ -45,6 +45,9 @@ from mdit_py_plugins.anchors import anchors_plugin
 from mdit_py_plugins.front_matter import front_matter_plugin
 from mdit_py_plugins.tasklists import tasklists_plugin
 
+from src.artifacts.errors import DesignSystemInvalid
+from src.artifacts.page_settings import DESIGN_REF_RE, DesignHeader, PageSettings, from_agnes, page_css
+
 logger = logging.getLogger(__name__)
 
 __all__ = [
@@ -54,6 +57,10 @@ __all__ = [
     "BuiltDocument",
     "build_from_html",
     "build_from_markdown",
+    "design_header_of",
+    "page_settings_of",
+    "derived_markdown_title",
+    "render_markdown",
     "slides_mode",
 ]
 
@@ -283,6 +290,9 @@ thead th { background: var(--table-header-bg); font-weight: 600; }
 tbody tr:hover { background: var(--table-hover-bg); }
 img { max-width: 100%; height: auto; }
 figure { margin: 0 0 1.3rem; }
+.agnes-diagram { margin: 1.6rem 0; }
+.agnes-diagram figcaption { font-weight: 600; margin: 0 0 0.6rem; }
+.agnes-diagram svg { display: block; width: 100%; max-width: 100%; height: auto; background: #ffffff; border-radius: 8px; }
 .contains-task-list, ul.contains-task-list { list-style: none; padding-left: 0.4rem; }
 .task-list-item { list-style: none; }
 .task-list-item input[type="checkbox"] {
@@ -407,9 +417,52 @@ def _has_anchor_or_alias(block: str) -> bool:
     return False
 
 
-def slides_mode(md_text: str) -> bool:
+def _agnes_header(md_text: str) -> dict[str, Any] | None:
     block = _front_matter_block(md_text)
     if block is None or len(block) > _SLIDES_FRONT_MATTER_MAX_CHARS:
+        return None
+    try:
+        if _has_anchor_or_alias(block):
+            return None
+        data = yaml.load(block, Loader=_YAML_LOADER)
+    except (yaml.YAMLError, RecursionError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    agnes = data.get("agnes")
+    return agnes if isinstance(agnes, dict) else None
+
+
+_DESIGN_KEY_RE = re.compile(r"design_system[\"']?\s*:", re.IGNORECASE)
+
+
+def design_header_of(md_text: str) -> DesignHeader:
+    block = _front_matter_block(md_text)
+    if block is None or _DESIGN_KEY_RE.search(block) is None:
+        return DesignHeader()
+    agnes = _agnes_header(md_text)
+    if agnes is None:
+        if _agnes_header_readable(block):
+            return DesignHeader()
+        raise DesignSystemInvalid(
+            "the document header names a design system but cannot be read",
+            hint="keep the header short, without anchors or aliases, and write agnes.design_system as ds_<id>@<n> or null",
+        )
+    if "design_system" not in agnes:
+        return DesignHeader()
+    value = agnes["design_system"]
+    if value is None:
+        return DesignHeader("clear")
+    if isinstance(value, str) and DESIGN_REF_RE.fullmatch(value.strip()):
+        return DesignHeader("replace", value.strip())
+    raise DesignSystemInvalid(
+        "agnes.design_system in the document header must be ds_<id>@<version> or null",
+        hint="pick a design system in Page settings, or use its immutable id, not its slug",
+    )
+
+
+def _agnes_header_readable(block: str) -> bool:
+    if len(block) > _SLIDES_FRONT_MATTER_MAX_CHARS:
         return False
     try:
         if _has_anchor_or_alias(block):
@@ -417,10 +470,16 @@ def slides_mode(md_text: str) -> bool:
         data = yaml.load(block, Loader=_YAML_LOADER)
     except (yaml.YAMLError, RecursionError):
         return False
-    if not isinstance(data, dict):
-        return False
-    agnes = data.get("agnes")
-    return isinstance(agnes, dict) and agnes.get("mode") == "slides"
+    return isinstance(data, dict) and not isinstance(data.get("agnes"), dict)
+
+
+def slides_mode(md_text: str) -> bool:
+    agnes = _agnes_header(md_text)
+    return agnes is not None and agnes.get("mode") == "slides"
+
+
+def page_settings_of(md_text: str) -> PageSettings:
+    return from_agnes(_agnes_header(md_text))
 
 
 def _render_slides_body(md_text: str, *, sized_images: bool = False) -> str:
@@ -443,10 +502,15 @@ def _render_slides_body(md_text: str, *, sized_images: bool = False) -> str:
     return "".join(sections)
 
 
-def _render_page(body_html: str, title: str, *, static_base: str) -> str:
+def _render_page(body_html: str, title: str, *, static_base: str, page_style: str = "") -> str:
     """Wrap a rendered fragment in the full standalone HTML page."""
+    template = (
+        PAGE_TEMPLATE.replace("</style>\n</head>", "</style>\n" + page_style + "\n</head>", 1)
+        if page_style
+        else PAGE_TEMPLATE
+    )
     return (
-        PAGE_TEMPLATE.replace(_TITLE_SLOT, html_lib.escape(title))
+        template.replace(_TITLE_SLOT, html_lib.escape(title))
         .replace(_BODY_SLOT, body_html)
         .replace(_STATIC_BASE_SLOT, static_base)
     )
@@ -643,6 +707,10 @@ def _title_from_markdown(md_text: str) -> str | None:
     return None
 
 
+def derived_markdown_title(md_text: str) -> str | None:
+    return _title_from_markdown(md_text)
+
+
 # --------------------------------------------------------------------------
 # Public builders: html / markdown
 # --------------------------------------------------------------------------
@@ -666,6 +734,8 @@ def build_from_markdown(
     static_base: str = DEFAULT_STATIC_BASE,
     slides: bool = False,
     sized_images: bool = False,
+    page_settings: bool = False,
+    design: Any = None,
 ) -> BuiltDocument:
     """Render Markdown into a full standalone HTML page.
 
@@ -681,6 +751,31 @@ def build_from_markdown(
         if slides and slides_mode(md)
         else _render_markdown_body(md, sized_images=sized_images)
     )
-    page = _render_page(body, resolved, static_base=static_base)
+    page_style = ""
+    if page_settings:
+        page_style = page_css(page_settings_of(md), getattr(design, "fonts", None)) + (
+            "\n" + design.style if design is not None and design.style else ""
+        )
+    page = _render_page(body, resolved, static_base=static_base, page_style=page_style)
     logger.debug("Built markdown artifact (title=%r, %d bytes)", resolved, len(page))
     return BuiltDocument(html=page, title=resolved, source_type="markdown")
+
+
+def render_markdown(
+    md: str,
+    title: str | None = None,
+    *,
+    web_editor: bool,
+    static_base: str = DEFAULT_STATIC_BASE,
+    design: Any = None,
+) -> BuiltDocument:
+    """The one Markdown renderer for a published version and a working-copy preview."""
+    return build_from_markdown(
+        md,
+        title,
+        static_base=static_base,
+        slides=web_editor,
+        sized_images=web_editor,
+        page_settings=web_editor,
+        design=design,
+    )

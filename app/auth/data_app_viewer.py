@@ -116,14 +116,29 @@ def can_view_data_app(user_id: str, row: Mapping[str, Any]) -> bool:
     """
     if user_id == row.get("owner_user_id"):
         return True
-    from app.auth.access import can_access, is_user_admin
+    from app.auth.access import can_access, has_explicit_grant, is_user_admin
     from app.resource_types import ResourceType
 
     if is_user_admin(user_id):
-        return True
+        if admin_reaches_data_app(user_id, row):
+            return True
+        return is_data_app_collaborator(user_id, row) or has_explicit_grant(
+            user_id, ResourceType.DATA_APP.value, row["slug"]
+        )
     if is_data_app_collaborator(user_id, row):
         return True
     return can_access(user_id, ResourceType.DATA_APP.value, row["slug"])
+
+
+def admin_reaches_data_app(user_id: str, row: Mapping[str, Any]) -> bool:
+    from app.auth.super_admin import admin_reaches_item
+
+    owner_row = row
+    if row.get("is_draft") and row.get("parent_app_id"):
+        from src.repositories import data_apps_repo
+
+        owner_row = data_apps_repo().get(str(row["parent_app_id"])) or row
+    return admin_reaches_item(owner_row.get("owner_user_id"), user_id)
 
 
 def is_data_app_collaborator(user_id: str, row: Mapping[str, Any]) -> bool:
@@ -145,7 +160,9 @@ def can_edit_data_app(user_id: str, row: Mapping[str, Any]) -> bool:
         return True
     from app.auth.access import is_user_admin
 
-    return is_user_admin(user_id) or is_data_app_collaborator(user_id, row)
+    if is_user_admin(user_id) and admin_reaches_data_app(user_id, row):
+        return True
+    return is_data_app_collaborator(user_id, row)
 
 
 def data_app_role(user_id: str, row: Mapping[str, Any]) -> str:
@@ -153,7 +170,7 @@ def data_app_role(user_id: str, row: Mapping[str, Any]) -> str:
 
     if user_id == row.get("owner_user_id"):
         return "owner"
-    if is_user_admin(user_id):
+    if is_user_admin(user_id) and admin_reaches_data_app(user_id, row):
         return "admin"
     if is_data_app_collaborator(user_id, row):
         return "collaborator"

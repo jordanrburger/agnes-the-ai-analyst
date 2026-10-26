@@ -316,6 +316,9 @@ not above the current `pyproject.toml` version. Every pending fragment ships
 in the cut. The one exception is a hotfix cut on a release branch:
 `scripts/release_cut.py --patch --version YYYY.W.P` on `release/YYYY.W` cuts
 the next patch of the version that branch carries, in its own week.
+A patch that carries an Alembic revision whose parent is not the release's head
+first lifts it on `main`: see
+[`migrations.md`](migrations.md#a-migration-a-patch-release-carries).
 
 ### Landing PRs through the merge queue
 
@@ -497,8 +500,10 @@ both, with `target` = the cut commit on `release/YYYY.W` for this path.
    `release.yml` from building a `:dev` image for it), and stops on anything but success;
 5. creates `release/YYYY.W` at the cut and dispatches `tag-release.yml` for it: tag, GitHub
    Release, the `:vYYYY.W.P` build and its `smoke-test`;
-6. opens the back-merge PR `release-cut/vYYYY.W.P` into `main`, which `release-cut-approve.yml`
-   approves and a person queues like any cut PR. Nothing in the release waits for it, and its
+6. opens the back-merge PR `release-cut/vYYYY.W.P` into `main` and dispatches
+   `release-cut-approve.yml` for it, so the approval does not wait for its `*/10` schedule, which
+   retries any cut a run left unapproved;
+   a person queues it like any cut PR. Nothing in the release waits for it, and its
    merge tags nothing: `tag-release.yml` sees `vYYYY.W.P` on an ancestor of the merge and keeps it.
 
 While a released cut is not merged back, both this workflow and `daily-cut.yml` refuse to cut
@@ -1074,22 +1079,35 @@ anything new.
 
 ### Artifact Registry mirror
 
-`release.yml`, `promote-daily.yml` and `rollback.yml` also
+`release.yml`, `image-rich.yml`, `promote-daily.yml` and `rollback.yml` also
 publish to a private Artifact Registry repository when all five repository
 variables are set: `AR_LOCATION`, `AR_PROJECT`, `AR_REPO`, `AR_WIF_PROVIDER`
 (the full Workload Identity provider resource name) and `AR_WRITER_SA` (the
 service account holding `roles/artifactregistry.writer` on that repository).
 With any of them unset, every workflow skips the mirror. The workflows
 authenticate through GitHub OIDC and Workload Identity Federation
-(`id-token: write`); no service-account key is stored in GitHub. The mirror
-carries the same channel tags as GHCR — `stable`, `rapid`, `daily`,
-`standard` — plus the `stable-YYYY.MM.N` CalVer tags of builds made while it
-was enabled, the branch (`dev`, `dev-YYYY.MM.N`) tags, and the
-`vX.Y.Z` version-tag images built while it was enabled, and the
-`deprecated-*` markers `rollback.yml` writes; `rollback.yml` re-points its
-`stable` and `rapid` together with GHCR's. Branch builds also carry
-`dev-<slug>` and `dev-<prefix>-latest` in both. GHCR alone carries `sha-*` and
-the `image-rich.yml` variants.
+(`id-token: write`); no service-account key is stored in GitHub. Every image
+tag these workflows publish to GHCR is also written to the mirror in the same
+push or copy, so a run writes the same digest to both: the channel
+tags (`stable`, `rapid`, `daily`, `standard`, `dev`), the CalVer, `vX.Y.Z`,
+`sha-*`, `dev-<slug>` and `dev-<prefix>-latest` tags, the `image-rich.yml`
+variants, and the `deprecated-*` markers; `rollback.yml` re-points `stable`
+and `rapid` in both. The two registries are not written atomically:
+- a run that fails part-way fails red and can leave them apart. Re-running a
+  rollback or a promotion with the same inputs brings the moved tags back
+  together. Re-running a `release.yml` branch or `main` build claims a new
+  CalVer tag, so it realigns the floating tags but leaves the first run's
+  CalVer tag missing from the registry it never reached. A `vX.Y.Z` build
+  cannot be re-run once its GHCR tag exists and is fixed by cutting the next
+  version;
+- two runs that publish the same floating tag at once (two `image-rich.yml`
+  dispatches with the same channel and suffix) can each succeed and still
+  leave that tag on different builds in the two registries, so dispatch rich
+  builds one at a time.
+
+Tags published before a workflow started mirroring them (2026-10-18 for
+most, later for `sha-*` and the `-rich` variants) are not backfilled. `prune-dev-tags.yml` deletes old CalVer images
+from GHCR only; the mirror repository's retention is set where it is defined.
 
 `promote-daily.yml` runs daily and re-points `:daily` and `:standard` (GHCR,
 plus the Artifact Registry mirror when configured) at the digest `:rapid` holds
@@ -1253,6 +1271,70 @@ Change it under Settings, Secrets and variables, Actions, Variables; the next
 run reads it. Run it now with
 `gh workflow run ci-cost-report.yml -f days=1` (or `-f days=7`); run the script locally with
 `python3 -m scripts.ci.actions_cost --days 7` (needs a signed-in `gh`, Python 3.13).
+
+### RC acceptance suite: `rc-acceptance.yml`
+
+The deterministic acceptance test of a release candidate. It has no
+schedule: the `agnes-release` skill in keboola/agnes-fleet dispatches it once
+the fleet has deployed the candidate to rc-qa, after
+`rc-acceptance-baseline.yml` has passed on qa-baseline (the instance that runs
+the release customers run now).
+
+- **Inputs.** `candidate_tag`, `candidate_digest`, `candidate_commit`. The
+  run refuses to start unless rc-qa's `/api/version` names that build tag;
+  the digest is recorded with the results as handed over, not checked
+  against the instance.
+- **What it runs.** `tests/remote` from the candidate's commit, against
+  rc-qa, as an admin, marker `remote and not codex`. The suite covers REST,
+  MCP, CLI, the RBAC matrix, the route and flag sweeps, the content corpus,
+  chat, and UI pages in Chromium, Firefox and WebKit at 768 and 1440 px.
+  Phone widths are out of scope until the mobile interface is supported.
+  Afterwards the run removes what it created, best effort: resolved issue
+  reports cannot be deleted and stay, and a failed cleanup only warns in the
+  run's log.
+- **Verdict.** The semaphore compares the run with the newest successful
+  baseline run on `main` from the last 24 hours:
+  - **RED**: the suite did not finish, or a test fails on the candidate,
+    passes on the baseline, and its test file and the shared test code are
+    the same in both test commits. A known issue that passes on the baseline
+    counts here too, and so does a known test that fails outside its
+    `match` while the baseline failed it only the known way (unless
+    `known_issues.yaml` itself differs between the two test commits).
+  - **AMBER**: otherwise, when any other test fails (it fails on the baseline
+    too, its test file or the shared test code differs, the baseline skipped
+    or lacks it), when a known issue now passes, or when there is no usable
+    baseline, even if nothing fails.
+  - **GREEN**: none of the above: the suite finished, was compared with a
+    baseline, nothing fails outside the known issues and no known issue
+    passes.
+
+  Entries in `tests/remote/known_issues.yaml` run as non-strict xfails and are
+  listed separately with the failure each one hit. Every entry names its open
+  tracker in `issue` (`TEAG-<n>` or `<owner>/<repo>#<n>`) and a `note`, and
+  usually a `match` regular expression: a failure of that test that the
+  expression does not find is reported as an ordinary failure. PR CI checks
+  the format (`tests/test_rc_known_issues.py`); whether the tracker is still
+  open is checked when an entry is added, and an XPASS turning the night AMBER
+  shows when a fix landed.
+- **Where it goes.** Slack #agnes-release-semafor (secret
+  `RC_SEMAPHORE_SLACK_WEBHOOK`), the run's step summary, the
+  `rc-acceptance-semaphore` artifact, and test telemetry
+  (`service:agnes-rc-regression`, `suite:rc-acceptance`). keboola/agnes-fleet
+  draws the telemetry on a Datadog dashboard.
+- **It never blocks a release.** It is input for the release owner. The
+  exploratory half of release testing is the `agnes-rc-regression` skill,
+  which reuses this run's results.
+
+Dispatch by hand only when the release skill is not driving the release.
+Start the baseline, find its run with `gh run list --workflow
+rc-acceptance-baseline.yml`, wait with `gh run watch --exit-status <run id>`
+until it has succeeded, and only then start the acceptance run; a run started earlier compares with an older baseline or with
+none:
+
+```bash
+gh workflow run rc-acceptance-baseline.yml --ref main
+gh workflow run rc-acceptance.yml --ref main -f candidate_tag=<tag> -f candidate_digest=<sha256:...> -f candidate_commit=<40 hex>
+```
 
 ### Module versioning
 

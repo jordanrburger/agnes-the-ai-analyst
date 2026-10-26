@@ -27,9 +27,10 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api.me_debug import require_debug_auth_enabled
 from app.api.semantic_models import readable_semantic_model_rows
-from app.auth.access import is_user_admin, require_admin
+from app.auth.access import is_unrestricted_admin, is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user, get_optional_user
 from app.auth.read_scope import get_read_scope
+from app.auth.super_admin import guard_protected_account, require_transcript_access
 from app.instance_config import (
     feature_enabled,
     get_agent_profiles_enabled,
@@ -426,6 +427,16 @@ def _pager_href(qs: dict[str, Any], page_param: str, page: int) -> str:
 
 
 templates.env.globals["pager_href"] = _pager_href
+
+
+def _issue_screenshot_blocked_paths() -> list[str]:
+    from app.auth.super_admin import super_admin_mode
+    from src.issue_privacy import RESTRICTED_PAGES
+
+    return [prefix for prefix, _right in RESTRICTED_PAGES] if super_admin_mode() else []
+
+
+templates.env.globals["issue_screenshot_blocked_paths"] = _issue_screenshot_blocked_paths
 
 _HTML_ATTR = re.compile(r"""([^\s="'>/]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?""")
 _MACRO_OWNED_ATTRS = frozenset({"type", "class"})
@@ -904,9 +915,11 @@ templates.env.globals["view_as_state"] = _view_as_state
 from app.web.admin_nav import (
     ADMIN_NAV_DOCS,
     ADMIN_NAV_HOME,
+    ADMIN_NAV_RIGHT_FLAGS,
     ADMIN_NAV_SECTIONS,
     attention_counts,
     attention_hints,
+    holder_entries,
     resolve_active_href,
     resolve_active_section_key,
     resolve_home_active,
@@ -924,12 +937,52 @@ templates.env.globals["admin_nav_active_section_key"] = resolve_active_section_k
 templates.env.globals["admin_nav_home_active"] = resolve_home_active
 
 
+def _admin_nav_user(ctx) -> dict | None:
+    session = ctx.get("session")
+    user = dict.get(session, "user") if isinstance(session, dict) else None
+    return user if isinstance(user, dict) else None
+
+
+def _admin_nav_rights(user: dict | None) -> dict[str, bool]:
+    from app.auth.super_admin import can_read_audit_log, can_read_transcripts, super_admin_mode
+
+    if not super_admin_mode():
+        return dict.fromkeys(ADMIN_NAV_RIGHT_FLAGS, True)
+    user_id = str((user or {}).get("id") or "")
+    if not user_id:
+        return dict.fromkeys(ADMIN_NAV_RIGHT_FLAGS, False)
+    try:
+        return memoized(
+            ("admin_nav_rights", user_id),
+            lambda: {
+                "can_read_transcripts": can_read_transcripts(user_id),
+                "can_read_audit_log": can_read_audit_log(user_id),
+            },
+        )
+    except Exception:
+        logger.warning("admin nav rights could not be resolved", exc_info=True)
+        return dict.fromkeys(ADMIN_NAV_RIGHT_FLAGS, False)
+
+
 @jinja2.pass_context
 def _admin_nav_visible_sections(ctx) -> list[dict]:
-    return visible_sections(lambda flag: bool(ctx.get(flag)))
+    rights = _admin_nav_rights(_admin_nav_user(ctx))
+    return visible_sections(lambda flag: rights[flag] if flag in rights else bool(ctx.get(flag)))
+
+
+@jinja2.pass_context
+def _admin_nav_holder_entries(ctx) -> list[dict]:
+    from app.auth.super_admin import super_admin_mode
+
+    user = _admin_nav_user(ctx)
+    if not user or user.get("is_admin") or not super_admin_mode():
+        return []
+    rights = _admin_nav_rights(user)
+    return holder_entries(lambda flag: rights.get(flag, False))
 
 
 templates.env.globals["admin_nav_visible_sections"] = _admin_nav_visible_sections
+templates.env.globals["admin_nav_holder_entries"] = _admin_nav_holder_entries
 
 
 @jinja2.pass_context
@@ -3310,7 +3363,7 @@ def _resolve_library_file(
     ``can_parent`` False therefore means "reached through the file's own
     share", which the graph card needs to know (TEAG-237). Shared by the page
     and its lazy fragments so they can never disagree about who may look."""
-    from app.auth.access import can_access_collection
+    from app.auth.access import can_user_access_collection
     from app.resource_types import ResourceType
 
     _refuse_restricted_principal(user, "file_not_found")
@@ -3323,7 +3376,7 @@ def _resolve_library_file(
         raise HTTPException(status_code=404, detail="file_not_found")
 
     is_admin = is_user_admin(user["id"], conn)
-    can_parent = is_admin or can_access_collection(user["id"], col["id"], conn)
+    can_parent = is_unrestricted_admin(user, conn) or can_user_access_collection(user, col["id"], conn)
     file_granted = False
     if not can_parent:
         try:
@@ -3533,8 +3586,10 @@ def _cached_collection_facts_summary(
     ``tests/test_web_library_files_pagination.py``'s ``_FakeFactsRepo``)
     need not implement it, and simply never benefits from write-visible
     invalidation, which does not matter to what that test asserts."""
+    from src.rbac import _credential_surface
+
     version = getattr(facts_repo_, "corpus_graph_version", lambda _cid: 0)(corpus_id)
-    key = (corpus_id, user.get("id") or "", offset, version)
+    key = (corpus_id, user.get("id") or "", _credential_surface(user), offset, version)
     if scope.sp_enforced:
         key = (*key, scope.cache_key)
     deadline = time.monotonic() + _FACTS_SUMMARY_WAIT_S
@@ -3672,15 +3727,13 @@ def library_folder_peek_rows(
     single event loop (Tier-1 convention, `tests/test_event_loop_offload_
     guard.py`; Devin Review on #2173).
     """
-    from app.auth.access import can_access_collection
+    from app.auth.access import can_user_access_collection
 
     col = file_corpora_repo().get_by_slug(slug)
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
-    is_admin = is_user_admin(user["id"], conn)
-    if (not is_admin and not can_access_collection(user["id"], col["id"], conn)) or not scope.can_read_corpus(
-        col["id"]
-    ):
+    is_admin = is_unrestricted_admin(user, conn)
+    if (not is_admin and not can_user_access_collection(user, col["id"], conn)) or not scope.can_read_corpus(col["id"]):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
     files = corpus_files_repo().list_for_corpus(col["id"], limit=_LIBRARY_FOLDER_PEEK, scope=scope)
@@ -3720,7 +3773,7 @@ async def library_matching_file_rows(
     An empty ``q`` returns nothing: this route answers a search, and a blank
     search is what the peek endpoint already answers.
     """
-    from app.auth.access import can_access_collection
+    from app.auth.access import can_user_access_collection
 
     q_norm = (q or "").strip()
     if not q_norm:
@@ -3729,10 +3782,8 @@ async def library_matching_file_rows(
     col = file_corpora_repo().get_by_slug(slug)
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
-    is_admin = is_user_admin(user["id"], conn)
-    if (not is_admin and not can_access_collection(user["id"], col["id"], conn)) or not scope.can_read_corpus(
-        col["id"]
-    ):
+    is_admin = is_unrestricted_admin(user, conn)
+    if (not is_admin and not can_user_access_collection(user, col["id"], conn)) or not scope.can_read_corpus(col["id"]):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
     files = corpus_files_repo().list_for_corpus(
@@ -3757,7 +3808,7 @@ def library_detail(
 ):
     """Collection detail — files + per-file processing status + search box."""
     from app.api.store import _resolve_owner_display
-    from app.auth.access import can_access_collection
+    from app.auth.access import can_user_access_collection
     from app.resource_types import ResourceType
     from app.services.library_sharing import visibility_for
 
@@ -3770,9 +3821,9 @@ def library_detail(
         raise HTTPException(status_code=404, detail="collection_not_found")
     is_admin = is_user_admin(user["id"], conn)
     # Owner-aware: the creator can open their private upload without a grant.
-    if (not is_admin and not can_access_collection(user["id"], col["id"], conn)) or not scope.can_read_corpus(
-        col["id"]
-    ):
+    if (
+        not is_unrestricted_admin(user, conn) and not can_user_access_collection(user, col["id"], conn)
+    ) or not scope.can_read_corpus(col["id"]):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
     cf_repo = corpus_files_repo()
@@ -4004,16 +4055,16 @@ def library_graph_section(
     `library_folder_peek_rows`: blocking DB work, no `await`s, so it belongs
     in the thread pool rather than on the single event loop.
     """
-    from app.auth.access import can_access_collection
+    from app.auth.access import can_user_access_collection
 
     _refuse_restricted_principal(user, "collection_not_found")
     col = file_corpora_repo().get_by_slug(slug)
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
     is_admin = is_user_admin(user["id"], conn)
-    if (not is_admin and not can_access_collection(user["id"], col["id"], conn)) or not scope.can_read_corpus(
-        col["id"]
-    ):
+    if (
+        not is_unrestricted_admin(user, conn) and not can_user_access_collection(user, col["id"], conn)
+    ) or not scope.can_read_corpus(col["id"]):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
     facts_repo_ = _facts_repo_if_available()
@@ -4136,7 +4187,7 @@ async def memory_domain_detail(
     if not domain:
         raise HTTPException(status_code=404, detail="memory_domain_not_found")
     if not can_access(user["id"], ResourceType.MEMORY_DOMAIN.value, domain["id"], conn):
-        raise HTTPException(status_code=403, detail=f"not_shared:memory domain:{domain['name']}")
+        raise HTTPException(status_code=403, detail=f"not_shared:memory domain:{slug}")
 
     source_hint = request.query_params.get("source", "direct")
     try:
@@ -4689,6 +4740,7 @@ async def view_as_enter(
     next: str = Form(""),
     return_to: str = Form(""),
     user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
 ):
     """Begin a read-only view-as session for ``user_id``.
 
@@ -4730,6 +4782,7 @@ async def view_as_enter_json(
     request: Request,
     payload: ViewAsStartRequest,
     user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
 ):
     """Begin a read-only view-as session for ``user_id`` from the React admin pages.
 
@@ -4780,6 +4833,7 @@ def _begin_view_as(request: Request, user: dict, user_id: str, return_to: str) -
     target = users_repo().get_by_id(target_id)
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
+    guard_protected_account(str(target["id"]), user)
     if not bool(target.get("active", True)):
         raise HTTPException(status_code=400, detail="view_as_inactive_user")
 
@@ -10523,6 +10577,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             my_tags = None
 
     from app.artifacts.edit_entry import edit_entry
+    from app.switches import switch_value
 
     web_editor = await asyncio.to_thread(edit_entry, request.app, user, pub, level)
 
@@ -10540,6 +10595,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             **_chrome_ctx(request, user),
             "personal_agent_available": personal_agent_available,
             "web_editor": web_editor,
+            "tags_link_to_list": bool(switch_value("artifact_web_editor")),
             "list_href": _artifact_list_return(request.query_params.get("return")),
             "my_tags": my_tags,
             "pub": decorated,

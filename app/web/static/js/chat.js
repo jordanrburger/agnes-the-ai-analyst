@@ -19822,7 +19822,7 @@ function _mentionBase() {
 
 function _mentionArtifacts(needle) {
   const query = needle ? `&q=${encodeURIComponent(needle)}` : "";
-  return api(`/api/artifacts?limit=6${query}`).then(artifactsFromList).catch(() => []);
+  return api(`/api/artifacts?include_trashed=false&limit=6${query}`).then(artifactsFromList).catch(() => []);
 }
 
 function _currentMentionQuery() {

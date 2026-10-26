@@ -1,2 +1,0 @@
-### Fixed
-- **A data app deployed for the first time shows as running without someone opening it.** The idle sweep now recovers a `deploying` app whose container is ready one minute after the deploy instead of ten, and finishes its deployment record as `succeeded` (or `failed` when the deploy timed out), so the latest version can be approved and rolled back. The sweep still runs every five minutes, so an app nobody opens settles within about six minutes; the app page checks readiness every few seconds while the app is deploying and updates its status at once.

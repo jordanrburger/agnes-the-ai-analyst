@@ -244,7 +244,7 @@ def unpublish(
 
 @admin_news_app.command("versions")
 def versions(
-    limit: int = typer.Option(20, "--limit", help="Max rows to print"),
+    limit: int = typer.Option(20, "--limit", min=1, max=500, help="Max rows to print"),
     as_json: bool = typer.Option(False, "--json", help="Output as JSON"),
 ):
     """Table of versions: number, status, created_at, by, published_at."""

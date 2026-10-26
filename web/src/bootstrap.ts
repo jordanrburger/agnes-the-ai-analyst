@@ -44,6 +44,13 @@ export const BootstrapSchema = z.object({
   artifacts: z
     .object({
       web_editor: z.boolean().optional(),
+      editor_assistant: z
+        .object({
+          enabled: z.boolean(),
+          configured: z.boolean(),
+          max_document_chars: z.number().optional(),
+        })
+        .optional(),
       edit_prompt: z.string().optional(),
       static_previews: z.boolean().optional(),
       public_links: z.boolean(),
@@ -51,6 +58,7 @@ export const BootstrapSchema = z.object({
       host: z.string().nullable(),
       origin: z.string().nullable().optional(),
       apps: z.boolean().optional(),
+      metric_governance: z.boolean().optional(),
     })
     .optional(),
   password: z.object({ has_password: z.boolean() }).optional(),
@@ -64,7 +72,13 @@ export const BootstrapSchema = z.object({
       inbox: z.boolean().optional(),
     })
     .optional(),
-  memory_review: z.object({ curator: z.boolean(), metric_owner: z.boolean() }).optional(),
+  memory_review: z
+    .object({
+      curator: z.boolean(),
+      metric_owner: z.boolean(),
+      topic_findings: z.boolean().optional(),
+    })
+    .optional(),
   agent_conversations: z.boolean().optional(),
   standing_instructions: z.boolean().optional(),
   news: z.boolean().optional(),

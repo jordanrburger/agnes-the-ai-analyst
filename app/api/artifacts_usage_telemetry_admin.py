@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
+from app.auth.super_admin import require_super_admin
 from app.secrets_vault import VaultKeyNotConfiguredError
 from src.audit_helpers import log_safe
 from src.repositories import system_secrets_repo
@@ -85,7 +86,7 @@ def get_telemetry_headers(user: dict = Depends(require_admin)) -> dict:
 
 
 @router.put("/headers", status_code=204)
-def set_telemetry_headers(body: TelemetryHeadersBody, user: dict = Depends(require_admin)) -> None:
+def set_telemetry_headers(body: TelemetryHeadersBody, user: dict = Depends(require_super_admin)) -> None:
     """Store (or rotate) the vault row. Write-only — ``value`` is never
     echoed back or logged.
 
@@ -119,7 +120,7 @@ def set_telemetry_headers(body: TelemetryHeadersBody, user: dict = Depends(requi
 
 
 @router.delete("/headers", status_code=204)
-def delete_telemetry_headers(user: dict = Depends(require_admin)) -> None:
+def delete_telemetry_headers(user: dict = Depends(require_super_admin)) -> None:
     system_secrets_repo().delete(_HEADERS_SECRET_NAME)
     log_safe(user_id=user["id"], action="artifact.usage_telemetry.headers.clear", resource=_HEADERS_SECRET_NAME)
 

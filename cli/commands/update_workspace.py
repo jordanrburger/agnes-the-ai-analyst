@@ -76,7 +76,7 @@ def update_workspace(
                 {
                     "detail": {
                         "kind": "server_unreachable",
-                        "hint": "No server configured. Run: agnes init --server-url <URL> --token <PAT>",
+                        "hint": "No server configured. Run: agnes init --server-url <URL> --token-file <path>",
                     }
                 },
             ),

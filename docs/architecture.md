@@ -1018,6 +1018,60 @@ so this is a deployment-correctness requirement rather than a browser-reachable
 bypass; when `subdomain_base` is unset the marker is never set regardless of
 `Host`.
 
+**Session cookie on app subdomains** (accepted residual risk): with
+`subdomain_base` set, `session_cookie_domain()` (`app/instance_config.py`)
+scopes the `access_token` session cookie to the parent of `subdomain_base`, so
+the browser also sends it to `<slug>.<subdomain_base>`, where
+`_resolve_proxy_caller` (`app/api/data_apps_proxy.py`) uses it to authenticate
+the viewer. The proxy keeps an app's HTTP responses from touching that cookie
+(#5582): it drops an app `Set-Cookie` that names an Agnes cookie (`access_token`,
+`web_csrf`, `agnes_*`, `adp_preview*`), drops one whose `Domain` is not the
+app's own host, and drops `Clear-Site-Data`. It cannot stop the app's own
+script. JavaScript on the app host can write
+`document.cookie = "access_token=<value>; domain=<D>; path=/"` for a parent
+domain `D` other than the real cookie's own. A write for the real cookie's own
+domain is ignored, because the real cookie is `HttpOnly`. The browser keeps the
+planted cookie as a second `access_token` and sends it after the older real
+one. Starlette keeps the last value, so the planted cookie wins on every host
+under `D`:
+- With the recommended `subdomain_base` of `apps.<DOMAIN>`, `D` is the parent of
+  `DOMAIN`, and the main host is hit. For example, on `agnes.example.com` that is
+  `example.com`.
+- With an apex `DOMAIN`, the parent is a public suffix, so the main host is out
+  of reach. `D` = `subdomain_base` still hits every other app host, where the
+  proxy authenticates viewers from it.
+
+With an invalid value, the viewer is signed out. With a valid token of the
+app's author, the viewer is signed in as the author, and this also works on a
+browser that has no Agnes session (login CSRF). Signing in again without
+signing out does not help: the new sign-in replaces the real cookie but keeps
+its original creation time, so the planted one is still sent last. Signing out
+first does help, until the app plants the cookie again; so does clearing the
+site's cookies for `D`. The same write can plant `agnes_elevation`
+(`app/auth/elevation.py`), un-pausing an admin's elevation, which is a consent
+gate rather than a boundary. The in-chat preview cookie is closed to this
+write. Over HTTPS (`cookie_secure()`), `POST /api/data-apps/{slug}/preview-grant`
+sets it as `__Host-adp_preview_<slug>`, and `_resolve_proxy_caller` reads only
+that name. A browser accepts a `__Host-` cookie only host-only, `Secure` and
+with `Path=/`, so an app host cannot plant it for the main host. Without this,
+an app could plant its author's preview token, optionally with the author's
+session, and get itself served on the main origin with the viewer's session,
+bypassing the origin isolation above. Over plain HTTP the bare names are still
+read, because browsers refuse the prefix there; subdomain serving over plain
+HTTP is for local development only.
+
+This risk is accepted: authors who can build and deploy apps
+are trusted to this degree, and an instance whose app authors are not should
+leave `subdomain_base` unset and keep `data_apps.allow_same_origin` off, which
+serves apps only as the in-chat preview. Closing it needs one of these:
+- a host-only `__Host-` session cookie on the main host, plus a one-time
+  per-app sign-in handoff, like the artifacts reader's `/_handoff`;
+- serving apps from a separate registrable domain, so the browser never shares
+  cookies between the app host and Agnes;
+- as a partial step, treating a request that carries more than one
+  `access_token` as unauthenticated. That turns the takeover into a sign-out
+  but leaves login CSRF open.
+
 **Deploy-time exposure check** (#1946, warn-first): `POST
 /api/data-apps/{slug}/deploy` runs a pure, best-effort static scan
 (`src/data_apps/deploy_check.py`) over the target commit's tree before

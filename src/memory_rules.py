@@ -57,6 +57,8 @@ from pathlib import Path
 
 from filelock import FileLock, Timeout
 
+from src.text_files import holds_text
+
 logger = logging.getLogger(__name__)
 
 #: Serializes the write+prune below. Lives beside ``agnes-push.lock`` in the
@@ -453,8 +455,6 @@ def render_agent_notes(notes: Sequence[Mapping]) -> str | None:
 def write_rule_files(rules_dir: Path, files: dict[str, str]) -> int:
     """Write ``files`` into ``rules_dir`` and prune every stale ``km_*.md``.
 
-    Returns the count of files written.
-
     Lazy mkdir: the directory is never created for an empty bundle — a
     workspace whose caller has no corporate memory gets no ``.claude/rules/``
     shell.
@@ -545,6 +545,8 @@ def _write_locked(rules_dir: Path, files: dict[str, str]) -> int:
     staged: list[tuple[Path, Path]] = []
     try:
         for name, content in files.items():
+            if holds_text(rules_dir / name, content):
+                continue
             # pid + a random suffix rather than a fixed `.<name>.tmp`: a fixed
             # name is a second shared resource, and on a filesystem where the
             # advisory lock is weak (a network mount) two writers would

@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.dependencies import require_human_credential
+from app.auth.super_admin import require_super_admin
 from app.instance_config import get_value
 from app.secrets_vault import VaultKeyNotConfiguredError
 from src.repositories import jobs_repo, system_secrets_repo, wallet_repo
@@ -127,7 +128,7 @@ def _normalize_key(raw: str) -> tuple[str, str]:
 def set_wallet_key(
     body: WalletKeyBody,
     _human: dict = Depends(require_human_credential),
-    _admin: dict = Depends(require_admin),
+    _admin: dict = Depends(require_super_admin),
 ):
     """Store the Agent Wallet operating key (write-only) and activate the wallet it controls."""
     key, address = _normalize_key(body.private_key)
@@ -152,7 +153,7 @@ def set_wallet_key(
 @router.delete("/key", status_code=204)
 def delete_wallet_key(
     _human: dict = Depends(require_human_credential),
-    _admin: dict = Depends(require_admin),
+    _admin: dict = Depends(require_super_admin),
 ):
     """Retire the active Agent Wallet and delete the operating key from the vault."""
     wallet_repo().retire_live_wallet()
@@ -163,7 +164,7 @@ def delete_wallet_key(
 def set_wallet_rpc_url(
     body: WalletRpcBody,
     _human: dict = Depends(require_human_credential),
-    _admin: dict = Depends(require_admin),
+    _admin: dict = Depends(require_super_admin),
 ):
     """Store the chain RPC URL of one network (write-only; it usually embeds a provider API key).
 

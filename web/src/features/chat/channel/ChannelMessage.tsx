@@ -47,6 +47,7 @@ export const ChannelMessage = ({
       author={author}
       avatar={
         <Avatar
+          aria-hidden
           size={24}
           user={{
             name: own ? undefined : (message.author_name ?? undefined),

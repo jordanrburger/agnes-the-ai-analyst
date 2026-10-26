@@ -129,6 +129,7 @@ assertion, a fixed sleep, a started process, an own app. Never raise a count in
 | One test per field or variant, or a copy with one literal changed | one parametrized table |
 | A docstring narrating the test's history | the issue id in the name or the param id |
 | `time.sleep`, an own `create_app()`, a needless `subprocess` | section 5 |
+| A check at a phone width: a viewport below 768 px, a phone breakpoint, a mocked phone media query | nothing; phone widths are not tested until the mobile interface is supported |
 
 ## 9. Before you push
 

@@ -285,8 +285,8 @@ def table_parent_packages_and_access(
     return parent_packages, allowed
 
 
-def table_not_shared_detail(table: dict, table_id: str) -> str:
-    return f"not_shared:table:{table.get('name') or table_id}"
+def table_not_shared_detail(table_id: str) -> str:
+    return f"not_shared:table:{table_id}"
 
 
 @router.get("/tables/{table_id}", response_model=CatalogTableDetail)
@@ -310,7 +310,7 @@ def get_catalog_table_detail(
 
     parent_packages, allowed = table_parent_packages_and_access(table_id, user, conn)
     if not allowed:
-        raise HTTPException(status_code=403, detail=table_not_shared_detail(table, table_id))
+        raise HTTPException(status_code=403, detail=table_not_shared_detail(table_id))
 
     pairs: list[dict[str, str]] = []
     for related_id in table.get("pairs_well_with") or []:
