@@ -68,8 +68,8 @@ _SAFE_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _SDK_LIST_TOOLS_ATTR = "_agnes_sdk_list_tools"
 _SDK_CALL_TOOL_ATTR = "_agnes_sdk_call_tool"
 _TOOLS_LIST_FILTER_ATTR = "_agnes_tools_list_filter"
-_SOURCE_INSTRUCTIONS_ATTR = "_agnes_source_instructions"
 _UNAUDITED_CALL_TOOL_ATTR = "_agnes_unaudited_call_tool"
+_INSTRUCTION_METHODS = frozenset({"initialize", "server/discover"})
 
 
 class PassthroughRefusal(RuntimeError):
@@ -747,6 +747,8 @@ def install_passthrough(
 
     async def _filter_tools_list_response(ctx: Any, call_next: Callable[[Any], Any]) -> Any:
         result = await call_next(ctx)
+        if ctx.method in _INSTRUCTION_METHODS:
+            return await _add_source_instructions(result)
         if ctx.method != "tools/list":
             return result
 
@@ -771,10 +773,7 @@ def install_passthrough(
         }
         return {**result, "tools": [entry for entry in listed if entry.get("name") in keep]}
 
-    async def _add_source_instructions(ctx: Any, call_next: Callable[[Any], Any]) -> Any:
-        result = await call_next(ctx)
-        if ctx.method != "initialize":
-            return result
+    async def _add_source_instructions(result: Any) -> Any:
         from src.mcp_source_instructions import with_source_block
 
         try:
@@ -789,12 +788,6 @@ def install_passthrough(
         if isinstance(result, dict):
             return {**result, "instructions": with_source_block(result.get("instructions"), block)}
         return result
-
-    previous_instructions = mcp_instance.__dict__.get(_SOURCE_INSTRUCTIONS_ATTR)
-    if previous_instructions in mcp_instance.middleware:
-        mcp_instance.middleware.remove(previous_instructions)
-    mcp_instance.__dict__[_SOURCE_INSTRUCTIONS_ATTR] = _add_source_instructions
-    mcp_instance.middleware.append(_add_source_instructions)
 
     previous_filter = mcp_instance.__dict__.get(_TOOLS_LIST_FILTER_ATTR)
     if previous_filter in mcp_instance.middleware:

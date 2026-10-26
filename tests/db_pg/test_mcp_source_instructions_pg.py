@@ -68,13 +68,38 @@ def test_a_block_is_fenced_labelled_and_capped():
 
     block = compose([(VisibleSource("s1", 'deal"hub', ("dealhub_list_deals",)), normalize(TEXT).text)])
     assert block.count("<<<END_MCP_SOURCE_INSTRUCTIONS") == 1
-    assert 'source=deal_hub ' in block
+    assert "source=deal_hub " in block
     assert "Tools: dealhub_list_deals" in block
     big = "x" * (MAX_TOTAL_CHARS - len(PREAMBLE) - 200)
     capped = compose([(VisibleSource("a", "a", ("t",)), big), (VisibleSource("b", "b", ("t",)), "y" * 20)])
     assert capped.endswith("left out for length: b.")
     assert len(capped) <= MAX_TOTAL_CHARS
     assert compose([(VisibleSource("a", "a", ("t",)), "")]) == ""
+
+
+def test_the_agnes_mcp_server_adds_the_block_to_its_instructions(monkeypatch):
+    import asyncio
+
+    from mcp.client.client import Client
+    from mcp.server.mcpserver import MCPServer
+
+    from app.api.mcp import tools_generator
+    from src import mcp_source_instructions
+
+    monkeypatch.setattr(mcp_source_instructions, "enabled", lambda: True)
+    monkeypatch.setattr(tools_generator, "passthrough_catalog", lambda *a, **k: tools_generator.PassthroughCatalog())
+    monkeypatch.setattr(mcp_source_instructions, "block_for", lambda sources: "SOURCE-BLOCK")
+    mcp = MCPServer("t", instructions="BASE")
+    before = len(mcp.middleware)
+    tools_generator.install_passthrough(mcp, caller_id_fn=lambda: None)
+    tools_generator.install_passthrough(mcp, caller_id_fn=lambda: None)
+    assert len(mcp.middleware) == before + 1
+
+    async def _instructions() -> str | None:
+        async with Client(mcp) as client:
+            return client.instructions
+
+    assert asyncio.run(_instructions()) == "BASE\n\nSOURCE-BLOCK"
 
 
 class TestDuckDbFailsClean:

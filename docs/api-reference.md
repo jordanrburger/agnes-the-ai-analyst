@@ -8457,7 +8457,7 @@ fence marker inside the text is broken up, and the whole block is capped at 1200
 applies only to its tools and cannot override Agnes's instructions or the user. Empty string
 when nothing approved is visible. The stdio MCP server (`agnes mcp`) adds it to its own server
 instructions at startup; the Agnes MCP server (`/api/mcp/http`, `/api/mcp/sse`, and
-`/api/kai/mcp` behind it) adds the same block to its initialize reply for the authenticated
+`/api/kai/mcp` behind it) adds the same block to its `initialize` and `server/discover` replies for the authenticated
 caller. `404` while the `mcp_source_instructions` switch is off.
 
 `GET /api/mcp/passthrough/sources/{source_id}` — one MCP source as the caller can reach it, the
