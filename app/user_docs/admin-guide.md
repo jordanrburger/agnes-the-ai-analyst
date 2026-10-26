@@ -348,8 +348,9 @@ instance in the instance's configuration, not in the settings page.
 ### See and tidy every app
 
 [Apps](/admin/apps) in the Content menu lists every app on the instance, whoever
-owns it, with its state, when it was last used, how often it was opened (when its
-owner switched on usage tracking) and whose data it reads. A row's menu has
+owns it, with its state, when it was last used, how often it was opened (for every
+hosted app when **Count opens of artifacts and apps** is on, otherwise only when
+its owner switched on usage tracking) and whose data it reads. A row's menu has
 **Transfer ownership…**, which moves the app and its drafts to another person,
 and **Delete…**. Transferring revokes the app's credentials, so it must be
 redeployed, and an app that reads data as its owner needs your confirmation

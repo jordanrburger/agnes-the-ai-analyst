@@ -13,24 +13,30 @@ class DataAppUsagePgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
 
-    def record_open(self, app_id: str, user_id: str, *, window_s: int = OPEN_WINDOW_SECONDS) -> None:
+    def record_open(
+        self, app_id: str, user_id: str, *, named: bool = True, window_s: int = OPEN_WINDOW_SECONDS
+    ) -> None:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
                     """
-                    INSERT INTO data_app_usage_days (app_id, day, user_id, opens, last_opened_at)
-                    VALUES (:app_id, (now() AT TIME ZONE 'UTC')::date, :user_id, 1, now())
+                    INSERT INTO data_app_usage_days (app_id, day, user_id, opens, named_opens, last_opened_at)
+                    VALUES (:app_id, (now() AT TIME ZONE 'UTC')::date, :user_id, 1, CAST(:named AS INTEGER), now())
                     ON CONFLICT (app_id, day, user_id) DO UPDATE SET
                       opens = data_app_usage_days.opens
                         + CASE WHEN data_app_usage_days.last_opened_at
                                     <= now() - make_interval(secs => CAST(:win AS DOUBLE PRECISION))
                                THEN 1 ELSE 0 END,
+                      named_opens = data_app_usage_days.named_opens
+                        + CASE WHEN data_app_usage_days.last_opened_at
+                                    <= now() - make_interval(secs => CAST(:win AS DOUBLE PRECISION))
+                               THEN CAST(:named AS INTEGER) ELSE 0 END,
                       last_opened_at = CASE WHEN data_app_usage_days.last_opened_at
                                                  <= now() - make_interval(secs => CAST(:win AS DOUBLE PRECISION))
                                             THEN now() ELSE data_app_usage_days.last_opened_at END
                     """
                 ),
-                {"app_id": app_id, "user_id": user_id, "win": window_s},
+                {"app_id": app_id, "user_id": user_id, "named": 1 if named else 0, "win": window_s},
             )
 
     def summary(self, app_id: str, *, since: date) -> dict[str, Any]:
@@ -81,9 +87,9 @@ class DataAppUsagePgRepository:
                 conn.execute(
                     sa.text(
                         """
-                        SELECT user_id, SUM(opens) AS opens, MAX(last_opened_at) AS last_opened_at
+                        SELECT user_id, SUM(named_opens) AS opens, MAX(last_opened_at) AS last_opened_at
                           FROM data_app_usage_days
-                         WHERE app_id = :app_id AND day >= :since
+                         WHERE app_id = :app_id AND day >= :since AND named_opens > 0
                          GROUP BY user_id ORDER BY MAX(last_opened_at) DESC LIMIT :lim
                         """
                     ),

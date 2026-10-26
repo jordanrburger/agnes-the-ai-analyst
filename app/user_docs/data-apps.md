@@ -315,6 +315,17 @@ a log of every visit, and deletes the counters with the app. Turning tracking
 off stops counting and keeps what was already counted. Tell the people who use
 your app that opens are recorded under their name while it is on.
 
+When your administrator has turned on **Count opens of artifacts and apps**, {{ brand }}
+counts the opens of every hosted app, whether or not usage tracking is on, and
+everyone who can see an app sees its number of opens and of different people in
+[Artifacts](/apps) (or on the Apps page). Usage tracking then decides only whether
+names are kept: **Who opened it** lists only opens counted while tracking was on,
+so nobody is named for opening an app whose tracking was off.
+
+Separately from usage tracking, every signed-in visit to an app is written to the
+audit log, at most once per person per 15 minutes, whether the app is opened on
+its own address or under `/apps/<slug>/`.
+
 ```bash
 agnes app set <slug> --usage-tracking      # start counting (--no-usage-tracking stops)
 agnes app usage <slug> --days 14           # opens, unique viewers, per day and per person

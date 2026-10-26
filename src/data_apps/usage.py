@@ -18,6 +18,12 @@ def tracking_enabled(row: Mapping[str, Any]) -> bool:
     return bool(row.get("usage_tracking"))
 
 
+def counts_every_open() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("open_counts"))
+
+
 def is_document_navigation(method: str, headers: Mapping[str, str]) -> bool:
     if method.upper() != "GET":
         return False
@@ -29,11 +35,11 @@ def is_document_navigation(method: str, headers: Mapping[str, str]) -> bool:
     return "text/html" in (headers.get("accept") or "").lower()
 
 
-def record_open(row: Mapping[str, Any], user_id: str) -> None:
+def record_open(row: Mapping[str, Any], user_id: str, named: bool = True) -> None:
     try:
         from src.repositories import data_app_usage_repo
 
-        data_app_usage_repo().record_open(row["id"], user_id)
+        data_app_usage_repo().record_open(row["id"], user_id, named=named)
     except Exception:
         log.exception("data app usage recording failed for app=%s", row.get("slug"))
 
@@ -92,7 +98,12 @@ def build_report(row: Mapping[str, Any], days: int) -> dict[str, Any]:
 
 
 def attach_totals(apps: list[dict[str, Any]], user_id: str, is_admin: bool) -> None:
-    visible = [app for app in apps if app.get("usage_tracking") and (is_admin or app.get("owner_user_id") == user_id)]
+    if counts_every_open():
+        visible = [app for app in apps if app.get("kind") != "linked"]
+    else:
+        visible = [
+            app for app in apps if app.get("usage_tracking") and (is_admin or app.get("owner_user_id") == user_id)
+        ]
     if not visible:
         return
     from src.repositories import data_app_usage_repo

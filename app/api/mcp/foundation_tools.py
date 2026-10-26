@@ -13120,8 +13120,10 @@ def register_foundation_tools(
 
         Returns ``{"apps": [...], "total": N}``; each app carries ``slug``,
         ``name``, ``kind``, ``state``, ``owner_email``, ``data_identity``,
-        ``last_request_at``, ``idle_days`` and, for apps with usage tracking
-        on, ``opens_total`` and ``opens_unique``. Oldest-idle first. Mirrors
+        ``last_request_at``, ``idle_days`` and, for apps whose opens are
+        counted (every hosted app while the ``open_counts`` switch is on,
+        otherwise apps with usage tracking on), ``opens_total`` and
+        ``opens_unique``. Oldest-idle first. Mirrors
         ``GET /api/admin/data-apps/usage`` and ``agnes admin apps usage``.
         """
         async with _self_call_client() as c:

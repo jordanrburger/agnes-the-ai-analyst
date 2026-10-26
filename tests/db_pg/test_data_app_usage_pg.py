@@ -40,7 +40,7 @@ def world(tmp_path, monkeypatch, pg_engine):
     from src.repositories import data_apps_repo, users_repo
     from tests.db_pg._parity_sweep_util import build_seeded_client
 
-    client, _admin = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     state = tmp_path / "state"
     state.mkdir(parents=True, exist_ok=True)
     (state / "instance.yaml").write_text(yaml.dump({"data_apps": {"enabled": True, "allow_same_origin": True}}))
@@ -56,9 +56,27 @@ def world(tmp_path, monkeypatch, pg_engine):
         client=client,
         engine=pg_engine,
         app_id=app_id,
+        admin=_auth(admin_token),
         owner=_auth(create_access_token("owner1", "owner@test.com")),
         stranger=_auth(create_access_token("stranger1", "stranger@test.com")),
     )
+
+
+@pytest.fixture
+def open_counts_on(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "open_counts" else real(name))
+
+
+@pytest.fixture
+def fresh_access_window():
+    import app.data_apps_subdomain as subdomain_mod
+
+    subdomain_mod._seen.clear()
+    yield subdomain_mod
+    subdomain_mod._seen.clear()
 
 
 def _opens(world, days: int = 30) -> dict:
@@ -133,3 +151,35 @@ def test_unique_viewers_are_counted_per_person_across_days(world):
     assert report["summary"]["opens"] == 6
     assert report["summary"]["unique_viewers"] == 2
     assert sum(day["opens"] for day in report["daily"]) == 6
+
+
+def test_with_open_counts_on_an_untracked_app_counts_opens_without_naming_anyone(world, open_counts_on):
+    assert world.client.get(f"/apps/{SLUG}/", headers={**world.owner, **DOCUMENT}).status_code == 200
+
+    report = _wait_for_opens(world, 1)
+    assert report["usage_tracking"] is False
+    assert report["summary"]["opens"] == 1
+    assert report["summary"]["unique_viewers"] == 1
+    assert report["daily"][-1]["opens"] == 1
+    assert report["viewers"] == []
+
+    listed = world.client.get("/api/data-apps", headers=world.owner).json()
+    assert [(a["opens_total"], a["opens_unique"]) for a in listed if a["slug"] == SLUG] == [(1, 1)]
+    admin = world.client.get("/api/admin/data-apps/usage", headers=world.admin).json()
+    assert [(a["opens_total"], a["opens_unique"]) for a in admin["apps"] if a["slug"] == SLUG] == [(1, 1)]
+
+
+def test_a_signed_in_visit_under_apps_writes_one_access_row_per_window(world, fresh_access_window):
+    from src.repositories import audit_repo
+
+    def access_rows():
+        rows, _ = audit_repo().query(action="data_app.access", limit=20)
+        return [r for r in rows if r["user_id"] == "owner1" and r["resource"] == f"data_app:{SLUG}"]
+
+    assert world.client.get(f"/apps/{SLUG}/", headers={**world.owner, **DOCUMENT}).status_code == 200
+    assert world.client.get(f"/apps/{SLUG}/app.js", headers={**world.owner, **SCRIPT}).status_code == 200
+    assert len(access_rows()) == 1
+
+    fresh_access_window._seen[("owner1", SLUG)] = time.monotonic() - fresh_access_window._SEEN_TTL_S - 1
+    assert world.client.get(f"/apps/{SLUG}/page", headers={**world.owner, **DOCUMENT}).status_code == 200
+    assert len(access_rows()) == 2
