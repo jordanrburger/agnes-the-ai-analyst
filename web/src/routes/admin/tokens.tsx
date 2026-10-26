@@ -92,7 +92,7 @@ function AdminTokensRoute() {
         placeholder: 'Search by owner email…',
         value: owner,
         onChange: setOwner,
-        searchText: (t) => [ownerEmailOf(t), t.user_id],
+        searchText: (t) => t.user_email || [ownerEmailOf(t), t.user_id],
       }}
       filter={
         <TokenFilterBar
