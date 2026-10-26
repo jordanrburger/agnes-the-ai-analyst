@@ -1018,6 +1018,35 @@ so this is a deployment-correctness requirement rather than a browser-reachable
 bypass; when `subdomain_base` is unset the marker is never set regardless of
 `Host`.
 
+**Session cookie on app subdomains** (accepted residual risk): with
+`subdomain_base` set, `session_cookie_domain()` (`app/instance_config.py`)
+scopes the `access_token` session cookie to the parent of `subdomain_base`, so
+the browser also sends it to `<slug>.<subdomain_base>`, where
+`_resolve_proxy_caller` (`app/api/data_apps_proxy.py`) uses it to authenticate
+the viewer. The proxy keeps an app's HTTP responses from touching that cookie
+(#5582): it drops an app `Set-Cookie` that names an Agnes cookie (`access_token`,
+`web_csrf`, `agnes_*`, `adp_preview*`), drops one whose `Domain` is not the
+app's own host, and drops `Clear-Site-Data`. It cannot stop the app's own
+script. JavaScript on the app host can write
+`document.cookie = "access_token=<value>; domain=<a parent domain>; path=/"`.
+The browser keeps that as a second `access_token` beside the real one, because
+the `Domain` differs, and sends both. Agnes reads the last value it receives, so
+the planted cookie can win. With an invalid value the viewer is signed out of
+Agnes. With a valid token of the app's author, the viewer is signed in as the
+author, and this also works on a browser that has no Agnes session (login CSRF).
+The write is impossible only when every parent domain the app host could name
+is a public suffix. This risk is accepted: authors who can build and deploy apps
+are trusted to this degree, and an instance whose app authors are not should
+leave `subdomain_base` unset and keep `data_apps.allow_same_origin` off, which
+serves apps only as the in-chat preview. Closing it needs one of these:
+- a host-only `__Host-` session cookie on the main host, plus a one-time
+  per-app sign-in handoff, like the artifacts reader's `/_handoff`;
+- serving apps from a separate registrable domain, so the browser never shares
+  cookies between the app host and Agnes;
+- as a partial step, treating a request that carries more than one
+  `access_token` as unauthenticated. That turns the takeover into a sign-out
+  but leaves login CSRF open.
+
 **Deploy-time exposure check** (#1946, warn-first): `POST
 /api/data-apps/{slug}/deploy` runs a pure, best-effort static scan
 (`src/data_apps/deploy_check.py`) over the target commit's tree before
