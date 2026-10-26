@@ -67,7 +67,7 @@ EXCLUDED_FROM_SWEEP = {
     "chat_data_overview": "a chat session prepared while it is on keeps the overview files in its workspace",
     "chat_user_memory": "a chat session prepared while it is on keeps the person's notes in its workspace",
     "company_decisions": "a chat session prepared while it is on keeps the decisions in its rule files",
-    "usage_visible_to_everyone": "changes whose agnes_sessions rows each persona reads, which the RBAC tests assert",
+    "usage_visible_to_everyone": "decides whether agnes_sessions_everyone exists, which the RBAC tests assert",
     "admin_pause_covers_reads": "changes which rows a paused admin reads, which the RBAC tests assert",
 }
 

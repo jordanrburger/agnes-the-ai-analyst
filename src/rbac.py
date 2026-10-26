@@ -56,7 +56,7 @@ def table_not_in_stack_message(
     there at all, so the package sentence would send the analyst to an admin
     for a grant they may already hold and that could never surface the table.
     """
-    from connectors.internal.access import is_aggregate_table, is_internal_table
+    from connectors.internal.access import is_aggregate_table, is_internal_table, is_switch_gated
 
     if is_internal_table(table_id):
         from connectors.internal.registry import (
@@ -77,6 +77,13 @@ def table_not_in_stack_message(
                 f"ask an admin to add you to the '{MAINTAINER_GROUP}' group, which holds the "
                 f"'{OPS_PACKAGE_SLUG}' Data Package. It is queryable server-side only (`agnes query`), "
                 f"never synced to your laptop."
+            )
+
+        if not internal_table_available(table_id) and is_switch_gated(table_id):
+            return (
+                f"Table '{table_id}' is not available on this instance: it lists everyone's sessions and "
+                f"needs the `usage_visible_to_everyone` switch turned on. Your own sessions are in "
+                f"'agnes_sessions'."
             )
 
         if not internal_table_available(table_id):
@@ -212,9 +219,9 @@ def can_access_table(
     from app.auth.session_principal import PRINCIPAL_TYPES
 
     if isinstance(user, PRINCIPAL_TYPES):
-        from connectors.internal.access import is_aggregate_table, is_internal_table
+        from connectors.internal.access import is_internal_table, is_switch_gated
 
-        if is_aggregate_table(table_id):
+        if is_switch_gated(table_id):
             return False
 
         # Deliberate carve-out (spec §2) for the CHAT principals (co-session
@@ -249,9 +256,9 @@ def can_access_table(
     if not user_id:
         return False
 
-    from connectors.internal.access import is_aggregate_table
+    from connectors.internal.access import is_switch_gated
 
-    if is_aggregate_table(table_id):
+    if is_switch_gated(table_id):
         from connectors.internal.registry import internal_table_available
 
         if not internal_table_available(table_id):
@@ -394,6 +401,12 @@ def _admin_table_ids_uncached(user_id: str) -> Optional[list[str]]:
     return [row["id"] for row in rows if row.get("id") and row["id"] not in hidden]
 
 
+def switched_off_table(table_id: str) -> bool:
+    from connectors.internal.registry import switched_off_table as _switched_off
+
+    return _switched_off(table_id)
+
+
 def tables_derived_from(collection_ids: frozenset[str], data_app_ids: frozenset[str]) -> frozenset[str]:
     from src.repositories import table_registry_repo
 
@@ -491,12 +504,12 @@ def get_accessible_tables(
 
     if isinstance(user, PRINCIPAL_TYPES):
         from app.resource_types import ResourceType
-        from connectors.internal.access import INTERNAL_TABLES, is_aggregate_table
+        from connectors.internal.access import INTERNAL_TABLES, is_switch_gated
 
-        result = [t for t in user.intersection.get(ResourceType.TABLE.value, frozenset()) if not is_aggregate_table(t)]
+        result = [t for t in user.intersection.get(ResourceType.TABLE.value, frozenset()) if not is_switch_gated(t)]
         if getattr(user, "internal_tables_reachable", False):
             for t in INTERNAL_TABLES:
-                if not is_aggregate_table(t.registry_id) and t.registry_id not in result:
+                if not is_switch_gated(t.registry_id) and t.registry_id not in result:
                     result.append(t.registry_id)
         return result
 
@@ -551,7 +564,7 @@ def get_accessible_tables(
         # `agnes-usage` package they are ordinary package members, so
         # `list_member_table_ids` above already returns them to a caller who
         # holds the grant — and must NOT return them to one who does not.
-        return result
+        return [rid for rid in result if not switched_off_table(rid)]
     finally:
         if should_close:
             conn.close()
