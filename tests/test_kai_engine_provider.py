@@ -6375,3 +6375,74 @@ def test_a_stop_for_a_turn_that_never_reached_the_engine_lands_before_the_next_q
         assert order.count("stop") == 1
 
     asyncio.run(_run())
+
+
+def test_a_failed_bearer_for_a_stop_does_not_kill_the_handle_on_the_next_cancel():
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = [{"pre": [{"type": "start"}], "gate": gate, "post": [{"type": "finish"}]}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        real = handle._bearer
+        calls = 0
+
+        async def _bearer():
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise RuntimeError("mint down")
+            return await real()
+
+        handle._bearer = _bearer
+        await _send(handle, {"type": "user_msg", "text": "a"})
+        await _until(lambda: engine.chat_requests)
+        await _send(handle, {"type": "cancel"})
+        await _until(lambda: calls >= 2)
+        await asyncio.sleep(0.05)
+        await _send(handle, {"type": "cancel"})
+        await _until(lambda: engine.stop_count == 1)
+        gate.set()
+        await _drain_until_done(handle)
+        assert not handle._main_task.done()
+        await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_a_stop_that_overruns_its_budget_is_reaped_before_the_next_turn_and_never_posts(monkeypatch):
+    async def _run():
+        from app.chat import kai_engine_provider as mod
+
+        monkeypatch.setattr(mod, "_STOP_BUDGET_SECONDS", 0.05)
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "start"}, {"type": "finish"}]}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        first_bearer = asyncio.Event()
+        never = asyncio.Event()
+        calls = 0
+
+        async def _bearer():
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                await first_bearer.wait()
+            elif calls == 2:
+                await never.wait()
+            return "t"
+
+        handle._bearer = _bearer
+        await _send(handle, {"type": "user_msg", "text": "a"})
+        await _until(lambda: calls == 1)
+        await _send(handle, {"type": "user_msg", "text": "b"})
+        await _send(handle, {"type": "cancel"})
+        await _until(lambda: calls == 2)
+        stop = handle._turn_stop
+        first_bearer.set()
+        await _until(lambda: engine.chat_requests)
+        assert stop.task.done() and stop.closed
+        assert engine.stop_count == 0
+        await handle.kill()
+
+    asyncio.run(_run())

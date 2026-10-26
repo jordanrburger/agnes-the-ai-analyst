@@ -1232,14 +1232,22 @@ class KaiEngineHandle:
 
     def _request_turn_stop(self) -> None:
         current = self._turn_stop
-        if current is not None and (not current.task.done() or current.task.result()):
+        if current is not None and (
+            current.closed
+            or not current.task.done()
+            or (not current.task.cancelled() and current.task.exception() is None and current.task.result())
+        ):
             return
         stop = _TurnStop()
         stop.task = self._spawn_side_task(self._post_turn_stop(stop))
         self._turn_stop = stop
 
     async def _post_turn_stop(self, stop: _TurnStop) -> bool:
-        token = await self._bearer()
+        try:
+            token = await self._bearer()
+        except Exception:
+            logger.warning("kai engine handle: stop could not get a bearer for %s", self._chat_id, exc_info=True)
+            return False
         if stop.closed:
             return False
         return await self._post_stop(token)
@@ -1252,12 +1260,12 @@ class KaiEngineHandle:
             await asyncio.wait({stop.task}, timeout=_STOP_BUDGET_SECONDS)
         finally:
             stop.closed = True
-            self._turn_stop = None
             if not stop.task.done():
                 stop.task.cancel()
                 await asyncio.wait({stop.task})
             if not stop.task.cancelled():
                 stop.task.exception()
+            self._turn_stop = None
 
     def _spawn_side_task(self, coro) -> asyncio.Task:
         task = asyncio.create_task(coro)
