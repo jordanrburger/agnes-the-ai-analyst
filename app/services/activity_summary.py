@@ -95,6 +95,7 @@ _SKILLS_TOP_N = 10
 _SKILLS_MIN_USERS = 3
 _CONTRIBUTORS_TOP_N = 10
 UNKNOWN_AUTHOR = "Unknown"
+DELETED_USER = "Deleted user"
 
 
 #: Re-exported: the one window boundary every ``days`` read shares — see
@@ -326,18 +327,14 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
 
 
 def _display_name(info: dict | None, fallback_id: str) -> str:
-    """A display name, never a raw email when a name exists: the account's
-    ``name`` field, else the local part of its email, else the bare id (a
-    row the users table itself no longer has, which should not happen in
-    practice since every row here came from a real usage_session_summary
-    ``user_id``)."""
-    if info:
-        name = (info.get("name") or "").strip()
-        if name:
-            return name
-        email = info.get("email") or ""
-        if email:
-            return email.split("@")[0]
+    if info is None:
+        return DELETED_USER
+    name = (info.get("name") or "").strip()
+    if name:
+        return name
+    email = info.get("email") or ""
+    if email:
+        return email.split("@")[0]
     return fallback_id
 
 
@@ -545,6 +542,7 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
         if unit_by_user is not None
         else _group_teams(groups, members_by_group, all_users)
     )
+    no_team = NOT_IN_DIRECTORY if unit_by_user is not None else "No team"
     teams_for_user: dict[str, list[str]] = {}
     for name, member_ids in teams:
         for uid in member_ids:
@@ -561,7 +559,7 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
             "user_id": r["user_id"],
             "display_name": _display_name(info, r["user_id"]),
             "team_label": ", ".join(_team_display(name)[0] for name in teams_for_user.get(r["user_id"], []))
-            or "No team",
+            or no_team,
             "tokens": r["tokens"],
             "prompts": r["prompts"],
             "active_days": r["active_days"],
@@ -652,7 +650,7 @@ def _contributions(since: datetime, entities: list[dict], person) -> list[tuple[
             if not _published(version, published_submissions, version_no):
                 continue
             uploader = version.get("created_by") or owner
-            fallback = entity["owner_username"] if uploader == owner else uploader
+            fallback = entity["owner_username"] if uploader == owner else ""
             events.append((uploaded, uploader, person(uploader, fallback), "updates"))
     return events
 
@@ -692,7 +690,10 @@ def build_activity_skills(period_days: int) -> dict | None:
         return {"state": "unavailable", "top_skills": [], "weeks": [], "contributors": []}
 
     def person(user_id: str, fallback: str) -> str:
-        return _display_name(info_by_id.get(user_id), fallback or user_id)
+        info = info_by_id.get(user_id)
+        if info is None and fallback:
+            return fallback
+        return _display_name(info, fallback or user_id)
 
     store_by_synthetic = {e["synthetic_name"]: e for e in entities if e.get("synthetic_name")}
     for e in entities:
