@@ -161,6 +161,16 @@ def generate(
         failure: ProposalRejected | None = first
         repair: tuple[Any, dict] | None = None
         if getattr(first, "repairable", False):
+            core._emit_assist(
+                row,
+                user_id,
+                detail["turn_id"],
+                ACTION,
+                False,
+                "invalid",
+                routing_turn_id=routing_turn_id,
+                routed=routed,
+            )
             try:
                 repair = turn(prompt + REPAIR_NOTE.format(reason=first.reason))  # type: ignore[attr-defined]
             except AssistDailyLimit:
@@ -172,7 +182,7 @@ def generate(
                 failure = None
             except ProposalRejected as second:
                 failure = second
-        if failure is not None:
+        if failure is not None and (repair is not None or not getattr(first, "repairable", False)):
             core._emit_assist(
                 row,
                 user_id,
@@ -183,6 +193,7 @@ def generate(
                 routing_turn_id=routing_turn_id,
                 routed=routed,
             )
+        if failure is not None:
             raise core.rejection(failure, detail, model) from None
     if figure:
         core.record_proposal(

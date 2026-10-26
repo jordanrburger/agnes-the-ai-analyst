@@ -1294,7 +1294,27 @@ def test_a_refused_drawing_is_reported_as_invalid_not_as_a_rejection(env, monkey
     monkeypatch.setattr(usage_telemetry, "emit", lambda name, artifact, **kw: events.append(kw["attributes"]))
     env["holder"]["extractor"] = FakeExtractor({"reply": "ok", "caption": "Cap", "svg": "<svg/>"})
     assert _draw(env).status_code == 422
-    assert [(event["agnes.assist.action"], event["agnes.assist.stage"]) for event in events] == [("diagram", "invalid")]
+    assert [(event["agnes.assist.action"], event["agnes.assist.stage"]) for event in events] == [
+        ("diagram", "invalid"),
+        ("diagram", "invalid"),
+    ]
+    assert len({event["agnes.assist.turn_id"] for event in events}) == 2
+
+
+def test_a_repaired_drawing_still_reports_the_refused_first_turn(env, monkeypatch):
+    from src.artifacts import usage_telemetry
+
+    events = []
+    monkeypatch.setattr(usage_telemetry, "emit", lambda name, artifact, **kw: events.append(kw["attributes"]))
+    _scripted(
+        env,
+        {"reply": "Drew it.", "caption": "Cap", "svg": BROKEN_SVG},
+        {"reply": "Drew it.", "caption": "Cap", "svg": DIAGRAM_SVG},
+    )
+    answer = _draw(env)
+    assert answer.status_code == 200, answer.text
+    assert events[0]["agnes.assist.stage"] == "invalid"
+    assert events[0]["agnes.assist.turn_id"] != answer.json()["turn_id"]
 
 
 def _save_meanwhile(env):
