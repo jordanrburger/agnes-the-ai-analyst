@@ -73,7 +73,7 @@ def _holders(session_id: str) -> tuple[str, str, frozenset[str]]:
     from src.repositories import agent_runs_repo
 
     session_ref = f"{lease.SERVER_HOLDER_PREFIX}{session_id}"
-    run_id = agent_runs_repo().open_run_id_for_session(session_id)
+    run_id = agent_runs_repo().live_run_id_for_session(session_id)
     if run_id:
         run_ref = f"{lease.SERVER_HOLDER_PREFIX}{run_id}"
         return run_ref, f"Agnes run {run_id}", frozenset({run_ref, session_ref})

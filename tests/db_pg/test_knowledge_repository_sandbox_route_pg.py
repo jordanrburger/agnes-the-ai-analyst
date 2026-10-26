@@ -53,7 +53,7 @@ def _ticket(email: str, agent_id: str | None, scope: str = "main") -> tuple[str,
     return ticket_repo().mint(session.id, scope, ttl_seconds=600), session.id
 
 
-def _open_run(run_id: str, session_id: str) -> None:
+def _open_run(run_id: str, session_id: str, status: str = "running") -> None:
     from src.repositories import agent_runs_repo
 
     agent_runs_repo().open_run(
@@ -62,7 +62,7 @@ def _open_run(run_id: str, session_id: str) -> None:
         owner_user_id="analyst1",
         trigger_kind="api",
         prompt="research",
-        status="running",
+        status=status,
         session_id=session_id,
     )
 
@@ -159,7 +159,7 @@ def test_keep_alive_renews_a_live_runs_lease_and_frees_an_ended_one(world):
     from src.repositories import agent_runs_repo
 
     ticket, session_id = _ticket("analyst@test.com", "cos")
-    _open_run("run_scout0002", session_id)
+    _open_run("run_scout0002", session_id, status="queued")
     assert world.client.post(f"{ROUTE}/lease", headers={"Authorization": f"Bearer {ticket}"}).status_code == 201
     with world.engine.begin() as conn:
         conn.execute(sa.text("UPDATE knowledge_repository_leases SET expires_at = now() + interval '1 minute'"))
