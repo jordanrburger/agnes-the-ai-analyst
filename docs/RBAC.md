@@ -440,7 +440,9 @@ Telling the two apart is intended: it is what lets a member who followed a
 shared link ask for access. The detail carries only the id or slug the caller
 sent, never the object's name, so a guessed id confirms that the object exists
 and nothing more. `GET /api/memory/domains/{slug}` (403
-`access_denied:memory_domain:<slug>`), `POST /api/stack/artefacts/{corpus_id}`
+`access_denied:memory_domain:<slug>`), `GET /api/chat/citation` with
+`kind=table` (403 naming the cited id, 200 with `status: missing` for an
+unregistered one), `POST /api/stack/artefacts/{corpus_id}`
 (403 `no_access`, 404 `artefact_not_found`) and `GET /api/v2/schema/{table_id}`
 with the MCP `schema` and `describe` tools and `agnes schema` (403 "not in
 your stack", 404 not found) draw the same line. A non-admin who opens
