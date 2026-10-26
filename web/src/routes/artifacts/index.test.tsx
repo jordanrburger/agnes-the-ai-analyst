@@ -767,6 +767,92 @@ describe('ArtifactsFiltersPage', () => {
     expect(screen.queryAllByText('pricing').length).toBeGreaterThan(0)
   })
 
+  describe('editing from the overview', () => {
+    const EDITABLE = artifact('d9', 'Board pack', 'draft', {
+      capabilities: { edit: true, share: true, ask_agnes: false, public_links: true },
+    })
+    const mountEditable = (webEditor: boolean, rows = [EDITABLE]) => {
+      const assign = vi.fn()
+      vi.stubGlobal('location', { ...window.location, assign })
+      const user = userEvent.setup()
+      mount(
+        {
+          'GET /api/artifacts': listHandler(rows),
+          'GET /api/artifacts/working-copies': () => json({ data: [], next_cursor: null }),
+          'POST /api/artifacts/working-copies': () => json({ id: 'wc-1' }, 201),
+        },
+        '/artifacts',
+        false,
+        true,
+        webEditor,
+      )
+      return { assign, user }
+    }
+
+    it('shows Edit in the row menu only for an editable draft with the web editor on, and opens the editor', async () => {
+      const { assign, user } = mountEditable(true)
+      await screen.findByText('Board pack')
+      await user.click(screen.getByRole('button', { name: 'Actions for Board pack' }))
+      await user.click(await screen.findByRole('menuitem', { name: 'Edit' }))
+      await waitFor(() => expect(assign).toHaveBeenCalledWith('/artifacts/edit/wc-1'))
+      const post = requests.find(
+        (r) => r.method === 'POST' && new URL(r.url).pathname === '/api/artifacts/working-copies',
+      )
+      expect(await post?.json()).toEqual({ artifact_id: 'd9' })
+    })
+
+    it('offers no Edit with the web editor off, on a final artifact or without edit rights', async () => {
+      const off = mountEditable(false)
+      await screen.findByText('Board pack')
+      await off.user.click(screen.getByRole('button', { name: 'Actions for Board pack' }))
+      await screen.findByRole('menuitem', { name: 'Open settings' })
+      expect(screen.queryByRole('menuitem', { name: 'Edit' })).not.toBeInTheDocument()
+      cleanup()
+      const on = mountEditable(true, [ROWS[0] as typeof EDITABLE, ROWS[2] as typeof EDITABLE])
+      await screen.findByText('Rough notes')
+      await on.user.click(screen.getByRole('button', { name: 'Actions for Rough notes' }))
+      await screen.findByRole('menuitem', { name: 'Open details' })
+      expect(screen.queryByRole('menuitem', { name: 'Edit' })).not.toBeInTheDocument()
+      await on.user.keyboard('{Escape}')
+      await on.user.click(screen.getByRole('button', { name: 'Actions for Quarterly review' }))
+      await screen.findByRole('menuitem', { name: 'Open settings' })
+      expect(screen.queryByRole('menuitem', { name: 'Edit' })).not.toBeInTheDocument()
+    })
+
+    it('Shift+click opens the editor and Alt+click opens the settings', async () => {
+      const { assign, user } = mountEditable(true)
+      const title = await screen.findByRole('link', { name: /^Board pack/ })
+      await user.keyboard('{Shift>}')
+      await user.click(title)
+      await user.keyboard('{/Shift}')
+      await waitFor(() => expect(assign).toHaveBeenCalledWith('/artifacts/edit/wc-1'))
+      await user.keyboard('{Alt>}')
+      await user.click(title)
+      await user.keyboard('{/Alt}')
+      expect(assign.mock.calls.at(-1)?.[0]).toMatch(/^\/artifacts\/d9\?return=/)
+    })
+
+    it('leaves modifier clicks alone with the web editor off', async () => {
+      const { assign, user } = mountEditable(false)
+      const title = await screen.findByRole('link', { name: /^Board pack/ })
+      await user.keyboard('{Alt>}')
+      await user.click(title)
+      await user.keyboard('{/Alt}')
+      expect(assign).not.toHaveBeenCalled()
+    })
+
+    it('says so when the editor cannot be opened', async () => {
+      const { user } = mountEditable(true)
+      handlers.set('POST /api/artifacts/working-copies', () =>
+        json({ message: 'this artifact is not written in Markdown' }, 422),
+      )
+      await screen.findByText('Board pack')
+      await user.click(screen.getByRole('button', { name: 'Actions for Board pack' }))
+      await user.click(await screen.findByRole('menuitem', { name: 'Edit' }))
+      expect(await screen.findByText(/not written in Markdown/)).toBeInTheDocument()
+    })
+  })
+
   it('opens the artifact from a click anywhere on its grid card, and toggles the selection instead while selecting', async () => {
     lookNext()
     window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')

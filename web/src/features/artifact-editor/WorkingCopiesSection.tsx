@@ -21,6 +21,15 @@ export async function startWriting(client: ApiClient): Promise<void> {
   }
 }
 
+export async function openInEditor(client: ApiClient, artifactId: string): Promise<void> {
+  try {
+    const copy = await editorApi(client).create({ artifact_id: artifactId })
+    window.location.assign(editorPath(copy.id))
+  } catch (error) {
+    toast.error(readableError(error, 'Could not open the editor'))
+  }
+}
+
 export function useMyWorkingCopies(client: ApiClient, enabled = true, fetchAll = false) {
   const api = useMemo(() => editorApi(client), [client])
   const list = useInfiniteQuery({

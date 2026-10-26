@@ -50,6 +50,7 @@ import {
   readerUrl,
   toggleCheck,
   columns,
+  openByModifier,
   ownerName,
   type RowContext,
 } from './columns'
@@ -81,6 +82,7 @@ import {
   type ContentSystemRow,
 } from './ContentSystems'
 import { AppPreview } from './AppPreview'
+import { openInEditor } from '../artifact-editor/WorkingCopiesSection'
 import { dataAppsApi } from '../data-apps-index/api'
 import { NewAppDialog, type NewAppKind } from '../data-apps-index/NewAppDialog'
 import {
@@ -1053,6 +1055,15 @@ export function ArtifactsFiltersPage({
       if (!restore.isPending) restore.mutate(row)
     },
     onShareApp: setSharingApp,
+    canWebEdit: (row) =>
+      instanceSettings?.web_editor === true &&
+      !isLibrary &&
+      !row.app &&
+      row.capabilities?.edit === true &&
+      row.status !== 'final' &&
+      row.status !== 'trashed',
+    onWebEdit: (row) => void openInEditor(client, row.id),
+    modifierOpen: instanceSettings?.web_editor === true && !isLibrary,
     look: lookNext,
     kinds,
   }
@@ -1291,6 +1302,9 @@ export function ArtifactsFiltersPage({
             }
           />
         )}
+        onRowModifiedActivate={(row, event) => {
+          openByModifier(row, ctx, event)
+        }}
         onRowActivate={(row) => {
           if (checked.size > 0) return toggleCheck(row, ctx)
           const url = readerUrl(row)
