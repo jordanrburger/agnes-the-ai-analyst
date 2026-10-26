@@ -98,6 +98,7 @@ export function openByModifier(
 ): boolean {
   const target = modifierTarget(row, ctx, event)
   if (!target) return false
+  if (window.getSelection()?.isCollapsed === false) return false
   event.preventDefault()
   if (target === 'edit') ctx.onWebEdit?.(row)
   else window.location.assign(ctx.detailsHref(row))

@@ -770,6 +770,7 @@ describe('ArtifactsFiltersPage', () => {
   describe('editing from the overview', () => {
     const EDITABLE = artifact('d9', 'Board pack', 'draft', {
       capabilities: { edit: true, share: true, ask_agnes: false, public_links: true },
+      head_version: 2,
     })
     const mountEditable = (webEditor: boolean, rows = [EDITABLE]) => {
       const assign = vi.fn()
@@ -793,7 +794,7 @@ describe('ArtifactsFiltersPage', () => {
       await screen.findByText('Board pack')
       await user.click(screen.getByRole('button', { name: 'Actions for Board pack' }))
       await user.click(await screen.findByRole('menuitem', { name: 'Edit' }))
-      await waitFor(() => expect(assign).toHaveBeenCalledWith('/artifacts/d9?edit=1'))
+      await waitFor(() => expect(assign.mock.calls.at(-1)?.[0]).toMatch(/^\/artifacts\/d9\?return=.*&edit=1$/))
     })
 
     it('offers no Edit with the web editor off, on a final artifact or without edit rights', async () => {
@@ -814,13 +815,21 @@ describe('ArtifactsFiltersPage', () => {
       expect(screen.queryByRole('menuitem', { name: 'Edit' })).not.toBeInTheDocument()
     })
 
+    it('offers no Edit for a draft that has no version yet', async () => {
+      const { user } = mountEditable(true, [{ ...EDITABLE, head_version: null }])
+      await screen.findByText('Board pack')
+      await user.click(screen.getByRole('button', { name: 'Actions for Board pack' }))
+      await screen.findByRole('menuitem', { name: 'Open settings' })
+      expect(screen.queryByRole('menuitem', { name: 'Edit' })).not.toBeInTheDocument()
+    })
+
     it('Shift+click opens the editor and Alt+click opens the settings', async () => {
       const { assign, user } = mountEditable(true)
       const title = await screen.findByRole('link', { name: /^Board pack/ })
       await user.keyboard('{Shift>}')
       await user.click(title)
       await user.keyboard('{/Shift}')
-      await waitFor(() => expect(assign).toHaveBeenCalledWith('/artifacts/d9?edit=1'))
+      await waitFor(() => expect(assign.mock.calls.at(-1)?.[0]).toMatch(/^\/artifacts\/d9\?return=.*&edit=1$/))
       await user.keyboard('{Alt>}')
       await user.click(title)
       await user.keyboard('{/Alt}')

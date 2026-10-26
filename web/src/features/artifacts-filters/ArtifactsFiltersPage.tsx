@@ -1060,8 +1060,12 @@ export function ArtifactsFiltersPage({
       !row.app &&
       row.capabilities?.edit === true &&
       row.status !== 'final' &&
-      row.status !== 'trashed',
-    onWebEdit: (row) => window.location.assign(`/artifacts/${encodeURIComponent(row.id)}?edit=1`),
+      row.status !== 'trashed' &&
+      Boolean(row.head_version),
+    onWebEdit: (row) => {
+      const href = detailsHref(row)
+      window.location.assign(`${href}${href.includes('?') ? '&' : '?'}edit=1`)
+    },
     modifierOpen: instanceSettings?.web_editor === true && !isLibrary,
     look: lookNext,
     kinds,
