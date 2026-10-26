@@ -103,6 +103,7 @@ from app.artifacts.reader_auth import (
     view_as_refresh_refused,
 )
 from src.artifacts import covers, usage_telemetry, verified_metrics
+from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.errors import ArtifactError, NotFound, StoreUnavailable
 from src.artifacts.secrets import (
     DEFAULT_COOKIE_TTL_SECONDS,
@@ -3241,6 +3242,7 @@ def _viewer_hold(ctx: DataContext) -> dict | None:
 
 
 @router.get("/p/{share_id}/data", dependencies=[Depends(_require_host_scope)])
+@read_once_per_request
 def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
     """What this document may ask for, and how fresh it currently is.
 
@@ -3318,6 +3320,7 @@ def data_token_renew(request: Request, share_id: str) -> Response:
 
 
 @router.get("/p/{share_id}/data/{name}", dependencies=[Depends(_require_host_scope)])
+@read_once_per_request
 def data_snapshot(name: str, ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
     """One query's current result.
 
@@ -3658,6 +3661,7 @@ def _viewer_numbers(live: Any, runs: Any, ctx: ReaderContext, request: Request, 
 
 
 @router.get("/p/{share_id}/numbers", dependencies=[Depends(_require_host_scope)])
+@read_once_per_request
 def numbers(
     request: Request,
     ctx: ReaderContext = _READ,
