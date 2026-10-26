@@ -551,6 +551,8 @@ _INHERITED: dict[str, object] = {
     "fill-rule": _one_of("nonzero", "evenodd"),
     "clip-rule": _one_of("nonzero", "evenodd"),
     "color": _is_color,
+}
+_MARKERS: dict[str, object] = {
     "marker-start": _Ref(frozenset({"marker"}), _is_none),
     "marker-mid": _Ref(frozenset({"marker"}), _is_none),
     "marker-end": _Ref(frozenset({"marker"}), _is_none),
@@ -590,7 +592,7 @@ ELEMENT_ATTRIBUTES: dict[str, dict[str, object]] = {
     "defs": {},
     "title": {},
     "desc": {},
-    "path": {**_ALL, "d": _is_path},
+    "path": {**_ALL, **_MARKERS, "d": _is_path},
     "rect": {
         **_ALL,
         "x": _is_number,
@@ -602,9 +604,9 @@ ELEMENT_ATTRIBUTES: dict[str, dict[str, object]] = {
     },
     "circle": {**_ALL, "cx": _is_number, "cy": _is_number, "r": _is_size},
     "ellipse": {**_ALL, "cx": _is_number, "cy": _is_number, "rx": _is_size, "ry": _is_size},
-    "line": {**_ALL, "x1": _is_number, "y1": _is_number, "x2": _is_number, "y2": _is_number},
-    "polyline": {**_ALL, "points": _is_points},
-    "polygon": {**_ALL, "points": _is_points},
+    "line": {**_ALL, **_MARKERS, "x1": _is_number, "y1": _is_number, "x2": _is_number, "y2": _is_number},
+    "polyline": {**_ALL, **_MARKERS, "points": _is_points},
+    "polygon": {**_ALL, **_MARKERS, "points": _is_points},
     "text": {**_ALL, **_POSITION},
     "tspan": {**_ALL, **_POSITION},
     "use": {
@@ -1027,6 +1029,7 @@ def _check_references(root: Element, ctx: _Context) -> None:
                 if vertices > MAX_MARKER_VERTICES:
                     raise _reject("a shape with markers has too many points")
                 target_nodes *= max(1, vertices)
+                target_filtered *= max(1, vertices)
             nodes += target_nodes
             filtered += target_filtered + (1 if kind == "filter" else 0)
             chain = max(chain, target_chain + 1)

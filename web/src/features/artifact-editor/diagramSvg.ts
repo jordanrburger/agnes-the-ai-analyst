@@ -443,6 +443,8 @@ const INHERITED: Spec = {
   'fill-rule': oneOf('nonzero', 'evenodd'),
   'clip-rule': oneOf('nonzero', 'evenodd'),
   color: isColor,
+}
+const MARKERS: Spec = {
   'marker-start': new Ref(new Set(['marker']), isNone),
   'marker-mid': new Ref(new Set(['marker']), isNone),
   'marker-end': new Ref(new Set(['marker']), isNone),
@@ -489,7 +491,7 @@ const ELEMENT_ATTRIBUTES: Record<string, Spec> = {
   defs: {},
   title: {},
   desc: {},
-  path: { ...ALL, d: isPath },
+  path: { ...ALL, ...MARKERS, d: isPath },
   rect: {
     ...ALL,
     x: isNumber,
@@ -501,9 +503,9 @@ const ELEMENT_ATTRIBUTES: Record<string, Spec> = {
   },
   circle: { ...ALL, cx: isNumber, cy: isNumber, r: isSize },
   ellipse: { ...ALL, cx: isNumber, cy: isNumber, rx: isSize, ry: isSize },
-  line: { ...ALL, x1: isNumber, y1: isNumber, x2: isNumber, y2: isNumber },
-  polyline: { ...ALL, points: isPoints },
-  polygon: { ...ALL, points: isPoints },
+  line: { ...ALL, ...MARKERS, x1: isNumber, y1: isNumber, x2: isNumber, y2: isNumber },
+  polyline: { ...ALL, ...MARKERS, points: isPoints },
+  polygon: { ...ALL, ...MARKERS, points: isPoints },
   text: { ...ALL, ...POSITION },
   tspan: { ...ALL, ...POSITION },
   use: {
@@ -908,16 +910,18 @@ function checkReferences(root: Element, ctx: Context): void {
       chain = Math.max(chain, childChain)
     }
     for (const [target, kind] of ctx.edges.get(element) ?? []) {
-      const [rawNodes, targetFiltered, targetChain] = visit(
+      const [rawNodes, rawFiltered, targetChain] = visit(
         ctx.elements.get(target) as Element,
         depth + 1,
       )
       if (GRADIENTS.has(ctx.ids.get(target) ?? '')) continue
       let targetNodes = rawNodes
+      let targetFiltered = rawFiltered
       if (kind === 'marker') {
         const vertices = countVertices(element)
         if (vertices > MAX_MARKER_VERTICES) reject('a shape with markers has too many points')
         targetNodes *= Math.max(1, vertices)
+        targetFiltered *= Math.max(1, vertices)
       }
       nodes += targetNodes
       filtered += targetFiltered + (kind === 'filter' ? 1 : 0)
