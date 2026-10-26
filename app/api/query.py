@@ -902,6 +902,21 @@ class QueryDryRunResponse(BaseModel):
     row_scope: dict | None = None
 
 
+def _principal_audit_fields(user) -> dict[str, object]:
+    if not isinstance(user, PRINCIPAL_TYPES):
+        return {}
+    return {
+        "principal": {
+            "kind": type(user).__name__,
+            "session_id": getattr(user, "session_id", None) or getattr(user, "chat_session_id", None),
+            **{
+                field: getattr(user, field, None)
+                for field in ("agent_id", "owner_user_id", "caller_user_id", "viewer_user_id")
+            },
+        }
+    }
+
+
 def _execute_internal_statement(
     request: "QueryRequest",
     user: dict,
@@ -936,10 +951,14 @@ def _execute_internal_statement(
             action=_audit_action(plan_only, "query.internal"),
             resource=("table:" + ",".join(internal_refs))[:256],
             params={
-                "sql_hash": hashlib.sha256((request.sql or "").encode("utf-8", "surrogatepass")).hexdigest(),
+                "sql_hash": hash_args(request.sql or "")
+                if plan_only
+                else hashlib.sha256((request.sql or "").encode("utf-8", "surrogatepass")).hexdigest(),
                 "internal_tables": internal_refs,
+                "is_admin": is_admin,
                 "refusal": refusal,
                 "duration_ms": int((time.monotonic() - t0) * 1000),
+                **_principal_audit_fields(user),
             },
             result="error.400",
             client_kind=client_kind_from_user(user),
@@ -1000,15 +1019,7 @@ def _run_internal_query(
         "rows_returned": len(serializable),
         "duration_ms": int((time.monotonic() - t0) * 1000),
     }
-    if isinstance(user, PRINCIPAL_TYPES):
-        params["principal"] = {
-            "kind": type(user).__name__,
-            "session_id": getattr(user, "session_id", None) or getattr(user, "chat_session_id", None),
-            **{
-                field: getattr(user, field, None)
-                for field in ("agent_id", "owner_user_id", "caller_user_id", "viewer_user_id")
-            },
-        }
+    params.update(_principal_audit_fields(user))
     log_safe(
         user_id=audit_user_id,
         action="query.internal",

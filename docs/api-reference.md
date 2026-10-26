@@ -9624,8 +9624,11 @@ runs, binds it with `EXPLAIN` so an unknown table or column is refused too, so
 a statement a real run refuses is refused the same way with the same status
 and reason (the excerpt of the statement DuckDB quotes in a bind error starts
 with `EXPLAIN`); the only engine calls are the BigQuery dry run the scan cap
-already needs and that bind. A statement on the internal telemetry tables is
-checked for access and joins but not bound. The `200` body is
+already needs and that bind. A statement on the internal tables
+(`agnes_sessions`, `agnes_audit`, ...) is bound the same way, over the same
+row-scoped copy of the caller's rows a real run reads: its dry run pays for
+that copy, up to the 1,000,000-row cap, and is refused over the cap as a real
+run is. The `200` body is
 `QueryDryRunResponse`, not `QueryResponse`: `dry_run: true`; `engine`
 (`duckdb`, `bigquery` or `databricks`), where a real run would execute it;
 `estimated_bytes` (BigQuery's dry-run scan size; `null` for DuckDB and
