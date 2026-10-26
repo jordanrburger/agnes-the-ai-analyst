@@ -398,10 +398,6 @@ def test_combined_agent_and_artifact_deep_link_makes_a_single_new_chat_call():
 
 
 def test_data_app_deep_link_makes_a_single_new_chat_call():
-    """`?data_app=<slug>` is a separate, mutually exclusive branch (the
-    `else if` above only runs when neither an agent nor an artifact param
-    claimed the page first) — same one-call, one-guard shape as the
-    combined agent/artifact branch, just for its own param."""
     body = _data_app_deep_link_init_body()
     assert body.count("newChat(") == 1
     call = body.index("newChat(")

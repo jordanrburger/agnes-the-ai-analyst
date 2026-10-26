@@ -433,19 +433,16 @@ def profile_subject_summary(
     """What the web chat shows above a profiled conversation — an
     ``artifact-discuss`` or ``artifact-companion`` session's "Discussing:
     <title> (vN)" line: ``{"kind": "artifact", "title", "version", "url"}``,
-    or a ``data-app-discuss`` session's ``{"kind": "data_app", "title", "url"}``
-    (no version — a data app has none), or ``None``. ``version`` is the
-    companion's PINNED version (the caller has it from the binding); the
-    discuss line shows the head.
+    or ``None``. ``version`` is the companion's PINNED version (the caller
+    has it from the binding); the discuss line shows the head.
 
     Resolved as ``user`` under the SAME rule the discuss context and the agent
-    read routes use (``resolve_agent_artifact`` + ``agent_read_level``, or for
-    a data app the editor + authoring gate ``_data_app_discuss_context``
-    uses), so a grant holder and a grantless public-link reader addressing by
-    the current share id both get it, and a caller who has lost access gets
-    nothing. The title is untrusted author text: it goes to the client (which
-    renders it as text only), truncated to :data:`SUBJECT_TITLE_MAX`, and
-    never into a prompt. Cosmetic, so it never raises.
+    read routes use (``resolve_agent_artifact`` + ``agent_read_level``), so a
+    grant holder and a grantless public-link reader addressing by the current
+    share id both get it, and a caller who has lost access gets nothing. The
+    title is untrusted author text: it goes to the client (which renders it as
+    text only), truncated to :data:`SUBJECT_TITLE_MAX`, and never into a
+    prompt. Cosmetic, so it never raises.
     """
     if profile not in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG, DATA_APP_DISCUSS_SLUG) or not subject:
         return None
