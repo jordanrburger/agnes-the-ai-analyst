@@ -1,4 +1,5 @@
 import argparse
+import importlib.util
 import json
 import re
 import shutil
@@ -14,6 +15,21 @@ CLASS_LABEL = {
     "new-feature-defect": "new-feature-defect",
     "unknown": "unknown",
 }
+CLOSED = ("resolved", "not-a-bug", "duplicate")
+SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+LINEAR_ID = re.compile(r"^[A-Z]+-\d+$")
+
+
+def _report_module():
+    spec = importlib.util.spec_from_file_location("build_report", Path(__file__).with_name("build_report.py"))
+    if spec is None or spec.loader is None:
+        raise SystemExit("build_report.py not found next to linear_issues.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+classify_regression = _report_module().classify_regression
 
 
 def load_jsonl(path: Path) -> list[dict]:
@@ -28,16 +44,24 @@ def findings(run: Path) -> dict[str, dict]:
         if path.parent.name in ("src", "triage"):
             continue
         for row in load_jsonl(path):
-            row.setdefault("charter", path.parent.name)
+            row["charter"] = path.parent.name
             out[row["id"]] = row
     for override in load_jsonl(run / "triage" / "lead.jsonl"):
         if override["id"] in out:
-            out[override["id"]].update({k: v for k, v in override.items() if k != "id"})
+            out[override["id"]].update({k: v for k, v in override.items() if k not in ("id", "charter")})
     return out
 
 
+def is_release_blocking(finding: dict) -> bool:
+    return str(finding.get("release_blocking") or "").strip().lower().startswith("yes")
+
+
 def priority_of(finding: dict, plain: dict) -> str:
-    if plain.get("regression") == "yes" or finding.get("severity") == "blocker":
+    if (
+        classify_regression(finding, plain) == "yes"
+        or finding.get("severity") == "blocker"
+        or is_release_blocking(finding)
+    ):
         return "urgent"
     if plain.get("theme") == "security":
         return "high"
@@ -51,15 +75,14 @@ def labels_of(finding: dict) -> list[str]:
     return ["Bug", "Fix", area]
 
 
-SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
-LINEAR_ID = re.compile(r"^[A-Z]+-\d+$")
-
-
 def evidence_paths(run: Path, finding: dict) -> list[str]:
     charter = finding["charter"]
-    if not SAFE_ID.match(charter):
+    charter_dir = run / charter
+    if not SAFE_ID.match(charter) or charter_dir.is_symlink():
         return []
-    root = (run / charter).resolve()
+    root = charter_dir.resolve()
+    if not root.is_relative_to(run.resolve()):
+        return []
     paths = []
     for raw in finding.get("evidence") or []:
         rel = raw if raw.startswith(f"{charter}/") else f"{charter}/{raw}"
@@ -95,7 +118,7 @@ def header(meta: dict, finding_id: str) -> str:
 def issue_body(
     meta: dict, finding: dict, plain: dict, mapping: dict, zip_name: str | None, rel_paths: list[str]
 ) -> str:
-    cls = CLASS_LABEL.get(plain.get("regression", "unknown"), "unknown")
+    cls = CLASS_LABEL[classify_regression(finding, plain)]
     repro = finding.get("repro_count") or 0
     status = finding.get("status", "unconfirmed")
     lines = [
@@ -127,9 +150,9 @@ def issue_body(
         f"**Actual:** {finding.get('actual', '')}",
         "",
         (
-            f"Personas are roles, not real accounts (the run's `{meta['prefix']}*` users were purged): admin = an Agnes "
-            "admin; analyst_a / analyst_b = plain members with the chat grant; viewer = a member without write "
-            "grants; uiadmin = a local password admin; anon = no session."
+            f"Personas are roles, not real accounts (the run's `{meta['prefix']}*` users are removed at the end of "
+            "the run): admin = an Agnes admin; analyst_a / analyst_b = plain members with the chat grant; viewer = "
+            "a member without write grants; uiadmin = a local password admin; anon = no session."
         ),
         "",
         "## Cause and where to fix",
@@ -143,7 +166,10 @@ def issue_body(
     if mapping.get("match"):
         lines += [
             "",
-            f"Related: [{mapping['match']}](https://linear.app/keboola/issue/{mapping['match']}) ({mapping['relation']}: {mapping['why']})",
+            (
+                f"Related: [{mapping['match']}](https://linear.app/keboola/issue/{mapping['match']}) "
+                f"({mapping['relation']}: {mapping['why']})"
+            ),
         ]
     lines += ["", "## Evidence", ""]
     if zip_name:
@@ -154,12 +180,15 @@ def issue_body(
     lines += [f"* `{p}`" for p in rel_paths] or ["* none recorded"]
     lines += [
         "",
-        f"How to work this issue: follow the Prompt document in the parent issue [{meta['parent']}](https://linear.app/keboola/issue/{meta['parent']}).",
+        (
+            "How to work this issue: follow the Prompt document in the parent issue "
+            f"[{meta['parent']}](https://linear.app/keboola/issue/{meta['parent']})."
+        ),
     ]
     return "\n".join(lines) + "\n"
 
 
-def comment_body(meta: dict, finding: dict, plain: dict, mapping: dict) -> str:
+def comment_body(meta: dict, finding: dict, mapping: dict) -> str:
     lines = [
         (
             f"Seen again in the manual regression of release candidate **{meta['rc']}** (commit `{meta['commit'][:10]}`) "
@@ -167,7 +196,10 @@ def comment_body(meta: dict, finding: dict, plain: dict, mapping: dict) -> str:
             "Not filed again; the new evidence is attached here."
         ),
         "",
-        f"**{finding['id']}** ({finding.get('severity')}, baseline {meta['prev']}: {finding.get('baseline_result') or 'not compared'}): {finding.get('title', '')}",
+        (
+            f"**{finding['id']}** ({finding.get('severity')}, baseline {meta['prev']}: "
+            f"{finding.get('baseline_result') or 'not compared'}): {finding.get('title', '')}"
+        ),
         "",
         f"* Steps: {finding.get('steps', '')}",
         f"* Actual: {finding.get('actual', '')}",
@@ -175,8 +207,7 @@ def comment_body(meta: dict, finding: dict, plain: dict, mapping: dict) -> str:
         f"* Match note: {mapping.get('why', '')}",
     ]
     if mapping.get("relation") == "incomplete-fix":
-        lines.insert(2, "**The fix is incomplete: the defect still reproduces on this build.**")
-        lines.insert(3, "")
+        lines[2:2] = ["**The fix is incomplete: the defect still reproduces on this build.**", ""]
     return "\n".join(lines) + "\n"
 
 
@@ -186,70 +217,35 @@ def is_reuse(match: dict) -> bool:
     )
 
 
-def plan(args) -> list[dict]:
-    run = Path(args.run_dir)
-    meta = json.loads(Path(args.meta).read_text())
-    out = run / "triage" / "linear"
-    out.mkdir(parents=True, exist_ok=True)
-    plain_all = json.loads((run / "triage" / "plain" / "findings_plain.json").read_text())
-    mapping = {row["finding"]: row for row in load_jsonl(run / "triage" / "linear_map.jsonl")}
-    filed = {row["finding"]: row for row in load_jsonl(out / "filed.jsonl")}
-    groups = json.loads((run / "triage" / "merge.json").read_text()) if (run / "triage" / "merge.json").exists() else []
-    all_findings = findings(run)
-    rows = []
-    merged: set[str] = set()
+def eligible(fid: str, finding: dict | None, plain: dict | None, args) -> bool:
+    if finding is None or plain is None or not SAFE_ID.match(fid):
+        return False
+    if finding.get("status") in CLOSED:
+        return False
+    if args.confirmed_only and finding.get("status") != "confirmed":
+        return False
+    return not args.priority or priority_of(finding, plain) in args.priority
+
+
+def validated_groups(groups: list[dict]) -> list[dict]:
+    seen: set[str] = set()
     for group in groups:
-        members = [
-            fid
-            for fid in group["findings"]
-            if SAFE_ID.match(fid) and fid in all_findings and fid in plain_all and not is_reuse(mapping.get(fid, {}))
-        ]
-        if len(members) < 2:
-            continue
-        merged.update(members)
-        rows.append(merged_row(run, out, meta, group, members, all_findings, plain_all, mapping, filed))
-    for fid, finding in sorted(all_findings.items()):
-        if fid in merged or finding.get("status") in ("resolved", "not-a-bug", "duplicate"):
-            continue
-        if not SAFE_ID.match(fid):
-            print(f"{fid!r}: not a finding id, skipped", file=sys.stderr)
-            continue
-        plain = plain_all.get(fid)
-        if not plain:
-            print(f"{fid}: no plain-language text, skipped", file=sys.stderr)
-            continue
-        match = mapping.get(fid, {})
-        if match.get("match") and not LINEAR_ID.match(match["match"]):
-            raise SystemExit(f"{fid}: linear_map match {match['match']!r} is not an issue id")
-        rel_paths = evidence_paths(run, finding)
-        reuse = is_reuse(match)
-        action = "comment" if reuse else "create"
-        name = f"{match['match']}-{fid}" if reuse else fid
-        archive = build_zip(run, out, name, rel_paths)
-        if action == "create":
-            title = f"{fid}: {plain['title']['en']}"
-            body = issue_body(meta, finding, plain, match, archive.name if archive else None, rel_paths)
-        else:
-            title = ""
-            body = comment_body(meta, finding, plain, match)
-        (out / f"{fid}.md").write_text(body)
-        rows.append(
-            {
-                "finding": fid,
-                "action": action,
-                "target": match.get("match") if reuse else filed.get(fid, {}).get("issue"),
-                "title": title,
-                "priority": priority_of(finding, plain),
-                "labels": labels_of(finding),
-                "body": str(out / f"{fid}.md"),
-                "zip": str(archive) if archive else None,
-            }
-        )
-    (out / "plan.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
-    return rows
+        members = group["findings"]
+        if len(set(members)) != len(members) or seen & set(members):
+            raise SystemExit(f"merge.json: group {members} repeats a finding or overlaps another group")
+        seen.update(members)
+    return groups
 
 
-def merged_row(run, out, meta, group, members, all_findings, plain_all, mapping, filed) -> dict:
+def filed_members(ledger_rows: list[dict]) -> dict[str, str]:
+    out = {}
+    for row in ledger_rows:
+        for member in row.get("members") or row["finding"].split("+"):
+            out[member] = row.get("issue") or ""
+    return out
+
+
+def merged_row(run, out, meta, group, members, all_findings, plain_all, mapping) -> dict:
     first = all_findings[members[0]]
     rel_paths = [p for fid in members for p in evidence_paths(run, all_findings[fid])]
     name = "+".join(members)
@@ -264,29 +260,30 @@ def merged_row(run, out, meta, group, members, all_findings, plain_all, mapping,
         part = ("\n" + part).replace("\n## ", "\n### ")
         sections.append(f"## {fid}: {plain_all[fid]['title']['en']}\n{part}")
     intro = header(meta, ", ".join(members)).replace("Finding **", "Findings **")
-    body = (
-        "\n".join(
-            [
-                intro,
-                "",
-                f"**One root cause, one PR.** {group['why']}",
-                "",
-                *sections,
-                "## Evidence",
-                "",
-                f"Attached to this issue (Resources): `{archive.name if archive else 'none'}`.",
-                "",
-                f"How to work this issue: follow the Prompt document in the parent issue [{meta['parent']}](https://linear.app/keboola/issue/{meta['parent']}).",
-            ]
-        )
-        + "\n"
+    body = "\n".join(
+        [
+            intro,
+            "",
+            f"**One root cause, one PR.** {group['why']}",
+            "",
+            *sections,
+            "## Evidence",
+            "",
+            f"Attached to this issue (Resources): `{archive.name if archive else 'none'}`.",
+            "",
+            (
+                "How to work this issue: follow the Prompt document in the parent issue "
+                f"[{meta['parent']}](https://linear.app/keboola/issue/{meta['parent']})."
+            ),
+        ]
     )
-    (out / f"{name}.md").write_text(body)
+    (out / f"{name}.md").write_text(body + "\n")
     rank = min(PRIORITY[priority_of(all_findings[f], plain_all[f])] for f in members)
     return {
         "finding": name,
+        "members": members,
         "action": "create",
-        "target": filed.get(name, {}).get("issue"),
+        "target": None,
         "title": f"{', '.join(members)}: {group['title']}",
         "priority": next(k for k, v in PRIORITY.items() if v == rank),
         "labels": labels_of(first),
@@ -295,67 +292,130 @@ def merged_row(run, out, meta, group, members, all_findings, plain_all, mapping,
     }
 
 
+def plan(args) -> list[dict]:
+    run = Path(args.run_dir)
+    meta = json.loads(Path(args.meta).read_text())
+    out = run / "triage" / "linear"
+    out.mkdir(parents=True, exist_ok=True)
+    plain_all = json.loads((run / "triage" / "plain" / "findings_plain.json").read_text())
+    mapping = {row["finding"]: row for row in load_jsonl(run / "triage" / "linear_map.jsonl")}
+    for fid, match in mapping.items():
+        if match.get("match") and not LINEAR_ID.match(match["match"]):
+            raise SystemExit(f"{fid}: linear_map match {match['match']!r} is not an issue id")
+    already = filed_members(load_jsonl(out / "filed.jsonl"))
+    merge_file = run / "triage" / "merge.json"
+    groups = validated_groups(json.loads(merge_file.read_text()) if merge_file.exists() else [])
+    all_findings = findings(run)
+    rows = []
+    grouped: set[str] = set()
+    for group in groups:
+        members = [
+            fid
+            for fid in group["findings"]
+            if eligible(fid, all_findings.get(fid), plain_all.get(fid), args) and not is_reuse(mapping.get(fid, {}))
+        ]
+        if len(members) < 2:
+            continue
+        grouped.update(members)
+        done = [m for m in members if m in already]
+        if done:
+            if len(done) != len(members) or len({already[m] for m in members}) != 1:
+                raise SystemExit(f"merge group {members}: {done} already filed separately; regroup or drop them")
+            continue
+        rows.append(merged_row(run, out, meta, group, members, all_findings, plain_all, mapping))
+    for fid, finding in sorted(all_findings.items()):
+        if fid in grouped or fid in already or not eligible(fid, finding, plain_all.get(fid), args):
+            continue
+        plain = plain_all[fid]
+        match = mapping.get(fid, {})
+        rel_paths = evidence_paths(run, finding)
+        reuse = is_reuse(match)
+        name = f"{match['match']}-{fid}" if reuse else fid
+        archive = build_zip(run, out, name, rel_paths)
+        if reuse:
+            title = ""
+            body = comment_body(meta, finding, match)
+        else:
+            title = f"{fid}: {plain['title']['en']}"
+            body = issue_body(meta, finding, plain, match, archive.name if archive else None, rel_paths)
+        (out / f"{fid}.md").write_text(body)
+        rows.append(
+            {
+                "finding": fid,
+                "members": [fid],
+                "action": "comment" if reuse else "create",
+                "target": match.get("match") if reuse else None,
+                "title": title,
+                "priority": priority_of(finding, plain),
+                "labels": labels_of(finding),
+                "body": str(out / f"{fid}.md"),
+                "zip": str(archive) if archive else None,
+            }
+        )
+    (out / "plan.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    return rows
+
+
 def linear(*argv: str) -> str:
     result = subprocess.run(["linear", *argv], capture_output=True, text=True, check=False)
     if result.returncode != 0:
-        raise SystemExit(f"linear {argv[:2]} failed: {result.stderr.strip()[:300]}")
+        raise RuntimeError(f"linear {' '.join(argv[:2])} failed: {result.stderr.strip()[:300]}")
     return result.stdout
+
+
+def record(ledger: Path, row: dict, issue: str, attached: bool) -> None:
+    rows = [r for r in load_jsonl(ledger) if r["finding"] != row["finding"]]
+    rows.append(
+        {
+            "finding": row["finding"],
+            "members": row["members"],
+            "action": row["action"],
+            "issue": issue,
+            "priority": row["priority"],
+            "attached": attached,
+        }
+    )
+    ledger.write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+
+def attach(out: Path, issue: str, archive: str) -> None:
+    final = out / f"{issue}-{Path(archive).name}"
+    shutil.copyfile(archive, final)
+    linear("issue", "attach", issue, str(final))
 
 
 def apply(args, rows: list[dict]) -> None:
     meta = json.loads(Path(args.meta).read_text())
     out = Path(args.run_dir) / "triage" / "linear"
     ledger = out / "filed.jsonl"
-    done = {row["finding"] for row in load_jsonl(ledger)}
+    for pending in [r for r in load_jsonl(ledger) if r.get("attached") is False]:
+        match = next((p for p in sorted(out.glob(f"{pending['finding']}-evidence.zip"))), None)
+        if match:
+            attach(out, pending["issue"], str(match))
+        record(ledger, {**pending, "members": pending.get("members") or [pending["finding"]]}, pending["issue"], True)
+        print(f"{pending['finding']}: attachment completed on {pending['issue']}")
     for row in rows:
-        if row["finding"] in done:
-            continue
         if row["action"] == "create":
-            if row["target"]:
-                continue
-            argv = [
-                "issue",
-                "create",
-                "--team",
-                meta["team"],
-                "-t",
-                row["title"],
-                "--description-file",
-                row["body"],
-                "-a",
-                "@me",
-                "-p",
-                row["priority"],
-                "--project",
-                meta["project"],
-                "--cycle",
-                str(meta["cycle"]),
-                "--parent",
-                meta["parent"],
-                "--no-input",
-                "-y",
-            ]
+            argv = ["issue", "create", "--team", meta["team"], "-t", row["title"], "--description-file", row["body"]]
+            argv += ["-a", "@me", "-p", row["priority"], "--project", meta["project"], "--cycle", str(meta["cycle"])]
+            argv += ["--parent", meta["parent"], "--no-input", "-y"]
             for label in row["labels"]:
                 argv += ["-l", label]
-            created = re.search(r"([A-Z]+-\d+)", linear(*argv))
-            issue = created.group(1) if created else None
-            if issue and row["zip"]:
-                final = out / f"{issue}-{Path(row['zip']).name}"
-                shutil.copyfile(row["zip"], final)
-                linear("issue", "attach", issue, str(final))
+            created = re.search(r"\b([A-Z]+-\d+)\b", linear(*argv))
+            if not created:
+                raise SystemExit(f"{row['finding']}: issue create gave no issue id; check Linear before re-running")
+            issue = created.group(1)
+            record(ledger, row, issue, attached=not row["zip"])
+            if row["zip"]:
+                attach(out, issue, row["zip"])
+                record(ledger, row, issue, attached=True)
         else:
             issue = row["target"]
             argv = ["issue", "comment", "add", issue, "--body-file", row["body"]]
             if row["zip"]:
                 argv += ["--attach", row["zip"]]
             linear(*argv)
-        with ledger.open("a") as handle:
-            handle.write(
-                json.dumps(
-                    {"finding": row["finding"], "action": row["action"], "issue": issue, "priority": row["priority"]}
-                )
-                + "\n"
-            )
+            record(ledger, row, issue, attached=True)
         print(f"{row['finding']}: {row['action']} {issue}")
 
 
@@ -369,15 +429,18 @@ def main() -> None:
         required=True,
         help="JSON: rc, commit, image, rc_host, prev, prev_commit, baseline_host, date, parent, release, prefix, team, project, cycle",
     )
-    parser.add_argument(
-        "--apply", action="store_true", help="create the issues and comments; without it only render and print the plan"
-    )
+    parser.add_argument("--priority", action="append", choices=list(PRIORITY), help="only these priorities; repeatable")
+    parser.add_argument("--confirmed-only", action="store_true", help="only findings with status confirmed")
+    parser.add_argument("--apply", action="store_true", help="file the plan; without it only render and print it")
     args = parser.parse_args()
     rows = plan(args)
     for row in rows:
         print(f"{row['finding']:8} {row['action']:7} {row['priority']:7} {row['target'] or '-':9} {row['title'][:90]}")
     if args.apply:
-        apply(args, rows)
+        try:
+            apply(args, rows)
+        except RuntimeError as error:
+            raise SystemExit(f"{error}; filed.jsonl records what was done, re-run --apply to continue") from None
 
 
 if __name__ == "__main__":

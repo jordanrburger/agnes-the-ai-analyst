@@ -57,19 +57,34 @@ rest after triage. Tell the operator about every Urgent child at once.
 `scripts/linear_issues.py` renders every issue body, merged issue and
 duplicate comment from `findings.jsonl`, `triage/lead.jsonl`,
 `triage/plain/findings_plain.json`, `linear_map.jsonl` and `merge.json`,
-zips each finding's evidence, and with `--apply` files them through the
-`linear` CLI. `--meta` is a JSON file with the run's facts (`rc`, `commit`,
-`image`, `rc_host`, `prev`, `prev_commit`, `baseline_host`, `date`, `parent`,
-`release`, `prefix`, `team`, `project`, `cycle`). It records every created
-issue and comment in `$RUN/triage/linear/filed.jsonl` and skips what is
-there, so a re-run never files twice; seed that ledger with children filed by
-hand earlier in the run.
+zips each finding's evidence (only files inside its own charter directory),
+and with `--apply` files them through the `linear` CLI. `--meta` is a JSON
+file with the run's facts (`rc`, `commit`, `image`, `rc_host`, `prev`,
+`prev_commit`, `baseline_host`, `date`, `parent`, `release`, `prefix`,
+`team`, `project`, `cycle`). Priority and class follow the report's
+classification (`classify_regression` in `build_report.py`); a finding whose
+`release_blocking` starts with "yes" is Urgent.
+
+Every created issue and comment goes into `$RUN/triage/linear/filed.jsonl`
+the moment Linear confirms it, with its member findings and whether its
+evidence zip is attached; a later `--apply` skips every finding listed there
+and finishes a pending attachment first, so a run interrupted by a CLI error
+continues where it stopped. Seed the ledger with a child filed by hand
+earlier in the run, one line each:
+`{"finding": "C4-001", "members": ["C4-001"], "action": "create", "issue": "TEAG-895", "priority": "high", "attached": true}`.
+Merge groups must be disjoint, and a group whose members were already filed
+separately is refused instead of filed again.
 
 ```bash
 S=.claude/skills/agnes-rc-regression/scripts
-python3 -I $S/linear_issues.py --run-dir $RUN --meta $RUN/triage/linear_meta.json
+M=$RUN/triage/linear_meta.json
+# during the run: only confirmed Urgent and High findings
+python3 -I $S/linear_issues.py --run-dir $RUN --meta $M --priority urgent --priority high --confirmed-only
+python3 -I $S/linear_issues.py --run-dir $RUN --meta $M --priority urgent --priority high --confirmed-only --apply
+# after triage: everything not yet filed
+python3 -I $S/linear_issues.py --run-dir $RUN --meta $M
 python3 -I $RUN/src/scripts/rc/scan_secrets.py $RUN/triage/linear/*.md
-python3 -I $S/linear_issues.py --run-dir $RUN --meta $RUN/triage/linear_meta.json --apply
+python3 -I $S/linear_issues.py --run-dir $RUN --meta $M --apply
 ```
 
 Review the printed plan and a few rendered bodies before `--apply`, and scan
