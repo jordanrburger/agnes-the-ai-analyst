@@ -2491,8 +2491,8 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Install `/agnes-private` in the Claude Code user configuration (`~/.claude/commands/`) so a "
             "person can mark a session private in any folder, and remove the copy in the Agnes workspace. "
-            "Off: the command stays in the workspace folder only, as before, and a user-level copy Agnes "
-            "installed is removed. Advertised to the CLI as the `agnes-private-everywhere` token of the "
+            "Off: the command is installed in the workspace folder only, as before; a user-level copy "
+            "installed while it was on stays, since every CLI profile shares that directory. Advertised to the CLI as the `agnes-private-everywhere` token of the "
             "`X-Agnes-Accepts` header; the CLI applies it on its next `agnes update`."
         ),
     ),

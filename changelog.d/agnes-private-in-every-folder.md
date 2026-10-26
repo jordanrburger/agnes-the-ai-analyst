@@ -5,8 +5,8 @@
   `agnes update` install the command in the Claude Code user configuration
   (`~/.claude/commands/agnes-private.md`, or `$CLAUDE_CONFIG_DIR/commands/`) and
   remove the copy in the workspace's `.claude/commands/` (Claude Code does not
-  support one command name at both levels); with it off, the command stays in the
-  workspace and a user-level copy Agnes installed is removed. The CLI reads the
+  support one command name at both levels); with it off, the command is installed in
+  the workspace only. The CLI reads the
   switch from the `agnes-private-everywhere` token of the server's
   `X-Agnes-Accepts` header on its next `agnes update`. The command runs without a
   permission prompt.

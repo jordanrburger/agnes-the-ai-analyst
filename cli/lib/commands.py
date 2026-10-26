@@ -103,25 +103,12 @@ def _remove_workspace_copies_of_user_commands(workspace_commands_dir: Path) -> N
 
 
 def _private_everywhere() -> bool:
-    from cli.lib.server_features import AGNES_PRIVATE_EVERYWHERE, cached_server_features
+    from cli.lib.server_features import AGNES_PRIVATE_EVERYWHERE, cached_server_features, refresh_server_features
 
     try:
-        return AGNES_PRIVATE_EVERYWHERE in cached_server_features()
+        return AGNES_PRIVATE_EVERYWHERE in (cached_server_features() or refresh_server_features())
     except Exception:  # noqa: BLE001
         return False
-
-
-def _remove_user_copies_we_installed(workspace_commands_dir: Path) -> None:
-    from cli.lib.user_scope import user_commands_dir
-
-    commands_dir = user_commands_dir()
-    if workspace_commands_dir.resolve() == commands_dir.resolve():
-        return
-    for source_name, dest_name in _USER_SCOPE_COMMANDS:
-        target = commands_dir / dest_name
-        if holds_text(target, _template_body(source_name)):
-            with contextlib.suppress(OSError):
-                target.unlink()
 
 
 def install_claude_commands(workspace: Path) -> None:
@@ -136,7 +123,5 @@ def install_claude_commands(workspace: Path) -> None:
         if not holds_text(dest, body):
             dest.write_text(body, encoding="utf-8")
 
-    if not everywhere:
-        _remove_user_copies_we_installed(commands_dir)
-    elif install_user_claude_commands():
+    if everywhere and install_user_claude_commands():
         _remove_workspace_copies_of_user_commands(commands_dir)

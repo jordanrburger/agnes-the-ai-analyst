@@ -17,13 +17,14 @@ def user_claude_dir(tmp_path_factory, monkeypatch) -> Path:
     agnes_dir = tmp_path_factory.mktemp("agnes-config")
     (agnes_dir / "config.yaml").write_text("server: http://localhost:9\n", encoding="utf-8")
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(agnes_dir))
+    _private_everywhere(False)
     return claude_dir
 
 
 def _private_everywhere(on: bool) -> None:
     from cli.lib.server_features import AGNES_PRIVATE_EVERYWHERE, store_server_features
 
-    store_server_features({AGNES_PRIVATE_EVERYWHERE} if on else set())
+    store_server_features({"session-gzip", AGNES_PRIVATE_EVERYWHERE} if on else {"session-gzip"})
 
 
 def _read_managed_command(workspace: Path) -> str:
@@ -163,7 +164,7 @@ def test_install_keeps_the_workspace_copy_when_user_scope_is_not_writable(tmp_pa
     assert (workspace_commands / "agnes-private.md").read_text(encoding="utf-8") == "WORKSPACE COPY"
 
 
-def test_switch_off_keeps_agnes_private_in_the_workspace_and_removes_only_our_user_copy(tmp_path, user_claude_dir):
+def test_switch_off_keeps_agnes_private_in_the_workspace_and_leaves_the_shared_user_copy(tmp_path, user_claude_dir):
     _private_everywhere(True)
     install_claude_commands(tmp_path)
     user_copy = user_claude_dir / "commands" / "agnes-private.md"
@@ -172,9 +173,18 @@ def test_switch_off_keeps_agnes_private_in_the_workspace_and_removes_only_our_us
     _private_everywhere(False)
     install_claude_commands(tmp_path)
 
-    assert not user_copy.exists()
+    assert user_copy.exists()
     assert (tmp_path / ".claude" / "commands" / "agnes-private.md").read_text(encoding="utf-8").startswith("---")
 
-    user_copy.write_text("a command the person wrote themselves", encoding="utf-8")
+
+def test_first_install_without_cached_features_asks_the_server(tmp_path, user_claude_dir, monkeypatch):
+    from cli.config import save_config
+    from cli.lib.server_features import AGNES_PRIVATE_EVERYWHERE, CONFIG_KEY
+
+    save_config({CONFIG_KEY: None})
+    monkeypatch.setattr("cli.lib.server_features.fetch_server_features", lambda: {AGNES_PRIVATE_EVERYWHERE})
+
     install_claude_commands(tmp_path)
-    assert user_copy.read_text(encoding="utf-8") == "a command the person wrote themselves"
+
+    assert (user_claude_dir / "commands" / "agnes-private.md").exists()
+    assert not (tmp_path / ".claude" / "commands" / "agnes-private.md").exists()
