@@ -20,16 +20,19 @@ _BATCH = pa.record_batch({"a": list(range(1_000)), "b": ["x" * 20] * 1_000})
 
 
 class _Rows:
-    def __init__(self, n_batches, pulled, fail_storage=False):
+    def __init__(self, n_batches, pulled, fail_storage=False, fail_after=None):
         self._n = n_batches
         self._pulled = pulled
         self._fail_storage = fail_storage
+        self._fail_after = fail_after
 
     def to_arrow_iterable(self, bqstorage_client=None):
         if bqstorage_client is not None and self._fail_storage:
             raise RuntimeError("403 PERMISSION_DENIED: readsessions.create")
         self._pulled.setdefault("via", []).append("storage" if bqstorage_client else "rest")
         for i in range(self._n):
+            if self._fail_after is not None and i >= self._fail_after:
+                raise RuntimeError("Not found: read session expired")
             self._pulled.setdefault("batches", 0)
             self._pulled["batches"] += 1
             yield _BATCH
@@ -76,6 +79,16 @@ def test_returns_a_lazy_reader_and_never_materializes_the_result():
     # Only the first batch (peeked for the schema) has been downloaded.
     assert pulled["batches"] == 1
     assert info == {"bq_job_id": "job-1", "bytes_scanned": 10, "bytes_billed": 20}
+
+
+def test_a_failure_after_the_first_batch_is_still_a_typed_bigquery_error():
+    from connectors.bigquery.access import BqAccessError
+
+    reader, _ = run_bq_query_to_arrow_stream(_bq(_Job(_Rows(10, {}, fail_after=2))), "SELECT 1")
+
+    with pytest.raises(BqAccessError) as exc_info:
+        arrow_to_ipc_bytes_capped(reader, 10**9)
+    assert exc_info.value.kind == "bq_upstream_error"
 
 
 def test_byte_cap_stops_the_download():

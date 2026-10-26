@@ -244,14 +244,18 @@ def _materialize_remote_select(
     from app.api.query import run_remote_select_to_arrow
 
     policy_info: dict = {}
-    table = run_remote_select_to_arrow(conn, user, sql, bq=bq, quota=quota, policy_info=policy_info, stream=True)
+
+    def _serialize(table) -> bytes:
+        ipc, truncated, rows_written = arrow_to_ipc_bytes_capped(table, _max_result_bytes())
+        if job_info is not None:
+            job_info["rows_written"] = rows_written
+            if truncated:
+                job_info["truncated"] = True
+        return ipc
+
+    ipc = run_remote_select_to_arrow(conn, user, sql, bq=bq, quota=quota, policy_info=policy_info, consume=_serialize)
     if job_info is not None and policy_info.get("policied_table_ids"):
         job_info["policied_table_ids"] = policy_info["policied_table_ids"]
-    ipc, truncated, rows_written = arrow_to_ipc_bytes_capped(table, _max_result_bytes())
-    if job_info is not None:
-        job_info["rows_written"] = rows_written
-        if truncated:
-            job_info["truncated"] = True
     return ipc
 
 

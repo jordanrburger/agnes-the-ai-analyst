@@ -399,6 +399,13 @@ def _is_storage_read_denied(exc: BaseException) -> bool:
     return "readsessions" in str(exc) or "PERMISSION_DENIED" in str(exc)
 
 
+def _translating_batches(batches, projects):
+    try:
+        yield from batches
+    except Exception as e:
+        raise translate_bq_error(e, projects, bad_request_status="client_error")
+
+
 def run_bq_query_to_arrow_stream(
     bq: BqAccess,
     sql: str,
@@ -440,7 +447,9 @@ def run_bq_query_to_arrow_stream(
         if first is None:
             result: pa.Table | pa.RecordBatchReader = job.to_arrow(create_bqstorage_client=False)
         else:
-            result = pa.RecordBatchReader.from_batches(first.schema, itertools.chain([first], batches))
+            result = pa.RecordBatchReader.from_batches(
+                first.schema, _translating_batches(itertools.chain([first], batches), bq.projects)
+            )
     except Exception as e:
         raise translate_bq_error(e, bq.projects, bad_request_status="client_error")
 

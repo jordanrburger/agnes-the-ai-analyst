@@ -1017,7 +1017,7 @@ class TestSampleAccessPolicyBqBranch:
         monkeypatch.setattr("app.api.v2_sample.can_access_table", lambda user, tid, conn: True)
         captured = {}
 
-        def _remote_select(conn, user, sql, *, bq, quota, policy_info=None, estimate_only=False, stream=False):
+        def _remote_select(conn, user, sql, *, bq, quota, policy_info=None, estimate_only=False, consume=None):
             captured["sql"] = sql
             captured["user"] = user
             if policy_info is not None:

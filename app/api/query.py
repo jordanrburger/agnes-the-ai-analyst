@@ -10,6 +10,7 @@ import math
 import os
 import re
 import time
+from collections.abc import Callable
 from typing import Any, Literal, NoReturn
 
 import duckdb
@@ -5570,7 +5571,7 @@ def _execute_policied_remote_bq(
     job_info_out: dict | None = None,
     dry_run_set: list | None = None,
     dry_run: bool = False,
-    stream: bool = False,
+    consume: Callable[[Any], Any] | None = None,
 ):
     """Execute a query that touches a policied `query_mode='remote'` table
     directly against the BigQuery jobs API (§7.1) -- never through the
@@ -5631,7 +5632,7 @@ def _execute_policied_remote_bq(
                 max_bytes_billed=max_bytes_billed,
                 timeout_s=timeout_s,
             )
-        elif stream:
+        elif consume is not None:
             table, _job_info = run_bq_query_to_arrow_stream(
                 bq,
                 bq_sql,
@@ -5646,6 +5647,8 @@ def _execute_policied_remote_bq(
                 labels=labels,
                 timeout_s=timeout_s,
             )
+        if consume is not None:
+            table = consume(table)
     except (BqQueryTimeout, SourceAccessRefusal):
         raise
     except Exception as exc:
@@ -6356,7 +6359,7 @@ def _quota_exceeded_http(exc: QuotaExceededError) -> HTTPException:
     return _concurrent_slot_http(exc)
 
 
-def _attach_backed_engine(sql: str, sql_lower: str) -> str | None:
+def _attach_backed_engine(sql: str, references) -> str | None:
     from src.remote_engines import get_engine
     from src.repositories import table_registry_repo
 
@@ -6374,7 +6377,7 @@ def _attach_backed_engine(sql: str, sql_lower: str) -> str | None:
         if (row.get("query_mode") or "") != "remote" or not source_type or get_engine(source_type) is not None:
             continue
         name = str(row.get("name") or "").lower()
-        if name and re.search(rf"(?<![\w.]){re.escape(name)}(?![\w])", sql_lower):
+        if name and references(name):
             return source_type
     return None
 
@@ -6416,7 +6419,7 @@ def run_remote_select_to_arrow(
     *,
     policy_info: dict | None = None,
     estimate_only: bool = False,
-    stream: bool = False,
+    consume: Callable[[Any], Any] | None = None,
 ):
     """Materialize a raw SELECT against a remote engine into an Arrow table (#616).
 
@@ -6535,7 +6538,7 @@ def run_remote_select_to_arrow(
             # unsupported-engine refusal below, so the ATTACH path — the one
             # case this branch exists to let through — was rejected.
             if _dbx_table is not None:
-                return _dbx_table
+                return consume(_dbx_table) if consume is not None else _dbx_table
             local_gate.enforce()
             _engine = None
         if _engine is not None and _engine != "bigquery":
@@ -6604,7 +6607,7 @@ def run_remote_select_to_arrow(
                 name_lookups=name_lookups,
                 policied_table_ids=policied_table_ids,
                 bq_routing=bq_routing,
-                attach_engine=_attach_backed_engine(sql, sql_lower),
+                attach_engine=_attach_backed_engine(sql, references),
             )
         quota.check_daily_budget(user=user_id)
         with bq_references.statement_scope(), quota.acquire(user=user_id):
@@ -6667,7 +6670,7 @@ def run_remote_select_to_arrow(
                         name_lookups=name_lookups,
                         labels=job_labels_for(user, "query"),
                         expected_ids=policied_table_ids,
-                        stream=stream,
+                        consume=consume,
                     )
                 except PolicyNameCollision as exc:
                     raise HTTPException(
@@ -6728,7 +6731,7 @@ def run_remote_select_to_arrow(
                             # `bq.projects.billing` (quota_project_id), matching the
                             # billing_project the extension path passes as
                             # bigquery_query()'s first arg.
-                            table, _job_info = (run_bq_query_to_arrow_stream if stream else run_bq_query_to_arrow)(
+                            table, _job_info = (run_bq_query_to_arrow_stream if consume else run_bq_query_to_arrow)(
                                 bq,
                                 inner_sql,
                                 labels=job_labels_for(user, "query"),
@@ -6759,6 +6762,8 @@ def run_remote_select_to_arrow(
                                 table = analytics.execute(policy_rewritten_sql).arrow()
                         else:
                             raise
+                    if consume is not None:
+                        table = consume(table)
                 except HTTPException:
                     # Don't re-wrap structured rejections raised below (RBAC,
                     # SELECT-only, registry) — let them propagate.

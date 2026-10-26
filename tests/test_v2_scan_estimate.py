@@ -62,7 +62,7 @@ class TestFromQueryEstimate:
         monkeypatch.setattr(v2_scan, "_bq_dry_run_bytes", lambda *a, **kw: pytest.fail("whole-table dry run ran"))
         captured = {}
 
-        def _remote_select(conn, user, sql, *, bq, quota, policy_info=None, estimate_only=False, stream=False):
+        def _remote_select(conn, user, sql, *, bq, quota, policy_info=None, estimate_only=False, consume=None):
             captured["sql"] = sql
             captured["estimate_only"] = estimate_only
             return RemoteSelectEstimate(engine="bigquery", scan_bytes=2048)
@@ -85,7 +85,7 @@ class TestFromQueryEstimate:
 
     def test_attach_backed_remote_source_reports_unknown_bytes_not_zero(self, db_at_tmp, monkeypatch):
         from app.api import v2_scan
-        from app.api.query import _attach_backed_engine, _estimate_remote_select
+        from app.api.query import _attach_backed_engine, _bigquery_name_reading, _estimate_remote_select
         from src.repositories.table_registry import TableRegistryRepository
 
         conn = db_at_tmp.get_system_db()
@@ -95,9 +95,14 @@ class TestFromQueryEstimate:
                 id="sf_orders", name="sf_orders", source_type="snowflake", bucket="s", source_table="o", query_mode="remote"
             )
             monkeypatch.setattr("src.repositories.table_registry_repo", lambda: TableRegistryRepository(conn))
-            assert _attach_backed_engine("SELECT * FROM sf_orders", "select * from sf_orders") == "snowflake"
-            assert _attach_backed_engine('SELECT 1 FROM kbc."in.c-x"."t"', 'select 1 from kbc."in.c-x"."t"') == "keboola"
-            assert _attach_backed_engine("SELECT * FROM bq_view", "select * from bq_view") is None
+
+            def engine_of(sql):
+                return _attach_backed_engine(sql, _bigquery_name_reading(sql.lower()))
+
+            assert engine_of("SELECT * FROM sf_orders") == "snowflake"
+            assert engine_of('SELECT 1 FROM kbc."in.c-x"."t"') == "keboola"
+            assert engine_of("SELECT * FROM bq_view") is None
+            assert engine_of("SELECT 'sf_orders' AS label") is None
         finally:
             conn.close()
         est = _estimate_remote_select(
