@@ -8,4 +8,7 @@
   that opened that hosted data app without the viewer check. The admin route
   `POST /api/admin/service-accounts/{service_account_id}/tokens` likewise
   accepts only `general`, `bootstrap-analyst` and `telemetry`. Tokens already
-  minted with another scope keep working until revoked.
+  minted with another scope keep working until revoked: admins should look in
+  the audit log for `token.create` entries from `POST /auth/tokens` whose
+  `scope` is `telemetry` or starts with `data-app-preview:` or
+  `data-app-git:`, and revoke those tokens.

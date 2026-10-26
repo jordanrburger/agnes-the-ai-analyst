@@ -7357,6 +7357,16 @@ code for a 90-day personal access token and returns `{"token", "email",
 "expires_at", "token_id"}`. `token_id` is the token's id, so a client can
 revoke its own token with `DELETE /auth/tokens/{token_id}`.
 
+### `POST /auth/tokens` — personal access token
+
+`POST /auth/tokens` with `{"name", "expires_in_days", "ttl_seconds", "scope",
+"surface"}` mints a personal access token for the caller's own interactive
+session (a personal access token gets `403`) and returns `201` with the token,
+shown once. `expires_in_days` defaults to 90 and `ttl_seconds` wins over it;
+both are capped at one year, and a token must expire. `scope` is `general`
+(the default) or `bootstrap-analyst` (clamped to at most one hour); any other
+scope, `telemetry` included, is `400`. CLI: `agnes auth token create`.
+
 ### `POST /auth/tokens/telemetry` — telemetry-only token
 
 `POST /auth/tokens/telemetry` with `{"device": "<1-60 printable ASCII characters>"}`
