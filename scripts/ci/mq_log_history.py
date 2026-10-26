@@ -27,8 +27,12 @@ QUEUE_BRANCH = re.compile(r"/pr-(\d+)-([0-9a-f]{40})$")
 PAGE_SIZE = 100
 GH_TIMEOUT_S = 300
 RETRIES = 10
-RETRY_WAIT_S = 20
+RETRY_WAIT_S = 60
+LIST_PAUSE_S = 2
 WHOLE_RUN_JOB = "test"
+GATE_JOB = "test"
+FAILURE_CAP = 200
+PROGRESS_EVERY = 100
 DEFAULT_SINCE = "2026-10-01"
 
 
@@ -51,8 +55,29 @@ def gh_json(path: str, params: dict[str, str] | None = None) -> dict:
     return json.loads(out) if out.strip() else {}
 
 
-def gh_text(path: str) -> str:
-    return gh_call(["gh", "api", path], path)
+def stream_failures(path: str) -> list[str]:
+    for attempt in range(RETRIES):
+        seen: dict[str, None] = {}
+        with subprocess.Popen(
+            ["gh", "api", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace"
+        ) as process:
+            assert process.stdout is not None
+            assert process.stderr is not None
+            for line in process.stdout:
+                match = FAILED_LINE.search(line)
+                if match:
+                    seen[match.group(2).split(" - ", 1)[0]] = None
+                    if len(seen) >= FAILURE_CAP:
+                        process.kill()
+                        return list(seen)
+            code = process.wait(timeout=GH_TIMEOUT_S)
+            message = process.stderr.read().strip()
+        if code == 0 or seen:
+            return list(seen)
+        if "rate limit" not in message.lower() or attempt == RETRIES - 1:
+            raise RuntimeError(f"gh api {path} failed: {message[:200]}")
+        time.sleep(RETRY_WAIT_S * (attempt + 1))
+    raise RuntimeError(f"gh api {path} failed")
 
 
 def list_runs(repo: str, since: date, until: date) -> Iterator[dict]:
@@ -70,19 +95,11 @@ def list_runs(repo: str, since: date, until: date) -> Iterator[dict]:
                 },
             ).get("workflow_runs", [])
             yield from found
+            time.sleep(LIST_PAUSE_S)
             if len(found) < PAGE_SIZE:
                 break
             page += 1
         day += timedelta(days=1)
-
-
-def parse_failures(log: str) -> list[str]:
-    seen: dict[str, None] = {}
-    for line in log.splitlines():
-        match = FAILED_LINE.search(line)
-        if match:
-            seen[match.group(2).split(" - ", 1)[0]] = None
-    return list(seen)
 
 
 def job_shard(name: str) -> tuple[str, str]:
@@ -121,15 +138,16 @@ def collect(repo: str, run: dict, attempt: int) -> tuple[list[dict[str, str]], l
         return [{**context, **whole}], []
     jobs = attempt_jobs(repo, run["id"], attempt)
     test_jobs = [job for job in jobs if TEST_JOBS.match(job["name"])]
+    run_failed = any(job["name"] == GATE_JOB and job.get("conclusion") == "failure" for job in jobs)
     runs: list[dict[str, str]] = []
     results: list[dict[str, str]] = []
     for job in test_jobs:
         conclusion = job.get("conclusion")
         name, shard = job_shard(job["name"])
         failing: list[str] = []
-        if conclusion in ("failure", "cancelled"):
+        if conclusion == "failure" or (conclusion == "cancelled" and run_failed):
             try:
-                failing = parse_failures(gh_text(f"repos/{repo}/actions/jobs/{job['id']}/logs"))
+                failing = stream_failures(f"repos/{repo}/actions/jobs/{job['id']}/logs")
             except RuntimeError as error:
                 print(f"no log for job {job['id']}: {error}", file=sys.stderr)
         if conclusion != "success" and not failing:
@@ -174,9 +192,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--since", type=date.fromisoformat, default=date.fromisoformat(DEFAULT_SINCE))
     parser.add_argument("--until", type=date.fromisoformat, default=datetime.now(UTC).date())
     parser.add_argument("--workers", type=int, default=2)
+    parser.add_argument("--cache", type=Path, help="keep one file per run attempt here so an interrupted run resumes")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
+    if args.cache:
+        args.cache.mkdir(parents=True, exist_ok=True)
     run_rows: list[dict[str, str]] = []
     result_rows: list[dict[str, str]] = []
     work = [
@@ -189,16 +210,25 @@ def main(argv: list[str] | None = None) -> int:
 
     def one(item: tuple[dict, int]) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
         run, attempt = item
+        cached = args.cache / f"{run['id']}-{attempt}.json" if args.cache else None
+        if cached is not None and cached.is_file():
+            stored = json.loads(cached.read_text(encoding="utf-8"))
+            return stored["runs"], stored["results"]
         try:
-            return collect(args.repo, run, attempt)
+            found = collect(args.repo, run, attempt)
         except RuntimeError as error:
             print(f"skipped run {run['id']} attempt {attempt}: {error}", file=sys.stderr)
             return [], []
+        if cached is not None:
+            cached.write_text(json.dumps({"runs": found[0], "results": found[1]}), encoding="utf-8")
+        return found
 
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
-        for runs, results in pool.map(one, work):
+        for index, (runs, results) in enumerate(pool.map(one, work), 1):
             run_rows += runs
             result_rows += results
+            if index % PROGRESS_EVERY == 0:
+                print(f"{index}/{len(work)} run attempts read", file=sys.stderr, flush=True)
     write_table(args.out / "test_runs.csv", RUN_COLUMNS, run_rows)
     write_table(args.out / "test_results.csv", RESULT_COLUMNS, result_rows)
     print(f"{seen} runs read, {len(run_rows)} job rows, {len(result_rows)} failing tests, written to {args.out}")
