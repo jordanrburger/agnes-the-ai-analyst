@@ -417,6 +417,7 @@ def plan(args) -> list[dict]:
             title = ""
             body = comment_body(meta, finding, match, archive is not None)
         else:
+            assert plain is not None
             title = f"{fid}: {plain['title']['en']}"
             body = issue_body(meta, finding, plain, match, archive.name if archive else None, rel_paths)
         (out / f"{fid}.md").write_text(body)
