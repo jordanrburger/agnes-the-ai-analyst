@@ -48,7 +48,6 @@ class TestResolvePrice:
         assert DEFAULT_PRICE.input_per_mtok == max(p.input_per_mtok for p in mainstream.values())
         assert DEFAULT_PRICE.output_per_mtok == max(p.output_per_mtok for p in mainstream.values())
 
-
     @pytest.mark.parametrize(
         ("external_rates", "model", "priced_as", "input_rate"),
         [
