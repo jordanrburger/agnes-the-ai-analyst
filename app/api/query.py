@@ -2512,7 +2512,7 @@ def run_catalog_query(
     if isinstance(user, ChannelPrincipal) and find_internal_refs(sql):
         raise HTTPException(status_code=403, detail="channel_internal_tables_not_available")
     _t0 = time.monotonic()
-    allowed = get_accessible_tables(user, conn)
+    allowed = _allowed_tables_for_gates(user, conn)
     try:
         analytics = get_analytics_db_readonly(attach_remote=False)
     except Exception:
@@ -3331,6 +3331,18 @@ from connectors.bigquery.access import bq_row_target as _bq_row_target
 
 def _bq_path_admin(user, sys_conn=None) -> bool:
     return is_unrestricted_admin(user, sys_conn)
+
+
+def _allowed_tables_for_gates(user, conn):
+    allowed = get_accessible_tables(user, conn)
+    if allowed is not None or is_unrestricted_admin(user, conn):
+        return allowed
+    from src.rbac import _hidden_derived_ids
+    from src.repositories import table_registry_repo
+
+    rows = table_registry_repo().list_all()
+    hidden = _hidden_derived_ids(user["id"], rows)
+    return [row["id"] for row in rows if row["id"] not in hidden]
 
 
 def _refuse_blocked_bq_path(user, sql: str, sys_conn, blocked: dict) -> NoReturn:
@@ -6297,7 +6309,7 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
         QuotaExceededError — daily-budget / concurrent-slot exhaustion.
     """
     _assert_sql_within_length_cap(sql)
-    allowed = get_accessible_tables(user, conn)
+    allowed = _allowed_tables_for_gates(user, conn)
     analytics = get_analytics_db_readonly()
     try:
         bq_routing = _plan_bq_routing(sql or "", conn)

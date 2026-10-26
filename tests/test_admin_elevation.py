@@ -78,7 +78,8 @@ def test_paused_never_logs_god_mode_bypass(system_conn, caplog):
 
 def test_paused_admin_loses_the_full_surface_bypass_only_with_the_switch_on(system_conn, monkeypatch):
     from app import switches
-    from app.api.query import _caller_is_unrestricted_admin
+    from app.api.query import _allowed_tables_for_gates, _caller_is_unrestricted_admin
+    from src.repositories import table_registry_repo
 
     admin = {"id": "admin1", "email": "admin@test.com"}
     token = elevation.set_paused_for_request(True)
@@ -90,9 +91,13 @@ def test_paused_admin_loses_the_full_surface_bypass_only_with_the_switch_on(syst
         )
         assert access.is_unrestricted_admin(admin, system_conn) is False
         assert _caller_is_unrestricted_admin(admin, system_conn) is False
+        gated = _allowed_tables_for_gates(admin, system_conn)
+        assert gated is not None
+        assert set(gated) == {row["id"] for row in table_registry_repo().list_all()}
     finally:
         elevation.reset_for_request(token)
     assert access.is_unrestricted_admin(admin, system_conn) is True
+    assert _allowed_tables_for_gates(admin, system_conn) is None
 
 
 def test_resolve_from_cookie_precedence(monkeypatch):
