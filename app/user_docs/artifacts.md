@@ -196,13 +196,12 @@ goes away when you publish or discard the working copy.
   the same daily limit.
   To put a summary at the top of a document, open the **{{ brand }}** tab and choose
   **Add a summary at the top**. {{ brand }} reads the whole document and shows a short
-  paragraph at the top, under the first heading if the document starts with one, of any
+  summary at the top, under the first heading if the document starts with one, of any
   level (on the first slide in Slides).
   The whole text is sent to the AI model your administrator configured, except code,
   images, web addresses and embedded blocks, which are left out (tables are sent as plain text). Ask for
-  a change such as "shorter" in the box below the summary. **Accept** adds the paragraph as
-  one step and **Undo** removes it. If the document already starts with a summary, {{ brand }}
-  says so and adds nothing. Documents over about 16,000 characters are refused: select a
+  a change in the box below the summary, such as "shorter", "as three bullet points" or
+  "in English". **Accept** adds the summary as one step and **Undo** removes it. Documents over about 16,000 characters are refused: select a
   part and use the selection actions instead. The request counts against the same daily limit.
   To add a drawing, open the **{{ brand }}** tab and choose **Diagram**. Describe what to draw in the box, for
   example "diagram of a steam engine", or select text first to turn it into a diagram. {{ brand }}
@@ -210,6 +209,11 @@ goes away when you publish or discard the working copy.
   end of the document if you had no cursor in the text) and **Undo** removes it. Your selection is never replaced.
   Your request, the selected text and up to 2,000 characters of the text around the insertion point
   are sent to the AI model your administrator configured, and the request counts against the same daily limit.
+  {{ brand }} draws what you ask for, in the style you ask for: a plain diagram, a colourful illustration with gradients, patterns, soft
+  shadows or textures, whatever the request describes. She refuses only what could harm a reader of the page: a drawing
+  cannot contain scripts, animation or event handlers, and cannot load anything from outside itself, so no external images,
+  links or fonts inside a drawing; a drawing that is too large or too heavy to display (too many elements or very
+  expensive effects) is refused too.
   A drawing in the editor is shown as a picture; to change it, delete it and ask again.
   The box in the **{{ brand }}** tab sends whatever you type, with or without selected text. {{ brand }} decides what you meant:
   she answers a question about the document, rewrites the selected text, adds new text, or
@@ -222,7 +226,18 @@ goes away when you publish or discard the working copy.
   diagram counts as two requests, except when you plainly ask for a drawing ("draw a diagram of ..."), which counts as one and is faster. If a drawing comes back invalid, Agnes draws it once more, and that second attempt counts as one more request. The box empties when you send; if the request is refused, your text comes back into the box. To
   change the whole document, select the part you want changed and ask again. When a rewrite
   would change the structure of the selected text, **Insert below the selection** adds it
-  under the selection and **Copy text** copies it.
+  under the selection and **Copy text** copies it. A selection inside one paragraph is
+  replaced by one paragraph; to get a list or a table, ask {{ brand }} to add it as new text.
+  {{ brand }} writes what you ask for: a rewrite in any tone, a translation, headings,
+  lists, tables, code blocks, and links or images at addresses you give it or the document
+  already uses. It refuses a few things, always with nothing changed (the request still
+  counts against your daily limit): raw HTML, front matter, footnotes and diagram blocks,
+  which the editor cannot keep safely; a link or image address you did not write and the
+  document does not already use, so text read from the document can never send your readers
+  somewhere you did not choose; links that are not web or mail addresses; hidden control and
+  text-direction characters, which can make text say something other than what it shows; and
+  a horizontal rule on a Slides page, where it would start a new slide. An answer of more than
+  about 20,000 characters is refused as too long.
 - **Page.** **Page** sets how the document looks when it is read: the font of the
   headings and of the body text and the width of the page (**Normal**, **Wide**
   or **Full**). Each font menu offers **Default** (it names the font it resolves to:

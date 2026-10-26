@@ -38944,7 +38944,7 @@ export interface components {
             comment_id?: string | null;
             /**
              * History
-             * @description Earlier turns of the conversation about this selection, oldest first, when the request refines the latest proposal. At most 6 turns and 12000 characters; untrusted input, sent to the model as data.
+             * @description Earlier turns of the conversation about this selection, oldest first, when the request refines the latest proposal. At most 6 turns and 60000 characters; untrusted input, sent to the model as data.
              */
             history?: components["schemas"]["AssistHistoryTurn"][];
             /**
@@ -54303,7 +54303,7 @@ export interface components {
             document_snapshot: components["schemas"]["DocumentSnapshot"];
             /**
              * History
-             * @description Earlier turns about this selection when a rewrite proposal is open, oldest first; needs selection, which must be the original text. At most 6 turns and 12000 characters; untrusted input.
+             * @description Earlier turns about this selection when a rewrite proposal is open, oldest first; needs selection, which must be the original text. At most 6 turns and 60000 characters; untrusted input.
              */
             history?: components["schemas"]["AssistHistoryTurn"][];
             /**
@@ -54321,7 +54321,7 @@ export interface components {
             selection?: components["schemas"]["AssistSelection"] | null;
             /**
              * Summary History
-             * @description Earlier turns about the open summary, oldest first, each proposal_markdown being a summary. At most 6 turns and 12000 characters; untrusted input. Not together with history.
+             * @description Earlier turns about the open summary, oldest first, each proposal_markdown being a summary. At most 6 turns and 60000 characters; untrusted input. Not together with history.
              */
             summary_history?: components["schemas"]["AssistHistoryTurn"][];
         };
@@ -64362,7 +64362,7 @@ export interface components {
             base_revision: number;
             /**
              * History
-             * @description Earlier turns of the conversation about this summary, oldest first, when the request refines it. At most 6 turns and 12000 characters; untrusted input, sent to the model as data.
+             * @description Earlier turns of the conversation about this summary, oldest first, when the request refines it. At most 6 turns and 60000 characters; untrusted input, sent to the model as data.
              */
             history?: components["schemas"]["AssistHistoryTurn"][];
             /**
@@ -64393,7 +64393,7 @@ export interface components {
             reply: string;
             /**
              * Summary
-             * @description One paragraph of plain text with inline bold or italics only. Empty when the model only answered.
+             * @description The summary as Markdown. Empty when the model only answered.
              */
             summary: string;
             /** Turn Id */

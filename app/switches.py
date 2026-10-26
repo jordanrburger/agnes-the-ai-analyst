@@ -2460,13 +2460,14 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Every signed-in person reads everyone's rows of `agnes_sessions` in the agnes-usage package (one row "
-            "per session: who, when it started and ended, active time, message and tool counts, main model and "
-            "tokens), except the sessions their owner marked private, on `agnes query`, the MCP `query` tool, "
-            "`/api/query`, its dry run and the table sample. `agnes_telemetry`, `agnes_turns`, `agnes_llm_calls`, "
-            "the audit log, issue reports, extraction and ingest runs and every transcript stay each person's own, "
-            "and chat agents, channels and service accounts keep their own scope. Who sees the table at all is "
-            "still the agnes-usage package grant. Off: a non-admin reads only their own sessions."
+            "Adds `agnes_sessions_everyone` to the agnes-usage package: every signed-in person reads everyone's "
+            "sessions there (one row per session: who, when it started and ended, active time, message and tool "
+            "counts, main model and tokens), except the sessions their owner marked private, on `agnes query`, the "
+            "MCP `query` tool, `/api/query`, its dry run, the table sample and the catalog. `agnes_sessions`, "
+            "`agnes_telemetry`, `agnes_turns`, `agnes_llm_calls`, the audit log, issue reports, extraction and "
+            "ingest runs and every transcript stay each person's own, and chat agents, channels and service "
+            "accounts do not get the table. Who sees it at all is still the agnes-usage package grant. "
+            "Off: the table is hidden and a query on it is refused."
         ),
     ),
     Switch(
@@ -2576,10 +2577,12 @@ SWITCHES: tuple[Switch, ...] = (
             "browser session) is filtered by every policy like an analyst, the same way a `surface='stack'` "
             "token already is, on `/api/query` and its dry run, `/api/v2/sample`, `/api/v2/scan`, "
             "`/api/v2/schema`, snapshots, the catalog preview and `GET /api/me/effective-access`; the "
-            "same person also loses the full-surface admin reading of the usage tables and hidden data "
-            "packages for that request. Bearer requests without a cookie "
-            "and background jobs stay elevated. Table visibility (which tables the admin sees at all) and "
-            "the admin policy preview endpoints do not follow the pause. Off: the bypass follows Admin "
+            "same person also loses the full-surface admin reading of the usage tables, hidden data "
+            "packages and other people's collections for that request, sees only the tables and "
+            "marketplace plugins their groups reach, and holds decision rights only through their groups "
+            "(every read path asks the one `admin_reach` decision). Bearer requests without a cookie "
+            "and background jobs stay elevated. Admin pages, curation, the pause toggle and the admin "
+            "policy preview endpoints do not follow the pause. Off: every path follows Admin "
             "membership and the credential surface alone. Read on every request."
         ),
     ),

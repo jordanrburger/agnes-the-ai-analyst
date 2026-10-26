@@ -201,33 +201,38 @@ describe('where the summary goes', () => {
     expect(text.indexOf('# Intro')).toBeLessThan(text.indexOf(SUMMARY))
   })
 
-  it('refuses a position that is not a block boundary or more than one paragraph', () => {
+  it('refuses a position that is not a block boundary and an empty summary', () => {
     const editor = open('# Plan\n\nText.\n')
     expect(insertSummary(editor, 3, SUMMARY, editorExtensions)).toBe('refused')
-    expect(insertSummary(editor, 0, `${SUMMARY}\n\nTwo.`, editorExtensions)).toBe('refused')
-    expect(insertSummary(editor, 0, '# Heading', editorExtensions)).toBe('refused')
     expect(insertSummary(editor, 0, '   ', editorExtensions)).toBe('refused')
   })
 })
 
 describe('what the editor will insert', () => {
-  it('refuses links, images, strikethrough and other formatting a summary may not hold', () => {
+  it('accepts a summary of two paragraphs and a list, links and code the person asked for', () => {
     const editor = open('# Plan\n\nText.\n')
     const position = summaryPosition(editor.state.doc)
-    for (const bad of [
-      '[x](javascript:alert(1))',
-      '[x](https://example.com)',
-      '![a](b)',
-      '~struck~ words',
-      '`code` words',
-      '# Heading',
-    ]) {
+    const summary = [
+      'First **point** with a [link](https://example.com) and `code`.',
+      '',
+      'Second paragraph.',
+      '',
+      '- one',
+      '- two',
+    ].join('\n')
+    expect(insertSummary(editor, position, summary, editorExtensions)).toBe('applied')
+    const names: string[] = []
+    editor.state.doc.forEach((node) => names.push(node.type.name))
+    expect(names).toEqual(['heading', 'paragraph', 'paragraph', 'bulletList', 'paragraph'])
+  })
+
+  it('still refuses what the editor cannot keep and leaves the document untouched', () => {
+    const editor = open('# Plan\n\nText.\n')
+    const position = summaryPosition(editor.state.doc)
+    for (const bad of ['A <b>bold</b> claim.', 'Costs &copy; more', 'A note[^1]\n\n[^1]: text']) {
       expect(insertSummary(editor, position, bad, editorExtensions)).toBe('refused')
     }
     expect(serializeBody(editor)).toBe('# Plan\n\nText.\n')
-    expect(
-      insertSummary(editor, position, 'Plain **bold** and *italic* words.', editorExtensions),
-    ).toBe('applied')
   })
 
   it('puts the summary under the title even when the page starts with an empty line', () => {

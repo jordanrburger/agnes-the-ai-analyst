@@ -55,6 +55,22 @@ def test_ids_are_prefixed_per_insert_and_references_follow():
     assert set(re.findall(r'id="([^"]+)"', first)).isdisjoint(re.findall(r'id="([^"]+)"', second))
 
 
+def test_every_new_reference_kind_is_rewritten_with_the_ids():
+    svg = next(entry["svg"] for entry in CASES if entry["name"].startswith("an illustration with"))
+    first = diagram_svg.sanitize_svg(svg, prefix="dAAAA1111")
+    second = diagram_svg.sanitize_svg(svg, prefix="dBBBB2222")
+    ids = set(re.findall(r'\bid="([^"]+)"', first))
+    references = set(re.findall(r"url\(#([^)]+)\)", first)) | set(re.findall(r'href="#([^"]+)"', first))
+    assert len(references) >= 6 and references <= ids
+    assert ids.isdisjoint(re.findall(r'\bid="([^"]+)"', second))
+
+
+def test_a_prefix_that_would_outgrow_the_browser_id_limit_is_refused():
+    with pytest.raises(diagram_svg.DiagramRejected):
+        diagram_svg.sanitize_svg(SVG, prefix="d" * 10)
+    assert diagram_svg.sanitize_svg(SVG, prefix="d" * 9)
+
+
 def test_two_diagrams_without_a_given_prefix_get_different_ids():
     one = diagram_svg.build_figure("A", SVG)
     two = diagram_svg.build_figure("B", SVG)
@@ -97,3 +113,39 @@ def test_server_outputs_are_the_committed_fixture_the_browser_check_reads():
         figure = diagram_svg.build_figure(CAPTION, expand(entry), prefix="dtest0000")
         assert figure == OUTPUTS[entry["name"]], entry["name"]
         assert not re.search(r"\n[ \t]*\n", figure), entry["name"]
+
+
+class _Native:
+    _model = "claude-opus-4-6"
+
+
+class _AutoMode:
+    _model = "claude-opus-4-6"
+
+    def _get_strategies(self):
+        return ["a", "b", "c"]
+
+
+def test_the_output_cap_keeps_a_minimal_drawing_within_the_daily_limit(monkeypatch):
+    from decimal import Decimal
+
+    from src.artifacts import editor_assistant as core
+    from src.artifacts import editor_assistant_diagram as diagram
+    from src.artifacts import editor_assistant_spend as spend
+
+    monkeypatch.setattr(spend, "daily_limit", lambda: Decimal(2))
+    size = core.encoded_size(diagram.SYSTEM_PROMPT, diagram.OUTPUT_SCHEMA, diagram.build_prompt("Draw a cat", "", ""))
+    caps = {}
+    for label, extractor in (("native", _Native()), ("auto", _AutoMode())):
+        cap = diagram.output_cap(extractor, extractor._model)
+        caps[label] = cap
+        assert diagram.MIN_OUTPUT_TOKENS <= cap <= diagram.MAX_OUTPUT_TOKENS
+        bound = spend.reservation_bound(
+            extractor._model,
+            size,
+            spend.worst_case_output_tokens(extractor, cap, diagram.MAX_ATTEMPTS),
+            spend.max_attempts(extractor, diagram.MAX_ATTEMPTS),
+        )
+        assert bound <= Decimal(2)
+    assert caps["native"] == diagram.MAX_OUTPUT_TOKENS
+    assert diagram.MIN_OUTPUT_TOKENS < caps["auto"] < diagram.MAX_OUTPUT_TOKENS
