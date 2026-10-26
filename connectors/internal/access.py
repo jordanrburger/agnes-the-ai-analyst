@@ -1530,6 +1530,7 @@ def execute_internal_query(
     shared_tables: frozenset[str] = frozenset(),
     withhold_transcript_derived: bool = False,
     withhold_transcript_columns: bool = False,
+    plan_only: bool = False,
 ) -> tuple[list[str], list[tuple], bool]:
     """Run a SELECT against per-request-scoped internal views.
 
@@ -1685,10 +1686,13 @@ def execute_internal_query(
     import duckdb
 
     from src.query_deadline import arm_query_deadline
-    from src.sql_error_context import error_without_prefix
+    from src.sql_error_context import error_without_prefix, explain
 
     deadline = arm_query_deadline(cursor, timeout_s)
     try:
+        if plan_only:
+            explain(cursor, wrapped)
+            return [], [], False
         rows, truncated = cursor_rows(cursor.execute(wrapped), limit, max_bytes)
         cols = [d[0] for d in cursor.description] if cursor.description else []
         return cols, rows, truncated

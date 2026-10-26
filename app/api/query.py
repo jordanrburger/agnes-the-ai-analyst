@@ -902,6 +902,101 @@ class QueryDryRunResponse(BaseModel):
     row_scope: dict | None = None
 
 
+def _principal_audit_fields(user) -> dict[str, object]:
+    if not isinstance(user, PRINCIPAL_TYPES):
+        return {}
+    return {
+        "principal": {
+            "kind": type(user).__name__,
+            "session_id": getattr(user, "session_id", None) or getattr(user, "chat_session_id", None),
+            **{
+                field: getattr(user, field, None)
+                for field in ("agent_id", "owner_user_id", "caller_user_id", "viewer_user_id")
+            },
+        }
+    }
+
+
+def _execute_internal_statement(
+    request: "QueryRequest",
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+    t0: float,
+    internal_refs: list[str],
+    *,
+    timeout_s: float | None = None,
+    plan_only: bool = False,
+) -> tuple[list[str], list[tuple], bool, bool, list[str]]:
+    from src.db import _get_state_dir
+
+    system_db_path = str(_get_state_dir() / "system.duckdb")
+    filter_user = user
+    # A Principal has no .get("id") — treat co-session / agent-session as non-admin
+    # for internal row-level filter. build_filter_clause expects a dict
+    # so pass a shim when user is a principal (mirrors v2_sample.py:131-137).
+    # The shim id "session.none" passes the safe-identifier regex but never
+    # matches a real user_id; the email local-part "session.none" similarly
+    # passes the username regex but matches no real session. Together the
+    # filter yields zero rows for every internal table — correct behaviour
+    # (co-sessions should not see any single user's internal rows).
+    is_admin = is_unrestricted_admin(user, conn)
+    scoped_refs = _scoped_internal_refs(user, conn, internal_refs)
+    shared_refs = [ref for ref in internal_refs if internal_rows_shared(user, ref, conn)]
+    if isinstance(user, PRINCIPAL_TYPES):
+        filter_user = {"id": "session.none", "email": "session.none@internal"}
+
+    def _refused(refusal: str, detail: str, *, error: str | None = None) -> HTTPException:
+        params: dict[str, object] = {
+            "internal_tables": internal_refs,
+            "is_admin": is_admin,
+            "refusal": refusal,
+            "duration_ms": int((time.monotonic() - t0) * 1000),
+            **_principal_audit_fields(user),
+        }
+        if error is not None:
+            params["error"] = error
+        if plan_only:
+            params.update(sql_hash=hash_args(request.sql or ""), engine="duckdb")
+            first_table = _first_table_from_sql(request.sql)
+            resource = f"table:{first_table}" if first_table else "adhoc"
+        else:
+            params["sql_hash"] = hashlib.sha256((request.sql or "").encode("utf-8", "surrogatepass")).hexdigest()
+            resource = "table:" + ",".join(internal_refs)
+        log_safe(
+            user_id=_identity_for_audit(user)[0],
+            action=_audit_action(plan_only, "query.internal"),
+            resource=resource[:256],
+            params=params,
+            result="error.400",
+            client_kind=client_kind_from_user(user),
+        )
+        return HTTPException(status_code=400, detail=detail)
+
+    try:
+        columns, rows, truncated = execute_internal_query(
+            system_db_path=system_db_path,
+            user=filter_user,
+            is_admin=is_admin,
+            sql=request.sql,
+            limit=request.limit,
+            timeout_s=timeout_s,
+            max_bytes=max_result_bytes(),
+            unscoped_tables=frozenset(internal_refs).difference(scoped_refs, shared_refs),
+            shared_tables=frozenset(shared_refs),
+            withhold_transcript_derived=internal_transcript_derived_withheld(user, conn),
+            withhold_transcript_columns=not reads_transcript_derived(user, conn),
+            plan_only=plan_only,
+        )
+    except InternalAccessError as exc:
+        raise _refused("internal_access", f"Internal query rejected: {exc}")
+    except duckdb.InterruptException as exc:
+        interrupted = f"Query error: {interrupted_reason()}"
+        raise _refused("interrupted", interrupted, error=interrupted) from exc
+    except duckdb.Error as exc:
+        raise _refused("duckdb_error", f"DuckDB error: {exc}")
+    return columns, rows, truncated, is_admin, scoped_refs
+
+
 def _run_internal_query(
     request: "QueryRequest",
     user: dict,
@@ -918,47 +1013,10 @@ def _run_internal_query(
     user SQL, and writes an audit row. Errors are converted to 400 with
     a hint that points at ``agnes catalog`` for the registered ids.
     """
-    from src.db import _get_state_dir
-
-    system_db_path = str(_get_state_dir() / "system.duckdb")
+    columns, rows, truncated, is_admin, scoped_refs = _execute_internal_statement(
+        request, user, conn, t0, internal_refs, timeout_s=timeout_s
+    )
     audit_user_id, _audit_email = _identity_for_audit(user)
-    filter_user = user
-    # A Principal has no .get("id") — treat co-session / agent-session as non-admin
-    # for internal row-level filter. build_filter_clause expects a dict
-    # so pass a shim when user is a principal (mirrors v2_sample.py:131-137).
-    # The shim id "session.none" passes the safe-identifier regex but never
-    # matches a real user_id; the email local-part "session.none" similarly
-    # passes the username regex but matches no real session. Together the
-    # filter yields zero rows for every internal table — correct behaviour
-    # (co-sessions should not see any single user's internal rows).
-    is_admin = is_unrestricted_admin(user, conn)
-    scoped_refs = _scoped_internal_refs(user, conn, internal_refs)
-    shared_refs = [ref for ref in internal_refs if internal_rows_shared(user, ref, conn)]
-    if isinstance(user, PRINCIPAL_TYPES):
-        filter_user = {"id": "session.none", "email": "session.none@internal"}
-    try:
-        columns, rows, truncated = execute_internal_query(
-            system_db_path=system_db_path,
-            user=filter_user,
-            is_admin=is_admin,
-            sql=request.sql,
-            limit=request.limit,
-            timeout_s=timeout_s,
-            max_bytes=max_result_bytes(),
-            unscoped_tables=frozenset(internal_refs).difference(scoped_refs, shared_refs),
-            shared_tables=frozenset(shared_refs),
-            withhold_transcript_derived=internal_transcript_derived_withheld(user, conn),
-            withhold_transcript_columns=not reads_transcript_derived(user, conn),
-        )
-    except InternalAccessError as exc:
-        raise HTTPException(status_code=400, detail=f"Internal query rejected: {exc}")
-    except duckdb.InterruptException as exc:
-        interrupted = HTTPException(status_code=400, detail=f"Query error: {interrupted_reason()}")
-        _audit_query_http_error(user, request.sql, interrupted, t0, action="query.internal", delegated=False)
-        raise interrupted from exc
-    except duckdb.Error as exc:
-        raise HTTPException(status_code=400, detail=f"DuckDB error: {exc}")
-
     serializable = [
         [str(v) if v is not None and not isinstance(v, (int, float, bool, str)) else v for v in row] for row in rows
     ]
@@ -969,15 +1027,7 @@ def _run_internal_query(
         "rows_returned": len(serializable),
         "duration_ms": int((time.monotonic() - t0) * 1000),
     }
-    if isinstance(user, PRINCIPAL_TYPES):
-        params["principal"] = {
-            "kind": type(user).__name__,
-            "session_id": getattr(user, "session_id", None) or getattr(user, "chat_session_id", None),
-            **{
-                field: getattr(user, field, None)
-                for field in ("agent_id", "owner_user_id", "caller_user_id", "viewer_user_id")
-            },
-        }
+    params.update(_principal_audit_fields(user))
     log_safe(
         user_id=audit_user_id,
         action="query.internal",
@@ -2372,11 +2422,14 @@ def _catalog_request_prelude(
                     f"table {rid!r} in a single SELECT (v1 limitation).",
                 )
         if dry_run:
+            *_planned, scoped_refs = _execute_internal_statement(
+                request, user, conn, _t0, internal_refs, timeout_s=timeout_s, plan_only=True
+            )
             report = QueryDryRunResponse(
                 engine="duckdb",
                 estimated_bytes_note=_DRY_RUN_NOTE_LOCAL,
                 rewritten_sql=request.sql,
-                row_scope=_internal_row_scope(_scoped_internal_refs(user, conn, internal_refs)),
+                row_scope=_internal_row_scope(scoped_refs),
             )
             _audit_dry_run(user, request.sql, report, _t0)
             return request, sql_lower, QueryResult.planned(report, _t0)
