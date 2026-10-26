@@ -62,9 +62,11 @@ from typing import Any
 from uuid import uuid4
 
 from src.artifacts import certified_entries, provenance, reader_params, result_records, verified_metrics
+from src.artifacts.data_reads import read_fresh
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import HARD_MAX_ROWS, Manifest, parse_manifest, validate_manifest
 from src.product_events import emit as product_events
+from src.request_memo import memoized
 from src.semantic.metric_compiler import CompileError
 from src.source_access import bq_references
 
@@ -81,41 +83,6 @@ _LAPSE_TEXT = {
     ),
     **certified_entries.LAPSE_TEXT,
 }
-
-
-_REQUEST_MANIFESTS: contextvars.ContextVar[dict[tuple, Manifest] | None] = contextvars.ContextVar(
-    "artifact_data_request_manifests", default=None
-)
-
-
-@contextlib.contextmanager
-def request_reads() -> Iterator[None]:
-    from src.table_registry_read_scope import table_registry_read_scope
-
-    if _REQUEST_MANIFESTS.get() is not None:
-        yield
-        return
-    token = _REQUEST_MANIFESTS.set({})
-    try:
-        with table_registry_read_scope():
-            yield
-    finally:
-        _REQUEST_MANIFESTS.reset(token)
-
-
-def _reads_fresh(method: Callable[..., Any]) -> Callable[..., Any]:
-    @functools.wraps(method)
-    def fresh(*args: Any, **kwargs: Any) -> Any:
-        from src.table_registry_read_scope import table_registry_fresh_reads
-
-        token = _REQUEST_MANIFESTS.set(None)
-        try:
-            with table_registry_fresh_reads():
-                return method(*args, **kwargs)
-        finally:
-            _REQUEST_MANIFESTS.reset(token)
-
-    return fresh
 
 
 def _aware(value: Any) -> datetime | None:
@@ -238,13 +205,8 @@ class LiveDataService:
         ``remote`` and ``remote_allowed`` can be switched off while the
         bundle — immutable by design — keeps saying what it said.
         """
-        manifests = _REQUEST_MANIFESTS.get()
-        if manifests is None:
-            return self._load_manifest(artifact)
-        key = (artifact["id"], artifact.get("head_version"), bool(artifact.get("remote_allowed")))
-        if key not in manifests:
-            manifests[key] = self._load_manifest(artifact)
-        return manifests[key]
+        key = ("artifact_manifest", artifact["id"], artifact.get("head_version"), bool(artifact.get("remote_allowed")))
+        return memoized(key, lambda: self._load_manifest(artifact))
 
     def _load_manifest(self, artifact: dict) -> Manifest:
         raw = self._stored_manifest(artifact)
@@ -570,7 +532,7 @@ class LiveDataService:
         due = self._auto_refresh_due(artifact, manifest, rows, datetime.now(UTC))
         return [q.name for q in manifest.queries if q.name in due]
 
-    @_reads_fresh
+    @read_fresh
     def refresh_shared(
         self,
         artifact: dict,
@@ -789,7 +751,7 @@ class LiveDataService:
             "refreshed": True,
         }
 
-    @_reads_fresh
+    @read_fresh
     def refresh_viewer(self, artifact: dict, *, viewer: dict, http_request: Any = None) -> dict:
         run_started = time.perf_counter()
         self._require_mode(artifact, "viewer")
@@ -2303,4 +2265,4 @@ def live_data_service() -> LiveDataService:
     )
 
 
-__all__ = ["REFRESH_JOB_KIND", "LiveDataService", "live_data_service", "request_reads"]
+__all__ = ["REFRESH_JOB_KIND", "LiveDataService", "live_data_service"]

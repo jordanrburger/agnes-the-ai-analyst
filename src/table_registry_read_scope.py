@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import contextvars
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from typing import Any
 
 _MEMOIZED_READS = frozenset(
@@ -21,21 +21,20 @@ _scope: contextvars.ContextVar[dict[Any, Any] | None] = contextvars.ContextVar(
 
 
 @contextmanager
-def table_registry_read_scope() -> Iterator[None]:
-    token = _scope.set({})
+def _scoped(memo: dict[Any, Any] | None) -> Iterator[None]:
+    token = _scope.set(memo)
     try:
         yield
     finally:
         _scope.reset(token)
 
 
-@contextmanager
-def table_registry_fresh_reads() -> Iterator[None]:
-    token = _scope.set(None)
-    try:
-        yield
-    finally:
-        _scope.reset(token)
+def table_registry_read_scope() -> AbstractContextManager[None]:
+    return _scoped({})
+
+
+def table_registry_fresh_reads() -> AbstractContextManager[None]:
+    return _scoped(None)
 
 
 def within_read_scope(repo: Any) -> Any:

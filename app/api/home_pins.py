@@ -11,6 +11,7 @@ from app.api.artifacts_models import ArtifactQueryResult
 from app.artifacts import access as pub_access
 from app.artifacts.access import human_id
 from app.auth.dependencies import get_current_user, require_person_credential
+from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.errors import ArtifactError
 from src.audit_helpers import log_safe
 from src.models.home_pins import HOME_PIN_LIMIT
@@ -168,20 +169,18 @@ def _last_value(user: Any, pin: HomePin, request: Request) -> ArtifactQueryResul
 
 
 @router.get("/pins", response_model=HomePinList)
+@read_once_per_request
 def list_pins(
     request: Request,
     with_values: bool = Query(False, description="Also return each available pin's last stored result."),
     user: Any = Depends(get_current_user),
     svc: Any = Depends(_service),
 ) -> HomePinList:
-    from src.artifacts.live_data import request_reads
-
-    with request_reads():
-        out = _pin_list(user, _repo().list_for_user(human_id(user)))
-        if with_values:
-            for pin in out.pins:
-                if pin.available:
-                    pin.last_value = _last_value(user, pin, request)
+    out = _pin_list(user, _repo().list_for_user(human_id(user)))
+    if with_values:
+        for pin in out.pins:
+            if pin.available:
+                pin.last_value = _last_value(user, pin, request)
     return out
 
 

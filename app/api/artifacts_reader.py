@@ -103,6 +103,7 @@ from app.artifacts.reader_auth import (
     view_as_refresh_refused,
 )
 from src.artifacts import covers, usage_telemetry, verified_metrics
+from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.errors import ArtifactError, NotFound, StoreUnavailable
 from src.artifacts.secrets import (
     DEFAULT_COOKIE_TTL_SECONDS,
@@ -3241,6 +3242,7 @@ def _viewer_hold(ctx: DataContext) -> dict | None:
 
 
 @router.get("/p/{share_id}/data", dependencies=[Depends(_require_host_scope)])
+@read_once_per_request
 def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
     """What this document may ask for, and how fresh it currently is.
 
@@ -3248,11 +3250,8 @@ def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
     and descriptions, never rows) but carries none of this reader's cached
     state — not even a row count — plus ``held`` with the reason the reader
     chrome shows."""
-    from src.artifacts.live_data import request_reads
-
     hold = _viewer_hold(ctx)
-    with request_reads():
-        manifest = live.manifest_for(ctx.artifact, viewer=None if hold else ctx.user)
+    manifest = live.manifest_for(ctx.artifact, viewer=None if hold else ctx.user)
     if hold or ctx.user is None or view_as_refresh_refused(ctx.artifact, ctx.claims):
         # A public-snapshot reader reads; it never refreshes. Nor does a
         # view-as session on a shared snapshot (read-only by design), nor a
@@ -3321,6 +3320,7 @@ def data_token_renew(request: Request, share_id: str) -> Response:
 
 
 @router.get("/p/{share_id}/data/{name}", dependencies=[Depends(_require_host_scope)])
+@read_once_per_request
 def data_snapshot(name: str, ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
     """One query's current result.
 
@@ -3333,10 +3333,7 @@ def data_snapshot(name: str, ctx: DataContext = _DATA_READ, live=_LIVE) -> Respo
         from src.artifacts.code_review import hold_error
 
         raise hold_error(hold)
-    from src.artifacts.live_data import request_reads
-
-    with request_reads():
-        snapshot = live.snapshot(ctx.artifact, name, viewer=ctx.user)
+    snapshot = live.snapshot(ctx.artifact, name, viewer=ctx.user)
     if snapshot is None:
         if (ctx.artifact.get("data_mode") or "none") == "viewer":
             raise ArtifactError("refresh_required", 409, "this query has not been run for you yet")
@@ -3664,6 +3661,7 @@ def _viewer_numbers(live: Any, runs: Any, ctx: ReaderContext, request: Request, 
 
 
 @router.get("/p/{share_id}/numbers", dependencies=[Depends(_require_host_scope)])
+@read_once_per_request
 def numbers(
     request: Request,
     ctx: ReaderContext = _READ,
@@ -3690,20 +3688,17 @@ def numbers(
         raise ArtifactError("navigation_required", 403, "open this page from the document menu; scripts cannot read it")
     if ctx.actor is None or ctx.user is None:
         raise ArtifactError("sign_in_required", 403, "sign in to this Agnes instance to check the numbers")
-    from src.artifacts.live_data import request_reads
-
     artifact = ctx.artifact
     items: list[dict] = []
     data_mode = artifact.get("data_mode") or "none"
-    with request_reads():
-        if data_mode == "shared":
-            require_audience(artifact)
-            if result:
-                items = [runs.numbers_item(artifact, result, ctx.user)]
-            else:
-                items = [_numbers_item(live, ctx, query) for query in live.manifest(artifact).queries]
-        elif data_mode == "viewer":
-            items = _viewer_numbers(live, runs, ctx, request, result)
+    if data_mode == "shared":
+        require_audience(artifact)
+        if result:
+            items = [runs.numbers_item(artifact, result, ctx.user)]
+        else:
+            items = [_numbers_item(live, ctx, query) for query in live.manifest(artifact).queries]
+    elif data_mode == "viewer":
+        items = _viewer_numbers(live, runs, ctx, request, result)
     for item in items:
         item.setdefault("mode", data_mode)
         if result:
