@@ -6201,7 +6201,7 @@ credential-provisioning exemption in CONTRIBUTING.md.
   Jinja/SPA page (#3132); readable by an admin on a credential whose surface
   is `all`, a grant on any parent data package, or the table being in the
   caller's stack (a `surface='stack'` admin token is held to its stack).
-  403 `not_shared:table:<name>` on no access, 404 on an unknown id.
+  403 `not_shared:table:<table_id>` on no access, 404 on an unknown id.
   `exempt:ui_support` audit posture — web-page-only, no CLI/MCP surface.
 
 ### `/api/certified-queries` — Certified queries
@@ -7846,7 +7846,7 @@ declaration whose app row is gone. Caps (`tables_max_tables_per_app`,
 
 - /api/data-packages/{slug} — readable by an admin on a credential whose
   surface is `all` or by a grant on the package; 403
-  `not_shared:data package:<name>` otherwise. A draft package answers 404 to
+  `not_shared:data package:<slug>` otherwise. A draft package answers 404 to
   everyone else, as on `/catalog/p/{slug}`.
 - /api/data-packages/{slug}/detail — typed JSON sibling of the
   `/catalog/p/{slug}` Jinja/SPA page (#3132), behind the same gate as

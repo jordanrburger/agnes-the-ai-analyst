@@ -425,6 +425,35 @@ The `path_template` argument is a Python format string resolved against the requ
 
 Admin short-circuits both helpers — admins never need explicit grants.
 
+### Exists but not shared: what a refused caller learns
+
+A member who opens a table, data package, memory domain or data app that
+exists but is not shared with them gets 403 `not_shared:<kind>:<id>`, and an
+unknown one gets 404 (`table_not_found`, `data_package_not_found`,
+`memory_domain_not_found`, `data_app_not_found`). The routes are
+`GET /api/catalog/tables/{table_id}`, `GET /api/data-packages/{slug}` and
+`/detail`, and the pages `/catalog/t/{id}`, `/catalog/p/{slug}`,
+`/memory/d/{slug}` and `/apps/detail/{slug}`, which render the 403 as the
+"Not shared with you yet" page with a request the member copies to an admin.
+
+Telling the two apart is intended: it is what lets a member who followed a
+shared link ask for access. The detail carries only the id or slug the caller
+sent, never the object's name, so a guessed id confirms that the object exists
+and nothing more. `GET /api/memory/domains/{slug}` (403
+`access_denied:memory_domain:<slug>`), `GET /api/chat/citation` with
+`kind=table` (403 naming the cited id, 200 with `status: missing` for an
+unregistered one), `POST /api/stack/artefacts/{corpus_id}`
+(403 `no_access`, 404 `artefact_not_found`) and `GET /api/v2/schema/{table_id}`
+with the MCP `schema` and `describe` tools and `agnes schema` (403 "not in
+your stack", 404 not found) draw the same line. A non-admin who opens
+`/admin/data-packages/{pkg_id}` gets a link to the package's catalog page only
+when they can read the package.
+
+`POST /api/query`, `/api/data/{table_id}/check-access`,
+`/api/catalog/profile/{table_name}`, `/api/collections/{collection_id}` and the
+MCP `effective_access` tool answer an object the caller may not read and a
+missing one the same way.
+
 ### Content exemption: personal Memory Notes
 
 The first content exemption from the Admin short-circuit, and a deliberate
