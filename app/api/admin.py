@@ -6942,6 +6942,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "agnes update."
             ),
         },
+        "agnes_private_everywhere": {
+            "kind": "bool",
+            "default": _flag_default("features", "agnes_private_everywhere", False),
+            "hint": (
+                "Install /agnes-private in the Claude Code user configuration so a session "
+                "can be marked private in any folder. OFF by default: the command stays in "
+                "the workspace folder only. The CLI learns the value from the "
+                "X-Agnes-Accepts header on its next agnes update."
+            ),
+        },
         "mcp_fast_start_windows": {
             "kind": "bool",
             "default": _flag_default("features", "mcp_fast_start_windows", False),
@@ -7071,6 +7081,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "artifact_static_previews", False),
             "hint": (
                 "Show artifact cards in the list as the cover image or a placeholder, without a live preview. "
+                "OFF by default. Takes effect on the next request."
+            ),
+        },
+        "artifact_reader_parameters": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_reader_parameters", False),
+            "hint": (
+                "Let readers pick values, such as a date range, for artifact SQL entries that declare parameters. "
                 "OFF by default. Takes effect on the next request."
             ),
         },

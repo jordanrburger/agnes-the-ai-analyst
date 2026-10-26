@@ -438,6 +438,13 @@ class _AttachmentPlan:
     part_limit: int = 0
 
 
+class _TurnStop:
+    def __init__(self) -> None:
+        self.task: asyncio.Task
+        self.closed = False
+        self.settling = False
+
+
 _CONTINUE_DELIVERY_TEXT = "[Agnes: continuing delivery of a large attachment]"
 
 _MAX_AUTO_CONTINUATION_STREAK = 40
@@ -644,6 +651,7 @@ class KaiEngineHandle:
         #: asked for, so it must not surface as an error card (the runner eats
         #: its interrupt exception for the same reason).
         self._stop_requested = False
+        self._turn_stop: _TurnStop | None = None
         self._interrupt_epoch = 0
         self._continuation_requested_epoch: int | None = None
         #: The caller's chat uploads directory, or None for a session that has
@@ -866,6 +874,8 @@ class KaiEngineHandle:
                 if any(tid == target for _, tid in self._pending_msgs):
                     self._dropped_turn_ids.add(target)
                 return
+            if self._turn_stop is not None and self._turn_stop.settling:
+                return
             if self._turn_task is not None and not self._turn_task.done():
                 self._stop_requested = True
                 self._interrupt_epoch += 1
@@ -875,7 +885,7 @@ class KaiEngineHandle:
                 self._pending_msgs = [
                     m for m in self._pending_msgs if not (m[0] == _CONTINUE_DELIVERY_TEXT and m[1] is None)
                 ]
-                self._spawn_side_task(self._post_stop())
+                self._request_turn_stop()
         elif kind == "approval_decision":
             request_id = str(frame.get("request_id", ""))
             decision = str(frame.get("decision", ""))
@@ -1223,6 +1233,50 @@ class KaiEngineHandle:
             logger.warning("kai engine handle: %s stop did not complete for %s", why, self._chat_id)
             return False
 
+    def _request_turn_stop(self) -> None:
+        current = self._turn_stop
+        if current is not None and (
+            current.closed
+            or current.settling
+            or not current.task.done()
+            or (not current.task.cancelled() and current.task.exception() is None and current.task.result())
+        ):
+            return
+        stop = _TurnStop()
+        stop.task = self._spawn_side_task(self._post_turn_stop(stop))
+        self._turn_stop = stop
+
+    async def _post_turn_stop(self, stop: _TurnStop) -> bool:
+        try:
+            token = await self._bearer()
+        except Exception:
+            logger.warning("kai engine handle: stop could not get a bearer for %s", self._chat_id, exc_info=True)
+            return False
+        if stop.closed:
+            return False
+        try:
+            return await asyncio.wait_for(self._post_stop(token), _STOP_BUDGET_SECONDS)
+        except Exception:
+            logger.warning("kai engine handle: stop did not complete for %s", self._chat_id)
+            return False
+
+    async def _settle_turn_stop(self) -> None:
+        stop = self._turn_stop
+        if stop is None:
+            return
+        stop.settling = True
+        try:
+            await asyncio.wait({stop.task}, timeout=_STOP_BUDGET_SECONDS)
+        finally:
+            stop.closed = True
+            if not stop.task.done():
+                stop.task.cancel()
+                await asyncio.wait({stop.task})
+            if not stop.task.cancelled():
+                stop.task.exception()
+            if self._turn_stop is stop:
+                self._turn_stop = None
+
     def _spawn_side_task(self, coro) -> asyncio.Task:
         task = asyncio.create_task(coro)
         self._side_tasks.add(task)
@@ -1261,13 +1315,14 @@ class KaiEngineHandle:
         if text == _CONTINUE_DELIVERY_TEXT:
             self._continuation_requested_epoch = None
         self._stop_requested = False
+        self._turn_stop = None
         self._running_turn_id = turn_id
         self._current_turn_is_continuation = text == _CONTINUE_DELIVERY_TEXT
         self._turn_task = asyncio.create_task(self._run_turn(text))
 
     # --- engine HTTP -----------------------------------------------------------
 
-    async def _post_stop(self) -> bool:
+    async def _post_stop(self, token: str | None = None) -> bool:
         """POST the stop. Returns whether the engine accepted it.
 
         The return is new, and only the human-timeout path reads it: every
@@ -1276,7 +1331,8 @@ class KaiEngineHandle:
         to tell the reader their turn stopped (Devin Review on #2484).
         """
         try:
-            token = await self._bearer()
+            if token is None:
+                token = await self._bearer()
             resp = await self._client.post(
                 f"{self._base_url}/api/chat/{self._engine_key}/stop",
                 headers={"Authorization": f"Bearer {token}"},
@@ -1616,6 +1672,12 @@ class KaiEngineHandle:
         return _AttachmentPlan(parts=parts, text=text, delivered=ship, reported_undeliverable=[], progress={})
 
     async def _run_turn(self, text: str) -> None:
+        try:
+            await self._run_turn_inner(text)
+        finally:
+            await self._settle_turn_stop()
+
+    async def _run_turn_inner(self, text: str) -> None:
         """One engine turn: POST the message, translate the SSE stream.
 
         Terminal discipline mirrors the runner: every path out of here emits
@@ -1672,6 +1734,9 @@ class KaiEngineHandle:
                 return
             while True:
                 token = await self._bearer()
+                if self._stop_requested:
+                    self._finish_turn(state, completion=COMPLETION_NOT_SUBMITTED)
+                    return
                 body = {
                     "id": self._engine_key,
                     "message": {
@@ -1714,6 +1779,8 @@ class KaiEngineHandle:
                         await resp.aread()
                         await self._emit_engine_refusal(state, resp)
                         return
+                    if self._stop_requested:
+                        await self._stop_within_budget("cancel-during-submit")
                     # The engine has the message, so the attachments on it are
                     # in the sandbox and the next turn need not re-send them.
                     # Recorded HERE and not where they were read: a turn that

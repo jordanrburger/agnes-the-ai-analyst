@@ -14432,14 +14432,16 @@ export interface paths {
         put?: never;
         /**
          * Create Filtered Run
-         * @description Run a verified-metric entry with the caller's own filters.
+         * @description Run a verified-metric entry with the caller's own filters, or a sql entry with the caller's own parameters.
          *
          *     `200` with the result when an identical run is cached; `202` with the
          *     `run_key` and `result_url` to poll when it was queued (`shared` mode) or is
          *     already in flight; `viewer` mode runs inline as the caller. Filters must be
          *     ones the entry (`reader_filters`), the approved contract and the metric
          *     owner's live policy all allow (`403 filter_not_allowed`); values are typed
-         *     and never coerced (`422 invalid_filters`). Counts against the artifact's and
+         *     and never coerced (`422 invalid_filters`). A sql entry that declares
+         *     parameters takes `params` instead (`422 invalid_parameter_value`,
+         *     `parameter_out_of_range`, `unexpected_parameter`). Counts against the artifact's and
          *     the data identity's hourly filtered-run budgets and the daily refresh cap
          *     (`429`); a cache hit or a wait on an in-flight run costs nothing.
          */
@@ -37451,6 +37453,13 @@ export interface components {
             max_rows?: number | null;
             /** Name */
             name: string;
+            /**
+             * Parameters
+             * @description Reader parameters a sql entry declares (name, type, default, min, max, allowed), with relative dates resolved for today; run the entry with your own values through `POST .../data/{name}/runs` `params`.
+             */
+            parameters?: {
+                [key: string]: unknown;
+            }[] | null;
             /** Refreshed At */
             refreshed_at?: string | null;
             /** Row Count */
@@ -37761,7 +37770,7 @@ export interface components {
             expires_at?: string | null;
             /**
              * Filters
-             * @description The effective filters and resolved time range.
+             * @description The effective filters and resolved time range, or the resolved parameters (`params`).
              */
             filters?: {
                 [key: string]: unknown;
@@ -37806,6 +37815,13 @@ export interface components {
              * @description Dimension -> value or list of values: strings, numbers, booleans or {"date": "YYYY-MM-DD"}. One type per key, no nulls, no duplicates, at most 8 keys and 100 values per key. Reader filters intersect the entry's own filters, never replace them.
              */
             filters?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Params
+             * @description For a sql entry that declares parameters: parameter name -> value, typed as declared. A date is "YYYY-MM-DD", "today" or {"days_ago": N}, resolved in UTC; values must lie within the declared min and max, and 'from' must not be after 'to'. Send at least one value; parameters left out take their defaults, and the defaults alone are the published result (GET .../data/{name}).
+             */
+            params?: {
                 [key: string]: unknown;
             } | null;
             /**
