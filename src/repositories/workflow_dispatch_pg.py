@@ -6,6 +6,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.repositories.workflow_approvals_pg import consume_in
+from src.repositories.workflow_locks import lock_run_chain_shared
 from src.workflows.errors import (
     ActivationInactive,
     AlreadyCompleted,
@@ -27,27 +28,13 @@ _UNKEYED_ATTEMPTS = 1
 _RETRYABLE_ATTEMPTS = 3
 
 
-def _lock_runs_shared(conn: Any, run_ids: list[str]) -> None:
-    conn.execute(
-        sa.text("SELECT id FROM workflow_runs WHERE id = ANY(CAST(:ids AS VARCHAR[])) ORDER BY id FOR SHARE"),
-        {"ids": run_ids},
-    ).all()
-    conn.execute(
-        sa.text(
-            "SELECT artifact_id FROM workflows WHERE artifact_id IN (SELECT artifact_id FROM workflow_runs "
-            "WHERE id = ANY(CAST(:ids AS VARCHAR[]))) ORDER BY artifact_id FOR SHARE"
-        ),
-        {"ids": run_ids},
-    ).all()
-
-
 def _lock_invocation_path(conn: Any, invocation_id: str) -> Any:
     run_id = conn.execute(
         sa.text("SELECT run_id FROM workflow_invocations WHERE id = :id"), {"id": invocation_id}
     ).scalar()
     if run_id is None:
         raise WorkflowError("no such invocation")
-    _lock_runs_shared(conn, [run_id])
+    lock_run_chain_shared(conn, run_id)
     return (
         conn.execute(sa.text("SELECT * FROM workflow_invocations WHERE id = :id FOR UPDATE"), {"id": invocation_id})
         .mappings()
@@ -155,18 +142,7 @@ class WorkflowDispatchPgRepository:
             )
             if head is None:
                 raise WorkflowError("no such invocation")
-            chain_ids = [
-                row[0]
-                for row in conn.execute(
-                    sa.text(
-                        "WITH RECURSIVE chain AS (SELECT id, parent_run_id FROM workflow_runs WHERE id = :run "
-                        "UNION ALL SELECT r.id, r.parent_run_id FROM workflow_runs r "
-                        "JOIN chain c ON r.id = c.parent_run_id) SELECT id FROM chain"
-                    ),
-                    {"run": head["run_id"]},
-                )
-            ]
-            _lock_runs_shared(conn, chain_ids)
+            chain_ids = lock_run_chain_shared(conn, head["run_id"])
             inv = (
                 conn.execute(
                     sa.text("SELECT * FROM workflow_invocations WHERE id = :id FOR UPDATE"), {"id": invocation_id}

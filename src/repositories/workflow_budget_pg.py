@@ -6,6 +6,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.repositories.workflow_locks import lock_run_chain_shared
 from src.workflows.errors import WorkflowError, new_id
 
 
@@ -28,6 +29,7 @@ class WorkflowBudgetPgRepository:
     ) -> str | None:
         reservation_id = new_id("wfb")
         with self._engine.begin() as conn:
+            lock_run_chain_shared(conn, run_id)
             conn.execute(
                 sa.text("SELECT pg_advisory_xact_lock(hashtext('workflow_budget:' || CAST(:root AS TEXT)))"),
                 {"root": root_run_id},

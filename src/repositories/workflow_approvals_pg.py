@@ -6,6 +6,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.repositories.workflow_locks import lock_run_chain_shared
 from src.workflows.errors import ApprovalClosed, NotEligible, PayloadConflict, new_id
 
 
@@ -24,6 +25,7 @@ def consume_in(
     authority_epoch: int,
     attempt_id: str | None,
 ) -> bool:
+    conn.execute(sa.text("SELECT id FROM workflow_approvals WHERE id = :id FOR UPDATE"), {"id": approval_id}).all()
     row = conn.execute(
         sa.text(
             "UPDATE workflow_approvals SET state = 'consumed', consumed_at = CURRENT_TIMESTAMP, "
@@ -70,6 +72,12 @@ class WorkflowApprovalsPgRepository:
         expires_at: datetime,
     ) -> tuple[dict[str, Any], bool]:
         with self._engine.begin() as conn:
+            owner_run = conn.execute(
+                sa.text("SELECT run_id FROM workflow_invocations WHERE id = :id"), {"id": invocation_id}
+            ).scalar()
+            if owner_run is None:
+                raise PayloadConflict("no such invocation")
+            lock_run_chain_shared(conn, owner_run)
             invocation = (
                 conn.execute(
                     sa.text(

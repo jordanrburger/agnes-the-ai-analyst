@@ -8,6 +8,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
+from src.repositories.workflow_locks import lock_run_chain_shared
 from src.workflows.dsl import MAX_NESTING_DEPTH
 from src.workflows.errors import (
     ActivationInactive,
@@ -157,6 +158,7 @@ class WorkflowRunsPgRepository:
         run_id = new_id("wfr")
         try:
             with self._engine.begin() as conn:
+                lock_run_chain_shared(conn, parent_run_id)
                 parent = (
                     conn.execute(
                         sa.text(

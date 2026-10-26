@@ -80,6 +80,14 @@ class WorkflowAuthorityPgRepository:
 
     def revoke_consent(self, consent_id: str, revoked_by: str) -> dict[str, Any] | None:
         with self._engine.begin() as conn:
+            owner_workflow = conn.execute(
+                sa.text("SELECT artifact_id FROM workflow_consents WHERE id = :id"), {"id": consent_id}
+            ).scalar()
+            if owner_workflow is None:
+                return None
+            conn.execute(
+                sa.text("SELECT 1 FROM workflows WHERE artifact_id = :id FOR UPDATE"), {"id": owner_workflow}
+            ).all()
             row = (
                 conn.execute(
                     sa.text(
