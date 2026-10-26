@@ -31,6 +31,8 @@ MCP_PATH = "/api/mcp/http/"
 MAX_OUTPUT_TOKENS = 16_000
 DEFAULT_MODEL = "claude-sonnet-5-5"
 TOOL_NAME_SERVER = "host"
+DEFER_TOOLS_ABOVE = 24
+CORE_TOOLS = frozenset({"catalog", "schema", "describe", "query", "metrics_list", "metric_get", "knowledge_search"})
 _ARGS_VALIDATOR = SchemaValidator(core_schema.dict_schema(core_schema.str_schema(), core_schema.any_schema()))
 _MCP_TIMEOUT = httpx2.Timeout(connect=10.0, read=600.0, write=60.0, pool=10.0)
 
@@ -199,8 +201,10 @@ class AgnesToolset(AbstractToolset[None]):
         return self._tools
 
     async def get_tools(self, ctx: RunContext[None]) -> dict[str, ToolsetTool[None]]:
+        listed = await self._list()
+        defer = len(listed) > DEFER_TOOLS_ABOVE and any(tool.name in CORE_TOOLS for tool in listed)
         out: dict[str, ToolsetTool[None]] = {}
-        for tool in await self._list():
+        for tool in listed:
             read_only = bool(tool.annotations and tool.annotations.read_only_hint)
             definition = ToolDefinition(
                 name=tool.name,
@@ -208,6 +212,7 @@ class AgnesToolset(AbstractToolset[None]):
                 parameters_json_schema=tool.input_schema or {"type": "object", "properties": {}},
                 metadata={"read_only": read_only},
                 sequential=not read_only,
+                defer_loading=defer and tool.name not in CORE_TOOLS,
             )
             out[tool.name] = ToolsetTool(
                 toolset=self, tool_def=definition, max_retries=1, args_validator=_ARGS_VALIDATOR
