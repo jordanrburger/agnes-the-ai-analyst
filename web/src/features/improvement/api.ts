@@ -1,4 +1,5 @@
 import type { ApiClient } from '../../api/client'
+import type { components } from '../../api/schema'
 import { unwrap } from '../../api/errors'
 import type {
   Check,
@@ -27,6 +28,18 @@ import type {
   ShareTarget,
   UsageResponse,
 } from './types'
+
+export type DataRequest = components['schemas']['DataRequest']
+export type DataRequestDetail = components['schemas']['DataRequestDetail']
+export type DataRequestReport = components['schemas']['DataRequestReport']
+export type DataRequestResolution = components['schemas']['DataRequestResolutionBody']
+export type DataRequestPage = components['schemas']['DataRequestList']
+
+export interface DataRequestListParams {
+  state?: 'open' | 'closed' | 'all'
+  limit?: number
+  offset?: number
+}
 
 export function improvementApi(api: ApiClient) {
   return {
@@ -163,6 +176,21 @@ export function improvementApi(api: ApiClient) {
         api.PUT('/api/memory/open-questions/{question_id}/domain', {
           params: { path: { question_id: id } },
           body: { domain_id: domainId },
+        }),
+      ),
+    dataRequests: (params: DataRequestListParams = {}): Promise<DataRequestPage> =>
+      unwrap(api.GET('/api/admin/data-requests', { params: { query: { limit: 200, ...params } } })),
+    dataRequest: (id: string): Promise<DataRequestDetail> =>
+      unwrap(
+        api.GET('/api/admin/data-requests/{request_id}', {
+          params: { path: { request_id: id } },
+        }),
+      ),
+    resolveDataRequest: (id: string, body: DataRequestResolution): Promise<DataRequestDetail> =>
+      unwrap(
+        api.POST('/api/admin/data-requests/{request_id}/resolution', {
+          params: { path: { request_id: id } },
+          body,
         }),
       ),
   }

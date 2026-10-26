@@ -21,6 +21,7 @@ _HREFS = {
     "semantic_findings": "/admin/improvement/source-gaps",
     "semantic_reports": "/admin/semantic-layer?tab=feedback",
     "certification_requests": "/metric-catalog/requests",
+    "data_requests": "/admin/improvement/data-requests",
 }
 
 

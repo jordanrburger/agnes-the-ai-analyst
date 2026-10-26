@@ -253,20 +253,16 @@ def file_cant_answer_report(
     return _filed(row["id"])
 
 
-def _admin(admin: dict = Depends(require_admin), _person: dict = Depends(require_person_credential)) -> dict:
-    return admin
-
-
 @router.get(
     "/api/admin/data-requests",
     response_model=DataRequestList,
-    dependencies=[Depends(require_cant_answer_reports)],
+    dependencies=[Depends(require_cant_answer_reports), Depends(require_person_credential)],
 )
 def list_data_requests(
     state: Literal["open", "closed", "all"] = Query("open"),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
-    admin: dict = Depends(_admin),
+    admin: dict = Depends(require_admin),
     repo: Any = Depends(_reports_repo),
 ) -> dict[str, Any]:
     """Data Requests: missing data agents reported, one per missing thing, most-asked first (admin only)."""
@@ -277,11 +273,11 @@ def list_data_requests(
 @router.get(
     "/api/admin/data-requests/{request_id}",
     response_model=DataRequestDetail,
-    dependencies=[Depends(require_cant_answer_reports)],
+    dependencies=[Depends(require_cant_answer_reports), Depends(require_person_credential)],
 )
 def get_data_request(
     request_id: str,
-    admin: dict = Depends(_admin),
+    admin: dict = Depends(require_admin),
     repo: Any = Depends(_reports_repo),
 ) -> dict[str, Any]:
     """One Data Request with every report in it: who asked, the question and where they looked (admin only)."""
@@ -294,13 +290,13 @@ def get_data_request(
 @router.post(
     "/api/admin/data-requests/{request_id}/resolution",
     response_model=DataRequestDetail,
-    dependencies=[Depends(require_cant_answer_reports)],
+    dependencies=[Depends(require_cant_answer_reports), Depends(require_person_credential)],
 )
 @refreshes_admin_queue
 def resolve_data_request(
     request_id: str,
     body: DataRequestResolutionBody,
-    admin: dict = Depends(_admin),
+    admin: dict = Depends(require_admin),
     repo: Any = Depends(_reports_repo),
 ) -> dict[str, Any]:
     """Resolve a Data Request as added, a duplicate of another open one, or declined with a note (admin only)."""

@@ -10,8 +10,15 @@ export const SOURCE_GAPS_PATH = `${IMPROVEMENT_PATH}/source-gaps`
 export const QUESTIONS_PATH = `${IMPROVEMENT_PATH}/questions`
 export const HEALTH_PATH = `${IMPROVEMENT_PATH}/health`
 export const IMPACT_PATH = `${IMPROVEMENT_PATH}/impact`
+export const DATA_REQUESTS_PATH = `${IMPROVEMENT_PATH}/data-requests`
 
-const ADMIN_ONLY_TABS = new Set([SOURCE_GAPS_PATH, QUESTIONS_PATH, HEALTH_PATH, IMPACT_PATH])
+const ADMIN_ONLY_TABS = new Set([
+  SOURCE_GAPS_PATH,
+  QUESTIONS_PATH,
+  HEALTH_PATH,
+  IMPACT_PATH,
+  DATA_REQUESTS_PATH,
+])
 
 export function proposalPath(id: string): string {
   return `${IMPROVEMENT_PATH}/proposals/${encodeURIComponent(id)}`
