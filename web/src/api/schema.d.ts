@@ -31712,6 +31712,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflows/import/bpmn": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Bpmn
+         * @description Convert a BPMN 2.0 file into a workflow draft and a report of what each element became. Saves nothing.
+         */
+        post: operations["import_bpmn_api_workflows_import_bpmn_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflows/validate": {
         parameters: {
             query?: never;
@@ -39699,6 +39719,79 @@ export interface components {
              * @default
              */
             password: string;
+        };
+        /** BpmnBindingOut */
+        BpmnBindingOut: {
+            /** Kind */
+            kind: string;
+            /** Lane */
+            lane?: string | null;
+            /** Name */
+            name: string;
+            /** Placeholder */
+            placeholder: string;
+            /** Used By */
+            used_by: string[];
+        };
+        /** BpmnElementOut */
+        BpmnElementOut: {
+            /** Became */
+            became?: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Needs Binding */
+            needs_binding: string[];
+            /** Outcome */
+            outcome: string;
+            /** Reason */
+            reason?: string | null;
+            /** Step */
+            step?: string | null;
+            /** Type */
+            type: string;
+        };
+        /** BpmnImportBody */
+        BpmnImportBody: {
+            /**
+             * Process
+             * @description The id of the process to convert when the file holds several; the first executable one by default.
+             */
+            process?: string | null;
+            /**
+             * Xml
+             * @description The BPMN 2.0 file as XML text, at most 1 MB.
+             */
+            xml: string;
+        };
+        /** BpmnImportOut */
+        BpmnImportOut: {
+            /** Draft */
+            draft: {
+                [key: string]: unknown;
+            };
+            report: components["schemas"]["BpmnReportOut"];
+            validation: components["schemas"]["ValidationOut"];
+            /** Yaml */
+            yaml: string;
+        };
+        /** BpmnReportOut */
+        BpmnReportOut: {
+            /** Bindings To Fill */
+            bindings_to_fill: components["schemas"]["BpmnBindingOut"][];
+            /** Elements */
+            elements: components["schemas"]["BpmnElementOut"][];
+            /** Notes */
+            notes: string[];
+            /** Process */
+            process: {
+                [key: string]: string;
+            };
+            /** Summary */
+            summary: {
+                [key: string]: number;
+            };
         };
         /** BriefBullet */
         BriefBullet: {
@@ -136161,6 +136254,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DslOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_bpmn_api_workflows_import_bpmn_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BpmnImportBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BpmnImportOut"];
                 };
             };
             /** @description Not authenticated */
