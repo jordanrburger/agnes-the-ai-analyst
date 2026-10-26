@@ -6,9 +6,8 @@ sessions / activity pages. All data is aggregated on the fly from
 ``usage_session_summary`` (time / sessions / tokens / prompts) and
 ``usage_events`` (distinct-users-per-day, skill events); no new tables.
 
-KPI cards reflect a selectable window of UTC calendar days (today, the last
-7 or the last 30); the trend series always covers the last 30 days at daily
-granularity. A per-user
+KPI cards reflect a selectable window (24h / 7d / 30d); the trend series
+always covers the last 30 days at daily granularity. A per-user
 drill-down mirrors the same shape scoped to one user.
 
 All admin-only, audit-logged (suppressed via the shared cache so a busy
@@ -184,6 +183,14 @@ def _cutoff(window: str) -> datetime:
 
 def _norm_window(window: str) -> str:
     return window if window in _WINDOW_DAYS else "7d"
+
+
+def _usage(user_ids: list[str] | None, since: datetime) -> dict[str, dict] | None:
+    try:
+        return usage_stats.usage_by_user(user_ids, since)
+    except Exception:
+        logger.exception("token and cost read failed; adoption falls back to session-start tokens, no cost")
+        return None
 
 
 def _connector_calls(since: datetime) -> list[dict]:
@@ -383,12 +390,12 @@ def adoption_kpis(
     session_rows = _enrich_with_users(usage_repo().adoption_top_users(cutoff, limit=_ALL_ROWS))
     consumed = _attribute_connector_calls(session_rows, by_user)
     connector_only = [uid for uid in by_user if uid not in consumed]
-    usage = usage_stats.usage_by_user(None, cutoff)
+    usage = _usage(None, cutoff)
     unattributed_tokens = sum(r["tokens"] for r in session_rows if not r.get("user_id"))
     _audit(user, "adoption.kpis", {"window": window})
     return {
         "window": window,
-        "cost_usd": usage_stats.summed_cost(usage.values()),
+        "cost_usd": None if usage is None else usage_stats.summed_cost(usage.values()),
         "active_users": k["active_users"] + len(connector_only),
         "connector_calls": sum(by_user.values()),
         "connector_users": len(by_user),
@@ -400,7 +407,7 @@ def adoption_kpis(
         "prompts": k["prompts"],
         "skill_invocations": k["skill_invocations"],
         "distinct_skills": k["distinct_skills"],
-        "tokens": sum(u["total"] for u in usage.values()) + unattributed_tokens,
+        "tokens": k["tokens"] if usage is None else sum(u["total"] for u in usage.values()) + unattributed_tokens,
         "tool_calls": k["tool_calls"],
         "tool_errors": k["tool_errors"],
     }
@@ -465,10 +472,10 @@ def adoption_top_users(
         ]
     rows.sort(key=lambda r: (r["active_seconds"], r["connector_calls"]), reverse=True)
     rows = rows[:limit]
-    usage = usage_stats.usage_by_user([r["user_id"] for r in rows if r.get("user_id")], cutoff)
+    usage = _usage([r["user_id"] for r in rows if r.get("user_id")], cutoff)
     for r in rows:
         r["active_hours"] = _hours(r["active_seconds"])
-        if r.get("user_id"):
+        if usage is not None and r.get("user_id"):
             r["tokens"] = usage[r["user_id"]]["total"]
             r["cost_usd"] = usage_stats.summed_cost([usage[r["user_id"]]])
         else:
@@ -541,7 +548,7 @@ def adoption_user_kpis(
     # so the card would warn identically about $0.001 and $40 (Devin Review on
     # #2375). The token magnitude comes from the same pair of reads.
     unpriced_tokens = max(0, int(k.get("tokens") or 0) - int(id_only.get("tokens") or 0))
-    usage = usage_stats.usage_by_user([user_id], cutoff)[user_id]
+    usage = _usage([user_id], cutoff)
     _audit(user, "adoption.user_kpis", {"window": window, "target": user_id})
     return {
         "window": window,
@@ -554,8 +561,8 @@ def adoption_user_kpis(
         "cost_unpriced_sessions": unpriced,
         "cost_unpriced_tokens": unpriced_tokens,
         **k,
-        "tokens": usage["total"] + unpriced_tokens,
-        "cost_usd": usage_stats.summed_cost([usage]),
+        "tokens": k["tokens"] if usage is None else usage[user_id]["total"] + unpriced_tokens,
+        "cost_usd": None if usage is None else usage_stats.summed_cost([usage[user_id]]),
     }
 
 

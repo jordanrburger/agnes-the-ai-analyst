@@ -124,11 +124,12 @@ def _fold(rows: list[dict[str, Any]]) -> dict[str, Any]:
     bases: set = set()
     for row in rows:
         sessions.add((row["user_id"], row["session"]))
-        tokens = _tokens(row)
-        if not any(tokens.values()):
+        if row["basis"] == "span":
             continue
+        tokens = _tokens(row)
         _add(totals, tokens)
-        bases.add(row["basis"])
+        if any(tokens.values()):
+            bases.add(row["basis"])
         model = row["model"] or UNKNOWN_MODEL
         bucket = models.setdefault(
             model,
@@ -144,8 +145,12 @@ def _fold(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
     by_model: list[dict[str, Any]] = []
     for bucket in sorted(models.values(), key=lambda r: (-sum(r[k] for k in TOKEN_KEYS), str(r["model"]))):
-        priced = has_price_table(bucket["model"])
         counts = {key: bucket[key] for key in TOKEN_KEYS}
+        cost = (
+            round(bucket["cost"], _COST_PLACES)
+            if has_price_table(bucket["model"]) or not any(counts.values())
+            else None
+        )
         by_model.append(
             {
                 "model": bucket["model"],
@@ -154,8 +159,8 @@ def _fold(rows: list[dict[str, Any]]) -> dict[str, Any]:
                 "sessions": None if bucket["grain"] == "turn" else len(bucket["sessions"]),
                 "turns": bucket["turns"] if bucket["grain"] == "turn" else None,
                 "grain": bucket["grain"],
-                "cost_usd": round(bucket["cost"], _COST_PLACES) if priced else None,
-                "cost_label": None if priced else UNPRICED_LABEL,
+                "cost_usd": cost,
+                "cost_label": None if cost is not None else UNPRICED_LABEL,
             }
         )
     return {
@@ -181,9 +186,8 @@ def _daily(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
-def token_totals(user_id: str | None, since_days: int | None = None) -> dict[str, Any]:
-    since = datetime(1970, 1, 1, tzinfo=UTC) if since_days is None else period_start(since_days)
-    rows = usage_repo().activity_token_groups(since, None if user_id is None else [user_id])
+def token_totals(user_id: str | None, since_days: int) -> dict[str, Any]:
+    rows = usage_repo().activity_token_groups(period_start(since_days), None if user_id is None else [user_id])
     return _fold(rows)
 
 
@@ -257,7 +261,7 @@ def summed_cost(totals: Iterable[dict[str, Any]]) -> float | None:
     return round(sum(t["cost_usd"] for t in totals), _COST_PLACES)
 
 
-def cost_usd_for_user(user_id: str | None, since_days: int | None = None) -> float | None:
+def cost_usd_for_user(user_id: str | None, since_days: int) -> float | None:
     """Just the cost — for the KPI cards that render a currency figure next to
     numbers they compute themselves. Never raises: a dashboard must not 500
     because pricing or telemetry is unavailable."""
