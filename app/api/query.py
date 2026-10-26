@@ -3335,13 +3335,16 @@ def _bq_path_admin(user, sys_conn=None) -> bool:
 
 def _allowed_tables_for_gates(user, conn):
     allowed = get_accessible_tables(user, conn)
-    if allowed is not None or is_unrestricted_admin(user, conn):
+    if allowed is not None or not isinstance(user, dict):
         return allowed
+    from app.auth.elevation import admin_bypass_paused
     from src.rbac import _hidden_derived_ids
-    from src.repositories import table_registry_repo
 
+    user_id = user.get("id") or ""
+    if not user_id or not admin_bypass_paused(user_id):
+        return allowed
     rows = table_registry_repo().list_all()
-    hidden = _hidden_derived_ids(user["id"], rows)
+    hidden = _hidden_derived_ids(user_id, rows)
     return [row["id"] for row in rows if row["id"] not in hidden]
 
 
