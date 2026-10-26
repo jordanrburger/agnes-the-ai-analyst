@@ -1085,14 +1085,17 @@ service account holding `roles/artifactregistry.writer` on that repository).
 With any of them unset, every workflow skips the mirror. The workflows
 authenticate through GitHub OIDC and Workload Identity Federation
 (`id-token: write`); no service-account key is stored in GitHub. Every image
-tag these workflows publish to GHCR is published to the mirror in the same push
-or copy, so both carry the same digest: the channel tags (`stable`, `rapid`,
-`daily`, `standard`, `dev`), the CalVer, `vX.Y.Z`, `sha-*`, `dev-<slug>` and
-`dev-<prefix>-latest` tags, the `image-rich.yml` variants, and the
-`deprecated-*` markers; `rollback.yml` re-points `stable` and `rapid` in both.
-Images published before the mirror was enabled (2026-10-18) exist in GHCR
-only. `prune-dev-tags.yml` deletes old CalVer images from GHCR only; the
-mirror repository's retention is set where it is defined.
+tag these workflows publish to GHCR is also written to the mirror in the same
+push or copy, so a successful run leaves both on the same digest: the channel
+tags (`stable`, `rapid`, `daily`, `standard`, `dev`), the CalVer, `vX.Y.Z`,
+`sha-*`, `dev-<slug>` and `dev-<prefix>-latest` tags, the `image-rich.yml`
+variants, and the `deprecated-*` markers; `rollback.yml` re-points `stable`
+and `rapid` in both. The two registries are not written atomically: a run that
+fails part-way (a rollback whose mirror login failed, say) fails red and can
+leave them apart until it is re-run. Tags published before a workflow started
+mirroring them (2026-10-18 for most, later for `sha-*` and the `-rich`
+variants) are not backfilled. `prune-dev-tags.yml` deletes old CalVer images
+from GHCR only; the mirror repository's retention is set where it is defined.
 
 `promote-daily.yml` runs daily and re-points `:daily` and `:standard` (GHCR,
 plus the Artifact Registry mirror when configured) at the digest `:rapid` holds
