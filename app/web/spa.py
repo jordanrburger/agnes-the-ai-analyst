@@ -703,7 +703,7 @@ def _table_denied(table_id: str, user: dict[str, Any]) -> str | None:
         return None
     with contextmanager(_get_db)() as conn:
         _, allowed = table_parent_packages_and_access(table_id, user, conn)
-    return None if allowed else table_not_shared_detail(table, table_id)
+    return None if allowed else table_not_shared_detail(table_id)
 
 
 def _recipe_slug_exists(slug: str, user: dict[str, Any]) -> bool:
@@ -771,7 +771,7 @@ def _data_app_denied(slug: str, user: dict[str, Any]) -> str | None:
     row = data_apps_repo().get_by_slug(slug)
     if row is None or can_view_data_app(user["id"], row):
         return None
-    return f"not_shared:data app:{row.get('name') or slug}"
+    return f"not_shared:data app:{slug}"
 
 
 def _chat_channel_member(channel_id: str, user: dict[str, Any]) -> bool:

@@ -149,7 +149,8 @@ class TestNoDeadEnds:
         assert r.status_code == 403
         assert "package_not_shared" not in r.text, "the machine token must not print"
         assert "Not shared with you yet" in r.text
-        assert "Seam seam-locked" in r.text, "the copy names the package"
+        assert "seam-locked" in r.text
+        assert "Seam seam-locked" not in r.text
         assert "copy-access-request" in r.text
 
     def test_the_same_door_opens_for_a_memory_domain(self, seeded_app) -> None:
@@ -158,8 +159,7 @@ class TestNoDeadEnds:
 
         It is the same situation for the reader: it exists, an admin can share
         it, and there is a sentence to send them. So it is the same page, with
-        the noun swapped. Naming the domain leaks nothing the 403 has not
-        already confirmed (the route 404s one that does not exist).
+        the noun swapped.
         """
         from src.repositories import memory_domains_repo
 
@@ -179,7 +179,8 @@ class TestNoDeadEnds:
         assert "access_denied" not in r.text, "the machine token must not print"
         assert "not_shared" not in r.text
         assert "Not shared with you yet" in r.text
-        assert "Locked Domain" in r.text
+        assert "seam-locked-domain" in r.text
+        assert "Locked Domain" not in r.text
         assert "memory domain" in r.text, "the copy uses the right noun"
         assert "copy-access-request" in r.text
 

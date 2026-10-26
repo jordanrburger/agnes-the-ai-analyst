@@ -148,7 +148,7 @@ def require_readable_package(user: dict, pkg: dict, conn) -> None:
     if granted is None:
         granted = _allowed_ids_for_user(user["id"], ResourceType.DATA_PACKAGE.value, conn)
     if pkg["id"] not in granted:
-        raise HTTPException(status_code=403, detail=f"not_shared:data package:{pkg['name']}")
+        raise HTTPException(status_code=403, detail=f"not_shared:data package:{pkg['slug']}")
 
 
 def package_stack_state(user: dict, pkg_id: str, conn) -> tuple[bool, bool, bool]:
