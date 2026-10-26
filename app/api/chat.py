@@ -112,6 +112,7 @@ from app.chat.user_memory import chat_user_memory_available
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.cursor import (
+    MAX_INT4,
     check_limit,
     decode_id_cursor,
     decode_key_cursor,
@@ -2896,7 +2897,7 @@ class JourneyUpdateBody(BaseModel):
     use_anywhere: bool | None = None
     agent_created: bool | None = None
     onboarded: bool | None = None
-    successful_answers: int | None = None
+    successful_answers: int | None = Field(default=None, ge=0, le=MAX_INT4)
 
 
 @router.get("/journey", response_model=JourneyState)
