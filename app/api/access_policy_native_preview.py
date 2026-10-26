@@ -327,7 +327,7 @@ class NativePolicyPreview:
             if sample_percent is not None:
                 try:
                     reported = _bytes_of(self._dry_run(self.base_sample_sql(sample_percent)))
-                    base_bytes = reported
+                    base_bytes = min(reported, math.ceil(full_bytes * sample_percent / 100.0))
                     base_sql = self.base_sample_sql(sample_percent)
                     sample_method = "tablesample"
                 except NativePreviewFailed:
