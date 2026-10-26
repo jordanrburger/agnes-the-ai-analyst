@@ -1,7 +1,7 @@
 """MCP Source instructions received at connection and approved by an admin
 
-Revision ID: 0398_mcp_source_instructions
-Revises: 0397_session_topic_findings
+Revision ID: 0399_mcp_source_instructions
+Revises: 0398_agent_instruction_revisions
 Create Date: 2026-10-26
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0398_mcp_source_instructions"
-down_revision: str | Sequence[str] | None = "0397_session_topic_findings"
+revision: str = "0399_mcp_source_instructions"
+down_revision: str | Sequence[str] | None = "0398_agent_instruction_revisions"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
