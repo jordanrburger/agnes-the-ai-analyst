@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import html
 import re
 import unicodedata
@@ -13,7 +14,9 @@ _UNSAFE_DESTINATION = re.compile(
     r"\]\(\s*<?\s*(?:javascript|vbscript|data|file):|^\s*\[[^\]]*\]:\s*<?\s*(?:javascript|vbscript|data|file):",
     re.IGNORECASE | re.MULTILINE,
 )
-_TASK_CHECKBOX = re.compile(r'^<input class="task-list-item-checkbox"[^>]*type="checkbox">$')
+_TASK_CHECKBOX = re.compile(
+    r'^<input class="task-list-item-checkbox"(?: checked="checked")?(?: disabled="")? {1,2}type="checkbox">$'
+)
 _FOOTNOTE_DEFINITION = re.compile(r"^[ \t]{0,3}\[\^[^\]\s]+\]:", re.MULTILINE)
 _REFERENCE = re.compile(r"&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);")
 _KEPT_REFERENCES = frozenset({"&amp;", "&lt;", "&gt;"})
@@ -23,8 +26,15 @@ _LINK_SCHEMES = frozenset({"http", "https", "mailto"})
 _IMAGE_SCHEMES = frozenset({"http", "https"})
 
 
+@functools.lru_cache(maxsize=1)
+def _normalizer() -> Any:
+    from src.artifacts.builder import make_markdown
+
+    return make_markdown()
+
+
 def normalize_url(value: str) -> str:
-    parts = urlsplit(value.strip())
+    parts = urlsplit(_normalizer().normalizeLink(value.strip()))
     return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path, parts.query, parts.fragment))
 
 
@@ -47,14 +57,22 @@ def walk(tokens: list[Any]) -> Any:
 
 
 def _parse(markdown: str) -> list[Any]:
+    return _parse_with_references(markdown)[0]
+
+
+def _parse_with_references(markdown: str) -> tuple[list[Any], list[str]]:
     from src.artifacts.builder import make_markdown
 
-    return make_markdown().parse(markdown)
+    env: dict[str, Any] = {}
+    tokens = make_markdown().parse(markdown, env)
+    return tokens, [str(entry.get("href") or "") for entry in (env.get("references") or {}).values()]
 
 
 def existing_destinations(markdown: str) -> set[str]:
     found: set[str] = set()
-    for token in walk(_parse(markdown)):
+    tokens, definitions = _parse_with_references(markdown)
+    found.update(normalize_url(href) for href in definitions)
+    for token in walk(tokens):
         if token.type == "link_open" and token.markup != "linkify":
             found.add(normalize_url(str(token.attrGet("href") or "")))
         elif token.type == "image":
@@ -86,6 +104,20 @@ def _check_characters(text: str) -> None:
             raise ProposalRejected("the text contained a control or direction-changing character")
 
 
+def _check_destination(destination: str, kind: str, permitted: set[str]) -> None:
+    scheme = urlsplit(destination.strip()).scheme.lower()
+    if scheme in _DANGEROUS_SCHEMES:
+        raise ProposalRejected("the text contained a link that is not a web or mail address")
+    if kind == "image" and scheme == "mailto":
+        raise ProposalRejected("the text contained an image that is not a web address")
+    if normalize_url(destination) in permitted:
+        return
+    allowed = _IMAGE_SCHEMES if kind == "image" else _LINK_SCHEMES
+    if scheme not in allowed:
+        raise ProposalRejected("the text contained a link or image that is not a web address")
+    raise ProposalRejected("the text contained a link or image the person did not give")
+
+
 def check_text(
     markdown: str,
     *,
@@ -102,7 +134,10 @@ def check_text(
         raise ProposalRejected("the text contained a footnote, which the editor cannot keep")
     permitted = known | written_urls(person)
     rules = 0
-    for token in walk(_parse(text)):
+    tokens, definitions = _parse_with_references(text)
+    for href in definitions:
+        _check_destination(href, "link_open", permitted)
+    for token in walk(tokens):
         if token.type == "html_inline" and _TASK_CHECKBOX.match(str(token.content).strip()):
             continue
         if token.type in ("html_block", "html_inline"):
@@ -113,19 +148,12 @@ def check_text(
             raise ProposalRejected("the text contained a diagram block, which the assistant may not add")
         if token.type == "hr" and token.level == 0:
             rules += 1
+        if token.type == "link_open" and token.markup == "linkify":
+            continue
         if token.type in ("link_open", "image"):
-            destination = str(token.attrGet("href" if token.type == "link_open" else "src") or "").strip()
-            scheme = urlsplit(destination).scheme.lower()
-            if scheme in _DANGEROUS_SCHEMES:
-                raise ProposalRejected("the text contained a link that is not a web or mail address")
-            if token.type == "image" and scheme == "mailto":
-                raise ProposalRejected("the text contained an image that is not a web address")
-            if normalize_url(destination) in permitted:
-                continue
-            allowed = _LINK_SCHEMES if token.type == "link_open" else _IMAGE_SCHEMES
-            if scheme not in allowed:
-                raise ProposalRejected("the text contained a link or image that is not a web address")
-            raise ProposalRejected("the text contained a link or image the person did not give")
+            _check_destination(
+                str(token.attrGet("href" if token.type == "link_open" else "src") or ""), token.type, permitted
+            )
     if slides and rules > original_rules:
         raise ProposalRejected("the text contained a horizontal rule, which would start a new slide")
     return text

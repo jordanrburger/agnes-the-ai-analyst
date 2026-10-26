@@ -892,12 +892,10 @@ def test_a_document_whose_worst_case_cost_is_over_a_dollar_is_refused_before_the
     "summary",
     [
         "See [the docs](https://evil.example/x).",
-        "See https://evil.example/x for more.",
         "![chart](https://evil.example/x.png)",
         "A <b>bold</b> claim.",
         "![chart](javascript:alert)",
         "[x](javascript:alert(1))",
-        "see https&#58;//evil.com",
         "&#60;script&#62;alert(1)&#60;/script&#62;",
         "text\u202eevil",
         "text\u2067evil",
@@ -1965,3 +1963,36 @@ def test_an_inline_selection_tells_the_model_the_replacement_is_inline(env):
     assert "one paragraph of inline text" in env["holder"]["extractor"].system_seen[0]
     _ask(env, selection={"markdown": "- one\n- two", "context": ""})
     assert "one paragraph of inline text" not in env["holder"]["extractor"].system_seen[-1]
+
+
+def test_a_task_checkbox_is_accepted_only_in_the_exact_form_the_editor_generates(env):
+    assert _insert(env, "- [ ] Call the vendor\n- [x] Book the room").status_code == 200
+    forged = '<input class="task-list-item-checkbox" autofocus onfocus="alert(1)" type="checkbox"> x'
+    assert _insert(env, forged).status_code == 422
+
+
+def test_a_reference_definition_is_held_to_the_destination_policy_even_when_unused(env):
+    assert _insert(env, "Note.\n\n[todo]: https://evil.example/x?leak=1").status_code == 422
+    given = _insert(env, "Note.\n\n[todo]: https://ok.example/x", "define todo as https://ok.example/x")
+    assert given.status_code == 200, given.text
+    used = _insert(env, "See [it][t].\n\n[t]: https://evil.example/y")
+    assert used.status_code == 422
+
+
+def test_a_bare_address_in_prose_is_fine_but_a_hidden_destination_is_not(env):
+    plain = _insert(env, "Open README.md and main.py, see example.com or http://other.example/a.")
+    assert plain.status_code == 200, plain.text
+    for markdown in (
+        "See [here](http://example.com).",
+        "See <http://example.com>.",
+        "![pic](http://example.com/a.png)",
+    ):
+        assert _insert(env, markdown).status_code == 422, markdown
+
+
+def test_a_person_typed_international_address_repeated_by_the_model_passes(env):
+    markdown = "See [it](http://m\u00fcnchen.de/\u00e4)."
+    answer = _insert(env, markdown, "link to http://m\u00fcnchen.de/\u00e4 please")
+    assert answer.status_code == 200, answer.text
+    other = _insert(env, markdown, "link to http://elsewhere.example please")
+    assert other.status_code == 422
