@@ -462,7 +462,7 @@ class TestMaxResultBytesTruncation:
         monkeypatch.setattr(
             query_mod,
             "run_remote_select_to_arrow",
-            lambda conn, user, sql, *, bq, quota, policy_info=None: result,
+            lambda conn, user, sql, *, bq, quota, policy_info=None, stream=False: result,
         )
         monkeypatch.setattr(v2_scan, "_max_result_bytes", lambda: cap)
         conn = db_at_tmp.get_system_db()
@@ -870,8 +870,9 @@ class TestScanAccessPolicyBqBranch:
         monkeypatch.setattr(v2_scan, "can_access_table", lambda user, tid, conn: True)
         captured = {}
 
-        def _remote_select(conn, user, sql, *, bq, quota, policy_info=None, estimate_only=False):
+        def _remote_select(conn, user, sql, *, bq, quota, policy_info=None, estimate_only=False, stream=False):
             captured["sql"] = sql
+            captured["stream"] = stream
             if policy_info is not None:
                 policy_info["policied_table_ids"] = ["bq_scan_policied_on"]
             return pa.table({"unit": ["TeamA"]})
@@ -898,6 +899,7 @@ class TestScanAccessPolicyBqBranch:
         assert (
             captured["sql"] == "SELECT unit FROM bq_scan_policied_on WHERE unit = 'TeamA' ORDER BY unit DESC LIMIT 10"
         )
+        assert captured["stream"] is True
         assert job_info["policied_table_ids"] == ["bq_scan_policied_on"]
         assert job_info["rows_written"] == 1
         assert parse_ipc_bytes(ipc_bytes).column("unit").to_pylist() == ["TeamA"]

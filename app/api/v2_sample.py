@@ -358,7 +358,7 @@ def _fetch_remote_view_sample(table_id: str, row: dict, n: int) -> list[dict]:
 
 
 def _fetch_policied_remote_sample(conn, user, row: dict, table_id: str, n: int, *, bq) -> list[dict]:
-    from app.api.query import _concurrent_slot_http, run_remote_select_to_arrow
+    from app.api.query import _quota_exceeded_http, run_remote_select_to_arrow
     from src.identifier_validation import validate_identifier
 
     name = str(row.get("name") or table_id)
@@ -369,7 +369,7 @@ def _fetch_policied_remote_sample(conn, user, row: dict, table_id: str, n: int, 
             conn, user, f"SELECT * FROM {name} LIMIT {int(n)}", bq=bq, quota=_build_quota_tracker()
         )
     except QuotaExceededError as exc:
-        raise _concurrent_slot_http(exc) from exc
+        raise _quota_exceeded_http(exc) from exc
     return table.to_pylist()
 
 

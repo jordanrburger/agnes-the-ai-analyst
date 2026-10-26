@@ -244,7 +244,7 @@ def _materialize_remote_select(
     from app.api.query import run_remote_select_to_arrow
 
     policy_info: dict = {}
-    table = run_remote_select_to_arrow(conn, user, sql, bq=bq, quota=quota, policy_info=policy_info)
+    table = run_remote_select_to_arrow(conn, user, sql, bq=bq, quota=quota, policy_info=policy_info, stream=True)
     if job_info is not None and policy_info.get("policied_table_ids"):
         job_info["policied_table_ids"] = policy_info["policied_table_ids"]
     ipc, truncated, rows_written = arrow_to_ipc_bytes_capped(table, _max_result_bytes())

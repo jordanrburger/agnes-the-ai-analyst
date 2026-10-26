@@ -470,6 +470,13 @@ class TestEstimateOnlyPricesThePoliciedStatement:
             return _DryRun()
 
         monkeypatch.setattr("app.api.query.bq_references.service_dry_run", _service_dry_run)
+        asserted = {}
+
+        def _assert_service_statement(principal, bq, sql, *, labels=None, query_parameters=None):
+            asserted["sql"] = sql
+            asserted["params"] = query_parameters
+
+        monkeypatch.setattr("app.api.query.bq_references.assert_service_statement", _assert_service_statement)
 
         conn = get_system_db()
         try:
@@ -490,7 +497,53 @@ class TestEstimateOnlyPricesThePoliciedStatement:
         assert "TeamA" not in captured["sql"]
         assert [p.name for p in captured["params"]] == ["user_groups"]
         assert captured["labels"]
+        assert asserted == {"sql": captured["sql"], "params": captured["params"]}
         assert stub_analytics.fetchmany_calls == []
+
+    def test_a_streamed_materialize_binds_the_same_parameters_batch_by_batch(
+        self, policied_bq_invoices, stub_bq_for_endpoint, monkeypatch
+    ):
+        import pyarrow as pa
+
+        from app.api.query import get_bq_access, run_remote_select_to_arrow
+        from app.api.v2_quota import _build_quota_tracker
+        from src.db import get_system_db
+
+        stub_analytics = _RecordingStubAnalytics()
+        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda *a, **k: GateCatalog(stub_analytics), raising=False)
+        monkeypatch.setattr(
+            "app.api.query.run_bq_query_to_arrow",
+            lambda *a, **k: (_ for _ in ()).throw(AssertionError("a streamed scan must not materialize upstream")),
+            raising=False,
+        )
+        monkeypatch.setattr("app.api.query.bq_references.assert_service_statement", lambda *a, **k: None)
+        captured = {}
+        batch = pa.record_batch({"unit": ["TeamA"]})
+
+        def _stream(bq, sql, *, labels=None, query_parameters=None):
+            captured["sql"] = sql
+            captured["params"] = query_parameters
+            return pa.RecordBatchReader.from_batches(batch.schema, [batch]), {"bq_job_id": "job-1"}
+
+        monkeypatch.setattr("app.api.query.run_bq_query_to_arrow_stream", _stream, raising=False)
+
+        conn = get_system_db()
+        try:
+            reader = run_remote_select_to_arrow(
+                conn,
+                {"id": "u_team_a", "email": "team-a@example.com"},
+                "SELECT * FROM invoices",
+                bq=get_bq_access(),
+                quota=_build_quota_tracker(),
+                stream=True,
+            )
+        finally:
+            conn.close()
+        assert isinstance(reader, pa.RecordBatchReader)
+        assert reader.read_all().column("unit").to_pylist() == ["TeamA"]
+        assert "@user_groups" in captured["sql"]
+        assert "TeamA" not in captured["sql"]
+        assert [p.name for p in captured["params"]] == ["user_groups"]
 
 
 class TestDryRunNeverRevealsPolicySql:

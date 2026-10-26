@@ -1017,7 +1017,7 @@ class TestSampleAccessPolicyBqBranch:
         monkeypatch.setattr("app.api.v2_sample.can_access_table", lambda user, tid, conn: True)
         captured = {}
 
-        def _remote_select(conn, user, sql, *, bq, quota, policy_info=None, estimate_only=False):
+        def _remote_select(conn, user, sql, *, bq, quota, policy_info=None, estimate_only=False, stream=False):
             captured["sql"] = sql
             captured["user"] = user
             if policy_info is not None:
@@ -1039,6 +1039,35 @@ class TestSampleAccessPolicyBqBranch:
         assert data["rows"] == [{"unit": "TeamA"}]
         assert data["row_scope"]["policied_tables"] == ["bq_policied_on"]
         assert v2_sample._sample_cache.get("bq_policied_on|2") is None
+
+    def test_exhausted_daily_budget_is_reported_as_the_daily_cap_not_a_slot(self, db_at_tmp, monkeypatch):
+        from app.api import v2_sample
+        from app.api.v2_quota import KIND_CONCURRENT, KIND_DAILY_BYTES, QuotaExceededError
+
+        monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
+        _remote_surfaces_on(monkeypatch)
+        monkeypatch.setattr("app.api.v2_sample.can_access_table", lambda user, tid, conn: True)
+        raised = {}
+
+        def _remote_select(*a, **kw):
+            raise QuotaExceededError(kind=raised["kind"], current=5, limit=4, retry_after_seconds=60)
+
+        monkeypatch.setattr("app.api.query.run_remote_select_to_arrow", _remote_select)
+        conn = db_at_tmp.get_system_db()
+        try:
+            _ensure_admin1(conn)
+            self._register_policied_bq_table(conn, "bq_policied_quota")
+            non_admin = {"id": "viewer1", "email": "viewer@x.com"}
+            reasons = {}
+            for kind in (KIND_DAILY_BYTES, KIND_CONCURRENT):
+                raised["kind"] = kind
+                with pytest.raises(HTTPException) as exc_info:
+                    v2_sample.build_sample(conn, non_admin, "bq_policied_quota", n=2, bq=_bq())
+                assert exc_info.value.status_code == 429
+                reasons[kind] = exc_info.value.detail["reason"]
+        finally:
+            conn.close()
+        assert reasons == {KIND_DAILY_BYTES: "daily_byte_cap_exceeded", KIND_CONCURRENT: "concurrent_slot_exceeded"}
 
     def test_non_policied_bq_table_is_unaffected(self, db_at_tmp, monkeypatch):
         """The inert case: a table with no access_policy_sql keeps the

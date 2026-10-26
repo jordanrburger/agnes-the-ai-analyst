@@ -404,6 +404,7 @@ def run_bq_query_to_arrow_stream(
     sql: str,
     *,
     labels: dict[str, str] | None = None,
+    query_parameters: list | None = None,
 ) -> tuple[pa.Table | pa.RecordBatchReader, dict]:
     """Like :func:`run_bq_query_to_arrow`, but hand the result back as a
     ``RecordBatchReader`` that downloads batch by batch.
@@ -423,7 +424,7 @@ def run_bq_query_to_arrow_stream(
     from google.cloud import bigquery
 
     client = bq.client()  # raises BqAccessError(bq_lib_missing/auth_failed) — propagates
-    job_config = bigquery.QueryJobConfig(labels=labels or {})
+    job_config = bigquery.QueryJobConfig(labels=labels or {}, query_parameters=query_parameters or [])
     try:
         job = client.query(sql, job_config=job_config)
         rows = job.result()

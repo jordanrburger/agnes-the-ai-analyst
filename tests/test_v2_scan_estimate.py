@@ -62,7 +62,7 @@ class TestFromQueryEstimate:
         monkeypatch.setattr(v2_scan, "_bq_dry_run_bytes", lambda *a, **kw: pytest.fail("whole-table dry run ran"))
         captured = {}
 
-        def _remote_select(conn, user, sql, *, bq, quota, policy_info=None, estimate_only=False):
+        def _remote_select(conn, user, sql, *, bq, quota, policy_info=None, estimate_only=False, stream=False):
             captured["sql"] = sql
             captured["estimate_only"] = estimate_only
             return RemoteSelectEstimate(engine="bigquery", scan_bytes=2048)
@@ -82,6 +82,41 @@ class TestFromQueryEstimate:
         assert res["estimated_scan_bytes"] == 2048
         assert res["bq_cost_estimate_usd"] == round(2048 / 1_099_511_627_776 * 5.0, 4)
         assert res["table_id"] == "snap_x"
+
+    def test_attach_backed_remote_source_reports_unknown_bytes_not_zero(self, db_at_tmp, monkeypatch):
+        from app.api import v2_scan
+        from app.api.query import _attach_backed_engine, _estimate_remote_select
+        from src.repositories.table_registry import TableRegistryRepository
+
+        conn = db_at_tmp.get_system_db()
+        try:
+            _seed(conn)
+            TableRegistryRepository(conn).register(
+                id="sf_orders", name="sf_orders", source_type="snowflake", bucket="s", source_table="o", query_mode="remote"
+            )
+            monkeypatch.setattr("src.repositories.table_registry_repo", lambda: TableRegistryRepository(conn))
+            assert _attach_backed_engine("SELECT * FROM sf_orders", "select * from sf_orders") == "snowflake"
+            assert _attach_backed_engine('SELECT 1 FROM kbc."in.c-x"."t"', 'select 1 from kbc."in.c-x"."t"') == "keboola"
+            assert _attach_backed_engine("SELECT * FROM bq_view", "select * from bq_view") is None
+        finally:
+            conn.close()
+        est = _estimate_remote_select(
+            "SELECT * FROM sf_orders",
+            {"id": "admin1"},
+            None,
+            None,
+            None,
+            engine=None,
+            dry_run_set=[],
+            name_lookups=[],
+            policied_table_ids=[],
+            bq_routing=None,
+            attach_engine="snowflake",
+        )
+        assert (est.engine, est.scan_bytes) == ("snowflake", None)
+        payload = v2_scan._estimate_payload("snap", est, result_rows=None, avg_row_bytes=None)
+        assert payload["estimated_scan_bytes"] is None
+        assert payload["bq_cost_estimate_usd"] is None
 
     def test_switch_off_still_prices_the_whole_table(self, db_at_tmp, monkeypatch):
         from app.api import v2_scan

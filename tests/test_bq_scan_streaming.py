@@ -62,10 +62,15 @@ def _bq(job):
 
 
 def test_returns_a_lazy_reader_and_never_materializes_the_result():
+    from google.cloud import bigquery
+
     pulled: dict = {}
     job = _Job(_Rows(10_000, pulled))
-    reader, info = run_bq_query_to_arrow_stream(_bq(job), "SELECT 1", labels={})
+    bq = _bq(job)
+    param = bigquery.ArrayQueryParameter("user_groups", "STRING", ["TeamA"])
+    reader, info = run_bq_query_to_arrow_stream(bq, "SELECT 1", labels={}, query_parameters=[param])
 
+    assert bq.client.return_value.query.call_args.kwargs["job_config"].query_parameters == [param]
     assert isinstance(reader, pa.RecordBatchReader)
     assert job.to_arrow_calls == 0
     # Only the first batch (peeked for the schema) has been downloaded.
