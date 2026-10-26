@@ -31741,7 +31741,7 @@ export interface paths {
         };
         /**
          * Show Workflow
-         * @description A workflow with its versions and one version's definition.
+         * @description A workflow with its versions (50 per page, see versions_next_before) and one version's definition.
          */
         get: operations["show_workflow_api_workflows__artifact_id__get"];
         put?: never;
@@ -68558,6 +68558,8 @@ export interface components {
             version?: components["schemas"]["WorkflowVersionOut"] | null;
             /** Versions */
             versions: components["schemas"]["WorkflowVersionOut"][];
+            /** Versions Next Before */
+            versions_next_before?: number | null;
         };
         /** WorkflowVersionOut */
         WorkflowVersionOut: {
@@ -136240,6 +136242,8 @@ export interface operations {
             query?: {
                 /** @description A version number; the latest when omitted. */
                 version?: number | null;
+                /** @description Page the version list: only versions below this number. */
+                versions_before?: number | null;
             };
             header?: {
                 authorization?: string | null;
