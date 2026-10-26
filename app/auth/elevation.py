@@ -164,10 +164,6 @@ def admin_bypass_paused(subject_user_id: Optional[str] = None) -> bool:
 
 
 def admin_reach(subject, conn=None, *, rolling_out: bool = False) -> bool:
-    """Admin reach of ``subject`` (a user dict, whose credential surface
-    counts, a user id, or a principal, which never has it) on this request,
-    honouring the elevation pause: always, or with ``rolling_out`` only while
-    the ``admin_pause_covers_reads`` switch is on."""
     from app.auth.access import is_user_admin
     from app.auth.session_principal import PRINCIPAL_TYPES
     from src.rbac import _credential_surface
