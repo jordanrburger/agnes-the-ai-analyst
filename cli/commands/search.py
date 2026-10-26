@@ -92,8 +92,8 @@ def search(
         "--scope",
         help=(
             "auto (default: the server, falling back to the local index when the server "
-            "cannot be reached) | server (documents + knowledge + catalog + metrics + "
-            "glossary + plugins) | local (offline, documents only)"
+            "cannot be reached) | server (documents + knowledge + company decisions + catalog + "
+            "metrics + glossary + plugins) | local (offline, documents only)"
         ),
     ),
 ):
@@ -149,7 +149,7 @@ def search(
     sources_line = (
         "sources: documents (local)"
         if body.get("source") == "local"
-        else "sources: documents + knowledge + catalog + metrics + glossary + plugins (server)"
+        else "sources: documents + knowledge + company decisions + catalog + metrics + glossary + plugins (server)"
     )
     results = body.get("results", [])
     if not results:
