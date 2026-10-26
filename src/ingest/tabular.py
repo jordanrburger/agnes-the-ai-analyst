@@ -30,7 +30,7 @@ from src.ingest.spreadsheet import (
     open_xlsx,
 )
 from src.parquet_publish import atomic_publish
-from src.registry_view_name import upload_description
+from src.registry_view_name import clean_collection_name, upload_description
 from src.repositories import file_corpora_repo, table_registry_repo
 from src.sql_ident import quote_ident
 
@@ -263,7 +263,7 @@ def _collection_name(corpus_id: str) -> str:
     except Exception as exc:  # noqa: BLE001
         logger.warning("collection %s name lookup for an uploaded table failed: %s", corpus_id, exc)
         corpus = None
-    return str((corpus or {}).get("name") or corpus_id)
+    return clean_collection_name(str((corpus or {}).get("name") or corpus_id))
 
 
 def _rebuild_source(source_name: str) -> None:

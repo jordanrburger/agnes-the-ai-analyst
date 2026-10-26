@@ -1060,7 +1060,12 @@ async def update_collection(
         # caller) — 404 matches every other entity-scoped read of a gone row.
         raise HTTPException(status_code=404, detail="collection_not_found")
     if fields.get("name", row["name"]) != row["name"]:
-        _rename_upload_descriptions(collection_id, row["name"], fields["name"])
+        try:
+            _rename_upload_descriptions(collection_id, row["name"], fields["name"])
+        except Exception:
+            logger.warning(
+                "collection %s: updating its uploaded tables' descriptions failed", collection_id, exc_info=True
+            )
 
     # Field NAMES, never their values: this row lands in the audit trail, and
     # what an admin needs from it is "who changed what about this collection",
