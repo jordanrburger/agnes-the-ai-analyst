@@ -5751,7 +5751,7 @@ a paused delivery is visible only on `/admin/server-config` and in
 
 All limits live under `artifacts.limits.*` (and
 `artifacts.design_systems.*`) in `instance.yaml` (the `artifacts:`
-section). Nine of them are also editable in `/admin/server-config` (or
+section). Ten of them are also editable in `/admin/server-config` (or
 `agnes admin config apply`) and are read on every call, so a save applies
 without a restart: `form_response_max_bytes` (1024 to 204800),
 `max_rows_per_query` (1 to 50000, the code ceiling on a query's own
@@ -5759,8 +5759,9 @@ without a restart: `form_response_max_bytes` (1024 to 204800),
 `viewer_results_per_query` (1 to 50),
 `viewer_query_concurrency_per_reader` (1 to 16),
 `viewer_query_concurrency_total` (1 to 64; see
-[Parallel per-reader refresh](#live-data)) and the three `max_filtered_*`
-caps (0 disables). `max_result_bytes` stops at 32 MiB because every read
+[Parallel per-reader refresh](#live-data)), `max_refreshes_per_day` and the
+three `max_filtered_*` caps (0 disables; every filtered run also counts
+against `max_refreshes_per_day`). `max_result_bytes` stops at 32 MiB because every read
 parses a result whole in server memory (about four to five times its
 size) and a per-reader result is also held in the coordination cache,
 once for the latest run and once per retained result. 32 MiB fits

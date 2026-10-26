@@ -1031,6 +1031,14 @@ FIELDS: dict[str, _Field] = {
         "unit": "bytes",
         "help": "The largest external change a report action may ask a reader to approve, 1024 to 262144 bytes. A larger one is refused, never shortened.",
     },
+    "artifacts.limits.max_refreshes_per_day": {
+        "label": "Refreshes per report per day",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many refreshes one report may run per day, all readers together. Every filtered run counts "
+        "as one. 0 means no cap.",
+    },
     "artifacts.limits.max_filtered_runs_per_hour": {
         "label": "Filtered runs per report per hour",
         "area": "server",
@@ -2356,6 +2364,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Adds the most used skills with their authors, and who added or updated skills each week, "
         "to the leaderboard on the Activity center. A skill is listed only once at least 3 people used it.",
+        "control": "toggle",
+    },
+    "features.agnes_private_everywhere": {
+        "label": "Mark sessions private in any folder",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Installs /agnes-private for Claude Code in every folder, not only the workspace folder, "
+        "so people can keep any session's content out of live telemetry. Applied on each person's next "
+        "agnes update.",
         "control": "toggle",
     },
     "features.quiet_telemetry": {
