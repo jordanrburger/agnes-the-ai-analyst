@@ -1,0 +1,151 @@
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from typing import Any
+
+from fastapi import APIRouter, Depends, Request, Response
+from fastapi.responses import JSONResponse, StreamingResponse
+
+from src.knowledge_repository import lease, sandbox_route
+from src.knowledge_repository.service import RepositoryRefusal
+from src.repositories import chat_session_repo
+from src.source_access.refusals import SourceAccessRefusal
+
+_UPLOAD_PACK = "git-upload-pack"
+_RECEIVE_PACK = "git-receive-pack"
+_SERVICES = frozenset({_UPLOAD_PACK, _RECEIVE_PACK})
+_GIT_CONTENT = {
+    "application/x-git-upload-pack-advertisement": {},
+    "application/x-git-receive-pack-advertisement": {},
+    "application/x-git-upload-pack-result": {},
+    "application/x-git-receive-pack-result": {},
+}
+
+
+def _refused(status: int, code: str, **extra: Any) -> JSONResponse:
+    return JSONResponse(status_code=status, content={"detail": {"code": code, **extra}})
+
+
+def _owner(row: dict[str, Any]) -> sandbox_route.SandboxOwner:
+    from src.source_access.session_audience import claim_private_for_repository
+
+    session_id = row.get("session_id")
+    session = chat_session_repo().get_session(session_id) if session_id else None
+    owner = sandbox_route.resolve_owner(session)
+    claim_private_for_repository(owner.session_id, owner.user_id)
+    return owner
+
+
+async def _resolve(row: dict[str, Any]) -> sandbox_route.SandboxOwner | JSONResponse:
+    from app.api.broker import _require_scope
+
+    _require_scope(row, "main")
+    if not await asyncio.to_thread(sandbox_route.enabled):
+        return _refused(404, "knowledge_repository_route_disabled")
+    try:
+        return await asyncio.to_thread(_owner, row)
+    except sandbox_route.SandboxRefusal as exc:
+        return _refused(exc.status, exc.code)
+    except SourceAccessRefusal:
+        return _refused(403, "session_not_private", hint="this conversation cannot be made private to its starter")
+
+
+def _lease_held(exc: lease.LeaseHeld) -> JSONResponse:
+    holder = {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in exc.holder.items()}
+    return _refused(409, lease.LEASE_HELD, holder=holder)
+
+
+async def _take_lease(owner: sandbox_route.SandboxOwner) -> JSONResponse | None:
+    try:
+        await asyncio.to_thread(sandbox_route.hold, owner)
+    except lease.LeaseHeld as exc:
+        return _lease_held(exc)
+    except RepositoryRefusal as exc:
+        return _refused(exc.status, exc.code)
+    return None
+
+
+def _jsonable(state: dict[str, Any]) -> dict[str, Any]:
+    return {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in state.items()}
+
+
+def build_router(require_ticket: Callable[..., dict[str, Any]]) -> APIRouter:
+    router = APIRouter(prefix="/knowledge-repository")
+
+    async def repository_lease_status(row: dict[str, Any] = Depends(require_ticket)) -> Response:
+        """Whether this run or conversation holds its owner's Repository Writer Lease. Never a token."""
+        owner = await _resolve(row)
+        if isinstance(owner, JSONResponse):
+            return owner
+        return JSONResponse(_jsonable(await asyncio.to_thread(sandbox_route.status, owner)))
+
+    async def repository_lease_take(row: dict[str, Any] = Depends(require_ticket)) -> Response:
+        """Take or renew the writer lease for this run (`agnes:<run id>`) or conversation; the server keeps it."""
+        owner = await _resolve(row)
+        if isinstance(owner, JSONResponse):
+            return owner
+        refused = await _take_lease(owner)
+        if refused is not None:
+            return refused
+        return JSONResponse(_jsonable(await asyncio.to_thread(sandbox_route.status, owner)))
+
+    async def repository_lease_release(row: dict[str, Any] = Depends(require_ticket)) -> Response:
+        """Give back the writer lease this run or conversation holds."""
+        owner = await _resolve(row)
+        if isinstance(owner, JSONResponse):
+            return owner
+        released = await asyncio.to_thread(sandbox_route.release, owner)
+        return JSONResponse({"released": released})
+
+    async def repository_git(path: str, request: Request, row: dict[str, Any] = Depends(require_ticket)) -> Response:
+        """Clone, fetch or push the session owner's Personal Knowledge Repository, with no credential in the sandbox."""
+        from app.api.knowledge_repository_git import serve_fetch, serve_push
+
+        if path == "info/refs":
+            if request.method != "GET":
+                return _refused(405, "git_method_not_allowed")
+            service = request.query_params.get("service")
+            if service not in _SERVICES:
+                return _refused(400, "git_service_invalid")
+        elif path in _SERVICES:
+            if request.method != "POST":
+                return _refused(405, "git_method_not_allowed")
+            service = path
+        else:
+            return _refused(404, "git_path_not_supported")
+        owner = await _resolve(row)
+        if isinstance(owner, JSONResponse):
+            return owner
+        if service == _UPLOAD_PACK:
+            return await serve_fetch(request, path, owner.user_id, owner.user_id, client_kind="broker")
+        refused = await _take_lease(owner)
+        if refused is not None:
+            return refused
+        if path == "info/refs":
+            return await serve_fetch(request, path, owner.user_id, owner.user_id, client_kind="broker")
+
+        async def held_here() -> str | None:
+            return await asyncio.to_thread(sandbox_route.push_refusal, owner)
+
+        return await serve_push(request, path, owner.user_id, owner.user_id, held_here, client_kind="broker")
+
+    router.add_api_route(
+        "/lease", repository_lease_status, methods=["GET"], operation_id="broker_knowledge_repository_lease_get"
+    )
+    router.add_api_route(
+        "/lease", repository_lease_take, methods=["POST"], operation_id="broker_knowledge_repository_lease_post"
+    )
+    router.add_api_route(
+        "/lease", repository_lease_release, methods=["DELETE"], operation_id="broker_knowledge_repository_lease_delete"
+    )
+    for method in ("GET", "POST"):
+        router.add_api_route(
+            "/{path:path}",
+            repository_git,
+            methods=[method],
+            operation_id=f"broker_knowledge_repository_git_{method.lower()}",
+            response_class=StreamingResponse,
+            responses={200: {"description": "git smart-HTTP response", "content": _GIT_CONTENT}},
+        )
+    return router

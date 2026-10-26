@@ -112,6 +112,7 @@ from app.services.journey import mark_journey_by_email
 from src.agent_runs import COMPLETION_UNVERIFIED, COMPLETIONS, completion_verified, summarize_answer
 from src.artifacts import action_dispatch
 from src.audit_helpers import log_safe
+from src.knowledge_repository import sandbox_route as knowledge_repository_sandbox
 from src.llm_pricing import cost_usd
 from src.observability import otel as _otel
 from src.product_events import emit as product_events
@@ -6347,6 +6348,8 @@ class ChatManager:
             # ticket arrives in the `ticket_push` frame, the token never.
             if agent_id and await asyncio.to_thread(_agent_uses_git_broker, agent_id):
                 env["AGNES_GIT_BROKER"] = "1"
+            if await asyncio.to_thread(knowledge_repository_sandbox.offered, session):
+                env["AGNES_KNOWLEDGE_REPOSITORY"] = "1"
         if not foundation_mcp_enabled():
             env["AGNES_FOUNDATION_MCP"] = "0"
         if is_action_mode_session(session):
@@ -6355,9 +6358,11 @@ class ChatManager:
             env[ACTION_MODE_ENV] = "1"
             env["AGNES_FOUNDATION_MCP"] = "0"
             env.pop("AGNES_GIT_BROKER", None)
+            env.pop("AGNES_KNOWLEDGE_REPOSITORY", None)
         if getattr(session, "channel_thread_id", None):
             env["AGNES_FOUNDATION_MCP"] = "0"
             env.pop("AGNES_GIT_BROKER", None)
+            env.pop("AGNES_KNOWLEDGE_REPOSITORY", None)
         argv = ["python3", "/work/runner.py", "--session-id", session.id]
         handle = await self._spawn_with_capacity_reclaim(
             workdir=session_dir, env=env, argv=argv, sandbox_template=sandbox_template
@@ -7819,16 +7824,19 @@ class ChatManager:
             await self._save_crashed_lifetime(live)
             self._interrupt_bound_turns(live, "runner_gone")
             live.crash_count += 1
+            holds_repository_lease = await asyncio.to_thread(knowledge_repository_sandbox.ends_on_crash, live.chat_id)
             await self._broadcast(
                 live,
                 {
                     "type": "error",
                     "kind": "subprocess_crashed",
-                    "auto_respawn": live.crash_count < 3,
+                    "auto_respawn": live.crash_count < 3 and not holds_repository_lease,
                 },
             )
-            if live.crash_count >= 3:
+            if live.crash_count >= 3 or holds_repository_lease:
                 live.state = SessionState.DEAD
+                if holds_repository_lease:
+                    await asyncio.to_thread(knowledge_repository_sandbox.release_after_crash, live.chat_id)
                 # Given up on respawning: whatever turn was in flight ends
                 # here, with no ``done`` and no teardown to follow, so this
                 # is the only chance to stop the rail row pulsing — and, for
@@ -11516,6 +11524,17 @@ class ChatManager:
             except Exception:
                 logger.exception("chat idle reaper sweep failed; continuing to next sweep")
 
+    async def _keep_repository_leases(self) -> None:
+        live_ids = [
+            chat_id
+            for chat_id, live in list(self._live.items())
+            if live.state in (SessionState.ACTIVE, SessionState.IDLE)
+        ]
+        try:
+            await asyncio.to_thread(knowledge_repository_sandbox.keep_alive, live_ids)
+        except Exception:
+            logger.warning("reaper: keeping repository writer leases failed; they lapse at their TTL", exc_info=True)
+
     async def _reap_once(self) -> None:
         """One sweep of the reaper.
 
@@ -11540,6 +11559,7 @@ class ChatManager:
 
         await self._renew_routing_leases()
         await self._sweep_channel_turns()
+        await self._keep_repository_leases()
 
         to_pause: list[str] = []
         to_kill: list[tuple[str, str]] = []
