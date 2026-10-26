@@ -37,10 +37,7 @@ SYSTEM_PROMPT = (
     "rgb() or style, class, href, script, image, use or foreignObject. No comments, no XML declaration, no DOCTYPE, "
     'no entities other than &amp; &lt; &gt;. Numbers are plain decimals. Start with <svg xmlns="http://www.w3.org/2000/svg" '
     'viewBox="0 0 760 H"> and write nothing outside the SVG. If the request cannot be drawn, put the reason in '
-    "`reply` and leave `caption` and `svg` empty. When the request asks for a picture, illustration or painting in an "
-    "artistic style (watercolour, oil, sketch and so on), draw a simple flat illustration of the subject that keeps "
-    "all the drawing rules above (pastel fills, few shapes, no more than about 40 elements), and say in one "
-    "sentence in `reply` that the editor draws simple flat pictures, not paintings."
+    "`reply` and leave `caption` and `svg` empty."
 )
 
 REPAIR_NOTE = (

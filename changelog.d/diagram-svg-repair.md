@@ -1,2 +1,2 @@
 ### Fixed
-- The editor assistant now retries once when the diagram it drew is refused as invalid SVG, and a request for an artistic picture is answered with a simple flat illustration instead of failing.
+- When the editor assistant draws a diagram that is refused as invalid SVG, it now tries once more instead of failing straight away, and the server logs why the drawing was refused.
