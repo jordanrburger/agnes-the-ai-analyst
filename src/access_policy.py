@@ -570,17 +570,9 @@ def is_admin_bypass(principal) -> bool:
     user dict can be admin; a restricted ``Principal`` (agent/session) is
     "never admin" — the same rule ``can_access_table`` applies.
     """
-    if not isinstance(principal, dict):
-        return False
-    user_id = principal.get("id")
-    if not user_id:
-        return False
+    from app.auth.elevation import admin_reach
 
-    from app.auth.access import is_user_admin
-    from app.auth.elevation import admin_bypass_paused
-    from src.rbac import _credential_surface
-
-    return is_user_admin(user_id) and _credential_surface(principal) == "all" and not admin_bypass_paused(user_id)
+    return isinstance(principal, dict) and admin_reach(principal, rolling_out=True)
 
 
 def _resolve_identity(principal, *, table_id: str):

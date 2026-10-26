@@ -111,7 +111,7 @@ export interface HistoryTurn {
 }
 
 export const MAX_HISTORY_TURNS = 6
-export const MAX_HISTORY_CHARS = 12000
+export const MAX_HISTORY_CHARS = 60000
 
 function turnSize(turn: HistoryTurn): number {
   return turn.instruction.length + turn.reply.length + turn.proposal_markdown.length

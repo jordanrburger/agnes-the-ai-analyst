@@ -7109,9 +7109,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "usage_visible_to_everyone", False),
             "hint": (
-                "Every signed-in person reads everyone's rows of agnes_sessions, not only their own, except "
-                "sessions their owner marked private. Telemetry events, turns, LLM calls, the audit log, issue "
-                "reports and transcripts stay each person's own. OFF by default. Takes effect on the next query."
+                "Adds the agnes_sessions_everyone table: every signed-in person who holds the agnes-usage package "
+                "reads everyone's sessions there, except sessions their owner marked private. agnes_sessions, "
+                "telemetry events, turns, LLM calls, the audit log, issue reports and transcripts stay each "
+                "person's own. OFF by default. Takes effect on the next query."
             ),
         },
         "admin_pause_covers_reads": {
@@ -7119,9 +7120,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "admin_pause_covers_reads", False),
             "hint": (
                 "An admin who paused admin mode is filtered by table access policies like an analyst, and "
-                "reads the usage tables and hidden data packages only as their "
-                "groups allow, for as long as the pause lasts. Which tables they see at all does not change. "
-                "OFF by default. Takes effect on the next request."
+                "reads the usage tables, hidden data packages and other people's collections only as their "
+                "groups allow, and sees only the tables and plugins their groups reach, for as long as the pause "
+                "lasts. OFF by default. Takes effect on the next request."
             ),
         },
         "artifact_static_previews": {

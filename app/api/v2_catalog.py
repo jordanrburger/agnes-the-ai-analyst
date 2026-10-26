@@ -26,7 +26,7 @@ from app.api.v2_cache import TTLCache
 from app.auth.dependencies import _get_db, get_current_user
 from src.audit_helpers import client_kind_from_user, identity_for_audit
 from src.registry_view_name import display_name_for_registry_row
-from src.rbac import get_accessible_tables
+from src.rbac import get_accessible_tables, switched_off_table
 from src.repositories import (
     audit_repo,
     bq_metadata_cache_repo,
@@ -435,7 +435,7 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict, surface: str = "c
 
     visible = []
     for r in rows:
-        if not (allowed is None or r["id"] in allowed):
+        if not (allowed is None or r["id"] in allowed) or switched_off_table(r["id"]):
             continue
         hint = _hint_for_row(r, bq_cache_index)
         # Table access policies (§11): `where_examples` / `partition_by` /

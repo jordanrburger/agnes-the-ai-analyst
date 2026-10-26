@@ -190,7 +190,14 @@ def test_admin_target_who_is_admin_sees_unfiltered_count(policied_workspace):
 
 def test_me_effective_access_shows_a_paused_admin_their_filtered_slice(policied_workspace, monkeypatch):
     from app import switches
+    from src.db import get_system_db
+    from tests.conftest import grant_table_via_package
 
+    conn = get_system_db()
+    try:
+        grant_table_via_package(conn, "tbl_orders", "admin1", group_name="Ops")
+    finally:
+        conn.close()
     real = switches.switch_value
     monkeypatch.setattr(
         switches, "switch_value", lambda name: True if name == "admin_pause_covers_reads" else real(name)
@@ -202,14 +209,18 @@ def test_me_effective_access_shows_a_paused_admin_their_filtered_slice(policied_
     finally:
         c.cookies.delete("agnes_elevation")
     assert r.status_code == 200, r.text
-    entry = _find(r.json()["tables"], "tbl_orders")
-    assert entry is not None
+    tables = r.json()["tables"]
+    assert _find(tables, "tbl_products") is None, tables
+    entry = _find(tables, "tbl_orders")
+    assert entry is not None, tables
     assert entry["policy"]["applies"] is True
     assert entry["policy"]["rows_visible"] == 0
     assert entry["policy"]["reason"] == "empty_slice"
 
     r = c.get("/api/me/effective-access", headers=_auth(policied_workspace["admin_token"]))
-    assert _find(r.json()["tables"], "tbl_orders")["policy"]["rows_visible"] == 3
+    tables = r.json()["tables"]
+    assert _find(tables, "tbl_orders")["policy"]["rows_visible"] == 3
+    assert _find(tables, "tbl_products") is not None
 
 
 def test_empty_mapping_table_reports_mapping_empty_reason(policied_workspace):
