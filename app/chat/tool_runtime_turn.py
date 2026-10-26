@@ -473,7 +473,7 @@ class RunGuard(AbstractCapability[None]):
                 agent_id=state.agent_id,
                 job_id=turn.job_id,
             ),
-            trace_generation(provider=self.spec.trace_provider, model=self.spec.wire_model) as cap,
+            trace_generation(provider=self.spec.trace_provider, model=self.spec.wire_model, external_rates=True) as cap,
         ):
             response = await handler(request_context)
             usage = ledger_usage(response.usage)

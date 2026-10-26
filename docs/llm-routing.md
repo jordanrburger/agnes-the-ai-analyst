@@ -476,7 +476,8 @@ pinned model, else `chat.llm.model`, with the `chat.llm` credentials for a
 Claude model and the `ai:` provider for any other. Most tools load on demand
 through tool search, natively where the provider supports it (Anthropic,
 Vertex Claude, OpenAI Responses) and through a local search tool elsewhere.
-Every call lands in `llm_calls` (workload `agent_api`) and `llm_usage`. Details:
+Every call lands in `llm_calls` (workload `agent_api`), priced at write time like
+the rest of this runtime, and in `llm_usage`. Details:
 [`agents.md`](agents.md#agent-runtime-workspace-or-tools).
 
 **Not covered.** Chat, Slack, the session API and every agent run on the
