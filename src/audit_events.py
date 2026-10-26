@@ -3248,6 +3248,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An issue report was mirrored to the external support tracker and is now owned by it",
     ),
+    "issue.external_rebound": AuditEvent(
+        "issue.external_rebound",
+        "mutation",
+        "A reply on an issue report whose ticket was closed moved the report to a follow-up ticket",
+    ),
     "issue.external_unlinked": AuditEvent(
         "issue.external_unlinked",
         "mutation",

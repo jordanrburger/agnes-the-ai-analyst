@@ -48006,6 +48006,14 @@
             ],
             "title": "External Key"
           },
+          "external_key_history": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "External Key History",
+            "type": "array"
+          },
           "external_replies_closed": {
             "default": false,
             "title": "External Replies Closed",
@@ -48073,6 +48081,11 @@
               }
             ],
             "title": "Removed Attachment Ids"
+          },
+          "replies_open": {
+            "default": true,
+            "title": "Replies Open",
+            "type": "boolean"
           },
           "resolution_note": {
             "anyOf": [
@@ -48347,6 +48360,14 @@
               }
             ],
             "title": "External Key"
+          },
+          "external_key_history": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "External Key History",
+            "type": "array"
           },
           "external_replies_closed": {
             "default": false,
