@@ -23,7 +23,7 @@ A report is not a **Source Gap**. A source gap says that what is written about d
 | L16, L17 | #4767 | Every destination gates a report by its sources, per report; admins see all. |
 | R2 | #4464 | A Data Request is an Improvement Proposal with `target_kind='data_request'` and behaves like a Certification Request: asking again adds a vote, resolving it tells the requester and voters. |
 | R3 | #4464 | The "data admin" is the Admin group: tables have no owner, and data packages only free-text owner names. |
-| S1 | #4464, on `main` | `admin_queue_notify` turns an admin queue into per-admin Inbox items and marks them handled. Its table already reserves a `data_requests` queue. |
+| S1 | #4464, on `main` | `admin_queue_notify` turns an admin queue into per-admin Inbox items and marks them handled. The #4464 design plans a `data_requests` queue for stage S3, but none exists in code yet; slice 1 adds it (§5). |
 
 ## 2. What a report records
 
@@ -71,7 +71,7 @@ The definition branch keeps to the same rule. It files a semantic-issue report w
 
 The owner is the **Admin group** (R3). Nothing finer exists to route to: tables have no owner, and data packages and connectors carry only free-text owner names.
 
-The S1 notifier gets one per-item queue, `data_requests`, exactly as its table planned:
+The S1 notifier gains one new per-item queue, `data_requests`, which slice 1 registers as the #4464 design planned:
 
 - `_Queue` row in `src/repositories/admin_queue_items_pg.py`: waiting means an open `data_request` proposal.
 - `SignalSpec` in `app/web/admin_signals.py`: zone *Needs you*, severity `action`.
