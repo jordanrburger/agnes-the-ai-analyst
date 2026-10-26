@@ -15162,6 +15162,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/broker/knowledge-repository/lease": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Repository Lease Status
+         * @description Whether this run or conversation holds its owner's Repository Writer Lease. Never a token.
+         */
+        get: operations["broker_knowledge_repository_lease_get"];
+        put?: never;
+        /**
+         * Repository Lease Take
+         * @description Take or renew the writer lease for this run (`agnes:<run id>`) or conversation; the server keeps it.
+         */
+        post: operations["broker_knowledge_repository_lease_post"];
+        /**
+         * Repository Lease Release
+         * @description Give back the writer lease this run or conversation holds.
+         */
+        delete: operations["broker_knowledge_repository_lease_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/broker/knowledge-repository/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Repository Git
+         * @description Clone, fetch or push the session owner's Personal Knowledge Repository, with no credential in the sandbox.
+         */
+        get: operations["broker_knowledge_repository_git_get"];
+        put?: never;
+        /**
+         * Repository Git
+         * @description Clone, fetch or push the session owner's Personal Knowledge Repository, with no credential in the sandbox.
+         */
+        post: operations["broker_knowledge_repository_git_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/broker/otlp/v1/{signal}": {
         parameters: {
             query?: never;
@@ -45667,6 +45719,8 @@ export interface components {
         EffectiveExecutionProfile: {
             /** Egress Allow */
             egress_allow?: string[];
+            /** Max Run Minutes */
+            max_run_minutes?: number | null;
             /** Max Turns */
             max_turns?: number | null;
             /** Run Budget Usd */
@@ -46069,6 +46123,8 @@ export interface components {
              * @default []
              */
             egress_warnings: string[];
+            /** Max Run Minutes Ceiling */
+            max_run_minutes_ceiling: number;
             /** Max Turns Ceiling */
             max_turns_ceiling: number;
             /** Run Budget Usd Ceiling */
@@ -46086,6 +46142,11 @@ export interface components {
              * @description Extra egress hostnames (kai engine only); each must match agents.execution.allowed_egress_hosts.
              */
             egress_allow?: string[];
+            /**
+             * Max Run Minutes
+             * @description How long one agent API, schedule or trigger run may take, in minutes, up to agents.execution.max_run_minutes_ceiling; null = the instance default. Needs the scout_runtime switch.
+             */
+            max_run_minutes?: number | null;
             /**
              * Max Turns
              * @description Agent-loop turn cap per message.
@@ -63003,6 +63064,8 @@ export interface components {
         StoredExecutionProfile: {
             /** Egress Allow */
             egress_allow?: string[];
+            /** Max Run Minutes */
+            max_run_minutes?: number | null;
             /** Max Turns */
             max_turns?: number | null;
             /** Run Budget Usd */
@@ -98384,6 +98447,204 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description git smart-HTTP response, streamed from the upstream host */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-git-receive-pack-advertisement": unknown;
+                    "application/x-git-receive-pack-result": unknown;
+                    "application/x-git-upload-pack-advertisement": unknown;
+                    "application/x-git-upload-pack-result": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    broker_knowledge_repository_lease_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    broker_knowledge_repository_lease_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    broker_knowledge_repository_lease_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    broker_knowledge_repository_git_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description git smart-HTTP response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-git-receive-pack-advertisement": unknown;
+                    "application/x-git-receive-pack-result": unknown;
+                    "application/x-git-upload-pack-advertisement": unknown;
+                    "application/x-git-upload-pack-result": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    broker_knowledge_repository_git_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description git smart-HTTP response */
             200: {
                 headers: {
                     [name: string]: unknown;

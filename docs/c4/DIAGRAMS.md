@@ -1287,6 +1287,7 @@ flowchart LR
   e_apiIdentityApi["Users, groups and tokens API<br/>[Component in role: api: FastAPI]"]
   e_apiRepositories["App-state repositories<br/>[Component in role: api: Python, SQLAlchemy, DuckDB]"]
   e_apiSourceConnections["Source connections<br/>[Component in role: api: FastAPI]"]
+  e_apiBroker["Secret broker<br/>[Component in role: api: FastAPI]"]
   e_apiMcp["MCP server<br/>[Component in role: api: Python, MCP]"]
   e_apiArtifactsService["Artifacts service<br/>[Component in role: api: Python]"]
   e_apiLibraryModels["Library read models<br/>[Component in role: api: Python]"]
@@ -1361,6 +1362,7 @@ flowchart LR
   e_apiKnowledgeSearch -->|"Candidate chunks, memory items, metrics, glossary and the asking person's past…"| e_apiRepositories
   e_apiKnowledgeSearch -->|"Active decisions in the caller's audience as binding results [in-process]"| e_apiDecisions
   e_apiKnowledgeSearch -->|"BM25 indexes on the DuckDB backend [DuckDB]"| e_appState
+  e_apiBroker -->|"Sandbox repository route: the owner's clone and push, with the writer lease…"| e_apiKnowledgeRepositoryGit
   e_apiSharepointAccess -->|"corpus_files origin, content dependencies and the read model's inputs [SQL]"| e_appState
   e_apiSharepointAccess -->|"Reads sharepoint.read_model on every call [in-process]"| e_apiConfig
   e_apiSharepointAccess -->|"Takes the human caller and the admin bypass from the authenticated request…"| e_apiPatResolver
@@ -1384,6 +1386,7 @@ flowchart LR
   e_gwChatApi -->|"Saves a session file or chat upload to the Library [in-process]"| e_apiCollectionsIngest
   e_gwWorkspace -->|"Corporate memory as .claude/rules/km_*.md [in-process]"| e_apiKnowledgeApi
   e_gwWorkspace -->|"Active company decisions as .claude/rules/km_decisions.md [in-process]"| e_apiDecisions
+  e_gwChatManager -->|"Renews the writer lease of a live sandbox every minute, frees one whose run…"| e_apiKnowledgeRepository
   e_wkRuntime -->|"collections-purge runs the derived-table purge [in-process]"| e_apiCollectionsApi
   e_wkRuntime -->|"collections-purge re-ingests the file [in-process]"| e_apiCollectionsIngest
   e_wkCrawler -->|"Ingests the converted document [in-process]"| e_apiCollectionsIngest
@@ -1411,7 +1414,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaAdminStore,e_spaImprovement,e_apiConfig,e_apiPatResolver,e_apiIdentityApi,e_apiRepositories,e_apiSourceConnections,e_apiKnowledgeApi,e_apiDecisions,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiKnowledgeSearch,e_apiSharepointAccess,e_apiKnowledgeRepositoryGit,e_apiKnowledgeRepository,e_apiMcp,e_apiArtifactsService,e_apiLibraryModels,e_apiNotify,e_apiWeb,e_gwChatApi,e_gwChatManager,e_gwWorkspace,e_gwFileIntake,e_wkRuntime,e_wkOrchestrator,e_wkCrawler,e_wkConvert,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkKnowledgeRepositoryIndex,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliMcp,e_cliStack,e_cliAdminData,e_cliAdminContent component
+  class e_spaAdminStore,e_spaImprovement,e_apiConfig,e_apiPatResolver,e_apiIdentityApi,e_apiRepositories,e_apiSourceConnections,e_apiKnowledgeApi,e_apiDecisions,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiKnowledgeSearch,e_apiSharepointAccess,e_apiKnowledgeRepositoryGit,e_apiKnowledgeRepository,e_apiBroker,e_apiMcp,e_apiArtifactsService,e_apiLibraryModels,e_apiNotify,e_apiWeb,e_gwChatApi,e_gwChatManager,e_gwWorkspace,e_gwFileIntake,e_wkRuntime,e_wkOrchestrator,e_wkCrawler,e_wkConvert,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkKnowledgeRepositoryIndex,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliMcp,e_cliStack,e_cliAdminData,e_cliAdminContent component
   class e_appState,e_extracts,e_analytics,e_stateDisk datastore
   class e_sharepoint,e_entra external
   class e_coordination infra
@@ -1446,6 +1449,7 @@ flowchart LR
   e_apiCatalog["Catalog and table metadata API<br/>[Component in role: api: FastAPI, Arrow]"]
   e_apiSourceConnections["Source connections<br/>[Component in role: api: FastAPI]"]
   e_apiSharepointAccess["SharePoint read scope<br/>[Component in role: api: Python]"]
+  e_apiKnowledgeRepositoryGit["Personal Knowledge Repository git<br/>[Component in role: api: FastAPI, git]"]
   e_apiKnowledgeRepository["Personal Knowledge Repository API<br/>[Component in role: api: FastAPI]"]
   e_apiStackApi["Stack and library API<br/>[Component in role: api: FastAPI]"]
   e_apiMarketplaceServer["Aggregated marketplace server<br/>[Component in role: api: FastAPI, git]"]
@@ -1512,6 +1516,7 @@ flowchart LR
   e_apiBroker -->|"Refuses a channel seat's ticket unless its turn still qualifies; mints the…"| e_gwChatChannels
   e_apiBroker -->|"Replays agnes API and MCP calls in-process under a minted session token [ASGI]"| e_apiAppFactory
   e_apiBroker -->|"Data-app control-plane replay [in-process]"| e_apiDataApps
+  e_apiBroker -->|"Sandbox repository route: the owner's clone and push, with the writer lease…"| e_apiKnowledgeRepositoryGit
   e_apiBroker -->|"Relays the kai engine's MCP requests [HTTP]"| e_apiMcp
   e_apiBroker -->|"One record per model call; scrubs relayed sandbox OTLP [in-process]"| e_apiLlmObservability
   e_apiBroker -->|"Forwards the prompt with a server-side key or federated token [HTTPS]"| e_anthropic
@@ -1565,7 +1570,7 @@ flowchart LR
   classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaAdminData,e_spaCatalog,e_spaPersonal,e_apiAppFactory,e_apiConfig,e_apiEgressSafety,e_apiAuthProviders,e_apiPatResolver,e_apiAccess,e_apiPolicies,e_apiCatalog,e_apiSourceConnections,e_apiSharepointAccess,e_apiKnowledgeRepository,e_apiAgentsApi,e_apiStandingInstructions,e_apiBuilders,e_apiBroker,e_apiAgentAuthority,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiStackApi,e_apiMarketplaceServer,e_apiDataApps,e_apiLlmObservability,e_apiProductEvents,e_apiWalletAccess,e_apiChatClient,e_gwAgentSessions,e_gwChatManager,e_gwChatChannels,e_gwProvider,e_gwAgentRuns,e_gwTurnHandoff,e_wkPersonalAgent,e_wkLlmClient,e_wkMemoryCapture,e_wkMemoryChecks,e_cliMcp,e_cliAgents,e_cliAdminData component
+  class e_spaAdminData,e_spaCatalog,e_spaPersonal,e_apiAppFactory,e_apiConfig,e_apiEgressSafety,e_apiAuthProviders,e_apiPatResolver,e_apiAccess,e_apiPolicies,e_apiCatalog,e_apiSourceConnections,e_apiSharepointAccess,e_apiKnowledgeRepositoryGit,e_apiKnowledgeRepository,e_apiAgentsApi,e_apiStandingInstructions,e_apiBuilders,e_apiBroker,e_apiAgentAuthority,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiStackApi,e_apiMarketplaceServer,e_apiDataApps,e_apiLlmObservability,e_apiProductEvents,e_apiWalletAccess,e_apiChatClient,e_gwAgentSessions,e_gwChatManager,e_gwChatChannels,e_gwProvider,e_gwAgentRuns,e_gwTurnHandoff,e_wkPersonalAgent,e_wkLlmClient,e_wkMemoryCapture,e_wkMemoryChecks,e_cliMcp,e_cliAgents,e_cliAdminData component
   class e_appState,e_extracts,e_analytics datastore
   class e_sandbox ephemeral
   class e_keboola,e_anthropic,e_vertex,e_llmDispatcher,e_gitHosts,e_packageIndex,e_externalMcpServers,e_otlpCollector,e_clientApp,e_mcpClients external
@@ -2295,6 +2300,7 @@ flowchart LR
   e_apiSemanticApi["Semantic layer API<br/>[Component in role: api: FastAPI]"]
   e_apiCollectionsIngest["Collections ingestion<br/>[Component in role: api: Python]"]
   e_apiSharepointAccess["SharePoint read scope<br/>[Component in role: api: Python]"]
+  e_apiKnowledgeRepository["Personal Knowledge Repository API<br/>[Component in role: api: FastAPI]"]
   e_apiStandingInstructions["Standing instructions<br/>[Component in role: api: Python]"]
   e_apiBroker["Secret broker<br/>[Component in role: api: FastAPI]"]
   e_apiAgentAuthority["Agent authority and runs<br/>[Component in role: api: Python]"]
@@ -2396,6 +2402,7 @@ flowchart LR
   e_gwChatManager -->|"Per-chat runtime generations and workspace snapshots (chat_runtime/) and…"| e_stateDisk
   e_gwAgentRuns -->|"Attaches headless and streaming sinks for one turn [in-process]"| e_gwChatManager
   e_gwSlackBot -->|"Runs a direct message or mention as a chat turn [in-process]"| e_gwChatManager
+  e_gwChatManager -->|"Renews the writer lease of a live sandbox every minute, frees one whose run…"| e_apiKnowledgeRepository
   e_wkRuntime -->|"agent_response runs a turn on the live ChatManager [in-process]"| e_gwChatManager
   e_wkProductJobs -->|"Runs the agent turn on the live ChatManager [in-process]"| e_gwChatManager
   e_wkMemoryChecks -->|"Runs each check attempt as a headless one-shot turn on the live ChatManager…"| e_gwChatManager
@@ -2408,7 +2415,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaArtifacts,e_spaPersonal,e_apiAppFactory,e_apiTelemetry,e_apiAccess,e_apiIdentityApi,e_apiSemanticApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiStandingInstructions,e_apiBroker,e_apiAgentAuthority,e_apiArtifacts,e_apiUsage,e_apiSessionPipeline,e_apiProductEvents,e_apiNotify,e_apiChatClient,e_gwChatApi,e_gwAgentSessions,e_gwChatManager,e_gwChatChannels,e_gwRouting,e_gwReplay,e_gwNotifications,e_gwProvider,e_gwWorkspace,e_gwFileIntake,e_gwAgentRuns,e_gwGrounding,e_gwArtifactChat,e_gwArtifacts,e_gwTurnHandoff,e_gwSlackBot,e_wkRuntime,e_wkProductJobs,e_wkMemoryChecks,e_cliSharedContracts,e_cliMcp,e_cliAgents component
+  class e_spaArtifacts,e_spaPersonal,e_apiAppFactory,e_apiTelemetry,e_apiAccess,e_apiIdentityApi,e_apiSemanticApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiKnowledgeRepository,e_apiStandingInstructions,e_apiBroker,e_apiAgentAuthority,e_apiArtifacts,e_apiUsage,e_apiSessionPipeline,e_apiProductEvents,e_apiNotify,e_apiChatClient,e_gwChatApi,e_gwAgentSessions,e_gwChatManager,e_gwChatChannels,e_gwRouting,e_gwReplay,e_gwNotifications,e_gwProvider,e_gwWorkspace,e_gwFileIntake,e_gwAgentRuns,e_gwGrounding,e_gwArtifactChat,e_gwArtifacts,e_gwTurnHandoff,e_gwSlackBot,e_wkRuntime,e_wkProductJobs,e_wkMemoryChecks,e_cliSharedContracts,e_cliMcp,e_cliAgents component
   class e_appState,e_stateDisk datastore
   class e_anthropic,e_vertex,e_objectStore,e_clientApp external
   class e_coordination infra

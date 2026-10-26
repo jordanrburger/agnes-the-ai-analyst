@@ -109,3 +109,4 @@ gwSlackBot -> coordination "Stores and atomically claims Slack binding codes" "R
 gwVoice -> apiVoice "Bridges the call to a voice session" "in-process"
 gwVoice -> coordination "Voice tickets and call leases" "Redis"
 gwVoice -> appState "voice_calls rows" "SQL"
+gwChatManager -> apiKnowledgeRepository "Renews the writer lease of a live sandbox every minute, frees one whose run ended, and does not respawn a crashed run that holds it" "in-process"

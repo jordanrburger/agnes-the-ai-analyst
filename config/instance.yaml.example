@@ -2330,6 +2330,7 @@ studio:
 #     max_turns_ceiling: 200
 #     tool_timeout_s_ceiling: 3600
 #     run_budget_usd_ceiling: 50
+#     max_run_minutes_ceiling: 30  # max_run_minutes bound (scout_runtime); 60 suits Scout Runs
 
 
 # --- SharePoint ACL mirroring (optional, gated by sharepoint.enabled above) ---

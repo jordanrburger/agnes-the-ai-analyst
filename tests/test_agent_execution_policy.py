@@ -94,6 +94,7 @@ class TestValidateProfile:
             "max_turns": 100,
             "tool_timeout_s": 600,
             "run_budget_usd": 10.0,
+            "max_run_minutes": None,
         }
 
     def test_omitted_fields_are_unset(self):
@@ -103,6 +104,7 @@ class TestValidateProfile:
             "max_turns": None,
             "tool_timeout_s": None,
             "run_budget_usd": None,
+            "max_run_minutes": None,
         }
 
     @pytest.mark.parametrize(
@@ -222,6 +224,39 @@ class TestEffectiveProfile:
         eff = effective_profile(row, _POLICY)
         assert eff["sandbox_template"] is None
         assert eff["egress_allow"] == ["github.com"]
+
+
+class TestMaxRunMinutes:
+    def test_the_ceiling_defaults_to_thirty_minutes(self):
+        assert policy_from_config(None).max_run_minutes_ceiling == 30
+        assert policy_from_config({"max_run_minutes_ceiling": 60}).max_run_minutes_ceiling == 60
+
+    def test_a_run_length_within_the_ceiling_is_kept(self, monkeypatch):
+        monkeypatch.setattr("app.agent_execution_policy._run_length_enabled", lambda: True)
+        policy = ExecutionPolicy(max_run_minutes_ceiling=60)
+        assert validate_profile({"max_run_minutes": 45}, policy)["max_run_minutes"] == 45
+        with pytest.raises(ProfileValidationError) as exc:
+            validate_profile({"max_run_minutes": 61}, policy)
+        assert exc.value.code == "max_run_minutes_above_ceiling"
+
+    def test_a_run_length_is_refused_while_scout_runtime_is_off(self, monkeypatch):
+        monkeypatch.setattr("app.agent_execution_policy._run_length_enabled", lambda: False)
+        with pytest.raises(ProfileValidationError) as exc:
+            validate_profile({"max_run_minutes": 20}, ExecutionPolicy())
+        assert exc.value.code == "max_run_minutes_not_enabled"
+
+    def test_a_lowered_ceiling_clamps_a_stored_run_length(self):
+        eff = effective_profile({"max_run_minutes": 90, "egress_allow": []}, ExecutionPolicy(max_run_minutes_ceiling=60))
+        assert eff["max_run_minutes"] == 60
+
+    def test_the_job_waits_the_agents_run_length(self, monkeypatch):
+        from app.worker import kinds
+
+        monkeypatch.setattr(kinds, "_agent_run_minutes", lambda agent_id: 45 if agent_id == "scout" else None)
+        monkeypatch.delenv("AGNES_AGENT_RESPONSE_JOB_TIMEOUT_S", raising=False)
+        assert kinds._agent_response_job_timeout_seconds("scout") == 45 * 60
+        assert kinds._agent_response_job_timeout_seconds("other") == 1800
+        assert kinds._agent_response_job_timeout_seconds() == 1800
 
 
 class TestEngineClaim:
