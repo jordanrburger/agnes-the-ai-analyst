@@ -436,6 +436,9 @@ def test_the_constants_still_match_the_workflows():
     assert f'"{DEVIN_BOT}", "{DEVIN}"' in bridge
     assert f'"$age" -lt {int(DEVIN_SETTLE.total_seconds())}' in bridge
     assert 'cron: "*/10 * * * *"' in bridge
+    starter = yaml.safe_load((REPO_ROOT / ".github/workflows/devin-status-approves.yml").read_text())
+    assert starter["env"]["DEVIN_SETTLE_SECONDS"] == str(int(DEVIN_SETTLE.total_seconds()))
+    assert f"github.event.context == '{DEVIN_STATUS_CONTEXT}'" in starter["jobs"]["start-bridge"]["if"]
     jobs = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
     assert all(name in jobs for name in REQUIRED_CHECKS)
 
