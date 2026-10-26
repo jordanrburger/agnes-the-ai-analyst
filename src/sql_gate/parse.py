@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextvars
 import json
 import logging
+import re
 import threading
 import time
 from collections.abc import Iterator
@@ -13,6 +14,7 @@ from typing import Any, Literal
 import duckdb
 
 from src.duckdb_conn import _open_duckdb
+from src.sql_ident import quote_ident
 
 _PIVOT_MESSAGE = (
     "PIVOT and UNPIVOT statements cannot be checked against your access rules, so they are refused. "
@@ -129,9 +131,59 @@ def _first_keyword(sql: str) -> str:
     return ""
 
 
-def _classify_unserializable(sql: str, error_message: str) -> Refusal:
+_SYNTAX_ERROR_RE = re.compile(r'syntax error at or near "([^"]+)"')
+_MAX_KEYWORD_ALIASES = 16
+_KEYWORDS: frozenset[str] | None = None
+
+
+def _keywords() -> frozenset[str]:
+    global _KEYWORDS
+    if _KEYWORDS is None:
+        cursor = _connection().cursor()
+        try:
+            rows = cursor.execute("SELECT keyword_name FROM duckdb_keywords()").fetchall()
+        finally:
+            cursor.close()
+        _KEYWORDS = frozenset(row[0] for row in rows)
+    return _KEYWORDS
+
+
+def _keyword_aliases(sql: str, document: dict[str, Any]) -> list[str]:
+    aliases: list[str] = []
+    for _ in range(_MAX_KEYWORD_ALIASES):
+        match = _SYNTAX_ERROR_RE.fullmatch(str(document.get("error_message") or ""))
+        position = str(document.get("position") or "")
+        if not match or not position.isdigit():
+            return []
+        word, start = match.group(1), int(position)
+        if word.lower() not in _keywords() or sql[start : start + len(word)] != word:
+            return []
+        aliases.append(word)
+        sql = f"{sql[:start]}AS {sql[start:]}"
+        try:
+            document = _serialize(sql)
+        except duckdb.Error:
+            return []
+        if not document.get("error"):
+            return aliases
+    return []
+
+
+def _keyword_alias_message(error_message: str, aliases: list[str]) -> str:
+    quoted = ", ".join(quote_ident(alias) for alias in aliases)
+    verb = "is a DuckDB keyword" if len(aliases) == 1 else "are DuckDB keywords"
+    return (
+        f"{error_message}. {quoted} {verb}: as an alias, a keyword needs AS before it or double quotes, "
+        f"for example AS {aliases[0]} or {quote_ident(aliases[0])}."
+    )
+
+
+def _classify_unserializable(sql: str, document: dict[str, Any]) -> Refusal:
+    error_message = str(document.get("error_message") or "")
     if "Only SELECT statements" not in error_message:
-        return Refusal("sql_not_parseable", 400, error_message)
+        aliases = _keyword_aliases(sql, document)
+        message = _keyword_alias_message(error_message, aliases) if aliases else error_message
+        return Refusal("sql_not_parseable", 400, message)
     if _first_keyword(sql) in {"pivot", "unpivot", "pivot_wider", "pivot_longer"}:
         return Refusal("sql_not_inspectable", 400, _PIVOT_MESSAGE)
     cursor = _connection().cursor()
@@ -262,7 +314,7 @@ def _parsed(sql: str, document: Any) -> ParsedSql | Refusal:
     if not isinstance(document, dict):
         return Refusal("sql_not_inspectable", 400, _UNINSPECTABLE_MESSAGE)
     if document.get("error"):
-        return _classify_unserializable(sql, str(document.get("error_message") or ""))
+        return _classify_unserializable(sql, document)
     statements = document.get("statements")
     if not isinstance(statements, list):
         return Refusal("sql_not_inspectable", 400, _UNINSPECTABLE_MESSAGE)
