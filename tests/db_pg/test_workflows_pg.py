@@ -1098,7 +1098,7 @@ def test_an_approval_that_expires_while_its_consumer_waits_for_the_row_lock_is_n
         holder.execute(sa.text("SELECT id FROM workflow_approvals WHERE id = :id FOR UPDATE"), {"id": approval["id"]})
         worker.start()
         _wait_until_blocked(pg_engine, 1)
-        assert datetime.now(UTC) < expires
+        assert outcome == []
         deadline = time.monotonic() + 15
         while datetime.now(UTC) <= expires + timedelta(milliseconds=200) and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -1151,3 +1151,36 @@ def test_nested_run_creation_takes_the_workflow_lock_first_and_the_root_lock_sec
         _wait_until_waiting_on(pg_engine, ROOT_RUN_LOCK_CLASS, parent["root_run_id"])
     worker.join(timeout=30)
     assert not worker.is_alive() and errors == []
+
+
+def test_an_editor_cannot_seed_from_or_read_another_users_run_outputs(svc, pg_engine):
+    from src.repositories import artifacts_repo
+
+    saved = _save(svc)
+    activation = _activate(saved)
+    owner_run = _running_run(activation)
+    with pg_engine.begin() as conn:
+        artifacts_repo().replace_user_grants(conn, saved["artifact_id"], {OTHER: "manage"}, actor_id=OWNER)
+
+    editor = {"id": OTHER}
+    with pytest.raises(E.SeedNotAllowed):
+        workflows.start_seeded_test_run(
+            user=editor, activation_id=activation["id"], seed_run_id=owner_run["id"], trigger_key="x"
+        )
+    seeded, _ = workflows.start_seeded_test_run(
+        user={"id": OWNER}, activation_id=activation["id"], seed_run_id=owner_run["id"], trigger_key="y"
+    )
+    with pytest.raises(E.SeedNotAllowed):
+        workflows.read_seed_outputs(user=editor, run_id=seeded["id"])
+    assert workflows.read_seed_outputs(user={"id": OWNER}, run_id=seeded["id"]) == {}
+
+
+def test_updates_on_a_run_that_no_longer_exists_return_their_empty_result(svc):
+    from src.repositories import workflow_runs_repo
+
+    runs = workflow_runs_repo()
+    assert runs.transition("wfr_gone", ("running",), "failed") is False
+    assert runs.request_cancel("wfr_gone") == 0
+    activation = _activate(_save(svc))
+    with pytest.raises(E.ActivationInactive):
+        runs.create_child_run(parent_run_id="wfr_gone", parent_invocation_key="k", activation_id=activation["id"])

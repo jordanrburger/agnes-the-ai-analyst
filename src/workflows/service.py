@@ -355,6 +355,7 @@ def start_seeded_test_run(
     if seed is None or activation is None or seed["artifact_id"] != activation["artifact_id"]:
         raise SeedNotAllowed("the seed run belongs to another workflow")
     grant = SeedGrant.from_principal(user, seed["artifact_id"])
+    _require_run_access(user, seed)
     return runs.create_seeded_test_run(
         grant=grant, activation_id=activation_id, seed_run_id=seed_run_id, trigger_key=trigger_key
     )
@@ -369,4 +370,28 @@ def read_seed_outputs(*, user: Any, run_id: str) -> dict[str, Any]:
     run = runs.get(run_id)
     if run is None:
         raise SeedNotAllowed("no such run")
-    return runs.seed_outputs(run_id, grant=SeedGrant.from_principal(user, run["artifact_id"]))
+    grant = SeedGrant.from_principal(user, run["artifact_id"])
+    source = runs.get(run["seeded_from_run_id"]) if run.get("seeded_from_run_id") else None
+    if source is None:
+        return {}
+    _require_run_access(user, source)
+    return runs.seed_outputs(run_id, grant=grant)
+
+
+def _require_run_access(user: Any, run: dict[str, Any]) -> None:
+    from datetime import UTC, datetime
+
+    from app.artifacts.access import at_least, effective_level, human_id
+    from src.repositories import artifacts_repo, workflow_authority_repo
+    from src.workflows.errors import SeedNotAllowed
+
+    artifact = artifacts_repo().get(run["artifact_id"])
+    level = effective_level(user, artifact) if artifact else None
+    caller = human_id(user)
+    if (
+        at_least(level, "owner")
+        or run.get("initiator_user_id") == caller
+        or workflow_authority_repo().is_active_deputy(run["artifact_id"], caller, datetime.now(UTC))
+    ):
+        return
+    raise SeedNotAllowed("this run belongs to someone else; its outputs are not yours to read")

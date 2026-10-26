@@ -8,7 +8,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
-from src.repositories.workflow_locks import lock_root, lock_workflow, root_of_run
+from src.repositories.workflow_locks import lock_root, lock_workflow, require_root_of_run, root_of_run
 from src.workflows.dsl import MAX_NESTING_DEPTH
 from src.workflows.errors import (
     ActivationInactive,
@@ -169,7 +169,10 @@ class WorkflowRunsPgRepository:
                 if child_artifact is None:
                     raise ActivationInactive("no such activation")
                 lock_workflow(conn, child_artifact)
-                lock_root(conn, root_of_run(conn, parent_run_id))
+                parent_root = root_of_run(conn, parent_run_id)
+                if parent_root is None:
+                    raise ActivationInactive("no such parent run")
+                lock_root(conn, parent_root)
                 parent = (
                     conn.execute(
                         sa.text(
@@ -264,7 +267,10 @@ class WorkflowRunsPgRepository:
 
     def transition(self, run_id: str, from_states: tuple[str, ...], to_state: str, error: str | None = None) -> bool:
         with self._engine.begin() as conn:
-            lock_root(conn, root_of_run(conn, run_id))
+            root = root_of_run(conn, run_id)
+            if root is None:
+                return False
+            lock_root(conn, root)
             result = conn.execute(
                 sa.text(
                     "UPDATE workflow_runs SET state = CAST(:to AS VARCHAR), error = COALESCE(CAST(:error AS TEXT), error), "
@@ -286,7 +292,10 @@ class WorkflowRunsPgRepository:
 
     def request_cancel(self, run_id: str) -> int:
         with self._engine.begin() as conn:
-            lock_root(conn, root_of_run(conn, run_id))
+            root = root_of_run(conn, run_id)
+            if root is None:
+                return 0
+            lock_root(conn, root)
             result = conn.execute(
                 sa.text(
                     "UPDATE workflow_runs SET cancel_requested_at = COALESCE(cancel_requested_at, CURRENT_TIMESTAMP) "
@@ -333,7 +342,7 @@ class WorkflowRunsPgRepository:
         self, run_id: str, step_path: str, branch: str = "", iteration: int = 0, max_attempts: int = 1
     ) -> dict[str, Any]:
         with self._engine.begin() as conn:
-            lock_root(conn, root_of_run(conn, run_id))
+            lock_root(conn, require_root_of_run(conn, run_id))
             conn.execute(
                 sa.text(
                     "INSERT INTO workflow_step_runs (id, run_id, step_path, invocation_key, branch, iteration, max_attempts) "
@@ -369,7 +378,9 @@ class WorkflowRunsPgRepository:
             sa.text("SELECT run_id FROM workflow_step_runs WHERE id = :id"), {"id": step_run_id}
         ).scalar()
         if run_id is not None:
-            lock_root(conn, root_of_run(conn, run_id))
+            root = root_of_run(conn, run_id)
+            if root is not None:
+                lock_root(conn, root)
 
     def complete_step(
         self,
