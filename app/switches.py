@@ -435,6 +435,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="data_app_query_cost",
+        purpose="rollout",
+        introduced="2026-10-23",
+        issue=4999,
+        config_keys=("features", "data_app_query_cost"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Query cost per hosted data app: every query an app sends is stamped with the app's "
+            "slug on its audit row and as a `data_app` job label on BigQuery, and the app's "
+            "page shows a Query cost section (queries, data scanned and billed, split by person), "
+            "also readable with `agnes app query-cost` and the `data_app_query_cost` MCP tool. "
+            "Off: audit rows and warehouse jobs are exactly as before, the section is not on the "
+            "page and the route, command and tool say tracking is off. Rows written while it was "
+            "off carry no slug and never appear in the report."
+        ),
+    ),
+    Switch(
         name="chat_data_overview",
         purpose="rollout",
         introduced="2026-10-02",
