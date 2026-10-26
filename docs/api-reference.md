@@ -1817,8 +1817,10 @@ Conversation Taxonomy: durable Conversation Themes, Categories and Topics
 that survive refits. All are admin-only and Postgres-only (typed `501` on
 DuckDB). While the `session_analysis_hierarchy` switch is off, every route
 below, the reads, `taxonomy/health`, the edits and `taxonomy/rebuilds`,
-answers `404 session_analysis_hierarchy_disabled` to an admin (a non-admin
-still gets `403`); `taxonomy/findings` follows its own switch.
+answers `404 session_analysis_hierarchy_disabled` to any caller with
+Transcript access, before the admin check of the edits and rebuilds (a
+caller without Transcript access still gets `403`); `taxonomy/findings`
+follows its own switch.
 `GET taxonomy` returns `{run, placement, nodes}`: the active run,
 how many analysed conversations have a Conversation Category (`placed`),
 have none (`unplaced`, which includes a Topic with no Category yet) or are

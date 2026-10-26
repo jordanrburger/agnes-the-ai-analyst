@@ -1595,7 +1595,8 @@ reports it as `hierarchy`, so the page reads one flag. While it is off the
 page keeps its Themes, Categories and Topics tables, and the
 parameters below and every `/taxonomy` route except `/taxonomy/findings`
 (the tree, nodes, events, health, the four edits and rebuilds) answer
-`404 session_analysis_hierarchy_disabled`, after the admin check. The CLI's
+`404 session_analysis_hierarchy_disabled`, after the Transcript access check
+and before the admin check of the edits and rebuilds. The CLI's
 `taxonomy` commands and the `admin_session_taxonomy` tool read those routes,
 so they refuse too; `taxonomy refit` (`POST /topics/refit?cold=true`) does not.
 
