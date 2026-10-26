@@ -284,13 +284,16 @@ support to attach it to a new reply.
 When support replies, you also get a notification in your [Inbox](/inbox) that
 opens the report.
 If your instance sends reports to a support team, you also get one when that
-team resolves your report, waits for your answer or closes its ticket. A
+team resolves your report, waits for your answer or closes it to replies. A
 reply that comes with one of those changes is one notification, named after
 the change, and reopening a report sends none. A report an admin of
 {{ brand }} resolves without a support team sends no notification.
-Once support closes a report for good, you can still reply on it. Your
-reply opens a follow-up ticket for the same report, and the report shows the
-ticket it follows next to its number.
+Once support closes a report for good, the report is marked **Replies
+closed** and takes no more comments: report a new problem instead, with
+**Report a new problem** on that report or the **Report a problem** button.
+If your admin has turned on follow-up tickets, you can still reply instead:
+your reply opens a follow-up ticket for the same report, and the report shows
+the ticket it follows next to its number.
 
 In a chat, you can also ask {{ brand }} to report the problem for you. A
 screenshot or file you added to that conversation, or a chart it made there,

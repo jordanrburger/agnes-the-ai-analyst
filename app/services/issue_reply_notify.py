@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 _TITLE_MAX = 120
 _AWAITING = "Support is waiting for you"
 TRANSITION_EVENTS = {
-    "replies_closed": "Ticket closed",
+    "replies_closed": "Replies closed",
     "resolved": "Resolved",
     "awaiting_customer": _AWAITING,
 }

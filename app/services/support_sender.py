@@ -574,8 +574,15 @@ def post_comment(
     return result
 
 
-def post_rebind(issue_id: str, from_key: str) -> SendResult:
-    payload = {"contract_version": CONTRACT_VERSION, "op": "rebind", "issue_id": issue_id, "from_key": from_key}
+def post_rebind(issue_id: str, from_key: str, issue_number: int | None = None) -> SendResult:
+    payload: dict[str, Any] = {
+        "contract_version": CONTRACT_VERSION,
+        "op": "rebind",
+        "issue_id": issue_id,
+        "from_key": from_key,
+    }
+    if issue_number is not None:
+        payload["issue_number"] = int(issue_number)
     return _delivered_id(_post(payload, op="rebind"), "issue_key", op="rebind", ref=issue_id)
 
 
@@ -1325,7 +1332,7 @@ def _audit_rebound(issue_id: str, from_key: str, to_key: str) -> None:
 
 def _rebind(comment: dict[str, Any], issue: dict[str, Any], repo: Any) -> str | None:
     issue_id, comment_id, from_key = str(issue["id"]), str(comment["id"]), str(issue["external_key"])
-    result = post_rebind(issue_id, from_key)
+    result = post_rebind(issue_id, from_key, issue.get("number"))
     if result.ok and result.external_id:
         if repo.rebind_external_key(issue_id, from_key=from_key, to_key=result.external_id):
             if result.external_id != from_key:

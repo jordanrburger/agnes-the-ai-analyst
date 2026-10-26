@@ -191,11 +191,12 @@ class TestTheSender:
         assert sender.deliver_comment(repo().get_comment(comment["id"])) is True
 
         assert [op for op, _ in calls] == ["rebind", "comment"]
-        assert {k: calls[0][1][k] for k in ("contract_version", "op", "issue_id", "from_key")} == {
+        assert {k: calls[0][1][k] for k in ("contract_version", "op", "issue_id", "from_key", "issue_number")} == {
             "contract_version": 1,
             "op": "rebind",
             "issue_id": row["id"],
             "from_key": "EXT-9",
+            "issue_number": row["number"],
         }
         assert calls[1][1]["key_at_send"] == "EXT-42"
         assert repo().list_comments(row["id"])[0]["external_comment_id"] == "120388"
