@@ -469,9 +469,8 @@ def adoption_top_users(
     for r in rows:
         r["active_hours"] = _hours(r["active_seconds"])
         if r.get("user_id"):
-            mine = usage.get(r["user_id"])
-            r["tokens"] = mine["total"] if mine else 0
-            r["cost_usd"] = usage_stats.summed_cost([mine] if mine else [])
+            r["tokens"] = usage[r["user_id"]]["total"]
+            r["cost_usd"] = usage_stats.summed_cost([usage[r["user_id"]]])
         else:
             r["cost_usd"] = None
     return {"window": window, "rows": rows}
@@ -542,7 +541,7 @@ def adoption_user_kpis(
     # so the card would warn identically about $0.001 and $40 (Devin Review on
     # #2375). The token magnitude comes from the same pair of reads.
     unpriced_tokens = max(0, int(k.get("tokens") or 0) - int(id_only.get("tokens") or 0))
-    usage = usage_stats.usage_by_user([user_id], cutoff).get(user_id)
+    usage = usage_stats.usage_by_user([user_id], cutoff)[user_id]
     _audit(user, "adoption.user_kpis", {"window": window, "target": user_id})
     return {
         "window": window,
@@ -555,8 +554,8 @@ def adoption_user_kpis(
         "cost_unpriced_sessions": unpriced,
         "cost_unpriced_tokens": unpriced_tokens,
         **k,
-        "tokens": (usage["total"] if usage else 0) + unpriced_tokens,
-        "cost_usd": usage_stats.summed_cost([usage] if usage else []),
+        "tokens": usage["total"] + unpriced_tokens,
+        "cost_usd": usage_stats.summed_cost([usage]),
     }
 
 

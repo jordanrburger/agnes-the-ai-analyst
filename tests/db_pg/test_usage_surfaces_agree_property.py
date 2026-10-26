@@ -9,6 +9,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from app.services import usage_stats
+from src.db import close_system_db
 from src.repositories import usage_repo, usage_turns_repo
 
 USERS = ("u1", "u2", "u3")
@@ -44,15 +45,9 @@ _orphan = st.tuples(st.sampled_from(USERS), st.integers(0, 40), st.sampled_from(
 def backend(state_backend, tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     (tmp_path / "state").mkdir(exist_ok=True)
-    if state_backend == "duckdb":
-        from src.db import close_system_db
-
-        close_system_db()
+    close_system_db()
     yield state_backend
-    if state_backend == "duckdb":
-        from src.db import close_system_db
-
-        close_system_db()
+    close_system_db()
 
 
 def _clear(backend: str) -> None:
@@ -145,7 +140,7 @@ def _assert_surfaces_agree() -> None:
             assert view["total"] == strip_tokens == board.get(user, {"tokens": 0})["tokens"], (user, period)
             assert view["total"] == sum(d["total"] for d in view["daily"]) == sum(m["total"] for m in view["by_model"])
             assert view["sessions"] == (strip[0]["sessions"] if strip else 0), (user, period)
-            mine = usage_stats.summed_cost([usage[user]] if user in usage else [])
+            mine = usage_stats.summed_cost([usage[user]])
             assert mine == pytest.approx(view["cost_usd"], abs=USD)
             assert usage_stats.cost_usd_for_user(user, period) == pytest.approx(view["cost_usd"], abs=USD)
         instance = usage_stats.cost_usd_for_user(None, period)

@@ -118,6 +118,15 @@ def _activity_days(rows: Sequence) -> list[dict]:
     return [{"day": d.isoformat(), "sessions": int(n), "prompts": int(p)} for d, n, p in rows]
 
 
+_ACTIVE_FROM_TOKEN_GROUPS = """active AS (
+            SELECT
+                user_id,
+                session,
+                day,
+                input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens AS tokens
+            FROM token_groups
+        )"""
+
 _TOKEN_GROUPS = """
     SELECT
         user_id,
@@ -293,31 +302,27 @@ class UsageRepository:
                 CASE WHEN priced THEN cache_creation_tokens ELSE 0 END AS cache_creation_tokens
             FROM span_days
         ),
-        active AS (
-            SELECT
-                user_id,
-                session,
-                day,
-                input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens AS tokens
-            FROM token_groups
-        ),
+        {active},
         active_sessions AS (
             SELECT DISTINCT user_id, session FROM active
         )
     """
 
-    def _active_session_days(self, since: datetime, user_id: str | None) -> tuple[str, dict]:
-        user_filter = "" if user_id is None else "AND user_id = $user_id"
-        return self._ACTIVE_SESSION_DAYS.format(user_filter=user_filter), _activity_params(since, user_id)
+    def _active_session_days(
+        self, since: datetime, user_id: str | None = None, *, user_ids: Sequence[str] | None = None
+    ) -> tuple[str, dict]:
+        params = _activity_params(since, user_id)
+        if user_ids is not None:
+            params["user_ids"] = list(user_ids)
+            user_filter = "AND list_contains($user_ids, user_id)"
+        else:
+            user_filter = "" if user_id is None else "AND user_id = $user_id"
+        return self._ACTIVE_SESSION_DAYS.format(user_filter=user_filter, active=_ACTIVE_FROM_TOKEN_GROUPS), params
 
     def activity_token_groups(self, since: datetime, user_ids: Sequence[str] | None = None) -> list[dict]:
         if user_ids is not None and not user_ids:
             return []
-        user_filter = "" if user_ids is None else "AND list_contains($user_ids, user_id)"
-        params = _activity_params(since)
-        if user_ids is not None:
-            params["user_ids"] = list(user_ids)
-        ctes = self._ACTIVE_SESSION_DAYS.format(user_filter=user_filter)
+        ctes, params = self._active_session_days(since, user_ids=user_ids)
         return _token_group_rows(self.conn.execute(f"WITH {ctes} {_TOKEN_GROUPS}", params).fetchall())
 
     def summary_active_days_by_user(self, since: datetime, user_id: str | None = None) -> list[dict]:

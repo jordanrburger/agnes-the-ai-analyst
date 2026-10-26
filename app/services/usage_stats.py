@@ -74,7 +74,7 @@ UNKNOWN_MODEL = "(unknown)"
 
 
 def has_price_table(model: str | None) -> bool:
-    if not model or model == "(unknown)" or known_model(model):
+    if not model or model == UNKNOWN_MODEL or known_model(model):
         return True
     return model.strip().lower().removeprefix("anthropic.").startswith("claude")
 
@@ -115,13 +115,6 @@ def period_start(period_days: int) -> datetime:
     today = datetime.now(UTC).date()
     first_day = today - timedelta(days=max(period_days, 1) - 1)
     return datetime.combine(first_day, time.min, tzinfo=UTC)
-
-
-_ALL_TIME = datetime(1970, 1, 1, tzinfo=UTC)
-
-
-def _since(since_days: int | None) -> datetime:
-    return _ALL_TIME if since_days is None else period_start(since_days)
 
 
 def _fold(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -189,7 +182,8 @@ def _daily(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def token_totals(user_id: str | None, since_days: int | None = None) -> dict[str, Any]:
-    rows = usage_repo().activity_token_groups(_since(since_days), None if user_id is None else [user_id])
+    since = datetime(1970, 1, 1, tzinfo=UTC) if since_days is None else period_start(since_days)
+    rows = usage_repo().activity_token_groups(since, None if user_id is None else [user_id])
     return _fold(rows)
 
 
@@ -250,8 +244,8 @@ def top_token_sessions(user_id: str, limit: int = 10, since_days: int | None = N
 def usage_by_user(user_ids: list[str] | None, since: datetime) -> dict[str, dict[str, Any]]:
     if user_ids is not None and not user_ids:
         return {}
-    by_user: dict[str, list[dict[str, Any]]] = {}
-    for row in usage_repo().activity_token_groups(since, None if user_ids is None else list(user_ids)):
+    by_user: dict[str, list[dict[str, Any]]] = {uid: [] for uid in user_ids or ()}
+    for row in usage_repo().activity_token_groups(since, user_ids):
         by_user.setdefault(row["user_id"], []).append(row)
     return {uid: _fold(rows) for uid, rows in by_user.items()}
 

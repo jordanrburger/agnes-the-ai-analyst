@@ -28,6 +28,7 @@ from src.db_pg import bounded_statements, exceeded_statement_bound
 from src.marketplace_item_index import BareNameIndex, load_bare_name_index
 from src.repositories.session_facets_pg import category_filter_sql
 from src.repositories.usage import (
+    _ACTIVE_FROM_TOKEN_GROUPS,
     _ACTIVITY_BY_DAY,
     _ACTIVITY_ROLLUP,
     _TOKEN_GROUPS,
@@ -500,35 +501,33 @@ class UsagePgRepository:
             ) d
             WHERE NOT s.has_turns
         ),
-        active AS (
-            SELECT
-                user_id,
-                session,
-                day,
-                input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens AS tokens
-            FROM token_groups
-        ),
+        {{active}},
         active_sessions AS (
             SELECT DISTINCT user_id, session FROM active
         )
     """
 
-    def _active_session_days(self, since: datetime, user_id: str | None) -> tuple[str, dict]:
-        user_filter = "" if user_id is None else "AND user_id = :user_id"
-        return self._ACTIVE_SESSION_DAYS.format(user_filter=user_filter), _activity_params(since, user_id)
+    def _active_session_days(
+        self, since: datetime, user_id: str | None = None, *, user_ids: Sequence[str] | None = None
+    ) -> tuple[str, dict]:
+        params = _activity_params(since, user_id)
+        if user_ids is not None:
+            params["user_ids"] = list(user_ids)
+            user_filter = "AND user_id = ANY(CAST(:user_ids AS text[]))"
+        else:
+            user_filter = "" if user_id is None else "AND user_id = :user_id"
+        return self._ACTIVE_SESSION_DAYS.format(user_filter=user_filter, active=_ACTIVE_FROM_TOKEN_GROUPS), params
+
+    def _activity_read(self, sql: str, params: dict) -> Sequence:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("SET LOCAL jit = off"))
+            return conn.execute(sa.text(sql), params).fetchall()
 
     def activity_token_groups(self, since: datetime, user_ids: Sequence[str] | None = None) -> list[dict]:
         if user_ids is not None and not user_ids:
             return []
-        user_filter = "" if user_ids is None else "AND user_id = ANY(CAST(:user_ids AS text[]))"
-        params = _activity_params(since)
-        if user_ids is not None:
-            params["user_ids"] = list(user_ids)
-        ctes = self._ACTIVE_SESSION_DAYS.format(user_filter=user_filter)
-        with self._engine.begin() as conn:
-            conn.execute(sa.text("SET LOCAL jit = off"))
-            rows = conn.execute(sa.text(f"WITH {ctes} {_TOKEN_GROUPS}"), params).fetchall()
-        return _token_group_rows(rows)
+        ctes, params = self._active_session_days(since, user_ids=user_ids)
+        return _token_group_rows(self._activity_read(f"WITH {ctes} {_TOKEN_GROUPS}", params))
 
     def summary_active_days_by_user(self, since: datetime, user_id: str | None = None) -> list[dict]:
         """Mirrors ``UsageRepository.summary_active_days_by_user``, except that
@@ -544,19 +543,13 @@ class UsagePgRepository:
         ``prompted_sessions`` stay keyed on session start: ``usage_turns``
         holds assistant turns only."""
         ctes, params = self._active_session_days(since, user_id)
-        with self._engine.begin() as conn:
-            conn.execute(sa.text("SET LOCAL jit = off"))
-            rows = conn.execute(sa.text(f"WITH {ctes}, {_ACTIVITY_ROLLUP}"), params).fetchall()
-        return _activity_rows(rows)
+        return _activity_rows(self._activity_read(f"WITH {ctes}, {_ACTIVITY_ROLLUP}", params))
 
     def summary_activity_by_day(self, user_id: str, since: datetime) -> list[dict]:
         """Mirrors ``UsageRepository.summary_activity_by_day`` with the turn
         days of :meth:`summary_active_days_by_user`."""
         ctes, params = self._active_session_days(since, user_id)
-        with self._engine.begin() as conn:
-            conn.execute(sa.text("SET LOCAL jit = off"))
-            rows = conn.execute(sa.text(f"WITH {ctes} {_ACTIVITY_BY_DAY}"), params).fetchall()
-        return _activity_days(rows)
+        return _activity_days(self._activity_read(f"WITH {ctes} {_ACTIVITY_BY_DAY}", params))
 
     def summary_slow_actions(self, cutoff: datetime, limit: int = 10) -> list[dict]:
         # PG has no approx_quantile; pull raw durations and reuse the shared
