@@ -259,18 +259,20 @@ def _access_token_from_pat(token: str) -> AccessToken | None:
     )
 
 
-def _access_token_row_is_live(row: dict) -> bool:
+def _access_token_row_is_live(row: dict, *, check_expiry: bool = True) -> bool:
     if row.get("revoked_at") is not None:
         return False
+    if not check_expiry:
+        return True
     exp = row.get("expires_at")
     return exp is None or exp > int(time.time())
 
 
-def access_token_hash_is_live(token_hash: str) -> bool:
+def access_token_hash_is_live(token_hash: str, *, check_expiry: bool = True) -> bool:
     from src.repositories import oauth_clients_repo
 
     row = oauth_clients_repo().get_access_token_by_hash(token_hash)
-    return row is not None and _access_token_row_is_live(row)
+    return row is not None and _access_token_row_is_live(row, check_expiry=check_expiry)
 
 
 def _live_access_token(token: str, row: dict) -> AccessToken | None:

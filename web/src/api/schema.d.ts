@@ -8062,6 +8062,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/session-analysis/taxonomy/findings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Findings
+         * @description Topic Findings, newest first: Conversation Topics and Categories with low success, recurring missing knowledge or repeated teaching.
+         *
+         *     A daily job evaluates every active Topic and Category over a trailing
+         *     window and records at most one open finding per node and kind. A finding
+         *     resolves itself once its condition has stayed clear for a full window; it
+         *     never changes anything by itself. `evidence` names sample conversations
+         *     by key, so this read is audited. Answers `404` while the
+         *     `session_analysis_topic_findings` switch is off.
+         */
+        get: operations["list_findings_api_admin_session_analysis_taxonomy_findings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/taxonomy/findings/{finding_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss Finding
+         * @description Dismiss an open or acted-on finding.
+         *
+         *     It stops flagging its node. The same node and kind are flagged again only
+         *     after the condition has stayed clear for a full window and then returns.
+         */
+        post: operations["dismiss_finding_api_admin_session_analysis_taxonomy_findings__finding_id__dismiss_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/session-analysis/taxonomy/health": {
         parameters: {
             query?: never;
@@ -53501,6 +53551,13 @@ export interface components {
             target_scope?: string | null;
             /** Title */
             title: string;
+            /** @description The Conversation Topic most of the proposal's evidence conversations sit in, when Topic Findings are on. */
+            topic?: components["schemas"]["MemoryProposalTopicOut"] | null;
+            /**
+             * Topic Findings
+             * @description Open repeated-teaching Topic Findings on the Topics or Categories the evidence conversations sit in: people there keep teaching or correcting the assistant. Context for the reviewer, with no counts of people; empty when Topic Findings are off.
+             */
+            topic_findings?: components["schemas"]["MemoryProposalTopicFindingOut"][];
             verification?: components["schemas"]["MemoryVerificationOut"] | null;
             /** @description Who may decide an open memory proposal, named by role and domain, never by person. Absent once it is decided and for semantic-layer findings and source gaps. */
             who_decides?: components["schemas"]["MemoryWhoDecidesOut"] | null;
@@ -53630,8 +53687,35 @@ export interface components {
             target_scope?: string | null;
             /** Title */
             title: string;
+            /** @description The Conversation Topic most of the proposal's evidence conversations sit in, when Topic Findings are on. */
+            topic?: components["schemas"]["MemoryProposalTopicOut"] | null;
             /** @description Who may decide an open memory proposal, named by role and domain, never by person. Absent once it is decided and for semantic-layer findings and source gaps. */
             who_decides?: components["schemas"]["MemoryWhoDecidesOut"] | null;
+        };
+        /** MemoryProposalTopicFindingOut */
+        MemoryProposalTopicFindingOut: {
+            /**
+             * Conversations
+             * @description How many of this proposal's evidence conversations sit in the node.
+             */
+            conversations: number;
+            /** Detected At */
+            detected_at: string | null;
+            /** Finding Id */
+            finding_id: string;
+            /** Level */
+            level: string;
+            /** Node Id */
+            node_id: string;
+            /** Node Name */
+            node_name: string | null;
+        };
+        /** MemoryProposalTopicOut */
+        MemoryProposalTopicOut: {
+            /** Topic Id */
+            topic_id: string;
+            /** Topic Name */
+            topic_name: string | null;
         };
         /** MemoryRetargetIn */
         MemoryRetargetIn: {
@@ -55610,6 +55694,11 @@ export interface components {
         OpenQuestionTopicOut: {
             /** Conversations */
             conversations: number;
+            /**
+             * Finding Id
+             * @description The open Topic Finding for recurring missing knowledge on this Topic or its Category, when Topic Findings are on. Questions in a flagged Topic sort first.
+             */
+            finding_id?: string | null;
             /** Topic Id */
             topic_id: string;
             /** Topic Name */
@@ -65564,6 +65653,91 @@ export interface components {
             incremental: number;
             /** Total */
             total: number;
+        };
+        /** TopicFinding */
+        TopicFinding: {
+            /**
+             * Detected At
+             * Format: date-time
+             */
+            detected_at: string;
+            /** Dismissed By */
+            dismissed_by: string | null;
+            /**
+             * Evidence
+             * @description A sample of the conversations behind the finding when it was detected, as `source/thread_id` keys, newest first.
+             */
+            evidence: string[];
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "low_success" | "recurring_missing_knowledge" | "repeated_teaching";
+            /** Level */
+            level: string;
+            /**
+             * Metrics
+             * @description The numbers the condition was judged on when the finding was detected: counts, rates and the instance's rate. Later runs never change them.
+             */
+            metrics: {
+                [key: string]: number | null;
+            };
+            /** Node Id */
+            node_id: string;
+            /** Node Name */
+            node_name: string | null;
+            /** Node Status */
+            node_status: string;
+            /** Parent Id */
+            parent_id: string | null;
+            /** Proposal Id */
+            proposal_id: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "acted" | "dismissed" | "resolved";
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /**
+             * Window End
+             * Format: date-time
+             * @description The end of the latest window in which the finding's condition held.
+             */
+            window_end: string;
+            /**
+             * Window Start
+             * Format: date-time
+             * @description The start of the window in which the finding was detected.
+             */
+            window_start: string;
+        };
+        /** TopicFindingAvailability */
+        TopicFindingAvailability: {
+            /** Available */
+            available: boolean;
+            /** Reason */
+            reason: string | null;
+        };
+        /** TopicFindings */
+        TopicFindings: {
+            availability: components["schemas"]["TopicFindingAvailability"];
+            /**
+             * Counts
+             * @description Findings by status, then by kind.
+             */
+            counts: {
+                [key: string]: {
+                    [key: string]: number;
+                };
+            };
+            /** Findings */
+            findings: components["schemas"]["TopicFinding"][];
         };
         /** TopicRun */
         TopicRun: {
@@ -86201,6 +86375,108 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TaxonomyEvents"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_findings_api_admin_session_analysis_taxonomy_findings_get: {
+        parameters: {
+            query?: {
+                /** @description Only findings in these statuses. */
+                status?: ("open" | "acted" | "dismissed" | "resolved")[] | null;
+                /** @description Only findings of these kinds. */
+                kind?: ("low_success" | "recurring_missing_knowledge" | "repeated_teaching")[] | null;
+                /** @description Only findings on Topics, or on Categories. */
+                level?: ("topic" | "category") | null;
+                /** @description Only findings on this node. */
+                node_id?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopicFindings"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dismiss_finding_api_admin_session_analysis_taxonomy_findings__finding_id__dismiss_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                finding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopicFinding"];
                 };
             };
             /** @description Not authenticated */

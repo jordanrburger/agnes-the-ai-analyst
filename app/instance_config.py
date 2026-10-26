@@ -17,6 +17,7 @@ from src.corporate_memory.allocation import RulesBudget
 from src.scheduler import parse_duration_minutes
 from src.session_analysis.naming import NamingPolicy
 from src.session_analysis.taxonomy import DEFAULT_MATCH_THRESHOLD, DEFAULT_RETIRE_AFTER_COLD_REFITS, MatchPolicy
+from src.session_analysis.topic_findings import FindingThresholds
 
 logger = logging.getLogger(__name__)
 
@@ -4395,6 +4396,50 @@ def get_session_analysis_failure_issues_config() -> dict | None:
         )
         for key, (default, lo, hi) in SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS.items()
     }
+
+
+SESSION_ANALYSIS_FINDINGS_INT_BOUNDS: dict[str, tuple[int, int]] = {
+    "window_days": (1, 365),
+    "low_success_min_conversations": (1, 100_000),
+    "low_success_min_users": (1, 10_000),
+    "missing_knowledge_min_signals": (1, 100_000),
+    "missing_knowledge_min_users": (1, 10_000),
+    "teaching_min_users": (1, 10_000),
+}
+SESSION_ANALYSIS_FINDINGS_FLOAT_BOUNDS: dict[str, tuple[float, float]] = {
+    "low_success_gap_points": (1.0, 100.0),
+    "low_success_min_behavioral_share": (0.0, 1.0),
+    "teaching_rate_multiple": (1.0, 100.0),
+}
+
+
+def get_session_analysis_findings_config() -> FindingThresholds | None:
+    if get_session_analysis_config() is None:
+        return None
+    from app.switches import switch_value
+
+    if not switch_value("session_analysis_topic_findings"):
+        return None
+    defaults = FindingThresholds()
+    ints = {
+        key: _clamped_int(
+            get_value("session_analysis", "findings", key, default=getattr(defaults, key)),
+            default=getattr(defaults, key),
+            lo=lo,
+            hi=hi,
+        )
+        for key, (lo, hi) in SESSION_ANALYSIS_FINDINGS_INT_BOUNDS.items()
+    }
+    floats = {
+        key: _clamped_float(
+            get_value("session_analysis", "findings", key, default=getattr(defaults, key)),
+            default=getattr(defaults, key),
+            lo=lo,
+            hi=hi,
+        )
+        for key, (lo, hi) in SESSION_ANALYSIS_FINDINGS_FLOAT_BOUNDS.items()
+    }
+    return FindingThresholds(**ints, **floats)
 
 
 def chat_message_max_chars() -> int:

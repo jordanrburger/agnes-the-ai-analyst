@@ -209,10 +209,11 @@ def _accessible_plugins(user) -> list[dict[str, Any]]:
     A restricted principal (co-session or agent-session) gets its live
     intersection, never its owner's set, like every other source here.
     """
+    from src.marketplace_filter import plugin_hidden_on_this_instance
     from src.repositories import marketplace_plugins_repo
 
     def _live(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return [r for r in rows if not r.get("admin_disabled")]
+        return [r for r in rows if not plugin_hidden_on_this_instance(r)]
 
     try:
         if isinstance(user, PRINCIPAL_TYPES):

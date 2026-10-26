@@ -8,6 +8,7 @@ import {
 } from '../../patterns'
 import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
 import { NOT_PUBLISHED, appStatus as listStatus, isUnpublished } from '../artifacts-filters/appRows'
+import { ownerOf } from '../data-apps-index/types'
 import type { DataAppDetail } from './types'
 
 const VISIBILITY_LABEL: Record<DataAppDetail['visibility'], string> = {
@@ -51,11 +52,9 @@ export function appStatusLabel(app: DataAppDetail): string {
 }
 
 export function appFacts(app: DataAppDetail): PageHeaderFact[] {
+  const owner = ownerOf(app)
   const facts: PageHeaderFact[] = [
-    {
-      label: app.kind === 'linked' ? 'Source' : 'Owner',
-      value: app.kind === 'linked' ? 'Keboola' : app.owner_email,
-    },
+    owner ? { label: 'Owner', value: owner } : { label: 'Source', value: 'Keboola' },
   ]
   if (app.data_package_ids.length > 0) {
     facts.push({

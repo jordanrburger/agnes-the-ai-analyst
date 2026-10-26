@@ -13,7 +13,7 @@ import {
 } from '../../patterns'
 import { appState } from '../data-app-detail/present'
 import { AppArt } from './appArt'
-import { opensOf, type DataAppRow } from './types'
+import { opensOf, ownerOf, type DataAppRow } from './types'
 import { StatusMark } from '../../patterns/StatusMark'
 
 function kindBadge(row: DataAppRow) {
@@ -55,7 +55,7 @@ export const dataAppColumns: Column<DataAppRow>[] = [
   {
     id: 'owner',
     header: 'Owner',
-    cell: (r) => (r.kind === 'linked' ? <Muted>Keboola</Muted> : r.owner_email),
+    cell: (r) => ownerOf(r) ?? <Muted>—</Muted>,
   },
   {
     id: 'last_deployed',
@@ -113,8 +113,9 @@ export function dataAppCard(
 ) {
   const deployed = row.kind === 'linked' ? null : row.last_deploy_at
   const opens = opensOf(row)
+  const owner = ownerOf(row)
   const meta: ReactNode[] = [
-    row.kind === 'linked' ? 'Keboola' : row.owner_email,
+    ...(owner ? [owner] : []),
     ...(row.visible_as_admin ? ['Visible as admin'] : []),
     ...(deployed ? [<Timestamp key="deployed" value={deployed} />] : []),
     ...(opens ? [`${opens.total} ${opens.total === 1 ? 'open' : 'opens'}`] : []),

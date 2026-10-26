@@ -29755,6 +29755,8 @@
           "rate_limit_pm": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
+                "minimum": -2147483648.0,
                 "type": "integer"
               },
               {
@@ -48759,6 +48761,8 @@
           "successful_answers": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -57718,6 +57722,25 @@
             "title": "Title",
             "type": "string"
           },
+          "topic": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryProposalTopicOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Conversation Topic most of the proposal's evidence conversations sit in, when Topic Findings are on."
+          },
+          "topic_findings": {
+            "description": "Open repeated-teaching Topic Findings on the Topics or Categories the evidence conversations sit in: people there keep teaching or correcting the assistant. Context for the reviewer, with no counts of people; empty when Topic Findings are off.",
+            "items": {
+              "$ref": "#/components/schemas/MemoryProposalTopicFindingOut"
+            },
+            "title": "Topic Findings",
+            "type": "array"
+          },
           "verification": {
             "anyOf": [
               {
@@ -58083,6 +58106,17 @@
             "title": "Title",
             "type": "string"
           },
+          "topic": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryProposalTopicOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Conversation Topic most of the proposal's evidence conversations sit in, when Topic Findings are on."
+          },
           "who_decides": {
             "anyOf": [
               {
@@ -58118,6 +58152,84 @@
           "created_at"
         ],
         "title": "MemoryProposalSummaryOut",
+        "type": "object"
+      },
+      "MemoryProposalTopicFindingOut": {
+        "properties": {
+          "conversations": {
+            "description": "How many of this proposal's evidence conversations sit in the node.",
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "detected_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detected At"
+          },
+          "finding_id": {
+            "title": "Finding Id",
+            "type": "string"
+          },
+          "level": {
+            "title": "Level",
+            "type": "string"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "node_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Name"
+          }
+        },
+        "required": [
+          "finding_id",
+          "node_id",
+          "level",
+          "node_name",
+          "detected_at",
+          "conversations"
+        ],
+        "title": "MemoryProposalTopicFindingOut",
+        "type": "object"
+      },
+      "MemoryProposalTopicOut": {
+        "properties": {
+          "topic_id": {
+            "title": "Topic Id",
+            "type": "string"
+          },
+          "topic_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Name"
+          }
+        },
+        "required": [
+          "topic_id",
+          "topic_name"
+        ],
+        "title": "MemoryProposalTopicOut",
         "type": "object"
       },
       "MemoryRetargetIn": {
@@ -64106,6 +64218,18 @@
           "conversations": {
             "title": "Conversations",
             "type": "integer"
+          },
+          "finding_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The open Topic Finding for recurring missing knowledge on this Topic or its Category, when Topic Findings are on. Questions in a flagged Topic sort first.",
+            "title": "Finding Id"
           },
           "topic_id": {
             "title": "Topic Id",
@@ -71917,6 +72041,8 @@
           "incremental_window_days": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
+                "minimum": -2147483648.0,
                 "type": "integer"
               },
               {
@@ -71928,6 +72054,8 @@
           "initial_load_chunk_days": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
+                "minimum": -2147483648.0,
                 "type": "integer"
               },
               {
@@ -71939,6 +72067,8 @@
           "max_history_days": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
+                "minimum": -2147483648.0,
                 "type": "integer"
               },
               {
@@ -93514,6 +93644,214 @@
         "title": "TopicDrift",
         "type": "object"
       },
+      "TopicFinding": {
+        "properties": {
+          "detected_at": {
+            "format": "date-time",
+            "title": "Detected At",
+            "type": "string"
+          },
+          "dismissed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dismissed By"
+          },
+          "evidence": {
+            "description": "A sample of the conversations behind the finding when it was detected, as `source/thread_id` keys, newest first.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "low_success",
+              "recurring_missing_knowledge",
+              "repeated_teaching"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "level": {
+            "title": "Level",
+            "type": "string"
+          },
+          "metrics": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "description": "The numbers the condition was judged on when the finding was detected: counts, rates and the instance's rate. Later runs never change them.",
+            "title": "Metrics",
+            "type": "object"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "node_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Name"
+          },
+          "node_status": {
+            "title": "Node Status",
+            "type": "string"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal Id"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "acted",
+              "dismissed",
+              "resolved"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "window_end": {
+            "description": "The end of the latest window in which the finding's condition held.",
+            "format": "date-time",
+            "title": "Window End",
+            "type": "string"
+          },
+          "window_start": {
+            "description": "The start of the window in which the finding was detected.",
+            "format": "date-time",
+            "title": "Window Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "node_id",
+          "node_name",
+          "level",
+          "parent_id",
+          "node_status",
+          "kind",
+          "status",
+          "window_start",
+          "window_end",
+          "metrics",
+          "evidence",
+          "proposal_id",
+          "detected_at",
+          "updated_at",
+          "dismissed_by"
+        ],
+        "title": "TopicFinding",
+        "type": "object"
+      },
+      "TopicFindingAvailability": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available",
+          "reason"
+        ],
+        "title": "TopicFindingAvailability",
+        "type": "object"
+      },
+      "TopicFindings": {
+        "properties": {
+          "availability": {
+            "$ref": "#/components/schemas/TopicFindingAvailability"
+          },
+          "counts": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            "description": "Findings by status, then by kind.",
+            "title": "Counts",
+            "type": "object"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/TopicFinding"
+            },
+            "title": "Findings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "availability",
+          "counts",
+          "findings"
+        ],
+        "title": "TopicFindings",
+        "type": "object"
+      },
       "TopicRun": {
         "properties": {
           "algorithm": {
@@ -97011,6 +97349,8 @@
           "incremental_window_days": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
+                "minimum": -2147483648.0,
                 "type": "integer"
               },
               {
@@ -97022,6 +97362,8 @@
           "initial_load_chunk_days": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
+                "minimum": -2147483648.0,
                 "type": "integer"
               },
               {
@@ -97033,6 +97375,8 @@
           "max_history_days": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
+                "minimum": -2147483648.0,
                 "type": "integer"
               },
               {
@@ -97337,6 +97681,8 @@
           "rate_limit_pm": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
+                "minimum": -2147483648.0,
                 "type": "integer"
               },
               {
@@ -128234,6 +128580,233 @@
           }
         },
         "summary": "Get Events",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/taxonomy/findings": {
+      "get": {
+        "description": "Topic Findings, newest first: Conversation Topics and Categories with low success, recurring missing knowledge or repeated teaching.\n\nA daily job evaluates every active Topic and Category over a trailing\nwindow and records at most one open finding per node and kind. A finding\nresolves itself once its condition has stayed clear for a full window; it\nnever changes anything by itself. `evidence` names sample conversations\nby key, so this read is audited. Answers `404` while the\n`session_analysis_topic_findings` switch is off.",
+        "operationId": "list_findings_api_admin_session_analysis_taxonomy_findings_get",
+        "parameters": [
+          {
+            "description": "Only findings in these statuses.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "open",
+                      "acted",
+                      "dismissed",
+                      "resolved"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only findings in these statuses.",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "Only findings of these kinds.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "low_success",
+                      "recurring_missing_knowledge",
+                      "repeated_teaching"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only findings of these kinds.",
+              "title": "Kind"
+            }
+          },
+          {
+            "description": "Only findings on Topics, or on Categories.",
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "topic",
+                    "category"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only findings on Topics, or on Categories.",
+              "title": "Level"
+            }
+          },
+          {
+            "description": "Only findings on this node.",
+            "in": "query",
+            "name": "node_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only findings on this node.",
+              "title": "Node Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopicFindings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Findings",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/taxonomy/findings/{finding_id}/dismiss": {
+      "post": {
+        "description": "Dismiss an open or acted-on finding.\n\nIt stops flagging its node. The same node and kind are flagged again only\nafter the condition has stayed clear for a full window and then returns.",
+        "operationId": "dismiss_finding_api_admin_session_analysis_taxonomy_findings__finding_id__dismiss_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "finding_id",
+            "required": true,
+            "schema": {
+              "title": "Finding Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopicFinding"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dismiss Finding",
         "tags": [
           "admin-session-analysis"
         ]

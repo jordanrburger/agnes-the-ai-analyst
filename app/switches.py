@@ -859,6 +859,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_analysis_topic_findings",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-10-21",
+        config_keys=("session_analysis", "findings", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Topic Findings: a daily job that flags Conversation Topics and Categories with low "
+            "success, recurring missing knowledge or repeated teaching. Findings are listed on "
+            "the Improvement page, raise the Open Knowledge Questions in a flagged Topic and give "
+            "memory reviewers the Topic as context. A finding never changes anything by itself. "
+            "Needs `session_analysis` and clustering (Conversation Topics) on. Postgres-only. Makes no LLM calls. "
+            "Off by default."
+        ),
+    ),
+    Switch(
         name="corporate_memory_v2",
         purpose="rollout",
         introduced="2026-10-02",
