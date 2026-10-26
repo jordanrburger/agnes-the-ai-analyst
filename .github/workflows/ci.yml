@@ -148,7 +148,7 @@ jobs:
           # already passed on; a bypass merge or a failed lookup falls through
           # to the full suite.
           if [ "$EVENT" = push ] && [ "$GITHUB_REF" = refs/heads/main ] &&
-             [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=merge_group&status=success" --jq '.total_count > 0')" = true ]; then
+             python3 -m scripts.ci.queue_job_passed --repo "$GITHUB_REPOSITORY" --workflow ci.yml --job test --sha "$GITHUB_SHA"; then
             echo "the merge queue's run already passed on $GITHUB_SHA"
             printf 'scope=tested\ntests=\nmain_groups=[]\npg_groups=[]\nweb=false\n' >> "$GITHUB_OUTPUT"
             exit 0
