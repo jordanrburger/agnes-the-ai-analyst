@@ -4,13 +4,14 @@ Only when the operator asks for it in this session. The run's findings go to
 one Linear parent issue (a QA epic) on team TEAG, as self-contained child
 issues a coding agent can take without the run directory. The format follows
 the earlier QA epics (label `QA`: TEAG-590, TEAG-687, TEAG-762, TEAG-894);
+list them with `linear issue list --team TEAG --all-states --label QA` and
 read the newest one before filing, and match it where it has moved on.
 
 ## The parent
 
 - Create it as soon as the operator asks, before the run ends, so urgent
   findings can be worked while the run continues. Title
-  `RC <rc> (<build>) findings against <prev-version>`; labels `Bug`, `QA`;
+  `RC <rc> (<build>) findings against <prev-version>`; labels `Bug` and `QA` (the `QA` label is how the next run finds it);
   priority Urgent; the current cycle; project `Agnes Development`; assigned to
   the operator; state In Progress.
 - The description names the candidate (version, commit, image) and the

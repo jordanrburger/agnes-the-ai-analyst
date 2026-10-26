@@ -546,7 +546,7 @@ privately (or attach it) and link it from the regression comment.
 ## 7b. Findings in Linear
 
 Only when the operator asks for it. The findings go to one parent issue (a QA
-epic) as self-contained child issues: Urgent for regressions and blockers,
+epic, labelled `QA` like every earlier one) as self-contained child issues: Urgent for regressions and blockers,
 High for security, Medium for other majors, Low for the rest; duplicates of
 existing issues get a comment with the new evidence instead, and findings with one
 root cause become one issue. The parent and its Urgent and High children are
