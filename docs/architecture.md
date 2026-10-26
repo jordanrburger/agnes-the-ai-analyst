@@ -1028,14 +1028,29 @@ the viewer. The proxy keeps an app's HTTP responses from touching that cookie
 `web_csrf`, `agnes_*`, `adp_preview*`), drops one whose `Domain` is not the
 app's own host, and drops `Clear-Site-Data`. It cannot stop the app's own
 script. JavaScript on the app host can write
-`document.cookie = "access_token=<value>; domain=<a parent domain>; path=/"`.
-The browser keeps that as a second `access_token` beside the real one, because
-the `Domain` differs, and sends both. Agnes reads the last value it receives, so
-the planted cookie can win. With an invalid value the viewer is signed out of
-Agnes. With a valid token of the app's author, the viewer is signed in as the
-author, and this also works on a browser that has no Agnes session (login CSRF).
-The write is impossible only when every parent domain the app host could name
-is a public suffix. This risk is accepted: authors who can build and deploy apps
+`document.cookie = "access_token=<value>; domain=<D>; path=/"` for a parent
+domain `D` other than the real cookie's own. A write for the real cookie's own
+domain is ignored, because the real cookie is `HttpOnly`. The browser keeps the
+planted cookie as a second `access_token` and sends it after the older real
+one. Starlette keeps the last value, so the planted cookie wins on every host
+under `D`:
+- With the recommended `subdomain_base` of `apps.<DOMAIN>`, `D` is the parent of
+  `DOMAIN`, and the main host is hit. For example, on `agnes.example.com` that is
+  `example.com`.
+- With an apex `DOMAIN`, the parent is a public suffix, so the main host is out
+  of reach. `D` = `subdomain_base` still hits every other app host, where the
+  proxy authenticates viewers from it.
+
+With an invalid value, the viewer is signed out. With a valid token of the
+app's author, the viewer is signed in as the author, and this also works on a
+browser that has no Agnes session (login CSRF). Signing out and in again does
+not help: a new sign-in replaces the real cookie but keeps its original creation
+time, so the planted one is still sent last. The viewer recovers by clearing the
+site's cookies for `D` or waiting for the planted cookie to expire. The same
+write can plant `agnes_elevation` (`app/auth/elevation.py`), un-pausing an
+admin's elevation, which is a consent gate rather than a boundary.
+
+This risk is accepted: authors who can build and deploy apps
 are trusted to this degree, and an instance whose app authors are not should
 leave `subdomain_base` unset and keep `data_apps.allow_same_origin` off, which
 serves apps only as the in-chat preview. Closing it needs one of these:

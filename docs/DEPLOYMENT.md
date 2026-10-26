@@ -624,11 +624,15 @@ keeps renewing, so settle these with them before `DOMAIN` changes:
   session cookie is scoped to that base's parent — `Domain=.<DOMAIN>`. On
   `agnes.example.com` that covers the instance and its apps; on `example.com`
   it is every host anyone ever creates under the domain. Moving off the apex
-  later is another full domain migration. An app's own script on its
-  subdomain can also plant a second `access_token` cookie, which signs a viewer
-  out or into the author's account. Turn subdomains on only when app authors
-  are trusted that far; see [Hosted Data Apps](architecture.md#hosted-data-apps)
-  → *Session cookie on app subdomains*.
+  later is another full domain migration.
+- **App subdomains trust app authors with viewers' sessions.** With
+  `subdomain_base` set, an app's own script can plant a second `access_token`
+  cookie for a parent domain. That signs a viewer out, or into the author's
+  account. With a dedicated hostname the main host is reachable through its
+  parent domain; with an apex `DOMAIN`, only the other app hosts are. Turn
+  subdomains on only when app authors are trusted that far; see
+  [Hosted Data Apps](architecture.md#hosted-data-apps) → *Session cookie on app
+  subdomains*.
 - **Google sign-in needs the domain verified.** The OAuth consent screen's
   *Authorized domains* must list the redirect URI's registrable domain, and
   Google's brand verification requires proving ownership of it in Search
