@@ -207,16 +207,16 @@ class NativePolicyPreview:
         return f"SELECT COUNT(*) FROM {self.path}"
 
     def policied_sample_sql(self) -> str:
-        return f"SELECT * FROM ({self.native_sql}) AS __agnes_policy_preview__ LIMIT {self.sample_limit}"
+        return f"SELECT * FROM ({self.native_sql}) AS __agnes_policy_preview__ LIMIT {int(self.sample_limit)}"
 
     def base_sample_sql(self, percent: float | None) -> str:
         sample = f" TABLESAMPLE SYSTEM ({percent:g} PERCENT)" if percent is not None else ""
-        return f"SELECT * FROM {self.path}{sample} LIMIT {self.sample_limit}"
+        return f"SELECT * FROM {self.path}{sample} LIMIT {int(self.sample_limit)}"
 
     def shadowed_sample_sql(self) -> str:
         base = f"SELECT * FROM UNNEST(@{BASE_SAMPLE_PARAMETER})"
         ctes = ", ".join(f"`{n}` AS ({base})" for n in (self.view_name, *self.alias_names))
-        return f"WITH {ctes} SELECT * FROM ({self.shadowed_sql}) AS __agnes_policy_preview__ LIMIT {self.sample_limit}"
+        return f"WITH {ctes} SELECT * FROM ({self.shadowed_sql}) AS __agnes_policy_preview__ LIMIT {int(self.sample_limit)}"
 
     def _dry_run(self, sql: str, query_parameters: list | None = None) -> Any:
         from connectors.bigquery.access import dry_run_query_job
