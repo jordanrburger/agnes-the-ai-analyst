@@ -16,7 +16,8 @@
     "0392_marketplace_history_owner",
     "0393_usage_turn_days",
     "0394_assist_turn_outcome",
-    "0395_assist_followup"
+    "0395_assist_followup",
+    "0396_orphan_resource_grants"
   ],
-  "stamp": "0396_session_topic_findings"
+  "stamp": "0397_session_topic_findings"
 }

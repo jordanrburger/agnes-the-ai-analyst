@@ -1,7 +1,7 @@
 """session analysis: Topic Findings over Conversation Topics and Categories
 
-Revision ID: 0396_session_topic_findings
-Revises: 0395_assist_followup
+Revision ID: 0397_session_topic_findings
+Revises: 0396_orphan_resource_grants
 Create Date: 2026-10-21
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0396_session_topic_findings"
-down_revision: str | Sequence[str] | None = "0395_assist_followup"
+revision: str = "0397_session_topic_findings"
+down_revision: str | Sequence[str] | None = "0396_orphan_resource_grants"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
