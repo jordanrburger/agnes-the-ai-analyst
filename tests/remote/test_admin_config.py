@@ -196,6 +196,7 @@ SWEEP: dict[str, SweptFlag] = {
     "mcp_source_url_runtime_enforce": SweptFlag(("mcp", "source_url_runtime_enforce")),
     "claude_http_mcp": SweptFlag(("features", "claude_http_mcp")),
     "mcp_fast_start_windows": SweptFlag(("features", "mcp_fast_start_windows")),
+    "agnes_private_everywhere": SweptFlag(("features", "agnes_private_everywhere")),
     "activity_skills": SweptFlag(("features", "activity_skills")),
     "agent_memory_capture": SweptFlag(("features", "agent_memory_capture"), inert_while_off=("corporate_memory_v2",)),
     "agent_panel": SweptFlag(
@@ -207,6 +208,19 @@ SWEEP: dict[str, SweptFlag] = {
                 (404,),
                 (403, 404),
                 off_code="agent_panel_disabled",
+            ),
+        ),
+        surface_needs_on=("agent_profiles",),
+    ),
+    "agent_instruction_history": SweptFlag(
+        ("features", "agent_instruction_history"),
+        (
+            StatusProbe(
+                "analyst_a",
+                "/api/v1/agents/{slug_prefix}none/instruction-revisions",
+                (409,),
+                (404,),
+                off_code="agent_instruction_history_disabled",
             ),
         ),
         surface_needs_on=("agent_profiles",),
@@ -235,7 +249,11 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "agnes_features"),
         (StatusProbe("analyst_a", "/api/agnes-features", (404,), (200,)),),
     ),
+<<<<<<< HEAD
     "app_detail_viewer_compact": SweptFlag(("features", "app_detail_viewer_compact_enabled")),
+=======
+    "artifact_reader_parameters": SweptFlag(("features", "artifact_reader_parameters")),
+>>>>>>> d1de63a61d3c7166a619138a49d597d5031be0d3
     "artifact_static_previews": SweptFlag(("features", "artifact_static_previews")),
     "artifact_web_editor": SweptFlag(("features", "artifact_web_editor")),
     "artifacts_apps_merged": SweptFlag(("features", "artifacts_apps_merged_enabled")),

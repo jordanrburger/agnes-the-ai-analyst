@@ -21,6 +21,7 @@ from scripts.ci.ci_scope import (
     selected_selector,
     string_literals,
     suite_groups,
+    touches_docker_build,
 )
 from scripts.dev.impacted_tests import ALWAYS_RUN, REPO_WIDE_GATES
 
@@ -194,14 +195,32 @@ def test_main_prints_outputs(
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == "scope=docs"
     assert lines[1].startswith("tests=") and "tests/test_readme.py" in lines[1]
-    assert lines[2:5] == ["main_groups=[]", "pg_groups=[]", "web=false"]
-    assert lines[5].startswith("# reason: ")
+    assert lines[2:6] == ["main_groups=[]", "pg_groups=[]", "web=false", "docker_build=true"]
+    assert lines[6].startswith("# reason: ")
 
 
 def test_main_without_shas_plans_the_full_suite(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["--main-shards", "3", "--pg-shards", "2"]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[:5] == ["scope=full", "tests=", "main_groups=[1,2,3]", "pg_groups=[1,2]", "web=true"]
+    assert lines[:6] == [
+        "scope=full",
+        "tests=",
+        "main_groups=[1,2,3]",
+        "pg_groups=[1,2]",
+        "web=true",
+        "docker_build=true",
+    ]
+
+
+def test_docker_build_runs_for_what_the_build_context_holds(tmp_path: Path) -> None:
+    (tmp_path / ".dockerignore").write_text(
+        "tests/\ndocs/\n!docs/shipped.md\n.claude/\n*.pyc\n**/gha-creds-*.json\nweb/node_modules/\n"
+    )
+    for path in ["app/api/routes.py", "src/x.py", "scripts/ops/a.sh", "docs/shipped.md", "Dockerfile", "web/src/a.tsx"]:
+        assert touches_docker_build(tmp_path, [path]), path
+    assert touches_docker_build(tmp_path, [".github/workflows/ci.yml", "scripts/smoke-test.sh"])
+    for path in ["tests/test_a.py", "docs/a.md", ".claude/x.md", "web/node_modules/p/i.js", "a/b/gha-creds-1.json"]:
+        assert not touches_docker_build(tmp_path, [path]), path
 
 
 def test_main_rejects_a_single_sha(capsys: pytest.CaptureFixture[str]) -> None:

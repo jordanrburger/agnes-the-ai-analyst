@@ -11,9 +11,9 @@ rule.
 
 | Registry | Holds | Filled by |
 |---|---|---|
-| `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream` | Agnes app builds: channel tags (`stable`, `rapid`, `daily`, `standard`), `stable-YYYY.MM.N`, `vX.Y.Z`, branch builds (`dev`, `dev-YYYY.MM.N`, `dev-<slug>`, `dev-<prefix>-latest`). Not `sha-*` and not the `image-rich.yml` variants, which only GHCR carries | `release.yml`, `promote-daily.yml` and `rollback.yml`, through Workload Identity Federation, while the five `AR_*` repository variables are set ([`RELEASING.md` → *Artifact Registry mirror*](RELEASING.md#artifact-registry-mirror)) |
-| `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-releases` | Everything a fleet release or platform runs (`agnes`, `kai-agent`, `kai-sandbox`, `caddy`, `postgres`) under immutable `<release id>` / `<platform id>` tags | The keboola/agnes-fleet release and platform manifests: the merge that adds a manifest copies, by digest, each image not yet published under its `<name>:<manifest id>` tag |
-| Keboola's own private Artifact Registry repositories (for example `keboola-prod-artifacts`) | Images other Keboola teams build (`kai-agent`, `kai-sandbox`) | Those teams' pipelines; the fleet cut reads them as sources and copies into `agnes-releases` |
+| `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream` | Agnes app builds: channel tags (`stable`, `rapid`, `daily`, `standard`), `stable-YYYY.MM.N`, `vX.Y.Z`, branch builds (`dev`, `dev-YYYY.MM.N`, `dev-<slug>`, `dev-<prefix>-latest`), `sha-*`, and the `image-rich.yml` variants. Tags published before their workflow started mirroring them are not backfilled | `release.yml`, `image-rich.yml`, `promote-daily.yml` and `rollback.yml`, through Workload Identity Federation, while the five `AR_*` repository variables are set ([`RELEASING.md` → *Artifact Registry mirror*](RELEASING.md#artifact-registry-mirror)) |
+| `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-releases` | Everything a fleet release or platform runs (`agnes`, `kai-agent`, `kai-sandbox`, `data-app-python-js`, `caddy`, `postgres`) under immutable `<release id>` / `<platform id>` tags | The keboola/agnes-fleet release and platform manifests: the merge that adds a manifest copies, by digest, each image not yet published under its `<name>:<manifest id>` tag |
+| Keboola's own private Artifact Registry repositories (for example `keboola-prod-artifacts`) | Images other Keboola teams build (`kai-agent`, `kai-sandbox`, the data-app runtime `data-apps/data-app-python-js`) | Those teams' pipelines; the fleet cut reads them as sources and copies into `agnes-releases` |
 
 Both are readable by `keboola.com` and every service account in the Keboola
 organization; `agnes-releases` also by every project under the fleet folder and
@@ -23,11 +23,10 @@ keboola/agnes-fleet. A developer machine reads them after
 `gcloud auth configure-docker europe-west1-docker.pkg.dev`. A VM reads them with
 its service account through the same credential helper, which the
 customer-instance startup script configures for the hosts of `image_repo`,
-`caddy_image`, `postgres_image`, `extraction_worker_image`, `kai_agent_image`
-and `kai_sandbox_image` when they are `*-docker.pkg.dev`. It does not for
-`data_apps_runtime_image` or `dispatcher_image`: moving one of those to a
-private registry on another host also needs that host's credential helper
-configured.
+`caddy_image`, `postgres_image`, `extraction_worker_image`, `kai_agent_image`,
+`kai_sandbox_image` and `data_apps_runtime_image` when they are
+`*-docker.pkg.dev`. It does not for `dispatcher_image`: moving it to a private
+registry on another host also needs that host's credential helper configured.
 
 ## Keeping a version available automatically
 
@@ -46,8 +45,8 @@ registry it is pulled from, in this order of preference:
    bump is a new manifest naming the new digest.
 2. **The Agnes app image.** The `release.yml` builds and the channel and
    version tags land in `agnes-upstream` while the mirror is configured;
-   reference one of the tags it carries (see the table above), never `sha-*`
-   or an `image-rich.yml` variant, which exist only in GHCR.
+   reference one of the tags it carries (see the table above), published
+   after its workflow started mirroring it.
 3. **Any other image** (a CI-only image, a build stage outside the fleet's
    manifests): a workflow that copies the version the code names into a
    private repository when the reference changes, and a check that fails the

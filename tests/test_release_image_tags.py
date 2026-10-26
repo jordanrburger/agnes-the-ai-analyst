@@ -39,6 +39,7 @@ OPTIONAL = (
     "AR_CHANNEL",
     "AR_RAPID",
     "AR_VERSIONED",
+    "AR_SHA",
     "AR_DEV_SLUG",
     "AR_DEV_PREFIX_LATEST",
 )

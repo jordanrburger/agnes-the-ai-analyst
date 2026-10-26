@@ -95,11 +95,8 @@ class GcsObjectStore:
         return updated.replace(tzinfo=UTC) if updated.tzinfo is None else updated.astimezone(UTC)
 
     def get_bytes(self, key: str) -> bytes | None:
-        blob = self._get_blob(key)
-        if blob is None:
-            return None
         try:
-            return bytes(blob.download_as_bytes(**self._call_kwargs()))
+            return bytes(self._bucket().blob(self._key(key)).download_as_bytes(**self._call_kwargs()))
         except Exception as exc:
             if _is_not_found(exc):
                 return None

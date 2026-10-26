@@ -113,7 +113,7 @@ _ARTIFACT_REF_AS_GIVEN = typer.Argument(
 _QUERY_TIMEOUT_S = 300.0
 
 
-_NOT_AN_ARTIFACT_404 = frozenset({"no_such_query"})
+_NOT_AN_ARTIFACT_404 = frozenset({"no_such_query", "feature_disabled", "run_not_found"})
 
 
 def _fail(resp, *, ref: str | None = None) -> None:
@@ -642,7 +642,9 @@ def list_artifacts(
         "all", "--view", help="mine | shared | all | instance (instance = every artifact, admins only)"
     ),
     tag: str | None = typer.Option(None, "--tag", help="Only artifacts carrying this one of your private labels"),
-    keyword: str | None = typer.Option(None, "--keyword", help="Only artifacts whose current version has this public tag"),
+    keyword: str | None = typer.Option(
+        None, "--keyword", help="Only artifacts whose current version has this public tag"
+    ),
     owner: str | None = typer.Option(
         None,
         "--owner",
@@ -780,7 +782,9 @@ def facets(
     query: str | None = typer.Argument(None, help="Same search term as `artifact list`"),
     view: str = typer.Option("all", "--view", help="mine | shared | all | instance (instance = admins only)"),
     tag: str | None = typer.Option(None, "--tag", help="Only artifacts carrying this one of your private labels"),
-    keyword: str | None = typer.Option(None, "--keyword", help="Only artifacts whose current version has this public tag"),
+    keyword: str | None = typer.Option(
+        None, "--keyword", help="Only artifacts whose current version has this public tag"
+    ),
     owner: str | None = typer.Option(None, "--owner", help="Only artifacts owned by exactly this user id"),
     status: str | None = typer.Option(None, "--status", help="draft | final | trashed"),
     live: bool = typer.Option(False, "--live", help="Only artifacts that carry live-data queries"),
@@ -1329,8 +1333,21 @@ def _filter_value(raw: str) -> Any:
     return rest.lower() == "true"
 
 
-def _filters_body(filters: list[str] | None, date_from: str | None, date_to: str | None) -> dict:
+def _filters_body(
+    filters: list[str] | None, date_from: str | None, date_to: str | None, params: list[str] | None = None
+) -> dict:
     body: dict[str, Any] = {}
+    if params:
+        values: dict[str, Any] = {}
+        for item in params:
+            key, sep, raw = item.partition("=")
+            if not sep or not key:
+                raise typer.BadParameter(f"--param takes NAME=VALUE, got {item!r}")
+            if key in values:
+                raise typer.BadParameter(f"--param {key} is given twice")
+            value = _filter_value(raw)
+            values[key] = value["date"] if isinstance(value, dict) else value
+        body["params"] = values
     if filters:
         grouped: dict[str, list[Any]] = {}
         for item in filters:
@@ -1382,13 +1399,21 @@ def query(
     ),
     date_from: str | None = typer.Option(None, "--from", help="Start of the time range (YYYY-MM-DD, UTC, inclusive)"),
     date_to: str | None = typer.Option(None, "--to", help="End of the time range (YYYY-MM-DD, UTC, exclusive)"),
+    params: list[str] | None = typer.Option(
+        None,
+        "--param",
+        help="NAME=VALUE for a sql entry that declares parameters (e.g. from=2026-01-01 --param to=2026-03-31). "
+        "Values are text unless prefixed int: float: or bool:; a date is YYYY-MM-DD or today",
+    ),
 ):
     """Show one published query's current result as you would see it.
 
     With --filter and/or --from/--to it runs a verified-metric entry with
     your own filters (the entry, the metric's approval and its owner's policy
     must allow them) and waits for the result; filters narrow the entry's own
-    filters, never widen them.
+    filters, never widen them. With --param it runs a sql entry that declares
+    parameters with your own values (within their min and max; the rest take
+    their defaults) and waits for the result.
 
     Exits non-zero when ``error`` is set and there are no rows — a query
     failure or a revoked access, not a legitimate empty result. A first read
@@ -1402,7 +1427,7 @@ def query(
     """
     from src.artifacts.agent_access import UNTRUSTED_QUERY_NOTICE
 
-    run_body = _filters_body(filters, date_from, date_to)
+    run_body = _filters_body(filters, date_from, date_to, params)
     if run_body:
         body = _run_filtered(artifact_id, name, run_body)
         body["refreshed_at"] = body.get("computed_at")
@@ -1493,11 +1518,11 @@ def comments(
             typer.echo(f"note: {fence_untrusted(row['status_note'])}", err=True)
         typer.echo(fence_untrusted(row.get("body") or ""))
         for reply in row.get("replies") or []:
-            typer.echo(
-                "\n— " + fence_untrusted(f"{reply.get('author_name') or 'a reader'}: {reply.get('body') or ''}")
-            )
+            typer.echo("\n— " + fence_untrusted(f"{reply.get('author_name') or 'a reader'}: {reply.get('body') or ''}"))
         return
-    params = {k: v for k, v in (("status", status), ("kind", kind), ("origin", origin), ("version", version)) if v is not None}
+    params = {
+        k: v for k, v in (("status", status), ("kind", kind), ("origin", origin), ("version", version)) if v is not None
+    }
     resp = api_get(f"{_BASE}/{artifact_id}/comments", params=params or None)
     if resp.status_code != 200:
         _fail(resp, ref=artifact_id)
@@ -1508,7 +1533,12 @@ def comments(
     if as_json:
         typer.echo(
             json.dumps(
-                {**body, "data": [fence_comment_thread(r) for r in rows], "untrusted": True, "notice": COMMENT_UNTRUSTED_NOTICE},
+                {
+                    **body,
+                    "data": [fence_comment_thread(r) for r in rows],
+                    "untrusted": True,
+                    "notice": COMMENT_UNTRUSTED_NOTICE,
+                },
                 indent=2,
                 default=str,
             )
@@ -1784,7 +1814,9 @@ _SETTINGS_CHOICES: dict[str, tuple[str, ...]] = {
 def settings(
     artifact_id: str = _ARTIFACT_REF,
     title: str | None = typer.Option(None, "--title", help="Rename the artifact"),
-    status: str | None = typer.Option(None, "--status", help="draft | final (final freezes versions; comments stay open)"),
+    status: str | None = typer.Option(
+        None, "--status", help="draft | final (final freezes versions; comments stay open)"
+    ),
     visibility: str | None = typer.Option(None, "--visibility", help="instance | public (owner only)"),
     audience: str | None = typer.Option(
         None, "--audience", help="everyone | shared: which signed-in users may open an instance link"
@@ -2058,7 +2090,9 @@ artifact_app.add_typer(link_app, name="link", rich_help_panel=_SECTION_FIND)
 
 
 @link_app.command("add")
-def link_add(artifact_id: str = _ARTIFACT_REF, target: str = _TARGET_REF, as_json: bool = typer.Option(False, "--json")):
+def link_add(
+    artifact_id: str = _ARTIFACT_REF, target: str = _TARGET_REF, as_json: bool = typer.Option(False, "--json")
+):
     """Link another artifact to this one as related (Editors).
 
     Link TARGET to ARTIFACT as related (Editor of ARTIFACT; you must be able to read TARGET).

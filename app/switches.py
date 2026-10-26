@@ -2381,6 +2381,30 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_reader_parameters",
+        purpose="rollout",
+        issue=5400,
+        introduced="2026-10-26",
+        config_keys=("features", "artifact_reader_parameters"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A SQL entry in an artifact's queries.json may declare typed parameters (`parameters`, the certified "
+            'query format, with relative date defaults and bounds such as `today` or `{"days_ago": 30}`) and use '
+            "them as `$name` placeholders. The published snapshot binds the defaults, and a reader picks other "
+            "values, such as a From/To range in `<agnes-time-filter>`, which re-runs the entry as a filtered run "
+            "under the reader's own access in viewer mode or the artifact's data identity in shared mode, with the "
+            "filtered-run cache, in-flight lease and budgets. "
+            "Off: publishing an entry with `parameters` answers `422 feature_disabled`, existing entries still "
+            "render with their defaults, a run with reader parameters answers `404 feature_disabled` and the "
+            "data manifest leaves the parameters out, so the time filter hides."
+        ),
+    ),
+    Switch(
         name="artifact_comment_emails",
         purpose="rollout",
         issue=2982,
@@ -2469,6 +2493,47 @@ SWITCHES: tuple[Switch, ...] = (
             "`agnes telemetry status` and the MCP tool `telemetry_status`. Off: `GET /api/admin/telemetry/quiet` "
             "and `GET /api/me/telemetry` answer 404, the section and both MCP tools are hidden. Postgres "
             "only. Read on every request."
+        ),
+    ),
+    Switch(
+        name="agent_instruction_history",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-10-25",
+        config_keys=("features", "agent_instruction_history"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Instruction history: an agent's owner sees every earlier version of the agent's instructions (an "
+            "Instruction Revision: who changed it, when, and how) in the Instruction history section of the "
+            "/agents builder, on `agnes agent revisions` and on `/api/v1/agents/{id}/instruction-revisions`, "
+            "and restores one as a new version; nothing is ever deleted. Revisions are recorded whether this is "
+            "on or off, so turning it on shows the full history. Off: the section, the command and the routes "
+            "are closed (`409 agent_instruction_history_disabled`). Postgres only."
+        ),
+    ),
+    Switch(
+        name="agnes_private_everywhere",
+        purpose="rollout",
+        issue=5625,
+        introduced="2026-10-26",
+        config_keys=("features", "agnes_private_everywhere"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Install `/agnes-private` in the Claude Code user configuration (`~/.claude/commands/`) so a "
+            "person can mark a session private in any folder, and remove the copy in the Agnes workspace. "
+            "Off: the command is installed in the workspace folder only, as before; a user-level copy "
+            "installed while it was on stays, since every CLI profile shares that directory. Advertised to the CLI as the `agnes-private-everywhere` token of the "
+            "`X-Agnes-Accepts` header; the CLI applies it on its next `agnes update`."
         ),
     ),
 )
