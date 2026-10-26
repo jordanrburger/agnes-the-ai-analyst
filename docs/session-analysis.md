@@ -1550,6 +1550,53 @@ and window only: no `metrics` and no `evidence`, so nothing that names a
 conversation, and no fresh per-window count of people, reaches an agent's
 transcript.
 
+#### Agent findings
+
+With the `agent_instruction_proposals` rollout switch also on
+(`features.agent_instruction_proposals`, off by default), the same job
+evaluates every named agent: not the default agent, whose sessions follow the
+workspace prompt, and not a deleted one. Design: spec
+`2026-10-22-prompts-as-a-loop-target-design.md` §2.1–2.2 and §7.
+
+- **Which conversations.** Placed, non-probe conversations in the window, with
+  the agent each session ran as (`session_facets.agent_id`). Private
+  sessions, co-sessions, memory-off sessions, Slack channel threads, builder
+  sessions and analyst sessions marked private are left out at read time,
+  even when an older facet row survived the session being made private.
+- **Agent low success** (`agent_low_success`). The agent's success rate sits
+  at least `gap_points` (15) below the rest of the instance on the same
+  Topics: each of the agent's Topics is weighted by the agent's own
+  conversations in it and compared with everyone else's success rate there,
+  so an agent that only takes hard Topics is not flagged for it; Topics no one
+  else worked in drop out of both sides. It needs `min_conversations` (20)
+  from `min_users` (3) people, and at least `min_behavioral_share` (0.6) of
+  its failures must be `misunderstanding`, `incomplete_response` or
+  `quality_issue`.
+- **Storage.** A row in `session_topic_findings` with `agent_id` set and
+  `node_id` null (Alembic revision `*_agent_findings`), at most one open per
+  agent. `metrics` and `evidence` stay as detected, like a Topic Finding's,
+  and add the spread the qualifying rules read: `failure_topics`,
+  `failure_people` and `top_person_share`.
+- **Qualifying for an Instruction Proposal** (`qualification`, rechecked by
+  every run while the finding is open). Each rule is checked without an LLM
+  call:
+  1. *Across tasks*: the behavioural failures span at least `min_topics` (2)
+     Topics, counting a Topic once it holds `min_failures_per_topic` (2).
+  2. *Not already explained*: no knowledge, semantic-model, source-gap or
+     skill proposal that is open, or was decided within the window, has
+     evidence on the same conversations or comes from a Topic Finding on the
+     same Topics or their Categories. `waiting_on` names them.
+  3. *Many people*: at least three people, none above a third of the
+     failures. These two floors cannot be loosened by configuration; one
+     person's preference belongs in a Standing Instruction.
+  4. *Editable*: the instructions are inline, an Instruction Artifact or a
+     git file (`instructions`), and not a Personal agent's built-in text.
+  The rule outcomes are stored, never re-derived counts, so nothing a daily
+  run writes can be differenced to single one person out.
+- **Who sees them.** Admins only, on the same list, CLI and MCP tool as Topic
+  Findings (`level` `agent`), and only while the switch is on. Nothing is
+  drafted from a finding yet.
+
 ### Impact per node
 
 Corporate memory's Impact (`src/corporate_memory/impact.py`, design: spec

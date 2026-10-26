@@ -1182,6 +1182,14 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   findings list` lists them with sample conversations; its `--node` takes a
   shortened node id only while **Show the Conversation Taxonomy on the page**
   is turned on, and a full node id either way.
+  With **Flag agents that need attention** also turned on, the same tab lists
+  named agents whose conversations succeed much less often than everyone
+  else's on the same Topics, and says whether each one is ready for a change
+  to the agent's instructions: its failures span several Topics, come from at
+  least three people with no one person behind more than a third of them,
+  no knowledge or skill proposal on the same conversations is still waiting,
+  and its instructions can be edited. Private conversations are never
+  counted. Nothing is changed yet; `--level agent` lists only these.
 
 ### Hide weak search results
 

@@ -129,7 +129,17 @@ def _rounded(value: Any) -> Any:
     return float(f"{value:.3g}") if isinstance(value, float) else value
 
 
-_TAXONOMY_FINDING_FIELDS = ("id", "node_id", "level", "kind", "status", "window_start", "window_end", "detected_at")
+_TAXONOMY_FINDING_FIELDS = (
+    "id",
+    "node_id",
+    "agent_id",
+    "level",
+    "kind",
+    "status",
+    "window_start",
+    "window_end",
+    "detected_at",
+)
 
 
 _TAXONOMY_FINDINGS_LIMIT = 200
@@ -6117,8 +6127,13 @@ def register_foundation_tools(
         ``level``, ``kind``, ``status`` and their window, narrowed by ``node_id`` or ``level``
         like the tree (empty for ``level="theme"``: findings sit on Topics and
         Categories; ``counts`` always cover every finding) (``truncated`` past 200), never the conversations behind them (join ``node_id`` against the tree for names
-        and health). While Topic Findings are off, ``findings`` is
-        ``{"available": false}`` with nothing in it.
+        and health). While the ``agent_instruction_proposals`` switch is on,
+        and no ``node_id`` or ``level`` narrows them, they also carry agent
+        findings (``agent_low_success``, ``level`` ``agent``): a named agent
+        whose conversations succeed well below the rest of the instance on the
+        same Topics, with ``agent_id`` set and ``node_id`` null. While Topic
+        Findings are off, ``findings`` is ``{"available": false}`` with
+        nothing in it.
 
         Reads ``GET /api/admin/session-analysis/taxonomy[/nodes/{id}|/events|/findings]``
         (aggregates only). Requires an admin PAT, the Postgres app-state

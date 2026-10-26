@@ -671,6 +671,15 @@ each run: `window_days` (default `30`, clamped `1`-`365`);
 `teaching_min_users` (default `3`, clamped `1`-`10000`). See
 [`session-analysis.md`](session-analysis.md#topic-findings).
 
+Agent findings (the `agent_instruction_proposals` switch, `features.agent_instruction_proposals`) reuse
+`window_days` and read their own keys under `session_analysis.findings.agent`, on each run:
+`gap_points` (default `15`, clamped `1`-`100`), `min_conversations` (default `20`, clamped `1`-`100000`),
+`min_users` (default `3`, clamped `3`-`10000`), `min_behavioral_share` (default `0.6`, clamped `0`-`1`),
+`min_topics` (default `2`, clamped `2`-`1000`), `min_failures_per_topic` (default `2`, clamped `1`-`100000`)
+and `max_person_share` (default `0.333`, clamped `0.05`-`0.333`). The floors on people, Topics and one person's
+share are privacy floors: a setting can make them stricter, never looser. See
+[`session-analysis.md`](session-analysis.md#agent-findings).
+
 ### Corporate memory
 
 | Knob | `instance.yaml` path | Default | Resolver |

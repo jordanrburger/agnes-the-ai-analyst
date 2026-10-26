@@ -904,6 +904,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_instruction_proposals",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-10-26",
+        config_keys=("features", "agent_instruction_proposals"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent findings: the daily Topic Findings job also flags a named agent whose conversations succeed "
+            "well below the rest of the instance on the same Conversation Topics, and records whether the finding "
+            "qualifies for an Instruction Proposal (failures across Topics, at least three people with none above "
+            "a third, no open knowledge or skill proposal on the same conversations, instructions the loop can "
+            "edit). Admins see them on the Improvement page beside Topic Findings. A finding changes nothing by "
+            "itself; nothing is drafted yet. Needs `session_analysis_topic_findings` on. Postgres-only. Makes no "
+            "LLM calls. Off by default."
+        ),
+    ),
+    Switch(
         name="corporate_memory_v2",
         purpose="rollout",
         introduced="2026-10-02",

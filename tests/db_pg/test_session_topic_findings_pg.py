@@ -135,3 +135,97 @@ def test_the_agent_tool_returns_findings_without_the_conversations_behind_them(w
     assert {(f["level"], f["node_id"]) for f in findings["open"]} == {("topic", "invoices"), ("category", "billing")}
     text = repr(result)
     assert not any(key in text for key in ("inv0", "inv1", "inv2", "fc0", "evidence", "metrics", "u1"))
+
+
+@pytest.fixture
+def agent_world(seeded_app_both, monkeypatch, tmp_path):
+    if seeded_app_both["backend"] != "pg":
+        pytest.skip("Topic Findings are Postgres-only")
+    static = tmp_path / "config"
+    static.mkdir()
+    config = {
+        "instance": {"name": "Test"},
+        "features": {"agent_instruction_proposals": True},
+        "session_analysis": {
+            "enabled": True,
+            "findings": {"enabled": True, "agent": {"min_conversations": 3}},
+        },
+    }
+    (static / "instance.yaml").write_text(yaml.safe_dump(config))
+    monkeypatch.setenv("CONFIG_DIR", str(static))
+    from config import loader
+
+    monkeypatch.setattr(loader, "CONFIG_DIR", Path(static))
+    from app.instance_config import reset_cache
+    from src.db_pg import get_engine
+
+    reset_cache()
+    engine = get_engine()
+    w = World(engine)
+    w.node("theme", "theme")
+    w.node("billing", "category", parent="theme")
+    w.node("invoices", "topic", parent="billing")
+    w.node("forecasts", "topic", parent="billing")
+    w.run({1: "invoices", 2: "forecasts"})
+    w._exec("INSERT INTO agents (id, owner_user_id, name, slug) VALUES ('helper', 'admin1', 'Helper', 'helper')")
+
+    def conversation(thread, *, cluster, user, ok=True, failure=None, agent=None, private=False):
+        w.conversation(thread, cluster=cluster, user=user, ok=ok, failure=failure)
+        w._exec("UPDATE session_facets SET agent_id = :a WHERE thread_id = :t", a=agent, t=thread)
+        w._exec(
+            "INSERT INTO chat_sessions (id, user_email, surface, private_since) VALUES (:t, :e, 'web', :p)",
+            t=thread,
+            e=f"{user}@example.com",
+            p=NOW if private else None,
+        )
+
+    for i in range(8):
+        conversation(f"o_inv{i}", cluster=1, user=f"o{i}")
+        conversation(f"o_fc{i}", cluster=2, user=f"o{i}")
+    for person in ("a1", "a2", "a3"):
+        conversation(f"h_inv_{person}", cluster=1, user=person, ok=False, failure="misunderstanding", agent="helper")
+        conversation(f"h_fc_{person}", cluster=2, user=person, ok=False, failure="quality_issue", agent="helper")
+    for i in range(4):
+        conversation(
+            f"h_private{i}", cluster=1, user="a4", ok=False, failure="misunderstanding", agent="helper", private=True
+        )
+    return seeded_app_both, w
+
+
+def test_an_agent_finding_leaves_out_private_conversations_and_waits_for_a_proposal_on_its_evidence(
+    agent_world, monkeypatch
+):
+    world, w = agent_world
+    client, admin = world["client"], _auth(world["admin_token"])
+
+    assert _run()["agents"] == {"opened": 1, "held": 0, "resolved": 0, "qualified": 1}
+    body = client.get(ROOT, params={"level": "agent"}, headers=admin).json()
+    (finding,) = body["findings"]
+    assert (finding["agent_id"], finding["agent_name"], finding["node_id"], finding["level"]) == (
+        "helper",
+        "Helper",
+        None,
+        "agent",
+    )
+    assert finding["metrics"]["conversations"] == 6 and finding["metrics"]["failure_people"] == 3
+    assert not any("private" in key for key in finding["evidence"])
+    assert finding["qualification"]["qualifies"] is True
+    assert finding["qualification"]["instructions"] == "inline"
+
+    w._exec(
+        "INSERT INTO improvement_proposals (id, action, status, subject, payload) "
+        "VALUES ('mem1', 'create', 'drafted', 's', '{}'::jsonb)"
+    )
+    w._exec(
+        "INSERT INTO improvement_proposal_evidence (id, proposal_id, evidence_kind, evidence_key, source, thread_id) "
+        "VALUES ('ev1', 'mem1', 'signal', 'k1', 'chat', 'h_fc_a2')"
+    )
+    _run(NOW + timedelta(days=1))
+    held = client.get(ROOT, params={"agent_id": "helper"}, headers=admin).json()["findings"][0]
+    assert held["metrics"] == finding["metrics"]
+    assert held["qualification"]["qualifies"] is False
+    assert held["qualification"]["waiting_on"] == ["mem1"]
+
+    monkeypatch.setattr("app.api.admin_session_taxonomy_findings.agent_findings_on", lambda: False)
+    assert client.get(ROOT, params={"level": "agent"}, headers=admin).json()["findings"] == []
+    assert client.post(f"{ROOT}/{finding['id']}/dismiss", headers=admin).status_code == 404
