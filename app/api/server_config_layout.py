@@ -2376,6 +2376,15 @@ FIELDS: dict[str, _Field] = {
         "person's card or one unit from the CLI and MCP. Off, the leaderboard takes its teams from groups.",
         "control": "toggle",
     },
+    "features.open_counts": {
+        "label": "Count opens of artifacts and apps",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Counts how many times and by how many people every artifact and app was opened, and shows "
+        "the numbers to everyone who can see the item. Names are shown only where the owner turned tracking on.",
+        "control": "toggle",
+    },
     "features.telemetry_session_download": {
         "label": "Let people download their telemetry sessions",
         "area": "privacy",
