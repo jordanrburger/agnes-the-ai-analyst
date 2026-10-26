@@ -5647,6 +5647,14 @@ one read per reader per artifact per 15 minutes on `GET /p/{share_id}`,
 `user_id`, a guest by `guest_id`, a public-link visitor with neither as
 `anonymous: true` (a count, never a person). `GET …/reads` (manage) returns
 `{summary: {readers, anonymous, last_read_at, by_version}, recent: [...]}`.
+With the rollout switch `open_counts` on, the reader host records the read of every
+artifact whatever `readership_enabled` says, marking each row `named` when readership
+was on; `summary` counts every read, `recent` and the per-reader table list only named
+ones, the read webhook fires only for named ones, and `GET /api/artifacts` returns
+`opens_total` / `opens_unique` for every listed artifact to every caller. Independently
+of any switch, a signed-in reader's open writes the audit row `artifact.view` (who,
+when, client IP, version and route), at most once per person and artifact per 15
+minutes; anonymous and view-as opens write none.
 
 A change webhook (`GET`/`POST`/`DELETE …/webhooks[/{id}]`, manage, ≤5 per
 artifact) fires on a subset of `read`/`version`/`comment`/`expiry`
@@ -7468,7 +7476,7 @@ Linked rows come from two places, and which one a row came from is the
    admin `description` override is the one field it will not clobber.
 
 - /api/data-apps
-- /api/admin/data-apps/usage — `GET` (admin) → `{apps, total}`: every app on the instance with `owner_email`, `state`, `data_identity`, `last_request_at`, `idle_days` and, for tracked apps, `opens_total` and `opens_unique`, longest-idle first. `GET /api/data-apps?view=instance` (admin; `mine | shared | all`) lists the same apps in the ordinary app shape. CLI `agnes admin apps usage`, MCP `admin_data_apps_usage`.
+- /api/admin/data-apps/usage — `GET` (admin) → `{apps, total}`: every app on the instance with `owner_email`, `state`, `data_identity`, `last_request_at`, `idle_days` and, for tracked apps (every app while the rollout switch `open_counts` is on), `opens_total` and `opens_unique`, longest-idle first. `GET /api/data-apps?view=instance` (admin; `mine | shared | all`) lists the same apps in the ordinary app shape. CLI `agnes admin apps usage`, MCP `admin_data_apps_usage`.
 - /api/admin/data-apps/{slug}/transfer-ownership — `POST {to, confirm_owner_data_access}` (admin): moves a hosted app and its drafts to another active person, drops that person from the collaborators, revokes the app's service token and git credentials, and answers `{slug, previous_owner_email, new_owner_email, drafts_moved, redeploy_required, new_owner_can_deploy}`. `409 transfer_needs_confirmation` while the app runs as `owner` identity and the flag is missing. CLI `agnes admin apps transfer`, MCP `admin_data_app_transfer`.
 - /api/admin/data-apps/gc — `POST {idle_days (7-3650, default 90), dry_run (default true), confirm, slugs, delete_tables (default false)}` (admin): lists, or with `dry_run=false` and `confirm=true` deletes, hosted apps idle for at least `idle_days` (basis: last request, else last deploy, else creation), each exactly as `DELETE /api/data-apps/{slug}`; `delete_tables=false` leaves the tables each app collected in the catalog, and each candidate carries its `tables` count. CLI `agnes admin apps gc`, MCP `admin_data_apps_gc`.
 - /api/data-apps/compact-tables
@@ -7519,7 +7527,13 @@ last_opened_at}]}`; `daily` has one row per UTC day of the range, zero-filled, a
 and viewer, never individual requests, and are deleted with the app. `GET
 /api/data-apps` and `GET /{slug}` add `usage_tracking`; the list adds
 `opens_total` and `opens_unique` (all-time, `null` unless tracking is on and the
-caller is the owner or an Admin). CLI: `agnes app usage <slug> [--days N]
+caller is the owner or an Admin). With the rollout switch `open_counts` on, the proxy
+counts the opens of every hosted app whatever `usage_tracking` says (`named_opens`
+marks those recorded with tracking on): `summary` and `daily` count every open,
+`viewers` lists only named ones, and the list returns `opens_total` / `opens_unique`
+for every app to every caller who sees it. A signed-in visitor writes the audit row
+`data_app.access` at most once per person and app per 15 minutes, on an app subdomain
+and under `/apps/<slug>/` alike. CLI: `agnes app usage <slug> [--days N]
 [--json]` and `agnes app set <slug> --usage-tracking/--no-usage-tracking`. MCP:
 `data_app_usage(slug, days)` and the `usage_tracking` argument of
 `data_app_set_settings`.

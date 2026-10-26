@@ -482,7 +482,7 @@ A table an App declares and fills with the rows it collects, such as a form's re
 _Avoid_: Data app table, app database, form table
 
 **App usage**:
-The record of how often an App was opened and by whom, shown as Usage on the App's page. An open is a signed-in person loading the App's page, counted at most once per person per 15 minutes; assets, background requests and a waking App's holding page are not opens. Off by default per App, switched on as Usage tracking by the owner or an Admin, and visible to them only. Not Access analytics, which is the Artifact equivalent.
+The record of how often an App was opened and by whom, shown as Usage on the App's page. An open is a signed-in person loading the App's page, counted at most once per person per 15 minutes; assets, background requests and a waking App's holding page are not opens. Who opened it is recorded only while Usage tracking is on, which the owner or an Admin switches on per App, and only they see it; with open counts on for the instance, every App's open counts are recorded and shown to everyone who can see it, without names. Not Access analytics, which is the Artifact equivalent.
 _Avoid_: Telemetry, readership, views, hits, page views
 
 **Deployment**:
