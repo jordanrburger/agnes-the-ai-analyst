@@ -2407,6 +2407,28 @@ SWITCHES: tuple[Switch, ...] = (
             "only. Read on every request."
         ),
     ),
+    Switch(
+        name="cant_answer_reports",
+        purpose="rollout",
+        issue=5589,
+        introduced="2026-10-25",
+        config_keys=("features", "cant_answer_reports"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Can't-Answer Reports: an agent that cannot answer because data or a definition is missing files "
+            "a report with the MCP tool `report_cant_answer` (also `agnes report cant-answer` and "
+            "`POST /api/cant-answer-reports`). Missing data becomes a Data Request, one per missing thing, "
+            "which every admin sees in their Inbox under Needs you and on the Data requests tab of the "
+            "Improvement page; a missing definition goes to the semantic-layer report queue. Off: the tool "
+            "and the admin MCP tools are hidden, the routes answer 404 and the tab is not shown; stored "
+            "requests are kept. Postgres only. Read on every request."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

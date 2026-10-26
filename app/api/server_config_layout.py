@@ -2287,6 +2287,16 @@ FIELDS: dict[str, _Field] = {
         "to the leaderboard on the Activity center. A skill is listed only once at least 3 people used it.",
         "control": "toggle",
     },
+    "features.cant_answer_reports": {
+        "label": "Can't-Answer Reports and Data Requests",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Lets agents report a question they could not answer because data or a definition is missing. "
+        "Missing data becomes a Data Request that admins see in their Inbox and on the Data requests tab of "
+        "the Improvement page.",
+        "control": "toggle",
+    },
     "features.quiet_telemetry": {
         "label": "Flag people whose telemetry went quiet",
         "area": "privacy",

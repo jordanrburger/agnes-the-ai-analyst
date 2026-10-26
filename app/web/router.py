@@ -629,6 +629,15 @@ def _issue_reporting_available() -> bool:
     return bool(switch_value("issue_reports")) and pg
 
 
+def _cant_answer_reports_available() -> bool:
+    from app.web.spa import _cant_answer_reports_available as available
+
+    try:
+        return available()
+    except Exception:
+        return False
+
+
 def _company_decisions_available() -> bool:
     from src.repositories import use_pg
 
@@ -4473,6 +4482,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # DuckDB-backed instance shows no button rather than one that 501s.
         "can_report_issue": _issue_reporting_available(),
         "can_corporate_memory": delivery_enabled(),
+        "can_cant_answer_reports": _cant_answer_reports_available(),
         # "My agents" nav entry visibility — instance-level toggle, mirrors
         # can_studio (the hard gate lives on the /agents route + the API
         # routers, this only hides the entry point).

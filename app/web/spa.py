@@ -142,6 +142,13 @@ def _corporate_memory_available() -> bool:
     return delivery_enabled()
 
 
+def _cant_answer_reports_available() -> bool:
+    from app.api.cant_answer import enabled
+    from src.repositories import use_pg
+
+    return bool(use_pg()) and enabled()
+
+
 def _memory_reviewer_visible(user: dict[str, Any]) -> bool:
     from src.corporate_memory.curation import memory_reviewer_visible
 
@@ -223,6 +230,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "news": get_news_enabled,
     "agnes_features": get_agnes_features_enabled,
     "corporate_memory_v2": _corporate_memory_available,
+    "cant_answer_reports": _cant_answer_reports_available,
     "password_login": lambda: provider_allowed("password"),
     "email_login": lambda: provider_allowed("email"),
     "password_provider": _password_provider_allowed,

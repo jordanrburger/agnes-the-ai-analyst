@@ -17,6 +17,7 @@ from src.models.agent_execution_profiles import AgentExecutionProfile
 from src.models.agent_avatars import AgentAvatar
 from src.models.agent_pauses import AgentPause
 from src.models.agent_questions import AgentContact, AgentQuestion
+from src.models.cant_answer_reports import CantAnswerReport
 from src.models.agent_tasks import AgentTask, AgentTaskRun
 from src.models.agent_job_protocol import AgentJobBinding, AgentJobDelivery, AgentTurnOutcome
 from src.models.agent_tool_approvals import AgentToolApproval
@@ -302,6 +303,7 @@ __all__ = [
     "AgentAvatar",
     "AgentPause",
     "AgentQuestion",
+    "CantAnswerReport",
     "AgentTask",
     "AgentTaskRun",
     "AgentJobBinding",

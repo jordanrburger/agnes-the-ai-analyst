@@ -289,6 +289,22 @@ def _resolve_certification_requests() -> Optional[Signal]:
     )
 
 
+def _resolve_data_requests() -> Optional[Signal]:
+    from app.api.cant_answer import enabled
+    from src.repositories import use_pg
+
+    if not use_pg() or not enabled():
+        return None
+    total = _waiting_count("data_requests")
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href="/admin/improvement/data-requests",
+        blurb=f"{_plural(total, 'kind of data people asked for is', 'kinds of data people asked for are')} not in Agnes.",
+    )
+
+
 def _memory_queue(queue_key: str) -> Optional[int]:
     from app.services.admin_queue_notify import ROLLED_UP_QUEUES
     from app.services.memory_queue_counts import cached_count
@@ -756,6 +772,13 @@ ADMIN_SIGNALS: list[SignalSpec] = [
         zone=ZONE_NEEDS_YOU,
         severity="action",
         resolve=_resolve_certification_requests,
+    ),
+    SignalSpec(
+        key="data_requests",
+        title="Data requests",
+        zone=ZONE_NEEDS_YOU,
+        severity="action",
+        resolve=_resolve_data_requests,
     ),
     SignalSpec(
         key="ungranted_plugins",

@@ -321,6 +321,13 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "match": [f"{IMPROVEMENT_PATH}/source-gaps"],
             },
             {
+                "label": "Data requests",
+                "href": f"{IMPROVEMENT_PATH}/data-requests",
+                "match": [f"{IMPROVEMENT_PATH}/data-requests"],
+                "when": "can_cant_answer_reports",
+                "admin_only": True,
+            },
+            {
                 "label": "Open questions",
                 "href": f"{IMPROVEMENT_PATH}/questions",
                 "match": [f"{IMPROVEMENT_PATH}/questions"],

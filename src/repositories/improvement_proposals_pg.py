@@ -21,6 +21,7 @@ from src.corporate_memory.scope import ALL, GROUP_SCOPE_SQL, MemoryReader
 
 TARGET_KIND_MEMORY = "memory"
 TARGET_KIND_SOURCE_GAP = "source_gap"
+TARGET_KIND_DATA_REQUEST = "data_request"
 SOURCE_GAP_SIGNAL = "source_gap"
 PROPOSAL_ACTIONS = ("create", "update", "retire", "resolve_conflict")
 EVIDENCE_KIND_WITHDRAWAL = "withdrawal"
@@ -585,7 +586,9 @@ class ImprovementProposalsPgRepository:
         return sa.select(self._proposals.c.id).where(reader.proposal_clause(self._proposals))
 
     def _get(self, conn: Connection, proposal_id: str, reader: MemoryReader | None = None) -> dict | None:
-        stmt = sa.select(self._proposals).where(self._proposals.c.id == proposal_id)
+        stmt = sa.select(self._proposals).where(
+            self._proposals.c.id == proposal_id, self._proposals.c.target_kind != TARGET_KIND_DATA_REQUEST
+        )
         if reader is not None:
             stmt = stmt.where(reader.proposal_clause(self._proposals))
         row = conn.execute(stmt).first()
@@ -841,7 +844,9 @@ class ImprovementProposalsPgRepository:
 
     def lock(self, proposal_id: str, *, conn: Connection) -> dict | None:
         row = conn.execute(
-            sa.select(self._proposals).where(self._proposals.c.id == proposal_id).with_for_update()
+            sa.select(self._proposals)
+            .where(self._proposals.c.id == proposal_id, self._proposals.c.target_kind != TARGET_KIND_DATA_REQUEST)
+            .with_for_update()
         ).first()
         return dict(row._mapping) if row is not None else None
 

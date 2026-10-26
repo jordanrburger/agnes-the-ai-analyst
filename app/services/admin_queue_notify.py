@@ -38,6 +38,7 @@ _QUEUE_NOUNS: dict[str, tuple[str, str]] = {
     "semantic_findings": ("semantic finding", "semantic findings"),
     "semantic_reports": ("wrong-answer report", "wrong-answer reports"),
     "certification_requests": ("certification request", "certification requests"),
+    "data_requests": ("data request", "data requests"),
     "memory_review": ("proposal to review", "proposals to review"),
     "open_questions": ("open question", "open questions"),
     "source_gaps": ("source gap", "source gaps"),
@@ -277,6 +278,15 @@ def _certification_card(row: dict) -> dict:
     }
 
 
+def _data_request_card(row: dict) -> dict:
+    people = int(row.get("people") or 0)
+    return {
+        "title": _shorten(row.get("what")) or "Data request",
+        "body": _join("Data isn't in Agnes", f"{people} {'person' if people == 1 else 'people'}" if people else None),
+        "url": "/admin/improvement/data-requests",
+    }
+
+
 _CARDS: dict[str, Callable[[dict], dict]] = {
     "store_submissions": _submission_card,
     "store_verification": _verification_card,
@@ -286,6 +296,7 @@ _CARDS: dict[str, Callable[[dict], dict]] = {
     "semantic_findings": _finding_card,
     "semantic_reports": _semantic_report_card,
     "certification_requests": _certification_card,
+    "data_requests": _data_request_card,
 }
 
 
@@ -328,6 +339,11 @@ _OUTCOMES: dict[str, dict[str, Callable[[str | None], str]]] = {
     },
     "semantic_reports": {
         "resolved": lambda actor: _by("Resolved", actor),
+    },
+    "data_requests": {
+        "applied": lambda actor: _by("Added", actor),
+        "merged": lambda actor: _by("Marked duplicate", actor),
+        "rejected": lambda actor: _by("Declined", actor),
     },
 }
 

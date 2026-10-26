@@ -141,6 +141,14 @@ _QUEUES: dict[str, _Queue] = {
         state="semantic_feedback.status AS state, semantic_feedback.resolution_kind AS resolution, "
         f"{_actor('semantic_feedback.resolved_by')} AS actor, {_actor_id('semantic_feedback.resolved_by')} AS actor_id",
     ),
+    "data_requests": _Queue(
+        source="improvement_proposals p",
+        item_id="p.id",
+        since="COALESCE(p.created_at, 'epoch'::timestamptz)",
+        waiting=f"p.target_kind = 'data_request' AND p.status IN {_OPEN_PROPOSAL_STATUSES}",
+        display="p.subject AS what, p.support_distinct_users AS people",
+        state=f"p.status AS state, {_actor('p.decided_by')} AS actor, {_actor_id('p.decided_by')} AS actor_id",
+    ),
 }
 
 QUEUE_KEYS: tuple[str, ...] = tuple(_QUEUES)

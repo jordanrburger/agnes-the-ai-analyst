@@ -1,0 +1,330 @@
+from __future__ import annotations
+
+import builtins
+import json
+import re
+import secrets
+from datetime import datetime
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Connection, Engine
+
+from src.repositories.improvement_proposals_pg import (
+    OPEN_STATUSES,
+    STATUS_APPLIED,
+    STATUS_MERGED,
+    STATUS_REJECTED,
+    TARGET_KIND_DATA_REQUEST,
+)
+
+DESTINATION_DATA_REQUEST = "data_request"
+DESTINATION_SEMANTIC_FEEDBACK = "semantic_feedback"
+RESOLUTIONS = {"added": STATUS_APPLIED, "duplicate": STATUS_MERGED, "declined": STATUS_REJECTED}
+STATES = {STATUS_APPLIED: "added", STATUS_MERGED: "duplicate", STATUS_REJECTED: "declined"}
+OPEN_SQL = "(" + ", ".join(f"'{status}'" for status in OPEN_STATUSES) + ")"
+OPEN_DATA_REQUEST = f"target_kind = '{TARGET_KIND_DATA_REQUEST}' AND status IN {OPEN_SQL}"
+_NON_WORD = re.compile(r"[^\w\s]")
+_FILE_RETRIES = 3
+_REPORT_FIELDS = (
+    "id",
+    "user_id",
+    "agent_id",
+    "credential",
+    "surface",
+    "session_kind",
+    "session_id",
+    "missing",
+    "question",
+    "question_key",
+    "what",
+    "request_key",
+    "detail",
+    "table_ids",
+    "connector",
+    "sources",
+    "destination_kind",
+    "destination_id",
+)
+_REQUEST_SELECT = f"""
+SELECT p.id, p.subject, p.status, p.payload, p.support_distinct_users AS people, p.created_at, p.updated_at,
+       p.decided_by, p.decided_at, p.decision_note,
+       (SELECT count(*) FROM cant_answer_reports r
+         WHERE r.destination_kind = '{DESTINATION_DATA_REQUEST}' AND r.destination_id = p.id) AS reports
+  FROM improvement_proposals p
+ WHERE p.target_kind = '{TARGET_KIND_DATA_REQUEST}'
+"""
+
+
+class ResolutionRefused(Exception):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def normalise_key(text: str) -> str:
+    return " ".join(_NON_WORD.sub(" ", str(text or "").lower()).split())
+
+
+def _report_id() -> str:
+    return "car_" + secrets.token_hex(8)
+
+
+def _request_id() -> str:
+    return "prop_" + secrets.token_hex(8)
+
+
+def _state(status: str) -> str:
+    return "open" if status in OPEN_STATUSES else STATES.get(status, status)
+
+
+def _request_view(row: Any) -> dict[str, Any]:
+    payload = dict(row["payload"] or {})
+    return {
+        "id": row["id"],
+        "what": row["subject"],
+        "state": _state(row["status"]),
+        "people": int(row["people"] or 0),
+        "reports": int(row["reports"] or 0),
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+        "resolved_by": row["decided_by"],
+        "resolved_at": row["decided_at"],
+        "resolution_note": row["decision_note"],
+        "merged_into": payload.get("merged_into"),
+        "added_table_ids": list(payload.get("added_table_ids") or []),
+    }
+
+
+class CantAnswerReportsPgRepository:
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    def count_since(self, user_id: str, since: datetime) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text("SELECT count(*) FROM cant_answer_reports WHERE user_id = :u AND created_at >= :since"),
+                    {"u": user_id, "since": since},
+                ).scalar_one()
+            )
+
+    def count_in_session(self, user_id: str, session_id: str) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text("SELECT count(*) FROM cant_answer_reports WHERE user_id = :u AND session_id = :s"),
+                    {"u": user_id, "s": session_id},
+                ).scalar_one()
+            )
+
+    def in_session(self, user_id: str, session_id: str, question_key: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM cant_answer_reports WHERE user_id = :u AND session_id = :s "
+                        "AND question_key = :k ORDER BY created_at, id LIMIT 1"
+                    ),
+                    {"u": user_id, "s": session_id, "k": question_key},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def _insert_report(self, conn: Connection, report: dict[str, Any]) -> dict[str, Any]:
+        values = {field: report.get(field) for field in _REPORT_FIELDS}
+        values["id"] = values["id"] or _report_id()
+        values["detail"] = values["detail"] or ""
+        values["table_ids"] = json.dumps(list(values["table_ids"] or []))
+        values["sources"] = json.dumps(list(values["sources"] or []))
+        columns = ", ".join(_REPORT_FIELDS)
+        params = ", ".join(
+            f"CAST(:{field} AS jsonb)" if field in ("table_ids", "sources") else f":{field}" for field in _REPORT_FIELDS
+        )
+        row = (
+            conn.execute(
+                sa.text(f"INSERT INTO cant_answer_reports ({columns}) VALUES ({params}) RETURNING *"),
+                values,
+            )
+            .mappings()
+            .one()
+        )
+        return dict(row)
+
+    @staticmethod
+    def _refresh_people(conn: Connection, request_id: str) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE improvement_proposals SET support_distinct_users = ("
+                "SELECT count(DISTINCT r.user_id) FROM cant_answer_reports r "
+                f"WHERE r.destination_kind = '{DESTINATION_DATA_REQUEST}' AND r.destination_id = :id), "
+                "updated_at = now() WHERE id = :id"
+            ),
+            {"id": request_id},
+        )
+
+    def file_data_report(self, report: dict[str, Any]) -> dict[str, Any]:
+        key = report["request_key"]
+        for _ in range(_FILE_RETRIES):
+            with self._engine.begin() as conn:
+                created = conn.execute(
+                    sa.text(
+                        "INSERT INTO improvement_proposals "
+                        "(id, target_kind, action, status, subject, payload, created_by, created_at, updated_at) "
+                        f"VALUES (:id, '{TARGET_KIND_DATA_REQUEST}', 'request', 'unverified', :subject, "
+                        "CAST(:payload AS jsonb), :created_by, now(), now()) "
+                        f"ON CONFLICT ((payload ->> 'request_key')) WHERE {OPEN_DATA_REQUEST} DO NOTHING RETURNING id"
+                    ),
+                    {
+                        "id": _request_id(),
+                        "subject": report["what"],
+                        "payload": json.dumps({"request_key": key}),
+                        "created_by": report["user_id"],
+                    },
+                ).scalar()
+                request_id = (
+                    created
+                    or conn.execute(
+                        sa.text(
+                            "SELECT id FROM improvement_proposals "
+                            f"WHERE payload ->> 'request_key' = :key AND {OPEN_DATA_REQUEST} FOR UPDATE"
+                        ),
+                        {"key": key},
+                    ).scalar()
+                )
+                if request_id is None:
+                    continue
+                row = self._insert_report(
+                    conn,
+                    {**report, "destination_kind": DESTINATION_DATA_REQUEST, "destination_id": request_id},
+                )
+                self._refresh_people(conn, request_id)
+                return row
+        raise RuntimeError("data request filing did not settle")
+
+    def file_definition_report(self, report: dict[str, Any], feedback_id: str) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            return self._insert_report(
+                conn,
+                {**report, "destination_kind": DESTINATION_SEMANTIC_FEEDBACK, "destination_id": feedback_id},
+            )
+
+    def list_requests(self, *, state: str, limit: int, offset: int) -> tuple[builtins.list[dict[str, Any]], bool]:
+        clause = {
+            "open": f" AND p.status IN {OPEN_SQL}",
+            "closed": f" AND p.status NOT IN {OPEN_SQL}",
+            "all": "",
+        }[state]
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"{_REQUEST_SELECT}{clause} "
+                        f"ORDER BY (p.status IN {OPEN_SQL}) DESC, p.support_distinct_users DESC, "
+                        "p.created_at ASC, p.id ASC LIMIT :limit OFFSET :offset"
+                    ),
+                    {"limit": limit + 1, "offset": offset},
+                )
+                .mappings()
+                .all()
+            )
+        items = [_request_view(row) for row in rows[:limit]]
+        return items, len(rows) > limit
+
+    def count_open(self) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text(f"SELECT count(*) FROM improvement_proposals WHERE {OPEN_DATA_REQUEST}")
+                ).scalar_one()
+            )
+
+    def _request_row(self, conn: Connection, request_id: str, *, lock: bool = False) -> Any:
+        suffix = " FOR UPDATE OF p" if lock else ""
+        return conn.execute(sa.text(f"{_REQUEST_SELECT} AND p.id = :id{suffix}"), {"id": request_id}).mappings().first()
+
+    def get_request(self, request_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = self._request_row(conn, request_id)
+            if row is None:
+                return None
+            reports = (
+                conn.execute(
+                    sa.text(
+                        "SELECT r.*, COALESCE(NULLIF(u.name, ''), u.email) AS reporter "
+                        "FROM cant_answer_reports r LEFT JOIN users u ON u.id = r.user_id "
+                        f"WHERE r.destination_kind = '{DESTINATION_DATA_REQUEST}' AND r.destination_id = :id "
+                        "ORDER BY r.created_at, r.id"
+                    ),
+                    {"id": request_id},
+                )
+                .mappings()
+                .all()
+            )
+        return {**_request_view(row), "request_reports": [dict(report) for report in reports]}
+
+    def resolve(
+        self,
+        request_id: str,
+        *,
+        resolution: str,
+        actor: str,
+        note: str | None,
+        added_table_ids: builtins.list[str],
+        duplicate_of: str | None,
+    ) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            row = self._request_row(conn, request_id, lock=True)
+            if row is None:
+                raise ResolutionRefused("data_request_not_found", "No data request has this id.")
+            if row["status"] not in OPEN_STATUSES:
+                raise ResolutionRefused("data_request_closed", "This data request is already resolved.")
+            payload = dict(row["payload"] or {})
+            if resolution == "duplicate":
+                if not duplicate_of or duplicate_of == request_id:
+                    raise ResolutionRefused("duplicate_of_required", "Name the other open data request this repeats.")
+                target = self._request_row(conn, duplicate_of, lock=True)
+                if target is None or target["status"] not in OPEN_STATUSES:
+                    raise ResolutionRefused("duplicate_target_not_open", "The other data request must be open.")
+                conn.execute(
+                    sa.text(
+                        "UPDATE cant_answer_reports SET destination_id = :into "
+                        f"WHERE destination_kind = '{DESTINATION_DATA_REQUEST}' AND destination_id = :id"
+                    ),
+                    {"into": duplicate_of, "id": request_id},
+                )
+                self._refresh_people(conn, duplicate_of)
+                payload["merged_into"] = duplicate_of
+            if resolution == "added" and added_table_ids:
+                payload["added_table_ids"] = added_table_ids
+            conn.execute(
+                sa.text(
+                    "UPDATE improvement_proposals SET status = :status, decided_by = :actor, decided_at = now(), "
+                    "decision_note = :note, payload = CAST(:payload AS jsonb), updated_at = now() WHERE id = :id"
+                ),
+                {
+                    "status": RESOLUTIONS[resolution],
+                    "actor": actor,
+                    "note": note,
+                    "payload": json.dumps(payload),
+                    "id": request_id,
+                },
+            )
+        resolved = self.get_request(request_id)
+        assert resolved is not None
+        return resolved
+
+
+__all__ = [
+    "DESTINATION_DATA_REQUEST",
+    "DESTINATION_SEMANTIC_FEEDBACK",
+    "OPEN_DATA_REQUEST",
+    "RESOLUTIONS",
+    "TARGET_KIND_DATA_REQUEST",
+    "CantAnswerReportsPgRepository",
+    "ResolutionRefused",
+    "normalise_key",
+]

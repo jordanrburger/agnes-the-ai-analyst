@@ -32,6 +32,7 @@ from cli.commands.admin_knowledge_repo import admin_knowledge_repo_app
 from cli.commands.admin_marketplace import admin_marketplace_app
 from cli.commands.admin_mcp import mcp_app as admin_mcp_app
 from cli.commands.admin_memory_domain import admin_memory_domain_app
+from cli.commands.admin_data_request import admin_data_request_app
 from cli.commands.admin_metrics import admin_metrics_app
 from cli.commands.admin_news import admin_news_app
 from cli.commands.admin_process import admin_process_app
@@ -117,6 +118,7 @@ admin_app.add_typer(
 admin_app.add_typer(admin_store_app, name="store", rich_help_panel=_SECTION_CONTENT)
 admin_app.add_typer(admin_news_app, name="news", rich_help_panel=_SECTION_CONTENT)
 admin_app.add_typer(memory_admin_app, name="memory", rich_help_panel=_SECTION_KNOWLEDGE)
+admin_app.add_typer(admin_data_request_app, name="data-request", rich_help_panel=_SECTION_KNOWLEDGE)
 # The module is still called `admin_usage`; the group is `telemetry`.
 admin_app.add_typer(
     admin_usage_app,

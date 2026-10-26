@@ -283,6 +283,10 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "personal_memory_capture"),
         inert_while_off=("corporate_memory_v2", "session_analysis", "chat_user_memory"),
     ),
+    "cant_answer_reports": SweptFlag(
+        ("features", "cant_answer_reports"),
+        (StatusProbe("admin", "/api/admin/data-requests", (404,), (200,)),),
+    ),
     "quiet_telemetry": SweptFlag(
         ("features", "quiet_telemetry"),
         (
