@@ -61,7 +61,7 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
-from src.artifacts import certified_entries, provenance, result_records, verified_metrics
+from src.artifacts import certified_entries, provenance, reader_params, result_records, verified_metrics
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import HARD_MAX_ROWS, Manifest, parse_manifest, validate_manifest
 from src.product_events import emit as product_events
@@ -213,6 +213,11 @@ class LiveDataService:
     def _reader_capability(self, query: Any) -> dict[str, Any]:
         from app.instance_config import get_metric_governance_enabled
 
+        if query.parameters:
+            if not reader_params.enabled():
+                return {}
+            declared = reader_params.projection(query)
+            return {"parameters": declared} if declared is not None else {}
         if not get_metric_governance_enabled():
             return {}
         capability: dict[str, Any] = {"reader_filters": [], "reader_time_range": False}
@@ -581,7 +586,7 @@ class LiveDataService:
             resolution = None
             tables: list[str] | None = None
             try:
-                sql = query.sql
+                sql = reader_params.default_sql(query) if query.parameters else query.sql
                 if query.metric is not None or query.certified is not None:
                     resolution = self._resolve_entry(query, clock)
                     if resolution.lapse is not None:
@@ -1297,7 +1302,7 @@ class LiveDataService:
             if not tables:
                 raise ValueError("a pinned query without a pin names no table")
             return tables
-        return self._query_tables(query.sql)
+        return self._query_tables(reader_params.table_sql(query) if query.parameters else query.sql)
 
     def _tables_of(self, query: Any) -> list[str] | None:
         if query is None:
@@ -1312,7 +1317,7 @@ class LiveDataService:
 
     def _resolve_executable(self, query: Any) -> tuple[str, Any]:
         if query.metric is None and query.certified is None:
-            return query.sql, None
+            return (reader_params.default_sql(query) if query.parameters else query.sql), None
         try:
             resolution = self._resolve_entry(query, datetime.now(UTC))
         except CompileError as exc:

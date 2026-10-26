@@ -39,7 +39,9 @@ from typing import Any
 
 from cachetools import LRUCache
 
+from src.artifacts import reader_params
 from src.artifacts.errors import ArtifactError
+from src.semantic.certified_query import CertifiedQueryError
 from src.sql_length import max_sql_bytes
 
 #: Schema version of the document itself. Only ``1`` exists; an unknown
@@ -122,6 +124,7 @@ class Query:
     reader_filters: tuple[str, ...] = ()
     reader_time_range: bool = False
     certified: dict[str, Any] | None = None
+    parameters: tuple[dict[str, Any], ...] = ()
 
     @property
     def metric_id(self) -> str:
@@ -166,7 +169,15 @@ class Query:
                 out_certified["pin"] = dict(self.pin)
             return out_certified
         if self.metric is None:
-            return {"name": self.name, "sql": self.sql, "description": self.description, **self._declared_limit}
+            out_sql: dict[str, Any] = {
+                "name": self.name,
+                "sql": self.sql,
+                "description": self.description,
+                **self._declared_limit,
+            }
+            if self.parameters:
+                out_sql["parameters"] = [dict(p) for p in self.parameters]
+            return out_sql
         out: dict[str, Any] = {
             "name": self.name,
             "sql": None,
@@ -243,6 +254,7 @@ EMPTY = Manifest(queries=())
 
 MetricPinner = Callable[[Query], tuple[Query, str]]
 CertifiedPinner = Callable[[Query], tuple[Query, str]]
+ParametersGate = Callable[[], None]
 
 _AUTHOR_REFUSED_KEYS = ("pin", "pins", "approval_id", "definition_hash", "evidence", "compiled_sql", "verification")
 _METRIC_PARAM_KEYS = ("dimensions", "filters", "time_range", "grain")
@@ -272,6 +284,7 @@ def validate_manifest(
     trusted: bool = False,
     metric_pinner: MetricPinner | None = None,
     certified_pinner: CertifiedPinner | None = None,
+    parameters_gate: ParametersGate | None = None,
 ) -> Manifest:
     """Validate a query manifest, or raise :class:`InvalidQueries` (422).
 
@@ -299,6 +312,19 @@ def validate_manifest(
     resolved: list[Query] = []
     for index, query in enumerate(manifest.queries):
         checked_sql = query.sql
+        if query.parameters:
+            if not trusted:
+                if parameters_gate is None:
+                    findings.append({"index": index, "name": query.name, "error": "parameters are not supported here"})
+                    resolved.append(query)
+                    continue
+                parameters_gate()
+            try:
+                checked_sql = reader_params.table_sql(query)
+            except CertifiedQueryError as exc:
+                findings.append({"index": index, "name": query.name, "error": exc.message})
+                resolved.append(query)
+                continue
         if query.metric is not None or query.certified is not None:
             if trusted:
                 for table in query.pinned_tables:
@@ -403,13 +429,17 @@ def _shape(raw: Any, *, collect: bool = False, trusted: bool = False) -> tuple[M
         elif is_certified:
             error = _certified_error(item, certified_slug, trusted)
         elif "params" in item:
-            error = "params only apply to a certified query"
+            error = "params only apply to a certified query; a sql query declares parameters"
         elif any(key in item for key in (*_METRIC_PARAM_KEYS, *_READER_KEYS)):
             error = "dimensions, filters, time_range, grain, reader_filters and reader_time_range only apply to a metric query"
         elif not isinstance(sql, str) or not sql.strip():
             error = "give exactly one of sql, metric or certified_query"
         elif len(sql) > MAX_SQL_CHARS:
             error = f"sql is longer than {MAX_SQL_CHARS} characters"
+        if error is None and "parameters" in item and (is_metric or is_certified):
+            error = "parameters only apply to a sql query"
+        elif error is None and "parameters" in item and not trusted:
+            error = reader_params.declaration_error(str(sql), item["parameters"])
         if error is None and description is not None and not isinstance(description, str):
             error = "description must be a string"
         elif error is None and isinstance(description, str) and len(description) > MAX_DESCRIPTION_CHARS:
@@ -460,7 +490,16 @@ def _shape(raw: Any, *, collect: bool = False, trusted: bool = False) -> tuple[M
             )
             continue
         assert isinstance(sql, str)
-        queries.append(Query(name=name, sql=sql.strip(), description=description, max_rows=max_rows))
+        parameters = item.get("parameters")
+        queries.append(
+            Query(
+                name=name,
+                sql=sql.strip(),
+                description=description,
+                max_rows=max_rows,
+                parameters=tuple(dict(p) for p in parameters) if isinstance(parameters, list) else (),
+            )
+        )
     if findings and not collect:
         raise InvalidQueries(findings)
     return Manifest(queries=tuple(queries)), findings

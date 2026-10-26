@@ -366,7 +366,10 @@ automatically when a Claude Code session starts or ends in that folder:
   upgrades the CLI, refreshes your workspace files and plugins, uploads
   anything from earlier sessions that didn't get sent, and downloads fresh
   data. It never delays your session. A new CLI version takes effect in the
-  next session.
+  next session. It leaves the files in `.claude/` alone when their content
+  has not changed, and records each run as one line in
+  `.claude/agnes/update.log`, with the UTC times the run started (`started`)
+  and finished (`ts`), to the second.
 - **Outside Claude Code too,** any `agnes` command checks at most once an
   hour whether the server has a newer CLI. If it does, the CLI updates itself
   in the background and the new version takes effect from your next command.
@@ -382,7 +385,9 @@ automatically when a Claude Code session starts or ends in that folder:
 
 The hooks only run in your {{ brand }} workspace folder, not in your other
 projects. To keep a particular session from being uploaded, type
-`/agnes-private` in that session. What is uploaded and why is explained in
+`/agnes-private` in that session. When your administrator has turned it on for
+every folder, the command also works outside the workspace folder, so you can
+mark a session in any of your projects. What is uploaded and why is explained in
 [Privacy and your data](/documentation/privacy-and-your-data).
 
 Put your personal instructions for Claude in `.claude/CLAUDE.local.md`. The

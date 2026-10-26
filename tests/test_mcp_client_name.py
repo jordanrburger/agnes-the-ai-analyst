@@ -35,6 +35,7 @@ def store(monkeypatch):
 
     monkeypatch.setattr(client_names, "remember", remember)
     monkeypatch.setattr(client_names, "lookup", entries.get)
+    monkeypatch.setattr(client_names, "available", lambda: True)
     return entries
 
 

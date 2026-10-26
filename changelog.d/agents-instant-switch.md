@@ -1,2 +1,0 @@
-### Changed
-- **Switching between agents on the Agents page is near-instant.** The newest messages of a conversation appear first and older ones fill in behind them without moving what you read; an agent you opened before, or hovered a moment, shows its last messages immediately with a subtle dimmed state until Agnes confirms them, and is redrawn if anything changed. Nothing is kept across sign-out or while viewing as another user.
