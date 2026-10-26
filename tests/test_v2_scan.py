@@ -856,6 +856,52 @@ class TestScanAccessPolicyBqBranch:
         assert exc_info.value.status_code == 500
         assert exc_info.value.detail == {"reason": "policy_error", "table": "bq_scan_policied"}
 
+    def test_switch_on_runs_the_built_select_through_the_remote_select_path(self, db_at_tmp, monkeypatch):
+        monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
+        from app import switches
+        from app.api import v2_scan
+
+        real = switches.switch_value
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: True if name == "access_policy_remote_surfaces" else real(name)
+        )
+        monkeypatch.setattr(v2_scan, "_run_bq_scan", lambda bq, sql, **kw: pytest.fail("raw push-down ran"))
+        monkeypatch.setattr(v2_scan, "_resolve_schema", lambda *a, **kw: {"secret_col": "STRING", "unit": "STRING"})
+        monkeypatch.setattr(v2_scan, "can_access_table", lambda user, tid, conn: True)
+        captured = {}
+
+        def _remote_select(conn, user, sql, *, bq, quota, policy_info=None, estimate_only=False):
+            captured["sql"] = sql
+            if policy_info is not None:
+                policy_info["policied_table_ids"] = ["bq_scan_policied_on"]
+            return pa.table({"unit": ["TeamA"]})
+
+        monkeypatch.setattr("app.api.query.run_remote_select_to_arrow", _remote_select)
+
+        conn = db_at_tmp.get_system_db()
+        try:
+            _ensure_admin1(conn)
+            self._register_policied_bq_table(conn, "bq_scan_policied_on")
+            non_admin = {"id": "viewer1", "email": "viewer@x.com"}
+            req = {
+                "table_id": "bq_scan_policied_on",
+                "select": ["unit"],
+                "where": "unit = 'TeamA'",
+                "order_by": ["unit DESC"],
+                "limit": 10,
+            }
+            job_info: dict = {}
+            tracker = v2_scan._build_quota_tracker()
+            ipc_bytes = v2_scan.run_scan(conn, non_admin, req, bq=_bq(data="proj"), quota=tracker, job_info=job_info)
+        finally:
+            conn.close()
+        assert (
+            captured["sql"] == "SELECT unit FROM bq_scan_policied_on WHERE unit = 'TeamA' ORDER BY unit DESC LIMIT 10"
+        )
+        assert job_info["policied_table_ids"] == ["bq_scan_policied_on"]
+        assert job_info["rows_written"] == 1
+        assert parse_ipc_bytes(ipc_bytes).column("unit").to_pylist() == ["TeamA"]
+
     def test_admin_bypass_is_unaffected(self, db_at_tmp, monkeypatch):
         """Admin/no-policy unchanged (§12)."""
         monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")

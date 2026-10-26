@@ -9,7 +9,7 @@ import time
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from app.api.access_policy_http import assert_no_empty_policy_mapping
+from app.api.access_policy_http import assert_no_empty_policy_mapping, policied_remote_surfaces_enabled
 from app.api.v2_cache import TTLCache
 from app.api.v2_quota import QuotaExceededError, _build_quota_tracker
 from app.auth.dependencies import _get_db, get_current_user
@@ -357,6 +357,53 @@ def _fetch_remote_view_sample(table_id: str, row: dict, n: int) -> list[dict]:
         conn.close()
 
 
+def _fetch_policied_remote_sample(conn, user, row: dict, table_id: str, n: int, *, bq) -> list[dict]:
+    from app.api.query import _concurrent_slot_http, run_remote_select_to_arrow
+    from src.identifier_validation import validate_identifier
+
+    name = str(row.get("name") or table_id)
+    if not validate_identifier(name, "policied remote sample"):
+        raise ValueError(f"unsafe table name in registry: {name!r}")
+    try:
+        table = run_remote_select_to_arrow(
+            conn, user, f"SELECT * FROM {name} LIMIT {int(n)}", bq=bq, quota=_build_quota_tracker()
+        )
+    except QuotaExceededError as exc:
+        raise _concurrent_slot_http(exc) from exc
+    return table.to_pylist()
+
+
+def _fetch_policied_remote_view_sample(table_id: str, row: dict, n: int, user) -> list[dict]:
+    from src.access_policy import assert_policied_reads_unique, rewrite_sql
+    from src.db import get_analytics_db_readonly
+    from src.identifier_validation import validate_identifier
+    from src.sql_ident import quote_ident
+
+    view_name = str(row.get("name") or table_id)
+    if not validate_identifier(view_name, "remote sample view"):
+        raise ValueError(f"unsafe table name in registry: {view_name!r}")
+
+    conn = get_analytics_db_readonly()
+    try:
+        try:
+            rewritten, params, policied_ids = rewrite_sql(
+                f"SELECT * FROM {quote_ident(view_name)} LIMIT {int(n)}", user
+            )
+            assert_policied_reads_unique(conn, policied_ids, user)
+        except PolicyIdentityUnresolvable:
+            raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+        except PolicyError as exc:
+            raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+        try:
+            cursor = conn.execute(rewritten, params) if params else conn.execute(rewritten)
+            return fetch_records(cursor)
+        except Exception:
+            logger.warning("policied live sample of %r failed", table_id, exc_info=True)
+            raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": table_id})
+    finally:
+        conn.close()
+
+
 def _sample_is_cacheable(
     *, source_type: str, query_mode: str, has_access_policy: bool, bigquery_passthrough: bool = False
 ) -> bool:
@@ -530,20 +577,21 @@ def build_sample(
             except PolicyError as exc:
                 raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
             if bq_relation.policied:
-                raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": table_id})
-        # Same single resolver the execution paths use (issue #343): a
-        # cross-project row sampled `<configured-project>.<bucket>.<table>`,
-        # a path that does not exist, so `agnes describe` 502'd on a table
-        # `agnes query --remote` reads fine.
-        from connectors.bigquery.access import bq_row_target
+                if bigquery_passthrough or not policied_remote_surfaces_enabled():
+                    raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": table_id})
+                assert_no_empty_policy_mapping(table_id=bq_relation.table_id, row=row)
+                rows = _fetch_policied_remote_sample(conn, user, row, table_id, n, bq=bq)
+                row_scope = row_scope_payload([bq_relation.table_id])
+        if row_scope is None:
+            from connectors.bigquery.access import bq_row_target
 
-        _ds, _tbl, _proj = bq_row_target(row)
-        if bigquery_passthrough:
-            rows = _fetch_bq_sample_as_user(
-                user, http_request, _ds, _tbl or table_id, n, project=_proj, job_info=job_info
-            )
-        else:
-            rows = _fetch_bq_sample(bq, _ds, _tbl or table_id, n, project=_proj)
+            _ds, _tbl, _proj = bq_row_target(row)
+            if bigquery_passthrough:
+                rows = _fetch_bq_sample_as_user(
+                    user, http_request, _ds, _tbl or table_id, n, project=_proj, job_info=job_info
+                )
+            else:
+                rows = _fetch_bq_sample(bq, _ds, _tbl or table_id, n, project=_proj)
     elif (row.get("query_mode") or "") == "remote":
         # Non-BQ remote rows: live sample through the analytics view — the
         # parity twin of the BQ branch above (these rows used to be refused
@@ -565,8 +613,13 @@ def build_sample(
             except PolicyError as exc:
                 raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
             if remote_relation.policied:
-                raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": table_id})
-        rows = _fetch_remote_view_sample(table_id, row, n)
+                if not policied_remote_surfaces_enabled():
+                    raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": table_id})
+                assert_no_empty_policy_mapping(table_id=remote_relation.table_id, row=row)
+                rows = _fetch_policied_remote_view_sample(table_id, row, n, user)
+                row_scope = row_scope_payload([remote_relation.table_id])
+        if row_scope is None:
+            rows = _fetch_remote_view_sample(table_id, row, n)
     else:
         # Resolve by source-name-agnostic lookup — the extract directory is not
         # necessarily the source_type (e.g. the bundled `demo` extract).

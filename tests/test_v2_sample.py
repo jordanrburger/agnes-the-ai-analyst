@@ -81,6 +81,15 @@ def _bq(billing="billing-proj", data="data-proj"):
     return BqAccess(BqProjects(billing=billing, data=data))
 
 
+def _remote_surfaces_on(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: True if name == "access_policy_remote_surfaces" else real(name)
+    )
+
+
 class TestSampleEndpoint:
     def test_returns_n_rows_for_bq_table(self, db_at_tmp, monkeypatch):
         from app.api import v2_sample
@@ -784,6 +793,31 @@ class TestRemoteRowLiveSample:
         assert exc_info.value.status_code == 500
         assert exc_info.value.detail == {"reason": "policy_error", "table": "sf_policied"}
 
+    def test_switch_on_previews_a_policied_remote_row_through_its_policy(self, db_at_tmp, monkeypatch):
+        monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
+        _remote_surfaces_on(monkeypatch)
+        from app.api import v2_sample
+        from src.repositories.table_registry import TableRegistryRepository
+
+        monkeypatch.setattr("app.api.v2_sample.can_access_table", lambda user, tid, conn: True)
+        conn = db_at_tmp.get_system_db()
+        try:
+            _ensure_admin1(conn)
+            self._register_remote(conn, "sf_policied_on")
+            TableRegistryRepository(conn).set_access_policy(
+                "sf_policied_on",
+                sql="SELECT s FROM sf_policied_on WHERE s = 'mine'",
+                note="test",
+                updated_by="admin",
+            )
+            self._create_analytics_view("sf_policied_on", "SELECT 'mine' AS s, 1 AS k UNION ALL SELECT 'theirs', 2")
+            non_admin = {"id": "viewer1", "email": "viewer@x.com"}
+            data = v2_sample.build_sample(conn, non_admin, "sf_policied_on", n=5, bq=_bq())
+        finally:
+            conn.close()
+        assert data["rows"] == [{"s": "mine"}]
+        assert data["row_scope"]["policied_tables"] == ["sf_policied_on"]
+
     def test_admin_bypass_on_a_policied_remote_row(self, db_at_tmp, monkeypatch):
         """Mirrors the BQ branch: `policied_relation` itself decides the
         admin bypass, so an admin keeps seeing the raw live sample."""
@@ -971,6 +1005,40 @@ class TestSampleAccessPolicyBqBranch:
         finally:
             conn.close()
         assert data["rows"] == admin_rows
+
+    def test_switch_on_samples_through_the_policied_remote_select(self, db_at_tmp, monkeypatch):
+        import pyarrow as pa
+
+        monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
+        _remote_surfaces_on(monkeypatch)
+        from app.api import v2_sample
+
+        monkeypatch.setattr(v2_sample, "_fetch_bq_sample", lambda *a, **kw: pytest.fail("raw push-down ran"))
+        monkeypatch.setattr("app.api.v2_sample.can_access_table", lambda user, tid, conn: True)
+        captured = {}
+
+        def _remote_select(conn, user, sql, *, bq, quota, policy_info=None, estimate_only=False):
+            captured["sql"] = sql
+            captured["user"] = user
+            if policy_info is not None:
+                policy_info["policied_table_ids"] = ["bq_policied_on"]
+            return pa.table({"unit": ["TeamA"]})
+
+        monkeypatch.setattr("app.api.query.run_remote_select_to_arrow", _remote_select)
+
+        conn = db_at_tmp.get_system_db()
+        try:
+            _ensure_admin1(conn)
+            self._register_policied_bq_table(conn, "bq_policied_on")
+            non_admin = {"id": "viewer1", "email": "viewer@x.com"}
+            data = v2_sample.build_sample(conn, non_admin, "bq_policied_on", n=2, bq=_bq())
+        finally:
+            conn.close()
+        assert captured["sql"] == "SELECT * FROM bq_policied_on LIMIT 2"
+        assert captured["user"] is non_admin
+        assert data["rows"] == [{"unit": "TeamA"}]
+        assert data["row_scope"]["policied_tables"] == ["bq_policied_on"]
+        assert v2_sample._sample_cache.get("bq_policied_on|2") is None
 
     def test_non_policied_bq_table_is_unaffected(self, db_at_tmp, monkeypatch):
         """The inert case: a table with no access_policy_sql keeps the

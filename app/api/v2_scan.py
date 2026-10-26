@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from app.api.access_policy_http import assert_no_empty_policy_mapping
+from app.api.access_policy_http import assert_no_empty_policy_mapping, policied_remote_surfaces_enabled
 from app.api.v2_arrow import CONTENT_TYPE, arrow_to_ipc_bytes_capped
 from app.api.v2_quota import (
     KIND_DAILY_BYTES,
@@ -42,6 +42,7 @@ from src.access_policy import (
 from src.access_policy_udf import register_policy_udfs
 from src.audit_helpers import client_kind_from_user, identity_for_audit
 from src.db import _open_duckdb
+from src.identifier_validation import validate_identifier
 from src.rbac import can_access_table
 from src.repositories import (
     audit_repo,
@@ -175,6 +176,8 @@ def _assert_scan_policy_supported(row: dict, table_id: str, user) -> None:
     """
     if not _executes_on_databricks(row):
         return
+    if policied_remote_surfaces_enabled() and _databricks_attach_enabled():
+        return
     try:
         relation = policied_relation(table_id, user)
     except PolicyIdentityUnresolvable:
@@ -200,6 +203,106 @@ def _assert_scan_policy_supported(row: dict, table_id: str, user) -> None:
             ),
         },
     )
+
+
+def _databricks_attach_enabled() -> bool:
+    return bool(get_value("data_source", "databricks", "attach_enabled", default=False))
+
+
+def _policied_remote_relation(row: dict, table_id: str, user, *, use_bq: bool):
+    if not (use_bq or _executes_on_databricks(row)) or not row.get("access_policy_sql"):
+        return None
+    if not policied_remote_surfaces_enabled():
+        return None
+    try:
+        relation = policied_relation(table_id, user)
+    except PolicyIdentityUnresolvable:
+        raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+    except PolicyError as exc:
+        raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+    return relation if relation.policied else None
+
+
+def _build_policied_remote_sql(row: dict, req: ScanRequest, safe_where: str | None) -> str:
+    name = str(row.get("name") or req.table_id)
+    if not validate_identifier(name, "policied remote scan"):
+        raise ValueError(f"unsafe table name in registry: {name!r}")
+    select_sql = ", ".join(req.select) if req.select else "*"
+    sql = f"SELECT {select_sql} FROM {name}"
+    if safe_where:
+        sql += f" WHERE {safe_where}"
+    if req.order_by:
+        sql += f" ORDER BY {', '.join(e.strip() for e in req.order_by)}"
+    if req.limit:
+        sql += f" LIMIT {int(req.limit)}"
+    return sql
+
+
+def _materialize_remote_select(
+    conn, user, sql: str, *, bq: BqAccess, quota: QuotaTracker, job_info: dict | None
+) -> bytes:
+    from app.api.query import run_remote_select_to_arrow
+
+    policy_info: dict = {}
+    table = run_remote_select_to_arrow(conn, user, sql, bq=bq, quota=quota, policy_info=policy_info)
+    if job_info is not None and policy_info.get("policied_table_ids"):
+        job_info["policied_table_ids"] = policy_info["policied_table_ids"]
+    ipc, truncated, rows_written = arrow_to_ipc_bytes_capped(table, _max_result_bytes())
+    if job_info is not None:
+        job_info["rows_written"] = rows_written
+        if truncated:
+            job_info["truncated"] = True
+    return ipc
+
+
+def _estimate_remote_select(conn, user, sql: str, *, bq: BqAccess):
+    from app.api.query import run_remote_select_to_arrow
+
+    return run_remote_select_to_arrow(conn, user, sql, bq=bq, quota=_build_quota_tracker(), estimate_only=True)
+
+
+def _estimate_payload(table_id: str, est, *, result_rows: int | None, avg_row_bytes: int | None) -> dict:
+    cost = None
+    if est.engine == "bigquery":
+        cost_per_tb = float(get_value("api", "scan", "bq_cost_per_tb_usd", default=5.0) or 5.0)
+        cost = round(((est.scan_bytes or 0) / 1_099_511_627_776) * cost_per_tb, 4)
+    elif est.engine == "local":
+        cost = 0.0
+    return {
+        "table_id": table_id,
+        "engine": est.engine,
+        "estimated_scan_bytes": est.scan_bytes,
+        "estimated_result_rows": result_rows,
+        "estimated_result_bytes": (
+            int(result_rows * avg_row_bytes) if result_rows is not None and avg_row_bytes is not None else None
+        ),
+        "bq_cost_estimate_usd": cost,
+    }
+
+
+def _estimate_from_query(conn, user, raw_request: dict, *, bq: BqAccess) -> dict:
+    if any(raw_request.get(k) for k in ("select", "where", "order_by", "limit")):
+        raise ValueError("from_query is mutually exclusive with select/where/order_by/limit")
+    est = _estimate_remote_select(conn, user, raw_request["from_query"], bq=bq)
+    table_id = str(raw_request.get("table_id") or raw_request.get("as") or "")
+    return _estimate_payload(table_id, est, result_rows=est.result_rows, avg_row_bytes=None)
+
+
+def _estimate_policied_remote(
+    conn, user, row: dict, req: ScanRequest, schema: dict, safe_where: str | None, *, bq: BqAccess
+) -> dict:
+    est = _estimate_remote_select(conn, user, _build_policied_remote_sql(row, req, safe_where), bq=bq)
+    schema_lower = {k.lower(): v for k, v in schema.items()}
+    cols_for_estimate = [schema_lower[c.lower()] for c in (req.select or []) if c.lower() in schema_lower] or list(
+        schema.values()
+    )
+    avg_row_bytes = max(1, sum(_avg_bytes_for_type(t) for t in cols_for_estimate))
+    result_rows = est.result_rows
+    if result_rows is None and est.scan_bytes is not None:
+        result_rows = est.scan_bytes // avg_row_bytes
+    if result_rows is not None and req.limit:
+        result_rows = min(result_rows, req.limit)
+    return _estimate_payload(req.table_id, est, result_rows=result_rows, avg_row_bytes=avg_row_bytes)
 
 
 def _databricks_settings_or_400(table_id: str) -> dict:
@@ -422,6 +525,8 @@ def _build_bq_sql(
 
 
 def estimate(conn, user, raw_request: dict, *, bq: BqAccess) -> dict:
+    if isinstance(raw_request, dict) and raw_request.get("from_query") and policied_remote_surfaces_enabled():
+        return _estimate_from_query(conn, user, raw_request, bq=bq)
     req = ScanRequest(**raw_request)
     repo = table_registry_repo()
     row = repo.get(req.table_id)
@@ -451,6 +556,8 @@ def estimate(conn, user, raw_request: dict, *, bq: BqAccess) -> dict:
             raise ValueError(f"unknown columns: {unknown}")
     _validate_order_by(req.order_by, schema)
 
+    if _executes_on_databricks(row) and _policied_remote_relation(row, req.table_id, user, use_bq=use_bq) is not None:
+        return _estimate_policied_remote(conn, user, row, req, schema, safe_where, bq=bq)
     if _executes_on_databricks(row):
         return _estimate_databricks(req, row, schema, safe_where, user)
 
@@ -866,35 +973,7 @@ def run_scan(
     if isinstance(raw_request, dict) and raw_request.get("from_query"):
         if any(raw_request.get(k) for k in ("select", "where", "order_by", "limit")):
             raise ValueError("from_query is mutually exclusive with select/where/order_by/limit")
-        from app.api.query import run_remote_select_to_arrow
-
-        # Task 11 (§10): `policy_info` reports back which tables (if any)
-        # this raw SELECT touched a policy on -- `run_remote_select_to_arrow`
-        # has no response envelope of its own to carry it. Folded into the
-        # caller's own `job_info` so `scan_endpoint` builds the
-        # `X-Agnes-Row-Scope` header the same way for both branches of
-        # `run_scan`.
-        policy_info: dict = {}
-        table = run_remote_select_to_arrow(
-            conn,
-            user,
-            raw_request["from_query"],
-            bq=bq,
-            quota=quota,
-            policy_info=policy_info,
-        )
-        if job_info is not None and policy_info.get("policied_table_ids"):
-            job_info["policied_table_ids"] = policy_info["policied_table_ids"]
-        ipc, truncated, rows_written = arrow_to_ipc_bytes_capped(table, _max_result_bytes())
-        if job_info is not None:
-            job_info["rows_written"] = rows_written
-        # Devin review, PR #2618, round 6 — same `job_info` side-channel
-        # `policied_table_ids` above already uses to reach `scan_endpoint`'s
-        # header assembly, so `run_scan`'s own return type (`bytes`) stays
-        # unchanged for every other caller.
-        if job_info is not None and truncated:
-            job_info["truncated"] = True
-        return ipc
+        return _materialize_remote_select(conn, user, raw_request["from_query"], bq=bq, quota=quota, job_info=job_info)
 
     req = ScanRequest(**raw_request)
     repo = table_registry_repo()
@@ -935,6 +1014,11 @@ def run_scan(
     # Pre-flight quota check — fail BEFORE running the BQ scan so the user
     # doesn't pay for a query whose result we'd then refuse to return.
     quota.check_daily_budget(user=user_id)
+
+    if _policied_remote_relation(row, req.table_id, user, use_bq=use_bq) is not None:
+        return _materialize_remote_select(
+            conn, user, _build_policied_remote_sql(row, req, safe_where), bq=bq, quota=quota, job_info=job_info
+        )
 
     with quota.acquire(user=user_id):
         if _executes_on_databricks(row):
