@@ -1086,15 +1086,22 @@ With any of them unset, every workflow skips the mirror. The workflows
 authenticate through GitHub OIDC and Workload Identity Federation
 (`id-token: write`); no service-account key is stored in GitHub. Every image
 tag these workflows publish to GHCR is also written to the mirror in the same
-push or copy, so a successful run leaves both on the same digest: the channel
+push or copy, so a run writes the same digest to both: the channel
 tags (`stable`, `rapid`, `daily`, `standard`, `dev`), the CalVer, `vX.Y.Z`,
 `sha-*`, `dev-<slug>` and `dev-<prefix>-latest` tags, the `image-rich.yml`
 variants, and the `deprecated-*` markers; `rollback.yml` re-points `stable`
-and `rapid` in both. The two registries are not written atomically: a run that
-fails part-way (a rollback whose mirror login failed, say) fails red and can
-leave them apart until it is re-run. Tags published before a workflow started
-mirroring them (2026-10-18 for most, later for `sha-*` and the `-rich`
-variants) are not backfilled. `prune-dev-tags.yml` deletes old CalVer images
+and `rapid` in both. The two registries are not written atomically:
+- a run that fails part-way (a rollback whose mirror login failed, say) fails
+  red and can leave them apart until it is re-run, except a `vX.Y.Z` build,
+  which cannot be re-run once its GHCR tag exists and is fixed by cutting the
+  next version;
+- two runs that publish the same floating tag at once (two `image-rich.yml`
+  dispatches with the same channel and suffix) can each succeed and still
+  leave that tag on different builds in the two registries, so dispatch rich
+  builds one at a time.
+
+Tags published before a workflow started mirroring them (2026-10-18 for
+most, later for `sha-*` and the `-rich` variants) are not backfilled. `prune-dev-tags.yml` deletes old CalVer images
 from GHCR only; the mirror repository's retention is set where it is defined.
 
 `promote-daily.yml` runs daily and re-points `:daily` and `:standard` (GHCR,
