@@ -1,4 +1,5 @@
 import argparse
+import fcntl
 import importlib.util
 import json
 import os
@@ -238,10 +239,14 @@ def validated_groups(groups: list[dict]) -> list[dict]:
     return groups
 
 
+def members_of(row: dict) -> list[str]:
+    return row.get("members") or row["finding"].split("+")
+
+
 def filed_members(ledger_rows: list[dict]) -> dict[str, str]:
     out = {}
     for row in ledger_rows:
-        for member in row.get("members") or row["finding"].split("+"):
+        for member in members_of(row):
             out[member] = row.get("issue") or ""
     return out
 
@@ -308,8 +313,9 @@ def plan(args) -> list[dict]:
     groups = validated_groups(json.loads(merge_file.read_text()) if merge_file.exists() else [])
     all_findings = findings(run)
     for pending in [r for r in load_jsonl(out / "filed.jsonl") if r.get("attached") is False]:
-        members = pending.get("members") or pending["finding"].split("+")
-        rel_paths = [p for m in members if m in all_findings for p in evidence_paths(run, all_findings[m])]
+        if (out / f"{pending['finding']}-evidence.zip").is_file():
+            continue
+        rel_paths = [p for m in members_of(pending) if m in all_findings for p in evidence_paths(run, all_findings[m])]
         build_zip(run, out, pending["finding"], rel_paths)
     rows = []
     grouped: set[str] = set()
@@ -317,12 +323,17 @@ def plan(args) -> list[dict]:
         members = [
             fid
             for fid in group["findings"]
-            if SAFE_ID.match(fid)
-            and fid in all_findings
-            and fid in plain_all
-            and all_findings[fid].get("status") not in CLOSED
-            and not is_reuse(mapping.get(fid, {}))
+            if not is_reuse(mapping.get(fid, {})) and (all_findings.get(fid) or {}).get("status") not in CLOSED
         ]
+        incomplete = [
+            fid for fid in members if not SAFE_ID.match(fid) or fid not in all_findings or fid not in plain_all
+        ]
+        if incomplete:
+            grouped.update(members)
+            print(
+                f"merge group {group['findings']}: {incomplete} lack a finding or plain text; deferred", file=sys.stderr
+            )
+            continue
         if len(members) < 2:
             continue
         grouped.update(members)
@@ -386,7 +397,7 @@ def record(ledger: Path, row: dict, issue: str, attached: bool) -> None:
             "attached": attached,
         }
     )
-    tmp = ledger.with_name(f".{ledger.name}.tmp")
+    tmp = ledger.with_name(f".{ledger.name}.{os.getpid()}.tmp")
     with tmp.open("w") as handle:
         handle.write("".join(json.dumps(r) + "\n" for r in rows))
         handle.flush()
@@ -404,6 +415,12 @@ def apply(args, rows: list[dict]) -> None:
     meta = json.loads(Path(args.meta).read_text())
     out = Path(args.run_dir) / "triage" / "linear"
     ledger = out / "filed.jsonl"
+    unresolved = [r["finding"] for r in load_jsonl(ledger) if not r.get("issue")]
+    if unresolved:
+        raise SystemExit(
+            f"{unresolved}: a create was started but not confirmed; find the issue in Linear and put its id into "
+            "filed.jsonl (or delete the line if none exists), then re-run"
+        )
     for pending in [r for r in load_jsonl(ledger) if r.get("attached") is False]:
         archive = out / f"{pending['finding']}-evidence.zip"
         if not archive.is_file():
@@ -412,7 +429,7 @@ def apply(args, rows: list[dict]) -> None:
                 "its findings have no evidence files left to rebuild it from"
             )
         attach(out, pending["issue"], str(archive))
-        record(ledger, {**pending, "members": pending.get("members") or [pending["finding"]]}, pending["issue"], True)
+        record(ledger, {**pending, "members": members_of(pending)}, pending["issue"], True)
         print(f"{pending['finding']}: attachment completed on {pending['issue']}")
     for row in rows:
         if row["action"] == "create":
@@ -421,6 +438,7 @@ def apply(args, rows: list[dict]) -> None:
             argv += ["--parent", meta["parent"], "--no-input", "-y"]
             for label in row["labels"]:
                 argv += ["-l", label]
+            record(ledger, row, "", attached=False)
             created = re.search(r"\b([A-Z]+-\d+)\b", linear(*argv))
             if not created:
                 raise SystemExit(f"{row['finding']}: issue create gave no issue id; check Linear before re-running")
@@ -453,6 +471,13 @@ def main() -> None:
     parser.add_argument("--confirmed-only", action="store_true", help="only findings with status confirmed")
     parser.add_argument("--apply", action="store_true", help="file the plan; without it only render and print it")
     args = parser.parse_args()
+    lock = (Path(args.run_dir) / "triage" / "linear").resolve()
+    lock.mkdir(parents=True, exist_ok=True)
+    handle = (lock / ".lock").open("w")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit("another linear_issues.py run holds this run's lock") from None
     rows = plan(args)
     for row in rows:
         print(f"{row['finding']:8} {row['action']:7} {row['priority']:7} {row['target'] or '-':9} {row['title'][:90]}")
