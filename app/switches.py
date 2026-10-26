@@ -243,7 +243,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="issue_reply_follow_up",
         purpose="rollout",
-        issue=None,
+        issue=5629,
         introduced="2026-10-26",
         config_keys=("features", "issue_reply_follow_up"),
         env_var="",
