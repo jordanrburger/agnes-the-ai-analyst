@@ -172,6 +172,10 @@
     return !Array.isArray(info.reader_filters) || !!info.reader_time_range;
   }
 
+  function readerParameters() {
+    return typeof window.Agnes.freshness === "function" && !!window.Agnes.freshness().reader_parameters;
+  }
+
   function takesRange(info) {
     return !!rangeOf(info) || !!(info && info.reader_time_range);
   }
@@ -243,7 +247,8 @@
       }
     });
     if (selection.range && echo.time_range && ISO_DATE.test(echo.time_range.to)) {
-      parts.push("period: " + echo.time_range.from + " to " + shiftDay(echo.time_range.to, -1));
+      var end = readerParameters() ? shiftDay(echo.time_range.to, -1) : echo.time_range.to;
+      parts.push("period: " + echo.time_range.from + " to " + end);
     } else if (selection.range && echo.params && echo.params.from && echo.params.to) {
       parts.push("period: " + echo.params.from + " to " + echo.params.to);
     }
@@ -522,9 +527,13 @@
         this._ticket = ticket;
         var boundQuery = attr(this, "query").slice(0, 64);
         if (boundQuery) { this.setAttribute("data-agnes-query", boundQuery); }
-        var requested = effective(queryNames(this)[0], this._selection
+        var raw = this._selection
           ? { filters: JSON.parse(JSON.stringify(this._selection.filters)), range: this._selection.range }
-          : null);
+          : null;
+        var names = queryNames(this);
+        var requested = names.some(function (name) { return effective(name, raw) === raw; })
+          ? raw
+          : effective(names[0], raw);
         var key = canonical(requested);
         if (key !== (this._shownKey || "")) {
           this._results = null;
@@ -873,8 +882,12 @@
     }
   });
 
+  function reportScope(el) {
+    return attr(el, "scope") === "report" && !attr(el, "for") && readerParameters();
+  }
+
   function rangeTargets(el) {
-    if (attr(el, "scope") === "report" && !attr(el, "for")) {
+    if (reportScope(el)) {
       return registry.filter(function (target) { return typeof target.applyRange === "function"; });
     }
     return targetsOf(el);
@@ -882,7 +895,7 @@
 
   function anyTargetAllowsRange(el) {
     if (typeof window.Agnes.query !== "function") { return true; }
-    var report = attr(el, "scope") === "report" && !attr(el, "for");
+    var report = reportScope(el);
     return rangeTargets(el).some(function (target) {
       var info = entryInfo(target.getAttribute("query"));
       return report ? takesRange(info) : allowsRange(info);
@@ -915,9 +928,13 @@
     connectedCallback() {
       installStyle();
       var self = this;
-      var report = attr(this, "scope") === "report" && !attr(this, "for");
+      var customOption = node("option", null, "Custom range");
+      customOption.value = "custom";
+      customOption.hidden = true;
+      customOption.disabled = true;
       var visibility = function () {
         self.hidden = !anyTargetAllowsRange(self);
+        customOption.hidden = customOption.disabled = !readerParameters();
       };
       whenReady().then(visibility);
       document.addEventListener("agnes:data", visibility);
@@ -933,8 +950,6 @@
         option.value = String(n);
         select.appendChild(option);
       });
-      var customOption = node("option", null, "Custom range");
-      customOption.value = "custom";
       select.appendChild(customOption);
       var from = dateInput("From");
       var to = dateInput("To (inclusive)");
@@ -965,6 +980,7 @@
         sync();
       }
       function emit(range) {
+        var report = reportScope(self);
         if (range && report) { range.report = true; }
         if (report) { reportRange = range; }
         rangeTargets(self).forEach(function (target) { target.applyRange(range); });

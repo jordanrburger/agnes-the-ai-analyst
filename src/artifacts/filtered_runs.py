@@ -245,7 +245,12 @@ class FilteredRuns:
             )
         values = reader_params.decode(raw_params)
         if not values:
-            raise ArtifactError("no_filters", 422, "send at least one parameter value in params")
+            raise ArtifactError(
+                "no_filters",
+                422,
+                "send at least one parameter value in params",
+                hint="the defaults are the published result: read it with GET .../data/{name} instead",
+            )
         bound = reader_params.bind_entry(query, values)
         principal, budget_user_id = self._principal(artifact, viewer)
         live = self.live

@@ -181,13 +181,14 @@ that opt in with `reader_time_range` and on SQL entries that declare `from` and
 | `options-query`, `options-column` | choices from another entry's column; the entry must return at most 200 rows, otherwise the control says "Too many options" |
 | `multiple` | allow several values |
 | `presets` | (time filter) comma-separated day counts, default `7,30,90` |
-| `scope="report"` | (time filter, without `for`) drive every component on the page whose query takes a period, including components added later, for example in another tab |
+| `scope="report"` | (time filter, without `for`; needs the `artifact_reader_parameters` switch) drive every component on the page whose query takes a period, including components added later, for example in another tab |
 
-The time filter offers the presets, *Report period* (the published numbers)
-and *Custom range*: From and To (inclusive) date inputs bounded by the
-queries' `min` and `max`, applied with *Apply range*, so a reader typing a
-date runs nothing until they confirm. The "Filtered by period" note always
-names the last day included. "Last N days" means the N whole days before today (UTC), for metric
+The time filter offers the presets and *Report period* (the published
+numbers). With the `artifact_reader_parameters` switch on it also offers
+*Custom range*: From and To (inclusive) date inputs bounded by the queries'
+`min` and `max`, applied with *Apply range*, so a reader typing a date runs
+nothing until they confirm, and the "Filtered by period" note names the last
+day included. "Last N days" means the N whole days before today (UTC), for metric
 and SQL entries alike; a custom To is the last day included.
 
 The selection narrows the entry's own constraints, never widens them, and

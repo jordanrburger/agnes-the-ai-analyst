@@ -12104,7 +12104,7 @@ def register_foundation_tools(
         artifact_id = _artifact_ref_as_given(artifact_id)
         data_url = f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/data/{_path_segment(name)}"
         async with _self_call_client() as c:
-            if filters is None and time_range is None and params is None:
+            if filters is None and time_range is None and not params:
                 r = await c.get(data_url, headers=headers_fn(), timeout=300)
                 _raise_for_status_with_detail(r)
                 return {**r.json(), "untrusted": True, "notice": UNTRUSTED_QUERY_NOTICE}

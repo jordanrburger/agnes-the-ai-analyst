@@ -939,7 +939,13 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
   {"days_ago": 1}}` to a SQL entry, the same N whole days; a custom To is
   inclusive for a SQL entry and is sent as the next day to a metric entry,
   whose range is half-open. `scope="report"` drives every component on the
-  page and is applied to components connected later.
+  page whose query takes a period and is applied to components connected
+  later. The reader-host manifest carries `reader_parameters` (the switch);
+  while it is off the time filter offers no Custom range, `scope="report"`
+  drives nothing and a metric entry's "Filtered by period" note keeps the
+  half-open end it showed before, so the switch gates every new reader-side
+  behaviour. A run with an empty `params` is refused (`422 no_filters`), as
+  an empty metric filter is: the defaults alone are the published result.
 - **Artifacts or Apps.** A read-only report whose readers pick values the
   author declared (a period, a region from a fixed list) is an artifact with
   reader parameters; a hosted data app is for free-form input, write-back or

@@ -37761,7 +37761,7 @@ export interface components {
             } | null;
             /**
              * Params
-             * @description For a sql entry that declares parameters: parameter name -> value, typed as declared. A date is "YYYY-MM-DD", "today" or {"days_ago": N}, resolved in UTC; values must lie within the declared min and max, and 'from' must not be after 'to'. Parameters left out take their defaults.
+             * @description For a sql entry that declares parameters: parameter name -> value, typed as declared. A date is "YYYY-MM-DD", "today" or {"days_ago": N}, resolved in UTC; values must lie within the declared min and max, and 'from' must not be after 'to'. Send at least one value; parameters left out take their defaults, and the defaults alone are the published result (GET .../data/{name}).
              */
             params?: {
                 [key: string]: unknown;

@@ -593,6 +593,7 @@
            awaiting / failed security check, or an unapproved author. */
         held: (manifest && manifest.held) || null,
         numbers: !!(manifest && manifest.numbers),
+        reader_parameters: !!(manifest && manifest.reader_parameters),
         /* The token could not be renewed (access changed, or the page slept
            past its expiry): nothing more will load until a reload. */
         disconnected: disconnected,

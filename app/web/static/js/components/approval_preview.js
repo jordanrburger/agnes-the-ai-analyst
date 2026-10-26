@@ -150,9 +150,6 @@
     return isInt(n) && n > 0 ? n.toLocaleString("en-US") : null;
   }
 
-  /** One changed query, with WHAT changed: the server compares every
-   *  published field (SQL, description, row limit, reader parameters), so a
-   *  version that only raises a limit is a change and is said as one. */
   function changedQuery(entry) {
     if (typeof entry === "string") { return entry; }
     if (!entry || typeof entry !== "object" || typeof entry.name !== "string") { return null; }
