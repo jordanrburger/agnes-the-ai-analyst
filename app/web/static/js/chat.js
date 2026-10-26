@@ -2000,18 +2000,6 @@ const SUBJECT_TITLE_MAX = 120;
 
 const ARTIFACT_BOUND_AGENT_LABEL = "About this artifact";
 
-/** The "Discussing: <title> (vN)" line above a conversation that is ABOUT
- *  something — an `artifact-discuss` session opened from an artifact
- *  reader's "Discuss in Agnes", or a `data-app-discuss` session opened from
- *  a data app's "Discuss in Agnes" (no version — only an artifact has one).
- *  `subject` is the `{kind, title, version, url}` object `POST`/`GET
- *  /api/chat/sessions` carry (null for every other session, which hides the
- *  line). Without it such a session looked exactly like the empty chat home
- *  and readers thought nothing had happened.
- *
- *  The title is untrusted author text: textContent only, never innerHTML.
- *  The link takes an http(s) URL (an artifact's reader link) or a bare
- *  same-origin path (a data app's own detail page), set via `href`. */
 function _syncSubjectLine(subject) {
   _syncArtifactDock(subject);
   _syncAgentSelect();

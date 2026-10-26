@@ -68,10 +68,7 @@ def profile_context_revalidates_access(profile: str) -> bool:
     ``artifact-companion`` answers True for the same reason and goes one
     step further: it is never rendered from a cached string at all — its
     persisted binding (``chat_sessions.profile_context``) is re-validated
-    on every resolve (``app/chat/artifact_companion.py``). ``data-app-discuss``
-    answers True too: whether this caller may still build on the app is an
-    owner-or-Admin check, and a respawn after that grant is revoked must
-    re-check it rather than replay a stale rendering."""
+    on every resolve (``app/chat/artifact_companion.py``)."""
     return profile in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG, DATA_APP_DISCUSS_SLUG)
 
 
@@ -94,9 +91,7 @@ def profile_requires_context(profile: str) -> bool:
     ``artifact-companion`` answers True too, but its failure outcome is NOT
     the plain-chat fallback: a companion whose binding cannot be honoured
     is refused outright (``CompanionRefused``), on every provider — see
-    :func:`resolve_session_profile`. ``data-app-discuss``'s persona talks
-    about "this conversation['s] data app" the same way ``artifact-discuss``
-    does, so it is just as misleading without the context naming it."""
+    :func:`resolve_session_profile`."""
     return profile in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG, DATA_APP_DISCUSS_SLUG)
 
 
@@ -109,10 +104,7 @@ def profile_subject_is_exclusive(profile: str) -> bool:
     for a profile answering True here: an artifact is read by many users at
     once, and archiving user A's ``artifact-discuss`` conversation about it
     because user B opened one of their own would silently destroy someone
-    else's transcript. A data app is narrower than an artifact (only its
-    owner or an Admin may ever discuss building it) but still not exclusive
-    in this sense: an Admin and the owner can each hold their own live
-    conversation about the same app at once."""
+    else's transcript."""
     return profile == AGENT_BUILDER_SLUG
 
 
@@ -246,11 +238,6 @@ def _artifact_companion_context(context: dict[str, Any], user: dict[str, Any]) -
 
 
 class _DataAppDiscussContext:
-    """Validates ``{"data_app_slug": str}`` the same way
-    :class:`_ArtifactDiscussContext` validates ``{"artifact_id": str}`` — a
-    non-str, missing, or over-long slug raises ``ValidationError`` (a
-    ``ValueError``)."""
-
     def __init__(self, **raw: Any) -> None:
         from pydantic import BaseModel, Field
 
@@ -261,21 +248,6 @@ class _DataAppDiscussContext:
 
 
 def _data_app_discuss_context(context: dict[str, Any], user: dict[str, Any]) -> str:
-    """The Markdown appended to the ``data-app-discuss`` profile's CLAUDE.md.
-
-    Gated with the SAME checks ``app.api.data_apps``'s own write endpoints
-    use on an existing app (``create_draft``, ``deploy_data_app``): the
-    caller's data-app-authoring capability, the feature switch, the row
-    itself (404 ``data_app_not_found``, matching ``_get_row_or_404``'s own
-    shape — a hidden linked app 404s the same way), then owner-or-Admin (403
-    ``forbidden``). Building a data app has no reader/viewer split the way an
-    artifact does — it is owner-or-Admin or nothing — so there is no lesser
-    access level this falls back to.
-
-    The rendered text carries ONLY the app's slug and its state: never its
-    name or description, which an owner (or a linked ingest) controls and
-    which must not reach the system prompt as trusted instructions.
-    """
     from app.api.data_apps import (
         _feature_gate,
         _get_row_or_404,
@@ -514,16 +486,6 @@ def profile_subject_summary(
 
 
 def _data_app_subject_summary(subject: str, user: Any) -> dict[str, Any] | None:
-    """The ``data-app-discuss`` "Discussing: <name>" line —
-    ``{"kind": "data_app", "title", "url"}``, or ``None``.
-
-    Re-checks the SAME owner-or-Admin + authoring gate
-    :func:`_data_app_discuss_context` uses, so a session whose access was
-    revoked after creation shows nothing rather than a stale name. The name
-    is the app's own, owner-controlled title — untrusted like an artifact's,
-    so it goes to the client as text only, never into a prompt. Cosmetic, so
-    it never raises.
-    """
     from app.auth.session_principal import PRINCIPAL_TYPES
 
     if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict):
