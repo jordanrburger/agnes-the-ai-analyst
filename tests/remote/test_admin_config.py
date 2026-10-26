@@ -68,6 +68,7 @@ EXCLUDED_FROM_SWEEP = {
     "chat_user_memory": "a chat session prepared while it is on keeps the person's notes in its workspace",
     "company_decisions": "a chat session prepared while it is on keeps the decisions in its rule files",
     "usage_visible_to_everyone": "changes whose agnes_sessions rows each persona reads, which the RBAC tests assert",
+    "scout_runtime": "a run of a person's own agent while it is on takes their repository's writer lease",
 }
 
 

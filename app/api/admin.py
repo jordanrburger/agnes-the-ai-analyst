@@ -7056,6 +7056,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "reports and transcripts stay each person's own. OFF by default. Takes effect on the next query."
             ),
         },
+        "scout_runtime": {
+            "kind": "bool",
+            "default": _flag_default("features", "scout_runtime", False),
+            "hint": (
+                "Scout Runs in the native sandbox: a conversation or run of an agent the person owns clones and "
+                "pushes their own Personal Knowledge Repository with no credential in the sandbox, the server "
+                "holds the writer lease for the run, and an agent may set max_run_minutes up to "
+                "agents.execution.max_run_minutes_ceiling. Needs knowledge_repository and chat.provider: docker. "
+                "OFF by default. Read on every call."
+            ),
+        },
         "artifact_static_previews": {
             "kind": "bool",
             "default": _flag_default("features", "artifact_static_previews", False),
