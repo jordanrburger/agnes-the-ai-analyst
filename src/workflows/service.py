@@ -28,6 +28,10 @@ class BadInput(Exception):
     pass
 
 
+class VersionNotFound(Exception):
+    pass
+
+
 def parse_input(definition: Any, yaml_text: str | None) -> Any:
     if (definition is None) == (yaml_text is None):
         raise BadInput("send exactly one of definition or yaml")
@@ -39,14 +43,20 @@ def parse_input(definition: Any, yaml_text: str | None) -> Any:
     return definition
 
 
-def _resolver():
-    from src.repositories import workflows_repo
+def _resolver(actor: dict[str, Any] | None):
+    from app.artifacts.access import effective_level
+    from src.repositories import artifacts_repo, workflows_repo
+
+    subject = (actor or {}).get("principal") or actor
 
     def resolve(artifact_id: str, digest: str) -> ResolvedWorkflow | None:
         repo = workflows_repo()
         workflow = repo.get(artifact_id)
         version = repo.get_version_by_digest(artifact_id, digest) if workflow else None
         if workflow is None or version is None:
+            return None
+        artifact = artifacts_repo().get(artifact_id)
+        if artifact is None or subject is None or effective_level(subject, artifact) is None:
             return None
         return ResolvedWorkflow(artifact_id, workflow["owner_user_id"], version["definition"], version["digest"])
 
@@ -67,20 +77,24 @@ def _agent_profile_resolver(owner_user_id: str | None):
     return resolve
 
 
-def build_context(owner_user_id: str | None, artifact_id: str | None) -> ValidationContext:
+def build_context(
+    owner_user_id: str | None, artifact_id: str | None, actor: dict[str, Any] | None = None
+) -> ValidationContext:
     from app.agent_execution_policy import get_execution_policy
 
     return ValidationContext(
         policy=get_execution_policy(),
-        resolve_workflow=_resolver(),
+        resolve_workflow=_resolver(actor),
         resolve_agent_profile=_agent_profile_resolver(owner_user_id),
         owner_user_id=owner_user_id,
         artifact_id=artifact_id,
     )
 
 
-def validate(raw: Any, *, owner_user_id: str | None, artifact_id: str | None = None) -> ValidationResult:
-    return validate_definition(raw, build_context(owner_user_id, artifact_id))
+def validate(
+    raw: Any, *, owner_user_id: str | None, artifact_id: str | None = None, actor: dict[str, Any] | None = None
+) -> ValidationResult:
+    return validate_definition(raw, build_context(owner_user_id, artifact_id, actor))
 
 
 def _kind_label(body: dict[str, Any]) -> str:
@@ -182,7 +196,7 @@ def create_workflow(*, actor: dict[str, Any], title: str | None, raw: Any, artif
     from src.artifacts.service import RefChange
 
     owner = str(actor["id"])
-    result = validate(raw, owner_user_id=owner)
+    result = validate(raw, owner_user_id=owner, actor=actor)
     if not result.valid:
         raise DefinitionInvalid(result)
     assert result.normalized is not None and result.digest is not None
@@ -221,7 +235,7 @@ def add_version(
     workflow = workflows_repo().get(artifact_id)
     if workflow is None:
         raise NotAWorkflow(artifact_id)
-    result = validate(raw, owner_user_id=workflow["owner_user_id"], artifact_id=artifact_id)
+    result = validate(raw, owner_user_id=workflow["owner_user_id"], artifact_id=artifact_id, actor=actor)
     if not result.valid:
         raise DefinitionInvalid(result)
     assert result.normalized is not None and result.digest is not None
@@ -259,19 +273,26 @@ def _version_view(row: dict[str, Any], *, with_definition: bool) -> dict[str, An
     return out
 
 
-def show_workflow(artifact: dict[str, Any], version_number: int | None) -> dict[str, Any]:
+def show_workflow(
+    artifact: dict[str, Any],
+    version_number: int | None,
+    versions_before: int | None = None,
+    versions_limit: int = 50,
+) -> dict[str, Any]:
     from src.repositories import workflow_activations_repo, workflows_repo
 
     repo = workflows_repo()
     workflow = repo.get(artifact["id"])
     if workflow is None:
         raise NotAWorkflow(artifact["id"])
-    versions = repo.list_versions(artifact["id"])
+    versions = repo.list_versions(artifact["id"], versions_limit, versions_before)
     chosen = (
         repo.get_version(artifact["id"], version_number)
         if version_number is not None
         else repo.latest_version(artifact["id"])
     )
+    if version_number is not None and chosen is None:
+        raise VersionNotFound(version_number)
     active = workflow_activations_repo().get_active(artifact["id"])
     return {
         "artifact_id": artifact["id"],
@@ -283,7 +304,8 @@ def show_workflow(artifact: dict[str, Any], version_number: int | None) -> dict[
             {"at": workflow["paused_at"], "reason": workflow["paused_reason"]} if workflow["paused_at"] else None
         ),
         "active_version": active["version_number"] if active else None,
-        "versions": [_version_view(v, with_definition=False) for v in versions[:50]],
+        "versions": [_version_view(v, with_definition=False) for v in versions],
+        "versions_next_before": versions[-1]["version_number"] if len(versions) == versions_limit else None,
         "version": _version_view(chosen, with_definition=True) if chosen else None,
     }
 
@@ -292,20 +314,29 @@ def list_workflows(user: Any, limit: int = 200) -> list[dict[str, Any]]:
     from app.artifacts.access import effective_level
     from src.repositories import artifacts_repo, workflows_repo
 
-    out = []
-    for row in workflows_repo().list_workflows(limit):
-        artifact = artifacts_repo().get(row["artifact_id"])
-        if artifact is None or effective_level(user, artifact) is None:
-            continue
-        out.append(
-            {
-                "artifact_id": row["artifact_id"],
-                "title": artifact.get("title"),
-                "owner_user_id": row["owner_user_id"],
-                "latest_version": row["latest_version"],
-                "active_version": row["active_version"],
-                "paused_reason": row["paused_reason"],
-                "updated_at": row["updated_at"],
-            }
-        )
+    out: list[dict[str, Any]] = []
+    page = 200
+    offset = 0
+    while len(out) < limit:
+        rows = workflows_repo().list_workflows(page, offset)
+        if not rows:
+            break
+        for row in rows:
+            artifact = artifacts_repo().get(row["artifact_id"])
+            if artifact is None or effective_level(user, artifact) is None:
+                continue
+            out.append(
+                {
+                    "artifact_id": row["artifact_id"],
+                    "title": artifact.get("title"),
+                    "owner_user_id": row["owner_user_id"],
+                    "latest_version": row["latest_version"],
+                    "active_version": row["active_version"],
+                    "paused_reason": row["paused_reason"],
+                    "updated_at": row["updated_at"],
+                }
+            )
+            if len(out) >= limit:
+                break
+        offset += page
     return out

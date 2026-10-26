@@ -304,6 +304,7 @@ class WorkflowRun(Base):
             name="ck_workflow_runs_root_shape",
         ),
         CheckConstraint("budget_cap_usd IS NULL OR budget_cap_usd > 0", name="ck_workflow_runs_budget"),
+        CheckConstraint("seeded_from_run_id IS NULL OR mode = 'test'", name="ck_workflow_runs_seeded_test"),
         Index(
             "uq_workflow_runs_trigger",
             "activation_id",
@@ -367,6 +368,8 @@ class WorkflowInvocation(Base):
     business_event_key: Mapped[str | None] = mapped_column(String, nullable=True)
     max_attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
     approvals_required: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    evidence_digest: Mapped[str | None] = mapped_column(String, nullable=True)
+    policy_digest: Mapped[str | None] = mapped_column(String, nullable=True)
     state: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'planned'"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
@@ -382,6 +385,10 @@ class WorkflowInvocation(Base):
         CheckConstraint(_in("retry", RETRY_CLASSES), name="ck_workflow_invocations_retry"),
         CheckConstraint("max_attempts >= 1", name="ck_workflow_invocations_attempts"),
         CheckConstraint("approvals_required BETWEEN 0 AND 3", name="ck_workflow_invocations_approvals"),
+        CheckConstraint(
+            "approvals_required = 0 OR (evidence_digest IS NOT NULL AND policy_digest IS NOT NULL)",
+            name="ck_workflow_invocations_approval_digests",
+        ),
         CheckConstraint("retry <> 'once' OR max_attempts = 1", name="ck_workflow_invocations_once"),
         CheckConstraint("effect = 'read' OR retry <> 'safe'", name="ck_workflow_invocations_write_retry"),
         Index("ix_workflow_invocations_run", "run_id"),
@@ -549,6 +556,21 @@ class WorkflowEventKey(Base):
     last_seen_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
+
+
+class WorkflowEventRevision(Base):
+    __tablename__ = "workflow_event_revisions"
+
+    artifact_id: Mapped[str] = mapped_column(
+        String, ForeignKey("workflows.artifact_id", ondelete="CASCADE"), primary_key=True
+    )
+    source: Mapped[str] = mapped_column(String, primary_key=True)
+    event_key: Mapped[str] = mapped_column(String, primary_key=True)
+    revision: Mapped[str] = mapped_column(String, primary_key=True)
+    first_run_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
     notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
@@ -560,8 +582,11 @@ class WorkflowCursor(Base):
     )
     source: Mapped[str] = mapped_column(String, primary_key=True)
     scope: Mapped[str] = mapped_column(String, primary_key=True)
+    kind: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'text'"))
     cursor_value: Mapped[str] = mapped_column(String, nullable=False)
     updated_by_run_id: Mapped[str | None] = mapped_column(String, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
+
+    __table_args__ = (CheckConstraint("kind IN ('text', 'number', 'timestamp')", name="ck_workflow_cursors_kind"),)

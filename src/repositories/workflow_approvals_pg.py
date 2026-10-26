@@ -19,6 +19,8 @@ def consume_in(
     approval_id: str,
     invocation_id: str,
     payload_hash: str,
+    evidence_digest: str | None,
+    policy_digest: str | None,
     authority_epoch: int,
     attempt_id: str | None,
 ) -> bool:
@@ -27,13 +29,16 @@ def consume_in(
             "UPDATE workflow_approvals SET state = 'consumed', consumed_at = CURRENT_TIMESTAMP, "
             "consumed_by_attempt_id = :attempt WHERE id = :id AND state = 'approved' "
             "AND invocation_id = :invocation AND payload_hash = :payload AND authority_epoch = :epoch "
-            "AND expires_at > CURRENT_TIMESTAMP RETURNING id"
+            "AND evidence_digest IS NOT DISTINCT FROM :evidence AND policy_digest IS NOT DISTINCT FROM :policy "
+            "AND expires_at > clock_timestamp() RETURNING id"
         ),
         {
             "id": approval_id,
             "attempt": attempt_id,
             "invocation": invocation_id,
             "payload": payload_hash,
+            "evidence": evidence_digest,
+            "policy": policy_digest,
             "epoch": authority_epoch,
         },
     ).first()
@@ -65,6 +70,23 @@ class WorkflowApprovalsPgRepository:
         expires_at: datetime,
     ) -> tuple[dict[str, Any], bool]:
         with self._engine.begin() as conn:
+            invocation = (
+                conn.execute(
+                    sa.text(
+                        "SELECT payload_hash, evidence_digest, policy_digest FROM workflow_invocations "
+                        "WHERE id = :id FOR SHARE"
+                    ),
+                    {"id": invocation_id},
+                )
+                .mappings()
+                .first()
+            )
+            if invocation is None or (
+                invocation["payload_hash"],
+                invocation["evidence_digest"],
+                invocation["policy_digest"],
+            ) != (payload_hash, evidence_digest, policy_digest):
+                raise PayloadConflict("the approval does not match the invocation's payload, evidence and policy")
             inserted = conn.execute(
                 sa.text(
                     "INSERT INTO workflow_approvals (id, root_run_id, invocation_id, policy, stage, payload_hash, "
@@ -100,8 +122,29 @@ class WorkflowApprovalsPgRepository:
                 .mappings()
                 .one()
             )
-        if row["payload_hash"] != payload_hash:
-            raise PayloadConflict("an approval for a different payload is already open on this invocation")
+        identity = (
+            row["payload_hash"],
+            row["evidence_digest"],
+            row["policy_digest"],
+            row["policy"],
+            row["assignee_user_id"],
+            row["owner_routed"],
+            row["approver_agent_id"],
+            row["authority_epoch"],
+        )
+        if identity != (
+            payload_hash,
+            evidence_digest,
+            policy_digest,
+            policy,
+            assignee_user_id,
+            owner_routed,
+            approver_agent_id,
+            authority_epoch,
+        ):
+            raise PayloadConflict("an approval with other content, approvers or authority is already open")
+        if inserted is None and row["state"] == "consumed":
+            raise ApprovalClosed("this approval was already used")
         return dict(row), inserted is not None
 
     def get(self, approval_id: str) -> dict[str, Any] | None:
@@ -141,6 +184,8 @@ class WorkflowApprovalsPgRepository:
                 raise ApprovalClosed("the approval is no longer open")
             if via != row["policy"]:
                 raise NotEligible(f"a {row['policy']} approval is decided by {row['policy']}, not {via}")
+            if via == "agent" and not self._agent_run_belongs(conn, agent_run_id, row["approver_agent_id"]):
+                raise NotEligible("the decision does not come from a run of the named approver agent")
             if via == "person" and (
                 decided_by_user_id is None or not self._eligible(conn, row, decided_by_user_id, now)
             ):
@@ -164,6 +209,17 @@ class WorkflowApprovalsPgRepository:
                 .one()
             )
         return dict(updated)
+
+    @staticmethod
+    def _agent_run_belongs(conn: Connection, agent_run_id: str | None, approver_agent_id: str | None) -> bool:
+        if agent_run_id is None or approver_agent_id is None:
+            return False
+        return bool(
+            conn.execute(
+                sa.text("SELECT 1 FROM agent_runs WHERE id = :run AND agent_id = :agent"),
+                {"run": agent_run_id, "agent": approver_agent_id},
+            ).first()
+        )
 
     @staticmethod
     def _eligible(conn: Connection, approval: Any, user_id: str, now: datetime) -> bool:

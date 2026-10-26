@@ -1466,6 +1466,10 @@ class ArtifactsService:
         artifact = self._require(artifact_id)
         self._refuse_if_finalized(artifact)
         self._refuse_if_trashed(artifact)
+        if in_version_txn is None:
+            from src.workflows.lifecycle import refuse_generic_publish
+
+            refuse_generic_publish(artifact_id)
         if not at_least(self._level(actor, artifact), "manage"):
             raise InsufficientLevel(
                 "only an Editor publishes versions of this artifact",
@@ -2441,14 +2445,14 @@ class ArtifactsService:
     def trash(self, *, actor: Any, artifact_id: str) -> dict:
         """Soft-delete: reader URLs stop answering, rows and blobs stay."""
         artifact = self._require(artifact_id)
+        from src.workflows.lifecycle import pause_on_trash
+
+        pause_on_trash(artifact_id)
         if artifact["status"] == "trashed":
             return self._decorated(artifact)
         trashed = self._write_settings(
             artifact_id, {"status": "trashed", "trashed_at": datetime.now(UTC)}, bump=True, actor=actor
         )
-        from src.workflows.lifecycle import pause_on_trash
-
-        pause_on_trash(artifact_id)
         return self._decorated(trashed)
 
     def restore(self, *, actor: Any, artifact_id: str) -> dict:

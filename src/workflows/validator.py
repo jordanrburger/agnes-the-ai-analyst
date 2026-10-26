@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import copy
+import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import Any
 
 from jsonschema import Draft202012Validator
@@ -28,7 +30,14 @@ from src.workflows.dsl import (
     STEP_KIND_KEYS,
     workflow_json_schema,
 )
-from src.workflows.expressions import ExpressionError, Reference, parse_expression, parse_reference, references_in
+from src.workflows.expressions import (
+    REFERENCE_PATTERN,
+    ExpressionError,
+    Reference,
+    parse_expression,
+    parse_reference,
+    references_in,
+)
 from src.workflows.profiles import check_step_profile, widening
 from src.workflows.shorthand import ShorthandError, compile_shorthand
 
@@ -158,6 +167,9 @@ class _Walk:
         self.read_contracts: set[str] = set()
         self.write_calls: list[tuple[str, dict[str, Any]]] = []
         self.nested: list[dict[str, Any]] = []
+        self.untyped_agents: set[str] = set()
+        self.loop_vars: set[str] = set()
+        self.read_sources: list[tuple[str, dict[str, Any]]] = []
 
     def error(self, code: str, path: str, message: str) -> None:
         self.errors.append(Issue(code, path, message))
@@ -242,8 +254,15 @@ class _Walk:
             elif cron is not None:
                 from src.scheduler import _parse_cron_fields
 
-                if _parse_cron_fields(cron.group(1)) is None:
+                fields = _parse_cron_fields(cron.group(1))
+                if fields is None:
                     self.error("invalid_schedule", "trigger.schedule", f"{text!r} is not a valid cron expression")
+                elif _min_cron_gap(fields) < MIN_SCHEDULE_MINUTES:
+                    self.error(
+                        "invalid_schedule",
+                        "trigger.schedule",
+                        f"a schedule runs at most every {MIN_SCHEDULE_MINUTES} minutes",
+                    )
             else:
                 self.error(
                     "invalid_schedule",
@@ -275,6 +294,8 @@ class _Walk:
                 self.error("invalid_binding", path, f"{value!r} is not a Slack channel name or id")
             if kind == "email" and not _EMAIL.match(value):
                 self.error("invalid_binding", path, f"{value!r} is not an email address")
+            if kind == "agent" and not _AGENT_SLUG.match(value):
+                self.error("invalid_binding", path, f"{value!r} is not an agent slug")
             if kind == "person" and value.startswith("$"):
                 self.error("invalid_binding", path, "a person binding names a person, not a reference")
             self.bindings[name] = kind
@@ -339,6 +360,8 @@ class _Walk:
             return {}
         if name in self.names:
             self.error("duplicate_step_name", path, f"the step name {name!r} is used twice; names are unique")
+        if name in self.loop_vars:
+            self.error("loop_variable_shadows", path, f"{name!r} is already a loop variable")
         if name in self.bindings or name in ("bindings", "run"):
             self.error("reserved_step_name", path, f"{name!r} is a binding or a reserved word, not a step name")
         self.names.add(name)
@@ -372,7 +395,8 @@ class _Walk:
     def common(self, body: dict[str, Any], out: dict[str, Any], path: str, scope: set[str]) -> None:
         if "output_schema" in body:
             try:
-                out["output_schema"] = compile_shorthand(body["output_schema"])
+                compile_shorthand(body["output_schema"])
+                out["output_schema"] = copy.deepcopy(body["output_schema"])
             except ShorthandError as exc:
                 self.error("invalid_output_schema", f"{path}.output_schema", str(exc))
         if "checks" in body:
@@ -396,6 +420,9 @@ class _Walk:
     def kind_agent(self, name, body, path, scope, control_depth, loop_depth) -> dict[str, Any]:
         out: dict[str, Any] = {"agent": body["agent"]}
         slug = self.agent_ref(body["agent"], f"{path}.agent")
+        self.used_contracts.add("agent.start")
+        if "output_schema" not in body:
+            self.untyped_agents.add(name)
         for key in ("task", "input"):
             if key in body:
                 self.check_references(body[key], scope, f"{path}.{key}")
@@ -414,6 +441,7 @@ class _Walk:
             else:
                 self.used_contracts.add(tool)
                 self.read_contracts.add(tool)
+                self.read_sources.append((tool, body.get("input") or {}))
             tools.append(tool)
         if tools:
             out["tools"] = tools
@@ -434,7 +462,10 @@ class _Walk:
         except ProfileValidationError as exc:
             self.error(exc.code, f"{path}.profile", exc.message)
             return
-        out["profile"] = {k: v for k, v in checked.items() if v not in (None, [])}
+        kept = {k: v for k, v in checked.items() if v is not None and k != "egress_allow"}
+        if "egress_allow" in raw:
+            kept["egress_allow"] = checked["egress_allow"]
+        out["profile"] = kept
         if slug is not None and self.ctx.resolve_agent_profile is not None:
             held = self.ctx.resolve_agent_profile(slug)
             for problem in widening(held, checked):
@@ -461,6 +492,14 @@ class _Walk:
         self.check_references(input_value, scope, f"{path}.input")
         self.check_input_shape(contract, input_value, path)
         self.check_destinations(contract, input_value, path)
+        if contract.effect == "write":
+            for ref in references_in(input_value):
+                if ref.root in self.untyped_agents:
+                    self.error(
+                        "agent_output_untyped",
+                        f"{path}.input",
+                        f"{ref.text} sends an agent's answer outside; give step {ref.root!r} an output_schema",
+                    )
         if "as" in body:
             self.error(
                 "as_not_supported",
@@ -484,6 +523,7 @@ class _Walk:
             self.write_calls.append((tool, out["input"]))
         else:
             self.read_contracts.add(tool)
+            self.read_sources.append((tool, out["input"]))
         self.common(body, out, path, scope)
         return out
 
@@ -499,6 +539,12 @@ class _Walk:
         for field_ in contract.inputs:
             if field_.required and field_.name not in input_value:
                 self.error("input_field_missing", f"{path}.input", f"{contract.name} needs {field_.name!r}")
+            elif field_.name in input_value and not _literal_matches(field_.schema, input_value[field_.name]):
+                self.error(
+                    "input_field_type",
+                    f"{path}.input.{field_.name}",
+                    f"{contract.name} takes {field_.name!r} as {field_.schema}",
+                )
 
     def check_destinations(self, contract, input_value: dict[str, Any], path: str) -> None:
         for destination in contract.destinations:
@@ -538,7 +584,7 @@ class _Walk:
                 elif not destination.allow_literal:
                     self.error("destination_not_bound", where, "this destination must be a binding")
 
-    def approval(self, contract, raw: Any, path: str) -> list[dict[str, Any]]:
+    def approval(self, contract, raw: Any, path: str) -> str | list[str]:
         where = f"{path}.approval"
         if raw is None:
             if contract.effect == "write":
@@ -547,9 +593,10 @@ class _Walk:
                     where,
                     f"{contract.name} writes outside; declare approval: none, agent or person",
                 )
-            return [{"mode": "none"}]
+            return "none"
         items = raw if isinstance(raw, list) else [raw]
         parsed: list[dict[str, Any]] = []
+        texts: list[str] = []
         for item in items:
             match = _APPROVAL.match(item) if isinstance(item, str) else None
             if match is None:
@@ -575,6 +622,7 @@ class _Walk:
                 self.used_bindings.add(binding)
                 entry["approver"] = binding
             parsed.append(entry)
+            texts.append(item)
         modes = [p["mode"] for p in parsed]
         if "none" in modes and len(parsed) > 1:
             self.error("invalid_approval", where, "approval: none cannot be combined with another approval")
@@ -582,7 +630,9 @@ class _Walk:
             self.error("invalid_approval", where, "each approval mode appears once")
         if contract.effect == "read" and any(m != "none" for m in modes):
             self.error("invalid_approval", where, f"{contract.name} only reads; it needs no approval")
-        return parsed or [{"mode": "none"}]
+        if not texts:
+            return "none"
+        return texts if len(texts) > 1 else texts[0]
 
     def kind_human(self, name, body, path, scope, control_depth, loop_depth) -> dict[str, Any]:
         out: dict[str, Any] = {"human": body["human"]}
@@ -599,6 +649,8 @@ class _Walk:
 
     def kind_workflow(self, name, body, path, scope, control_depth, loop_depth) -> dict[str, Any]:
         out: dict[str, Any] = {"workflow": body["workflow"]}
+        if loop_depth > 0:
+            self.error("nested_in_loop", f"{path}.workflow", "a nested workflow cannot run inside a loop")
         if "digest" not in body:
             self.error("nested_digest_missing", f"{path}.digest", "a nested workflow is pinned by its digest")
         else:
@@ -797,6 +849,11 @@ class _Walk:
         if not isinstance(variable, str) or not _NAME.match(variable):
             self.error("invalid_loop", f"{where}.as", "'as' is a lower-case name")
             variable = "item"
+        if variable in self.names or variable in self.bindings or variable in ("bindings", "run"):
+            self.error(
+                "loop_variable_shadows", f"{where}.as", f"{variable!r} is already a step, binding or reserved name"
+            )
+        self.loop_vars.add(variable)
         out_loop["as"] = variable
         inner.add(variable)
         out_loop["do"] = self.steps(steps, f"{where}.do", inner, control_depth + 1, loop_depth + 1)
@@ -837,14 +894,22 @@ def _schema_issues(definition: Any) -> list[Issue]:
 
 def _disclosure(walk: _Walk) -> dict[str, Any]:
     sources: list[dict[str, Any]] = []
-    for tool in sorted(walk.read_contracts):
+    for tool, read_input in walk.read_sources:
         contract = contract_registry.get_contract(tool)
         if contract is None or contract.source_label is None:
             continue
-        kind = contract.source_label
-        names: list[str | None] = [n for n, k in walk.bindings.items() if k == kind] or [None]
-        for name in names:
-            entry = {"kind": kind, "binding": name}
+        found = False
+        for field_ in contract.destinations:
+            for value in _values_at(read_input, field_.path) or []:
+                match = _BINDING_REF.match(value) if isinstance(value, str) else None
+                entry: dict[str, Any] = {"kind": contract.source_label, "binding": match.group(1) if match else None}
+                if match is None:
+                    entry["value"] = value if isinstance(value, str) else None
+                found = True
+                if entry not in sources:
+                    sources.append(entry)
+        if not found:
+            entry = {"kind": contract.source_label, "binding": None, "value": None}
             if entry not in sources:
                 sources.append(entry)
     destinations: list[dict[str, Any]] = []
@@ -863,13 +928,52 @@ def _disclosure(walk: _Walk) -> dict[str, Any]:
     required: list[dict[str, Any]] = []
     blocked: list[dict[str, Any]] = []
     for source in sources:
+        unknown = source["binding"] is None and source.get("value") is None
         for target in destinations:
             pair = {"source": source, "destination": target}
-            if (source["kind"], target["kind"]) in SUPPORTED_DISCLOSURE_PAIRS:
+            if not unknown and (source["kind"], target["kind"]) in SUPPORTED_DISCLOSURE_PAIRS:
                 required.append(pair)
             else:
                 blocked.append(pair)
     return {"acknowledgements_required": required, "blocked": blocked}
+
+
+def _min_cron_gap(fields: list[set[int]]) -> int:
+    times = sorted(h * 60 + m for h in fields[1] for m in fields[0])
+    gaps = [b - a for a, b in pairwise(times)]
+    gaps.append(times[0] + 1440 - times[-1])
+    return min(gaps)
+
+
+def _literal_matches(schema: str, value: Any) -> bool:
+    if isinstance(value, str):
+        return schema == "string" or REFERENCE_PATTERN.fullmatch(value) is not None
+    if schema == "string":
+        return False
+    if schema == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if schema == "object":
+        return isinstance(value, dict)
+    return True
+
+
+def _first_non_json(raw: Any) -> str | None:
+    stack: list[tuple[Any, str]] = [(raw, "(root)")]
+    while stack:
+        value, where = stack.pop()
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if not isinstance(key, str):
+                    return where
+                stack.append((item, f"{where}.{key}" if where != "(root)" else key))
+        elif isinstance(value, list):
+            stack.extend((item, f"{where}[{i}]") for i, item in enumerate(value))
+        elif isinstance(value, float):
+            if not math.isfinite(value):
+                return where
+        elif value is not None and not isinstance(value, str | int | bool):
+            return where
+    return None
 
 
 def _too_deep(raw: Any) -> bool:
@@ -901,6 +1005,12 @@ def _validate(raw: Any, ctx: ValidationContext) -> ValidationResult:
         return result
     if _too_deep(raw):
         result.errors.append(Issue("too_deep", "(root)", f"a definition nests at most {MAX_DOCUMENT_DEPTH} levels"))
+        return result
+    bad = _first_non_json(raw)
+    if bad is not None:
+        result.errors.append(
+            Issue("not_json", bad, "a definition holds only text, numbers, booleans, lists and objects")
+        )
         return result
     if len(canonical_json(raw)) > MAX_DEFINITION_BYTES:
         result.errors.append(Issue("too_large", "(root)", f"a definition is at most {MAX_DEFINITION_BYTES // 1024} KB"))

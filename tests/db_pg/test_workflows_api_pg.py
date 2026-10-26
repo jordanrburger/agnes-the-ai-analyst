@@ -107,6 +107,18 @@ def test_write_validate_save_list_and_read_a_workflow(state_backend, seeded_app_
     )
     assert (stale.status_code, stale.json()["detail"]["error"]) == (409, "base_not_head")
     assert c.get(f"/api/workflows/{wf['artifact_id']}?version=1", headers=tok).json()["version"]["version_number"] == 1
+    missing = c.get(f"/api/workflows/{wf['artifact_id']}?version=99", headers=tok)
+    assert (missing.status_code, missing.json()["detail"]["error"]) == (404, "version_not_found")
+    long_note = c.post(
+        f"/api/workflows/{wf['artifact_id']}/versions",
+        json={"yaml": _yaml(), "base_version": 2, "note": "x" * 501},
+        headers=tok,
+    )
+    assert long_note.status_code == 422
+    generic = c.post(
+        f"/api/artifacts/{wf['artifact_id']}/versions", json={"markdown": "# replaced", "base_version": 2}, headers=tok
+    )
+    assert (generic.status_code, generic.json()["detail"]["error"]) == (409, "invalid_state")
 
 
 @pytest.mark.pg_only

@@ -42,19 +42,19 @@ def compose_step_profile(
     agent_profile: dict[str, Any] | None, step_profile: dict[str, Any] | None
 ) -> dict[str, Any] | None:
     base = dict(agent_profile or {})
-    if not step_profile or is_empty(step_profile):
+    if not step_profile:
         return base or None
+    held_hosts = {h.lower() for h in (base.get("egress_allow") or [])}
     out: dict[str, Any] = {
         "sandbox_template": step_profile.get("sandbox_template") or base.get("sandbox_template"),
-        "egress_allow": [],
     }
-    held_hosts = {h.lower() for h in (base.get("egress_allow") or [])}
-    asked_hosts = [h for h in (step_profile.get("egress_allow") or [])]
-    if step_profile.get("egress_allow") is not None and asked_hosts:
-        out["egress_allow"] = [h for h in asked_hosts if h.lower() in held_hosts]
+    if "egress_allow" in step_profile:
+        out["egress_allow"] = [h for h in step_profile["egress_allow"] if h.lower() in held_hosts]
     else:
         out["egress_allow"] = list(base.get("egress_allow") or [])
     for name in NUMERIC_FIELDS:
         values = [v for v in (base.get(name), step_profile.get(name)) if v is not None]
         out[name] = min(values) if values else None
-    return None if is_empty(out) else out
+    if "egress_allow" in step_profile or not is_empty(out):
+        return out
+    return None

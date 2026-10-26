@@ -13,6 +13,7 @@ from src.workflows.errors import (
     ActivationInactive,
     NestingTooDeep,
     RunCancelled,
+    SeedNotAllowed,
     WorkflowPaused,
     new_id,
 )
@@ -66,6 +67,8 @@ class WorkflowRunsPgRepository:
         try:
             with self._engine.begin() as conn:
                 activation = self._runnable_activation(conn, activation_id)
+                if seeded_from_run_id is not None:
+                    self._check_seed(conn, seeded_from_run_id, activation, mode, initiator_user_id)
                 conn.execute(
                     sa.text(
                         "INSERT INTO workflow_runs (id, root_run_id, depth, artifact_id, activation_id, owner_user_id, "
@@ -97,6 +100,34 @@ class WorkflowRunsPgRepository:
         created = self.get(run_id)
         assert created is not None
         return created, True
+
+    @staticmethod
+    def _check_seed(
+        conn: Connection, seed_run_id: str, activation: dict[str, Any], mode: str, starter: str | None
+    ) -> None:
+        if mode != "test":
+            raise SeedNotAllowed("only a test run may start from the saved outputs of another run")
+        seed = (
+            conn.execute(
+                sa.text("SELECT artifact_id, owner_user_id, initiator_user_id FROM workflow_runs WHERE id = :id"),
+                {"id": seed_run_id},
+            )
+            .mappings()
+            .first()
+        )
+        if seed is None or seed["artifact_id"] != activation["artifact_id"]:
+            raise SeedNotAllowed("the seed run belongs to another workflow")
+        if starter is None:
+            raise SeedNotAllowed("a seeded run needs a starter")
+        deputy = conn.execute(
+            sa.text(
+                "SELECT 1 FROM workflow_deputies WHERE artifact_id = :a AND deputy_user_id = :u "
+                "AND ends_at > clock_timestamp()"
+            ),
+            {"a": seed["artifact_id"], "u": starter},
+        ).first()
+        if starter not in (seed["owner_user_id"], seed["initiator_user_id"]) and deputy is None:
+            raise SeedNotAllowed("the starter may not read the seed run")
 
     def create_child_run(
         self, *, parent_run_id: str, parent_invocation_key: str, activation_id: str
@@ -204,7 +235,8 @@ class WorkflowRunsPgRepository:
                     "started_at = CASE WHEN CAST(:to AS VARCHAR) = 'running' THEN COALESCE(started_at, CURRENT_TIMESTAMP) "
                     "ELSE started_at END, "
                     "finished_at = CASE WHEN CAST(:to AS VARCHAR) = ANY(CAST(:terminal AS VARCHAR[])) THEN CURRENT_TIMESTAMP ELSE finished_at END "
-                    "WHERE id = :id AND state = ANY(CAST(:from AS VARCHAR[]))"
+                    "WHERE id = :id AND state = ANY(CAST(:from AS VARCHAR[])) "
+                    "AND (CAST(:to AS VARCHAR) <> 'running' OR cancel_requested_at IS NULL)"
                 ),
                 {
                     "id": run_id,
@@ -226,6 +258,38 @@ class WorkflowRunsPgRepository:
                 ),
                 {"id": run_id, "terminal": list(_TERMINAL)},
             )
+            in_flight = conn.execute(
+                sa.text(
+                    "UPDATE workflow_attempts a SET state = 'unknown', finished_at = CURRENT_TIMESTAMP, "
+                    "error = 'cancelled while in flight' FROM workflow_invocations i WHERE a.invocation_id = i.id "
+                    "AND i.root_run_id = (SELECT root_run_id FROM workflow_runs WHERE id = :id) "
+                    "AND a.state IN ('claimed', 'sent') RETURNING a.id, a.invocation_id"
+                ),
+                {"id": run_id},
+            ).all()
+            for attempt_id, invocation_id in in_flight:
+                receipt_id = new_id("wfq")
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO workflow_receipts (id, invocation_id, attempt_id, state) "
+                        "VALUES (:id, :inv, :attempt, 'unknown')"
+                    ),
+                    {"id": receipt_id, "inv": invocation_id, "attempt": attempt_id},
+                )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO workflow_receipt_events (receipt_id, seq, from_state, to_state, note) "
+                        "VALUES (:id, 1, NULL, 'unknown', 'cancelled while in flight')"
+                    ),
+                    {"id": receipt_id},
+                )
+                conn.execute(
+                    sa.text(
+                        "UPDATE workflow_invocations SET state = 'outcome_unknown', updated_at = CURRENT_TIMESTAMP "
+                        "WHERE id = :id"
+                    ),
+                    {"id": invocation_id},
+                )
         return int(result.rowcount or 0)
 
     def ensure_step_run(
@@ -306,23 +370,16 @@ class WorkflowRunsPgRepository:
             ).first()
         return int(row[0]) if row else None
 
-    def output_for(self, run_id: str, invocation_key: str) -> dict[str, Any] | None:
-        with self._engine.connect() as conn:
-            row = conn.execute(
-                sa.text(
-                    "SELECT output FROM workflow_step_runs WHERE run_id = :run AND invocation_key = :key "
-                    "AND state = 'succeeded'"
-                ),
-                {"run": run_id, "key": invocation_key},
-            ).first()
-        return row[0] if row else None
+    def seed_output(self, run_id: str, invocation_key: str) -> dict[str, Any] | None:
+        return self.seed_outputs(run_id).get(invocation_key)
 
-    def outputs_for(self, run_id: str) -> dict[str, Any]:
+    def seed_outputs(self, run_id: str) -> dict[str, Any]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT invocation_key, output FROM workflow_step_runs WHERE run_id = :run "
-                    "AND state = 'succeeded' AND output IS NOT NULL"
+                    "SELECT s.invocation_key, s.output FROM workflow_runs r "
+                    "JOIN workflow_step_runs s ON s.run_id = r.seeded_from_run_id "
+                    "WHERE r.id = :run AND r.mode = 'test' AND s.state = 'succeeded' AND s.output IS NOT NULL"
                 ),
                 {"run": run_id},
             )

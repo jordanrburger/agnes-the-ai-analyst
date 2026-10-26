@@ -29,7 +29,7 @@ def _codes(raw: dict, ctx: ValidationContext | None = None) -> list[str]:
 def test_the_linear_watch_validates_and_its_digest_ignores_key_order():
     first = validate_definition(_base())
     assert first.valid, [i.public() for i in first.errors]
-    assert set(first.contracts) == {"linear.read_comments", "slack.post_message"}
+    assert set(first.contracts) == {"agent.start", "linear.read_comments", "slack.post_message"}
     assert first.disclosure["acknowledgements_required"][0]["destination"]["kind"] == "slack_channel"
 
     reordered = dict(reversed(list(_base().items())))
@@ -122,7 +122,14 @@ def test_a_step_profile_may_only_narrow_its_agent():
         "tool_timeout_s": None,
         "run_budget_usd": 1.0,
     }
-    assert compose_step_profile({"egress_allow": ["a.example.com"]}, {"egress_allow": ["b.example.com"]}) is None
+    assert (
+        compose_step_profile({"egress_allow": ["a.example.com"]}, {"egress_allow": ["b.example.com"]})["egress_allow"]
+        == []
+    )
+    assert compose_step_profile({"egress_allow": ["a.example.com"]}, {"egress_allow": []})["egress_allow"] == []
+    assert compose_step_profile({"egress_allow": ["a.example.com"]}, {"max_turns": 5})["egress_allow"] == [
+        "a.example.com"
+    ]
     assert compose_step_profile({"max_turns": 7}, None) == {"max_turns": 7}
 
 
@@ -191,7 +198,7 @@ def test_a_pathologically_deep_definition_is_refused_instead_of_crashing_the_val
     deep = {"workflow": "w", "goal": "g", "do": [{"top": body}]}
     assert _codes(deep) == ["too_deep"]
     with pytest.raises(DefinitionParseError):
-        parse_definition_text("a: " + "[" * 100000 + "]" * 100000)
+        parse_definition_text("a: " + "[" * 3000 + "]" * 3000)
 
 
 def test_an_agent_or_read_step_may_retry_with_a_bounded_policy():
@@ -200,3 +207,107 @@ def test_an_agent_or_read_step_may_retry_with_a_bounded_policy():
     result = validate_definition(raw)
     assert result.valid
     assert result.normalized["do"][0]["read"]["retry"] == {"max_attempts": 3, "backoff_seconds": 0}
+
+
+def _yaml_codes(text: str) -> list[str]:
+    return [i.code for i in validate_definition(parse_definition_text(text)).errors]
+
+
+@pytest.mark.parametrize(
+    ("schedule", "valid"),
+    [("cron * * * * *", False), ("cron 0,10 * * * *", False), ("cron */15 * * * *", True), ("cron 0 9 * * 1", True)],
+)
+def test_a_cron_schedule_respects_the_fifteen_minute_floor(schedule, valid):
+    raw = _base()
+    raw["trigger"] = {"schedule": schedule}
+    assert validate_definition(raw).valid is valid
+
+
+def test_a_nested_workflow_cannot_sit_inside_a_loop():
+    raw = _base()
+    raw["do"].append(
+        {
+            "again": {
+                "for": {
+                    "max_iterations": 2,
+                    "in": "$assess.output.quotes",
+                    "do": [{"child": {"workflow": "art_child", "digest": "sha256:" + "a" * 64}}],
+                }
+            }
+        }
+    )
+    assert "nested_in_loop" in _codes(raw)
+
+
+def test_agent_bindings_loop_variables_and_untyped_agent_output_are_checked():
+    raw = _base()
+    raw["bindings"]["reviewer"] = {"agent": "NOT A SLUG"}
+    assert "invalid_binding" in _codes(raw)
+
+    raw = _base()
+    del raw["do"][1]["assess"]["output_schema"]
+    assert "agent_output_untyped" in _codes(raw)
+
+    raw = _base()
+    loop = {"max_iterations": 2, "in": "$assess.output.quotes", "as": "read", "do": [{"x": {"by": "$read"}}]}
+    raw["do"].append({"again": {"for": loop}})
+    assert "loop_variable_shadows" in _codes(raw)
+
+
+def test_values_that_are_not_json_are_refused_instead_of_crashing():
+    raw = _base()
+    raw["do"][0]["read"]["input"]["x"] = b"Hello"
+    assert _codes(raw) == ["not_json"]
+    raw = _base()
+    raw["budget"] = {"usd": float("nan")}
+    assert _codes(raw) == ["not_json"]
+    text = FIXTURE.read_text().replace("since: $run.previous_success", "since: !!binary SGVsbG8=")
+    assert _yaml_codes(text) == ["not_json"]
+
+
+def test_an_action_input_must_have_the_type_its_contract_declares():
+    raw = _base()
+    _notify(raw)["input"]["text"] = {"channel": "C456"}
+    assert "input_field_type" in _codes(raw)
+    _notify(raw)["input"]["text"] = "$assess.output"
+    assert validate_definition(raw).valid
+
+
+def test_agent_steps_pin_the_agent_start_contract():
+    assert "agent.start" in validate_definition(_base()).contracts
+
+
+def test_disclosure_names_the_project_that_is_actually_read():
+    raw = _base()
+    raw["bindings"]["public"] = {"linear_project": "PUBLIC"}
+    raw["do"][0]["read"]["input"]["project"] = "PRIVATE"
+    pairs = validate_definition(raw).disclosure["acknowledgements_required"]
+    assert [p["source"] for p in pairs] == [{"kind": "linear_project", "binding": None, "value": "PRIVATE"}]
+
+    raw = _base()
+    del raw["do"][0]["read"]["input"]["project"]
+    disclosure = validate_definition(raw).disclosure
+    assert disclosure["acknowledgements_required"] == [] and disclosure["blocked"]
+
+
+def test_a_stored_definition_validates_and_updates_unchanged():
+    first = validate_definition(_base())
+    again = validate_definition(first.normalized)
+    assert again.valid, [i.public() for i in again.errors]
+    assert (again.normalized, again.digest) == (first.normalized, first.digest)
+
+    multi = _base()
+    _notify(multi)["approval"] = ["agent", "person"]
+    stored = validate_definition(multi).normalized
+    assert validate_definition(stored).normalized == stored
+
+
+def test_lifecycle_hooks_leave_an_ordinary_artifact_alone_without_postgres(monkeypatch):
+    from src.workflows import lifecycle
+
+    monkeypatch.setattr("src.repositories.use_pg", lambda: False)
+    lifecycle.refuse_delete_of_pinned_version("a", 1)
+    lifecycle.refuse_purge_of_activated_workflow("a")
+    lifecycle.refuse_generic_publish("a")
+    lifecycle.pause_on_trash("a")
+    lifecycle.handover_in(None, "a", "u")

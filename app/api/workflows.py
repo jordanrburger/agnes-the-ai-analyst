@@ -44,7 +44,7 @@ class WorkflowCreate(DefinitionBody):
 
 class VersionCreate(DefinitionBody):
     base_version: int = Field(ge=1, description="The version this one was written against; a newer head refuses it.")
-    note: str | None = Field(default=None, max_length=2000)
+    note: str | None = Field(default=None, max_length=500)
 
 
 class IssueOut(BaseModel):
@@ -116,6 +116,7 @@ class WorkflowShow(BaseModel):
     paused: PausedOut | None = None
     active_version: int | None = None
     versions: list[WorkflowVersionOut]
+    versions_next_before: int | None = None
     version: WorkflowVersionOut | None = None
 
 
@@ -159,7 +160,7 @@ def validate_workflow(body: DefinitionBody, user: Any = Depends(get_current_user
         raw = workflows.parse_input(body.definition, body.yaml)
     except workflows.BadInput as exc:
         raise _bad_input(exc) from exc
-    return workflows.validate(raw, owner_user_id=human_id(user)).public()
+    return workflows.validate(raw, owner_user_id=human_id(user), actor=_actor(user)).public()
 
 
 @router.get("", response_model=WorkflowListResponse)
@@ -196,14 +197,19 @@ def create_workflow(body: WorkflowCreate, user: Any = Depends(get_current_user),
 @router.get("/{artifact_id}", response_model=WorkflowShow)
 def show_workflow(
     version: int | None = Query(default=None, ge=1, description="A version number; the latest when omitted."),
+    versions_before: int | None = Query(
+        default=None, ge=1, description="Page the version list: only versions below this number."
+    ),
     ctx: Any = Depends(_require_read),
 ) -> dict:
-    """A workflow with its versions and one version's definition."""
+    """A workflow with its versions (50 per page, see versions_next_before) and one version's definition."""
     _user, pub, _level = ctx
     try:
-        return workflows.show_workflow(pub, version)
+        return workflows.show_workflow(pub, version, versions_before)
     except workflows.NotAWorkflow as exc:
         raise _not_a_workflow() from exc
+    except workflows.VersionNotFound as exc:
+        raise HTTPException(status_code=404, detail={"error": "version_not_found"}) from exc
 
 
 @router.post("/{artifact_id}/versions", status_code=201, response_model=WorkflowSaved)

@@ -123,10 +123,13 @@ def workflow_show(
         ..., metavar="WORKFLOW", callback=_resolve, help="The workflow's artifact id, share id, or link."
     ),
     version: int | None = typer.Option(None, "--version", min=1, help="A version number; the latest by default."),
+    versions_before: int | None = typer.Option(
+        None, "--versions-before", min=1, help="Page the version list: only versions below this number."
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Show a workflow and the definition of one version."""
-    params = {"version": version} if version is not None else None
+    params = {k: v for k, v in {"version": version, "versions_before": versions_before}.items() if v is not None}
     resp = api_get(f"/api/workflows/{artifact_id}", params=params)
     if resp.status_code != 200:
         _fail(resp)
@@ -138,6 +141,8 @@ def workflow_show(
     if body.get("paused"):
         typer.echo(f"Paused: {body['paused']['reason']}")
     typer.echo("Versions: " + ", ".join(f"v{v['version_number']}" for v in body["versions"]))
+    if body.get("versions_next_before"):
+        typer.echo(f"More versions: --versions-before {body['versions_next_before']}")
     chosen = body.get("version")
     if chosen:
         typer.echo(f"v{chosen['version_number']} digest {chosen['digest']}")

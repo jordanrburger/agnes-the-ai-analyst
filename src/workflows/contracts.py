@@ -26,6 +26,7 @@ class InputField:
     name: str
     required: bool = True
     destination: bool = False
+    schema: str = "string"
 
 
 @dataclass(frozen=True)
@@ -55,7 +56,7 @@ class ActionContract:
                 {"path": d.path, "binding_kinds": list(d.binding_kinds), "allow_literal": d.allow_literal}
                 for d in self.destinations
             ],
-            "inputs": [{"name": i.name, "required": i.required} for i in self.inputs],
+            "inputs": [{"name": i.name, "required": i.required, "type": i.schema} for i in self.inputs],
             "output_schema": self.output_schema,
             "source_label": self.source_label,
             "audience_kind": self.audience_kind,

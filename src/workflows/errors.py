@@ -77,3 +77,7 @@ class ConsentExists(WorkflowError):
 
 class NestingTooDeep(WorkflowError):
     code = "nesting_too_deep"
+
+
+class SeedNotAllowed(WorkflowError):
+    code = "seed_not_allowed"

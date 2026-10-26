@@ -78,11 +78,13 @@ def upgrade() -> None:
         sa.Column("artifact_id", sa.String(), nullable=False),
         sa.Column("source", sa.String(), nullable=False),
         sa.Column("scope", sa.String(), nullable=False),
+        sa.Column("kind", sa.String(), server_default=sa.text("'text'"), nullable=False),
         sa.Column("cursor_value", sa.String(), nullable=False),
         sa.Column("updated_by_run_id", sa.String(), nullable=True),
         sa.Column(
             "updated_at", sa.DateTime(timezone=True), server_default=sa.text("CURRENT_TIMESTAMP"), nullable=False
         ),
+        sa.CheckConstraint("kind IN ('text', 'number', 'timestamp')", name="ck_workflow_cursors_kind"),
         sa.ForeignKeyConstraint(["artifact_id"], ["workflows.artifact_id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("artifact_id", "source", "scope"),
     )
@@ -130,9 +132,22 @@ def upgrade() -> None:
         sa.Column(
             "last_seen_at", sa.DateTime(timezone=True), server_default=sa.text("CURRENT_TIMESTAMP"), nullable=False
         ),
-        sa.Column("notified_at", sa.DateTime(timezone=True), nullable=True),
         sa.ForeignKeyConstraint(["artifact_id"], ["workflows.artifact_id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("artifact_id", "source", "event_key"),
+    )
+    op.create_table(
+        "workflow_event_revisions",
+        sa.Column("artifact_id", sa.String(), nullable=False),
+        sa.Column("source", sa.String(), nullable=False),
+        sa.Column("event_key", sa.String(), nullable=False),
+        sa.Column("revision", sa.String(), nullable=False),
+        sa.Column("first_run_id", sa.String(), nullable=True),
+        sa.Column(
+            "first_seen_at", sa.DateTime(timezone=True), server_default=sa.text("CURRENT_TIMESTAMP"), nullable=False
+        ),
+        sa.Column("notified_at", sa.DateTime(timezone=True), nullable=True),
+        sa.ForeignKeyConstraint(["artifact_id"], ["workflows.artifact_id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("artifact_id", "source", "event_key", "revision"),
     )
     op.create_table(
         "workflow_versions",
@@ -254,6 +269,7 @@ def upgrade() -> None:
             name="ck_workflow_runs_root_shape",
         ),
         sa.CheckConstraint("budget_cap_usd IS NULL OR budget_cap_usd > 0", name="ck_workflow_runs_budget"),
+        sa.CheckConstraint("seeded_from_run_id IS NULL OR mode = 'test'", name="ck_workflow_runs_seeded_test"),
         sa.CheckConstraint("depth BETWEEN 0 AND 3", name="ck_workflow_runs_depth"),
         sa.ForeignKeyConstraint(["activation_id"], ["workflow_activations.id"], ondelete="RESTRICT"),
         sa.ForeignKeyConstraint(
@@ -363,6 +379,8 @@ def upgrade() -> None:
         sa.Column("business_event_key", sa.String(), nullable=True),
         sa.Column("max_attempts", sa.Integer(), server_default=sa.text("1"), nullable=False),
         sa.Column("approvals_required", sa.Integer(), server_default=sa.text("0"), nullable=False),
+        sa.Column("evidence_digest", sa.String(), nullable=True),
+        sa.Column("policy_digest", sa.String(), nullable=True),
         sa.Column("state", sa.String(), server_default=sa.text("'planned'"), nullable=False),
         sa.Column(
             "created_at", sa.DateTime(timezone=True), server_default=sa.text("CURRENT_TIMESTAMP"), nullable=False
@@ -379,6 +397,10 @@ def upgrade() -> None:
         ),
         sa.CheckConstraint("max_attempts >= 1", name="ck_workflow_invocations_attempts"),
         sa.CheckConstraint("approvals_required BETWEEN 0 AND 3", name="ck_workflow_invocations_approvals"),
+        sa.CheckConstraint(
+            "approvals_required = 0 OR (evidence_digest IS NOT NULL AND policy_digest IS NOT NULL)",
+            name="ck_workflow_invocations_approval_digests",
+        ),
         sa.CheckConstraint("retry <> 'once' OR max_attempts = 1", name="ck_workflow_invocations_once"),
         sa.ForeignKeyConstraint(["consent_id"], ["workflow_consents.id"], ondelete="SET NULL"),
         sa.ForeignKeyConstraint(["root_run_id"], ["workflow_runs.id"], ondelete="CASCADE"),
@@ -555,6 +577,7 @@ def downgrade() -> None:
     op.drop_table("workflow_activations")
     op.drop_index("ix_workflow_versions_digest", table_name="workflow_versions")
     op.drop_table("workflow_versions")
+    op.drop_table("workflow_event_revisions")
     op.drop_table("workflow_event_keys")
     op.drop_index("ix_workflow_deputies_user", table_name="workflow_deputies")
     op.drop_index("ix_workflow_deputy_events_artifact", table_name="workflow_deputy_events")

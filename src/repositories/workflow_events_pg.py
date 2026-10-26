@@ -5,6 +5,16 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.workflows.errors import WorkflowError
+
+CURSOR_KINDS = ("text", "number", "timestamp")
+
+_NEWER = {
+    "number": "CAST(EXCLUDED.cursor_value AS numeric) > CAST(workflow_cursors.cursor_value AS numeric)",
+    "timestamp": "CAST(EXCLUDED.cursor_value AS timestamptz) > CAST(workflow_cursors.cursor_value AS timestamptz)",
+    "text": "EXCLUDED.cursor_value > workflow_cursors.cursor_value",
+}
+
 
 class WorkflowEventsPgRepository:
     def __init__(self, engine: Engine):
@@ -24,41 +34,40 @@ class WorkflowEventsPgRepository:
                 ),
                 params,
             ).first()
-            if inserted is not None:
-                return "new"
-            current = conn.execute(
+            first = inserted is not None
+            conn.execute(
                 sa.text(
-                    "SELECT revision FROM workflow_event_keys WHERE artifact_id = :a AND source = :s AND event_key = :k "
+                    "SELECT 1 FROM workflow_event_keys WHERE artifact_id = :a AND source = :s AND event_key = :k "
                     "FOR UPDATE"
                 ),
                 params,
-            ).scalar()
-            if current == revision:
-                conn.execute(
-                    sa.text(
-                        "UPDATE workflow_event_keys SET last_seen_at = CURRENT_TIMESTAMP, last_run_id = :run "
-                        "WHERE artifact_id = :a AND source = :s AND event_key = :k"
-                    ),
-                    params,
-                )
-                return "unchanged"
-            conn.execute(
+            ).first()
+            added = conn.execute(
                 sa.text(
-                    "UPDATE workflow_event_keys SET revision = :rev, notified_at = NULL, "
-                    "last_seen_at = CURRENT_TIMESTAMP, last_run_id = :run "
-                    "WHERE artifact_id = :a AND source = :s AND event_key = :k"
+                    "INSERT INTO workflow_event_revisions (artifact_id, source, event_key, revision, first_run_id) "
+                    "VALUES (:a, :s, :k, :rev, :run) ON CONFLICT DO NOTHING RETURNING revision"
                 ),
                 params,
+            ).first()
+            conn.execute(
+                sa.text(
+                    "UPDATE workflow_event_keys SET last_seen_at = CURRENT_TIMESTAMP, last_run_id = :run, "
+                    "revision = CASE WHEN CAST(:added AS BOOLEAN) THEN :rev ELSE revision END "
+                    "WHERE artifact_id = :a AND source = :s AND event_key = :k"
+                ),
+                {**params, "added": added is not None},
             )
-            return "revised"
+        if added is None:
+            return "unchanged"
+        return "new" if first else "revised"
 
     def claim_notification(self, *, artifact_id: str, source: str, event_key: str, revision: str) -> bool:
         with self._engine.begin() as conn:
             row = conn.execute(
                 sa.text(
-                    "UPDATE workflow_event_keys SET notified_at = CURRENT_TIMESTAMP WHERE artifact_id = :a "
+                    "UPDATE workflow_event_revisions SET notified_at = CURRENT_TIMESTAMP WHERE artifact_id = :a "
                     "AND source = :s AND event_key = :k AND revision = :rev AND notified_at IS NULL "
-                    "RETURNING event_key"
+                    "RETURNING revision"
                 ),
                 {"a": artifact_id, "s": source, "k": event_key, "rev": revision},
             ).first()
@@ -74,19 +83,29 @@ class WorkflowEventsPgRepository:
             ).scalar()
 
     def advance_cursor(
-        self, *, artifact_id: str, source: str, scope: str, value: str, run_id: str | None
+        self, *, artifact_id: str, source: str, scope: str, value: str, run_id: str | None, kind: str = "text"
     ) -> dict[str, Any]:
+        if kind not in CURSOR_KINDS:
+            raise WorkflowError(f"unknown cursor kind {kind!r}")
         with self._engine.begin() as conn:
+            existing = conn.execute(
+                sa.text(
+                    "SELECT kind FROM workflow_cursors WHERE artifact_id = :a AND source = :s AND scope = :c FOR UPDATE"
+                ),
+                {"a": artifact_id, "s": source, "c": scope},
+            ).scalar()
+            if existing is not None and existing != kind:
+                raise WorkflowError(f"this cursor is {existing}, not {kind}")
             row = (
                 conn.execute(
                     sa.text(
-                        "INSERT INTO workflow_cursors (artifact_id, source, scope, cursor_value, updated_by_run_id) "
-                        "VALUES (:a, :s, :c, :v, :run) ON CONFLICT (artifact_id, source, scope) DO UPDATE SET "
+                        "INSERT INTO workflow_cursors (artifact_id, source, scope, kind, cursor_value, "
+                        "updated_by_run_id) VALUES (:a, :s, :c, :kind, :v, :run) "
+                        "ON CONFLICT (artifact_id, source, scope) DO UPDATE SET "
                         "cursor_value = EXCLUDED.cursor_value, updated_by_run_id = EXCLUDED.updated_by_run_id, "
-                        "updated_at = CURRENT_TIMESTAMP WHERE workflow_cursors.cursor_value < EXCLUDED.cursor_value "
-                        "RETURNING *"
+                        f"updated_at = CURRENT_TIMESTAMP WHERE {_NEWER[kind]} RETURNING *"
                     ),
-                    {"a": artifact_id, "s": source, "c": scope, "v": value, "run": run_id},
+                    {"a": artifact_id, "s": source, "c": scope, "kind": kind, "v": value, "run": run_id},
                 )
                 .mappings()
                 .first()

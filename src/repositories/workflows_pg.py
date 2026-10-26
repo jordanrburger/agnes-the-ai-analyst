@@ -20,12 +20,18 @@ class WorkflowsPgRepository:
         return self._engine
 
     def create_in(self, conn: Connection, artifact_id: str, owner_user_id: str, schema_version: int) -> None:
+        artifact = conn.execute(
+            sa.text("SELECT owner_user_id, status FROM artifacts WHERE id = :id FOR UPDATE"), {"id": artifact_id}
+        ).first()
+        owner = artifact[0] if artifact else owner_user_id
+        trashed = bool(artifact) and artifact[1] == "trashed"
         conn.execute(
             sa.text(
-                "INSERT INTO workflows (artifact_id, owner_user_id, schema_version) "
-                "VALUES (:artifact_id, :owner, :schema_version)"
+                "INSERT INTO workflows (artifact_id, owner_user_id, schema_version, paused_at, paused_reason) "
+                "VALUES (:artifact_id, :owner, :schema_version, "
+                "CASE WHEN :trashed THEN CURRENT_TIMESTAMP END, CASE WHEN :trashed THEN 'trashed' END)"
             ),
-            {"artifact_id": artifact_id, "owner": owner_user_id, "schema_version": schema_version},
+            {"artifact_id": artifact_id, "owner": owner, "schema_version": schema_version, "trashed": trashed},
         )
 
     def add_version_in(
@@ -97,14 +103,16 @@ class WorkflowsPgRepository:
                 .first()
             )
 
-    def list_versions(self, artifact_id: str) -> list[dict[str, Any]]:
+    def list_versions(self, artifact_id: str, limit: int = 50, before: int | None = None) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
                     "SELECT artifact_id, version_number, digest, schema_version, contract_fingerprints, created_by, "
-                    "created_at FROM workflow_versions WHERE artifact_id = :id ORDER BY version_number DESC"
+                    "created_at FROM workflow_versions WHERE artifact_id = :id "
+                    "AND (CAST(:before AS INTEGER) IS NULL OR version_number < :before) "
+                    "ORDER BY version_number DESC LIMIT :limit"
                 ),
-                {"id": artifact_id},
+                {"id": artifact_id, "before": before, "limit": limit},
             ).mappings()
             return [dict(r) for r in rows]
 
@@ -121,7 +129,7 @@ class WorkflowsPgRepository:
                 .first()
             )
 
-    def list_workflows(self, limit: int = 500) -> list[dict[str, Any]]:
+    def list_workflows(self, limit: int = 500, offset: int = 0) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
@@ -131,9 +139,9 @@ class WorkflowsPgRepository:
                     "AS latest_version, "
                     "(SELECT a.version_number FROM workflow_activations a WHERE a.artifact_id = w.artifact_id "
                     "AND a.state = 'active') AS active_version "
-                    "FROM workflows w ORDER BY w.updated_at DESC LIMIT :limit"
+                    "FROM workflows w ORDER BY w.updated_at DESC, w.artifact_id LIMIT :limit OFFSET :offset"
                 ),
-                {"limit": limit},
+                {"limit": limit, "offset": offset},
             ).mappings()
             return [dict(r) for r in rows]
 

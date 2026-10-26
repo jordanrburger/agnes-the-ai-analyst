@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from src.workflows.errors import (
     ActivationConflict,
     EpochMismatch,
+    NotEligible,
     PayloadConflict,
     WorkflowPaused,
     new_id,
@@ -58,6 +59,8 @@ class WorkflowActivationsPgRepository:
                 raise ActivationConflict("no such workflow")
             if workflow["paused_at"] is not None:
                 raise WorkflowPaused("the workflow is paused")
+            if activated_by != workflow["owner_user_id"]:
+                raise NotEligible("only the workflow's owner activates it")
             if int(workflow["authority_epoch"]) != expected_epoch:
                 raise EpochMismatch("the authority epoch moved since the readiness check")
             version = (

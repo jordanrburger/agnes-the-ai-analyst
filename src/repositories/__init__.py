@@ -2310,42 +2310,34 @@ def artifact_decisions_repo() -> Any:
 
 
 def workflows_repo() -> Any:
-    """The workflow definition records (PG-only)."""
     return _build("workflows")
 
 
 def workflow_activations_repo() -> Any:
-    """Activations of a workflow version (PG-only)."""
     return _build("workflow_activations")
 
 
 def workflow_authority_repo() -> Any:
-    """Consents and deputies of a workflow (PG-only)."""
     return _build("workflow_authority")
 
 
 def workflow_runs_repo() -> Any:
-    """Workflow runs and their step runs (PG-only)."""
     return _build("workflow_runs")
 
 
 def workflow_dispatch_repo() -> Any:
-    """Invocations, attempts and receipts (PG-only)."""
     return _build("workflow_dispatch")
 
 
 def workflow_approvals_repo() -> Any:
-    """Approvals of workflow invocations (PG-only)."""
     return _build("workflow_approvals")
 
 
 def workflow_budget_repo() -> Any:
-    """Root-run budget reservations (PG-only)."""
     return _build("workflow_budget")
 
 
 def workflow_events_repo() -> Any:
-    """Cross-run event dedup and cursors (PG-only)."""
     return _build("workflow_events")
 
 

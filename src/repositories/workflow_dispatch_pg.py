@@ -54,6 +54,8 @@ class WorkflowDispatchPgRepository:
         consent_id: str | None = None,
         business_event_key: str | None = None,
         approvals_required: int = 0,
+        evidence_digest: str | None = None,
+        policy_digest: str | None = None,
         step_run_id: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
         max_attempts = _UNKEYED_ATTEMPTS if retry == "once" else _RETRYABLE_ATTEMPTS
@@ -62,9 +64,10 @@ class WorkflowDispatchPgRepository:
                 sa.text(
                     "INSERT INTO workflow_invocations (id, root_run_id, run_id, invocation_key, step_run_id, "
                     "contract_name, effect, retry, payload_hash, destination_digest, credential_subject_user_id, "
-                    "consent_id, business_event_key, max_attempts, approvals_required) VALUES (:id, :root, :run, "
+                    "consent_id, business_event_key, max_attempts, approvals_required, evidence_digest, policy_digest) "
+                    "VALUES (:id, :root, :run, "
                     ":key, :step, :contract, :effect, :retry, :payload, :destination, :subject, :consent, :event, "
-                    ":max_attempts, :approvals) ON CONFLICT (root_run_id, invocation_key) DO NOTHING RETURNING id"
+                    ":max_attempts, :approvals, :evidence, :policy) ON CONFLICT (root_run_id, invocation_key) DO NOTHING RETURNING id"
                 ),
                 {
                     "id": new_id("wfi"),
@@ -82,6 +85,8 @@ class WorkflowDispatchPgRepository:
                     "event": business_event_key,
                     "max_attempts": max_attempts,
                     "approvals": approvals_required,
+                    "evidence": evidence_digest,
+                    "policy": policy_digest,
                 },
             ).first()
             row = (
@@ -92,7 +97,12 @@ class WorkflowDispatchPgRepository:
                 .mappings()
                 .one()
             )
-        if row["payload_hash"] != payload_hash or row["destination_digest"] != destination_digest:
+        if (
+            row["payload_hash"] != payload_hash
+            or row["destination_digest"] != destination_digest
+            or row["evidence_digest"] != evidence_digest
+            or row["policy_digest"] != policy_digest
+        ):
             raise PayloadConflict("the same invocation was planned with a different payload or destination")
         return dict(row), inserted is not None
 
@@ -116,36 +126,62 @@ class WorkflowDispatchPgRepository:
             )
             if inv is None:
                 raise WorkflowError("no such invocation")
-            gate = (
+            chain_ids = [
+                row[0]
+                for row in conn.execute(
+                    sa.text(
+                        "WITH RECURSIVE chain AS (SELECT id, parent_run_id FROM workflow_runs WHERE id = :run "
+                        "UNION ALL SELECT r.id, r.parent_run_id FROM workflow_runs r "
+                        "JOIN chain c ON r.id = c.parent_run_id) SELECT id FROM chain"
+                    ),
+                    {"run": inv["run_id"]},
+                )
+            ]
+            conn.execute(
+                sa.text("SELECT 1 FROM workflow_runs WHERE id = ANY(CAST(:ids AS VARCHAR[])) FOR SHARE"),
+                {"ids": chain_ids},
+            ).all()
+            conn.execute(
+                sa.text(
+                    "SELECT 1 FROM workflows WHERE artifact_id IN (SELECT artifact_id FROM workflow_runs "
+                    "WHERE id = ANY(CAST(:ids AS VARCHAR[]))) FOR SHARE"
+                ),
+                {"ids": chain_ids},
+            ).all()
+            gates = (
                 conn.execute(
                     sa.text(
-                        "SELECT r.state AS run_state, r.mode, r.authority_epoch AS run_epoch, "
+                        "SELECT r.id, r.state AS run_state, r.mode, r.authority_epoch AS run_epoch, "
                         "r.cancel_requested_at, w.authority_epoch AS current_epoch, w.paused_at, "
                         "a.state AS activation_state, a.authority_epoch AS activation_epoch "
                         "FROM workflow_runs r JOIN workflows w ON w.artifact_id = r.artifact_id "
                         "JOIN workflow_activations a ON a.id = r.activation_id "
-                        "WHERE r.id = :run FOR SHARE OF r, w"
+                        "WHERE r.id = ANY(CAST(:ids AS VARCHAR[]))"
                     ),
-                    {"run": inv["run_id"]},
+                    {"ids": chain_ids},
                 )
                 .mappings()
-                .one()
+                .all()
             )
+            gate = next(g for g in gates if g["id"] == inv["run_id"])
             root_cancelled = conn.execute(
                 sa.text("SELECT cancel_requested_at FROM workflow_runs WHERE id = :root FOR SHARE"),
                 {"root": inv["root_run_id"]},
             ).scalar()
-            if (
-                gate["cancel_requested_at"] is not None
-                or root_cancelled is not None
-                or gate["run_state"] == "cancelled"
+            if root_cancelled is not None or any(
+                g["cancel_requested_at"] is not None or g["run_state"] == "cancelled" for g in gates
             ):
                 raise RunCancelled("the run is being cancelled")
             if gate["run_state"] != "running":
                 raise ActivationInactive(f"the run is {gate['run_state']}, not running")
-            if gate["paused_at"] is not None:
-                raise WorkflowPaused("the workflow is paused")
-            if gate["current_epoch"] != gate["run_epoch"] or gate["activation_state"] != "active":
+            if any(g["paused_at"] is not None for g in gates):
+                raise WorkflowPaused("the workflow or one of its parents is paused")
+            if any(
+                g["current_epoch"] != g["run_epoch"]
+                or g["activation_epoch"] != g["run_epoch"]
+                or g["activation_state"] != "active"
+                for g in gates
+            ):
                 raise ActivationInactive("the run's authority epoch is no longer current")
             if inv["effect"] == "write" and gate["mode"] == "test":
                 raise DryRunWrite("a test run sends nothing")
@@ -165,20 +201,38 @@ class WorkflowDispatchPgRepository:
             )
             if used >= inv["max_attempts"]:
                 raise AttemptsExhausted("no attempts are left for this invocation")
-            consumed = 0
+            approval_link = None
             if inv["approvals_required"]:
-                for approval_id in dict.fromkeys(approval_ids):
-                    if consume_in(
-                        conn,
-                        approval_id=approval_id,
-                        invocation_id=invocation_id,
-                        payload_hash=inv["payload_hash"],
-                        authority_epoch=gate["run_epoch"],
-                        attempt_id=attempt_id,
-                    ):
-                        consumed += 1
-                if consumed != inv["approvals_required"]:
-                    raise ApprovalNotValid("a valid, unused approval is required for every stage")
+                already = (
+                    conn.execute(
+                        sa.text(
+                            "SELECT id FROM workflow_approvals WHERE invocation_id = :id AND state = 'consumed' "
+                            "ORDER BY stage"
+                        ),
+                        {"id": invocation_id},
+                    )
+                    .scalars()
+                    .all()
+                )
+                if used > 0 and len(already) == inv["approvals_required"]:
+                    approval_link = already[0]
+                else:
+                    consumed = 0
+                    for approval_id in dict.fromkeys(approval_ids):
+                        if consume_in(
+                            conn,
+                            approval_id=approval_id,
+                            invocation_id=invocation_id,
+                            payload_hash=inv["payload_hash"],
+                            evidence_digest=inv["evidence_digest"],
+                            policy_digest=inv["policy_digest"],
+                            authority_epoch=gate["run_epoch"],
+                            attempt_id=attempt_id,
+                        ):
+                            consumed += 1
+                    if consumed != inv["approvals_required"]:
+                        raise ApprovalNotValid("a valid, unused approval is required for every stage")
+                    approval_link = approval_ids[0]
             conn.execute(
                 sa.text(
                     "INSERT INTO workflow_attempts (id, invocation_id, attempt_no, authority_epoch, approval_id, "
@@ -189,7 +243,7 @@ class WorkflowDispatchPgRepository:
                     "inv": invocation_id,
                     "no": used + 1,
                     "epoch": gate["run_epoch"],
-                    "approval": approval_ids[0] if approval_ids else None,
+                    "approval": approval_link,
                     "worker": worker,
                 },
             )

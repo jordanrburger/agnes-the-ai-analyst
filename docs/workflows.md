@@ -76,8 +76,8 @@ Rules the validator enforces beyond the schema:
   a number above it or a host it does not have is an error. Composition: an
   omitted value is inherited, numbers take the smaller, hosts are the
   intersection.
-- Nesting is at most three levels, never in a loop, and only to a workflow with
-  the same owner, pinned by digest.
+- Nesting is at most three levels, never as a cycle, never inside a loop, and only to a workflow
+  with the same owner that the author may open, pinned by digest.
 - At most 200 steps, 8 levels of nesting inside a definition, 2 nested loops, 256 KB.
 
 `version` and `owner` in a definition are accepted and ignored with a warning:

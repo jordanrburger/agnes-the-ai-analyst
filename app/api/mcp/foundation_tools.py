@@ -13947,19 +13947,24 @@ def register_foundation_tools(
         return await _artifact_call("get", f"/api/workflows?limit={int(limit)}")
 
     @tool(read_only=True, title="Show A Workflow")
-    async def workflow_show(artifact_id: str, version: int | None = None) -> dict:
+    async def workflow_show(
+        artifact_id: str, version: int | None = None, versions_before: int | None = None
+    ) -> dict:
         """Read a workflow: its versions, whether it is paused, and one version's definition as YAML.
 
         Args:
             artifact_id: The workflow's artifact id, share id, or reader link.
-            version:     A version number; the latest when omitted.
+            version:     A version number; the latest when omitted. An unknown number is an error.
+            versions_before: Page the version list (50 per page): only versions below this number; the
+                         response names the next page in ``versions_next_before``.
 
         Returns ``{"artifact_id", "title", "owner_user_id", "paused", "active_version", "versions": [...],
         "version": {"version_number", "digest", "definition", "yaml", "contract_drift"}}``. Mirrors
         ``GET /api/workflows/{id}`` and ``agnes workflow show``.
         """
         artifact_id = await _artifact_id(artifact_id)
-        suffix = f"?version={int(version)}" if version is not None else ""
+        query = {k: int(v) for k, v in {"version": version, "versions_before": versions_before}.items() if v is not None}
+        suffix = f"?{urlencode(query)}" if query else ""
         return await _artifact_call("get", f"/api/workflows/{_path_segment(artifact_id)}{suffix}")
 
     @tool(read_only=False, title="Create A Workflow")
