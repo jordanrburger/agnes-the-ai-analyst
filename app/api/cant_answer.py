@@ -12,7 +12,7 @@ from app.auth.dependencies import get_current_user
 from app.auth.session_binding import request_chat_session_id
 from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
-from src.repositories.cant_answer_reports_pg import ResolutionRefused, normalise_key
+from src.repositories.cant_answer_reports_pg import RateLimited, ResolutionRefused, normalise_key
 
 REPORTS_PER_HOUR = 20
 REPORTS_PER_SESSION = 3
@@ -109,18 +109,14 @@ def _reporter(user: Any) -> tuple[str, str | None]:
     from app.auth.session_principal import AgentPrincipal, ChannelPrincipal, SessionPrincipal
     from src.service_accounts import is_person
 
-    if isinstance(user, dict):
-        if user.get("id") and is_person(user):
-            return str(user["id"]), user.get("email")
-    elif isinstance(user, AgentPrincipal):
-        if user.caller_user_id:
-            return user.caller_user_id, user.caller_email
-    elif isinstance(user, SessionPrincipal):
-        if len(user.participant_user_ids) == 1:
-            return user.participant_user_ids[0], (user.participant_emails[0] if user.participant_emails else None)
-    elif isinstance(user, ChannelPrincipal):
-        if user.actor_user_id:
-            return user.actor_user_id, None
+    if isinstance(user, dict) and user.get("id") and is_person(user):
+        return str(user["id"]), user.get("email")
+    if isinstance(user, AgentPrincipal) and user.caller_user_id:
+        return user.caller_user_id, user.caller_email
+    if isinstance(user, SessionPrincipal) and len(user.participant_user_ids) == 1:
+        return user.participant_user_ids[0], (user.participant_emails[0] if user.participant_emails else None)
+    if isinstance(user, ChannelPrincipal) and user.actor_user_id:
+        return user.actor_user_id, None
     raise _refuse(403, "needs_person", "A Can't-Answer Report is filed for a person; this call acts for none.")
 
 
@@ -169,6 +165,13 @@ def _readable_tables(user: Any, table_ids: list[str]) -> list[str]:
     return wanted
 
 
+def _require_person(admin: dict) -> None:
+    from src.service_accounts import is_person
+
+    if not is_person(admin):
+        raise _refuse(403, "needs_person", "Data Requests are worked by an admin person, not a service account.")
+
+
 def _filed(report_id: str) -> dict[str, Any]:
     return {"outcome": "recorded", "report_id": report_id, "message": RECORDED_MESSAGE}
 
@@ -201,16 +204,6 @@ def file_cant_answer_report(
         raise _refuse(400, "data_only_field", "table_ids and connector belong to a missing-data report.")
     session_kind, session_id = _session(request, user, user_id, body)
     question_key = normalise_key(question)
-    if session_id:
-        earlier = repo.in_session(user_id, session_id, question_key)
-        if earlier is not None:
-            return _filed(earlier["id"])
-    if repo.count_since(user_id, datetime.now(UTC) - timedelta(hours=1)) >= REPORTS_PER_HOUR:
-        raise _refuse(429, "cant_answer_rate_limited", "Too many reports this hour; this one was NOT logged.")
-    if session_id and repo.count_in_session(user_id, session_id) >= REPORTS_PER_SESSION:
-        raise _refuse(
-            429, "cant_answer_rate_limited", "Too many reports in this conversation; this one was NOT logged."
-        )
     table_ids = _readable_tables(user, body.table_ids) if body.missing == "data" else []
     report = {
         "user_id": user_id,
@@ -229,14 +222,19 @@ def file_cant_answer_report(
         "connector": " ".join(body.connector.split()) or None,
         "sources": [{"kind": "table", "id": table_id, "how": "declared"} for table_id in table_ids],
     }
-    if body.missing == "data":
-        row = repo.file_data_report(report)
-    else:
-        from src.repositories import semantic_feedback_repo
-
-        comment = f"Nothing defines: {what}" + (f". {report['detail']}" if report["detail"] else "")
-        feedback = semantic_feedback_repo().create(question=question, comment=comment, created_by=email or user_id)
-        row = repo.file_definition_report(report, feedback["id"])
+    definition = f"Nothing defines: {what}" + (f". {report['detail']}" if report["detail"] else "")
+    try:
+        row = repo.file(
+            report,
+            since=datetime.now(UTC) - timedelta(hours=1),
+            per_hour=REPORTS_PER_HOUR,
+            per_session=REPORTS_PER_SESSION,
+            definition_comment=definition,
+            created_by=email or user_id,
+        )
+    except RateLimited as exc:
+        where = "this hour" if exc.scope == "hour" else "in this conversation"
+        raise _refuse(429, "cant_answer_rate_limited", f"Too many reports {where}; this one was NOT logged.") from exc
     log_safe(
         user_id=user_id,
         action="cant_answer_report.file",
@@ -266,6 +264,7 @@ def list_data_requests(
     repo: Any = Depends(_reports_repo),
 ) -> dict[str, Any]:
     """Data Requests: missing data agents reported, one per missing thing, most-asked first (admin only)."""
+    _require_person(admin)
     items, has_more = repo.list_requests(state=state, limit=limit, offset=offset)
     return {"items": items, "has_more": has_more}
 
@@ -281,6 +280,7 @@ def get_data_request(
     repo: Any = Depends(_reports_repo),
 ) -> dict[str, Any]:
     """One Data Request with every report in it: who asked, the question and where they looked (admin only)."""
+    _require_person(admin)
     row = repo.get_request(request_id)
     if row is None:
         raise _refuse(404, "data_request_not_found", "No data request has this id.")
@@ -300,6 +300,7 @@ def resolve_data_request(
     repo: Any = Depends(_reports_repo),
 ) -> dict[str, Any]:
     """Resolve a Data Request as added, a duplicate of another open one, or declined with a note (admin only)."""
+    _require_person(admin)
     note = body.note.strip() or None
     if body.resolution == "declined" and not note:
         raise _refuse(400, "note_required", "Say why the data will not be brought in.")

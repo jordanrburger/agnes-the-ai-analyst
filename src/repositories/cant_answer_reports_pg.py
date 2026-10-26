@@ -56,6 +56,12 @@ SELECT p.id, p.subject, p.status, p.payload, p.support_distinct_users AS people,
 """
 
 
+class RateLimited(Exception):
+    def __init__(self, scope: str) -> None:
+        super().__init__(scope)
+        self.scope = scope
+
+
 class ResolutionRefused(Exception):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -101,39 +107,6 @@ class CantAnswerReportsPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
-    def count_since(self, user_id: str, since: datetime) -> int:
-        with self._engine.connect() as conn:
-            return int(
-                conn.execute(
-                    sa.text("SELECT count(*) FROM cant_answer_reports WHERE user_id = :u AND created_at >= :since"),
-                    {"u": user_id, "since": since},
-                ).scalar_one()
-            )
-
-    def count_in_session(self, user_id: str, session_id: str) -> int:
-        with self._engine.connect() as conn:
-            return int(
-                conn.execute(
-                    sa.text("SELECT count(*) FROM cant_answer_reports WHERE user_id = :u AND session_id = :s"),
-                    {"u": user_id, "s": session_id},
-                ).scalar_one()
-            )
-
-    def in_session(self, user_id: str, session_id: str, question_key: str) -> dict[str, Any] | None:
-        with self._engine.connect() as conn:
-            row = (
-                conn.execute(
-                    sa.text(
-                        "SELECT * FROM cant_answer_reports WHERE user_id = :u AND session_id = :s "
-                        "AND question_key = :k ORDER BY created_at, id LIMIT 1"
-                    ),
-                    {"u": user_id, "s": session_id, "k": question_key},
-                )
-                .mappings()
-                .first()
-            )
-        return dict(row) if row else None
-
     def _insert_report(self, conn: Connection, report: dict[str, Any]) -> dict[str, Any]:
         values = {field: report.get(field) for field in _REPORT_FIELDS}
         values["id"] = values["id"] or _report_id()
@@ -166,51 +139,100 @@ class CantAnswerReportsPgRepository:
             {"id": request_id},
         )
 
-    def file_data_report(self, report: dict[str, Any]) -> dict[str, Any]:
+    def _open_request(self, conn: Connection, report: dict[str, Any]) -> str | None:
         key = report["request_key"]
+        created = conn.execute(
+            sa.text(
+                "INSERT INTO improvement_proposals "
+                "(id, target_kind, action, status, subject, payload, created_by, created_at, updated_at) "
+                f"VALUES (:id, '{TARGET_KIND_DATA_REQUEST}', 'request', 'unverified', :subject, "
+                "CAST(:payload AS jsonb), :created_by, now(), now()) "
+                f"ON CONFLICT ((payload ->> 'request_key')) WHERE {OPEN_DATA_REQUEST} DO NOTHING RETURNING id"
+            ),
+            {
+                "id": _request_id(),
+                "subject": report["what"],
+                "payload": json.dumps({"request_key": key}),
+                "created_by": report["user_id"],
+            },
+        ).scalar()
+        return created or conn.execute(
+            sa.text(
+                "SELECT id FROM improvement_proposals "
+                f"WHERE payload ->> 'request_key' = :key AND {OPEN_DATA_REQUEST} FOR UPDATE"
+            ),
+            {"key": key},
+        ).scalar()
+
+    @staticmethod
+    def _semantic_report(conn: Connection, report: dict[str, Any], comment: str, created_by: str) -> str:
+        feedback_id = f"sfb_{secrets.token_hex(8)}"
+        conn.execute(
+            sa.text(
+                "INSERT INTO semantic_feedback (id, question, comment, status, created_by, created_at) "
+                "VALUES (:id, :question, :comment, 'open', :created_by, current_timestamp)"
+            ),
+            {"id": feedback_id, "question": report["question"], "comment": comment, "created_by": created_by},
+        )
+        return feedback_id
+
+    def file(
+        self,
+        report: dict[str, Any],
+        *,
+        since: datetime,
+        per_hour: int,
+        per_session: int,
+        definition_comment: str = "",
+        created_by: str = "",
+    ) -> dict[str, Any]:
+        user_id = report["user_id"]
+        session_id = report.get("session_id")
         for _ in range(_FILE_RETRIES):
             with self._engine.begin() as conn:
-                created = conn.execute(
-                    sa.text(
-                        "INSERT INTO improvement_proposals "
-                        "(id, target_kind, action, status, subject, payload, created_by, created_at, updated_at) "
-                        f"VALUES (:id, '{TARGET_KIND_DATA_REQUEST}', 'request', 'unverified', :subject, "
-                        "CAST(:payload AS jsonb), :created_by, now(), now()) "
-                        f"ON CONFLICT ((payload ->> 'request_key')) WHERE {OPEN_DATA_REQUEST} DO NOTHING RETURNING id"
-                    ),
-                    {
-                        "id": _request_id(),
-                        "subject": report["what"],
-                        "payload": json.dumps({"request_key": key}),
-                        "created_by": report["user_id"],
-                    },
-                ).scalar()
-                request_id = (
-                    created
-                    or conn.execute(
-                        sa.text(
-                            "SELECT id FROM improvement_proposals "
-                            f"WHERE payload ->> 'request_key' = :key AND {OPEN_DATA_REQUEST} FOR UPDATE"
-                        ),
-                        {"key": key},
-                    ).scalar()
-                )
-                if request_id is None:
-                    continue
-                row = self._insert_report(
+                conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"cant_answer:{user_id}"})
+                if session_id:
+                    earlier = (
+                        conn.execute(
+                            sa.text(
+                                "SELECT * FROM cant_answer_reports WHERE user_id = :u AND session_id = :s "
+                                "AND question_key = :k ORDER BY created_at, id LIMIT 1"
+                            ),
+                            {"u": user_id, "s": session_id, "k": report["question_key"]},
+                        )
+                        .mappings()
+                        .first()
+                    )
+                    if earlier is not None:
+                        return dict(earlier)
+                hourly = conn.execute(
+                    sa.text("SELECT count(*) FROM cant_answer_reports WHERE user_id = :u AND created_at >= :since"),
+                    {"u": user_id, "since": since},
+                ).scalar_one()
+                if hourly >= per_hour:
+                    raise RateLimited("hour")
+                if session_id:
+                    in_session = conn.execute(
+                        sa.text("SELECT count(*) FROM cant_answer_reports WHERE user_id = :u AND session_id = :s"),
+                        {"u": user_id, "s": session_id},
+                    ).scalar_one()
+                    if in_session >= per_session:
+                        raise RateLimited("session")
+                if report["missing"] == "data":
+                    request_id = self._open_request(conn, report)
+                    if request_id is None:
+                        continue
+                    row = self._insert_report(
+                        conn, {**report, "destination_kind": DESTINATION_DATA_REQUEST, "destination_id": request_id}
+                    )
+                    self._refresh_people(conn, request_id)
+                    return row
+                feedback_id = self._semantic_report(conn, report, definition_comment, created_by or user_id)
+                return self._insert_report(
                     conn,
-                    {**report, "destination_kind": DESTINATION_DATA_REQUEST, "destination_id": request_id},
+                    {**report, "destination_kind": DESTINATION_SEMANTIC_FEEDBACK, "destination_id": feedback_id},
                 )
-                self._refresh_people(conn, request_id)
-                return row
-        raise RuntimeError("data request filing did not settle")
-
-    def file_definition_report(self, report: dict[str, Any], feedback_id: str) -> dict[str, Any]:
-        with self._engine.begin() as conn:
-            return self._insert_report(
-                conn,
-                {**report, "destination_kind": DESTINATION_SEMANTIC_FEEDBACK, "destination_id": feedback_id},
-            )
+        raise RuntimeError("Can't-Answer Report filing did not settle")
 
     def list_requests(self, *, state: str, limit: int, offset: int) -> tuple[builtins.list[dict[str, Any]], bool]:
         clause = {
@@ -233,14 +255,6 @@ class CantAnswerReportsPgRepository:
             )
         items = [_request_view(row) for row in rows[:limit]]
         return items, len(rows) > limit
-
-    def count_open(self) -> int:
-        with self._engine.connect() as conn:
-            return int(
-                conn.execute(
-                    sa.text(f"SELECT count(*) FROM improvement_proposals WHERE {OPEN_DATA_REQUEST}")
-                ).scalar_one()
-            )
 
     def _request_row(self, conn: Connection, request_id: str, *, lock: bool = False) -> Any:
         suffix = " FOR UPDATE OF p" if lock else ""
@@ -277,6 +291,9 @@ class CantAnswerReportsPgRepository:
         duplicate_of: str | None,
     ) -> dict[str, Any]:
         with self._engine.begin() as conn:
+            if resolution == "duplicate" and duplicate_of and duplicate_of != request_id:
+                for locked_id in sorted((request_id, duplicate_of)):
+                    self._request_row(conn, locked_id, lock=True)
             row = self._request_row(conn, request_id, lock=True)
             if row is None:
                 raise ResolutionRefused("data_request_not_found", "No data request has this id.")
@@ -297,6 +314,7 @@ class CantAnswerReportsPgRepository:
                     {"into": duplicate_of, "id": request_id},
                 )
                 self._refresh_people(conn, duplicate_of)
+                self._refresh_people(conn, request_id)
                 payload["merged_into"] = duplicate_of
             if resolution == "added" and added_table_ids:
                 payload["added_table_ids"] = added_table_ids
@@ -325,6 +343,7 @@ __all__ = [
     "RESOLUTIONS",
     "TARGET_KIND_DATA_REQUEST",
     "CantAnswerReportsPgRepository",
+    "RateLimited",
     "ResolutionRefused",
     "normalise_key",
 ]

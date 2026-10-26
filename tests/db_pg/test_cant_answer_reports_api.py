@@ -34,13 +34,13 @@ def env(tmp_path, monkeypatch, pg_engine):
     )
 
 
-def _report(client, token, **body):
+def _report(http, token, **body):
     payload = {
         "question": "How many refunds per country last week?",
         "missing": "data",
         "what": "daily refunds by country",
     }
-    return client.post(FILE, json={**payload, **body}, headers=_h(token))
+    return http.post(FILE, json={**payload, **body}, headers=_h(token))
 
 
 def _notify(monkeypatch):
@@ -141,3 +141,15 @@ def test_a_data_request_never_reaches_memory_review(env):
     with pytest.raises(ReviewError) as refused:
         decide(request["id"], decision="approve", actor_id="admin1")
     assert refused.value.code == "proposal_not_found"
+
+
+def test_a_conversation_files_each_question_once_and_at_most_three(env):
+    client, _admin_token, analyst, _analyst2 = env
+    session = {"client": "claude_code", "client_session_id": "sess-1"}
+    first = _report(client, analyst, **session)
+    again = _report(client, analyst, **session)
+    assert again.json()["report_id"] == first.json()["report_id"]
+    for n in (2, 3):
+        assert _report(client, analyst, question=f"Question {n}?", **session).status_code == 201
+    refused = _report(client, analyst, question="Question 4?", **session)
+    assert refused.status_code == 429 and refused.json()["detail"]["code"] == "cant_answer_rate_limited"
