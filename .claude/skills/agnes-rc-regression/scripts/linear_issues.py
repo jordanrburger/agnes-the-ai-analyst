@@ -350,6 +350,8 @@ def plan(args) -> list[dict]:
     plain_all = json.loads(plain_file.read_text()) if plain_file.exists() else {}
     mapping = {row["finding"]: row for row in load_jsonl(run / "triage" / "linear_map.jsonl")}
     for fid, match in mapping.items():
+        if match.get("relation") in ("duplicate", "incomplete-fix") and not match.get("match"):
+            raise SystemExit(f"{fid}: linear_map relation {match['relation']} names no issue")
         if match.get("match") and not LINEAR_ID.match(match["match"]):
             raise SystemExit(f"{fid}: linear_map match {match['match']!r} is not an issue id")
     already = filed_members(load_ledger(out / "filed.jsonl"))
