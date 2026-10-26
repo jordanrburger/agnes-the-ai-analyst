@@ -448,8 +448,8 @@ export function AssistantPanel({
           {empty && (
             <span style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
               Tell Agnes what you want: ask about the document, ask her to add something, or select
-              text to change it. You can also ask Agnes to split the whole document into slides or add
-              a summary.
+              text to change it. You can also ask Agnes to split the whole document into slides or
+              add a summary.
             </span>
           )}
 
@@ -631,9 +631,9 @@ export function AssistantPanel({
             <>
               <span style={{ fontSize: 13 }}>
                 Agnes marked{' '}
-                {state.slides.breaks === 1 ? '1 page break' : `${state.slides.breaks} page breaks`} in
-                the document, which makes {state.slides.slides} slides. Accepting also switches the
-                page to Slides.
+                {state.slides.breaks === 1 ? '1 page break' : `${state.slides.breaks} page breaks`}{' '}
+                in the document, which makes {state.slides.slides} slides. Accepting also switches
+                the page to Slides.
               </span>
               {!breaksShown && !state.applyNote && (
                 <Note tone="warn">The document changed, so these page breaks no longer fit.</Note>
@@ -689,8 +689,8 @@ export function AssistantPanel({
 
           {state.phase === 'applied' && state.appliedSlides && (
             <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
-              Split into slides. Undo removes the page breaks. The page stays in Slides mode: use the
-              Document / Slides toggle to switch it back.
+              Split into slides. Undo removes the page breaks. The page stays in Slides mode: use
+              the Document / Slides toggle to switch it back.
             </span>
           )}
 
