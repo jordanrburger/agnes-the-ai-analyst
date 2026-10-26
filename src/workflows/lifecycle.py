@@ -57,7 +57,15 @@ def pause_on_trash_in(conn: Connection, artifact_id: str) -> None:
         repo.pause_in(conn, artifact_id, "trashed")
 
 
-def handover_in(conn: Connection, artifact_id: str, new_owner_user_id: str) -> None:
+def handover_in(conn: Connection, artifact_id: str, new_owner_user_id: str) -> dict[str, int]:
     repo = _repo()
-    if repo is not None:
-        repo.handover_in(conn, artifact_id, new_owner_user_id)
+    if repo is None or not repo.handover_in(conn, artifact_id, new_owner_user_id):
+        return {}
+    from src.repositories import workflow_authority_repo
+
+    authority = workflow_authority_repo()
+    return {
+        "approvals_voided": authority.void_open_approvals_in(conn, artifact_id),
+        "consents_lapsed": authority.lapse_consents_in(conn, artifact_id),
+        "deputies_removed": authority.clear_deputies_in(conn, artifact_id),
+    }

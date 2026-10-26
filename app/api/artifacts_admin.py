@@ -82,6 +82,51 @@ def artifacts_store_probe(user: Any = Depends(require_admin)) -> dict:
     return result
 
 
+def transfer_ownership_locked(
+    repo: Any,
+    artifact_id: str,
+    new_owner: str,
+    *,
+    precheck: Any,
+    check: Any,
+) -> dict:
+    """The locked body of an ownership transfer, shared by the admin route and
+    the workflow handover: ``precheck()`` runs first under the reach lock,
+    ``check(pub)`` once the artifact row is read under it. Returns what the
+    workflow lifecycle did in the same transaction (empty for an artifact
+    that is not a workflow). The expiry-reminder agent runs as the owner, so
+    the old owner's choice is cleared."""
+    from src.artifacts.audience import audience_covers
+    from src.repositories import users_repo
+
+    with repo.reach_lock(artifact_id):
+        precheck()
+        pub = repo.get(artifact_id)
+        if pub is None:
+            raise HTTPException(status_code=404, detail={"error": "not_found", "message": "no such artifact"})
+        check(pub)
+        if users_repo().get_by_id(new_owner) is None:
+            raise HTTPException(status_code=400, detail={"error": "invalid_content", "message": "no such user"})
+        remaining = [uid for uid in repo.share_user_ids(artifact_id) if uid != new_owner]
+        if not audience_covers({**pub, "owner_user_id": new_owner}, grant_user_ids=remaining):
+            from src.artifacts.audience import audience_exceeded, audience_gap
+
+            gap = audience_gap(pub, grant_user_ids=remaining, owner_user_id=new_owner)
+            exc = audience_exceeded(
+                "the artifact's backing account does not cover everyone it would reach under the new owner",
+                gap,
+                first_option="pick a new owner the account covers, or remove the grants named here",
+            )
+            raise HTTPException(status_code=exc.status, detail=exc.as_dict())
+        with repo.engine.begin() as conn:
+            repo.update_settings_in(conn, artifact_id, owner_user_id=new_owner, expiry_reminder_agent_id=None)
+            repo.remove_user_grant(conn, artifact_id, new_owner)
+            repo.bump_share_generation(conn, artifact_id)
+            from src.workflows.lifecycle import handover_in
+
+            return handover_in(conn, artifact_id, new_owner)
+
+
 # The handler answers the raw repository row; ``ArtifactOut`` declares no
 # ``password_hash``, which is what keeps the stored hash out of the response.
 @router.post("/{artifact_id}/transfer-ownership", response_model=ArtifactOut, response_model_exclude_unset=True)
@@ -97,49 +142,19 @@ def transfer_ownership(
     is re-validated for the new owner, and ``share_generation`` moves in the
     same transaction so no data token minted under the old owner outlives it.
     """
-    from src.artifacts.audience import audience_covers
-    from src.repositories import users_repo
-
     new_owner = body.new_owner_user_id
-    with repo.reach_lock(artifact_id):
-        # `require_admin` answered before the lock: re-check Admin membership
-        # under it, so an Admin revoked while this request waited cannot
-        # still hand the artifact away (PR #2969 review, round 3).
+
+    def precheck() -> None:
         from app.auth.access import is_user_admin
 
         if not is_user_admin(human_id(user)):
             raise HTTPException(status_code=403, detail={"error": "forbidden", "message": "admin access required"})
-        pub = repo.get(artifact_id)
-        if pub is None:
-            raise HTTPException(status_code=404, detail={"error": "not_found", "message": "no such artifact"})
+
+    def check(pub: dict) -> None:
         guard_protected_account(str(pub.get("owner_user_id") or ""), user)
-        if users_repo().get_by_id(new_owner) is None:
-            raise HTTPException(status_code=400, detail={"error": "invalid_content", "message": "no such user"})
-        remaining = [uid for uid in repo.share_user_ids(artifact_id) if uid != new_owner]
-        if not audience_covers({**pub, "owner_user_id": new_owner}, grant_user_ids=remaining):
-            from src.artifacts.audience import audience_exceeded, audience_gap
 
-            gap = audience_gap(pub, grant_user_ids=remaining, owner_user_id=new_owner)
-            exc = audience_exceeded(
-                "the artifact's backing account does not cover everyone it would reach under the new owner",
-                gap,
-                first_option="pick a new owner the account covers, or remove the grants named here",
-            )
-            raise HTTPException(status_code=exc.status, detail=exc.as_dict())
-        with repo.engine.begin() as conn:
-            # The expiry-reminder agent runs AS the owner — the old owner's
-            # agent must never run for the new one, so the choice is cleared.
-            repo.update_settings_in(conn, artifact_id, owner_user_id=new_owner, expiry_reminder_agent_id=None)
-            repo.remove_user_grant(conn, artifact_id, new_owner)
-            repo.bump_share_generation(conn, artifact_id)
-            from src.workflows.lifecycle import handover_in
-
-            handover_in(conn, artifact_id, new_owner)
+    transfer_ownership_locked(repo, artifact_id, new_owner, precheck=precheck, check=check)
     updated = repo.get(artifact_id)
-    # `log()` has no dedicated "acting as admin" column, so the spec's
-    # `actor_is_admin=true` lands in `params` instead — a kwarg `log()`
-    # doesn't accept would silently vanish behind `log_safe`'s blanket
-    # try/except rather than raise.
     log_safe(
         user_id=human_id(user),
         action="artifact.ownership.transfer",

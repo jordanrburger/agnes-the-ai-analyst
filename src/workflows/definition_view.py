@@ -1,0 +1,121 @@
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from src.workflows import contracts as contract_registry
+from src.workflows.validator import _values_at, iter_steps
+
+_BINDING_REF = re.compile(r"^\$bindings\.([a-z][a-z0-9_]*)$")
+
+
+@dataclass(frozen=True)
+class AgentStep:
+    name: str
+    slug: str
+    owner_ref: str | None
+    profile: dict[str, Any] | None
+    sandbox: dict[str, Any] | None
+
+
+def binding_entry(definition: dict[str, Any], ref: str) -> tuple[str, str, dict[str, Any]] | None:
+    match = _BINDING_REF.match(ref) if isinstance(ref, str) else None
+    if match is None:
+        return None
+    entry = (definition.get("bindings") or {}).get(match.group(1))
+    if not isinstance(entry, dict):
+        return None
+    for kind, value in entry.items():
+        if kind != "owner":
+            return kind, value, entry
+    return None
+
+
+def resolve_value(definition: dict[str, Any], value: Any) -> Any:
+    if isinstance(value, str) and value.startswith("$bindings."):
+        found = binding_entry(definition, value)
+        return found[1] if found else None
+    return value
+
+
+def agent_steps(definition: dict[str, Any]) -> list[AgentStep]:
+    out: list[AgentStep] = []
+    for name, body in iter_steps(definition.get("do") or []):
+        if not isinstance(body, dict) or "agent" not in body:
+            continue
+        ref = body["agent"]
+        owner_ref = None
+        if isinstance(ref, str) and ref.startswith("$"):
+            found = binding_entry(definition, ref)
+            slug = found[1] if found else ""
+            owner_ref = found[2].get("owner") if found else None
+        else:
+            slug = ref
+        out.append(AgentStep(name, slug, owner_ref, body.get("profile"), body.get("sandbox")))
+    return out
+
+
+def call_steps(definition: dict[str, Any]) -> list[tuple[str, str, dict[str, Any]]]:
+    out: list[tuple[str, str, dict[str, Any]]] = []
+    for name, body in iter_steps(definition.get("do") or []):
+        if isinstance(body, dict) and (body.get("call") or body.get("action")):
+            out.append((name, str(body.get("call") or body.get("action")), body.get("input") or {}))
+    return out
+
+
+def read_tools(definition: dict[str, Any]) -> set[str]:
+    tools: set[str] = set()
+    for _name, body in iter_steps(definition.get("do") or []):
+        if isinstance(body, dict) and "agent" in body:
+            tools.update(body.get("tools") or [])
+    return tools
+
+
+def used_contracts(definition: dict[str, Any]) -> set[str]:
+    names = {contract for _step, contract, _input in call_steps(definition)} | read_tools(definition)
+    if agent_steps(definition):
+        names.add("agent.start")
+    return {n for n in names if contract_registry.get_contract(n) is not None}
+
+
+def owner_connections(definition: dict[str, Any]) -> set[str]:
+    out: set[str] = set()
+    for name in used_contracts(definition):
+        contract = contract_registry.get_contract(name)
+        if contract is not None and contract.credential_source == "owner_connection":
+            out.add(contract.provider)
+    for entry in (definition.get("bindings") or {}).values():
+        if isinstance(entry, dict) and "connection" in entry:
+            out.add(entry["connection"])
+    return out
+
+
+def step_body(definition: dict[str, Any], step: str) -> dict[str, Any] | None:
+    for name, body in iter_steps(definition.get("do") or []):
+        if name == step and isinstance(body, dict):
+            return body
+    return None
+
+
+def step_destinations(definition: dict[str, Any], step: str, contract_name: str) -> set[str] | None:
+    body = step_body(definition, step)
+    contract = contract_registry.get_contract(contract_name)
+    if body is None or contract is None:
+        return None
+    call_input = body.get("input") or {}
+    found: set[str] = set()
+    for field_ in contract.destinations:
+        for value in _values_at(call_input, field_.path) or []:
+            resolved = resolve_value(definition, value)
+            if isinstance(resolved, str):
+                found.add(resolved)
+    return found
+
+
+def nested_steps(definition: dict[str, Any]) -> list[tuple[str, str, str]]:
+    out = []
+    for name, body in iter_steps(definition.get("do") or []):
+        if isinstance(body, dict) and "workflow" in body:
+            out.append((name, body["workflow"], body.get("digest", "")))
+    return out

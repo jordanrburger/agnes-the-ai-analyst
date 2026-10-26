@@ -1,0 +1,262 @@
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from fnmatch import fnmatchcase
+from typing import Any
+
+from src.workflows import definition_view as view
+from src.workflows import rights
+from src.workflows.errors import NotEligible, WorkflowError
+
+logger = logging.getLogger(__name__)
+
+MAX_RESOURCES = 50
+
+
+class ConsentNotRequested(WorkflowError):
+    code = "consent_not_requested"
+
+
+class ConsentInvalid(WorkflowError):
+    code = "consent_invalid"
+
+
+class ConsentConnectionUnavailable(WorkflowError):
+    code = "connection_unavailable"
+
+
+@dataclass(frozen=True)
+class ConsentRequirement:
+    person_label: str
+    person_user_id: str | None
+    connection: str
+    operations: tuple[str, ...]
+    outputs: tuple[str, ...] | None
+    expires_at: datetime | None
+
+
+def _expiry(value: Any) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def required_consents(definition: dict[str, Any]) -> list[ConsentRequirement]:
+    out: list[ConsentRequirement] = []
+    for entry in definition.get("consents") or []:
+        person = entry["person"]
+        label = view.resolve_value(definition, person) if person.startswith("$") else person
+        label = label if isinstance(label, str) else str(person)
+        user = rights.user_by_email(label) if "@" in label else None
+        outputs = entry.get("outputs")
+        out.append(
+            ConsentRequirement(
+                person_label=label,
+                person_user_id=user["id"] if user else None,
+                connection=entry["connection"],
+                operations=tuple(entry["operations"]),
+                outputs=tuple(sorted(outputs)) if isinstance(outputs, dict) else None,
+                expires_at=_expiry(entry.get("expires")),
+            )
+        )
+    return out
+
+
+def operation_matches(patterns: Any, operation: str) -> bool:
+    return any(fnmatchcase(operation, str(p)) for p in patterns or [])
+
+
+def row_covers(row: dict[str, Any], req: ConsentRequirement) -> bool:
+    scope = row.get("scope") or {}
+    granted = scope.get("operations") or []
+    return all(operation_matches(granted, op) for op in req.operations)
+
+
+def scope_allows(
+    scope: dict[str, Any], operation: str, resources: tuple[str, ...], outputs: tuple[str, ...] | None
+) -> str | None:
+    if not operation_matches(scope.get("operations"), operation):
+        return f"the consent does not cover {operation}"
+    if "resources" in scope and scope["resources"] is not None:
+        allowed = scope["resources"]
+        for resource in resources:
+            if not any(fnmatchcase(resource, str(p)) for p in allowed):
+                return f"the consent does not cover {resource}"
+    if "outputs" in scope and scope["outputs"] is not None and outputs is not None:
+        extra = sorted(set(outputs) - set(scope["outputs"]))
+        if extra:
+            return f"the consent does not allow sending {', '.join(extra)}"
+    return None
+
+
+def _candidate_definitions(artifact_id: str) -> list[dict[str, Any]]:
+    from src.repositories import workflow_activations_repo, workflows_repo
+
+    repo = workflows_repo()
+    found: list[dict[str, Any]] = []
+    latest = repo.latest_version(artifact_id)
+    if latest is not None:
+        found.append(latest["definition"])
+    active = workflow_activations_repo().get_active(artifact_id)
+    if active is not None:
+        version = repo.get_version(artifact_id, active["version_number"])
+        if version is not None:
+            found.append(version["definition"])
+    return found
+
+
+def grant_consent(
+    *,
+    person_user_id: str,
+    artifact_id: str,
+    connection: str,
+    operations: list[str],
+    resources: list[str] | None,
+    outputs: list[str] | None,
+    expires_at: datetime | None,
+    succession_allowed: bool,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    from src.repositories import workflow_authority_repo, workflows_repo
+
+    clock = now or datetime.now(UTC)
+    workflow = workflows_repo().get(artifact_id)
+    if workflow is None:
+        raise WorkflowError("no such workflow")
+    if not operations:
+        raise ConsentInvalid("name at least one operation")
+    if resources is not None and len(resources) > MAX_RESOURCES:
+        raise ConsentInvalid(f"at most {MAX_RESOURCES} resources")
+    match: ConsentRequirement | None = None
+    for definition in _candidate_definitions(artifact_id):
+        for req in required_consents(definition):
+            if req.person_user_id == person_user_id and req.connection.lower() == connection.lower():
+                match = req
+                break
+        if match is not None:
+            break
+    if match is None:
+        raise ConsentNotRequested("this workflow does not ask you to lend that connection")
+    for op in operations:
+        if not operation_matches(match.operations, op):
+            raise ConsentInvalid(f"the workflow does not ask for {op}")
+    if outputs is not None and match.outputs is not None:
+        extra = sorted(set(outputs) - set(match.outputs))
+        if extra:
+            raise ConsentInvalid(f"the workflow does not send {', '.join(extra)}")
+    effective_outputs: list[str] | None = (
+        outputs if outputs is not None else (list(match.outputs) if match.outputs is not None else None)
+    )
+    expiry = expires_at
+    if match.expires_at is not None and (expiry is None or expiry > match.expires_at):
+        expiry = match.expires_at
+    if expiry is not None and expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=UTC)
+    if expiry is not None and expiry <= clock:
+        raise ConsentInvalid("the consent would already be expired")
+    access = rights.connection_rights(person_user_id, connection)
+    if not access.ok:
+        raise ConsentConnectionUnavailable(access.message)
+    scope: dict[str, Any] = {"operations": list(operations)}
+    if resources is not None:
+        scope["resources"] = list(resources)
+    if effective_outputs is not None:
+        scope["outputs"] = list(effective_outputs)
+    row = workflow_authority_repo().grant_consent(
+        artifact_id=artifact_id,
+        person_user_id=person_user_id,
+        connection_ref=connection,
+        scope=scope,
+        expires_at=expiry,
+        succession_allowed=succession_allowed,
+    )
+    _notify_owner(
+        workflow["owner_user_id"],
+        person_user_id,
+        artifact_id,
+        "consent_granted",
+        f"granted {row['id']}",
+    )
+    row["reactivation_required"] = _has_active(artifact_id)
+    return row
+
+
+def _has_active(artifact_id: str) -> bool:
+    from src.repositories import workflow_activations_repo
+
+    return workflow_activations_repo().get_active(artifact_id) is not None
+
+
+def revoke_consent(*, user_id: str, artifact_id: str, consent_id: str) -> dict[str, Any] | None:
+    from src.repositories import workflow_authority_repo, workflows_repo
+
+    repo = workflow_authority_repo()
+    consent = repo.get_consent(consent_id)
+    if consent is None or consent["artifact_id"] != artifact_id:
+        return None
+    workflow = workflows_repo().get(consent["artifact_id"])
+    owner = workflow["owner_user_id"] if workflow else None
+    if user_id not in (consent["person_user_id"], owner):
+        raise NotEligible("only the person who gave a consent or the workflow's owner can revoke it")
+    revoked = repo.revoke_consent(consent_id, user_id, pause_if_active_reason="consent_revoked")
+    if revoked is None:
+        return None
+    if owner and user_id != owner:
+        _notify_owner(owner, user_id, consent["artifact_id"], "consent_revoked", f"revoked {consent_id}")
+    elif owner and consent["person_user_id"] != owner:
+        _notify_person(consent["person_user_id"], consent["artifact_id"], f"the owner revoked {consent_id}")
+    return revoked
+
+
+def list_consents(artifact_id: str, now: datetime | None = None) -> list[dict[str, Any]]:
+    from src.repositories import workflow_authority_repo
+
+    return workflow_authority_repo().list_consents(artifact_id, now or datetime.now(UTC))
+
+
+def _notify_owner(owner: str | None, actor: str, artifact_id: str, kind: str, detail: str) -> None:
+    if not owner or owner == actor:
+        return
+    _publish(
+        owner,
+        artifact_id,
+        "A consent on your workflow changed",
+        f"{detail}; the workflow has to be activated again before it runs",
+        f"workflow-consent:{artifact_id}:{detail}",
+    )
+
+
+def _notify_person(person: str, artifact_id: str, detail: str) -> None:
+    _publish(
+        person,
+        artifact_id,
+        "A consent you gave was revoked",
+        detail,
+        f"workflow-consent-revoked:{artifact_id}:{detail}",
+    )
+
+
+def _publish(user: str, artifact_id: str, title: str, body: str, event_key: str) -> None:
+    try:
+        from app.notifications import publish_notification
+
+        publish_notification(
+            user,
+            {
+                "kind": "workflow_consent",
+                "title": title,
+                "body": body,
+                "event_key": event_key,
+                "url": f"/artifacts/{artifact_id}",
+                "target_type": "artifact",
+                "target_id": artifact_id,
+            },
+        )
+    except Exception:
+        logger.warning("workflow notification could not be published", exc_info=True)

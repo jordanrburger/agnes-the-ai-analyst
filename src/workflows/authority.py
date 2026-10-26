@@ -1,8 +1,18 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
+
+from src.workflows import consents as consent_rules
+from src.workflows import contracts as contract_registry
+from src.workflows import definition_view as view
+from src.workflows import rights
+
+logger = logging.getLogger(__name__)
+
+NUMERIC_LIMITS = ("max_turns", "tool_timeout_s", "run_budget_usd")
 
 
 @dataclass(frozen=True)
@@ -54,4 +64,238 @@ def deny(code: str, message: str) -> AuthorityDecision:
 
 
 def authorize_operation(op: Operation, *, now: datetime | None = None) -> AuthorityDecision:
-    return deny("authority_unavailable", "authority checks are not available yet")
+    clock = now or datetime.now(UTC)
+    try:
+        return _authorize(op, clock)
+    except Exception:
+        logger.exception("workflow authority check failed for run %s", op.run_id)
+        return deny("authority_check_failed", "the authority check could not finish, so the operation is refused")
+
+
+def intersect_profiles(
+    pinned: dict[str, Any] | None, current: dict[str, Any] | None
+) -> tuple[dict[str, Any], list[str]]:
+    pinned = pinned or {}
+    current = current or {}
+    problems: list[str] = []
+    out: dict[str, Any] = {}
+    for name in NUMERIC_LIMITS:
+        values = [v for v in (pinned.get(name), current.get(name)) if v is not None]
+        if values:
+            out[name] = min(values)
+    a, b = pinned.get("egress_allow"), current.get("egress_allow")
+    if a is not None or b is not None:
+        hosts_a = {h.lower() for h in a} if a is not None else None
+        hosts_b = {h.lower() for h in b} if b is not None else None
+        if hosts_a is None:
+            out["egress_allow"] = sorted(hosts_b or [])
+        elif hosts_b is None:
+            out["egress_allow"] = sorted(hosts_a)
+        else:
+            out["egress_allow"] = sorted(hosts_a & hosts_b)
+    template_a, template_b = pinned.get("sandbox_template"), current.get("sandbox_template")
+    if template_a and template_b and template_a != template_b:
+        problems.append(f"the sandbox template changed from {template_a} to {template_b}")
+    elif template_a or template_b:
+        out["sandbox_template"] = template_a or template_b
+    return out, problems
+
+
+class _Gate:
+    def __init__(self) -> None:
+        self.denials: list[Denial] = []
+
+    def refuse(self, code: str, message: str) -> None:
+        self.denials.append(Denial(code, message))
+
+
+def _authorize(op: Operation, now: datetime) -> AuthorityDecision:
+    from app.instance_config import get_agent_workflows_enabled
+    from src.repositories import (
+        workflow_activations_repo,
+        workflow_authority_repo,
+        workflow_runs_repo,
+        workflows_repo,
+    )
+
+    if not get_agent_workflows_enabled():
+        return deny("feature_disabled", "workflows are turned off")
+    run = workflow_runs_repo().get(op.run_id)
+    if run is None:
+        return deny("run_unknown", "no such run")
+    activation = workflow_activations_repo().get(run["activation_id"])
+    workflow = workflows_repo().get(run["artifact_id"])
+    if activation is None or workflow is None:
+        return deny("activation_unknown", "the run's activation or workflow no longer exists")
+    version = workflows_repo().get_version(activation["artifact_id"], activation["version_number"])
+    if version is None or version["digest"] != activation["definition_digest"]:
+        return deny("version_unknown", "the activated version cannot be read")
+    definition = version["definition"]
+    contract = contract_registry.get_contract(op.contract)
+    if contract is None:
+        return deny("contract_unknown", f"{op.contract} has no action contract")
+
+    gate = _Gate()
+    _check_activation(gate, activation, workflow, run)
+    owner = workflow["owner_user_id"]
+    if not rights.user_is_active(owner):
+        gate.refuse("owner_inactive", "the workflow's owner is not an active account")
+    _check_contract(gate, contract, activation)
+
+    operation = op.operation or contract.name
+    connection = op.connection or contract.provider
+    subject = owner
+    consent_id: str | None = None
+    scope_problem: str | None = None
+    if contract.credential_source != "owner_service":
+        pin = next(
+            (
+                p
+                for p in (activation["pins"] or {}).get("consents") or []
+                if p["connection"].lower() == connection.lower()
+                and consent_rules.operation_matches(p["operations"], operation)
+            ),
+            None,
+        )
+        if pin is not None:
+            row = next(
+                (
+                    r
+                    for r in workflow_authority_repo().live_consents(activation["artifact_id"], now)
+                    if r["id"] == pin["consent_id"]
+                ),
+                None,
+            )
+            if row is None or row["person_user_id"] != pin["person_user_id"]:
+                gate.refuse("consent_not_live", "the consent this workflow runs under was revoked or has expired")
+            else:
+                subject = row["person_user_id"]
+                consent_id = row["id"]
+                scope_problem = _scope_problem(row, operation, op)
+                if scope_problem:
+                    gate.refuse("consent_scope", scope_problem)
+    _check_subject(gate, subject, contract, connection, op)
+    _check_destinations(gate, definition, contract, op)
+    limits: dict[str, Any] = {}
+    if contract.name == "agent.start" or op.agent_slug:
+        limits = _check_agent(gate, definition, activation, owner, op)
+
+    if gate.denials:
+        first = gate.denials[0]
+        return AuthorityDecision(
+            allowed=False,
+            code=first.code,
+            message=first.message,
+            credential_subject_user_id=subject,
+            consent_id=consent_id,
+            activation_id=activation["id"],
+            authority_epoch=int(workflow["authority_epoch"]),
+            denials=tuple(gate.denials),
+        )
+    return AuthorityDecision(
+        allowed=True,
+        code="ok",
+        message="",
+        credential_subject_user_id=subject,
+        consent_id=consent_id,
+        activation_id=activation["id"],
+        authority_epoch=int(workflow["authority_epoch"]),
+        limits=limits,
+    )
+
+
+def _check_activation(gate: _Gate, activation: dict[str, Any], workflow: dict[str, Any], run: dict[str, Any]) -> None:
+    from src.repositories import workflow_activations_repo
+
+    if activation["state"] != "active":
+        gate.refuse("activation_inactive", "the activation is no longer the active one")
+    else:
+        current = workflow_activations_repo().get_active(activation["artifact_id"])
+        if current is None or current["id"] != activation["id"]:
+            gate.refuse("activation_inactive", "the activation is no longer the active one")
+    if workflow["paused_at"] is not None:
+        gate.refuse("workflow_paused", f"the workflow is paused ({workflow['paused_reason']})")
+    epoch = int(workflow["authority_epoch"])
+    if int(activation["authority_epoch"]) != epoch or int(run["authority_epoch"]) != epoch:
+        gate.refuse(
+            "epoch_mismatch", "authority changed since the workflow was activated; it has to be activated again"
+        )
+    if activation["owner_user_id"] != workflow["owner_user_id"] or run["owner_user_id"] != workflow["owner_user_id"]:
+        gate.refuse("owner_changed", "the workflow has a new owner and has to be activated again")
+
+
+def _check_contract(gate: _Gate, contract: Any, activation: dict[str, Any]) -> None:
+    pinned = ((activation["pins"] or {}).get("contracts") or {}).get(contract.name)
+    if pinned is None:
+        gate.refuse("contract_not_pinned", f"{contract.name} was not part of the activation")
+    elif pinned != contract.fingerprint():
+        gate.refuse("contract_drift", f"the contract of {contract.name} changed since the activation")
+
+
+def _scope_problem(row: dict[str, Any], operation: str, op: Operation) -> str | None:
+    scope = row.get("scope") or {}
+    if scope.get("outputs") is not None and op.outputs is None:
+        return "the consent limits what may be sent and the fields were not stated"
+    return consent_rules.scope_allows(scope, operation, op.resources, op.outputs)
+
+
+def _check_subject(gate: _Gate, subject: str, contract: Any, connection: str, op: Operation) -> None:
+    if not rights.user_is_active(subject):
+        gate.refuse("subject_inactive", "the person whose connection this uses is not an active account")
+        return
+    if contract.credential_source != "owner_service":
+        access = rights.connection_rights(subject, connection)
+        if not access.ok:
+            gate.refuse(access.code, access.message)
+    if contract.audience_kind == "artifact" and contract.effect == "write":
+        for resource in op.resources:
+            access = rights.artifact_rights(subject, resource, "manage")
+            if not access.ok:
+                gate.refuse(access.code, access.message)
+
+
+def _check_destinations(gate: _Gate, definition: dict[str, Any], contract: Any, op: Operation) -> None:
+    if not contract.destinations or contract.via == "agent_step":
+        return
+    if not op.resources or op.step is None:
+        gate.refuse("destination_missing", "the destination of this operation was not stated")
+        return
+    allowed = view.step_destinations(definition, op.step, contract.name)
+    if allowed is None:
+        gate.refuse("step_unknown", f"step {op.step} does not use {contract.name}")
+        return
+    for resource in op.resources:
+        if resource not in allowed:
+            gate.refuse("destination_not_bound", f"{resource} is not a destination this step is bound to")
+
+
+def _check_agent(
+    gate: _Gate, definition: dict[str, Any], activation: dict[str, Any], owner: str, op: Operation
+) -> dict[str, Any]:
+    from app.agent_execution_policy import get_execution_policy, load_effective_profile
+    from src.workflows.profiles import compose_step_profile
+
+    if op.step is None or op.agent_slug is None:
+        gate.refuse("agent_unspecified", "an agent operation names its step and agent")
+        return {}
+    snapshot = ((activation["execution_snapshot"] or {}).get("agents") or {}).get(op.step)
+    step = next((s for s in view.agent_steps(definition) if s.name == op.step), None)
+    if snapshot is None or step is None or snapshot.get("slug") != op.agent_slug or step.slug != op.agent_slug:
+        gate.refuse("agent_not_activated", f"agent {op.agent_slug} was not activated for step {op.step}")
+        return {}
+    result, agent = rights.agent_rights(owner, op.agent_slug)
+    if not result.ok or agent is None:
+        gate.refuse(result.code, result.message)
+        return {}
+    if agent["id"] != snapshot.get("agent_id") or rights.agent_digest(agent) != snapshot.get("agent_digest"):
+        gate.refuse("agent_changed", f"agent {op.agent_slug} was edited since the workflow was activated")
+        return {}
+    current = compose_step_profile(load_effective_profile(agent["id"]), step.profile)
+    limits, problems = intersect_profiles(snapshot.get("profile"), current)
+    for problem in problems:
+        gate.refuse("profile_changed", problem)
+    template = limits.get("sandbox_template")
+    allowed_templates = get_execution_policy().allowed_templates
+    if template and template not in allowed_templates:
+        gate.refuse("template_not_allowed", f"sandbox template {template} is no longer allowed")
+    return limits
