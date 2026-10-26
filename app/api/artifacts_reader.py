@@ -1824,7 +1824,10 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
 
                 entry = edit_entry(request.app, ctx.user, pub, ctx.level)
                 if entry is not None and entry.state == "edit":
-                    edit_url = manage_url + "?edit=1"
+                    if entry.route == "agnes" and entry.agnes_url:
+                        edit_url = origin + entry.agnes_url
+                    else:
+                        edit_url = manage_url + "?edit=1"
                     edit_label = (
                         f"Edit with {get_instance_brand_short() or 'Agnes'}" if entry.route == "agnes" else "Edit"
                     )
