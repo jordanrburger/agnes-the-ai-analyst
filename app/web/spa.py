@@ -1546,7 +1546,7 @@ def build_bootstrap(
         bootstrap["news"] = True
     if _graph_enabled():
         bootstrap["graph"] = True
-    if route.path == "/admin/telemetry" and _quiet_telemetry_enabled():
+    if _quiet_telemetry_enabled():
         bootstrap["quiet_telemetry"] = True
     if route.path.startswith("/admin/improvement") and uid is not None:
         bootstrap["memory_review"] = _memory_review_roles(user)
