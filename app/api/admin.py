@@ -15234,11 +15234,13 @@ def _policy_preview_native(row: dict, user: dict, bq: BqAccess, policy_sql: str,
         raise HTTPException(status_code=422, detail=f"{exc.reason}: {exc.detail}") from exc
 
 
-def _policy_preview_native_run(native, personas: list, *, table_id: str, with_samples: bool = True):
+def _policy_preview_native_run(
+    native, personas: list, *, table_id: str, with_samples: bool = True, continue_on_persona_error: bool = False
+):
     from app.api.access_policy_native_preview import NativePreviewFailed, NativePreviewRefused
 
     try:
-        return native.run(personas, with_samples=with_samples)
+        return native.run(personas, with_samples=with_samples, continue_on_persona_error=continue_on_persona_error)
     except NativePreviewRefused as exc:
         raise HTTPException(status_code=422, detail=f"{exc.reason}: {exc.detail}") from exc
     except NativePreviewFailed as exc:
@@ -16048,6 +16050,7 @@ def preview_table_policy_all_groups(
             [NativePersona(label=g, groups=[g]) for g in group_names],
             table_id=table_id,
             with_samples=False,
+            continue_on_persona_error=True,
         )
         log_safe(
             user_id=user.get("id"),
@@ -16066,7 +16069,15 @@ def preview_table_policy_all_groups(
         return {
             "rows_total": int(outcome.rows_total),
             "groups": [
-                {"group": g, "rows_visible": int(r.rows_visible), "error": None}
+                {
+                    "group": g,
+                    "rows_visible": None if r.error is not None else int(r.rows_visible or 0),
+                    "error": (
+                        _policy_preview_failed_detail(r.error, table_id=table_id, group=g)
+                        if r.error is not None
+                        else None
+                    ),
+                }
                 for g, r in zip(group_names, outcome.personas)
             ],
             "mapping_warning": mapping_warning,

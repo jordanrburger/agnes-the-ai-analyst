@@ -2380,10 +2380,12 @@ class _FakeBqJob:
 
 
 class _FakeBqClient:
-    def __init__(self, rows, *, full_bytes, count_bytes):
+    def __init__(self, rows, *, full_bytes, count_bytes, sample_bytes=4 * 2**20, failing_groups=()):
         self.rows = rows
         self.full_bytes = full_bytes
         self.count_bytes = count_bytes
+        self.sample_bytes = sample_bytes
+        self.failing_groups = set(failing_groups)
         self.calls = []
         self._jobs = 0
 
@@ -2403,7 +2405,9 @@ class _FakeBqClient:
         base_schema = (*schema, SchemaField("secret", "STRING"))
         groups = [v["value"] for v in params["user_groups"]["arrayValues"]] if "user_groups" in params else []
         if dry:
-            if "TABLESAMPLE" in sql or "LIMIT 0" in sql or f"@{BASE_SAMPLE_PARAMETER}" in sql:
+            if "TABLESAMPLE" in sql:
+                return _FakeBqJob(bytes_processed=self.sample_bytes, schema=base_schema)
+            if "LIMIT 0" in sql or f"@{BASE_SAMPLE_PARAMETER}" in sql:
                 return _FakeBqJob(bytes_processed=1024, schema=schema)
             if "COUNT(*)" in sql and "__agnes_policy_preview__" in sql:
                 return _FakeBqJob(bytes_processed=self.count_bytes)
@@ -2420,6 +2424,8 @@ class _FakeBqClient:
             assert all(set(r) == {"id", "unit", "secret"} for r in base)
             return _FakeBqJob(table=pa.Table.from_pylist(self._policied(base, groups)), job_id=job_id)
         if "COUNT(*)" in sql and "__agnes_policy_preview__" in sql:
+            if self.failing_groups & set(groups):
+                raise RuntimeError("Bad int64 value: 'oops' at [1:1]")
             return _FakeBqJob(
                 table=pa.table({"f0_": [len(self._policied(self.rows, groups))]}),
                 bytes_processed=self.count_bytes,
@@ -2502,7 +2508,7 @@ class TestPolicyPreviewNativeBigQuery:
         assert native["dialect"] == "bigquery"
         assert native["sample_method"] == "tablesample"
         assert 0 < native["sample_percent"] < 100
-        assert native["estimated_bytes"] > 0
+        assert native["estimated_bytes"] >= 4 * 2**20 + 2**20
         assert len(native["job_ids"]) == 4
 
         real = [(sql, cfg) for sql, cfg in client.calls if not cfg.dry_run]
@@ -2614,3 +2620,25 @@ class TestPolicyPreviewNativeBigQuery:
         assert by_group["Ops"] == 2
         assert body["rows_total"] == 5
         assert body["native_execution"]["sample_method"] is None
+
+    def test_preview_groups_keeps_the_other_groups_when_one_fails_natively(self, native_bq_preview):
+        from src.repositories import user_groups_repo
+
+        for name in ("Finance", "Ops"):
+            if not any(g["name"] == name for g in user_groups_repo().list_all()):
+                user_groups_repo().create(name=name)
+        c = native_bq_preview["client"]
+        token = native_bq_preview["admin_token"]
+        native_bq_preview["bq_client"].failing_groups = {"Ops"}
+
+        resp = c.post(
+            "/api/admin/registry/preview_bq_invoices/policy/preview-groups",
+            json={},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+        by_group = {g["group"]: g for g in resp.json()["groups"]}
+        assert by_group["Finance"] == {"group": "Finance", "rows_visible": 2, "error": None}
+        assert by_group["Ops"]["rows_visible"] is None
+        assert by_group["Ops"]["error"].startswith("policy_preview_failed:")
+        assert "oops" not in by_group["Ops"]["error"]

@@ -67,9 +67,10 @@ class NativePersona:
 
 @dataclass
 class NativePersonaResult:
-    rows_visible: int
+    rows_visible: int | None
     sample_rows: list[dict[str, Any]]
     base_sample_comparable: bool
+    error: Exception | None = None
 
 
 @dataclass
@@ -260,7 +261,37 @@ class NativePolicyPreview:
             return None
         return max(_MIN_SAMPLE_PERCENT, math.floor(100.0 * budget / full_bytes * 100) / 100)
 
-    def run(self, personas: list[NativePersona], *, with_samples: bool = True) -> NativePreviewResult:
+    def _run_persona(
+        self,
+        persona: NativePersona,
+        with_samples: bool,
+        base_param: Any,
+        comparable: bool,
+        max_bytes: int,
+        sink: dict[str, Any],
+    ) -> NativePersonaResult:
+        rows_visible = _count_of(
+            self._run(self.count_sql(), self._query_parameters(persona), max_bytes=max_bytes, sink=sink)
+        )
+        sample_rows: list[dict[str, Any]] = []
+        if with_samples and base_param is not None:
+            sample_rows = _records(
+                self._run(
+                    self.shadowed_sample_sql(),
+                    self._query_parameters(persona, [base_param]),
+                    max_bytes=max_bytes,
+                    sink=sink,
+                )
+            )
+        elif with_samples:
+            sample_rows = _records(
+                self._run(self.policied_sample_sql(), self._query_parameters(persona), max_bytes=max_bytes, sink=sink)
+            )
+        return NativePersonaResult(rows_visible, sample_rows, comparable)
+
+    def run(
+        self, personas: list[NativePersona], *, with_samples: bool = True, continue_on_persona_error: bool = False
+    ) -> NativePreviewResult:
         from connectors.bigquery.access import BqRowsUnencodable, bq_rows_query_parameter
 
         max_personas, max_bytes = preview_caps()
@@ -296,7 +327,7 @@ class NativePolicyPreview:
             if sample_percent is not None:
                 try:
                     reported = _bytes_of(self._dry_run(self.base_sample_sql(sample_percent)))
-                    base_bytes = min(reported, math.ceil(full_bytes * sample_percent / 100.0))
+                    base_bytes = reported
                     base_sql = self.base_sample_sql(sample_percent)
                     sample_method = "tablesample"
                 except NativePreviewFailed:
@@ -347,30 +378,12 @@ class NativePolicyPreview:
 
         results: list[NativePersonaResult] = []
         for persona in personas:
-            rows_visible = _count_of(
-                self._run(self.count_sql(), self._query_parameters(persona), max_bytes=max_bytes, sink=sink)
-            )
-            sample_rows: list[dict[str, Any]] = []
-            if with_samples:
-                if base_param is not None:
-                    sample_rows = _records(
-                        self._run(
-                            self.shadowed_sample_sql(),
-                            self._query_parameters(persona, [base_param]),
-                            max_bytes=max_bytes,
-                            sink=sink,
-                        )
-                    )
-                else:
-                    sample_rows = _records(
-                        self._run(
-                            self.policied_sample_sql(),
-                            self._query_parameters(persona),
-                            max_bytes=max_bytes,
-                            sink=sink,
-                        )
-                    )
-            results.append(NativePersonaResult(rows_visible, sample_rows, comparable))
+            try:
+                results.append(self._run_persona(persona, with_samples, base_param, comparable, max_bytes, sink))
+            except NativePreviewFailed as exc:
+                if not continue_on_persona_error:
+                    raise
+                results.append(NativePersonaResult(None, [], comparable, error=exc.cause))
 
         return NativePreviewResult(
             rows_total=rows_total,
