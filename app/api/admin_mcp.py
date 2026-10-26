@@ -48,6 +48,7 @@ from sqlalchemy import exc as sa_exc
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
 from app.auth.super_admin import require_super_admin
+from app.resource_types import ResourceType
 from app.secrets_vault import (
     VaultKeyNotConfiguredError,
     can_store_secrets,
@@ -75,6 +76,7 @@ from src.repositories import (
     audit_repo,
     mcp_sources_repo,
     per_user_secrets_repo,
+    resource_grants_repo,
     shared_secrets_repo,
     tool_registry_repo,
 )
@@ -1768,6 +1770,7 @@ async def delete_mcp_source(
     tool_count = len(tool_repo.list_for_source(source_id))
     tool_repo.delete_for_source(source_id)
     src_repo.delete(source_id)
+    resource_grants_repo().delete_by_resource(ResourceType.MCP_SOURCE.value, source_id)
     # Clean up vault secrets so a deleted source leaves no orphaned encrypted
     # blobs — the shared secret plus any per-user rows. (Devin Review on #530.)
     shared_secrets_repo().delete(source_id)

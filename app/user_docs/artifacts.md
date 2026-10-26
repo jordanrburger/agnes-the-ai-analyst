@@ -155,7 +155,7 @@ goes away when you publish or discard the working copy.
   page width, so it scales down on a phone.
 - **Slides.** Switch **Document** to **Slides** to turn the document into a deck.
   Every divider becomes a *page break* and starts a new slide.
-- **Ask {{ brand }}.** Where your administrator has turned on the assistant, select
+- **Ask {{ brand }}.** In the browser editor, select
   text inside one paragraph, or whole paragraphs, and choose the sparkle button in the
   short menu. The **{{ brand }}** tab opens next to the document. Choose **Rewrite**,
   **Shorten** or **Make formal**, or describe what you want and send it. The proposal
@@ -163,9 +163,16 @@ goes away when you publish or discard the working copy.
   text as one step that **Undo** brings back; **Reject** drops it. Under a proposal, **Shorter**, **Rewrite** and **More formal**, or a message, ask
   {{ brand }} to refine that proposal; the earlier turns of the conversation are sent to
   the AI model with the request. If a follow-up fails or you cancel the wait, the previous
-  proposal stays and can still be accepted. The conversation ends when you select other
-  text, edit the document, accept, reject or close the tab. Nothing changes until
-  you accept, and a proposal is dropped if you edit the same text meanwhile. It does
+  proposal stays and can still be accepted. A request keeps running when you click
+  elsewhere, select other text or switch tabs; only **Cancel waiting** stops it, and the answer waits
+  in the conversation until you accept or reject it. Follow-ups on a proposal end when you select
+  other text, edit the document, accept, reject or close the tab. Nothing changes until you
+  accept. If you edit the text a proposal was for, the proposal stays with **Ask again**, which
+  sends the same request on the text as it is now; if you delete that text, **Insert instead**
+  adds the proposal where it was. A message you type while a proposal is open is read by {{ brand }} in
+  that context: "even shorter" refines the proposal, while "add a checklist below this" adds new text and
+  counts as rejecting the open proposal, which stays in the conversation. **Shorter**, **Rewrite** and
+  **More formal** always refine it. It does
   not work on images, tables, code or locked blocks. Each person has a daily spending
   limit; when it is used up the tab says when it resets. The selected text and a little
   of the text around it are sent to the AI model your administrator configured.
@@ -191,14 +198,25 @@ goes away when you publish or discard the working copy.
   one step and **Undo** removes it. If the document already starts with a summary, {{ brand }}
   says so and adds nothing. Documents over about 16,000 characters are refused: select a
   part and use the selection actions instead. The request counts against the same daily limit.
-  To add a drawing, open the **{{ brand }}** tab and choose **Diagram** (this button appears
-  only when your administrator has turned diagrams on). Describe what to draw in the box, for
+  To add a drawing, open the **{{ brand }}** tab and choose **Diagram**. Describe what to draw in the box, for
   example "diagram of a steam engine", or select text first to turn it into a diagram. {{ brand }}
   shows the drawing with a caption; **Accept** inserts it as one step after the paragraph, list or table you were in (at the
   end of the document if you had no cursor in the text) and **Undo** removes it. Your selection is never replaced.
   Your request, the selected text and up to 2,000 characters of the text around the insertion point
   are sent to the AI model your administrator configured, and the request counts against the same daily limit.
   A drawing in the editor is shown as a picture; to change it, delete it and ask again.
+  The box in the **{{ brand }}** tab sends whatever you type, with or without selected text. {{ brand }} decides what you meant:
+  she answers a question about the document, rewrites the selected text, adds new text, or
+  draws a diagram (a selected heading is drawn from, not rewritten). New text shows where it
+  will go, for example "after the paragraph you were in" or "at the end of the document";
+  **Accept** adds it as one step and **Undo** removes it, and it needs fresh text if you edit
+  that paragraph meanwhile. Your message, the selected text and the text of the whole document
+  (without code, diagrams, web addresses behind links and images) are sent to the AI model
+  your administrator configured, and the request counts against the same daily limit; a
+  diagram counts as two requests, except when you plainly ask for a drawing ("draw a diagram of ..."), which counts as one and is faster. The box empties when you send; if the request is refused, your text comes back into the box. To
+  change the whole document, select the part you want changed and ask again. When a rewrite
+  would change the structure of the selected text, **Insert below the selection** adds it
+  under the selection and **Copy text** copies it.
 - **Page.** **Page** sets how the document looks when it is read: the font of the
   headings and of the body text and the width of the page (**Normal**, **Wide**
   or **Full**). Each font menu offers **Default** (it names the font it resolves to:

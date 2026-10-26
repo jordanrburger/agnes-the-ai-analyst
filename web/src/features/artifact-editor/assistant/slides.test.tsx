@@ -125,7 +125,7 @@ describe('splitting into slides', () => {
     expect(header.value).toBe('')
   })
 
-  it('drops a proposal when the document changed while the model was working', async () => {
+  it('keeps the answer but refuses the breaks when the document changed while the model was working', async () => {
     const editor = open(DOCUMENT)
     const { ctx, store } = harness(editor, [2])
     ctx.api.assistSlides = vi.fn(async () => {
@@ -140,7 +140,8 @@ describe('splitting into slides', () => {
       }
     })
     store.sendSlides(ctx)
-    await vi.waitFor(() => expect(store.get().phase).toBe('dropped'))
+    await vi.waitFor(() => expect(store.get().phase).toBe('slides'))
+    expect(store.get().canApply).toBe(false)
     expect(slideBreaksShown(editor)).toBe(false)
   })
 

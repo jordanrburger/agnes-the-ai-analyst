@@ -2470,6 +2470,9 @@ class ArtifactsService:
         with self.repo.engine.begin() as conn:
             keys = self.repo.delete_in(conn, artifact_id)
             self.repo.enqueue_blob_deletions(conn, artifact_id, list(dict.fromkeys([*keys, *derived])))
+        from src.repositories import resource_grants_repo
+
+        resource_grants_repo().delete_by_resource("artifact", artifact_id)
         _resolve_expiry_notices(artifact_id, "Deleted")
         _resolve_code_review_notices(artifact_id, "Deleted")
         _resolve_access_request_notices(artifact_id, ARTIFACT_DELETED, request_ids)

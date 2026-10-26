@@ -369,6 +369,52 @@ def test_proxy_strips_caller_credentials(client_granted, fake_runner, respx_upst
     assert "cookie" not in sent
 
 
+def test_proxy_keeps_app_cookies_on_the_app_host(
+    client_granted, fake_runner, running_app, proxy_env, monkeypatch
+):
+    import app.api.data_apps_proxy as proxy_api
+
+    upstream_cookies = [
+        "access_token=planted; Domain=.example.com; Path=/; Secure; SameSite=Lax",
+        "Access_Token=planted; Domain=.example.com; Path=/",
+        "=access_token=planted; Domain=.example.com; Path=/",
+        "agnes_view_as=planted; Domain=.example.com; Path=/",
+        "web_csrf=planted; Domain=.example.com; Path=/",
+        "adp_preview_s=planted; Path=/",
+        "session=planted; Domain=.example.com; Path=/",
+        "shared=planted; Path=/; domain=apps.example.com",
+        "theme=dark; Path=/",
+        "app_session=abc; Path=/; HttpOnly",
+        "pref=1; Domain=s.apps.example.com; Path=/",
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers=[
+                ("content-type", "text/plain"),
+                ("clear-site-data", '"cookies"'),
+                *[("set-cookie", value) for value in upstream_cookies],
+            ],
+            stream=_AsyncByteStream([b"ok"]),
+        )
+
+    monkeypatch.setattr(
+        proxy_api, "_upstream_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    )
+    _set_data_apps_config(proxy_env["data_dir"], subdomain_base="apps.example.com")
+
+    r = client_granted.get("/setcookie", headers={"host": "s.apps.example.com"})
+
+    assert r.status_code == 200
+    cookies = r.headers.get_list("set-cookie")
+    assert [c for c in cookies if "planted" in c] == []
+    assert "theme=dark; Path=/" in cookies
+    assert "app_session=abc; Path=/; HttpOnly" in cookies
+    assert "pref=1; Domain=s.apps.example.com; Path=/" in cookies
+    assert "clear-site-data" not in r.headers
+
+
 def test_sleeping_app_returns_holding_page_and_wakes(client_granted, fake_runner, sleeping_app):
     r = client_granted.get("/apps/s/", headers={"accept": "text/html"})
     assert r.status_code == 503
