@@ -1132,7 +1132,7 @@ ai:
 
 # --- Data profiler (optional) ---
 # profiler:
-#   sample_size: 500000              # If table > this, sample this many rows; otherwise use all
+#   sample_size: 500000              # If table > this, sample about this many rows; otherwise use all
 #   max_categorical_distinct: 50     # Treat as categorical if unique <= this
 #   top_values_limit: 10             # Top values per categorical column
 #   histogram_bins: 15               # Bins in histogram visualizations
