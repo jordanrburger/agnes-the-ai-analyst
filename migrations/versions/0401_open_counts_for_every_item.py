@@ -5,8 +5,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0400_open_counts_for_every_item"
-down_revision: str | Sequence[str] | None = "0399_client_sessions_folder"
+revision: str = "0401_open_counts_for_every_item"
+down_revision: str | Sequence[str] | None = "0400_issue_external_key_history"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

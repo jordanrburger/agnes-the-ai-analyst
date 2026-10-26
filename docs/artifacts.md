@@ -1950,7 +1950,7 @@ Behind the rollout switch `open_counts` (`features.open_counts`, off by
 default, #5398). With it on, the reader host records every open of every
 artifact, whatever `readership_enabled` says, with the same 15-minute window
 per reader. Each `artifact_reads` row carries `named`: whether readership was
-on when the open was recorded (rows from before migration 0400 are `true`).
+on when the open was recorded (rows from before migration 0401 are `true`).
 An admin's view-as open is never recorded as the viewed-as person's read.
 
 - **Counts include every open.** While the switch is on, `summary` (`total`,
