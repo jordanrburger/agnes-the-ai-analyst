@@ -945,21 +945,28 @@ def _execute_internal_statement(
     if isinstance(user, PRINCIPAL_TYPES):
         filter_user = {"id": "session.none", "email": "session.none@internal"}
 
-    def _refused(refusal: str, detail: str) -> HTTPException:
+    def _refused(refusal: str, detail: str, *, error: str | None = None) -> HTTPException:
+        params: dict[str, object] = {
+            "internal_tables": internal_refs,
+            "is_admin": is_admin,
+            "refusal": refusal,
+            "duration_ms": int((time.monotonic() - t0) * 1000),
+            **_principal_audit_fields(user),
+        }
+        if error is not None:
+            params["error"] = error
+        if plan_only:
+            params.update(sql_hash=hash_args(request.sql or ""), engine="duckdb")
+            first_table = _first_table_from_sql(request.sql)
+            resource = f"table:{first_table}" if first_table else "adhoc"
+        else:
+            params["sql_hash"] = hashlib.sha256((request.sql or "").encode("utf-8", "surrogatepass")).hexdigest()
+            resource = "table:" + ",".join(internal_refs)
         log_safe(
             user_id=_identity_for_audit(user)[0],
             action=_audit_action(plan_only, "query.internal"),
-            resource=("table:" + ",".join(internal_refs))[:256],
-            params={
-                "sql_hash": hash_args(request.sql or "")
-                if plan_only
-                else hashlib.sha256((request.sql or "").encode("utf-8", "surrogatepass")).hexdigest(),
-                "internal_tables": internal_refs,
-                "is_admin": is_admin,
-                "refusal": refusal,
-                "duration_ms": int((time.monotonic() - t0) * 1000),
-                **_principal_audit_fields(user),
-            },
+            resource=resource[:256],
+            params=params,
             result="error.400",
             client_kind=client_kind_from_user(user),
         )
@@ -983,7 +990,8 @@ def _execute_internal_statement(
     except InternalAccessError as exc:
         raise _refused("internal_access", f"Internal query rejected: {exc}")
     except duckdb.InterruptException as exc:
-        raise _refused("interrupted", f"Query error: {interrupted_reason()}") from exc
+        interrupted = f"Query error: {interrupted_reason()}"
+        raise _refused("interrupted", interrupted, error=interrupted) from exc
     except duckdb.Error as exc:
         raise _refused("duckdb_error", f"DuckDB error: {exc}")
     return columns, rows, truncated, is_admin, scoped_refs
