@@ -17,21 +17,23 @@ CLASS_LABEL = {
     "new-feature-defect": "new-feature-defect",
     "unknown": "unknown",
 }
-CLOSED = ("resolved", "not-a-bug", "duplicate")
+CLOSED = ("resolved", "not-a-bug")
 SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 LINEAR_ID = re.compile(r"^[A-Z]+-\d+$")
 
 
-def _report_module():
-    spec = importlib.util.spec_from_file_location("build_report", Path(__file__).with_name("build_report.py"))
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
-        raise SystemExit("build_report.py not found next to linear_issues.py")
+        raise SystemExit(f"{path} not found")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-classify_regression = _report_module().classify_regression
+HERE = Path(__file__).resolve()
+classify_regression = _load("build_report", HERE.with_name("build_report.py")).classify_regression
+find_secrets = _load("scan_secrets", HERE.parents[4] / "scripts" / "rc" / "scan_secrets.py").find_secrets
 
 
 def load_jsonl(path: Path) -> list[dict]:
@@ -222,10 +224,12 @@ def is_reuse(match: dict) -> bool:
     )
 
 
-def eligible(fid: str, finding: dict | None, plain: dict | None, args) -> bool:
+def eligible(fid: str, finding: dict | None, plain: dict | None, args, match: dict | None = None) -> bool:
     if finding is None or not SAFE_ID.match(fid):
         return False
     if finding.get("status") in CLOSED:
+        return False
+    if finding.get("status") == "duplicate" and not is_reuse(match or {}):
         return False
     if args.confirmed_only and finding.get("status") != "confirmed":
         return False
@@ -248,11 +252,18 @@ def load_ledger(path: Path) -> list[dict]:
         row.setdefault("members", row["finding"].split("+"))
         if "attach_pending" not in row:
             row["attach_pending"] = row.get("attached") is False
-        bad = [m for m in row["members"] if not SAFE_ID.match(m)]
-        if bad or row["finding"] != "+".join(row["members"]) and not SAFE_ID.match(row["finding"]):
-            raise SystemExit(f"filed.jsonl: {row['finding']!r} is not a finding id or merge group")
+        members = row["members"]
+        if (
+            not members
+            or len(set(members)) != len(members)
+            or any(not SAFE_ID.match(m) for m in members)
+            or row["finding"] != "+".join(members)
+        ):
+            raise SystemExit(f"filed.jsonl: {row['finding']!r} does not match its members {members!r}")
         if row.get("issue") and not LINEAR_ID.match(row["issue"]):
             raise SystemExit(f"filed.jsonl: {row['issue']!r} is not an issue id")
+        if row.get("confirmed", True) and not row.get("issue"):
+            raise SystemExit(f"filed.jsonl: {row['finding']!r} is confirmed without an issue id")
     return rows
 
 
@@ -345,7 +356,8 @@ def plan(args) -> list[dict]:
         members = [
             fid
             for fid in group["findings"]
-            if not is_reuse(mapping.get(fid, {})) and (all_findings.get(fid) or {}).get("status") not in CLOSED
+            if not is_reuse(mapping.get(fid, {}))
+            and (all_findings.get(fid) or {}).get("status") not in (*CLOSED, "duplicate")
         ]
         incomplete = [
             fid for fid in members if not SAFE_ID.match(fid) or fid not in all_findings or fid not in plain_all
@@ -369,7 +381,7 @@ def plan(args) -> list[dict]:
             continue
         rows.append(merged_row(run, out, meta, group, members, all_findings, plain_all, mapping))
     for fid, finding in sorted(all_findings.items()):
-        if fid in grouped or fid in already or not eligible(fid, finding, plain_all.get(fid), args):
+        if fid in grouped or fid in already or not eligible(fid, finding, plain_all.get(fid), args, mapping.get(fid)):
             continue
         match = mapping.get(fid, {})
         plain = plain_all.get(fid)
@@ -442,6 +454,29 @@ def attach(out: Path, issue: str, archive: str) -> None:
     linear("issue", "attach", issue, str(final))
 
 
+def secret_hits(paths: list[Path]) -> list[str]:
+    hits = []
+    for path in paths:
+        if path.suffix == ".zip":
+            with zipfile.ZipFile(path) as archive:
+                for name in archive.namelist():
+                    if find_secrets(archive.read(name).decode("utf-8", "replace")):
+                        hits.append(f"{path.name}:{name}")
+        elif find_secrets(path.read_text()):
+            hits.append(path.name)
+    return hits
+
+
+def preflight(out: Path, rows: list[dict], ledger_rows: list[dict]) -> None:
+    files = [Path(r["body"]) for r in rows] + [Path(r["zip"]) for r in rows if r["zip"]]
+    files += [
+        p for r in ledger_rows if r.get("attach_pending") for p in [out / f"{r['finding']}-evidence.zip"] if p.is_file()
+    ]
+    hits = secret_hits(files)
+    if hits:
+        raise SystemExit(f"secret-like content in {hits}; fix the source finding or evidence, then re-run")
+
+
 def apply(args, rows: list[dict]) -> None:
     meta = json.loads(Path(args.meta).read_text())
     out = Path(args.run_dir) / "triage" / "linear"
@@ -453,6 +488,7 @@ def apply(args, rows: list[dict]) -> None:
             'exists, set "issue" to its issue id and "confirmed" to true in filed.jsonl; when it does not, delete '
             "the line. Then re-run."
         )
+    preflight(out, rows, load_ledger(ledger))
     for pending in [r for r in load_ledger(ledger) if r.get("attach_pending")]:
         archive = out / f"{pending['finding']}-evidence.zip"
         if not archive.is_file():

@@ -93,12 +93,15 @@ python3 -I $S/linear_issues.py --run-dir $RUN --meta $M --priority urgent --prio
 python3 -I $S/linear_issues.py --run-dir $RUN --meta $M --priority urgent --priority high --confirmed-only --apply
 # after triage: everything not yet filed
 python3 -I $S/linear_issues.py --run-dir $RUN --meta $M
-python3 -I $RUN/src/scripts/rc/scan_secrets.py $RUN/triage/linear/*.md \
-  && python3 -I $S/linear_issues.py --run-dir $RUN --meta $M --apply
+python3 -I $S/linear_issues.py --run-dir $RUN --meta $M --apply
 ```
 
-Review the printed plan and a few rendered bodies before `--apply`, and scan
-every body and zip for secrets. Each child carries: a header naming the
+Review the printed plan and a few rendered bodies before `--apply`. Before any
+Linear write, `--apply` scans every body it is about to send and every file in
+every evidence zip with `scripts/rc/scan_secrets.py` and stops on a hit; it
+renders the bodies again from the run's files, so fix a hit in the source
+finding or evidence, never in the rendered body. A finding triage marked
+`status: duplicate` is filed only as a comment on its mapped issue. Each child carries: a header naming the
 finding, candidate, baseline, parent and release; a summary; a fact table
 (class, severity, release-blocking, status with reproduction count, baseline
 result, surface and route, persona, charter); steps, expected and actual; the
