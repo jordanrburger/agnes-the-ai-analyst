@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import math
 import re
 import secrets
@@ -8,6 +9,8 @@ from xml.etree.ElementTree import Element
 
 from defusedxml import ElementTree as SafeET  # type: ignore[import-untyped]
 from defusedxml.common import DefusedXmlException  # type: ignore[import-untyped]
+
+log = logging.getLogger(__name__)
 
 SVG_NS = "http://www.w3.org/2000/svg"
 MAX_BYTES = 60_000
@@ -120,7 +123,7 @@ TRANSFORM_ARGS = {"translate": (1, 2), "scale": (1, 2), "rotate": (1, 3), "matri
 
 
 class DiagramRejected(ValueError):
-    pass
+    parser_detail: str | None = None
 
 
 def _reject(reason: str) -> DiagramRejected:
@@ -367,7 +370,11 @@ def _parse(text: str) -> Element:
         return SafeET.fromstring(body.encode("utf-8"), forbid_dtd=True, forbid_entities=True, forbid_external=True)
     except DefusedXmlException:
         raise _reject("the diagram contained a declaration that is not allowed") from None
-    except (SafeET.ParseError, ValueError, UnicodeError, RecursionError):
+    except SafeET.ParseError as exc:
+        rejected = _reject("the diagram is not well-formed SVG")
+        rejected.parser_detail = str(exc)
+        raise rejected from None
+    except (ValueError, UnicodeError, RecursionError):
         raise _reject("the diagram is not well-formed SVG") from None
 
 
@@ -509,8 +516,17 @@ def clean_caption(text: object) -> str:
 
 
 def build_figure(caption: object, svg: str, *, prefix: str | None = None) -> str:
-    cleaned = clean_caption(caption)
-    body = sanitize_svg(svg, prefix=prefix)
+    try:
+        cleaned = clean_caption(caption)
+        body = sanitize_svg(svg, prefix=prefix)
+    except DiagramRejected as exc:
+        log.warning(
+            "diagram rejected: reason=%s parser=%s svg_bytes=%d",
+            exc,
+            exc.parser_detail,
+            len(svg.encode("utf-8", "replace")) if isinstance(svg, str) else -1,
+        )
+        raise
     return (
         '<figure class="agnes-diagram" data-agnes-diagram="1">'
         f"<figcaption>{_escape_text(cleaned)}</figcaption>{body}</figure>"
