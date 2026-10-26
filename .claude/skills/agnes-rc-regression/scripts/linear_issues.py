@@ -403,6 +403,17 @@ def plan(args) -> list[dict]:
             if len(done) != len(members) or len({already[m] for m in members}) != 1:
                 print(f"merge group {members}: {done} already filed separately; not filed again", file=sys.stderr)
             continue
+        unclassified = [
+            fid
+            for fid in members
+            if fid not in plain_all
+            and eligible(
+                fid, all_findings.get(fid), None, SimpleNamespace(priority=None, confirmed_only=args.confirmed_only)
+            )
+        ]
+        if args.priority and unclassified:
+            deferred.extend(unclassified)
+            continue
         if not any(eligible(fid, all_findings.get(fid), plain_all.get(fid), args) for fid in members):
             continue
         unmapped.extend(fid for fid in members if fid not in mapping)
