@@ -1485,6 +1485,7 @@ def table_policy_preview(
     rows_visible = body.get("rows_visible", 0)
     rows_total = body.get("rows_total", 0)
     typer.echo(f"Preview for {table_id}: {rows_visible} of {rows_total} row(s) visible")
+    _echo_policy_preview_native_execution(body)
 
     columns = body.get("columns") or []
     if columns:
@@ -1518,6 +1519,23 @@ def table_policy_preview(
         )
 
 
+def _echo_policy_preview_native_execution(body: dict) -> None:
+    native = body.get("native_execution")
+    if not native:
+        return
+    jobs = native.get("job_ids") or []
+    method = native.get("sample_method")
+    sample = f", sample: {method}" if method else ""
+    if method == "tablesample" and native.get("sample_percent") is not None:
+        sample += f" {native['sample_percent']:g}%"
+    typer.echo(
+        f"  ran on {native.get('dialect')}: ~{native.get('estimated_bytes', 0):,} bytes estimated, "
+        f"{native.get('bytes_billed', 0):,} bytes billed, {len(jobs)} job(s){sample}"
+    )
+    if jobs:
+        typer.echo(f"  jobs: {', '.join(jobs)}")
+
+
 def _render_policy_preview_matrix(table_id: str, body: dict) -> None:
     """Human-readable render for `POST .../policy/preview-matrix` (design
     doc §13.1, issue #2147) — a compact table of persona -> rows visible /
@@ -1532,6 +1550,7 @@ def _render_policy_preview_matrix(table_id: str, body: dict) -> None:
     personas = body.get("personas") or []
     rows_total = body.get("rows_total", 0)
     typer.echo(f"Persona matrix for {table_id} ({len(personas)} persona(s), {rows_total} row(s) total):")
+    _echo_policy_preview_native_execution(body)
     for persona in personas:
         hidden = persona.get("hidden_columns") or []
         masked = persona.get("masked_columns") or []

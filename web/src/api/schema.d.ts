@@ -57167,6 +57167,24 @@ export interface components {
             /** Rows Visible */
             rows_visible?: number | null;
         };
+        /** PolicyNativeExecution */
+        PolicyNativeExecution: {
+            /** Bytes Billed */
+            bytes_billed: number;
+            /** Dialect */
+            dialect: string;
+            /** Estimated Bytes */
+            estimated_bytes: number;
+            /**
+             * Job Ids
+             * @default []
+             */
+            job_ids: string[];
+            /** Sample Method */
+            sample_method?: string | null;
+            /** Sample Percent */
+            sample_percent?: number | null;
+        };
         /** PolicyPreviewColumn */
         PolicyPreviewColumn: {
             /**
@@ -57194,6 +57212,7 @@ export interface components {
             groups: components["schemas"]["PolicyGroupPreview"][];
             /** Mapping Warning */
             mapping_warning?: string | null;
+            native_execution?: components["schemas"]["PolicyNativeExecution"] | null;
             /** Rows Total */
             rows_total?: number | null;
         };
@@ -57259,6 +57278,7 @@ export interface components {
             columns: components["schemas"]["PolicyPreviewColumn"][];
             /** Mapping Warning */
             mapping_warning?: string | null;
+            native_execution?: components["schemas"]["PolicyNativeExecution"] | null;
             /** Rows Total */
             rows_total?: number | null;
             /** Rows Visible */
