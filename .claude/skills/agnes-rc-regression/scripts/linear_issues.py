@@ -178,7 +178,7 @@ def issue_body(
         "",
         (
             f"Personas are roles, not real accounts (the run's `{meta['prefix']}*` users are removed at the end of "
-            "the run): admin = an Agnes admin; analyst_a / analyst_b = plain members with the chat grant; viewer = "
+            "the run): admin = an Agnes admin; analyst_a = a member of group A, which holds the chat grant and the sales data package; analyst_b = a member of group B, without those grants; viewer = "
             "a member without write grants; uiadmin = a local password admin; anon = no session."
         ),
         "",
