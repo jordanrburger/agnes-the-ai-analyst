@@ -489,13 +489,16 @@ def test_a_step_retries_as_attempts_a_deputy_event_notifies_the_owner_and_a_run_
     assert [runs.begin_step_attempt(step["id"]) for _ in range(3)] == [1, 2, None]
     assert runs.complete_step(step["id"], "succeeded", None, {"comments": []}, "d")
 
-    seeded = _running_run(
-        activation, trigger_kind="rerun", trigger_key="debug-1", seeded_from_run_id=source["id"], mode="test"
+    seeded, _ = workflows.start_seeded_test_run(
+        user={"id": OWNER}, activation_id=activation["id"], seed_run_id=source["id"], trigger_key="debug-1"
     )
     assert seeded["seeded_from_run_id"] == source["id"]
-    assert runs.seed_outputs(seeded["id"]) == {step["invocation_key"]: {"comments": []}}
-    assert runs.seed_output(seeded["id"], step["invocation_key"]) == {"comments": []}
-    assert runs.seed_outputs(source["id"]) == {}
+    assert workflows.read_seed_outputs(user={"id": OWNER}, run_id=seeded["id"]) == {
+        step["invocation_key"]: {"comments": []}
+    }
+    with pytest.raises(E.SeedNotAllowed):
+        workflows.read_seed_outputs(user={"id": THIRD}, run_id=seeded["id"])
+    assert workflows.read_seed_outputs(user={"id": OWNER}, run_id=source["id"]) == {}
 
     with patch("app.notifications.publish_notification") as publish:
         event = record_deputy_operation(artifact_id=saved["artifact_id"], deputy_user_id=OTHER, action="pause")
@@ -503,34 +506,35 @@ def test_a_step_retries_as_attempts_a_deputy_event_notifies_the_owner_and_a_run_
     assert workflow_authority_repo().deputy_events(saved["artifact_id"])[0]["id"] == event
 
 
-def test_a_seeded_run_must_be_a_test_run_of_the_same_workflow_started_by_someone_who_may_read_the_seed(svc):
+def test_a_seeded_run_is_a_test_run_of_the_same_workflow_started_through_a_service_checked_grant(svc):
     from src.repositories import workflow_runs_repo
+    from src.workflows.grants import SeedGrant
 
     runs = workflow_runs_repo()
     saved, other = _save(svc), _save(svc)
     activation, other_activation = _activate(saved), _activate(other)
     source = _running_run(activation)
-    kwargs = {"trigger_kind": "rerun", "seeded_from_run_id": source["id"]}
-    with pytest.raises(E.SeedNotAllowed):
-        _running_run(activation, trigger_key="a", **kwargs)
-    with pytest.raises(E.SeedNotAllowed):
-        _running_run(other_activation, trigger_key="b", mode="test", **kwargs)
-    with pytest.raises(E.SeedNotAllowed):
-        _running_run(activation, trigger_key="c", mode="test", seed_reader_user_id=THIRD, **kwargs)
-    with pytest.raises(E.SeedNotAllowed):
-        _running_run(activation, trigger_key="e", mode="test", initiator_user_id=OWNER, **kwargs)
-    ok = _running_run(activation, trigger_key="d", mode="test", seed_reader_user_id=OWNER, **kwargs)
-    assert runs.seed_outputs(ok["id"]) == {}
 
-    stranger = {"id": THIRD}
     with pytest.raises(E.SeedNotAllowed):
-        workflows.start_seeded_test_run(
-            user=stranger, activation_id=activation["id"], seed_run_id=source["id"], trigger_key="f"
+        runs.create_seeded_test_run(
+            grant="OWNER", activation_id=activation["id"], seed_run_id=source["id"], trigger_key="a"
         )
+    owner_grant = SeedGrant.from_principal({"id": OWNER}, saved["artifact_id"])
+    with pytest.raises(E.SeedNotAllowed):
+        runs.create_seeded_test_run(
+            grant=owner_grant, activation_id=other_activation["id"], seed_run_id=source["id"], trigger_key="b"
+        )
+    with pytest.raises(E.SeedNotAllowed):
+        SeedGrant.from_principal({"id": THIRD}, saved["artifact_id"])
+
     started, _ = workflows.start_seeded_test_run(
         user={"id": OWNER}, activation_id=activation["id"], seed_run_id=source["id"], trigger_key="g"
     )
     assert (started["mode"], started["seeded_from_run_id"]) == ("test", source["id"])
+    with pytest.raises(E.SeedNotAllowed):
+        workflows.start_seeded_test_run(
+            user={"id": THIRD}, activation_id=activation["id"], seed_run_id=source["id"], trigger_key="h"
+        )
 
 
 def test_cancelling_a_run_marks_an_in_flight_call_unknown_and_a_late_result_cannot_undo_it(svc):
@@ -847,7 +851,7 @@ def test_validation_does_not_reveal_a_workflow_the_caller_cannot_open(svc):
     assert owner.valid, [i.public() for i in owner.errors]
 
 
-def test_cancel_and_claim_racing_on_one_run_never_deadlock(svc):
+def test_cancel_claim_and_result_racing_on_one_run_never_deadlock(svc):
     from src.repositories import workflow_dispatch_repo, workflow_runs_repo
 
     dispatch, runs = workflow_dispatch_repo(), workflow_runs_repo()
@@ -862,6 +866,19 @@ def test_cancel_and_claim_racing_on_one_run_never_deadlock(svc):
         except sa.exc.DBAPIError as exc:
             errors.append(exc)
 
+    def record(attempt_id: str) -> None:
+        try:
+            dispatch.record_result(attempt_id, "unknown")
+        except sa.exc.DBAPIError as exc:
+            errors.append(exc)
+
+    def reconcile_later(invocation_id: str) -> None:
+        try:
+            for attempt in dispatch.list_attempts(invocation_id):
+                dispatch.mark_sent(attempt["id"])
+        except sa.exc.DBAPIError as exc:
+            errors.append(exc)
+
     def cancel(run_id: str) -> None:
         try:
             runs.request_cancel(run_id)
@@ -871,8 +888,12 @@ def test_cancel_and_claim_racing_on_one_run_never_deadlock(svc):
     for index in range(12):
         run = _running_run(activation, trigger_key=f"slot-{index}")
         invocations = [_plan(run, f"k{n}")[0]["id"] for n in range(3)]
-        threads = [threading.Thread(target=claim, args=(i,)) for i in invocations]
+        in_flight = dispatch.claim_attempt(invocations[0], worker="w0")
+        dispatch.mark_sent(in_flight["id"])
+        threads = [threading.Thread(target=claim, args=(i,)) for i in invocations[1:]]
         threads.append(threading.Thread(target=cancel, args=(run["id"],)))
+        threads.append(threading.Thread(target=record, args=(in_flight["id"],)))
+        threads.append(threading.Thread(target=reconcile_later, args=(invocations[0],)))
         [t.start() for t in threads]
         [t.join() for t in threads]
     assert errors == []

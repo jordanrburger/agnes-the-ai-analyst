@@ -17,6 +17,7 @@ from src.workflows.errors import (
     WorkflowPaused,
     new_id,
 )
+from src.workflows.grants import SeedGrant
 
 _TERMINAL = ("rejected", "failed", "cancelled", "succeeded")
 
@@ -61,15 +62,50 @@ class WorkflowRunsPgRepository:
         trigger_key: str | None,
         mode: str = "live",
         budget_cap_usd: Decimal | None = None,
-        seeded_from_run_id: str | None = None,
-        seed_reader_user_id: str | None = None,
+    ) -> tuple[dict[str, Any], bool]:
+        return self._create_root_run(
+            activation_id=activation_id,
+            initiator_user_id=initiator_user_id,
+            trigger_kind=trigger_kind,
+            trigger_key=trigger_key,
+            mode=mode,
+            budget_cap_usd=budget_cap_usd,
+        )
+
+    def create_seeded_test_run(
+        self, *, grant: SeedGrant, activation_id: str, seed_run_id: str, trigger_key: str
+    ) -> tuple[dict[str, Any], bool]:
+        if not isinstance(grant, SeedGrant):
+            raise SeedNotAllowed("a seeded run needs a grant issued for the authenticated caller")
+        return self._create_root_run(
+            activation_id=activation_id,
+            initiator_user_id=grant.reader_user_id,
+            trigger_kind="rerun",
+            trigger_key=trigger_key,
+            mode="test",
+            budget_cap_usd=None,
+            seed_run_id=seed_run_id,
+            grant=grant,
+        )
+
+    def _create_root_run(
+        self,
+        *,
+        activation_id: str,
+        initiator_user_id: str | None,
+        trigger_kind: str,
+        trigger_key: str | None,
+        mode: str,
+        budget_cap_usd: Decimal | None,
+        seed_run_id: str | None = None,
+        grant: SeedGrant | None = None,
     ) -> tuple[dict[str, Any], bool]:
         run_id = new_id("wfr")
         try:
             with self._engine.begin() as conn:
                 activation = self._runnable_activation(conn, activation_id)
-                if seeded_from_run_id is not None:
-                    self._check_seed(conn, seeded_from_run_id, activation, mode, seed_reader_user_id)
+                if seed_run_id is not None and grant is not None:
+                    self._check_seed(conn, seed_run_id, activation, grant)
                 conn.execute(
                     sa.text(
                         "INSERT INTO workflow_runs (id, root_run_id, depth, artifact_id, activation_id, owner_user_id, "
@@ -88,7 +124,7 @@ class WorkflowRunsPgRepository:
                         "key": trigger_key,
                         "epoch": activation["authority_epoch"],
                         "cap": budget_cap_usd,
-                        "seeded": seeded_from_run_id,
+                        "seeded": seed_run_id,
                     },
                 )
         except IntegrityError:
@@ -103,32 +139,17 @@ class WorkflowRunsPgRepository:
         return created, True
 
     @staticmethod
-    def _check_seed(
-        conn: Connection, seed_run_id: str, activation: dict[str, Any], mode: str, starter: str | None
-    ) -> None:
-        if mode != "test":
-            raise SeedNotAllowed("only a test run may start from the saved outputs of another run")
+    def _check_seed(conn: Connection, seed_run_id: str, activation: dict[str, Any], grant: SeedGrant) -> None:
         seed = (
             conn.execute(
-                sa.text("SELECT artifact_id, owner_user_id, initiator_user_id FROM workflow_runs WHERE id = :id"),
+                sa.text("SELECT artifact_id FROM workflow_runs WHERE id = :id"),
                 {"id": seed_run_id},
             )
             .mappings()
             .first()
         )
-        if seed is None or seed["artifact_id"] != activation["artifact_id"]:
+        if seed is None or seed["artifact_id"] != activation["artifact_id"] or grant.artifact_id != seed["artifact_id"]:
             raise SeedNotAllowed("the seed run belongs to another workflow")
-        if starter is None:
-            raise SeedNotAllowed("a seeded run needs a starter")
-        deputy = conn.execute(
-            sa.text(
-                "SELECT 1 FROM workflow_deputies WHERE artifact_id = :a AND deputy_user_id = :u "
-                "AND ends_at > clock_timestamp()"
-            ),
-            {"a": seed["artifact_id"], "u": starter},
-        ).first()
-        if starter not in (seed["owner_user_id"], seed["initiator_user_id"]) and deputy is None:
-            raise SeedNotAllowed("the starter may not read the seed run")
 
     def create_child_run(
         self, *, parent_run_id: str, parent_invocation_key: str, activation_id: str
@@ -251,6 +272,13 @@ class WorkflowRunsPgRepository:
 
     def request_cancel(self, run_id: str) -> int:
         with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "SELECT id FROM workflow_runs WHERE root_run_id = "
+                    "(SELECT root_run_id FROM workflow_runs WHERE id = :id) ORDER BY id FOR UPDATE"
+                ),
+                {"id": run_id},
+            ).all()
             conn.execute(
                 sa.text(
                     "SELECT id FROM workflow_invocations WHERE root_run_id = "
@@ -378,17 +406,20 @@ class WorkflowRunsPgRepository:
             ).first()
         return int(row[0]) if row else None
 
-    def seed_output(self, run_id: str, invocation_key: str) -> dict[str, Any] | None:
-        return self.seed_outputs(run_id).get(invocation_key)
+    def seed_output(self, run_id: str, invocation_key: str, *, grant: SeedGrant) -> dict[str, Any] | None:
+        return self.seed_outputs(run_id, grant=grant).get(invocation_key)
 
-    def seed_outputs(self, run_id: str) -> dict[str, Any]:
+    def seed_outputs(self, run_id: str, *, grant: SeedGrant) -> dict[str, Any]:
+        if not isinstance(grant, SeedGrant):
+            raise SeedNotAllowed("reading a seed run needs a grant issued for the authenticated caller")
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
                     "SELECT s.invocation_key, s.output FROM workflow_runs r "
                     "JOIN workflow_step_runs s ON s.run_id = r.seeded_from_run_id "
-                    "WHERE r.id = :run AND r.mode = 'test' AND s.state = 'succeeded' AND s.output IS NOT NULL"
+                    "WHERE r.id = :run AND r.artifact_id = :artifact AND r.mode = 'test' "
+                    "AND s.state = 'succeeded' AND s.output IS NOT NULL"
                 ),
-                {"run": run_id},
+                {"run": run_id, "artifact": grant.artifact_id},
             )
             return {key: output for key, output in rows}

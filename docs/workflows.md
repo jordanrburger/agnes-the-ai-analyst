@@ -179,7 +179,7 @@ repositories already enforce.
 |---|---|
 | Activation of one workflow | Serialized by a row lock on `workflows`; the caller states the active activation it saw and the epoch, and loses with `activation_conflict` or `epoch_mismatch` otherwise; one active activation per workflow is also a unique index |
 | Saving a version | Serialized by the Artifact version allocator; `require_head` refuses a stale base with `409` |
-| Dispatch claim | Row locks on the invocation (update), run and workflow (share) |
+| Dispatch claim, result, mark-sent, reconcile, cancel | One global lock order everywhere: the runs of the chain (by id) and their workflows, then the invocation, then the attempt and its receipt. A claim shares the locks of the whole parent chain; a cancel locks the whole run tree before its invocations and attempts, so no pair of these can wait on each other |
 | Budget | Advisory lock per root run |
 | Version, workflow, artifact | A version that was ever activated is never deleted; a workflow that was activated is never purged; trashing only pauses |
 | Runs | Retained as evidence; deleting a root run removes its whole tree (steps, invocations, attempts, receipts, approvals, reservations) by cascade. The retention period is a setting of the engine release |

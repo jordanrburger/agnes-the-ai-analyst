@@ -345,25 +345,28 @@ def list_workflows(user: Any, limit: int = 200) -> list[dict[str, Any]]:
 def start_seeded_test_run(
     *, user: Any, activation_id: str, seed_run_id: str, trigger_key: str
 ) -> tuple[dict[str, Any], bool]:
-    from app.artifacts.access import at_least, effective_level, human_id
-    from src.repositories import artifacts_repo, workflow_activations_repo, workflow_runs_repo
+    from src.repositories import workflow_activations_repo, workflow_runs_repo
     from src.workflows.errors import SeedNotAllowed
+    from src.workflows.grants import SeedGrant
 
     runs = workflow_runs_repo()
     seed = runs.get(seed_run_id)
     activation = workflow_activations_repo().get(activation_id)
     if seed is None or activation is None or seed["artifact_id"] != activation["artifact_id"]:
         raise SeedNotAllowed("the seed run belongs to another workflow")
-    artifact = artifacts_repo().get(seed["artifact_id"])
-    if artifact is None or not at_least(effective_level(user, artifact), "manage"):
-        raise SeedNotAllowed("only an Editor of the workflow may start from a saved run")
-    starter = human_id(user)
-    return runs.create_root_run(
-        activation_id=activation_id,
-        initiator_user_id=starter,
-        trigger_kind="rerun",
-        trigger_key=trigger_key,
-        mode="test",
-        seeded_from_run_id=seed_run_id,
-        seed_reader_user_id=starter,
+    grant = SeedGrant.from_principal(user, seed["artifact_id"])
+    return runs.create_seeded_test_run(
+        grant=grant, activation_id=activation_id, seed_run_id=seed_run_id, trigger_key=trigger_key
     )
+
+
+def read_seed_outputs(*, user: Any, run_id: str) -> dict[str, Any]:
+    from src.repositories import workflow_runs_repo
+    from src.workflows.errors import SeedNotAllowed
+    from src.workflows.grants import SeedGrant
+
+    runs = workflow_runs_repo()
+    run = runs.get(run_id)
+    if run is None:
+        raise SeedNotAllowed("no such run")
+    return runs.seed_outputs(run_id, grant=SeedGrant.from_principal(user, run["artifact_id"]))

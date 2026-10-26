@@ -27,6 +27,34 @@ _UNKEYED_ATTEMPTS = 1
 _RETRYABLE_ATTEMPTS = 3
 
 
+def _lock_runs_shared(conn: Any, run_ids: list[str]) -> None:
+    conn.execute(
+        sa.text("SELECT id FROM workflow_runs WHERE id = ANY(CAST(:ids AS VARCHAR[])) ORDER BY id FOR SHARE"),
+        {"ids": run_ids},
+    ).all()
+    conn.execute(
+        sa.text(
+            "SELECT artifact_id FROM workflows WHERE artifact_id IN (SELECT artifact_id FROM workflow_runs "
+            "WHERE id = ANY(CAST(:ids AS VARCHAR[]))) ORDER BY artifact_id FOR SHARE"
+        ),
+        {"ids": run_ids},
+    ).all()
+
+
+def _lock_invocation_path(conn: Any, invocation_id: str) -> Any:
+    run_id = conn.execute(
+        sa.text("SELECT run_id FROM workflow_invocations WHERE id = :id"), {"id": invocation_id}
+    ).scalar()
+    if run_id is None:
+        raise WorkflowError("no such invocation")
+    _lock_runs_shared(conn, [run_id])
+    return (
+        conn.execute(sa.text("SELECT * FROM workflow_invocations WHERE id = :id FOR UPDATE"), {"id": invocation_id})
+        .mappings()
+        .one()
+    )
+
+
 def _row(mapping: Any) -> dict[str, Any] | None:
     return dict(mapping) if mapping is not None else None
 
@@ -117,14 +145,15 @@ class WorkflowDispatchPgRepository:
     def claim_attempt(self, invocation_id: str, *, worker: str, approval_ids: tuple[str, ...] = ()) -> dict[str, Any]:
         attempt_id = new_id("wfp")
         with self._engine.begin() as conn:
-            inv = (
+            head = (
                 conn.execute(
-                    sa.text("SELECT * FROM workflow_invocations WHERE id = :id FOR UPDATE"), {"id": invocation_id}
+                    sa.text("SELECT run_id, root_run_id FROM workflow_invocations WHERE id = :id"),
+                    {"id": invocation_id},
                 )
                 .mappings()
                 .first()
             )
-            if inv is None:
+            if head is None:
                 raise WorkflowError("no such invocation")
             chain_ids = [
                 row[0]
@@ -134,20 +163,17 @@ class WorkflowDispatchPgRepository:
                         "UNION ALL SELECT r.id, r.parent_run_id FROM workflow_runs r "
                         "JOIN chain c ON r.id = c.parent_run_id) SELECT id FROM chain"
                     ),
-                    {"run": inv["run_id"]},
+                    {"run": head["run_id"]},
                 )
             ]
-            conn.execute(
-                sa.text("SELECT 1 FROM workflow_runs WHERE id = ANY(CAST(:ids AS VARCHAR[])) FOR SHARE"),
-                {"ids": chain_ids},
-            ).all()
-            conn.execute(
-                sa.text(
-                    "SELECT 1 FROM workflows WHERE artifact_id IN (SELECT artifact_id FROM workflow_runs "
-                    "WHERE id = ANY(CAST(:ids AS VARCHAR[]))) FOR SHARE"
-                ),
-                {"ids": chain_ids},
-            ).all()
+            _lock_runs_shared(conn, chain_ids)
+            inv = (
+                conn.execute(
+                    sa.text("SELECT * FROM workflow_invocations WHERE id = :id FOR UPDATE"), {"id": invocation_id}
+                )
+                .mappings()
+                .one()
+            )
             gates = (
                 conn.execute(
                     sa.text(
@@ -164,13 +190,7 @@ class WorkflowDispatchPgRepository:
                 .all()
             )
             gate = next(g for g in gates if g["id"] == inv["run_id"])
-            root_cancelled = conn.execute(
-                sa.text("SELECT cancel_requested_at FROM workflow_runs WHERE id = :root FOR SHARE"),
-                {"root": inv["root_run_id"]},
-            ).scalar()
-            if root_cancelled is not None or any(
-                g["cancel_requested_at"] is not None or g["run_state"] == "cancelled" for g in gates
-            ):
+            if any(g["cancel_requested_at"] is not None or g["run_state"] == "cancelled" for g in gates):
                 raise RunCancelled("the run is being cancelled")
             if gate["run_state"] != "running":
                 raise ActivationInactive(f"the run is {gate['run_state']}, not running")
@@ -267,6 +287,12 @@ class WorkflowDispatchPgRepository:
 
     def mark_sent(self, attempt_id: str) -> bool:
         with self._engine.begin() as conn:
+            invocation_id = conn.execute(
+                sa.text("SELECT invocation_id FROM workflow_attempts WHERE id = :id"), {"id": attempt_id}
+            ).scalar()
+            if invocation_id is None:
+                return False
+            _lock_invocation_path(conn, invocation_id)
             row = conn.execute(
                 sa.text(
                     "UPDATE workflow_attempts SET state = 'sent', sent_at = CURRENT_TIMESTAMP "
@@ -296,6 +322,12 @@ class WorkflowDispatchPgRepository:
         if outcome not in _RESULT_STATES:
             raise WorkflowError(f"unknown outcome {outcome!r}")
         with self._engine.begin() as conn:
+            owner_invocation = conn.execute(
+                sa.text("SELECT invocation_id FROM workflow_attempts WHERE id = :id"), {"id": attempt_id}
+            ).scalar()
+            if owner_invocation is None:
+                raise WorkflowError("no such attempt")
+            _lock_invocation_path(conn, owner_invocation)
             attempt = (
                 conn.execute(sa.text("SELECT * FROM workflow_attempts WHERE id = :id FOR UPDATE"), {"id": attempt_id})
                 .mappings()
@@ -359,6 +391,12 @@ class WorkflowDispatchPgRepository:
         if to_state not in _RECONCILED_STATES:
             raise WorkflowError(f"cannot reconcile to {to_state!r}")
         with self._engine.begin() as conn:
+            owner_invocation = conn.execute(
+                sa.text("SELECT invocation_id FROM workflow_receipts WHERE id = :id"), {"id": receipt_id}
+            ).scalar()
+            if owner_invocation is None:
+                return None
+            _lock_invocation_path(conn, owner_invocation)
             receipt = (
                 conn.execute(sa.text("SELECT * FROM workflow_receipts WHERE id = :id FOR UPDATE"), {"id": receipt_id})
                 .mappings()
