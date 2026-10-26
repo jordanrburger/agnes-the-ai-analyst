@@ -1427,7 +1427,10 @@ def _open_agent_session(slug: str, *, new: bool) -> tuple[str, bool, None] | tup
     result = _open_agent_session_once(slug, new=new)
     err = result[2]
     if err is not None and agent_not_found_access_hint(err[0], err[1]) is not None:
-        resolved = resolve_agent_ref(slug)
+        try:
+            resolved = resolve_agent_ref(slug)
+        except typer.Exit:
+            return result
         if resolved != slug:
             return _open_agent_session_once(resolved, new=new)
     return result
