@@ -10,6 +10,7 @@ import pytest
 import yaml
 
 import cli.commands.global_scope as gs_module
+from cli.lib import user_scope
 from tests._cli import CliRunner
 from tests._marketplace_clone import use_clone
 
@@ -111,8 +112,8 @@ def test_enable_converges_all_artifacts(env):
     cfg = json.loads(env["settings"].read_text(encoding="utf-8"))
     cmds = [h["command"] for entry in cfg["hooks"]["SessionStart"] for h in entry["hooks"]]
     assert cmds == [
-        gs_module.GLOBAL_UPDATE_HOOK_CMD,
-        gs_module.GLOBAL_CONTEXT_HOOK_CMD,
+        user_scope.GLOBAL_UPDATE_HOOK_CMD,
+        user_scope.GLOBAL_CONTEXT_HOOK_CMD,
     ], "update + context hooks installed by default (spec §13.2)"
     conf = yaml.safe_load((env["cfg_dir"] / "config.yaml").read_text(encoding="utf-8"))
     assert conf["global_scope"] is True and conf["global_hook"] is True
