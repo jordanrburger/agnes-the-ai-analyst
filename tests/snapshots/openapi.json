@@ -37874,7 +37874,7 @@
             "type": "integer"
           },
           "type": {
-            "description": "What was left out: data_package, memory_domain, collection, connection, skill, or missing (attached but no longer exists).",
+            "description": "What was left out: data_package, memory_domain, collection, table, connection, skill, or missing (attached but no longer exists).",
             "title": "Type",
             "type": "string"
           }
@@ -48017,6 +48017,14 @@
             ],
             "title": "External Key"
           },
+          "external_key_history": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "External Key History",
+            "type": "array"
+          },
           "external_replies_closed": {
             "default": false,
             "title": "External Replies Closed",
@@ -48084,6 +48092,11 @@
               }
             ],
             "title": "Removed Attachment Ids"
+          },
+          "replies_open": {
+            "default": true,
+            "title": "Replies Open",
+            "type": "boolean"
           },
           "resolution_note": {
             "anyOf": [
@@ -48358,6 +48371,14 @@
               }
             ],
             "title": "External Key"
+          },
+          "external_key_history": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "External Key History",
+            "type": "array"
           },
           "external_replies_closed": {
             "default": false,

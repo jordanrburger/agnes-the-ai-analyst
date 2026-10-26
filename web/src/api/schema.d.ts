@@ -46258,7 +46258,7 @@ export interface components {
             count: number;
             /**
              * Type
-             * @description What was left out: data_package, memory_domain, collection, connection, skill, or missing (attached but no longer exists).
+             * @description What was left out: data_package, memory_domain, collection, table, connection, skill, or missing (attached but no longer exists).
              */
             type: string;
         };
@@ -49907,6 +49907,11 @@ export interface components {
             /** External Key */
             external_key?: string | null;
             /**
+             * External Key History
+             * @default []
+             */
+            external_key_history: string[];
+            /**
              * External Replies Closed
              * @default false
              */
@@ -49935,6 +49940,11 @@ export interface components {
             page_url?: string | null;
             /** Removed Attachment Ids */
             removed_attachment_ids?: string[] | null;
+            /**
+             * Replies Open
+             * @default true
+             */
+            replies_open: boolean;
             /** Resolution Note */
             resolution_note?: string | null;
             /** Resolved At */
@@ -50021,6 +50031,11 @@ export interface components {
             external_filed_at?: string | null;
             /** External Key */
             external_key?: string | null;
+            /**
+             * External Key History
+             * @default []
+             */
+            external_key_history: string[];
             /**
              * External Replies Closed
              * @default false

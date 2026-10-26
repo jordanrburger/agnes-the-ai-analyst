@@ -286,6 +286,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("knowledge_repository", "enabled"),
         (StatusProbe("analyst_a", "/api/me/knowledge-repository", (404,), (200, 403)),),
     ),
+    "issue_reply_follow_up": SweptFlag(("features", "issue_reply_follow_up")),
     "knowledge_search_relevance_floor": SweptFlag(("features", "knowledge_search_relevance_floor")),
     "library_knowledge_map": SweptFlag(("features", "library_knowledge_map")),
     "marketplace_manifest_dir": SweptFlag(("features", "marketplace_manifest_dir")),
