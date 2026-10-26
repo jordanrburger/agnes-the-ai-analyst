@@ -4921,6 +4921,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "retries it. Read on every call, so a save applies without a restart."
             ),
         },
+        "execution": {
+            "kind": "object",
+            "hint": "Bounds on what an agent's owner may set in its execution profile.",
+            "fields": {
+                "max_run_minutes_ceiling": {
+                    "kind": "int",
+                    "default": 30,
+                    "hint": (
+                        "Most minutes an agent's execution profile may set as max_run_minutes, how long one "
+                        "agent API, schedule or trigger run may take (scout_runtime). Default 30, the instance's "
+                        "existing run wait; 60 suits Scout Runs. A lower value clamps saved profiles at their "
+                        "next run. Read on every run, so a save applies without a restart."
+                    ),
+                },
+            },
+        },
         "agent_run_cancel_teardown_deadline_seconds": {
             "kind": "int",
             "default": 20,

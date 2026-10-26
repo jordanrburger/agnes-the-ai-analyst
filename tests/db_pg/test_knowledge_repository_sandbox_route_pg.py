@@ -154,6 +154,20 @@ def test_a_slack_direct_message_cannot_clone_the_private_notes(world):
     assert response.json()["detail"]["code"] == "knowledge_repository_private_notes_excluded"
 
 
+def test_a_conversation_lease_becomes_the_runs_once_a_run_starts(world):
+    from src.knowledge_repository import sandbox_route
+
+    ticket, session_id = _ticket("analyst@test.com", "cos")
+    assert world.client.post(f"{ROUTE}/lease", headers={"Authorization": f"Bearer {ticket}"}).status_code == 201
+    assert world.client.get(LEASE, headers=_bearer(world.owner)).json()["holder_ref"] == f"agnes:{session_id}"
+
+    _open_run("run_scout0004", session_id, status="queued")
+    assert sandbox_route.ends_on_crash(session_id)
+    status, body, _head = _push(world, ticket, ZERO, "after-run-start")
+    assert status == 200 and b"ok refs/heads/main" in body, body
+    assert world.client.get(LEASE, headers=_bearer(world.owner)).json()["holder_ref"] == "agnes:run_scout0004"
+
+
 def test_the_server_holder_prefix_is_reserved(world):
     response = world.client.post(
         LEASE,

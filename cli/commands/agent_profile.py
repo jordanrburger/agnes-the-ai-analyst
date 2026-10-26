@@ -158,8 +158,8 @@ def profile_set(
 
     agent_id = _agent_id(slug)
     if clear:
-        body: dict[str, Any] = {"sandbox_template": None, "egress_allow": [], "max_turns": None,
-                                "tool_timeout_s": None, "run_budget_usd": None, "max_run_minutes": None}  # fmt: skip
+        body: dict[str, Any] = {field: None for field in _FIELDS}
+        body["egress_allow"] = []
     else:
         current = _get(agent_id).get("profile") or {}
         body = {k: current.get(k) for k in _FIELDS}

@@ -100,6 +100,10 @@ def _held_ref(owner: SandboxOwner) -> str | None:
 
 def hold(owner: SandboxOwner) -> bool:
     primary, label, held = _own_holder(owner)
+    if held is not None and held != primary and lease.move_server_hold(
+        owner.user_id, from_ref=held, to_ref=primary, holder_label=label
+    ):
+        held = primary
     state = lease.hold_for_server(owner.user_id, holder_ref=held or primary, holder_label=label)
     if held is None:
         _audit(owner.user_id, "knowledge_repository.lease_acquired", {"generation": state["generation"]})
@@ -148,8 +152,10 @@ def ends_on_crash(session_id: str) -> bool:
         if not enabled():
             return False
         owner = _owner_of_session(session_id)
-        held = _held_ref(owner) if owner is not None else None
-        return held is not None and held.startswith(f"{lease.SERVER_HOLDER_PREFIX}run_")
+        if owner is None:
+            return False
+        primary, _label, held = _own_holder(owner)
+        return held is not None and primary.startswith(f"{lease.SERVER_HOLDER_PREFIX}run_")
     except Exception:
         logger.warning("could not read the repository lease of session %s after a crash", session_id, exc_info=True)
         return False

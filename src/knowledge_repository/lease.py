@@ -155,6 +155,30 @@ def release_for_server(user_id: str, *, holder_ref: str) -> bool:
         raise
 
 
+def move_server_hold(user_id: str, *, from_ref: str, to_ref: str, holder_label: str) -> bool:
+    if not to_ref.startswith(SERVER_HOLDER_PREFIX):
+        raise ValueError("a server-held lease names its holder agnes:<run or session id>")
+    try:
+        with _locked(user_id) as locked:
+            lease = locked.lease if locked is not None else None
+            if lease is None or lease.get("holder_ref") != from_ref or not _active(lease, _now()):
+                return False
+            locked.write(
+                holder_kind="agnes",
+                holder_ref=to_ref,
+                holder_label=holder_label,
+                token_hash=str(lease["token_hash"]),
+                generation=int(lease.get("generation") or 0),
+                acquired_at=lease["acquired_at"],
+                expires_at=_now() + settings.lease_ttl(),
+            )
+            return True
+    except sa.exc.OperationalError as exc:
+        if _is_lock_timeout(exc):
+            raise _busy() from exc
+        raise
+
+
 def server_push_refusal(user_id: str, holder_ref: str) -> str | None:
     state = _leases().snapshot(reader=RepositoryReader.owner(user_id))
     if state is None:
