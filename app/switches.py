@@ -2477,6 +2477,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_instruction_history",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-10-25",
+        config_keys=("features", "agent_instruction_history"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Instruction history: an agent's owner sees every earlier version of the agent's instructions (an "
+            "Instruction Revision: who changed it, when, and how) in the Instruction history section of the "
+            "/agents builder, on `agnes agent revisions` and on `/api/v1/agents/{id}/instruction-revisions`, "
+            "and restores one as a new version; nothing is ever deleted. Revisions are recorded whether this is "
+            "on or off, so turning it on shows the full history. Off: the section, the command and the routes "
+            "are closed (`409 agent_instruction_history_disabled`). Postgres only."
+        ),
+    ),
+    Switch(
         name="agnes_private_everywhere",
         purpose="rollout",
         issue=5625,
