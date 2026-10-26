@@ -17,6 +17,38 @@
 <script>
   (function () {
     var el = document.documentElement;
+    try {
+      var mode = el.dataset.lookMode;
+      if (mode !== 'preview' && mode !== 'on') { delete el.dataset.look; return; }
+      var params = new URLSearchParams(window.location.search);
+      var allowed = {
+        look: [/^(next|current)$/, 'agnes-look'],
+        palette: [/^(next|current)$/, 'agnes-palette']
+      };
+      var consumed = false;
+      Object.keys(allowed).forEach(function (name) {
+        var q = params.get(name);
+        if (q === null) { return; }
+        if (allowed[name][0].test(q)) { localStorage.setItem(allowed[name][1], q); }
+        params.delete(name);
+        consumed = true;
+      });
+      if (consumed && window.history && window.history.replaceState) {
+        var rest = params.toString();
+        window.history.replaceState(window.history.state, '', window.location.pathname + (rest ? '?' + rest : '') + window.location.hash);
+      }
+      var choice = localStorage.getItem('agnes-look') || '';
+      document.cookie = 'agnes_look=' + choice + '; path=/; max-age=31536000; samesite=lax';
+      delete el.dataset.look;
+      if (mode === 'on' ? choice !== 'current' : choice === 'next') {
+        el.dataset.look = 'next';
+        var palette = localStorage.getItem('agnes-palette') || 'next';
+        el.dataset.palette = palette;
+      }
+    } catch (_) {}
+  })();
+  (function () {
+    var el = document.documentElement;
     var server = el.dataset.theme || 'blue';             // blue | navy | dark | auto
     var lightTheme = (server === 'dark') ? 'blue' : server;
     var KEY = 'agnes-color-scheme';

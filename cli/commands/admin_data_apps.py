@@ -1,0 +1,165 @@
+from __future__ import annotations
+
+import json
+
+import typer
+
+from cli.client import api_get, api_post, error_detail
+
+admin_data_apps_app = typer.Typer(
+    help="See every app, hand one to another owner, remove unused ones.",
+    no_args_is_help=True,
+)
+
+_API = "/api/admin/data-apps"
+
+
+def _fail(resp) -> None:
+    typer.echo(f"Error ({resp.status_code}): {error_detail(resp)}", err=True)
+    raise typer.Exit(1)
+
+
+@admin_data_apps_app.command("usage")
+def usage(
+    limit: int = typer.Option(50, "--limit", min=1, help="Max apps to show"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """List every app with its owner, state and how long it has gone unused."""
+    resp = api_get(_API + "/usage")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    apps = body["apps"][:limit]
+    if as_json:
+        typer.echo(json.dumps({**body, "apps": apps}, indent=2, default=str))
+        return
+    if not apps:
+        typer.echo("No apps on this instance.")
+        return
+    typer.echo(f"{'SLUG':24s} {'OWNER':28s} {'STATE':10s} {'UNUSED':>7s} {'OPENS':>6s}")
+    for a in apps:
+        opens = "-" if a.get("opens_total") is None else str(a["opens_total"])
+        idle = "-" if a.get("idle_days") is None else f"{a['idle_days']}d"
+        typer.echo(f"{a['slug']:24s} {a['owner_email']:28s} {a['state']:10s} {idle:>7s} {opens:>6s}")
+    typer.echo(f"{len(apps)} of {body['total']} apps.")
+
+
+@admin_data_apps_app.command("transfer")
+def transfer(
+    slug: str = typer.Argument(..., help="App slug"),
+    to: str = typer.Argument(..., help="Email address of the new owner"),
+    confirm_owner_data_access: bool = typer.Option(
+        False,
+        "--confirm-owner-data-access",
+        help="Required when the app reads data as its owner: afterwards it reads what the new owner can reach",
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Move an app and its drafts to another owner.
+
+    The app is stopped and its credentials revoked, so it needs a redeploy afterwards.
+    """
+    resp = api_post(
+        f"{_API}/{slug}/transfer-ownership",
+        json={"to": to, "confirm_owner_data_access": confirm_owner_data_access},
+    )
+    if resp.status_code == 409:
+        try:
+            detail = resp.json().get("detail")
+        except ValueError:
+            detail = None
+        if isinstance(detail, dict) and detail.get("error") == "transfer_needs_confirmation":
+            typer.echo(f"Failed: {detail.get('message')}", err=True)
+            typer.echo("Resend with --confirm-owner-data-access to transfer anyway.", err=True)
+            raise typer.Exit(1)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Transferred {slug}: {body['previous_owner_email']} -> {body['new_owner_email']}")
+    if body["drafts_moved"]:
+        typer.echo(f"Drafts moved: {body['drafts_moved']}")
+    typer.echo(body["notice"])
+    typer.echo("The app was stopped and its credentials revoked: redeploy it to continue.")
+    if not body["new_owner_can_deploy"]:
+        typer.echo(f"{body['new_owner_email']} cannot deploy apps yet: grant 'Build apps' in Access.")
+
+
+@admin_data_apps_app.command("gc")
+def gc(
+    unused_days: int = typer.Option(90, "--unused-days", min=7, help="Apps not used for at least this many days"),
+    delete: bool = typer.Option(False, "--delete", help="Delete the matching apps (default is a preview)"),
+    yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt"),
+    delete_tables: bool = typer.Option(
+        False, "--delete-tables", help="Also delete the tables the apps collected (kept by default)"
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Preview, or with --delete remove, apps nobody has used for a while."""
+    preview = api_post(f"{_API}/gc", json={"idle_days": unused_days, "dry_run": True})
+    if preview.status_code != 200:
+        _fail(preview)
+    found = preview.json()
+    candidates = found["candidates"]
+    if not delete:
+        if as_json:
+            typer.echo(json.dumps(found, indent=2))
+            return
+        if not candidates:
+            typer.echo(f"No app has gone unused for {unused_days} days or more.")
+            return
+        typer.echo(f"{'SLUG':24s} {'OWNER':28s} {'STATE':10s} {'UNUSED':>7s}")
+        for c in candidates:
+            typer.echo(f"{c['slug']:24s} {c['owner_email']:28s} {c['state']:10s} {c['idle_days']:>6d}d")
+        more = found.get("remaining") or 0
+        typer.echo(
+            f"{len(candidates)} apps match"
+            + (f" (and {more} more)" if more else "")
+            + ". Re-run with --delete to remove them."
+        )
+        return
+    if not candidates:
+        typer.echo(f"No app has gone unused for {unused_days} days or more.")
+        return
+    if not yes:
+        kept = sum(c.get("tables", 0) for c in candidates)
+        tables_note = (
+            "and delete their tables"
+            if delete_tables
+            else f"and keep their {kept} collected tables"
+            if kept
+            else "and files"
+        )
+        typer.confirm(f"Delete {len(candidates)} apps {tables_note}? This cannot be undone.", abort=True)
+    slugs = [c["slug"] for c in candidates]
+    resp = api_post(
+        f"{_API}/gc",
+        json={
+            "idle_days": unused_days,
+            "dry_run": False,
+            "confirm": True,
+            "slugs": slugs,
+            "delete_tables": delete_tables,
+        },
+    )
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Deleted {len(body['deleted'])} apps.")
+    if body.get("tables_deleted"):
+        typer.echo(f"Also deleted {body['tables_deleted']} collected tables.")
+    if body.get("tables_kept"):
+        typer.echo(f"Kept {body['tables_kept']} collected tables in the catalog.")
+    if body.get("remaining"):
+        typer.echo(f"{body['remaining']} more match; run the command again to continue.")
+    if body.get("skipped"):
+        typer.echo(f"Skipped (used again): {', '.join(body['skipped'])}")
+    for f in body["failed"]:
+        typer.echo(f"Failed {f['slug']}: {f['error']}", err=True)
+    if body["failed"]:
+        raise typer.Exit(1)

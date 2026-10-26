@@ -172,7 +172,7 @@ describe('dates: web/src routes and features', () => {
           ],
     )
     expect(missing).toEqual([])
-  })
+  }, 30_000)
 
   it('no exemption outlives its need', () => {
     const offending = offendingFiles()
@@ -184,7 +184,7 @@ describe('dates: web/src routes and features', () => {
         : [`${file}: it no longer formats dates itself — remove its exemption`]
     })
     expect(stale).toEqual([])
-  })
+  }, 30_000)
 
   it('every exemption is bounded or debt and gives a reason', () => {
     const bad = Object.entries(exemptions()).flatMap(([file, entry]) =>

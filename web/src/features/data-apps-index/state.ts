@@ -1,6 +1,6 @@
 import type { DataAppRow } from './types'
 
-export const VIEW_IDS = ['all', 'mine', 'shared'] as const
+export const VIEW_IDS = ['all', 'mine', 'shared', 'hosted', 'linked'] as const
 export type ViewId = (typeof VIEW_IDS)[number]
 
 export const SORT_IDS = ['deployed', 'name', 'created'] as const
@@ -10,7 +10,6 @@ export interface AppsSearch {
   view?: Exclude<ViewId, 'all'>
   q?: string
   state?: string
-  kind?: string
   sort?: Exclude<SortId, 'deployed'>
   sel?: string
 }
@@ -19,12 +18,16 @@ export const VIEW_LABELS: Record<ViewId, string> = {
   all: 'All I can see',
   mine: 'My work',
   shared: 'Sent to me',
+  hosted: 'Hosted',
+  linked: 'Linked',
 }
 
 export const VIEW_DESCRIPTIONS: Record<ViewId, string> = {
   all: 'Everything you can open: yours, and what others shared with you or with everyone.',
   mine: 'Apps you own or collaborate on, including the ones your agents built for you.',
   shared: 'Apps sent to you or to one of your groups.',
+  hosted: 'Apps Agnes runs for you, next to your data.',
+  linked: 'Apps that run somewhere else and are listed here with a link.',
 }
 
 export const SORT_LABELS: Record<SortId, string> = {
@@ -35,17 +38,15 @@ export const SORT_LABELS: Record<SortId, string> = {
 
 export function validateAppsSearch(raw: Record<string, unknown>): AppsSearch {
   const text = (value: unknown) => (typeof value === 'string' && value !== '' ? value : undefined)
-  const view = raw.view === 'mine' || raw.view === 'shared' ? raw.view : undefined
+  const view = VIEW_IDS.find((id): id is Exclude<ViewId, 'all'> => id !== 'all' && id === raw.view)
   const sort = raw.sort === 'name' || raw.sort === 'created' ? raw.sort : undefined
   const q = text(raw.q)
   const state = text(raw.state)
-  const kind = text(raw.kind)
   const sel = text(raw.sel)
   return {
     ...(view && { view }),
     ...(q && { q }),
     ...(state && { state }),
-    ...(kind && { kind }),
     ...(sort && { sort }),
     ...(sel && { sel }),
   }
@@ -54,7 +55,11 @@ export function validateAppsSearch(raw: Record<string, unknown>): AppsSearch {
 export function inView(view: ViewId, row: DataAppRow, userId: string): boolean {
   const collaborates = row.my_role === 'collaborator'
   if (view === 'mine') return row.owner_user_id === userId || collaborates
-  if (view === 'shared') return row.owner_user_id !== userId && !collaborates
+  if (view === 'shared') {
+    return row.owner_user_id !== userId && !collaborates && row.visible_as_admin !== true
+  }
+  if (view === 'hosted') return row.kind === 'hosted'
+  if (view === 'linked') return row.kind === 'linked'
   return true
 }
 

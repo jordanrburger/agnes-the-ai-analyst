@@ -40,6 +40,7 @@ import json
 import mimetypes
 import re
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote, unquote, urlencode
 
@@ -380,6 +381,22 @@ def _page(title: str, extra_css: str, body: str, *, head_prefix: str = "") -> st
 def _badge(text: str, kind: str = "") -> str:
     suffix = f" badge--{kind}" if kind else ""
     return f'<span class="badge{suffix}">{html.escape(str(text))}</span>'
+
+
+def _when(value: object, empty: str = "") -> str:
+    raw = str(value or "")
+    if not raw:
+        return html.escape(empty)
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+        return html.escape(raw)
+    try:
+        moment = datetime.fromisoformat(raw)
+    except ValueError:
+        return html.escape(raw)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    fallback = moment.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+    return f'<time datetime="{html.escape(moment.isoformat(), quote=True)}" data-when>{fallback}</time>'
 
 
 def _card(heading: str, text: str) -> str:
@@ -755,6 +772,8 @@ def reader_menu_script_tag(
     version: int | None = None,
     hidden: Sequence[str] = (),
     manage_url: str | None = None,
+    edit_url: str | None = None,
+    edit_label: str | None = None,
     brand: str | None = None,
     numbers: bool = False,
 ) -> str:
@@ -765,10 +784,6 @@ def reader_menu_script_tag(
     through the script (the content CSP allows ``style-src 'unsafe-inline'``
     but not a stylesheet ``<link>``, which is why ``reader-menu.js`` injects a
     ``<style>`` rather than linking ``/_static/menu.css``).
-
-    ``data-readership`` (wave 2 Task 5) tells the script whether to disclose
-    "Reads are recorded" in the About row — the page never silently records
-    a read without saying so somewhere a reader can find it.
 
     ``data-signed-in`` / ``data-view-as`` let the menu say whose reader
     session this is. ``data-signed-in`` no longer gates a sign-out row (that
@@ -859,6 +874,10 @@ def reader_menu_script_tag(
         attrs += f' data-hide="{html.escape(hidden_str, quote=True)}"'
     if manage_url:
         attrs += f' data-manage="{html.escape(manage_url, quote=True)}"'
+    if edit_url:
+        attrs += f' data-edit="{html.escape(edit_url, quote=True)}"'
+        if edit_label:
+            attrs += f' data-edit-label="{html.escape(edit_label, quote=True)}"'
     if brand:
         attrs += f' data-brand="{html.escape(brand, quote=True)}"'
     if numbers:
@@ -1115,7 +1134,7 @@ def _version_row(share_id: str, version: dict, older: int | None, head_version: 
 
     badges = _badge(state, "live")
     if is_head:
-        badges += _badge("head", "head")
+        badges += _badge("current version", "head")
     if version.get("queries_changed"):
         badges += _badge("queries changed", "attention")
 
@@ -1124,7 +1143,7 @@ def _version_row(share_id: str, version: dict, older: int | None, head_version: 
     if author:
         bits.append(html.escape(str(author)))
     if created:
-        bits.append(html.escape(created))
+        bits.append(_when(created))
     if isinstance(size, int):
         bits.append(f"{size:,} bytes".replace(",", " "))
     if version.get("source_type"):
@@ -1175,22 +1194,22 @@ def versions_page(
 
     facts = [
         _badge(f"{len(versions)} versions"),
-        _badge(f"head v{head_version}" if head_version else "no live head", "head"),
+        _badge(f"current version v{head_version}" if head_version else "no current version", "head"),
     ]
     if protected:
         facts.append(_badge("password protected"))
 
     note = agent_note(base_url, share_id) if base_url else ""
     return _page(
-        f"Versions — {title}",
+        f"Version history — {title}",
         _VERSIONS_CSS + _AGENT_NOTE_CSS,
         f"""<main>
 <h1>Version history</h1>
 <p class="lead">{html.escape(title)} &middot; <code>{safe_id}</code></p>
 <div class="hero-meta">{"".join(facts)}</div>
 <div class="hero-links">
-<a class="primary" href="/p/{safe_id}">open head version</a>
-<a href="/p/{safe_id}/review">review &amp; comment</a>
+<a class="primary" href="/p/{safe_id}">open current version</a>
+<a href="/p/{safe_id}/review">comment</a>
 <a href="/p/{safe_id}/versions">JSON</a>
 <a href="/p/{safe_id}/meta">metadata</a>
 </div>
@@ -1199,6 +1218,7 @@ def versions_page(
 <footer><span>Agnes &middot; Artifacts</span><span class="spacer"></span>
 <a href="/llms.txt">for agents</a></footer>
 </main>
+<script src="/_static/when.js"></script>
 {note}""",
     )
 
@@ -1304,7 +1324,7 @@ def _numbers_item(item: dict, request: dict | None = None) -> str:
             ),
             ("Certified by", html.escape(str(verification.get("certified_by_email") or "unknown"))),
             ("Daily check", html.escape(str(verification.get("check_health") or "none"))),
-            ("Last check", html.escape(str(verification.get("last_check_at") or "never"))),
+            ("Last check", _when(verification.get("last_check_at"), "never")),
         ]
     else:
         origin = [
@@ -1313,9 +1333,9 @@ def _numbers_item(item: dict, request: dict | None = None) -> str:
         ]
     facts = [
         *origin,
-        ("Data as of", html.escape(str(verification.get("data_as_of") or "unknown"))),
-        ("Valid until", html.escape(str(verification.get("expires_at") or "not applicable"))),
-        ("Checked at", html.escape(str(verification.get("checked_at") or ""))),
+        ("Data as of", _when(verification.get("data_as_of"), "unknown")),
+        ("Valid until", _when(verification.get("expires_at"), "not applicable")),
+        ("Checked at", _when(verification.get("checked_at"))),
         ("Result id", html.escape(str(verification.get("result_id") or "none"))),
     ]
     if item.get("filters"):
@@ -1344,7 +1364,7 @@ def _numbers_item(item: dict, request: dict | None = None) -> str:
     if item.get("pending"):
         values = '<p class="empty">Not computed yet. Open the document to run its queries, then check again.</p>'
     elif item.get("mode") == "viewer":
-        stamp = html.escape(str(item.get("refreshed_at") or "unknown"))
+        stamp = _when(item.get("refreshed_at"), "unknown")
         lead = "This result" if item.get("exact") else "Your latest result"
         origin_note = f'<p class="empty">{lead}, computed {stamp}.</p>'
     note_html = f'<p class="empty">{html.escape(note)}</p>' if note else ""
@@ -1394,7 +1414,8 @@ def numbers_page(
 {body}
 <div class="hero-links"><a class="primary" href="/p/{safe_id}">back to the document</a></div>
 <footer><span>{safe_brand} &middot; Artifacts</span></footer>
-</main>""",
+</main>
+<script src="/_static/when.js"></script>""",
     )
 
 
@@ -1475,7 +1496,7 @@ def review_page(
 <textarea class="rv-field" id="rv-comment"
   placeholder="What about this passage?"></textarea>
 <div class="rv-actions">
-<button type="button" class="btn btn-primary btn-sm" id="rv-post">Comment</button>
+<button type="button" class="btn btn-primary btn-sm" id="rv-post">Post</button>
 <button type="button" class="btn btn-sm" id="rv-cancel">Cancel</button>
 </div>
 <p class="err" id="rv-composer-error" hidden></p>
@@ -1489,21 +1510,21 @@ older version may no longer match this text.</p>
 <textarea class="rv-field" id="rv-doc-comment"
   placeholder="Your overall notes, or a complete suggested text"></textarea>
 <div class="rv-actions">
-<button type="button" class="btn btn-primary btn-sm" id="rv-doc-post">Post document comment</button>
+<button type="button" class="btn btn-primary btn-sm" id="rv-doc-post">Post</button>
 </div>
 <p class="err" id="rv-doc-error" hidden></p>
 </div>
 <div class="rv-threadsec">
-<h2>threads</h2>
+<h2>Comments</h2>
 <div class="rv-filterbar">
 <span class="rv-when" id="rv-count"></span>
 <div class="rv-filters" id="rv-filters" hidden>
 <div class="rv-fmenu" id="rv-fmenu">
 <button type="button" class="btn btn-sm rv-iconbtn" id="rv-filter-btn" aria-haspopup="true"
-  aria-expanded="false" aria-controls="rv-filter-pop" aria-label="Filter and sort threads"
-  title="Filter and sort threads"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
+  aria-expanded="false" aria-controls="rv-filter-pop" aria-label="Filter and sort comments"
+  title="Filter and sort comments"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
   focusable="false"><path d="M2 3h12l-4.6 5.4v4.1l-2.8 1.5V8.4z"/></svg></button>
-<div class="rv-filter-pop" id="rv-filter-pop" role="group" aria-label="Filter and sort threads" hidden>
+<div class="rv-filter-pop" id="rv-filter-pop" role="group" aria-label="Filter and sort comments" hidden>
 <label for="rv-status-filter">Status</label>
 <select class="rv-field rv-select" id="rv-status-filter">
 <option value="all">All statuses</option>
@@ -1532,7 +1553,7 @@ older version may no longer match this text.</p>
 <ul class="rv-chips" id="rv-chips" aria-label="Active filters"></ul>
 <p class="err" id="rv-error" hidden></p>
 <p class="empty" id="rv-empty" hidden>No comments yet.</p>
-<p class="empty" id="rv-nomatch" hidden>No threads match these filters.</p>
+<p class="empty" id="rv-nomatch" hidden>No comments match these filters.</p>
 <ul class="rv-threads" id="rv-threads"></ul>
 </div>
 </aside>
@@ -1541,8 +1562,8 @@ older version may no longer match this text.</p>
 <div class="rv-mbar" id="rv-mbar">
 <button type="button" class="btn btn-sm" id="rv-mcount">No comments yet</button>
 <span class="spacer"></span>
-<button type="button" class="btn btn-sm" id="rv-mback" hidden>Back to thread</button>
-<button type="button" class="btn btn-primary btn-sm" id="rv-maction"{"" if comments_open else " hidden"}>Add comment</button>
+<button type="button" class="btn btn-sm" id="rv-mback" hidden>Back to comment</button>
+<button type="button" class="btn btn-primary btn-sm" id="rv-maction"{"" if comments_open else " hidden"}>Comment</button>
 </div>
 <div class="rv-live" id="rv-live" hidden>
 <span id="rv-live-text">A newer version of this artifact has been
@@ -1554,6 +1575,7 @@ it</button>
 <link rel="stylesheet" href="/_static/review.css">
 <script src="/_static/marked.min.js"></script>
 <script src="/_static/markdown-safe.js"></script>
+<script src="/_static/when.js"></script>
 <script src="/_static/review.js" data-share="{safe_id}"
   data-origin="{html.escape(base_url.rstrip("/"), quote=True)}"></script>
 {agent_note(base_url, share_id) if base_url else ""}"""

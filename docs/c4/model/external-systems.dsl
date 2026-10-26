@@ -86,11 +86,11 @@ acmeCa = softwareSystem "Public ACME CA" "The certificate authority Caddy obtain
     tags "Vendor"
 }
 
-googleFonts = softwareSystem "Google Fonts" "fonts.googleapis.com: the Inter font the browser loads on the default paper theme, and design-system font stylesheets on the default font-host allowlist." {
+cdnjs = softwareSystem "cdnjs" "Public CDN the browser loads the CodeMirror editor from on /admin/prompts." {
     tags "Vendor"
 }
 
-cdnjs = softwareSystem "cdnjs" "Public CDN the browser loads the CodeMirror editor from on /admin/prompts." {
+gravatar = softwareSystem "Gravatar" "secure.gravatar.com: avatar images the browser requests for listed people on the admin People and Adoption pages and in a share request's member list, keyed by a SHA-256 hash of each person's email." {
     tags "Vendor"
 }
 

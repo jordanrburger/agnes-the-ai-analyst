@@ -413,6 +413,8 @@ async def oauth_connect_callback(
         return RedirectResponse(url=f"/admin/mcp-sources/{quote(source_id)}?connected=1", status_code=303)
     if origin == "library":
         return RedirectResponse(url=f"{_library_panel_path(source_id)}&connected={quote(source_id)}", status_code=303)
+    if origin == "home":
+        return RedirectResponse(url="/dashboard", status_code=303)
     return RedirectResponse(url=f"/settings/connections?connected={quote(source_id)}", status_code=303)
 
 
@@ -426,6 +428,8 @@ def _login_return_path(state: str | None) -> str:
             return f"/admin/mcp-sources/{quote(peek['source_id'], safe='')}"
         if peek["origin"] == "library" and peek["source_id"]:
             return _library_panel_path(peek["source_id"])
+        if peek["origin"] == "home":
+            return "/dashboard"
     return "/settings/connections"
 
 

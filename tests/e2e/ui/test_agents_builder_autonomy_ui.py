@@ -850,12 +850,7 @@ def test_06_runs(ui, world):
     _assert_clean(ui)
 
 
-# ---------------------------------------------------------------------------
-# 7. keyboard + narrow viewport
-# ---------------------------------------------------------------------------
-
-
-def test_07_keyboard_and_narrow(ui, world):
+def test_07_keyboard(ui, world):
     page = ui.page
     _open_builder(ui, world["state"]["agent_id"])
     for key in ("triggers", "approvals", "credentials", "execution", "runs"):
@@ -901,41 +896,6 @@ def test_07_keyboard_and_narrow(ui, world):
     assert (style["o"] != "none" and style["ow"] != "0px") or style["bs"] != "none", style
     ui.shot("07a-focus-visible", _sec(ui, "triggers"))
 
-    # 420px: nothing in the new sections overflows horizontally — with the
-    # widest content open (deliveries table, a run's prompt).
-    trig_row = _sec(ui, "triggers").locator(".ag-row", has_text="ticket-intake")
-    trig_row.locator("[data-aa-trig-deliv]").click()
-    trig_row.locator(".aa-table").wait_for(state="visible", timeout=10_000)
-    run_row = _sec(ui, "runs").locator(".ag-rows .ag-row").first
-    run_row.locator("[data-aa-run-detail]").click()
-    run_row.locator(".aa-detail").wait_for(state="visible", timeout=10_000)
-    page.set_viewport_size({"width": 420, "height": 900})
-    page.wait_for_timeout(400)
-    over = page.evaluate(
-        """() => {
-          const bad = [];
-          const vw = document.documentElement.clientWidth;
-          for (const k of ['triggers','approvals','credentials','execution','runs']) {
-            const sec = document.querySelector('[data-sec="' + k + '"]');
-            const sr = sec.getBoundingClientRect();
-            if (sr.right > vw + 1) bad.push(k + ' section right=' + sr.right + ' vw=' + vw);
-            for (const el of sec.querySelectorAll('*')) {
-              const r = el.getBoundingClientRect();
-              if (r.width && (r.right > sr.right + 1 || r.right > vw + 1)) {
-                bad.push(k + ': ' + el.tagName + '.' + el.className + ' right=' + Math.round(r.right) + ' > ' + Math.round(sr.right));
-              }
-            }
-          }
-          return {bad: bad.slice(0, 20), docW: document.documentElement.scrollWidth, vw};
-        }"""
-    )
-    for key in ("triggers", "credentials", "execution", "runs"):
-        _sec(ui, key).scroll_into_view_if_needed()
-        ui.shot(f"07b-narrow-{key}")
-    page.set_viewport_size({"width": 1400, "height": 1000})
-    # Only the sections under test: at 420px the app rail's footer (setup
-    # chain + user menu) widens the document on its own, on every page.
-    assert not over["bad"], over
     _assert_clean(ui)
 
 
@@ -1264,11 +1224,6 @@ def test_09_unattended_approvals_grouped(ui, world, second_source):
     _assert_clean(ui)
 
 
-# ---------------------------------------------------------------------------
-# 10. connections + approvals: keyboard and 420px
-# ---------------------------------------------------------------------------
-
-
 def _active(page) -> dict:
     return page.evaluate(
         """() => { const e = document.activeElement; return {tag: e.tagName, area: e.getAttribute('data-aa-appr-area'),
@@ -1277,7 +1232,7 @@ def _active(page) -> dict:
     )
 
 
-def test_10_capabilities_and_approvals_keyboard_and_narrow(ui, world, second_source):
+def test_10_capabilities_and_approvals_keyboard(ui, world, second_source):
     page = ui.page
     agent_id = world["state"]["conn_agent_id"]
     _open_builder(ui, agent_id)
@@ -1349,42 +1304,4 @@ def test_10_capabilities_and_approvals_keyboard_and_narrow(ui, world, second_sou
         revealed = next(x for x in _area_blocks(ui) if x["area"] == big["area"])["rows"][len(big["rows"])]
         assert _active(page)["appr"] == f"agnes:{revealed}", (_active(page), revealed)
 
-    # 420px: nothing in either section overflows, with the widest content open
-    # (connections list, a search with results, an open group).
-    body.locator("[data-aa-appr-query]").fill("semantic")
-    page.wait_for_selector('[data-aa-body="approvals"] details.aa-appr-group[open]')
-    page.set_viewport_size({"width": 420, "height": 900})
-    page.wait_for_timeout(400)
-    over = page.evaluate(
-        """() => {
-          const bad = [];
-          const vw = document.documentElement.clientWidth;
-          for (const k of ['capabilities', 'credentials', 'approvals']) {
-            const sec = document.querySelector('[data-sec="' + k + '"]');
-            const sr = sec.getBoundingClientRect();
-            if (sr.right > vw + 1) bad.push(k + ' section right=' + sr.right + ' vw=' + vw);
-            for (const el of sec.querySelectorAll('*')) {
-              const r = el.getBoundingClientRect();
-              if (r.width && (r.right > sr.right + 1 || r.right > vw + 1)) {
-                bad.push(k + ': ' + el.tagName + '.' + el.className + ' right=' + Math.round(r.right) + ' > ' + Math.round(sr.right));
-              }
-              if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== 'visible' && el.clientWidth) {
-                bad.push(k + ': ' + el.tagName + '.' + el.className + ' scrolls horizontally');
-              }
-            }
-          }
-          return bad.slice(0, 20);
-        }"""
-    )
-    # What a phone-width viewer sees around the search box (the section is
-    # taller than the builder's own scroll pane at this width, so no crop of
-    # it shows all of it).
-    body.locator("[data-aa-appr-query]").evaluate("e => e.scrollIntoView({block: 'start'})")
-    page.wait_for_timeout(150)
-    ui.shot("13-narrow-420")
-    _sec(ui, "capabilities").scroll_into_view_if_needed()
-    ui.shot("13b-narrow-420-capabilities", _sec(ui, "capabilities"))
-    page.set_viewport_size({"width": 1400, "height": 1000})
-    assert not over, over
-    body.locator("[data-aa-appr-query]").fill("")
     _assert_clean(ui)

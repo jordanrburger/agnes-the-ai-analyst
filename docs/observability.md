@@ -161,8 +161,9 @@ their own usage with `agnes query` instead of an admin page:
 | Table | Source | Row scope |
 |---|---|---|
 | `agnes_sessions` | `usage_session_summary` | own rows (non-admin) / all (admin) |
+| `agnes_sessions_everyone` | `usage_session_summary` (fixed column list) | only with `usage_visible_to_everyone` on: every session except other people's private ones, for every signed-in person including admins |
 | `agnes_telemetry` | `usage_events` | own rows (non-admin) / all (admin) |
-| `agnes_audit` | `audit_log` | own rows (non-admin) / all (admin) |
+| `agnes_audit` | `audit_log` | own rows / all for a holder of the audit log right on a full-surface credential (the admin role while super admin mode is off) |
 | `agnes_turns` | `usage_turns` | own rows (non-admin) / all (admin) |
 | `agnes_llm_calls` | `llm_calls` | own rows (non-admin) / all (admin), except another person's personal-memory calls |
 | `agnes_extraction_runs` | `extraction_runs` | **admin-only** — zero rows for any non-admin |
@@ -208,6 +209,29 @@ before 12 counted every line; their rows and summaries are corrected as the
 version bump reprocesses each session, without an operator step. Rows whose
 session file is no longer on disk are not reprocessed and keep their old
 values.
+
+**Turns per day.** `usage_turn_days` holds one row per `(session_file,
+user_id, UTC day)` with the session's turn count, how many of those turns
+carry a timestamp, and the four token sums. Every write to `usage_turns`
+recomputes the rows of the session files it touched, in the same transaction
+and under a per-file advisory lock: the five `UsageTurnsPgRepository` writers,
+and the client-session prune, owner purge, file retract and key adoption that
+delete projected rows. The Activity center's strip, daily chart and
+leaderboard read their turn days from it. A session file that has turns but
+no rollup rows is read from `usage_turns` directly, with the same result, so
+the numbers never depend on how far the rollup has been filled. Migration
+`0393_usage_turn_days` fills it during the upgrade when `usage_turns` has at
+most 5,000,000 rows; above that it logs a warning, and
+`python scripts/backfill_usage_turn_days.py` fills it in batches (idempotent,
+safe to re-run while sessions are processed). The leaderboard's per-person
+rows are cached per period in the coordination store (shared by every app
+process when `coordination.backend` is `redis`, per process otherwise) and kept
+for 26 hours. A view of rows older than 10 minutes, or computed for an earlier
+window (the day changed), returns them and starts one background refresh,
+guarded by a coordination lease; only a view with nothing cached for that
+period computes the rows in the request. The activity read runs with
+`jit = off` for its transaction: its plan cost is far above `jit_above_cost`,
+and compiling the plan added about a third to the read's time.
 
 **A message copied into a second session file is counted in one of them.**
 Forking a Claude Code session (`--fork-session`, or the desktop app's fork)
@@ -261,7 +285,31 @@ What this does not cover:
   rows stay.
 
 The first five tables are filtered to the caller's own rows (a full-surface
-admin sees everyone; a `surface='stack'` admin credential sees its own rows). `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
+admin sees everyone; a `surface='stack'` admin credential sees its own rows).
+With the `usage_visible_to_everyone` switch on (`features.usage_visible_to_everyone`,
+off by default), a further table, `agnes_sessions_everyone`, lists everyone's
+sessions to every signed-in person on any credential surface, admins included.
+It reads `usage_session_summary` through a fixed column list (who, where, when,
+activity counters, main model, tokens; no session file, upload time or processor
+columns). Another person's sessions marked private (`private_client_sessions`,
+set by `/agnes-private` and `agnes mark-private`) are filtered out in the
+Postgres read, matched on `session_id` or the session file's name, and the
+`row_scope` note says so; the caller's own private sessions stay.
+`agnes_sessions` keeps its own-rows meaning whatever the switch says, so a
+query, artifact or dashboard written against it never starts counting other
+people. With the switch off the table is left out of the catalog and of the
+package's table list, and a query on it answers 403. `agnes_telemetry`, `agnes_turns`, `agnes_llm_calls`,
+`agnes_audit`, the issue tables, the two run tables and another person's
+personal-memory LLM calls are not covered, because they carry working
+directories, suggestion text, tool and MCP names, per-turn timing and per-call
+costs; chat-agent, co-session and channel principals, service accounts and
+system identities keep their usual scope (principals get 403 on the table).
+Whoever should see usage data still needs the `agnes-usage` grant, which the
+table joins on the first boot that registers it, so for "everyone sees
+everyone's sessions" grant the package to Everyone as well. A query over
+`agnes_sessions_everyone` copies every visible session row
+per request, as an admin's query already does, up to the 1,000,000-row
+materialisation cap. `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
 **admin/operator data, not per-user data**: a crawl run belongs to a
 data-source connection and an ingest batch belongs to a set of collections —
 neither belongs to a person, so there is no "own rows" for a non-admin to
@@ -296,6 +344,10 @@ model: [`RBAC.md`](RBAC.md#internal-usage-tables-the-agnes-usage-package).
 `agnes-usage` to the groups that should keep it — granting it to `Everyone`
 restores the previous behaviour exactly, since the per-row filter was and
 remains what separates one user's rows from another's.
+
+### Operating numbers for maintainers — the `agnes-ops` package
+
+The instance-wide aggregates a Maintainer reads without Admin (LLM spend and errors, sessions, actions, extraction runs, issues, active users, people counts, analysed conversations, the memory loop, and lists of recent calls and failures) are the `agnes_ops_*` tables, read-only views over the ledgers above. See [`RBAC.md`](RBAC.md#maintainer-ops-tables-the-agnes-ops-package).
 
 ## Chat cost — measured, not modelled
 
@@ -737,6 +789,17 @@ edited before sending. Read them with `GET /api/admin/telemetry/next-actions`
 keys on `turn_id`) and pruned by `retention.usage_events_days` like every
 usage event.
 
+### Editor assistant provenance
+
+Each turn of the artifact editor's assistant writes `llm_calls` rows with
+`workload=artifacts`, `purpose=editor_assistant_turn`, the person as `user_id`,
+the working copy id as `subject_id` and the reservation id
+(`artifact_editor_assist_spend.attempt_id`) as `turn_id`. One row is written per
+provider attempt, so a retried call has several rows. The assistant settles a
+turn at the sum of those rows only when every row recorded usage; otherwise the
+turn stays charged at its reserved amount. See `docs/artifacts.md` → *Editor
+assistant*.
+
 ### Extraction provenance
 
 "Why did extraction pull the wrong facts" is answered by the `llm_calls`
@@ -1057,8 +1120,8 @@ sample identically — see the table below.
 
 | Series | Kind | Labels (beyond `role`/`replica`) | Scope | Correct cross-replica aggregation |
 |---|---|---|---|---|
-| `agnes_http_requests_total` | Counter | `method`, `path_template`, `status` | Per-replica | `sum() by (...)` — additive. |
-| `agnes_http_request_duration_seconds` | Histogram | `method`, `path_template` | Per-replica | `sum() by (...)` (rate/histogram_quantile as usual) — additive. |
+| `agnes_http_requests_total` | Counter | `method`, `path_template`, `status` | Per-replica | `sum() by (...)` — additive. Shipped to Datadog as `agnes.http.requests.count`, without `replica`. |
+| `agnes_http_request_duration_seconds` | Histogram | `method`, `path_template` | Per-replica | `sum() by (...)` (rate/histogram_quantile as usual) — additive. Shipped to Datadog as `agnes.http.request.duration.sum` and `.count`, without buckets. |
 | `agnes_jobs_queued` | Gauge | `kind` | **Global.** Sampled at scrape time from the shared job queue — every replica reports the same value each scrape. | `max() by (kind)` — `sum()` N-counts the true depth by however many replicas were scraped. |
 | `agnes_jobs_queued_capped` | Gauge | — | **Global.** 1 if the last scrape hit the bounded-scan cap (see the metric's own help text), else 0. | `max() by (...)` — same reasoning as above. |
 | `agnes_jobs_oldest_queued_age_seconds` | Gauge | `kind` | **Global.** `now - min(created_at)` by kind, sampled at scrape time from the SAME bounded scan `agnes_jobs_queued` uses (no second DB hit) — every replica reports the same value each scrape. When `agnes_jobs_queued_capped=1`, the scan (ordered `created_at DESC`) may have scanned the true oldest row(s) out of its window, so this value can UNDERSTATE the real oldest-queued age — uncapped, it's exact. Absent for a kind with no queued jobs (same as `agnes_jobs_queued`). | `max() by (kind)` — same reasoning as `agnes_jobs_queued`; never `sum()`, which is meaningless for an age value and N-counts the same reading by however many replicas were scraped. |
@@ -1107,14 +1170,33 @@ Terraform change or VM recreate; without an agent the label is inert. The
 agent reaches the container over the compose `default` network
 (`%%host_agnes_default%%`, i.e. a compose project named `agnes`, as on every
 module VM under `/opt/agnes`), so no host port is needed behind Caddy. It keeps
-only the chat start-latency histograms, as `agnes.chat.first_token_seconds` and
-`agnes.chat.model_start_seconds` distributions plus their `.sum` and `.count`:
-`sum / count` is the exact mean, while percentiles are only as accurate as the
-bucket a value falls in, because the agent places each bucket's samples at
-about the bucket's lower bound. The Prometheus `role` label is renamed to
-`process_role` so it does not collide with the module's `role` (prod/dev) host
-tag. Every other series stays local, because per-route HTTP histograms would
-each become billable custom metrics. Per-turn values (to the millisecond, for
+two groups of series, each its own check instance in the label:
+
+- the chat start-latency histograms, as `agnes.chat.first_token_seconds` and
+  `agnes.chat.model_start_seconds` distributions plus their `.sum` and `.count`:
+  `sum / count` is the exact mean, while percentiles are only as accurate as
+  the bucket a value falls in, because the agent places each bucket's samples
+  at about the bucket's lower bound;
+- the HTTP request series, as `agnes.http.request.duration.sum` and
+  `agnes.http.request.duration.count` (tags `method`, `path_template`,
+  `process_role`) and `agnes.http.requests.count` (the same plus `status`).
+  `path_template` is the matched route template, so a dashboard reads latency
+  and errors per endpoint. The recorded duration is the time until the
+  response headers are sent (the middleware stops the clock when the route
+  returns), so a streamed body is not included; `sum / count` is the exact mean
+  of that, including requests longer than the histogram's largest bucket
+  (10 s). The buckets are not
+  shipped: as a distribution they would cost five custom metrics per
+  route-and-method combination and could not place anything above 10 s, while
+  `.sum` and `.count` cost two. A busy instance has about 200 route-and-method
+  combinations and 230 with status, so about 650 custom metrics. No
+  percentiles or maximum per endpoint. The `replica` label is dropped; every
+  module VM runs one app process.
+
+The Prometheus `role` label is renamed to `process_role` so it does not collide
+with the module's `role` (prod/dev) host tag. Every other series stays local.
+Percentiles of the chat distributions are queryable only once they are
+enabled on the metric in Datadog, which neither is. Per-turn values (to the millisecond, for
 every turn that produced a token) come from the `chat_turn_start_latency` log
 line above, which reaches Datadog with the container logs. See
 [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Host monitoring with Datadog*.
@@ -1605,11 +1687,101 @@ covered by this sweep: that table has no single "last changed" timestamp
 column to sweep on, only separate `created_at`/`activated_at`/`archived_at`
 markers for each lifecycle step.
 
+## Maintainer ops tables — operating numbers, pulled by the operator
+
+An instance can expose a set of `agnes_ops_*` tables of operating numbers about
+how it runs, so whoever operates the host can see whether it is healthy without
+an admin account and without reading its conversations, files or documents.
+They are the tables of the seeded `agnes-ops` data package, granted to the
+seeded `Maintainer` group, and they exist behind the `maintainer_ops` switch
+(`features.maintainer_ops`, off by default, turning it on applies after a
+restart and turning it off applies at once, Postgres only;
+[`feature-flags.md`](feature-flags.md#maintainer_ops)). Off, nothing can query
+them, admins included. Column lists are in the table descriptions (`agnes
+catalog`, `agnes schema <table>`) and in `connectors/internal/access.py`.
+
+| Family | Tables | What they hold |
+|---|---|---|
+| Daily totals | `llm_daily`, `sessions_daily`, `actions_daily`, `active_users_daily`, `mcp_errors_daily`, `extraction_runs_daily`, `issues_daily` | one row per UTC day (last 90 days) and a few labelled dimensions: LLM calls, tokens, USD cost and latency percentiles; session, tool and MCP counts; audited-action counts with distinct people; extraction and issue counts |
+| People | `users_summary` | one row: counts of people (human accounts: active, admins, new, pulled recently) and one total of all accounts |
+| Recent lists | `llm_errors_recent`, `llm_calls_recent`, `audit_errors_recent`, `sessions_recent` | the most recent calls, failures and sessions, one row each, with opaque trace, span, session, correlation and job ids; no account, prompt or response |
+| Analysed conversations | `facets_daily`, `facets_by_category`, `facets_by_failure_type`, `facets_by_sentiment`, `facets_by_source` | counts of conversations session analysis has analysed over the last 30 days, by task category, failure type, sentiment and source; no conversation text |
+| Company memory | `signal_counts`, `signals_recent`, `proposals_recent`, `memory_items_recent`, `memory_checks_active`, `memory_jobs_daily`, `memory_signals_daily`, `memory_judgement_daily`, `memory_proposals_daily`, `memory_captures_daily`, `memory_capture_status_daily`, `memory_delivered_daily`, `memory_health` | the memory loop's counts, statuses and health, for organisation-wide memory only; a person's own memory and agent notebooks are excluded, and no note text is carried |
+
+Not available to a Maintainer: the memory embeddings status, the memory check
+budget and queue state, and per-topic impact attribution.
+
+Every table is an aggregate or a list with no account id, e-mail address, path
+or IP and no column holding a prompt, message, title, body or query text, and
+none is scoped to the caller, so the package grant decides who reads it. That
+is not the same as unlinkable. The opaque ids in the recent lists can be matched
+against logs the operator holds, small cells are real (on an instance with one
+active person, a day's totals are that person's numbers), and every text column
+passes a label filter that accepts any short identifier-like text and turns
+anything else into `other`, with some labels (tool, origin, model) reported by
+clients, so a label is not guaranteed free of names. Calls made for a person's
+own memory fold into one `personal_memory` purpose or are left out of the
+lists; "people" are accounts of kind human, so service accounts are not counted
+as people. The tables are server-side only (`agnes pull` never carries them),
+they are not members of `agnes-usage`, and a chat or agent session is refused
+them. A person an admin adds to `Maintainer` uses `agnes query` like for any
+other table.
+
+How this differs from the other ways numbers leave the instance:
+
+| | Direction | What it carries | Default |
+|---|---|---|---|
+| Product events (`product_events`) | pushed by the worker to a receiver an admin enters | one metadata line per action; the person is a hashed id and an e-mail domain, or absent with `include_person: false` | off |
+| OTLP traces | pushed to a collector the operator sets | one span per LLM completion; text only under the content policy above | off |
+| Conversation corpus export | pulled by an admin, or pushed by the worker to an endpoint set in `instance.yaml` | conversation content, under the content policy above | the push is off; the pull is admin-only |
+| Maintainer ops tables (`maintainer_ops`) | read by a person in `Maintainer` over `POST /api/query` | operating numbers: daily totals and a few recent lists with opaque ids; no account ids, no message text | off |
+| Ops export (`ops_export`) | **pushed** once a day by the worker to a Keboola Storage bucket | the same operating numbers, plus version and health; every row tagged with the instance's name | off; an explicit off or a cleared token is never overwritten |
+
+`maintainer_ops` sends nothing and opens no connection of its
+own, so there is no endpoint to configure and no row in the instance's
+outbound allowlist. Each pull is recorded in the audit log as an internal query
+(`query.internal`) by the reader, naming the tables read. An admin enables
+access and chooses the people who receive it:
+[`runbooks/maintainer-access.md`](runbooks/maintainer-access.md).
+Who may reach the tables:
+[`RBAC.md`](RBAC.md#maintainer-ops-tables-the-agnes-ops-package).
+
+## Ops export
+
+The `ops_export` switch (off by default) makes the worker push the maintainer
+tables' numbers instead of waiting for a pull. Once a day (`ops_export.interval_hours`,
+checked by an hourly `ops-export` job that the scheduler registers while the instance is provisioned, by the operator's provisioning call or `agnes admin ops-export setup`) it reads the `ops_*` views with the
+application's own database rights, takes each destination table's columns and
+primary key from the Storage API, and for every table sends one gzipped CSV of
+all its columns through the Storage import service: the daily tables are deleted
+for this instance's recent days and re-sent, so a status that moved leaves no
+stale row, and the snapshot and list tables are upserted (the `_active` list is replaced like a daily table). Each table has its own
+watermark, so one failing table neither stops the others nor widens their
+windows. Settings (`ops_export.endpoint`, `bucket`, `instance_slug`,
+`interval_hours`, `window_days`, `include_recent`) are read on every run and the
+token is the vault row `ops_export/token`. Status: `agnes admin ops-export
+status`. It needs the Postgres app-state backend.
+
+Every event is one JSON log line with a stable `message`, `logger=src.ops_export`
+and low-cardinality fields: `ops_export_push_ok`, `ops_export_push_failed`
+(`table`, `http_status`, `error_class`, `reason`, `tables_failed`, `paused`),
+`ops_export_table_failed`, `ops_export_table_missing`, `ops_export_tick` (every
+hourly check of a provisioned instance, with its `state`), `ops_export_disabled`
+(the instance opted out: switch off or token cleared), `ops_export_skipped`,
+`ops_export_overdue` (enabled, with a token, last success older than the interval
+plus two hours), `ops_export_paused` and `ops_export_resumed`. Lines carry the
+class and status of a failure, never a response body, a row or the token. A
+failed run backs off 1, 2, 4, 8 then 12 hours; after five failed runs in a row it
+is marked paused and keeps probing every 12 hours.
+
 ## No telemetry vendor
 
 Agnes sends nothing to a third-party analytics or error-tracking service, and
 has no key for one. The OTLP export above goes only where the operator
-points it, with the operator's credential, and is off until they do. An
+points it, with the operator's credential, and is off until they do. The
+maintainer ops tables above are not pushed anywhere by `maintainer_ops`: the
+person in Maintainer queries them, and only while it is on. The ops export
+above is the separate, opt-in push of the same numbers to a Storage bucket. An
 optional integration with a hosted product-analytics vendor existed until
 0.96 and was removed (see `CHANGELOG.md`): it was off on every deployment,
 it never saw the failures that mattered — a handled error is not a 500, so

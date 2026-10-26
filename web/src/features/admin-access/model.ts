@@ -2,6 +2,7 @@ import type { Facet, GrantTier } from '../../patterns'
 import type { KindGlyphName } from '../../patterns/KindGlyph'
 import { SHARING_LABEL, TIER_LABEL } from '../../patterns'
 import type { AccessOverview, OverviewGrant, OverviewGroup } from './api'
+import { readableFileName } from '../../patterns/fileName'
 
 export interface ManagedBy {
   label: string
@@ -31,6 +32,7 @@ export interface ResourceRow {
   name: string
   description: string
   owner: string
+  ownerEmail?: string
   blockName: string
   canRequire: boolean
   holders: Holder[]
@@ -100,7 +102,7 @@ export function resourceKey(type: string, id: string): string {
 }
 
 export function groupHref(groupId: string): string {
-  return `/admin/access?group=${encodeURIComponent(groupId)}`
+  return `/admin/access?open=${encodeURIComponent(groupId)}`
 }
 
 export function groupName(group: Pick<OverviewGroup, 'display_name' | 'name'>): string {
@@ -168,7 +170,7 @@ export function buildSections(overview: AccessOverview): FamilySection[] {
           typeDescription: resource.type_description ?? '',
           family: resource.family,
           id,
-          name: text(item.name) || id,
+          name: readableResourceName(resource.type_key, text(item.name) || id),
           description: text(item.description),
           owner: text(item.owner_email),
           blockName: text(block.name),
@@ -219,6 +221,26 @@ export function buildSections(overview: AccessOverview): FamilySection[] {
     .filter((family) => family.rows.length > 0)
 }
 
+const FILE_TYPES = new Set(['corpus_file', 'collection'])
+
+export function readableResourceName(type: string, name: string): string {
+  return FILE_TYPES.has(type) ? readableFileName(name) : name
+}
+
+export function withOwnerNames(
+  sections: FamilySection[],
+  names: ReadonlyMap<string, string> | undefined,
+): FamilySection[] {
+  if (!names || names.size === 0) return sections
+  return sections.map((section) => ({
+    ...section,
+    rows: section.rows.map((row) => {
+      const name = row.owner ? names.get(row.owner.toLowerCase()) : undefined
+      return name ? { ...row, owner: name, ownerEmail: row.owner } : row
+    }),
+  }))
+}
+
 export function withFoundItems(
   overview: AccessOverview,
   sections: FamilySection[],
@@ -242,7 +264,7 @@ export function withFoundItems(
       typeDescription: resource.type_description ?? '',
       family: resource.family,
       id,
-      name: text(item.name) || id,
+      name: readableResourceName(type, text(item.name) || id),
       description: text(item.description),
       owner: text(item.owner_email),
       blockName: text(item.block_name),
@@ -319,7 +341,15 @@ export function resourceFacets(sections: FamilySection[]): Facet<ResourceRow>[] 
 }
 
 export function resourceSearchText(row: ResourceRow): string[] {
-  return [row.name, row.id, row.owner, row.blockName, row.typeDisplay, row.description]
+  return [
+    row.name,
+    row.id,
+    row.owner,
+    row.ownerEmail ?? '',
+    row.blockName,
+    row.typeDisplay,
+    row.description,
+  ]
 }
 
 export function findRow(

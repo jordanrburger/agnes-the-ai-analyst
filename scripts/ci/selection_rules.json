@@ -162,6 +162,49 @@
       "name": "selection tooling",
       "paths": ["scripts/ci/**", "scripts/dev/impacted_tests.py"],
       "tests": ["tests/test_ci_scope.py", "tests/test_test_lanes.py"]
+    },
+    {
+      "name": "desktop CLI contract",
+      "impacted": true,
+      "paths": [
+        "cli/client.py",
+        "cli/main.py",
+        "cli/commands/agent.py",
+        "cli/commands/agent_instructions.py",
+        "cli/commands/artifact.py",
+        "cli/commands/artifact_watch.py",
+        "cli/commands/auth.py",
+        "cli/commands/channel.py",
+        "cli/commands/chat.py",
+        "cli/commands/library.py",
+        "cli/commands/notifications.py",
+        "cli/commands/search.py",
+        "cli/commands/status.py",
+        "app/api/agent_conversations.py",
+        "app/api/agent_runtime.py",
+        "app/api/agent_topics.py",
+        "app/api/agents_admin.py",
+        "app/api/artifact_comments.py",
+        "app/api/artifact_watches.py",
+        "app/api/artifacts.py",
+        "app/api/chat.py",
+        "app/api/chat_channels.py",
+        "app/api/collections.py",
+        "app/api/knowledge_search.py",
+        "app/api/library.py",
+        "app/api/me.py",
+        "app/api/notifications_inbox.py",
+        "app/api/standing_instructions.py",
+        "app/api/tokens.py",
+        "tests/fixtures/desktop_cli/*"
+      ],
+      "tests": ["tests/db_pg/test_desktop_cli_goldens.py"]
+    },
+    {
+      "name": "chat JSONL protocol",
+      "impacted": true,
+      "paths": ["cli/commands/chat_jsonl.py", "cli/commands/chat.py", "tests/chat_jsonl_fake_server.py", "tests/fixtures/chat_jsonl/*"],
+      "tests": ["tests/test_cli_chat_jsonl_goldens.py", "tests/test_cli_chat_jsonl.py", "tests/test_cli_chat_jsonl_unit.py"]
     }
   ],
   "always_run": [
@@ -304,6 +347,12 @@
       "LICENSE",
       "Makefile"
     ]
+  },
+  "hot_scopes": {
+    "min_test_share": 0.05,
+    "min_runtime_share": 0.03,
+    "close_footprint": 40,
+    "sample_share": 0.1
   },
   "frontend_trees": [
     "web/"

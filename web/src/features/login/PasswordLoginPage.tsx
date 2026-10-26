@@ -1,4 +1,4 @@
-import { AuthLayout, Button, Link } from '@keboola/design'
+import { Alert, AuthLayout, Button, Link } from '@keboola/design'
 import { useState } from 'react'
 import { UrlTabs } from '../../patterns'
 import { GoogleIcon } from './GoogleIcon'
@@ -9,11 +9,17 @@ export interface PasswordLoginPageProps {
   instanceName: string
   next: string
   googleUrl: string | null
+  error: string | null
 }
 
 type EmailProps = { email: string; onEmailChange: (email: string) => void }
 
-export function PasswordLoginPage({ instanceName, next, googleUrl }: PasswordLoginPageProps) {
+export function PasswordLoginPage({
+  instanceName,
+  next,
+  googleUrl,
+  error,
+}: PasswordLoginPageProps) {
   const [email, setEmail] = useState('')
   return (
     <AuthLayout>
@@ -30,10 +36,16 @@ export function PasswordLoginPage({ instanceName, next, googleUrl }: PasswordLog
               description={`Sign in to ${instanceName || 'your workspace'}.`}
             />
           )}
+          {error ? (
+            <Alert variant="error" role="alert" className="tw:text-left">
+              {error}
+            </Alert>
+          ) : null}
           <UrlTabs
             label="Sign in or sign up"
             source={{ param: 'tab' }}
             defaultTab="signin"
+            resetParams={['error']}
             tabs={[
               {
                 id: 'signin',

@@ -109,7 +109,6 @@ export function LedgerSection({ period, kind, onKind }: LedgerSectionProps) {
           <Select
             id="wallet-ledger-kind"
             aria-label="Entry type"
-            sizing="small"
             items={KIND_ITEMS}
             value={kind ?? ALL_KINDS}
             onValueChange={(value) => onKind(LEDGER_KINDS.find((k) => k === value))}

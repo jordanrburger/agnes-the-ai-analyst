@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
 from app.auth.access import can_access, require_admin, require_agent_profiles_enabled
-from app.auth.dependencies import _get_db, require_person_credential
+from app.auth.dependencies import _get_db, get_current_user, require_person_credential
 from app.auth.pat_resolver import agent_id_from_request
 from app.chat import channel_turns
 from app.chat.manager import get_current_chat_manager
@@ -78,7 +78,7 @@ _rail_paused = _TtlCache(RAIL_PAUSED_TTL_SECONDS, RAIL_PAUSED_CACHE_LIMIT)
 _readable_refusals = _TtlCache(RAIL_PAUSED_TTL_SECONDS, RAIL_PAUSED_CACHE_LIMIT)
 
 
-def require_channels_enabled() -> None:
+def require_channels_enabled(user: Any = Depends(get_current_user)) -> None:
     if not channel_config.channels_enabled():
         raise HTTPException(status_code=404, detail={"code": DISABLED_CODE})
 
@@ -117,7 +117,7 @@ class ChatChannelCreateBody(BaseModel):
     name: str = Field(min_length=1, max_length=400)
     description: str = Field(default="", max_length=channel_config.DESCRIPTION_MAX_CHARS)
     agent: str = Field(min_length=1, max_length=200)
-    scope: list[ChatChannelScopeItemIn] = Field(min_length=1, max_length=200)
+    scope: list[ChatChannelScopeItemIn] = Field(default_factory=list, max_length=200)
 
     @field_validator("name")
     @classmethod
@@ -656,7 +656,7 @@ def channel_scope_options(agent_ref: str, user: dict = Depends(_person)) -> dict
 
 @router.post("/chat-channels", response_model=ChatChannelOut, status_code=201)
 def create_channel(body: ChatChannelCreateBody, user: dict = Depends(_person)) -> dict:
-    """Create a channel with one shared agent and a fixed data scope. The caller becomes its owner. The agent must be runnable by the caller and its owner must allow channels (`403 agent_not_allowed_in_channels`). The scope (data packages, tables, collections) is expanded once into concrete items; every item must be reachable by the caller and the agent, and none may carry a row-level policy or per-document access (`422 scope_item_restricted`)."""
+    """Create a channel with one shared agent and a fixed data scope. The caller becomes its owner. The agent must be runnable by the caller and its owner must allow channels (`403 agent_not_allowed_in_channels`). The scope (data packages, tables, collections) is expanded once into concrete items; every item must be reachable by the caller and the agent, and none may carry a row-level policy or per-document access (`422 scope_item_restricted`). An empty scope is allowed: the agent then uses no table or collection in the channel."""
     from src.agent_scope_intersection import resolve_agent_authority
 
     agent = agents_repo().get_runnable_by_slug(user["id"], body.agent)

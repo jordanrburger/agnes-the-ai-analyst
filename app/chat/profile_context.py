@@ -27,6 +27,7 @@ from app.chat.profiles import (
     AGENT_BUILDER_SLUG,
     ARTIFACT_COMPANION_SLUG,
     ARTIFACT_DISCUSS_SLUG,
+    DATA_APP_DISCUSS_SLUG,
     ChatProfile,
     get_profile,
 )
@@ -47,7 +48,7 @@ SUBJECT_TITLE_MAX = 120
 
 
 def profile_takes_context(profile: str) -> bool:
-    return profile in (AGENT_BUILDER_SLUG, ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG)
+    return profile in (AGENT_BUILDER_SLUG, ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG, DATA_APP_DISCUSS_SLUG)
 
 
 def profile_context_revalidates_access(profile: str) -> bool:
@@ -68,7 +69,7 @@ def profile_context_revalidates_access(profile: str) -> bool:
     step further: it is never rendered from a cached string at all — its
     persisted binding (``chat_sessions.profile_context``) is re-validated
     on every resolve (``app/chat/artifact_companion.py``)."""
-    return profile in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG)
+    return profile in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG, DATA_APP_DISCUSS_SLUG)
 
 
 def profile_requires_context(profile: str) -> bool:
@@ -91,7 +92,7 @@ def profile_requires_context(profile: str) -> bool:
     the plain-chat fallback: a companion whose binding cannot be honoured
     is refused outright (``CompanionRefused``), on every provider — see
     :func:`resolve_session_profile`."""
-    return profile in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG)
+    return profile in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG, DATA_APP_DISCUSS_SLUG)
 
 
 def profile_subject_is_exclusive(profile: str) -> bool:
@@ -116,6 +117,8 @@ def profile_context_from_subject(profile: str, subject: str) -> dict[str, Any]:
         return {"agent_id": subject}
     if profile == ARTIFACT_DISCUSS_SLUG:
         return {"artifact_id": subject}
+    if profile == DATA_APP_DISCUSS_SLUG:
+        return {"data_app_slug": subject}
     # The companion is deliberately absent: its context is the PERSISTED
     # binding (version + pin), never something rebuilt from the bare
     # subject — rebuilding would re-resolve "latest" and re-read the pin,
@@ -140,6 +143,9 @@ def profile_subject_id(profile: str, context: dict[str, Any] | None) -> str | No
     if profile in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG):
         artifact_id = context.get("artifact_id")
         return str(artifact_id) if artifact_id else None
+    if profile == DATA_APP_DISCUSS_SLUG:
+        data_app_slug = context.get("data_app_slug")
+        return str(data_app_slug) if data_app_slug else None
     return None
 
 
@@ -155,6 +161,8 @@ def render_profile_context(profile: str, context: dict[str, Any], user: dict[str
         return _artifact_discuss_context(context, user)
     if profile == ARTIFACT_COMPANION_SLUG:
         return _artifact_companion_context(context, user)
+    if profile == DATA_APP_DISCUSS_SLUG:
+        return _data_app_discuss_context(context, user)
     raise ValueError(f"profile {profile!r} takes no context")
 
 
@@ -227,6 +235,46 @@ def _artifact_companion_context(context: dict[str, Any], user: dict[str, Any]) -
     from app.chat.artifact_companion import _session_context
 
     return _session_context(resolution.binding)
+
+
+class _DataAppDiscussContext:
+    def __init__(self, **raw: Any) -> None:
+        from pydantic import BaseModel, Field
+
+        class _Model(BaseModel):
+            data_app_slug: str = Field(min_length=1, max_length=64)
+
+        self.data_app_slug = _Model(**raw).data_app_slug
+
+
+def _data_app_discuss_context(context: dict[str, Any], user: dict[str, Any]) -> str:
+    from fastapi import HTTPException
+
+    from app.api.data_apps import (
+        _feature_gate,
+        _get_row_or_404,
+        _reject_linked,
+        _require_app_editor,
+        _require_data_app_authoring,
+    )
+    from app.chat.session_principal_guard import deny_principal
+    from app.instance_config import get_data_app_discuss_chat_enabled
+
+    deny_principal(user)
+
+    if not get_data_app_discuss_chat_enabled():
+        raise HTTPException(status_code=404, detail="data_app_discuss_chat_disabled")
+
+    ctx = _DataAppDiscussContext(**context)
+    _require_data_app_authoring(user)
+    _feature_gate()
+    row = _get_row_or_404(ctx.data_app_slug)
+    _require_app_editor(user, row)
+    _reject_linked(row)
+    return (
+        f"This conversation is about the data app with slug {ctx.data_app_slug} "
+        f"(state: {row.get('state')}). Start by reading it with data_app_get."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -396,8 +444,10 @@ def profile_subject_summary(
     text only), truncated to :data:`SUBJECT_TITLE_MAX`, and never into a
     prompt. Cosmetic, so it never raises.
     """
-    if profile not in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG) or not subject:
+    if profile not in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG, DATA_APP_DISCUSS_SLUG) or not subject:
         return None
+    if profile == DATA_APP_DISCUSS_SLUG:
+        return _data_app_subject_summary(subject, user)
     try:
         from app.artifacts.access import agent_read_level, at_least, resolve_agent_artifact
         from app.auth.session_principal import PRINCIPAL_TYPES
@@ -438,3 +488,36 @@ def profile_subject_summary(
     except Exception:
         logger.warning("chat: could not summarise the subject %s of a %s session", subject, profile, exc_info=True)
         return None
+
+
+def _data_app_subject_summary(subject: str, user: Any) -> dict[str, Any] | None:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict):
+        return None
+    try:
+        from app.api.data_apps import (
+            _feature_gate,
+            _get_row_or_404,
+            _reject_linked,
+            _require_app_editor,
+            _require_data_app_authoring,
+        )
+        from app.instance_config import get_data_app_discuss_chat_enabled
+
+        if not get_data_app_discuss_chat_enabled():
+            return None
+        _require_data_app_authoring(user)
+        _feature_gate()
+        row = _get_row_or_404(subject)
+        _require_app_editor(user, row)
+        _reject_linked(row)
+    except Exception:
+        logger.warning(
+            "chat: could not summarise the subject %s of a %s session", subject, DATA_APP_DISCUSS_SLUG, exc_info=True
+        )
+        return None
+    title = str(row.get("name") or subject)
+    if len(title) > SUBJECT_TITLE_MAX:
+        title = title[: SUBJECT_TITLE_MAX - 1] + "…"
+    return {"kind": "data_app", "title": title, "url": f"/apps/detail/{subject}"}

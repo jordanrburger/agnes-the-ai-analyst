@@ -9,7 +9,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = ROOT / ".github" / "workflows"
-NAMES = ("rc-baseline.yml", "rc-nightly.yml")
+NAMES = ("rc-acceptance-baseline.yml", "rc-acceptance.yml")
 
 
 def _workflow(name: str) -> dict:
@@ -23,23 +23,23 @@ def test_the_rc_suites_run_only_when_dispatched(name):
     assert set(_workflow(name)["on"]) == {"workflow_dispatch"}
 
 
-def test_nightly_dispatch_contract_is_the_candidate_build():
-    nightly = _workflow("rc-nightly.yml")
-    inputs = nightly["on"]["workflow_dispatch"]["inputs"]
+def test_acceptance_dispatch_contract_is_the_candidate_build():
+    acceptance = _workflow("rc-acceptance.yml")
+    inputs = acceptance["on"]["workflow_dispatch"]["inputs"]
     assert set(inputs) == {"candidate_tag", "candidate_digest", "candidate_commit"}
     assert all(spec["required"] is True for spec in inputs.values())
-    assert nightly["run-name"] == "RC nightly ${{ inputs.candidate_tag }}"
+    assert acceptance["run-name"] == "RC acceptance ${{ inputs.candidate_tag }}"
 
 
 def test_the_semaphore_is_last_and_always_runs():
-    jobs = _workflow("rc-nightly.yml")["jobs"]
+    jobs = _workflow("rc-acceptance.yml")["jobs"]
     semaphore = jobs["semaphore"]
     assert semaphore["if"] == "always()"
     assert set(semaphore["needs"]) == set(jobs) - {"semaphore"}
 
 
-def test_the_night_run_tests_the_candidate_commit():
-    steps = _workflow("rc-nightly.yml")["jobs"]["tests"]["steps"]
+def test_the_acceptance_run_tests_the_candidate_commit():
+    steps = _workflow("rc-acceptance.yml")["jobs"]["tests"]["steps"]
     checkouts = [step for step in steps if str(step.get("uses", "")).startswith("actions/checkout@")]
     assert any(step.get("with", {}).get("ref") == "${{ inputs.candidate_commit }}" for step in checkouts)
     pytest_step = next(step for step in steps if step.get("id") == "pytest")
@@ -77,7 +77,7 @@ def test_every_job_has_a_timeout(name):
 def test_the_pyyaml_pin_matches_the_lock():
     lock = (ROOT / "uv.lock").read_text()
     locked = re.search(r'name = "pyyaml"\nversion = "([^"]+)"', lock).group(1)
-    assert _workflow("rc-nightly.yml")["env"]["RC_PYYAML_VERSION"] == locked
+    assert _workflow("rc-acceptance.yml")["env"]["RC_PYYAML_VERSION"] == locked
 
 
 def _steps(name: str, job: str) -> list[dict]:
@@ -88,7 +88,7 @@ def _index(steps: list[dict], predicate) -> int:
     return next(position for position, step in enumerate(steps) if predicate(step))
 
 
-@pytest.mark.parametrize(("name", "job"), [("rc-nightly.yml", "tests"), ("rc-baseline.yml", "tests")])
+@pytest.mark.parametrize(("name", "job"), [("rc-acceptance.yml", "tests"), ("rc-acceptance-baseline.yml", "tests")])
 def test_a_report_the_scan_did_not_clear_is_withheld_before_upload(name, job):
     steps = _steps(name, job)
     scan = _index(steps, lambda step: step.get("id") == "scan")
@@ -108,7 +108,7 @@ def test_a_report_the_scan_did_not_clear_is_withheld_before_upload(name, job):
 
 
 def test_telemetry_gets_per_test_rows_only_after_its_own_scan_passed():
-    steps = _steps("rc-nightly.yml", "semaphore")
+    steps = _steps("rc-acceptance.yml", "semaphore")
     scan = _index(steps, lambda step: step.get("id") == "report_scan")
     telemetry = _index(steps, lambda step: str(step.get("uses", "")).startswith("keboola/test-telemetry-action@"))
     assert scan < telemetry

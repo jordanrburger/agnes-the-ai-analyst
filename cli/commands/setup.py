@@ -138,7 +138,6 @@ def first_sync():
             typer.echo(f"  {data.get('message', '')}")
         elif resp.status_code == 403:
             typer.echo("  Permission denied. Are you logged in as admin?")
-            typer.echo("  Run: agnes auth login")
             raise typer.Exit(1)
         else:
             typer.echo(f"  Failed: {resp.text}", err=True)

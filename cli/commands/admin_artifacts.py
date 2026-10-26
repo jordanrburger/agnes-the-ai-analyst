@@ -58,10 +58,10 @@ def usage(as_json: bool = typer.Option(False, "--json")):
         f"instance: {instance.get('artifacts', 0)} artifacts, "
         f"{instance.get('versions', 0)} versions, {instance.get('bytes', 0)} bytes"
     )
-    typer.echo(f"{'OWNER':<28}{'ARTIFACTS':<14}{'VERSIONS':<10}BYTES")
+    typer.echo(f"{'OWNER':<36} {'ARTIFACTS':<14}{'VERSIONS':<10}BYTES")
     for owner in body.get("owners") or []:
         typer.echo(
-            f"{owner.get('owner_user_id', ''):<28}{owner.get('artifacts', 0):<14}"
+            f"{owner.get('owner_user_id', ''):<36} {owner.get('artifacts', 0):<14}"
             f"{owner.get('versions', 0):<10}{owner.get('bytes', 0)}"
         )
 

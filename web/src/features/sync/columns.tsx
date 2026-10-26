@@ -1,6 +1,7 @@
-import { Badge } from '@keboola/design'
 import { RowActions, Timestamp, type Column } from '../../patterns'
 import type { TableRegistryRow } from './types'
+import { StatusMark } from '../../patterns/StatusMark'
+import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
 
 export function fmtSize(bytes: number | null | undefined): string {
   if (bytes == null || bytes === 0) return '—'
@@ -27,13 +28,11 @@ export function searchText(row: TableRegistryRow): string[] {
   return [row.id, row.source_type || '', row.bucket || '']
 }
 
-type StatusColor = 'green-inverse' | 'red' | 'orange-inverse' | 'blue-inverse' | 'gray-inverse'
-
-const STATUS_COLOR: Record<string, StatusColor> = {
-  ok: 'green-inverse',
-  error: 'red',
-  running: 'orange-inverse',
-  skipped: 'blue-inverse',
+function syncStatus(status: string): { tone: StatusTone; label: string } {
+  if (status === 'error') return { tone: 'failed', label: 'Failed' }
+  if (status === 'running') return { tone: 'running', label: 'Running' }
+  if (status === 'skipped') return { tone: 'nothing-new', label: 'Skipped' }
+  return { tone: 'draft', label: sentenceWord(status || 'unknown') }
 }
 
 export const SYNC_COLUMNS: Column<TableRegistryRow>[] = [
@@ -62,11 +61,12 @@ export const SYNC_COLUMNS: Column<TableRegistryRow>[] = [
   {
     id: 'status',
     header: 'Status',
-    cell: (row) => (
-      <Badge variant="pill" color={STATUS_COLOR[row.last_sync_status] ?? 'gray-inverse'}>
-        {row.last_sync_status}
-      </Badge>
-    ),
+    cell: (row) =>
+      row.last_sync_status === 'ok' ? (
+        <span className="tw:text-muted-foreground">Synced</span>
+      ) : (
+        <StatusMark {...syncStatus(row.last_sync_status)} />
+      ),
   },
   {
     id: 'refresh',

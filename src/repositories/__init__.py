@@ -122,6 +122,7 @@ __all__ = [
     # Store / marketplace
     "marketplace_registry_repo",
     "marketplace_plugins_repo",
+    "marketplace_contributions_repo",
     "store_entities_repo",
     "store_entity_votes_repo",
     "user_store_installs_repo",
@@ -180,6 +181,7 @@ __all__ = [
     "user_external_identities_repo",
     # Agent registry (v103) — the Library's agent items
     "agents_repo",
+    "agent_instruction_revisions_repo",
     # Agent system-prompt git bindings (2026-09-21 design) — Postgres-only
     "agent_prompt_bindings_repo",
     # Maintained digests (K4, #799)
@@ -201,6 +203,7 @@ __all__ = [
     "agent_schedules_repo",
     "agent_schedule_proposals_repo",
     "knowledge_repositories_repo",
+    "knowledge_repository_index_repo",
     "knowledge_repository_leases_repo",
     # Agent runs (0121_agent_runs) — Postgres-only
     "agent_runs_repo",
@@ -270,6 +273,7 @@ __all__ = [
     "export_watermarks_repo",
     # Per-user Google Workspace group sync clock — Postgres-only
     "google_group_sync_state_repo",
+    "directory_repo",
     "source_user_credentials_repo",
     "source_oauth_flows_repo",
     "group_sync_state_repo",
@@ -285,6 +289,7 @@ __all__ = [
     # Artifacts (port of the KBC Artifact Hub, issue #2502) — Postgres-only
     "artifacts_repo",
     "product_events_repo",
+    "ops_export_repo",
     "artifact_access_requests_repo",
     "artifact_comments_repo",
     "design_systems_repo",
@@ -297,6 +302,8 @@ __all__ = [
     "artifact_watches_repo",
     "artifact_events_repo",
     "artifact_follows_repo",
+    "artifact_working_copies_repo",
+    "artifact_editor_assist_spend_repo",
     "personal_agent_settings_repo",
     "personal_agents_repo",
     "personal_agent_batches_repo",
@@ -323,6 +330,7 @@ __all__ = [
     # Per-agent execution profiles (0151_agent_execution_profiles) — Postgres-only
     "agent_execution_profiles_repo",
     "agent_pauses_repo",
+    "agent_avatars_repo",
     "agent_questions_repo",
     "agent_tasks_repo",
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
@@ -338,12 +346,15 @@ __all__ = [
     "session_topics_repo",
     "session_taxonomy_repo",
     "session_failure_issues_repo",
+    "session_topic_findings_repo",
     "voice_calls_repo",
     "user_phone_numbers_repo",
     "push_devices_repo",
     "push_deliveries_repo",
     "agent_voice_settings_repo",
     "user_preferences_repo",
+    "home_layouts_repo",
+    "home_pins_repo",
     "agent_voice_extensions_repo",
     "user_phone_pins_repo",
     "voice_dtmf_failures_repo",
@@ -545,6 +556,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "marketplace_registry": {
         DUCKDB: ("src.repositories.marketplace_registry", "MarketplaceRegistryRepository"),
         PG: ("src.repositories.marketplace_registry_pg", "MarketplaceRegistryPgRepository"),
+    },
+    "marketplace_contributions": {
+        PG: ("src.repositories.marketplace_contributions_pg", "MarketplaceContributionsPgRepository"),
     },
     "marketplace_plugins": {
         DUCKDB: ("src.repositories.marketplace_plugins", "MarketplacePluginsRepository"),
@@ -764,6 +778,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "share_requests": {
         PG: ("src.repositories.share_requests_pg", "ShareRequestsPgRepository"),
     },
+    "agent_instruction_revisions": {
+        PG: ("src.repositories.agent_instruction_revisions_pg", "AgentInstructionRevisionsPgRepository"),
+    },
     # agent registry (v103)
     "agents": {
         DUCKDB: ("src.repositories.agents", "AgentsRepository"),
@@ -819,6 +836,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "knowledge_repositories": {
         PG: ("src.repositories.knowledge_repositories_pg", "KnowledgeRepositoriesPgRepository"),
+    },
+    "knowledge_repository_index": {
+        PG: ("src.repositories.knowledge_repository_index_pg", "KnowledgeRepositoryIndexPgRepository"),
     },
     "knowledge_repository_leases": {
         PG: ("src.repositories.knowledge_repository_leases_pg", "KnowledgeRepositoryLeasesPgRepository"),
@@ -1063,6 +1083,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "google_group_sync_state": {
         PG: ("src.repositories.google_group_sync_state_pg", "GoogleGroupSyncStatePgRepository"),
     },
+    "directory": {
+        PG: ("src.repositories.directory_pg", "DirectoryPgRepository"),
+    },
     "source_user_credentials": {
         PG: ("src.repositories.source_user_credentials_pg", "SourceUserCredentialsPgRepository"),
     },
@@ -1105,6 +1128,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "product_events": {
         PG: ("src.repositories.product_events_pg", "ProductEventsPgRepository"),
+    },
+    "ops_export": {
+        PG: ("src.repositories.ops_export_pg", "OpsExportPgRepository"),
     },
     "artifact_comments": {
         PG: ("src.repositories.artifact_comments_pg", "ArtifactCommentsPgRepository"),
@@ -1160,6 +1186,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_follows": {
         PG: ("src.repositories.artifact_follows_pg", "ArtifactFollowsPgRepository"),
+    },
+    "artifact_working_copies": {
+        PG: ("src.repositories.artifact_working_copies_pg", "ArtifactWorkingCopiesPgRepository"),
+    },
+    "artifact_editor_assist_spend": {
+        PG: ("src.repositories.artifact_editor_assist_spend_pg", "ArtifactEditorAssistSpendPgRepository"),
     },
     "personal_agent_settings": {
         PG: ("src.repositories.personal_agent_settings_pg", "PersonalAgentSettingsPgRepository"),
@@ -1271,6 +1303,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "session_failure_issues": {
         PG: ("src.repositories.session_failure_issues_pg", "SessionFailureIssuesPgRepository"),
     },
+    "session_topic_findings": {
+        PG: ("src.repositories.session_topic_findings_pg", "SessionTopicFindingsPgRepository"),
+    },
     "voice_calls": {
         PG: ("src.repositories.voice_calls_pg", "VoiceCallsPgRepository"),
     },
@@ -1286,6 +1321,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "agent_pauses": {
         PG: ("src.repositories.agent_pauses_pg", "AgentPausesPgRepository"),
     },
+    "agent_avatars": {
+        PG: ("src.repositories.agent_avatars_pg", "AgentAvatarsPgRepository"),
+    },
     "agent_tasks": {
         PG: ("src.repositories.agent_tasks_pg", "AgentTasksPgRepository"),
     },
@@ -1294,6 +1332,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "agent_voice_settings": {
         PG: ("src.repositories.agent_voice_settings_pg", "AgentVoiceSettingsPgRepository"),
+    },
+    "home_layouts": {
+        PG: ("src.repositories.home_layouts_pg", "HomeLayoutsPgRepository"),
+    },
+    "home_pins": {
+        PG: ("src.repositories.home_pins_pg", "HomePinsPgRepository"),
     },
     "user_preferences": {
         PG: ("src.repositories.user_preferences_pg", "UserPreferencesPgRepository"),
@@ -1486,6 +1530,10 @@ def marketplace_registry_repo() -> Any:
     return _build("marketplace_registry")
 
 
+def marketplace_contributions_repo() -> Any:
+    return _build("marketplace_contributions")
+
+
 def marketplace_plugins_repo() -> Any:
     return _build("marketplace_plugins")
 
@@ -1617,6 +1665,10 @@ def file_corpora_repo() -> Any:
 
 def corpus_files_repo() -> Any:
     return _build("corpus_files")
+
+
+def agent_instruction_revisions_repo() -> Any:
+    return _build("agent_instruction_revisions")
 
 
 def agents_repo() -> Any:
@@ -1770,6 +1822,7 @@ def agent_artifacts_repo() -> Any:
 
 # Agent memories (v102, agent-api V1c)
 
+
 # Agent schedules (v119, agent schedules)
 def agent_schedules_repo() -> Any:
     return _build("agent_schedules")
@@ -1781,6 +1834,10 @@ def agent_schedule_proposals_repo() -> Any:
 
 def knowledge_repositories_repo() -> Any:
     return _build("knowledge_repositories")
+
+
+def knowledge_repository_index_repo() -> Any:
+    return _build("knowledge_repository_index")
 
 
 def knowledge_repository_leases_repo() -> Any:
@@ -2026,6 +2083,10 @@ def google_group_sync_state_repo() -> Any:
     return _build("google_group_sync_state")
 
 
+def directory_repo() -> Any:
+    return _build("directory")
+
+
 def source_user_credentials_repo() -> Any:
     return _build("source_user_credentials")
 
@@ -2081,6 +2142,10 @@ def artifacts_repo() -> Any:
 
 def product_events_repo() -> Any:
     return _build("product_events")
+
+
+def ops_export_repo() -> Any:
+    return _build("ops_export")
 
 
 def artifact_access_requests_repo() -> Any:
@@ -2155,6 +2220,15 @@ def artifact_events_repo() -> Any:
 def artifact_follows_repo() -> Any:
     """A person's follow list of artifacts (PG-only)."""
     return _build("artifact_follows")
+
+
+def artifact_working_copies_repo() -> Any:
+    return _build("artifact_working_copies")
+
+
+def artifact_editor_assist_spend_repo() -> Any:
+    """Per-day spend reservations of the editor assistant's model calls (PG-only)."""
+    return _build("artifact_editor_assist_spend")
 
 
 def personal_agent_settings_repo() -> Any:
@@ -2305,6 +2379,10 @@ def session_failure_issues_repo() -> Any:
     return _build("session_failure_issues")
 
 
+def session_topic_findings_repo() -> Any:
+    return _build("session_topic_findings")
+
+
 def voice_calls_repo() -> Any:
     return _build("voice_calls")
 
@@ -2325,6 +2403,10 @@ def agent_pauses_repo() -> Any:
     return _build("agent_pauses")
 
 
+def agent_avatars_repo() -> Any:
+    return _build("agent_avatars")
+
+
 def agent_tasks_repo() -> Any:
     return _build("agent_tasks")
 
@@ -2335,6 +2417,14 @@ def agent_questions_repo() -> Any:
 
 def agent_voice_settings_repo() -> Any:
     return _build("agent_voice_settings")
+
+
+def home_layouts_repo() -> Any:
+    return _build("home_layouts")
+
+
+def home_pins_repo() -> Any:
+    return _build("home_pins")
 
 
 def user_preferences_repo() -> Any:

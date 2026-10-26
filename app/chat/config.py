@@ -147,6 +147,7 @@ class ChatConfig:
     sidecar_max_parts: int = 40
     sidecar_continuation_streak_cap: int = 40
     sidecar_progress_ttl_hours: int = 24
+    replay_stream_ttl_hours: int = 24
     # Lifecycle when the last sink detaches: "pause" (snapshot, resumable)
     # or "kill" (legacy cost-minimizing behavior).
     on_detach: str = "pause"
@@ -478,6 +479,10 @@ def concurrency_cap_for(config: ChatConfig, user_email: str) -> int:
     return max(cap, int(memory.get("check_parallel_attempts") or 0))
 
 
+def daily_spend_cap_for(config: ChatConfig, user_email: str) -> float:
+    return 0.0 if is_check_runner(user_email) else float(config.daily_anthropic_spend_usd)
+
+
 def _effective_chat_int(config_value: int, key: str, floor: int = 1) -> int:
     fallback = max(config_value, floor)
     try:
@@ -513,6 +518,10 @@ def sidecar_continuation_streak_cap(config: ChatConfig) -> int:
 
 def sidecar_progress_ttl_hours(config: ChatConfig) -> int:
     return _effective_chat_int(config.sidecar_progress_ttl_hours, "sidecar_progress_ttl_hours")
+
+
+def replay_stream_ttl_seconds() -> int:
+    return 3600 * _effective_chat_int(ChatConfig.replay_stream_ttl_hours, "replay_stream_ttl_hours")
 
 
 def _resolve_chat_enabled(raw: dict) -> bool:
@@ -660,6 +669,7 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
         sidecar_max_parts=_raw_int(raw, "sidecar_max_parts", 40),
         sidecar_continuation_streak_cap=_raw_int(raw, "sidecar_continuation_streak_cap", 40),
         sidecar_progress_ttl_hours=_raw_int(raw, "sidecar_progress_ttl_hours", 24),
+        replay_stream_ttl_hours=_raw_int(raw, "replay_stream_ttl_hours", 24),
         on_detach=_parse_on_detach(raw),
         detach_linger_seconds=detach_linger_seconds,
         # Falls back to detach_linger_seconds's own resolved value when the

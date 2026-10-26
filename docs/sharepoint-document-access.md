@@ -63,18 +63,71 @@ given only to Entra users whose user type is `Member`. Guests do not get them.
 Documents whose origin is `non_sharepoint` (uploads and other sources) keep
 the usual collection rule in both models.
 
-What the person sees follows the same check everywhere: knowledge and
-collection search, the Library, file lists, previews, raw files, chat document
-links, the knowledge graph (an entity exists for a person only when they can
-read at least one of its documents), digests, memory, and `agnes pull` (which
-ships no SharePoint content in document mode). A collection in which the
-person can read no document is **not listed at all**, and every count covers
-only documents they can read. The admin guide has the full list.
+These surfaces follow the check: knowledge and collection search (snippets
+included), the Library and its entity facets, file lists, previews, raw files,
+chat document links, the knowledge graph (an entity exists for a person only
+when they can read at least one of its documents, and every name shown comes
+from a readable document), digests, corporate memory delivered to a person,
+agent memory notes, the workspace prompt, and `agnes pull` (which ships no
+SharePoint content in document mode). REST, CLI, MCP and the web chat agent
+reach documents through the same check. A collection in which the person can
+read no document is **not listed at all**, and every count covers only
+documents they can read. The admin guide has the full list.
 
 The check is in `src/sharepoint_access/predicate.py` and
 `src/sharepoint_access/scope.py`. Readable ACL Sets are cached per person for
 at most 60 seconds; every job that changes access data clears the cache on
 all processes.
+
+### Known gaps
+
+Some features, mostly those that build something new from many documents, do
+not yet follow each person's SharePoint permissions in every case:
+
+- **Owner-run triggers and schedules, Slack channel answers, memory learned
+  outside a web conversation, and continued chats** — #4063 "Security: data
+  access wider than the data's own rules (owner-run triggers, Slack channel
+  answers, admin bypass)". A trigger or schedule runs with the agent owner's
+  access. A Slack answer uses the access of the person who asked, and
+  everyone in the channel can read it. Knowledge from a session on an
+  analyst's laptop, a note written outside an Agnes conversation, and memory
+  items made before the document model have no record of the documents they
+  came from, so they are delivered as before. A continued chat still has the
+  earlier answers after the person lost access.
+- **Documents whose SharePoint origin is not proven** — #4670 "SharePoint
+  Origin: GLOSSARY promises fail-closed for unproven origin, classifier marks
+  only four cases". Such a document follows the collection rule only.
+- **Paused admin mode while `admin_pause_covers_reads` is off** — the
+  document read scope follows the pause only with that rollout switch on
+  ([`feature-flags.md`](feature-flags.md#current-flags), #4737); with it off,
+  the default, an admin who paused admin mode still gets the admin bypass.
+- **Memory review** — #4063, [sixth to eighth case](https://github.com/keboola/agnes-the-ai-analyst/issues/4063#issuecomment-6336285729). Curators and admins see the text of memory proposals and
+  items, with their history and evidence, without the document check. A
+  proposal that contradicts existing items copies their text into a decision
+  request for the domain's owners and voters. The note counts in "remembered
+  notes" notifications and in the admin summary count all notes.
+- **Copies** — #4063, [ninth case](https://github.com/keboola/agnes-the-ai-analyst/issues/4063#issuecomment-6336285729), already decided in the #3787 design (D17). A chat file saved to the Library and a collection file
+  published as an artifact are new content with their own access. Agnes does
+  not record which SharePoint documents they came from; the person who saves
+  or publishes the copy is responsible for who can read it.
+- **Admin views of conversations** — #4063, [third case, extended](https://github.com/keboola/agnes-the-ai-analyst/issues/4063#issuecomment-6336285729). Session transcripts, session analysis and
+  the conversation export are admin-only (with super admin mode on, they need
+  Transcript access instead), and they show tool results with document
+  passages without the document check, also to a reader whose credential is
+  limited to the data stack.
+- **Collection details** — #5243 "SharePoint: collection details and file actions check
+  documents". A person who can read one document of a collection
+  sees its name, description and the full list of SharePoint folders it
+  covers, including folders with no document they can read.
+- **Moving, deleting or re-ingesting a single file** — #5243. It needs only access to
+  the collection, not to the document, for a person who knows the file's id.
+  Reindexing a folder is different: it needs a readable file in the folder
+  and access to the folder in SharePoint.
+
+In the `collection` model, Library entity facets and typeahead can show names
+from collections the person cannot read and ignore corrections — #4341
+"Library entity facets and typeahead show names from unreadable collections
+and ignore corrections". The document model does not have this gap.
 
 ### Fail-closed cases
 
@@ -393,6 +446,7 @@ every use, no restart.
 | `max_age_hours` | 24 | 1–72 | permission data older than this hides the content (fail closed) |
 | `reconcile_interval_hours` | 3 | 1–24 | how often each library is fully reconciled |
 | `rate_limit_ru_per_minute` | 1000 | 60–100000 | Graph resource units Agnes may use per minute per tenant |
+| `drive_lock_wait_ms` | 2000 | 100–10000 | how long a change notification or scheduled check waits for a library a permission walk is committing before it skips; the walk's own commit or a following scheduled check makes up the skipped read later |
 
 A save is refused with `sharepoint_access_invalid` unless
 `refresh_interval_hours × 1.2 + 5 minutes < max_age_hours` (20 % jitter on

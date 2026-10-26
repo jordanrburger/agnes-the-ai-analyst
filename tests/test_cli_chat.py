@@ -3015,6 +3015,25 @@ class TestAgentConversations:
         assert chat_mod.conversation_link("/chat?agent=agent-2", "chat_quiet") in human.stdout
         assert lines[-1] == "source: server"
 
+    def test_conversations_with_an_agent_lists_that_agents_earlier_conversations(self):
+        history = {
+            "live_session_id": "chat_live",
+            "items": [
+                {"id": "chat_live", "title": "Q3 numbers", "message_count": 4, "archived": False, "live": True},
+                {"id": "chat_old", "title": None, "message_count": 2, "archived": True, "live": False},
+            ],
+        }
+        with patch("cli.commands.chat.api_get_json", return_value=history) as mock_get:
+            human = runner.invoke(app, ["chat", "conversations", "research-bot"])
+            as_json = runner.invoke(app, ["chat", "conversations", "research-bot", "--json"])
+        assert human.exit_code == 0 and as_json.exit_code == 0, human.output + as_json.output
+        assert {c.args[0] for c in mock_get.call_args_list} == {"/api/chat/agents/research-bot/conversations"}
+        assert json.loads(as_json.stdout) == history
+        live_line, old_line, origin = _clean(human.stdout).splitlines()
+        assert origin == "source: server"
+        assert live_line.startswith("*") and "chat_live" in live_line
+        assert "chat_old" in old_line and "archived" in old_line
+
     def test_conversations_disabled_is_the_typed_server_error(self):
         from cli.v2_client import V2ClientError
 

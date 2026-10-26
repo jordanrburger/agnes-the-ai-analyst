@@ -28,6 +28,35 @@ accepts your own full-surface token is the settings update behind
 app-state backend every section answers with one notice — it needs the
 Postgres backend — instead of an error.
 
+## Instruction history
+
+Every write of `agents.system_prompt` records an Instruction Revision in
+`agent_instruction_revisions` (Postgres only), in the same transaction as the
+write: `AgentsPgRepository.create` and `update` take a `revision=RevisionMeta(...)`
+naming the source (`manual`, `proposal`, `rollback`, `import`) and the actor, and
+`src/agent_instruction_history.py::record_revision_on` writes the row and an
+`agent.instructions.revise` audit entry (ids, source and length, never the text).
+Every writer goes through it: agent create and `PUT /api/v1/agents/{id}` (the
+builder, the CLI, the builder conversation, duplicate), the template preview,
+Personal agent provisioning and its built-in-rules refresh, and the seeded
+memory-improvement profile. A write that leaves the text unchanged records
+nothing. An agent with no revision yet, or whose latest revision no longer
+matches its text, gets its current text recorded as `import` before the change.
+The DuckDB twin accepts `revision` and ignores it. `agents.system_prompt` stays
+the live copy, so `build_profile` is unchanged and a restore reaches a
+conversation at its next spawn.
+
+The routes, the CLI (`agnes agent revisions list|show|restore`) and the builder's
+**Instruction history** section (`app/web/static/js/agents_instruction_history.js`,
+owner only) are behind the `agent_instruction_history` rollout switch; the
+revisions are recorded whether it is on or off. A restore uses the same
+who-can rules as `PUT /api/v1/agents/{id}`, refuses a git-bound agent with
+`409 source_owned` and an artifact-following one with
+`409 instructions_follow_artifact` (its rollback is an artifact version) and, on a shared agent, refuses to restore to or away from a
+`proposal` revision (`409 restore_needs_review`) until the two-key review lands.
+API: [`docs/api-reference.md`](api-reference.md), design:
+[`2026-10-22-prompts-as-a-loop-target-design.md`](superpowers/specs/2026-10-22-prompts-as-a-loop-target-design.md) §6.
+
 ## Action policy and action mode
 
 An agent can carry an **action policy**: the exact MCP tool ids it may call
@@ -101,9 +130,23 @@ the `/agents` builder as clients, and run one-shot with
   beyond its scope and never inherits its owner's Admin short-circuit. The one exception is
   an item a different admin granted to the agent directly, which is the agent's own
   authority.
+- **Artifacts follow the owner's reach (switch `agent_artifact_reach`).** With the switch on,
+  the artifact axis of an agent's authority is every non-trashed artifact its owner can reach
+  as a person (owned, shared through the artifact's own sharing, visible to everyone on the
+  instance) plus the owner's artifact grants, never an Admin short-circuit. It is intersected
+  with a different caller's reach, and gives `read` (which allows a comment while comments are
+  open; a comment by a shared agent is posted under the person running it); the agent never
+  edits or publishes a version of an artifact it did not publish itself. Channel intersections
+  carry only tables and collections, so in Slack or team channels an agent still reaches no
+  artifacts. Viewer-specific live data inside an artifact stays unavailable to agents (shared
+  snapshots are readable). An agent whose every mode is `all` already runs with its owner's own
+  sign-in, unchanged. Off: only what the agent published and what an artifact grant names.
 - **The broker enforces model and budget.** The secret broker holds each agent to its
   pinned model and to `token_budget_monthly` before forwarding to the LLM, refusing an
   exhausted budget with `429 budget_exhausted` (`app/api/broker_agent_policy.py::check_budget`).
+  The kai engine provider runs the same check before it sends a turn, so a run of an agent
+  past its budget fails at once with error code `budget_exhausted` (end reason
+  `budget_exhausted`) instead of waiting out the engine's retries.
 - **Private memory.** Each agent keeps a memory notebook, written according to
   `memory_write_mode` (`off` / `propose` / `auto`) and materialized into its sandbox before
   spawn, filtered to the run's reader: a non-owner caller gets only the notes their own

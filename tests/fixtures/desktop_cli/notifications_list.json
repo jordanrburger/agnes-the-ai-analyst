@@ -1,0 +1,23 @@
+{
+  "items": [
+    {
+      "id": "<hex>",
+      "kind": "artifact_mention",
+      "title": "Plan",
+      "body": null,
+      "url": null,
+      "frame_url": null,
+      "reason": "You were mentioned",
+      "target_type": null,
+      "target_id": null,
+      "created_at": "<timestamp>",
+      "read_at": null,
+      "resolved_at": null,
+      "resolution": null,
+      "resolved_by_you": false,
+      "needs_you": false
+    }
+  ],
+  "next_cursor": null,
+  "source": "server"
+}

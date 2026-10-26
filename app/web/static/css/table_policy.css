@@ -24,15 +24,15 @@
   padding: 9px 12px;
   border-bottom: 1px solid var(--ds-border);
   background: var(--ds-surface-sunken);
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--fs-12, 12px);
+  font-weight: var(--fw-600, 600);
   color: var(--ds-text-primary);
 }
 
 /* The finding, next to the heading rather than under the rows: it is the
    reason the section was opened, so it reads before the list does. */
 .tpol__sum {
-  font-weight: 400;
+  font-weight: var(--fw-400, 400);
   color: var(--ds-text-secondary);
 }
 
@@ -44,7 +44,7 @@
   gap: 10px;
   padding: 6px 12px;
   border-top: 1px solid var(--ds-border);
-  font-size: 12px;
+  font-size: var(--fs-12, 12px);
 }
 .tpol__rows > .tpol__row:first-child { border-top: 0; }
 
@@ -70,33 +70,15 @@
    one; a native `title=` tooltip is where this used to live, which is to
    say nowhere a keyboard or a phone could reach it. */
 .tpol__why {
-  font-size: 11px;
+  font-size: var(--fs-11, 11px);
   line-height: 1.45;
   color: var(--ds-text-secondary);
 }
 
 .tpol__state {
-  flex: 0 0 auto;
-  padding: 1px 8px;
-  border-radius: var(--ds-radius-pill);
-  font-size: 11px;
-  white-space: nowrap;
-}
-.tpol__state--ok {
-  background: var(--ds-accent-success-bg);
-  color: var(--ds-accent-success-ink);
-}
-.tpol__state--info {
-  background: var(--ds-accent-info-bg);
-  color: var(--ds-accent-info-ink);
-}
-.tpol__state--warn {
-  background: var(--ds-accent-warn-bg);
-  color: var(--ds-accent-warn-ink);
-}
-.tpol__state--no {
-  background: var(--ds-accent-danger-bg);
-  color: var(--ds-accent-danger-ink);
+  flex: 0 1 auto;
+  font-size: var(--fs-11, 11px);
+  font-weight: var(--fw-600, 600);
 }
 
 /* The one verdict that repeats, glossed once under the rows instead of
@@ -104,7 +86,7 @@
 .tpol__gloss {
   padding: 7px 12px;
   border-top: 1px solid var(--ds-border);
-  font-size: 11px;
+  font-size: var(--fs-11, 11px);
   color: var(--ds-text-secondary);
 }
 
@@ -112,6 +94,6 @@
   padding: 7px 12px;
   border-top: 1px solid var(--ds-border);
   background: var(--ds-surface-sunken);
-  font-size: 11px;
+  font-size: var(--fs-11, 11px);
   color: var(--ds-text-secondary);
 }

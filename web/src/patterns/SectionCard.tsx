@@ -7,6 +7,7 @@ export interface SectionCardProps {
   title: string
   badges?: ReactNode
   meta?: ReactNode
+  description?: ReactNode
   actions?: ReactNode
   tone?: 'danger'
   collapsible?: 'open' | 'closed'
@@ -23,6 +24,7 @@ export function SectionCard({
   title,
   badges,
   meta,
+  description,
   actions,
   tone,
   collapsible,
@@ -83,6 +85,7 @@ export function SectionCard({
           heading
         )}
         {meta && <div className="pattern-section__meta">{meta}</div>}
+        {description && <p className="pattern-section__description">{description}</p>}
       </div>
       {actions && <div className="pattern-section__actions">{actions}</div>}
     </Card.Header>

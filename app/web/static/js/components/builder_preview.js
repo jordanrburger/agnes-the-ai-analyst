@@ -252,8 +252,13 @@
     /* The agent's monthly budget (the secret broker's `budget_exhausted`,
        a 429 of Agnes's own making) — keyed on its code so it stays ahead
        of the upstream rate-limit family, which a bare 429 also matches. */
+    if (/run_budget_exhausted/i.test(both)) {
+      return 'This run reached its run budget, so the agent was stopped. ' +
+        "The agent's owner can raise the run budget in the agent's execution settings.";
+    }
     if (/budget_exhausted/i.test(both) || /budget/i.test(k)) {
-      return 'This agent has used its budget for the month. An admin can raise it.';
+      return 'This agent has used up its monthly token budget, so it cannot answer until the next month. ' +
+        "The agent's owner can raise the monthly token cap in the agent's boundaries settings.";
     }
     /* Upstream provider rate limiting: a per-minute quota on the model API,
        or Vertex's RESOURCE_EXHAUSTED. Transient — the quota refills on its

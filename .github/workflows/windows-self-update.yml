@@ -6,6 +6,8 @@ on:
     paths:
       - "cli/commands/_win_deferred_update.py"
       - "tests/test_win_deferred_update_windows.py"
+      - "cli/lib/client_launch.py"
+      - "tests/test_client_launch.py"
       - ".github/workflows/windows-self-update.yml"
   workflow_dispatch:
 
@@ -31,3 +33,6 @@ jobs:
 
       - name: Run the deferred-update test against real Windows file locks
         run: uv run --no-project --python 3.13 --with pytest==9.0.3 --with pytest-timeout==2.4.0 python -m pytest --noconftest -p no:cacheprovider -rA tests/test_win_deferred_update_windows.py
+
+      - name: Resolve and launch npm-style client shims with the real PATHEXT and CreateProcess
+        run: uv run --no-project --python 3.13 --with pytest==9.0.3 --with pytest-timeout==2.4.0 python -m pytest --noconftest -p no:cacheprovider -rA tests/test_client_launch.py

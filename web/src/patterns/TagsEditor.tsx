@@ -77,7 +77,7 @@ export function TagPicker({
     >
       <Popover.Trigger asChild>{trigger}</Popover.Trigger>
       <Popover.Content align="start" collisionPadding={16} className="tw:w-72 tw:p-0">
-        <Command variant="default" loop shouldFilter={false}>
+        <Command loop shouldFilter={false}>
           <Command.Content>
             <Command.Input
               aria-label="Find or create a tag"

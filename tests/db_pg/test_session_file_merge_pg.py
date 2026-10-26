@@ -110,6 +110,9 @@ def test_telemetry_first_then_a_claude_file_is_one_row_and_keeps_subagent_tokens
     )
     assert _all(pg_factories, "select count(*) from usage_turns where session_file like 'telemetry/%'") == [(0,)]
     assert _all(pg_factories, "select count(*) from usage_events where session_file like 'telemetry/%'") == [(0,)]
+    assert _all(pg_factories, "select distinct cwd from usage_events where session_file = :k", k=key) == [
+        ("/workspace",)
+    ]
     assert _duplicates() == 0
 
 
@@ -341,6 +344,17 @@ def test_processing_the_merged_file_again_changes_nothing(pg_factories, tmp_path
     ) == first
 
 
+def test_a_merged_session_marked_private_keeps_no_working_directory(pg_factories, tmp_path):
+    from src.repositories import client_sessions_repo
+    from src.session_telemetry.projection import project_session
+
+    sid = _ingest(pg_factories, "claude_subagent_tool")
+    project_session(sid)
+    _process(_upload(tmp_path, "u-anna", f"{SUBAGENT}.jsonl", "claude_subagent_tool"), "u-anna")
+    client_sessions_repo().mark_private(SUBAGENT, "u-anna")
+    assert _all(pg_factories, "select count(*) from usage_events where cwd is not null") == [(0,)]
+
+
 def _transcript(tmp_path: Path, directory: str, sid_text: str) -> Path:
     import json
 
@@ -515,3 +529,28 @@ def test_a_vanished_newest_upload_falls_back_to_an_older_file(pg_factories, tmp_
 
     assert adopt_uploaded_file(store.get(session["id"])) is True
     assert store.get(session["id"])["legacy_key"] == f"u-anna-old/{sid_text}.jsonl"
+
+
+def test_a_folder_sent_with_telemetry_counts_once_with_the_uploaded_cwd_and_goes_when_private(pg_factories, tmp_path):
+    from datetime import UTC, datetime
+
+    from src.repositories import client_sessions_repo, usage_repo
+    from src.session_telemetry.folder import folder_fingerprint
+    from src.session_telemetry.projection import project_session
+
+    before = _ids(pg_factories)
+    for signal, body in batches("claude_subagent_tool"):
+        ingest(signal, body, token_user=PERSON, token_id="tok", folder=folder_fingerprint("/workspace/"))
+    (sid,) = _ids(pg_factories) - before
+    project_session(sid)
+    since = datetime(2000, 1, 1, tzinfo=UTC)
+
+    def projects() -> tuple[int, int]:
+        stats = usage_repo().home_stats("u-anna", "anna", since)
+        return stats["projects"], stats["projects_covered"]
+
+    assert projects() == (1, 1)
+    _process(_upload(tmp_path, "u-anna", f"{SUBAGENT}.jsonl", "claude_subagent_tool"), "u-anna")
+    assert projects() == (1, 1)
+    client_sessions_repo().mark_private(SUBAGENT, "u-anna")
+    assert _all(pg_factories, "select folder from client_sessions") == [(None,)]

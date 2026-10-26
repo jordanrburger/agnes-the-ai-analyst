@@ -196,7 +196,10 @@ describe('AdminIssuesPage', () => {
 
   it('tells the admin replies are off on a closed report and offers no reply box', async () => {
     mount(
-      { 'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: true }) },
+      {
+        'GET /api/issues/i1': () =>
+          json({ ...DETAIL, external_replies_closed: true, replies_open: false }),
+      },
       PILOT + '?report=i1',
     )
     const panel = await screen.findByRole('dialog')
@@ -212,14 +215,37 @@ describe('AdminIssuesPage', () => {
     expect(within(panel).queryByRole('button', { name: 'Report a new problem' })).toBeNull()
   })
 
+  it('says the next reply moves a closed ticket on when replies stay open', async () => {
+    mount(
+      {
+        'GET /api/issues/i1': () =>
+          json({
+            ...DETAIL,
+            external_key: 'EXT-9',
+            external_replies_closed: true,
+            replies_open: true,
+          }),
+      },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    expect(await within(panel).findByLabelText('Reply')).toBeInTheDocument()
+    expect(
+      within(panel).getByText(
+        "Tracked as EXT-9. That tracker owns this report's status. The ticket is closed there, so the next reply moves this report to a follow-up ticket.",
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('offers Clear external link on a report closed by a push that named no ticket', async () => {
     let unlinked: unknown = null
     mount(
       {
-        'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: true }),
+        'GET /api/issues/i1': () =>
+          json({ ...DETAIL, external_replies_closed: true, replies_open: false }),
         'POST /api/admin/issues/i1/unlink-external': async (req) => {
           unlinked = await req.json()
-          return json({ ...DETAIL, external_replies_closed: false })
+          return json({ ...DETAIL, external_replies_closed: false, replies_open: true })
         },
       },
       PILOT + '?report=i1',
@@ -237,7 +263,8 @@ describe('AdminIssuesPage', () => {
     let closed = false
     mount(
       {
-        'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: closed }),
+        'GET /api/issues/i1': () =>
+          json({ ...DETAIL, external_replies_closed: closed, replies_open: !closed }),
         'POST /api/issues/i1/comments': () => {
           closed = true
           return json(REFUSED, 409)
@@ -260,7 +287,10 @@ describe('AdminIssuesPage', () => {
 
   it('attaches nothing dropped on a closed report and keeps the browser from opening it', async () => {
     mount(
-      { 'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: true }) },
+      {
+        'GET /api/issues/i1': () =>
+          json({ ...DETAIL, external_replies_closed: true, replies_open: false }),
+      },
       PILOT + '?report=i1',
     )
     const panel = await screen.findByRole('dialog')
@@ -408,7 +438,9 @@ describe('AdminIssuesPage', () => {
     })
     await screen.findByText('Export button does nothing')
     expect(screen.getByText('Waiting on reporter')).toBeInTheDocument()
-    expect(screen.getByText('Parked')).toHaveAttribute('title', 'tracker rejected')
+    expect(
+      screen.getByText('Parked', { selector: '.status-mark__label' }).closest('[title]'),
+    ).toHaveAttribute('title', 'tracker rejected')
   })
 
   it('shows the empty-tab message for a status with no rows', async () => {

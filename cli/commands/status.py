@@ -209,6 +209,6 @@ def status(
                 f"This workspace holds data ({table_count + unregistered_count} tables) but "
                 "`agnes init` never ran here — no Claude Code hooks, no workspace template."
             )
-            typer.echo("Run `agnes init --server-url <URL> --token <PAT>` to finish setting it up.")
+            typer.echo("Run `agnes init --server-url <URL> --token-file <path>` to finish setting it up.")
         else:
-            typer.echo("Run `agnes init --server-url <URL> --token <PAT>` to bootstrap.")
+            typer.echo("Run `agnes init --server-url <URL> --token-file <path>` to bootstrap.")

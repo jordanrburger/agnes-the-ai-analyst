@@ -22,17 +22,20 @@ the repository's recompute is the single writer.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     Sequence,
     String,
     Text,
@@ -248,6 +251,7 @@ class ArtifactVersion(Base):
     actions_hash: Mapped[str | None] = mapped_column(String, nullable=True)
     cover_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     cover_sha256: Mapped[str | None] = mapped_column(String, nullable=True)
+    publish_token: Mapped[str | None] = mapped_column(String, nullable=True)
     reserved_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -255,6 +259,16 @@ class ArtifactVersion(Base):
 
     __table_args__ = (
         Index("ix_artifact_versions_state", "artifact_id", "state"),
+        Index(
+            "uq_artifact_versions_publish_token",
+            "artifact_id",
+            "publish_token",
+            unique=True,
+            postgresql_where=text("publish_token IS NOT NULL"),
+        ),
+        Index(
+            "ix_artifact_versions_publish_token", "publish_token", postgresql_where=text("publish_token IS NOT NULL")
+        ),
         CheckConstraint(
             "code_review_state IS NULL OR code_review_state IN ('pending', 'approved', 'flagged', 'needs_admin', 'error')",
             name="ck_artifact_versions_code_review_state",
@@ -526,6 +540,7 @@ class ArtifactRead(Base):
     user_id: Mapped[str | None] = mapped_column(String, nullable=True)
     anonymous: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     source: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'page'"))
+    named: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     read_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -1075,4 +1090,80 @@ class PersonalAgentSetting(Base):
 
     __table_args__ = (
         CheckConstraint("backfill_state IN ('pending', 'running', 'done')", name="ck_personal_agent_settings_backfill"),
+    )
+
+
+WORKING_COPY_MODES: tuple[str, ...] = ("document", "slides")
+
+
+class ArtifactWorkingCopy(Base):
+    __tablename__ = "artifact_working_copies"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    owner_user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    artifact_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    title: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
+    markdown: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
+    mode: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'document'"))
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    base_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    published_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    published_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        Index("ix_artifact_working_copies_owner", "owner_user_id", "updated_at"),
+        Index(
+            "uq_artifact_working_copies_artifact_owner",
+            "artifact_id",
+            "owner_user_id",
+            unique=True,
+            postgresql_where=text("artifact_id IS NOT NULL"),
+        ),
+        CheckConstraint("mode IN ('document', 'slides')", name="ck_artifact_working_copies_mode"),
+    )
+
+
+ASSIST_SPEND_STATES: tuple[str, ...] = ("reserved", "settled", "released", "unknown")
+
+
+class ArtifactEditorAssistSpend(Base):
+    __tablename__ = "artifact_editor_assist_spend"
+
+    attempt_id: Mapped[str] = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    working_copy_id: Mapped[str] = mapped_column(String, nullable=False)
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    model: Mapped[str] = mapped_column(String, nullable=False)
+    reserved_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6), nullable=False)
+    actual_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6), nullable=True)
+    state: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'reserved'"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    action: Mapped[str | None] = mapped_column(String, nullable=True)
+    from_comment: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    followup: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    proposal_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    outcome: Mapped[str | None] = mapped_column(String, nullable=True)
+    outcome_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "state IN ('reserved', 'settled', 'released', 'unknown')",
+            name="ck_artifact_editor_assist_spend_state",
+        ),
+        CheckConstraint(
+            "outcome IS NULL OR outcome IN ('accepted', 'rejected')",
+            name="ck_artifact_editor_assist_spend_outcome",
+        ),
+        Index("ix_artifact_editor_assist_spend_user_day", "user_id", "day"),
     )

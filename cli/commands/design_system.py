@@ -72,9 +72,12 @@ def list_design_systems(
     if not rows:
         typer.echo("No design systems yet.")
         return
-    typer.echo(f"{'ID':<24}{'SLUG':<24}{'HEAD':<6}NAME")
+    typer.echo(f"{'ID':<27} {'SLUG':<40} {'HEAD':<6}NAME")
     for r in rows:
-        typer.echo(f"{r.get('id', ''):<24}{r.get('slug', ''):<24}{r.get('head_version', '')!s:<6}{r.get('name', '')}")
+        head = r.get("head_version")
+        typer.echo(
+            f"{r.get('id', ''):<27} {r.get('slug', ''):<40} {'-' if head is None else str(head):<6}{r.get('name', '')}"
+        )
 
 
 @design_system_app.command("show")

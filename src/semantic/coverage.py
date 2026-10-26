@@ -794,6 +794,7 @@ def _metrics_fail_to_execute(metrics: list[dict[str, Any]]) -> list[dict[str, An
 
     from src.db import get_analytics_db_readonly
     from src.repositories import table_registry_repo
+    from src.sql_error_context import explain
 
     registry = table_registry_repo()
 
@@ -816,7 +817,7 @@ def _metrics_fail_to_execute(metrics: list[dict[str, Any]]) -> list[dict[str, An
     try:
         for metric in checkable:
             try:
-                conn.execute(f"EXPLAIN {metric['sql']}")
+                explain(conn, metric["sql"])
             except duckdb.Error as exc:
                 findings.append({"metric_id": metric["id"], "name": metric.get("name"), "error": str(exc)})
     finally:

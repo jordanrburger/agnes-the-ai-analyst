@@ -29,12 +29,13 @@ build order's admin surfaces.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.auth.access import require_admin
+from app.cursor import MAX_OFFSET
 from app.services.admin_queue_notify import refreshes_admin_queue
 from app.services.agent_share_notify import notify_decision, notify_shared_with_you
 from app.services.library_sharing import agent_template, close_requests_covered_by_everyone, release_store_review
@@ -165,7 +166,7 @@ async def list_share_requests(
     resource_type: Optional[str] = None,
     resource_id: Optional[str] = None,
     limit: int = 100,
-    skip: int = 0,
+    skip: Annotated[int, Query(le=MAX_OFFSET)] = 0,
     user: dict = Depends(require_admin),
 ):
     """Comma-separated ``status`` (``pending``/``approved``/``rejected``/``withdrawn``),

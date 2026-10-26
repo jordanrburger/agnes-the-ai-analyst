@@ -1,5 +1,6 @@
 import { Button, FormGroup, Label, Select, Textarea } from '@keboola/design'
 import { useState } from 'react'
+import { Note } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
 import { DecisionWarnings } from './DecisionWarnings'
 import { DomainPicker } from './DomainPicker'
@@ -40,6 +41,15 @@ function scopeItems(targets: ShareTarget[], current: string) {
   if (!items.some((item) => item.value === current))
     items.push({ value: current, label: current.startsWith(GROUP_PREFIX) ? 'Group' : current })
   return items
+}
+
+function scopeLabel(targets: ShareTarget[], scope: string): string {
+  return scopeItems(targets, scope).find((item) => item.value === scope)?.label ?? scope
+}
+
+export function widening(proposal: ProposalSummary, scope: string): boolean {
+  const current = proposal.target_scope
+  return current != null && current !== EVERYONE && current !== scope
 }
 
 export function decisionBody(
@@ -138,6 +148,22 @@ export function DecisionDialog({
         />
       )}
       {warnings.length > 0 && <DecisionWarnings warnings={warnings} />}
+      {!semantic && proposal.target_scope && widening(proposal, draft.scope) && (
+        <Note
+          items={[
+            {
+              id: 'widens',
+              tone: 'warn',
+              title: `Widens: ${scopeLabel(audiences, proposal.target_scope)} → ${scopeLabel(audiences, draft.scope)}`,
+              detail: 'Approving it as proposed needs an admin.',
+              action: {
+                label: `Keep it in ${scopeLabel(audiences, proposal.target_scope)}`,
+                onClick: () => set({ scope: proposal.target_scope ?? draft.scope }),
+              },
+            },
+          ]}
+        />
+      )}
       {semantic ? (
         <FormGroup>
           <Label htmlFor="imp-new-text">Text</Label>
@@ -162,7 +188,6 @@ export function DecisionDialog({
             <Label htmlFor="imp-scope">Scope</Label>
             <Select
               id="imp-scope"
-              sizing="medium"
               items={scopeItems(audiences, draft.scope)}
               value={draft.scope}
               onValueChange={(value) => set({ scope: String(value) })}

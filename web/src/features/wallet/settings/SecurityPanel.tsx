@@ -2,7 +2,7 @@ import { Link } from '@tanstack/react-router'
 import { FactList } from '../../../patterns'
 import { SectionCard } from '../../../patterns/SectionCard'
 import type { WalletOverview } from '../api/overview'
-import { StatusBadge } from '../shell/StatusBadge'
+import { WalletStatus } from '../shell/StatusBadge'
 import { PersonName, utcText } from '../ui'
 
 const FREEZE_EFFECT =
@@ -25,7 +25,7 @@ export function SecurityPanel({ overview }: { overview: WalletOverview }) {
     <SectionCard id="security" title="Wallet status">
       <div className="tw:flex tw:flex-col tw:gap-3">
         <FactList
-          facts={[{ label: 'Status', value: <StatusBadge value={overview.status} /> }, ...history]}
+          facts={[{ label: 'Status', value: <WalletStatus value={overview.status} /> }, ...history]}
         />
         {!hasHistory && <p className="tw:m-0">No freeze history recorded</p>}
         <p className="tw:m-0">{FREEZE_EFFECT}</p>

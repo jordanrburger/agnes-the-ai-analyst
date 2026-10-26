@@ -1,0 +1,32 @@
+import { InlineStepLabel } from '@keboola/design'
+import { AppLink } from '../../patterns/AppLink'
+import { STEP_APPROVAL } from './approvalView'
+import type { ToolPart } from './model'
+import { hasStepDetail, StepDetail } from './StepDetail'
+import { stepLabels } from './stepLabels'
+import { stepMeta, stepVariant } from './steps'
+import { errorLine } from './toolText'
+
+export const StepRow = ({ part, live, now }: { part: ToolPart; live: boolean; now: number }) => {
+  const labels = stepLabels(part.tool, part.args)
+  const variant = stepVariant(part, live)
+  const failure = variant === 'error' ? errorLine(part.result) : ''
+  const approval = part.approval ? STEP_APPROVAL[part.approval] : ''
+  const meta = [stepMeta(part, live, now), approval, failure].filter(Boolean).join(' · ')
+  const label = variant === 'processing' ? labels.present : labels.past
+  return (
+    <InlineStepLabel
+      variant={variant}
+      meta={meta || undefined}
+      detail={hasStepDetail(part) ? <StepDetail part={part} /> : undefined}
+    >
+      {labels.href ? (
+        <AppLink href={labels.href} title="Open your organization's definitions">
+          {label}
+        </AppLink>
+      ) : (
+        label
+      )}
+    </InlineStepLabel>
+  )
+}

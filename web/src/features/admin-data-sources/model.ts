@@ -129,6 +129,9 @@ export function sourceCardProps(s: DataSource): SourceCardProps {
     name: s.name,
     href: `/admin/data-sources?source=${encodeURIComponent(s.id)}`,
     kind: kindLabel(s.source_type),
+    detail:
+      [s.subtitle, !s.derived && s.is_default ? 'default' : null].filter(Boolean).join(' · ') ||
+      null,
     logo: { seed: s.source_type },
     status: status?.tone,
     reason: status?.reason,

@@ -1,23 +1,15 @@
 """
 Telegram Notification Bot - main entry point.
 
-Runs two concurrent tasks:
-1. Telegram polling - handles /start commands, generates verification codes
-2. HTTP server on unix socket - accepts send requests from notify-runner
-
 Usage:
     python -m telegram_bot.bot
 """
 
 import asyncio
 import contextlib
-import grp
-import json
 import logging
 import os
 import sys
-
-from aiohttp import web
 
 from app.logging_config import setup_logging
 from src.audit_helpers import log_safe
@@ -33,12 +25,17 @@ from .sender import (
     send_photo,
 )
 from .status import get_notification_status, get_script_buttons
-from .storage import create_verification_code, get_chat_id, get_username_by_chat_id
+from .storage import (
+    create_verification_code,
+    get_linked_account,
+    get_username_by_chat_id,
+    username_to_email,
+)
 from .test_report import generate_test_report
 
 # Load instance branding for bot messages
 try:
-    from config.loader import load_instance_config, get_instance_value
+    from config.loader import get_instance_value, load_instance_config
 
     _bot_config = load_instance_config()
     _bot_instance_name = get_instance_value(_bot_config, "instance", "name", default="Data Analyst")
@@ -58,31 +55,11 @@ logger = logging.getLogger("notify-bot")
 
 
 def _telegram_email(username: str) -> str:
-    """The Agnes email this bot username maps to — same derivation /whoami
-    already used, factored out so the audit writer below can share it."""
-    if _bot_domain_suffix:
-        return f"{username}@{_bot_domain_suffix}"
-    return username
-
-
-def _audit_user_id(username: str) -> str:
-    """``users.id`` for the Agnes account this bot username is derived
-    from, or the computed email string when it doesn't resolve to one —
-    audit only, never an authorization decision. Mirrors
-    ``app.chat.audit._resolve_user_id``'s email-string-fallback convention:
-    better a searchable identifier than a dropped row."""
-    email = _telegram_email(username)
-    try:
-        from src.repositories import users_repo
-
-        row = users_repo().get_by_email(email)
-        return row["id"] if row else email
-    except Exception:
-        return email
+    return username_to_email(username, _bot_domain_suffix)
 
 
 async def _cmd_start(chat_id: int) -> None:
-    username = get_username_by_chat_id(chat_id)
+    username = await asyncio.to_thread(get_username_by_chat_id, chat_id, _bot_domain_suffix)
     if username:
         await send_message(
             chat_id,
@@ -90,7 +67,7 @@ async def _cmd_start(chat_id: int) -> None:
         )
         return
 
-    code = create_verification_code(chat_id)
+    code = await asyncio.to_thread(create_verification_code, chat_id)
     await send_message(
         chat_id,
         f"Welcome to {_bot_instance_name} Notifications!\n\n"
@@ -102,13 +79,9 @@ async def _cmd_start(chat_id: int) -> None:
 
 
 async def _cmd_whoami(chat_id: int) -> None:
-    username = get_username_by_chat_id(chat_id)
+    username = await asyncio.to_thread(get_username_by_chat_id, chat_id, _bot_domain_suffix)
     if username:
-        # Username is derived from email
-        if _bot_domain_suffix:
-            email = f"{username}@{_bot_domain_suffix}"
-        else:
-            email = username
+        email = _telegram_email(username)
         await send_message(
             chat_id,
             f"*{username}*\n{email}",
@@ -122,7 +95,7 @@ async def _cmd_whoami(chat_id: int) -> None:
 
 
 async def _cmd_status(chat_id: int) -> None:
-    username = get_username_by_chat_id(chat_id)
+    username = await asyncio.to_thread(get_username_by_chat_id, chat_id, _bot_domain_suffix)
     if not username:
         await send_message(
             chat_id,
@@ -140,7 +113,7 @@ async def _cmd_status(chat_id: int) -> None:
 
 
 async def _cmd_test(chat_id: int) -> None:
-    username = get_username_by_chat_id(chat_id)
+    username = await asyncio.to_thread(get_username_by_chat_id, chat_id, _bot_domain_suffix)
     if not username:
         await send_message(
             chat_id,
@@ -201,14 +174,18 @@ async def handle_message(message: dict) -> None:
 
     if not chat_id:
         return
+    if message.get("chat", {}).get("type") != "private":
+        await send_message(chat_id, "Message me in a private chat to use this bot.", parse_mode="")
+        return
 
     # F2d (audit-full-coverage plan, Task 6): a read event — the bot received
     # and processed a message. Only for a linked account (nothing to attribute
     # otherwise); the command name only, never any free-text the user typed.
-    linked_username = get_username_by_chat_id(chat_id)
-    if linked_username:
-        log_safe(
-            user_id=_audit_user_id(linked_username),
+    linked = await asyncio.to_thread(get_linked_account, chat_id, _bot_domain_suffix)
+    if linked:
+        await asyncio.to_thread(
+            log_safe,
+            user_id=linked[0],
             action="telegram.message",
             resource=f"chat:{chat_id}",
             params={"command": text.split(None, 1)[0] if text else ""},
@@ -234,6 +211,9 @@ async def handle_callback_query(callback_query: dict) -> None:
 
     if not chat_id or not data:
         return
+    if callback_query.get("message", {}).get("chat", {}).get("type") != "private":
+        await answer_callback_query(callback_id, "Use a private chat with the bot")
+        return
 
     # Parse callback data: "run:{script_name}"
     if not data.startswith("run:"):
@@ -241,10 +221,11 @@ async def handle_callback_query(callback_query: dict) -> None:
         return
 
     script_name = data[4:]  # strip "run:"
-    username = get_username_by_chat_id(chat_id)
-    if not username:
+    linked = await asyncio.to_thread(get_linked_account, chat_id, _bot_domain_suffix)
+    if not linked:
         await answer_callback_query(callback_id, "Account not linked")
         return
+    linked_user_id, username = linked
 
     await answer_callback_query(callback_id, f"Running {script_name}...")
     await send_message(chat_id, f"Running `{script_name}`...", parse_mode="Markdown")
@@ -259,8 +240,9 @@ async def handle_callback_query(callback_query: dict) -> None:
     # subprocess actually succeeded. This is the real action
     # `src.audit_posture.BOT_COMMAND_POSTURE["telegram:callback:run_script"]`
     # declares — must never be exempt.
-    log_safe(
-        user_id=_audit_user_id(username),
+    await asyncio.to_thread(
+        log_safe,
+        user_id=linked_user_id,
         action="telegram.script_run",
         resource=f"script:{script_name}",
         params={"script": script_name, "os_user": username},
@@ -385,127 +367,20 @@ async def run_polling_with_lease() -> None:
     )
 
 
-# --- HTTP Send API (unix socket) ---
-
-
-async def handle_send(request: web.Request) -> web.Response:
-    """Handle POST /send - send text message."""
-    try:
-        data = await request.json()
-    except json.JSONDecodeError:
-        return web.json_response({"error": "Invalid JSON"}, status=400)
-
-    username = data.get("user")
-    text = data.get("text")
-    parse_mode = data.get("parse_mode", "Markdown")
-
-    if not username or not text:
-        return web.json_response({"error": "Missing required fields: user, text"}, status=400)
-
-    chat_id = get_chat_id(username)
-    if not chat_id:
-        return web.json_response({"error": f"User '{username}' has no linked Telegram"}, status=404)
-
-    success = await send_message(chat_id, text, parse_mode)
-    if success:
-        return web.json_response({"ok": True})
-    return web.json_response({"error": "Failed to send message"}, status=502)
-
-
-async def handle_send_photo(request: web.Request) -> web.Response:
-    """Handle POST /send_photo - send image with optional caption."""
-    try:
-        data = await request.json()
-    except json.JSONDecodeError:
-        return web.json_response({"error": "Invalid JSON"}, status=400)
-
-    username = data.get("user")
-    photo_path = data.get("photo_path")
-    caption = data.get("caption", "")
-    parse_mode = data.get("parse_mode", "Markdown")
-
-    if not username or not photo_path:
-        return web.json_response({"error": "Missing required fields: user, photo_path"}, status=400)
-
-    # Security audit F15: constrain photo_path to the allowlisted base dirs via
-    # realpath containment so a caller on the socket cannot exfiltrate arbitrary
-    # files the bot process can read (e.g. /etc/passwd, other users' data).
-    # Realpath resolves symlinks first, so a symlink inside an allowed dir that
-    # points elsewhere is still rejected.
-    resolved = os.path.realpath(photo_path)
-    allowed = False
-    for base_dir in config.PHOTO_BASE_DIRS:
-        base = os.path.realpath(base_dir)
-        if os.path.commonpath([base, resolved]) == base:
-            allowed = True
-            break
-    if not allowed:
-        logger.warning("send_photo rejected out-of-bounds path: %r", photo_path)
-        return web.json_response({"error": "Photo path not permitted"}, status=403)
-
-    if not os.path.isfile(resolved):
-        return web.json_response({"error": f"Photo file not found: {photo_path}"}, status=400)
-    photo_path = resolved
-
-    chat_id = get_chat_id(username)
-    if not chat_id:
-        return web.json_response({"error": f"User '{username}' has no linked Telegram"}, status=404)
-
-    success = await send_photo(chat_id, photo_path, caption, parse_mode)
-    if success:
-        return web.json_response({"ok": True})
-    return web.json_response({"error": "Failed to send photo"}, status=502)
-
-
-async def handle_health(request: web.Request) -> web.Response:
-    """Health check endpoint."""
-    return web.json_response({"status": "ok"})
-
-
-def create_app() -> web.Application:
-    """Create the aiohttp application."""
-    app = web.Application()
-    app.router.add_post("/send", handle_send)
-    app.router.add_post("/send_photo", handle_send_photo)
-    app.router.add_get("/health", handle_health)
-    return app
-
-
-async def start_http_server() -> None:
-    """Start HTTP server on unix socket."""
-    # Remove stale socket
-    socket_path = config.SOCKET_PATH
-    if os.path.exists(socket_path):
-        os.unlink(socket_path)
-
-    app = create_app()
-    runner = web.AppRunner(app)
-    await runner.setup()
-    site = web.UnixSite(runner, socket_path)
-    await site.start()
-
-    # Set socket permissions: group-writable for dataread group (analysts send via notify-runner)
-    # Socket lives in /run/notify-bot/ (systemd RuntimeDirectory, mode 0755)
-    os.chmod(socket_path, 0o660)
-    # Change group ownership to dataread (deploy user is member of dataread group)
-    os.chown(socket_path, -1, grp.getgrnam("dataread").gr_gid)
-
-    logger.info(f"HTTP server listening on {socket_path}")
-
-
 # --- Main ---
 
 
 async def main() -> None:
-    """Run bot polling and HTTP server concurrently."""
     if not config.TELEGRAM_BOT_TOKEN:
         logger.error("TELEGRAM_BOT_TOKEN is not set. Exiting.")
         sys.exit(1)
 
-    # Ensure notifications directory exists
-    os.makedirs(config.NOTIFICATIONS_DIR, exist_ok=True)
+    from src.repositories import use_pg
 
-    await start_http_server()
+    if not use_pg():
+        logger.error("The Telegram bot needs the Postgres app-state backend (DATABASE_URL). Exiting.")
+        sys.exit(1)
+
     await run_polling_with_lease()
 
 
