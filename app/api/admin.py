@@ -6978,6 +6978,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "via the API."
             ),
         },
+        "issue_reply_follow_up": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_reply_follow_up", False),
+            "hint": (
+                "A reply on an issue report whose support ticket was closed opens a follow-up ticket "
+                "instead of being refused. OFF by default. Turn it on only once the support intake "
+                "answers op rebind. Takes effect on the next reply."
+            ),
+        },
         "knowledge_search_relevance_floor": {
             "kind": "bool",
             "default": _flag_default("features", "knowledge_search_relevance_floor", False),
