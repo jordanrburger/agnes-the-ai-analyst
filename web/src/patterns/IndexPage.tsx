@@ -601,17 +601,12 @@ function useAsideKeys({
   const tooltipEscape = useRef<KeyboardEvent | null>(null)
   useEffect(() => {
     const onTooltipKey = (event: KeyboardEvent) => {
-      const { docked, onClose } = latest.current
-      if (!docked || !onClose || event.metaKey || event.ctrlKey || event.altKey) return
-      if (isTyping(event.target as HTMLElement | null)) return
-      if (!tooltipHoldsEscape(event, null)) return
-      tooltipEscape.current = event
-      onClose()
+      if (tooltipHoldsEscape(event, null)) tooltipEscape.current = event
     }
     const onKey = (event: KeyboardEvent) => {
       const { docked, onClose, searchRef, menu } = latest.current
-      if (event === tooltipEscape.current) return
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
+      const prevented = event.defaultPrevented && event !== tooltipEscape.current
+      if (prevented || event.metaKey || event.ctrlKey || event.altKey) return
       if (isTyping(event.target as HTMLElement | null)) return
       if (event.key === 'Escape' && docked && onClose) {
         if (document.querySelector(OVERLAY_SELECTOR)) return
