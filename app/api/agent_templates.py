@@ -51,6 +51,10 @@ class AgentTemplateItem(BaseModel):
     source_agent_id: str | None = None
     source_agent_name: str | None = None
     pending_review: bool = False
+    review_blocked: bool = Field(
+        default=False,
+        description="True when the store's review flagged this template. It stays until an admin resolves it; deleting it is refused with quarantined_owner_cannot_delete.",
+    )
     avatar: AgentAvatarLook | None = Field(
         default=None,
         description="The glass-bot look an agent made from this template starts with. Present only while the avatar switch is on.",
@@ -142,6 +146,14 @@ def _review_pending(entity_id: str) -> bool:
 
     latest = store_submissions_repo().latest_for_entity(entity_id)
     return bool(latest and latest.get("status") in ("pending_inline", "pending_llm"))
+
+
+def _review_blocked(entity: dict[str, Any]) -> bool:
+    from app.api.store import entity_has_adverse_verdict
+
+    if entity.get("visibility_status") in ("approved", "archived"):
+        return False
+    return entity_has_adverse_verdict(entity["id"])
 
 
 def schedule_text(cadence: str, text: str = "") -> str:
@@ -245,6 +257,7 @@ def own_template_item(entity: dict[str, Any], shares: ShareView, owner_names: di
         "source_agent_id": source["id"] if source else None,
         "source_agent_name": source.get("name") if source else None,
         "pending_review": _review_pending(entity["id"]),
+        "review_blocked": _review_blocked(entity),
     }
 
 

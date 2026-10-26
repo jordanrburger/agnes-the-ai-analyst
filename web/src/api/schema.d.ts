@@ -14401,14 +14401,16 @@ export interface paths {
         put?: never;
         /**
          * Create Filtered Run
-         * @description Run a verified-metric entry with the caller's own filters.
+         * @description Run a verified-metric entry with the caller's own filters, or a sql entry with the caller's own parameters.
          *
          *     `200` with the result when an identical run is cached; `202` with the
          *     `run_key` and `result_url` to poll when it was queued (`shared` mode) or is
          *     already in flight; `viewer` mode runs inline as the caller. Filters must be
          *     ones the entry (`reader_filters`), the approved contract and the metric
          *     owner's live policy all allow (`403 filter_not_allowed`); values are typed
-         *     and never coerced (`422 invalid_filters`). Counts against the artifact's and
+         *     and never coerced (`422 invalid_filters`). A sql entry that declares
+         *     parameters takes `params` instead (`422 invalid_parameter_value`,
+         *     `parameter_out_of_range`, `unexpected_parameter`). Counts against the artifact's and
          *     the data identity's hourly filtered-run budgets and the daily refresh cap
          *     (`429`); a cache hit or a wait on an in-flight run costs nothing.
          */
@@ -18425,6 +18427,30 @@ export interface paths {
          *     `_EXEMPT` in `tests/test_documentation_api_triple_surface.py`.
          */
         post: operations["create_preview_grant_api_data_apps__slug__preview_grant_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/query-cost": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Data App Query Cost
+         * @description Queries a hosted data app sent, the data they scanned and billed, an estimated spend and who ran them.
+         *
+         *     Owner, collaborator or Admin only, and ``404 query_cost_disabled`` until an admin turns on the
+         *     ``data_app_query_cost`` switch. Counts only queries stamped with the app's slug. Spend is an estimate:
+         *     billed bytes times the configured price per TiB, and only BigQuery reports billed bytes.
+         */
+        get: operations["get_data_app_query_cost_api_data_apps__slug__query_cost_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -28126,6 +28152,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agent_id}/instruction-revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Instruction Revisions */
+        get: operations["list_instruction_revisions_api_v1_agents__agent_id__instruction_revisions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/instruction-revisions/{revision_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Instruction Revision */
+        get: operations["get_instruction_revision_api_v1_agents__agent_id__instruction_revisions__revision_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/instruction-revisions/{revision_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore Instruction Revision */
+        post: operations["restore_instruction_revision_api_v1_agents__agent_id__instruction_revisions__revision_id__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agent_id}/memories": {
         parameters: {
             query?: never;
@@ -36462,6 +36539,12 @@ export interface components {
              * @default false
              */
             pending_review: boolean;
+            /**
+             * Review Blocked
+             * @description True when the store's review flagged this template. It stays until an admin resolves it; deleting it is refused with quarantined_owner_cannot_delete.
+             * @default false
+             */
+            review_blocked: boolean;
             /** Role */
             role?: string | null;
             /** Schedule Text */
@@ -36529,6 +36612,12 @@ export interface components {
              * @default false
              */
             pending_review: boolean;
+            /**
+             * Review Blocked
+             * @description True when the store's review flagged this template. It stays until an admin resolves it; deleting it is refused with quarantined_owner_cannot_delete.
+             * @default false
+             */
+            review_blocked: boolean;
             /** Schedule Text */
             schedule_text?: string | null;
             /**
@@ -37358,6 +37447,13 @@ export interface components {
             max_rows?: number | null;
             /** Name */
             name: string;
+            /**
+             * Parameters
+             * @description Reader parameters a sql entry declares (name, type, default, min, max, allowed), with relative dates resolved for today; run the entry with your own values through `POST .../data/{name}/runs` `params`.
+             */
+            parameters?: {
+                [key: string]: unknown;
+            }[] | null;
             /** Refreshed At */
             refreshed_at?: string | null;
             /** Row Count */
@@ -37668,7 +37764,7 @@ export interface components {
             expires_at?: string | null;
             /**
              * Filters
-             * @description The effective filters and resolved time range.
+             * @description The effective filters and resolved time range, or the resolved parameters (`params`).
              */
             filters?: {
                 [key: string]: unknown;
@@ -37713,6 +37809,13 @@ export interface components {
              * @description Dimension -> value or list of values: strings, numbers, booleans or {"date": "YYYY-MM-DD"}. One type per key, no nulls, no duplicates, at most 8 keys and 100 values per key. Reader filters intersect the entry's own filters, never replace them.
              */
             filters?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Params
+             * @description For a sql entry that declares parameters: parameter name -> value, typed as declared. A date is "YYYY-MM-DD", "today" or {"days_ago": N}, resolved in UTC; values must lie within the declared min and max, and 'from' must not be after 'to'. Send at least one value; parameters left out take their defaults, and the defaults alone are the published result (GET .../data/{name}).
+             */
+            params?: {
                 [key: string]: unknown;
             } | null;
             /**
@@ -43993,6 +44096,11 @@ export interface components {
             parent_app_id?: string | null;
             /** Parent Slug */
             parent_slug?: string | null;
+            /**
+             * Query Cost Enabled
+             * @default false
+             */
+            query_cost_enabled: boolean;
             /** Reachable */
             reachable: boolean;
             /** Repo Branch */
@@ -44232,6 +44340,11 @@ export interface components {
             parent_app_id?: string | null;
             /** Parent Slug */
             parent_slug?: string | null;
+            /**
+             * Query Cost Enabled
+             * @default false
+             */
+            query_cost_enabled: boolean;
             /** Reachable */
             reachable: boolean;
             /** Repo Branch */
@@ -44343,6 +44456,11 @@ export interface components {
             parent_app_id?: string | null;
             /** Parent Slug */
             parent_slug?: string | null;
+            /**
+             * Query Cost Enabled
+             * @default false
+             */
+            query_cost_enabled: boolean;
             /** Reachable */
             reachable: boolean;
             /** Redeploy */
@@ -44385,6 +44503,77 @@ export interface components {
              * @default false
              */
             usage_tracking: boolean;
+        };
+        /** DataAppQueryCostDay */
+        DataAppQueryCostDay: {
+            /** Bytes Billed */
+            bytes_billed: number;
+            /** Day */
+            day: string;
+            /** Queries */
+            queries: number;
+            /** Spend Usd */
+            spend_usd: number;
+        };
+        /** DataAppQueryCostOut */
+        DataAppQueryCostOut: {
+            /** By User */
+            by_user: components["schemas"]["DataAppQueryCostPerson"][];
+            /** Daily */
+            daily: components["schemas"]["DataAppQueryCostDay"][];
+            /**
+             * Data Identity
+             * @enum {string}
+             */
+            data_identity: "owner" | "viewer";
+            /**
+             * Period
+             * @enum {string}
+             */
+            period: "today" | "yesterday" | "last_7_days" | "last_30_days" | "last_90_days";
+            /** Since */
+            since: string;
+            /** Slug */
+            slug: string;
+            summary: components["schemas"]["DataAppQueryCostSummary"];
+            /** Until */
+            until: string;
+            /** Usd Per Tib */
+            usd_per_tib: number;
+        };
+        /** DataAppQueryCostPerson */
+        DataAppQueryCostPerson: {
+            /** Bytes Billed */
+            bytes_billed: number;
+            /** Bytes Scanned */
+            bytes_scanned: number;
+            /** Email */
+            email?: string | null;
+            /** Name */
+            name: string;
+            /** Queries */
+            queries: number;
+            /** Share */
+            share: number;
+            /** Spend Usd */
+            spend_usd: number;
+            /** User Id */
+            user_id: string;
+        };
+        /** DataAppQueryCostSummary */
+        DataAppQueryCostSummary: {
+            /** Bytes Billed */
+            bytes_billed: number;
+            /** Bytes Scanned */
+            bytes_scanned: number;
+            /** Failed */
+            failed: number;
+            /** People */
+            people: number;
+            /** Queries */
+            queries: number;
+            /** Spend Usd */
+            spend_usd: number;
         };
         /**
          * DataAppResources
@@ -59052,6 +59241,101 @@ export interface components {
             reason?: string | null;
             /** Wallet Id */
             wallet_id?: string | null;
+        };
+        /**
+         * RevisionDetail
+         * @description One version of an agent's instructions, with its full text.
+         */
+        RevisionDetail: {
+            /** Chars */
+            chars: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string | null;
+            /** Created By Name */
+            created_by_name: string | null;
+            /** Current */
+            current: boolean;
+            /** Id */
+            id: string;
+            /** Preview */
+            preview: string;
+            /** Previous Revision Id */
+            previous_revision_id: string | null;
+            /** Proposal Id */
+            proposal_id: string | null;
+            /** Restored From Id */
+            restored_from_id: string | null;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "manual" | "proposal" | "rollback" | "import";
+            /** Text */
+            text: string;
+        };
+        /**
+         * RevisionList
+         * @description An agent's instruction revisions, newest first.
+         */
+        RevisionList: {
+            /** Agent Id */
+            agent_id: string;
+            /** Data */
+            data: components["schemas"]["RevisionSummary"][];
+            /** Has More */
+            has_more: boolean;
+            /**
+             * Instructions Follow
+             * @enum {string}
+             */
+            instructions_follow: "inline" | "artifact" | "git";
+            /** Next Cursor */
+            next_cursor: string | null;
+            /**
+             * Source
+             * @default server
+             * @constant
+             */
+            source: "server";
+        };
+        /**
+         * RevisionSummary
+         * @description One version of an agent's instructions, without its text.
+         */
+        RevisionSummary: {
+            /** Chars */
+            chars: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string | null;
+            /** Created By Name */
+            created_by_name: string | null;
+            /** Current */
+            current: boolean;
+            /** Id */
+            id: string;
+            /** Preview */
+            preview: string;
+            /** Previous Revision Id */
+            previous_revision_id: string | null;
+            /** Proposal Id */
+            proposal_id: string | null;
+            /** Restored From Id */
+            restored_from_id: string | null;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "manual" | "proposal" | "rollback" | "import";
         };
         /** RevokeBody */
         RevokeBody: {
@@ -105515,6 +105799,55 @@ export interface operations {
             };
         };
     };
+    get_data_app_query_cost_api_data_apps__slug__query_cost_get: {
+        parameters: {
+            query?: {
+                period?: "today" | "yesterday" | "last_7_days" | "last_30_days" | "last_90_days";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppQueryCostOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_data_app_readiness_api_data_apps__slug__readiness_get: {
         parameters: {
             query?: never;
@@ -126636,6 +126969,152 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_instruction_revisions_api_v1_agents__agent_id__instruction_revisions_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_instruction_revision_api_v1_agents__agent_id__instruction_revisions__revision_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+                revision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionDetail"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_instruction_revision_api_v1_agents__agent_id__instruction_revisions__revision_id__restore_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+                revision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionDetail"];
+                };
             };
             /** @description Not authenticated */
             401: {

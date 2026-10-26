@@ -541,6 +541,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/me/home/pins/order": "home.pin.reorder",
     "DELETE /api/me/home/pins/{pin_id}": "home.pin.remove",
     "PUT /api/v1/agents/{agent_id}/instruction-artifact": "agent.instructions.bind_artifact",
+    "POST /api/v1/agents/{agent_id}/instruction-revisions/{revision_id}/restore": "agent.instructions.restore",
     "DELETE /api/v1/agents/{agent_id}/instruction-artifact": "agent.instructions.unbind_artifact",
     "PUT /api/v1/agents/{agent_id}/voice-settings": "agent.voice_settings.update",
     "POST /api/v1/agents/{slug}/voice/ticket": "voice.call.ticket",
@@ -1862,6 +1863,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/data-apps/{slug}": "exempt:ui_support",
     "GET /api/data-apps/{slug}/logs": "data_app.logs_read",
     "GET /api/data-apps/{slug}/usage": "data_app.usage_read",
+    "GET /api/data-apps/{slug}/query-cost": "data_app.query_cost_read",
     "GET /api/data-apps/{slug}/collaborators": "exempt:ui_support",
     "GET /api/data-apps/{slug}/secrets": "data_app.secrets_list",
     "GET /api/data-apps/{slug}/readiness": "exempt:health",
@@ -2099,6 +2101,8 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.prompts --
     "GET /api/admin/agents/{agent_id}/prompt-binding": "exempt:ui_support",
     "GET /api/v1/agents/{agent_id}/instruction-artifact": "exempt:ui_support",
+    "GET /api/v1/agents/{agent_id}/instruction-revisions": "agent.instructions.read",
+    "GET /api/v1/agents/{agent_id}/instruction-revisions/{revision_id}": "agent.instructions.read",
     "GET /api/v1/agents/{agent_id}/voice-settings": "exempt:ui_support",
     "GET /api/v1/voice/calls/current": "voice.call.current_read",
     "GET /api/admin/agents/prompt-bindings": "exempt:ui_support",
@@ -3261,6 +3265,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_git_credential": "data_app.git_credential",
     "data_app_logs": "data_app.logs_read",
     "data_app_usage": "data_app.usage_read",
+    "data_app_query_cost": "data_app.query_cost_read",
     "data_app_set_description": "data_app.set_description",
     # Catalogue an externally hosted app as a grantable linked row (#2345) —
     # the same REST route as `data_app_create`, different domain effect and so

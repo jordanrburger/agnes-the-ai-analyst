@@ -79,6 +79,7 @@ from app.auth.dependencies import get_current_user
 from app.cursor import MAX_OFFSET
 from app.instance_config import artifacts_config, get_metric_governance_enabled
 from src.artifacts import covers
+from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.errors import ArtifactError
 from src.artifacts.links import enqueue_index, snippet_html
 from src.artifacts.service import RefChange, public_webhook
@@ -1579,6 +1580,7 @@ def set_data_settings(
 
 
 @router.get("/{artifact_id}/data", response_model=ArtifactDataResponse, response_model_exclude_unset=True)
+@read_once_per_request
 def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     """Manifest + current snapshots for scripts (CLI/MCP), main-origin —
     the reader-host counterpart lives under ``/_pub/p/{share_id}/data``.
@@ -1744,6 +1746,7 @@ def _require_reader_data_parity(user: Any, pub: dict) -> None:
 
 
 @router.get("/{artifact_id}/data/{name}", response_model=ArtifactQueryResult, response_model_exclude_unset=True)
+@read_once_per_request
 def get_data_query(name: str, request: Request, ctx: Any = Depends(_require_agent_read)) -> dict:
     """One published query's current result, as the CALLER would see it.
 
@@ -1809,14 +1812,16 @@ def create_filtered_run(
     response: Response,
     ctx: Any = Depends(_require_agent_read),
 ) -> dict:
-    """Run a verified-metric entry with the caller's own filters.
+    """Run a verified-metric entry with the caller's own filters, or a sql entry with the caller's own parameters.
 
     `200` with the result when an identical run is cached; `202` with the
     `run_key` and `result_url` to poll when it was queued (`shared` mode) or is
     already in flight; `viewer` mode runs inline as the caller. Filters must be
     ones the entry (`reader_filters`), the approved contract and the metric
     owner's live policy all allow (`403 filter_not_allowed`); values are typed
-    and never coerced (`422 invalid_filters`). Counts against the artifact's and
+    and never coerced (`422 invalid_filters`). A sql entry that declares
+    parameters takes `params` instead (`422 invalid_parameter_value`,
+    `parameter_out_of_range`, `unexpected_parameter`). Counts against the artifact's and
     the data identity's hourly filtered-run budgets and the daily refresh cap
     (`429`); a cache hit or a wait on an in-flight run costs nothing.
     """
@@ -1834,6 +1839,7 @@ def create_filtered_run(
             viewer=user if isinstance(user, dict) else None,
             requested_by=human_id(user),
             http_request=request,
+            raw_params=body.params,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -1845,6 +1851,7 @@ def create_filtered_run(
             "query": name,
             "filter_keys": list(plan.filter_keys),
             "time_range": plan.used_range,
+            "param_names": list(plan.param_names),
             "run_key": plan.run_key,
             "status": payload["status"],
         },

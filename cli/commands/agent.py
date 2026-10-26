@@ -130,6 +130,10 @@ from cli.commands.agent_instructions import instructions_app  # noqa: E402
 
 agent_app.add_typer(instructions_app, name="instructions", rich_help_panel=_SECTION_MEMORY)
 
+from cli.commands.agent_revisions import revisions_app  # noqa: E402
+
+agent_app.add_typer(revisions_app, name="revisions", rich_help_panel=_SECTION_MEMORY)
+
 from cli.commands.agent_task import task_app  # noqa: E402
 
 agent_app.add_typer(task_app, name="task", rich_help_panel=_SECTION_RUNS)

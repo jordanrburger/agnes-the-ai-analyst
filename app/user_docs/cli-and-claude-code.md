@@ -197,11 +197,15 @@ Things to know when you use several instances:
 - **Start Claude Code in the workspace folder itself**, not in one of its
   subfolders: Claude Code reads the workspace's settings, and with them its
   automatic updates, only from the folder it was started in.
-- **Moved a workspace folder?** Run `agnes --profile <name> init` in its new
-  place. A workspace is tied to the folder it was set up in, so after a move
-  the CLI refuses to use it until you set it up again. The same refusal
-  appears for a folder you copied or downloaded from someone else; run the
-  command there only if you trust that folder.
+- **Moved a workspace folder?** Run
+  `agnes --profile <name> init --force --server-url <server>` in its new
+  place, with the address of that profile's instance. A workspace is tied
+  to the folder it was set up in, so after a move the CLI refuses to use it
+  until you set it up again, and `--force` is needed because the folder
+  still carries its finished setup. It regenerates `CLAUDE.md`, keeping a
+  backup, and leaves `CLAUDE.local.md` alone. The same refusal appears for a
+  folder you copied or downloaded from someone else; run the command there
+  only if you trust that folder.
 - **Data tools inside another instance's workspace.** If you turned on
   `agnes global enable`, the data tools named `agnes` follow the workspace you
   are in. Where an instance also offers its hosted data tools, they appear as
@@ -366,7 +370,10 @@ automatically when a Claude Code session starts or ends in that folder:
   upgrades the CLI, refreshes your workspace files and plugins, uploads
   anything from earlier sessions that didn't get sent, and downloads fresh
   data. It never delays your session. A new CLI version takes effect in the
-  next session.
+  next session. It leaves the files in `.claude/` alone when their content
+  has not changed, and records each run as one line in
+  `.claude/agnes/update.log`, with the UTC times the run started (`started`)
+  and finished (`ts`), to the second.
 - **Outside Claude Code too,** any `agnes` command checks at most once an
   hour whether the server has a newer CLI. If it does, the CLI updates itself
   in the background and the new version takes effect from your next command.
@@ -382,7 +389,9 @@ automatically when a Claude Code session starts or ends in that folder:
 
 The hooks only run in your {{ brand }} workspace folder, not in your other
 projects. To keep a particular session from being uploaded, type
-`/agnes-private` in that session. What is uploaded and why is explained in
+`/agnes-private` in that session. When your administrator has turned it on for
+every folder, the command also works outside the workspace folder, so you can
+mark a session in any of your projects. What is uploaded and why is explained in
 [Privacy and your data](/documentation/privacy-and-your-data).
 
 Put your personal instructions for Claude in `.claude/CLAUDE.local.md`. The
@@ -409,6 +418,12 @@ kept.
   folder on this computer. The data tools let your assistant do what the
   commands above do without a terminal: query, pull, and work with snapshots
   (estimate, create, list, drop) and see how much disk they use.
+  Your workspace folder stays as it is: other folders read its data,
+  unless the folder you are in is a workspace itself, and only sessions
+  you run in it or in its git worktrees are uploaded. If you move it, run
+  `agnes init --force --server-url {{ server_url }}` in its new place;
+  `agnes global status` shows which folder it is, warns once it is gone
+  and prints that command with your profile's server.
 - **Using Codex as well, or instead?** `agnes global enable --client codex`
   sets Codex up the same way: your plugins, the data tools and the
   {{ brand }} instructions in every folder. Restart Codex afterwards and run

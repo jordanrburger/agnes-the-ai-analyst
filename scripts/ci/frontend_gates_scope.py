@@ -20,7 +20,7 @@ SOURCE_SUFFIXES = (".ts", ".tsx")
 IMPORT_SPECIFIER = re.compile(
     r"""(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"]([^'"]+)['"]""",
 )
-DYNAMIC_IMPORT = re.compile(r"""\bimport\(\s*(?!['"])|\brequire\(\s*(?!['"])""")
+DYNAMIC_IMPORT = re.compile(r"""\bimport\(\s*(?!['"\s]|/\*\s*@vite-ignore\s*\*/\s*[^'"\s])|\brequire\(\s*(?!['"\s])""")
 META_GLOB = re.compile(r"""import\.meta\.glob(?:Eager)?\(\s*(\[[^\]]*\]|['"][^'"]+['"])""")
 MODULE_ID = re.compile(r"^[\w@~/$.#-][\w@~/$.#:+-]*$")
 JINJA_LOAD = re.compile(r"\{%-?\s*(?:include|extends|import|from)\s+([^%]*?)-?%\}")

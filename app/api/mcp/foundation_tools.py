@@ -1209,6 +1209,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "data_app_deploy",
     "data_app_logs",
     "data_app_usage",
+    "data_app_query_cost",
     # "Add artifacts to My Stack" — triple-surface with
     # /api/stack/artefacts* + `agnes stack collections list/add/remove`. Adds
     # Stack MEMBERSHIP data only (see the module note on stack_subscribe) —
@@ -1423,6 +1424,7 @@ DATA_APP_TOOL_NAMES: tuple[str, ...] = (
     "data_app_deploy",
     "data_app_logs",
     "data_app_usage",
+    "data_app_query_cost",
     "data_app_create_draft",
     "data_app_delete_draft",
     "data_app_git_credential",
@@ -9806,6 +9808,37 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
+    @tool(read_only=True)
+    async def data_app_query_cost(slug: str, period: str = "last_7_days") -> dict:
+        """Show what a hosted data app's queries cost - app owner, collaborator or Admin only.
+
+        Available only after an admin turns on "Track query cost per data app" in Server
+        settings; until then it answers ``query_cost_disabled``. Counts the queries the app
+        sent, the data they scanned and BigQuery billed, an estimated spend (billed bytes
+        times a price per TiB; only BigQuery reports billed bytes) and who was using the app.
+
+        Args:
+            slug: The app's slug.
+            period: ``today``, ``yesterday``, ``last_7_days`` (default), ``last_30_days`` or
+                ``last_90_days``.
+
+        Returns ``{slug, period, since, until, data_identity, usd_per_tib, summary: {queries,
+        failed, bytes_scanned, bytes_billed, people, spend_usd}, daily: [{day, queries,
+        bytes_billed, spend_usd}], by_user: [{name, email, queries, bytes_scanned,
+        bytes_billed, spend_usd, share}]}``. An app with ``data_identity`` ``owner`` runs
+        its queries as its owner, so ``by_user`` holds one person for new queries. Mirrors
+        ``GET /api/data-apps/{slug}/query-cost`` and ``agnes app query-cost``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/query-cost",
+                headers=headers_fn(),
+                params={"period": period},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
     @tool(read_only=False, idempotent=True)
     async def data_app_set_description(slug: str, description: str) -> dict:
         """Set a data app's description — hosted or linked.
@@ -12007,7 +12040,11 @@ def register_foundation_tools(
 
     @tool(read_only=True, title="Query Artifact Data")
     async def artifact_query(
-        artifact_id: str, name: str, filters: dict | None = None, time_range: dict | None = None
+        artifact_id: str,
+        name: str,
+        filters: dict | None = None,
+        time_range: dict | None = None,
+        params: dict | None = None,
     ) -> dict:
         """Read one published query's current result — the numbers you see are the ones the caller sees.
 
@@ -12023,6 +12060,14 @@ def register_foundation_tools(
         the same shape plus ``run_key``, ``result_id`` and the effective
         ``filters``; a viewer-mode result stays unverified. Mirrors
         ``POST /api/artifacts/{id}/data/{name}/runs``.
+
+        Pass ``params`` to run a sql entry that declares parameters (its
+        ``parameters`` in ``artifact_data``) with your own values, for example
+        ``{"from": "2026-01-01", "to": "2026-03-31"}``: typed as declared,
+        within each parameter's min and max, ``from`` not after ``to``; a date
+        may also be ``"today"`` or ``{"days_ago": N}`` (UTC). Parameters you
+        leave out take their defaults. The result is the author's own SQL,
+        so it stays unverified.
 
         In ``"viewer"`` data mode, a caller's FIRST read of a query
         computes it fresh under that caller's own access (cooldown-gated
@@ -12059,13 +12104,13 @@ def register_foundation_tools(
         artifact_id = _artifact_ref_as_given(artifact_id)
         data_url = f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/data/{_path_segment(name)}"
         async with _self_call_client() as c:
-            if filters is None and time_range is None:
+            if filters is None and time_range is None and not params:
                 r = await c.get(data_url, headers=headers_fn(), timeout=300)
                 _raise_for_status_with_detail(r)
                 return {**r.json(), "untrusted": True, "notice": UNTRUSTED_QUERY_NOTICE}
             r = await c.post(
                 f"{data_url}/runs",
-                json={"filters": filters, "time_range": time_range},
+                json={"filters": filters, "time_range": time_range, "params": params},
                 headers=headers_fn(),
                 timeout=300,
             )

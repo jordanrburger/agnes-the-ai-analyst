@@ -360,8 +360,12 @@ A metric owner's or certified query owner's live switch that lets Artifacts refr
 _Avoid_: Auto-refresh, auto-update
 
 **Filtered run**:
-A reader's own execution of a verified-metric entry of an Artifact with filters the entry, the Approved Metric and the metric owner's policy all allow. Filters narrow the entry's own filters, never widen them; the result is cached for a short time and, in a shared report, can be inspected like any Verified number.
+A reader's own execution of an Artifact query entry with values the reader chose: filters on a verified-metric entry that the entry, the Approved Metric and the metric owner's policy all allow, or Reader parameters on an entry of the author's own SQL. Metric filters narrow the entry's own filters, never widen them; the result is cached for a short time and, in a shared report, a metric result can be inspected like any Verified number.
 _Avoid_: Drill-down, ad-hoc query, slicer
+
+**Reader parameter**:
+A typed value, such as the From and To dates of a period, that an Artifact author declares on a query of their own SQL, with a default and bounds, and a reader picks in the report. Each choice is a Filtered run of that query; the published numbers use the defaults, and the result stays unverified because the SQL is the author's.
+_Avoid_: Variable, prompt, input field
 
 **Execution scope**:
 Whether access policies or row filters narrowed what one run of a query could read for the person it ran as. It is recorded conservatively: an applied policy or row filter counts as scoped even if it removed no row, and it says nothing about restrictions applied upstream of Agnes. A Verified number computed under a narrowed scope covers only the rows that person may see.
@@ -450,6 +454,10 @@ _Avoid_: Summary, report, newsletter, roundup
 **Instruction Artifact**:
 An Artifact an agent follows as its instructions, in chat and in Voice Calls, always at its latest version; a call keeps the version it started with. Its Editors can therefore change how the agent behaves, and a person may use the agent only if they can read the Artifact themselves. When the agent can no longer read it, the agent refuses to work rather than fall back to older instructions.
 _Avoid_: Prompt artifact, bound document, system prompt (as the name of the Artifact)
+
+**Instruction Revision**:
+One version of an agent's own instructions, the text every person who uses the agent gets. A new one is recorded each time the text changes: an edit, a restore of an earlier version, or the starting text an agent already had when its history began. Revisions are never deleted; restoring an earlier one records a new revision with the same text. The agent's owner reads and restores them. When an agent follows an Instruction Artifact or a template-repo file, its revisions are the fallback text it keeps, not what it follows. Not a Standing Instruction (one person's preference for an agent) and not an Artifact version.
+_Avoid_: Prompt version, system prompt change, prompt history
 
 **Working copy**:
 A person's private draft of a Markdown Artifact in the web editor: new, or taken from the Markdown source of an Artifact they can edit. Only its owner can read it; it is saved as they type with a revision count and becomes an Artifact version only when they publish it. Not an Artifact, a version or a comment's suggested text. While its owner holds one for an existing Artifact, only the owner sees the private status **Unpublished changes** on that Artifact.
