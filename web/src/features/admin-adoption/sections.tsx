@@ -268,7 +268,7 @@ export function adoptionSections(kpis: AdoptionKpis, context: AdoptionContext): 
     {
       id: 'trends',
       title: 'Daily trends',
-      meta: 'Last 30 days · per day',
+      meta: 'Last 30 calendar days (UTC) · per day',
       frame: false,
       body: <Trends api={api} />,
     },

@@ -13,7 +13,7 @@ feature (post-A3)". Reach it only through
 
 This repository is deliberately narrow: it stores turns and answers three
 questions about them (one session's rows, one session's cache totals, one
-user's per-model totals). Cost is NOT computed here — pricing is a read-time
+user's per-model totals). Cost is NOT computed here: pricing is a read-time
 concern (``src/pricing.py``), so a price change re-prices history instead of
 freezing yesterday's rate into a stored column.
 
