@@ -1247,11 +1247,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
         <IdentitySection
           api={ctx.api}
           app={app}
-          canEdit={
-            ctx.canManage &&
-            !app.is_draft &&
-            (app.my_role === undefined || app.my_role !== 'collaborator')
-          }
+          canEdit={ctx.canManage && !app.is_draft}
           form={ctx.form}
         />
       ),
