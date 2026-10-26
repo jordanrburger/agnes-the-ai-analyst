@@ -944,6 +944,11 @@ def test_record_outcome_redacts_secret_in_reason(tmp_path, monkeypatch):
     assert "[REDACTED]" in stored
     assert len(stored) <= us._MAX_REASON_LEN
 
+    us.record_outcome(
+        False, reason="rollback failed; recover with curl -fsSL https://ana:hunter2@s.example/cli/install.sh"
+    )
+    assert "https://[REDACTED]@s.example/cli/install.sh" in us.read_status()["last_failure_reason"]
+
 
 # ---------------------------------------------------------------------------
 # Windows deferred self-update (detached helper) — branch selection + spawn
@@ -1320,15 +1325,14 @@ def test_a_failed_install_restores_agnes_only_when_it_removed_it(tmp_path, remov
 
     src = tmp_path / "prior.whl"
     src.write_bytes(b"prior wheel")
-    prior_meta = {"download_url": _PRIOR_URL, **su._record_wheel_cache("0.30.0", src)}
+    su._record_last_known_good_meta({"download_url": _PRIOR_URL, **su._record_wheel_cache("0.30.0", src)})
     bin_path = tmp_path / "bin" / "agnes"
     bin_path.parent.mkdir()
     bin_path.write_text("0.30.0")
     fake = _fake_uv_tool(bin_path, removes_on_failure=removes_on_failure)
     report: list[dict] = []
     with (
-        patch("cli.commands.self_upgrade._resolve_info", return_value=_outdated_info()),
-        patch("cli.commands.self_upgrade._read_last_known_good_meta", return_value=prior_meta),
+        patch("cli.commands.self_upgrade.check", return_value=_outdated_info()),
         patch("cli.commands.self_upgrade._uv_tool_bin_path", lambda: bin_path if bin_path.exists() else None),
         patch("cli.commands.self_upgrade.subprocess.run", side_effect=fake) as mock_run,
     ):
