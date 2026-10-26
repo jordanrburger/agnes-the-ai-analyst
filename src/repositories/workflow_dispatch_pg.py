@@ -1,0 +1,359 @@
+from __future__ import annotations
+
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Engine
+
+from src.repositories.workflow_approvals_pg import consume_in
+from src.workflows.errors import (
+    ActivationInactive,
+    AlreadyCompleted,
+    AlreadyInFlight,
+    ApprovalNotValid,
+    AttemptsExhausted,
+    DryRunWrite,
+    OutcomeUnknown,
+    PayloadConflict,
+    RunCancelled,
+    WorkflowError,
+    WorkflowPaused,
+    new_id,
+)
+
+_RESULT_STATES = {"accepted": "succeeded", "rejected": "failed", "unknown": "outcome_unknown"}
+_RECONCILED_STATES = {"reconciled_accepted": "succeeded", "reconciled_not_sent": "failed"}
+_UNKEYED_ATTEMPTS = 1
+_RETRYABLE_ATTEMPTS = 3
+
+
+def _row(mapping: Any) -> dict[str, Any] | None:
+    return dict(mapping) if mapping is not None else None
+
+
+class WorkflowDispatchPgRepository:
+    def __init__(self, engine: Engine):
+        self._engine = engine
+
+    @property
+    def engine(self) -> Engine:
+        return self._engine
+
+    def plan_invocation(
+        self,
+        *,
+        root_run_id: str,
+        run_id: str,
+        invocation_key: str,
+        contract_name: str,
+        effect: str,
+        retry: str,
+        payload_hash: str,
+        destination_digest: str,
+        credential_subject_user_id: str | None = None,
+        consent_id: str | None = None,
+        business_event_key: str | None = None,
+        approvals_required: int = 0,
+        step_run_id: str | None = None,
+    ) -> tuple[dict[str, Any], bool]:
+        max_attempts = _UNKEYED_ATTEMPTS if retry == "once" else _RETRYABLE_ATTEMPTS
+        with self._engine.begin() as conn:
+            inserted = conn.execute(
+                sa.text(
+                    "INSERT INTO workflow_invocations (id, root_run_id, run_id, invocation_key, step_run_id, "
+                    "contract_name, effect, retry, payload_hash, destination_digest, credential_subject_user_id, "
+                    "consent_id, business_event_key, max_attempts, approvals_required) VALUES (:id, :root, :run, "
+                    ":key, :step, :contract, :effect, :retry, :payload, :destination, :subject, :consent, :event, "
+                    ":max_attempts, :approvals) ON CONFLICT (root_run_id, invocation_key) DO NOTHING RETURNING id"
+                ),
+                {
+                    "id": new_id("wfi"),
+                    "root": root_run_id,
+                    "run": run_id,
+                    "key": invocation_key,
+                    "step": step_run_id,
+                    "contract": contract_name,
+                    "effect": effect,
+                    "retry": retry,
+                    "payload": payload_hash,
+                    "destination": destination_digest,
+                    "subject": credential_subject_user_id,
+                    "consent": consent_id,
+                    "event": business_event_key,
+                    "max_attempts": max_attempts,
+                    "approvals": approvals_required,
+                },
+            ).first()
+            row = (
+                conn.execute(
+                    sa.text("SELECT * FROM workflow_invocations WHERE root_run_id = :root AND invocation_key = :key"),
+                    {"root": root_run_id, "key": invocation_key},
+                )
+                .mappings()
+                .one()
+            )
+        if row["payload_hash"] != payload_hash or row["destination_digest"] != destination_digest:
+            raise PayloadConflict("the same invocation was planned with a different payload or destination")
+        return dict(row), inserted is not None
+
+    def get_invocation(self, invocation_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            return _row(
+                conn.execute(sa.text("SELECT * FROM workflow_invocations WHERE id = :id"), {"id": invocation_id})
+                .mappings()
+                .first()
+            )
+
+    def claim_attempt(self, invocation_id: str, *, worker: str, approval_ids: tuple[str, ...] = ()) -> dict[str, Any]:
+        attempt_id = new_id("wfp")
+        with self._engine.begin() as conn:
+            inv = (
+                conn.execute(
+                    sa.text("SELECT * FROM workflow_invocations WHERE id = :id FOR UPDATE"), {"id": invocation_id}
+                )
+                .mappings()
+                .first()
+            )
+            if inv is None:
+                raise WorkflowError("no such invocation")
+            gate = (
+                conn.execute(
+                    sa.text(
+                        "SELECT r.state AS run_state, r.mode, r.authority_epoch AS run_epoch, "
+                        "r.cancel_requested_at, w.authority_epoch AS current_epoch, w.paused_at, "
+                        "a.state AS activation_state, a.authority_epoch AS activation_epoch "
+                        "FROM workflow_runs r JOIN workflows w ON w.artifact_id = r.artifact_id "
+                        "JOIN workflow_activations a ON a.id = r.activation_id "
+                        "WHERE r.id = :run FOR SHARE OF r, w"
+                    ),
+                    {"run": inv["run_id"]},
+                )
+                .mappings()
+                .one()
+            )
+            root_cancelled = conn.execute(
+                sa.text("SELECT cancel_requested_at FROM workflow_runs WHERE id = :root FOR SHARE"),
+                {"root": inv["root_run_id"]},
+            ).scalar()
+            if (
+                gate["cancel_requested_at"] is not None
+                or root_cancelled is not None
+                or gate["run_state"] == "cancelled"
+            ):
+                raise RunCancelled("the run is being cancelled")
+            if gate["run_state"] != "running":
+                raise ActivationInactive(f"the run is {gate['run_state']}, not running")
+            if gate["paused_at"] is not None:
+                raise WorkflowPaused("the workflow is paused")
+            if gate["current_epoch"] != gate["run_epoch"] or gate["activation_state"] != "active":
+                raise ActivationInactive("the run's authority epoch is no longer current")
+            if inv["effect"] == "write" and gate["mode"] == "test":
+                raise DryRunWrite("a test run sends nothing")
+            if inv["state"] in ("claimed", "sent"):
+                raise AlreadyInFlight("an attempt of this invocation is already in flight")
+            if inv["state"] == "succeeded":
+                raise AlreadyCompleted("this invocation already succeeded")
+            if inv["state"] == "outcome_unknown":
+                raise OutcomeUnknown("the outcome of this invocation is unknown; reconcile it first")
+            if inv["state"] == "cancelled":
+                raise RunCancelled("this invocation was cancelled")
+            used = int(
+                conn.execute(
+                    sa.text("SELECT COUNT(*) FROM workflow_attempts WHERE invocation_id = :id"), {"id": invocation_id}
+                ).scalar()
+                or 0
+            )
+            if used >= inv["max_attempts"]:
+                raise AttemptsExhausted("no attempts are left for this invocation")
+            consumed = 0
+            if inv["approvals_required"]:
+                for approval_id in dict.fromkeys(approval_ids):
+                    if consume_in(
+                        conn,
+                        approval_id=approval_id,
+                        invocation_id=invocation_id,
+                        payload_hash=inv["payload_hash"],
+                        authority_epoch=gate["run_epoch"],
+                        attempt_id=attempt_id,
+                    ):
+                        consumed += 1
+                if consumed != inv["approvals_required"]:
+                    raise ApprovalNotValid("a valid, unused approval is required for every stage")
+            conn.execute(
+                sa.text(
+                    "INSERT INTO workflow_attempts (id, invocation_id, attempt_no, authority_epoch, approval_id, "
+                    "worker) VALUES (:id, :inv, :no, :epoch, :approval, :worker)"
+                ),
+                {
+                    "id": attempt_id,
+                    "inv": invocation_id,
+                    "no": used + 1,
+                    "epoch": gate["run_epoch"],
+                    "approval": approval_ids[0] if approval_ids else None,
+                    "worker": worker,
+                },
+            )
+            conn.execute(
+                sa.text(
+                    "UPDATE workflow_invocations SET state = 'claimed', updated_at = CURRENT_TIMESTAMP WHERE id = :id"
+                ),
+                {"id": invocation_id},
+            )
+        attempt = self.get_attempt(attempt_id)
+        assert attempt is not None
+        return attempt
+
+    def get_attempt(self, attempt_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            return _row(
+                conn.execute(sa.text("SELECT * FROM workflow_attempts WHERE id = :id"), {"id": attempt_id})
+                .mappings()
+                .first()
+            )
+
+    def mark_sent(self, attempt_id: str) -> bool:
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    "UPDATE workflow_attempts SET state = 'sent', sent_at = CURRENT_TIMESTAMP "
+                    "WHERE id = :id AND state = 'claimed' RETURNING invocation_id"
+                ),
+                {"id": attempt_id},
+            ).first()
+            if row is None:
+                return False
+            conn.execute(
+                sa.text(
+                    "UPDATE workflow_invocations SET state = 'sent', updated_at = CURRENT_TIMESTAMP WHERE id = :id"
+                ),
+                {"id": row[0]},
+            )
+        return True
+
+    def record_result(
+        self,
+        attempt_id: str,
+        outcome: str,
+        *,
+        provider_ref: str | None = None,
+        response_digest: str | None = None,
+        error: str | None = None,
+    ) -> dict[str, Any]:
+        if outcome not in _RESULT_STATES:
+            raise WorkflowError(f"unknown outcome {outcome!r}")
+        with self._engine.begin() as conn:
+            attempt = (
+                conn.execute(sa.text("SELECT * FROM workflow_attempts WHERE id = :id FOR UPDATE"), {"id": attempt_id})
+                .mappings()
+                .first()
+            )
+            if attempt is None:
+                raise WorkflowError("no such attempt")
+            if attempt["state"] not in ("claimed", "sent"):
+                existing = (
+                    conn.execute(sa.text("SELECT * FROM workflow_receipts WHERE attempt_id = :id"), {"id": attempt_id})
+                    .mappings()
+                    .first()
+                )
+                if existing is None:
+                    raise WorkflowError("the attempt is closed without a receipt")
+                return dict(existing)
+            conn.execute(
+                sa.text(
+                    "UPDATE workflow_attempts SET state = :state, error = :error, finished_at = CURRENT_TIMESTAMP "
+                    "WHERE id = :id"
+                ),
+                {"id": attempt_id, "state": outcome, "error": error},
+            )
+            receipt_id = new_id("wfq")
+            receipt = (
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO workflow_receipts (id, invocation_id, attempt_id, state, provider_ref, "
+                        "response_digest) VALUES (:id, :inv, :attempt, :state, :ref, :digest) RETURNING *"
+                    ),
+                    {
+                        "id": receipt_id,
+                        "inv": attempt["invocation_id"],
+                        "attempt": attempt_id,
+                        "state": outcome,
+                        "ref": provider_ref,
+                        "digest": response_digest,
+                    },
+                )
+                .mappings()
+                .one()
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO workflow_receipt_events (receipt_id, seq, from_state, to_state) "
+                    "VALUES (:id, 1, NULL, :state)"
+                ),
+                {"id": receipt_id, "state": outcome},
+            )
+            conn.execute(
+                sa.text(
+                    "UPDATE workflow_invocations SET state = :state, updated_at = CURRENT_TIMESTAMP WHERE id = :id"
+                ),
+                {"id": attempt["invocation_id"], "state": _RESULT_STATES[outcome]},
+            )
+        return dict(receipt)
+
+    def reconcile(
+        self, receipt_id: str, to_state: str, *, actor_user_id: str | None, note: str | None
+    ) -> dict[str, Any] | None:
+        if to_state not in _RECONCILED_STATES:
+            raise WorkflowError(f"cannot reconcile to {to_state!r}")
+        with self._engine.begin() as conn:
+            receipt = (
+                conn.execute(sa.text("SELECT * FROM workflow_receipts WHERE id = :id FOR UPDATE"), {"id": receipt_id})
+                .mappings()
+                .first()
+            )
+            if receipt is None or receipt["state"] != "unknown":
+                return None
+            seq = int(
+                conn.execute(
+                    sa.text("SELECT COALESCE(MAX(seq), 0) FROM workflow_receipt_events WHERE receipt_id = :id"),
+                    {"id": receipt_id},
+                ).scalar()
+                or 0
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO workflow_receipt_events (receipt_id, seq, from_state, to_state, actor_user_id, note) "
+                    "VALUES (:id, :seq, 'unknown', :to, :actor, :note)"
+                ),
+                {"id": receipt_id, "seq": seq + 1, "to": to_state, "actor": actor_user_id, "note": note},
+            )
+            updated = (
+                conn.execute(
+                    sa.text("UPDATE workflow_receipts SET state = :to WHERE id = :id RETURNING *"),
+                    {"id": receipt_id, "to": to_state},
+                )
+                .mappings()
+                .one()
+            )
+            conn.execute(
+                sa.text(
+                    "UPDATE workflow_invocations SET state = :state, updated_at = CURRENT_TIMESTAMP WHERE id = :id"
+                ),
+                {"id": receipt["invocation_id"], "state": _RECONCILED_STATES[to_state]},
+            )
+        return dict(updated)
+
+    def receipt_history(self, receipt_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT * FROM workflow_receipt_events WHERE receipt_id = :id ORDER BY seq"),
+                {"id": receipt_id},
+            ).mappings()
+            return [dict(r) for r in rows]
+
+    def list_attempts(self, invocation_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT * FROM workflow_attempts WHERE invocation_id = :id ORDER BY attempt_no"),
+                {"id": invocation_id},
+            ).mappings()
+            return [dict(r) for r in rows]

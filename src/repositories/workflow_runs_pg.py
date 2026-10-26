@@ -1,0 +1,283 @@
+from __future__ import annotations
+
+import json
+from decimal import Decimal
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.exc import IntegrityError
+
+from src.workflows.dsl import MAX_NESTING_DEPTH
+from src.workflows.errors import (
+    ActivationInactive,
+    NestingTooDeep,
+    RunCancelled,
+    WorkflowPaused,
+    new_id,
+)
+
+_TERMINAL = ("rejected", "failed", "cancelled", "succeeded")
+
+
+def _row(mapping: Any) -> dict[str, Any] | None:
+    return dict(mapping) if mapping is not None else None
+
+
+class WorkflowRunsPgRepository:
+    def __init__(self, engine: Engine):
+        self._engine = engine
+
+    @property
+    def engine(self) -> Engine:
+        return self._engine
+
+    def _runnable_activation(self, conn: Connection, activation_id: str) -> dict[str, Any]:
+        row = (
+            conn.execute(
+                sa.text(
+                    "SELECT a.id, a.artifact_id, a.owner_user_id, a.authority_epoch, a.state AS activation_state, "
+                    "w.authority_epoch AS current_epoch, w.paused_at FROM workflow_activations a "
+                    "JOIN workflows w ON w.artifact_id = a.artifact_id WHERE a.id = :id FOR SHARE OF w"
+                ),
+                {"id": activation_id},
+            )
+            .mappings()
+            .first()
+        )
+        if row is None or row["activation_state"] != "active" or row["current_epoch"] != row["authority_epoch"]:
+            raise ActivationInactive("the activation is not active at the current authority epoch")
+        if row["paused_at"] is not None:
+            raise WorkflowPaused("the workflow is paused")
+        return dict(row)
+
+    def create_root_run(
+        self,
+        *,
+        activation_id: str,
+        initiator_user_id: str | None,
+        trigger_kind: str,
+        trigger_key: str | None,
+        mode: str = "live",
+        budget_cap_usd: Decimal | None = None,
+    ) -> tuple[dict[str, Any], bool]:
+        run_id = new_id("wfr")
+        try:
+            with self._engine.begin() as conn:
+                activation = self._runnable_activation(conn, activation_id)
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO workflow_runs (id, root_run_id, depth, artifact_id, activation_id, owner_user_id, "
+                        "initiator_user_id, mode, trigger_kind, trigger_key, authority_epoch, budget_cap_usd) "
+                        "VALUES (:id, :id, 0, :artifact_id, :activation_id, :owner, :initiator, :mode, :kind, :key, "
+                        ":epoch, :cap)"
+                    ),
+                    {
+                        "id": run_id,
+                        "artifact_id": activation["artifact_id"],
+                        "activation_id": activation_id,
+                        "owner": activation["owner_user_id"],
+                        "initiator": initiator_user_id,
+                        "mode": mode,
+                        "kind": trigger_kind,
+                        "key": trigger_key,
+                        "epoch": activation["authority_epoch"],
+                        "cap": budget_cap_usd,
+                    },
+                )
+        except IntegrityError:
+            if trigger_key is None:
+                raise
+            existing = self.find_by_trigger(activation_id, trigger_kind, trigger_key)
+            if existing is None:
+                raise
+            return existing, False
+        created = self.get(run_id)
+        assert created is not None
+        return created, True
+
+    def create_child_run(
+        self, *, parent_run_id: str, parent_invocation_key: str, activation_id: str
+    ) -> tuple[dict[str, Any], bool]:
+        run_id = new_id("wfr")
+        try:
+            with self._engine.begin() as conn:
+                parent = (
+                    conn.execute(
+                        sa.text(
+                            "SELECT id, root_run_id, depth, owner_user_id, mode, authority_epoch, initiator_user_id, "
+                            "cancel_requested_at FROM workflow_runs WHERE id = :id FOR SHARE"
+                        ),
+                        {"id": parent_run_id},
+                    )
+                    .mappings()
+                    .first()
+                )
+                if parent is None:
+                    raise ActivationInactive("no such parent run")
+                if parent["cancel_requested_at"] is not None:
+                    raise RunCancelled("the parent run is being cancelled")
+                if parent["depth"] + 1 > MAX_NESTING_DEPTH:
+                    raise NestingTooDeep(f"workflows nest at most {MAX_NESTING_DEPTH} levels")
+                activation = self._runnable_activation(conn, activation_id)
+                if activation["owner_user_id"] != parent["owner_user_id"]:
+                    raise ActivationInactive("a nested workflow has the same owner as its parent")
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO workflow_runs (id, root_run_id, parent_run_id, parent_invocation_key, depth, "
+                        "artifact_id, activation_id, owner_user_id, initiator_user_id, mode, trigger_kind, "
+                        "authority_epoch) VALUES (:id, :root, :parent, :key, :depth, :artifact_id, :activation_id, "
+                        ":owner, :initiator, :mode, 'nested', :epoch)"
+                    ),
+                    {
+                        "id": run_id,
+                        "root": parent["root_run_id"],
+                        "parent": parent_run_id,
+                        "key": parent_invocation_key,
+                        "depth": parent["depth"] + 1,
+                        "artifact_id": activation["artifact_id"],
+                        "activation_id": activation_id,
+                        "owner": activation["owner_user_id"],
+                        "initiator": parent["initiator_user_id"],
+                        "mode": parent["mode"],
+                        "epoch": activation["authority_epoch"],
+                    },
+                )
+        except IntegrityError:
+            existing = self.find_child(parent_run_id, parent_invocation_key)
+            if existing is None:
+                raise
+            return existing, False
+        created = self.get(run_id)
+        assert created is not None
+        return created, True
+
+    def get(self, run_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            return _row(
+                conn.execute(sa.text("SELECT * FROM workflow_runs WHERE id = :id"), {"id": run_id}).mappings().first()
+            )
+
+    def find_by_trigger(self, activation_id: str, trigger_kind: str, trigger_key: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            return _row(
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM workflow_runs WHERE activation_id = :a AND trigger_kind = :k "
+                        "AND trigger_key = :key AND parent_run_id IS NULL"
+                    ),
+                    {"a": activation_id, "k": trigger_kind, "key": trigger_key},
+                )
+                .mappings()
+                .first()
+            )
+
+    def find_child(self, parent_run_id: str, parent_invocation_key: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            return _row(
+                conn.execute(
+                    sa.text("SELECT * FROM workflow_runs WHERE parent_run_id = :p AND parent_invocation_key = :k"),
+                    {"p": parent_run_id, "k": parent_invocation_key},
+                )
+                .mappings()
+                .first()
+            )
+
+    def list_for_artifact(self, artifact_id: str, limit: int = 50) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT * FROM workflow_runs WHERE artifact_id = :id AND parent_run_id IS NULL "
+                    "ORDER BY created_at DESC LIMIT :limit"
+                ),
+                {"id": artifact_id, "limit": limit},
+            ).mappings()
+            return [dict(r) for r in rows]
+
+    def transition(self, run_id: str, from_states: tuple[str, ...], to_state: str, error: str | None = None) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE workflow_runs SET state = CAST(:to AS VARCHAR), error = COALESCE(CAST(:error AS TEXT), error), "
+                    "started_at = CASE WHEN CAST(:to AS VARCHAR) = 'running' THEN COALESCE(started_at, CURRENT_TIMESTAMP) "
+                    "ELSE started_at END, "
+                    "finished_at = CASE WHEN CAST(:to AS VARCHAR) = ANY(CAST(:terminal AS VARCHAR[])) THEN CURRENT_TIMESTAMP ELSE finished_at END "
+                    "WHERE id = :id AND state = ANY(CAST(:from AS VARCHAR[]))"
+                ),
+                {
+                    "id": run_id,
+                    "to": to_state,
+                    "error": error,
+                    "from": list(from_states),
+                    "terminal": list(_TERMINAL),
+                },
+            )
+        return bool(result.rowcount)
+
+    def request_cancel(self, run_id: str) -> int:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE workflow_runs SET cancel_requested_at = COALESCE(cancel_requested_at, CURRENT_TIMESTAMP) "
+                    "WHERE root_run_id = (SELECT root_run_id FROM workflow_runs WHERE id = :id) "
+                    "AND state <> ALL(CAST(:terminal AS VARCHAR[]))"
+                ),
+                {"id": run_id, "terminal": list(_TERMINAL)},
+            )
+        return int(result.rowcount or 0)
+
+    def ensure_step_run(self, run_id: str, step_path: str, branch: str = "", iteration: int = 0) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO workflow_step_runs (id, run_id, step_path, branch, iteration) "
+                    "VALUES (:id, :run, :path, :branch, :iteration) "
+                    "ON CONFLICT (run_id, step_path, branch, iteration) DO NOTHING"
+                ),
+                {"id": new_id("wfs"), "run": run_id, "path": step_path, "branch": branch, "iteration": iteration},
+            )
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM workflow_step_runs WHERE run_id = :run AND step_path = :path "
+                        "AND branch = :branch AND iteration = :iteration"
+                    ),
+                    {"run": run_id, "path": step_path, "branch": branch, "iteration": iteration},
+                )
+                .mappings()
+                .one()
+            )
+        return dict(row)
+
+    def complete_step(
+        self,
+        step_run_id: str,
+        state: str,
+        decision: dict[str, Any] | None,
+        output: dict[str, Any] | None,
+        output_digest: str | None,
+    ) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE workflow_step_runs SET state = :state, decision = CAST(:decision AS jsonb), "
+                    "output = CAST(:output AS jsonb), output_digest = :digest, finished_at = CURRENT_TIMESTAMP "
+                    "WHERE id = :id AND finished_at IS NULL"
+                ),
+                {
+                    "id": step_run_id,
+                    "state": state,
+                    "decision": json.dumps(decision) if decision is not None else None,
+                    "output": json.dumps(output) if output is not None else None,
+                    "digest": output_digest,
+                },
+            )
+        return bool(result.rowcount)
+
+    def get_step_run(self, step_run_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            return _row(
+                conn.execute(sa.text("SELECT * FROM workflow_step_runs WHERE id = :id"), {"id": step_run_id})
+                .mappings()
+                .first()
+            )

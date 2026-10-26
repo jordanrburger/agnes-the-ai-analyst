@@ -1350,6 +1350,12 @@ def get_onboarding_enabled() -> bool:
     return bool(switch_value("onboarding"))
 
 
+def get_agent_workflows_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("agent_workflows"))
+
+
 def get_agnes_features_enabled() -> bool:
     from app.switches import switch_value
 

@@ -1,0 +1,469 @@
+from __future__ import annotations
+
+import threading
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.exc import IntegrityError
+
+from src.artifacts.errors import ArtifactError, InvalidState
+from src.repositories.workflow_approvals_pg import consume_in
+from src.workflows import errors as E
+from src.workflows import service as workflows
+from src.workflows.canonical import parse_definition_text
+from tests.artifacts.fakes import FakeObjectStore
+from tests.db_pg.test_artifacts_api_pg import _skip_unless_pg
+
+pytestmark = pytest.mark.pg_only
+
+OWNER = "wf-owner"
+OTHER = "wf-other"
+THIRD = "wf-third"
+FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "workflows" / "linear_watch.yaml"
+OWNER_ACTOR = {"id": OWNER, "level": "manage"}
+
+
+@pytest.fixture(autouse=True)
+def _artifacts_env(monkeypatch):
+    store = FakeObjectStore()
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
+
+
+@pytest.fixture
+def svc(state_backend, pg_engine):
+    _skip_unless_pg(state_backend)
+    from src.artifacts.service import service
+    from src.db import SYSTEM_EVERYONE_GROUP
+    from src.repositories import user_group_members_repo, user_groups_repo, users_repo
+
+    everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
+    for uid in (OWNER, OTHER, THIRD):
+        users_repo().create(id=uid, email=f"{uid}@example.com", name=uid)
+        user_group_members_repo().add_member(uid, everyone["id"], source="system_seed")
+    return service()
+
+
+def _definition(goal: str | None = None) -> dict:
+    raw = parse_definition_text(FIXTURE.read_text(encoding="utf-8"))
+    if goal:
+        raw["goal"] = goal
+    return raw
+
+
+def _save(svc) -> dict:
+    return workflows.create_workflow(actor={"id": OWNER}, title=None, raw=_definition(), artifacts_service=svc)
+
+
+def _activate(saved: dict, *, version: int = 1, expect_current: str | None = None, digest: str | None = None) -> dict:
+    from src.repositories import workflow_activations_repo, workflows_repo
+
+    epoch = workflows_repo().get(saved["artifact_id"])["authority_epoch"]
+    return workflow_activations_repo().activate(
+        artifact_id=saved["artifact_id"],
+        version_number=version,
+        expected_digest=digest or workflows_repo().get_version(saved["artifact_id"], version)["digest"],
+        activated_by=OWNER,
+        expected_epoch=epoch,
+        expect_current=expect_current,
+        pins={},
+        execution_snapshot={},
+        acknowledgements=[],
+    )
+
+
+def _running_run(activation: dict, **kwargs) -> dict:
+    from src.repositories import workflow_runs_repo
+
+    runs = workflow_runs_repo()
+    run, _ = runs.create_root_run(
+        activation_id=activation["id"],
+        initiator_user_id=OWNER,
+        trigger_kind=kwargs.pop("trigger_kind", "manual"),
+        trigger_key=kwargs.pop("trigger_key", None),
+        **kwargs,
+    )
+    assert runs.transition(run["id"], ("queued",), "running")
+    return runs.get(run["id"])
+
+
+def _plan(run: dict, key: str = "do[3].notify#0", *, payload: str = "h1", retry: str = "once", approvals: int = 0):
+    from src.repositories import workflow_dispatch_repo
+
+    return workflow_dispatch_repo().plan_invocation(
+        root_run_id=run["root_run_id"],
+        run_id=run["id"],
+        invocation_key=key,
+        contract_name="slack.post_message",
+        effect="write",
+        retry=retry,
+        payload_hash=payload,
+        destination_digest="d1",
+        approvals_required=approvals,
+    )
+
+
+def test_a_saved_workflow_stores_its_definition_with_the_artifact_version(svc):
+    from src.repositories import workflows_repo
+
+    saved = _save(svc)
+    row = workflows_repo().get_version(saved["artifact_id"], 1)
+    assert row["digest"] == saved["digest"] and row["definition"]["workflow"] == "linear-watch"
+    shown = workflows.show_workflow(svc._require(saved["artifact_id"]), None)
+    assert shown["owner_user_id"] == OWNER and shown["version"]["contract_drift"] == []
+    assert "linear-watch" in shown["version"]["yaml"] and shown["active_version"] is None
+
+    invalid = _definition()
+    invalid["do"][0]["read"]["tools"] = ["slack.post_message"]
+    with pytest.raises(workflows.DefinitionInvalid):
+        workflows.add_version(
+            actor=OWNER_ACTOR,
+            artifact_id=saved["artifact_id"],
+            raw=invalid,
+            base_version=1,
+            note=None,
+            artifacts_service=svc,
+        )
+    assert [v["version_number"] for v in workflows_repo().list_versions(saved["artifact_id"])] == [1]
+
+
+def test_two_saves_against_the_same_version_let_exactly_one_through(svc):
+    saved = _save(svc)
+    outcomes: list[str] = []
+
+    def save(goal: str) -> None:
+        try:
+            workflows.add_version(
+                actor=OWNER_ACTOR,
+                artifact_id=saved["artifact_id"],
+                raw=_definition(goal),
+                base_version=1,
+                note=None,
+                artifacts_service=svc,
+            )
+            outcomes.append("saved")
+        except ArtifactError as exc:
+            outcomes.append(exc.code)
+
+    threads = [threading.Thread(target=save, args=(f"goal {i}",)) for i in range(2)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert sorted(outcomes) == ["base_not_head", "saved"]
+
+
+def test_two_activations_racing_leave_one_active_activation(svc):
+    from src.repositories import workflow_activations_repo
+
+    saved = _save(svc)
+    workflows.add_version(
+        actor=OWNER_ACTOR,
+        artifact_id=saved["artifact_id"],
+        raw=_definition("second"),
+        base_version=1,
+        note=None,
+        artifacts_service=svc,
+    )
+    first = _activate(saved, version=1)
+    results: list[str] = []
+
+    def activate() -> None:
+        try:
+            _activate(saved, version=2, expect_current=first["id"])
+            results.append("won")
+        except E.ActivationConflict:
+            results.append("conflict")
+
+    threads = [threading.Thread(target=activate) for _ in range(4)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert sorted(results) == ["conflict", "conflict", "conflict", "won"]
+    states = sorted(a["state"] for a in workflow_activations_repo().list_for_artifact(saved["artifact_id"]))
+    assert states == ["active", "superseded"]
+    assert workflow_activations_repo().get_active(saved["artifact_id"])["version_number"] == 2
+
+
+def test_an_activation_pins_its_version_and_blocks_purge(svc, pg_engine):
+    saved = _save(svc)
+    workflows.add_version(
+        actor=OWNER_ACTOR,
+        artifact_id=saved["artifact_id"],
+        raw=_definition("second"),
+        base_version=1,
+        note=None,
+        artifacts_service=svc,
+    )
+    _activate(saved, version=1)
+    with pytest.raises(InvalidState, match="pinned"):
+        svc.delete_live_version(actor=OWNER_ACTOR, artifact_id=saved["artifact_id"], number=1)
+    with pytest.raises(IntegrityError), pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("DELETE FROM artifact_versions WHERE artifact_id = :id AND number = 1"),
+            {"id": saved["artifact_id"]},
+        )
+    svc.trash(actor=OWNER_ACTOR, artifact_id=saved["artifact_id"])
+    with pytest.raises(InvalidState, match="activated"):
+        svc.purge(actor=OWNER_ACTOR, artifact_id=saved["artifact_id"])
+
+
+def test_trash_pauses_and_a_transfer_bumps_the_epoch_in_the_same_transaction(svc, pg_engine):
+    from src.repositories import workflows_repo
+
+    saved = _save(svc)
+    other = _save(svc)
+    svc.trash(actor=OWNER_ACTOR, artifact_id=saved["artifact_id"])
+    assert workflows_repo().get(saved["artifact_id"])["paused_reason"] == "trashed"
+
+    with pg_engine.begin() as conn:
+        workflows_repo().handover_in(conn, other["artifact_id"], OTHER)
+    moved = workflows_repo().get(other["artifact_id"])
+    assert (moved["owner_user_id"], moved["authority_epoch"], moved["paused_reason"]) == (
+        OTHER,
+        1,
+        "ownership_transfer",
+    )
+
+
+@pytest.mark.parametrize(
+    ("breaker", "error"),
+    [
+        ("cancel", E.RunCancelled),
+        ("pause", E.WorkflowPaused),
+        ("epoch", E.ActivationInactive),
+        ("test_run", E.DryRunWrite),
+    ],
+)
+def test_a_dispatch_claim_refuses_when_authority_changed_before_it(svc, breaker, error):
+    from src.repositories import (
+        workflow_authority_repo,
+        workflow_dispatch_repo,
+        workflow_runs_repo,
+        workflows_repo,
+    )
+
+    saved = _save(svc)
+    activation = _activate(saved)
+    run = _running_run(activation, mode="test" if breaker == "test_run" else "live")
+    invocation, _ = _plan(run)
+    if breaker == "cancel":
+        assert workflow_runs_repo().request_cancel(run["id"]) == 1
+    elif breaker == "pause":
+        assert workflows_repo().pause(saved["artifact_id"], "owner_request")
+    elif breaker == "epoch":
+        workflow_authority_repo().grant_consent(
+            artifact_id=saved["artifact_id"],
+            person_user_id=OTHER,
+            connection_ref="calendar",
+            scope={},
+            expires_at=None,
+            succession_allowed=False,
+        )
+    with pytest.raises(error):
+        workflow_dispatch_repo().claim_attempt(invocation["id"], worker="w1")
+    assert workflow_dispatch_repo().list_attempts(invocation["id"]) == []
+
+
+def test_an_invocation_has_one_identity_and_a_changed_payload_is_a_conflict(svc):
+    saved = _save(svc)
+    run = _running_run(_activate(saved))
+    first, created = _plan(run)
+    again, created_again = _plan(run)
+    assert (created, created_again, first["id"] == again["id"]) == (True, False, True)
+    with pytest.raises(E.PayloadConflict):
+        _plan(run, payload="another")
+    _other, created_other = _plan(run, key="do[3].notify#1")
+    assert created_other is True
+
+
+def test_an_unkeyed_write_gets_one_attempt_and_an_unknown_outcome_waits_for_reconciliation(svc):
+    from src.repositories import workflow_dispatch_repo
+
+    dispatch = workflow_dispatch_repo()
+    saved = _save(svc)
+    run = _running_run(_activate(saved))
+    invocation, _ = _plan(run)
+
+    attempt = dispatch.claim_attempt(invocation["id"], worker="w1")
+    with pytest.raises(E.AlreadyInFlight):
+        dispatch.claim_attempt(invocation["id"], worker="w2")
+    assert dispatch.mark_sent(attempt["id"])
+    receipt = dispatch.record_result(attempt["id"], "unknown", error="reply lost")
+    assert dispatch.record_result(attempt["id"], "accepted")["id"] == receipt["id"]
+    assert dispatch.get_invocation(invocation["id"])["state"] == "outcome_unknown"
+    with pytest.raises(E.OutcomeUnknown):
+        dispatch.claim_attempt(invocation["id"], worker="w3")
+
+    settled = dispatch.reconcile(receipt["id"], "reconciled_not_sent", actor_user_id=OWNER, note="checked in Slack")
+    assert settled["state"] == "reconciled_not_sent"
+    assert [e["to_state"] for e in dispatch.receipt_history(receipt["id"])] == ["unknown", "reconciled_not_sent"]
+    assert dispatch.reconcile(receipt["id"], "reconciled_accepted", actor_user_id=OWNER, note=None) is None
+    with pytest.raises(E.AttemptsExhausted):
+        dispatch.claim_attempt(invocation["id"], worker="w4")
+
+
+def test_an_approval_is_decided_by_its_assignee_and_consumed_once(svc, pg_engine):
+    from src.repositories import workflow_approvals_repo, workflow_dispatch_repo
+
+    approvals, dispatch = workflow_approvals_repo(), workflow_dispatch_repo()
+    saved = _save(svc)
+    run = _running_run(_activate(saved))
+    invocation, _ = _plan(run, approvals=1)
+    with pytest.raises(E.ApprovalNotValid):
+        dispatch.claim_attempt(invocation["id"], worker="w1")
+
+    approval, created = approvals.request(
+        root_run_id=run["root_run_id"],
+        invocation_id=invocation["id"],
+        policy="person",
+        stage=1,
+        payload_hash="h1",
+        evidence_digest="e",
+        policy_digest="p",
+        authority_epoch=run["authority_epoch"],
+        assignee_user_id=OTHER,
+        owner_routed=False,
+        approver_agent_id=None,
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+    )
+    assert created
+    now = datetime.now(UTC)
+    with pytest.raises(E.NotEligible):
+        approvals.decide(approval["id"], approve=True, decided_by_user_id=THIRD, via="person", now=now)
+    with pytest.raises(E.NotEligible):
+        approvals.decide(approval["id"], approve=True, decided_by_user_id=None, via="agent", now=now)
+    approvals.decide(approval["id"], approve=True, decided_by_user_id=OTHER, via="person", now=now)
+    with pytest.raises(E.ApprovalClosed):
+        approvals.decide(approval["id"], approve=True, decided_by_user_id=OTHER, via="person", now=now)
+
+    attempt = dispatch.claim_attempt(invocation["id"], worker="w1", approval_ids=(approval["id"],))
+    assert attempt["approval_id"] == approval["id"]
+    with pg_engine.begin() as conn:
+        again = consume_in(
+            conn,
+            approval_id=approval["id"],
+            invocation_id=invocation["id"],
+            payload_hash="h1",
+            authority_epoch=run["authority_epoch"],
+            attempt_id=None,
+        )
+    assert again is False
+    assert approvals.get(approval["id"])["state"] == "consumed"
+
+
+def test_an_owner_routed_approval_is_decided_by_the_owner_or_an_active_deputy(svc):
+    from src.repositories import workflow_approvals_repo, workflow_authority_repo
+
+    approvals, authority = workflow_approvals_repo(), workflow_authority_repo()
+    saved = _save(svc)
+    run = _running_run(_activate(saved))
+    now = datetime.now(UTC)
+
+    def request(key: str) -> dict:
+        invocation, _ = _plan(run, key, approvals=1)
+        return approvals.request(
+            root_run_id=run["root_run_id"],
+            invocation_id=invocation["id"],
+            policy="person",
+            stage=1,
+            payload_hash="h1",
+            evidence_digest="e",
+            policy_digest="p",
+            authority_epoch=run["authority_epoch"],
+            assignee_user_id=None,
+            owner_routed=True,
+            approver_agent_id=None,
+            expires_at=now + timedelta(hours=1),
+        )[0]
+
+    first = request("a")
+    with pytest.raises(E.NotEligible):
+        approvals.decide(first["id"], approve=True, decided_by_user_id=OTHER, via="person", now=now)
+    authority.set_deputy(saved["artifact_id"], OTHER, OWNER, now - timedelta(minutes=1))
+    with pytest.raises(E.NotEligible):
+        approvals.decide(first["id"], approve=True, decided_by_user_id=OTHER, via="person", now=now)
+    authority.set_deputy(saved["artifact_id"], OTHER, OWNER, now + timedelta(days=3))
+    assert [a["id"] for a in approvals.pending_for_user(OTHER, now)] == [first["id"]]
+    decided = approvals.decide(first["id"], approve=True, decided_by_user_id=OTHER, via="person", now=now)
+    assert decided["decided_by_user_id"] == OTHER and decided["assignee_user_id"] is None
+    second = request("b")
+    assert (
+        approvals.decide(second["id"], approve=False, decided_by_user_id=OWNER, via="person", now=now)["state"]
+        == "denied"
+    )
+
+
+def test_budget_reservations_hold_the_root_cap_and_keep_uncertain_charges(svc):
+    from src.repositories import workflow_budget_repo
+
+    budget = workflow_budget_repo()
+    saved = _save(svc)
+    run = _running_run(_activate(saved), budget_cap_usd=Decimal("1.00"))
+    root = run["root_run_id"]
+
+    def reserve(amount: str):
+        return budget.reserve(
+            root_run_id=root, run_id=run["id"], invocation_id=None, kind="model_call", bound_usd=Decimal(amount)
+        )
+
+    first = reserve("0.60")
+    assert first and reserve("0.60") is None
+    assert budget.mark_unknown(first) and reserve("0.50") is None
+    assert budget.settle(first, Decimal("0.30"))
+    assert budget.committed(root) == Decimal("0.30")
+
+    won: list[str | None] = []
+    threads = [threading.Thread(target=lambda: won.append(reserve("0.30"))) for _ in range(5)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert len([r for r in won if r]) == 2
+    assert budget.committed(root) <= Decimal("1.00")
+
+
+def test_a_business_event_notifies_once_across_runs_until_its_revision_changes(svc):
+    from src.repositories import workflow_events_repo
+
+    events = workflow_events_repo()
+    saved = _save(svc)
+    key = {"artifact_id": saved["artifact_id"], "source": "linear", "event_key": "comment-1"}
+    assert events.observe(**key, revision="1", run_id=None) == "new"
+    assert events.claim_notification(**key, revision="1") is True
+    assert events.observe(**key, revision="1", run_id=None) == "unchanged"
+    assert events.claim_notification(**key, revision="1") is False
+    assert events.observe(**key, revision="2", run_id=None) == "revised"
+    assert events.claim_notification(**key, revision="2") is True
+
+    scope = {"artifact_id": saved["artifact_id"], "source": "linear", "scope": "project"}
+    assert events.advance_cursor(**scope, value="2026-10-02", run_id=None)
+    assert events.advance_cursor(**scope, value="2026-10-01", run_id=None) == {}
+    assert events.get_cursor(**scope) == "2026-10-02"
+
+
+def test_nested_runs_are_deduplicated_per_parent_invocation_and_stop_at_depth_three(svc):
+    from src.repositories import workflow_runs_repo
+
+    runs = workflow_runs_repo()
+    saved = _save(svc)
+    activation = _activate(saved)
+    parent = _running_run(activation, trigger_kind="schedule", trigger_key="slot-1")
+    same, created = runs.create_root_run(
+        activation_id=activation["id"], initiator_user_id=None, trigger_kind="schedule", trigger_key="slot-1"
+    )
+    assert (created, same["id"]) == (False, parent["id"])
+
+    current = parent
+    for depth in (1, 2, 3):
+        child, made = runs.create_child_run(
+            parent_run_id=current["id"], parent_invocation_key=f"k{depth}", activation_id=activation["id"]
+        )
+        again, made_again = runs.create_child_run(
+            parent_run_id=current["id"], parent_invocation_key=f"k{depth}", activation_id=activation["id"]
+        )
+        assert (child["depth"], made, made_again, again["id"]) == (depth, True, False, child["id"])
+        assert child["root_run_id"] == parent["id"]
+        current = child
+    with pytest.raises(E.NestingTooDeep):
+        runs.create_child_run(parent_run_id=current["id"], parent_invocation_key="k4", activation_id=activation["id"])

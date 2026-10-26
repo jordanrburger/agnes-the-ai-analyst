@@ -6866,6 +6866,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default. Off: the pages and the API answer 404."
             ),
         },
+        "agent_workflows": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_workflows", False),
+            "hint": (
+                "Agentic workflows: processes written in a declarative language, stored as a workflow "
+                "Artifact and validated before they can run, with /api/workflows*, `agnes workflow` and "
+                "the workflow_* MCP tools. Needs Artifacts and the Postgres app-state backend. OFF by "
+                "default. Off: every workflow surface answers 404. Read on every request."
+            ),
+        },
         "desktop_app_download": {
             "kind": "bool",
             "default": _flag_default("features", "desktop_app_download", False),
