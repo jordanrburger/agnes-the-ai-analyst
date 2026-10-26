@@ -1843,10 +1843,7 @@ Shown as **Access analytics** on the artifact's detail page (the API
 keeps the `reads`/`readership_enabled` names). Wave 2 (spec §3), off by default per artifact (`readership_enabled`,
 `PATCH /api/artifacts/{id}`, manage) — disclosed to readers in the reader
 menu's status block ("Reads are recorded") whenever it is on, and by a small
-standalone notice when the owner turned the menu off. An admin can make it the
-default for every artifact created from then on with the
-`artifact_readership_default` switch (`features.artifact_readership_default`);
-existing artifacts keep their setting and an Editor can still turn it off. Once enabled,
+standalone notice when the owner turned the menu off. Once enabled,
 the reader host records at most one read per reader per artifact per
 **15-minute window** on `GET /p/{share_id}`, `/raw`, `/v/{number}`,
 `/review` and `/review/frame`: a signed-in reader by `user_id`, and a

@@ -349,7 +349,7 @@ instance in the instance's configuration, not in the settings page.
 
 [Apps](/admin/apps) in the Content menu lists every app on the instance, whoever
 owns it, with its state, when it was last used, how often it was opened (when its
-app has usage tracking on) and whose data it reads. A row's menu has
+owner switched on usage tracking) and whose data it reads. A row's menu has
 **Transfer ownership…**, which moves the app and its drafts to another person,
 and **Delete…**. Transferring revokes the app's credentials, so it must be
 redeployed, and an app that reads data as its owner needs your confirmation
@@ -361,19 +361,6 @@ for a number of days (90 by default) and deletes them only after you confirm,
 with the same choice for their tables. The same is available as
 `agnes admin apps usage|transfer|gc` and as MCP tools. These actions are for
 admins only; the "Can build apps" permission does not include them.
-
-### Count use of new apps and artifacts from the start
-
-Usage tracking on apps and Access analytics on artifacts are off when an app or
-artifact is created, so the opens column stays empty until each owner turns
-them on, and opens before that are not recorded. To record them from the first
-open, switch on **Count opens of new apps** and **Record who opens new
-artifacts** in [Instance settings](/admin/server-config). Each applies only to
-apps and artifacts created after you switch it on; existing ones keep their
-setting. Owners can still turn tracking off for one app or artifact, and
-artifact readers still see that reads are recorded. Recording who opens what is
-a privacy decision for your organization, which is why both are off until you
-choose.
 
 ## 8. Instance settings
 

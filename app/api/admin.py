@@ -6638,24 +6638,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "without a Download link. Needs a Postgres-backed instance."
             ),
         },
-        "artifact_readership_default": {
-            "kind": "bool",
-            "default": _flag_default("features", "artifact_readership_default", False),
-            "hint": (
-                "Turn on Access analytics for every artifact created from now on, so who opens it is "
-                "recorded from its first read. Editors can still turn it off per artifact and readers "
-                "see that reads are recorded. Existing artifacts keep their setting."
-            ),
-        },
-        "data_app_usage_tracking_default": {
-            "kind": "bool",
-            "default": _flag_default("features", "data_app_usage_tracking_default", False),
-            "hint": (
-                "Turn on Usage tracking for every hosted app created from now on, so its opens are "
-                "counted from the first one. The owner, collaborators and admins can still turn it off "
-                "per app. Existing apps keep their setting. Needs a Postgres-backed instance."
-            ),
-        },
         "agent_job_durable_runs": {
             "kind": "bool",
             "default": _flag_default("features", "agent_job_durable_runs", False),

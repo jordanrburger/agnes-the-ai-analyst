@@ -1040,42 +1040,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="artifact_readership_default",
-        purpose="config",
-        config_keys=("features", "artifact_readership_default"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Turn on Access analytics (readership_enabled) for every artifact created from now on, so who "
-            "opens it is recorded from its first read. Owners and managers can still turn it off per "
-            "artifact, and readers still see 'Reads are recorded' in the reader menu. Existing artifacts "
-            "keep their setting. Off by default: recording who reads is a per-instance policy choice. "
-            "Read on every artifact create."
-        ),
-    ),
-    Switch(
-        name="data_app_usage_tracking_default",
-        purpose="config",
-        config_keys=("features", "data_app_usage_tracking_default"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Turn on Usage tracking (usage_tracking) for every hosted app created from now on, so its "
-            "opens are counted from the first one. Owners, collaborators and admins can still turn it "
-            "off per app. Linked apps, drafts and existing apps are not changed. Off by default: "
-            "recording who opens an app is a per-instance policy choice. Postgres-only; ignored on "
-            "DuckDB, where apps have no usage tracking. Read on every app create."
-        ),
-    ),
-    Switch(
         name="library_show_unverified_trust",
         purpose="config",
         config_keys=("library", "show_unverified_trust"),

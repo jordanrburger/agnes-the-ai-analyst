@@ -317,8 +317,6 @@ SWEEP: dict[str, SweptFlag] = {
         ),
     ),
     "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),
-    "artifact_readership_default": SweptFlag(("features", "artifact_readership_default")),
-    "data_app_usage_tracking_default": SweptFlag(("features", "data_app_usage_tracking_default")),
 }
 
 

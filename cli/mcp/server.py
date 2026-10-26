@@ -1989,9 +1989,8 @@ def data_app_set_settings(
         size:              Size class: ``xsmall``, ``small``, ``medium`` or ``large`` (Admin only).
         env:               ``{NAME: value}`` to set; names starting ``AGNES_`` are reserved.
         unset_env:         Names to remove.
-        usage_tracking:    ``True`` records who opens the app and how often (off unless the
-                           instance turns it on for new apps; read with ``data_app_usage``);
-                           ``False`` stops recording.
+        usage_tracking:    ``True`` records who opens the app and how often (off by default,
+                           read with ``data_app_usage``); ``False`` stops recording.
 
     Returns the updated app dict plus ``redeploy_required`` and
     ``redeploy_required_fields``. Mirrors ``PATCH /api/data-apps/{slug}`` and

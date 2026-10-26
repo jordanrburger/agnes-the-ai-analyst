@@ -982,25 +982,6 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 33,
     },
-    "features.artifact_readership_default": {
-        "label": "Record who opens new artifacts",
-        "area": "integrations",
-        "group": "Artifacts",
-        "tier": "advanced",
-        "help": "Turns on Access analytics for every artifact created from now on. Readers see that "
-        "reads are recorded, and editors can still turn it off for one artifact. Existing artifacts "
-        "keep their setting.",
-        "control": "toggle",
-    },
-    "features.data_app_usage_tracking_default": {
-        "label": "Count opens of new apps",
-        "area": "integrations",
-        "group": "Hosted apps",
-        "tier": "advanced",
-        "help": "Turns on Usage tracking for every hosted app created from now on. The owner, "
-        "collaborators and admins can still turn it off for one app. Existing apps keep their setting.",
-        "control": "toggle",
-    },
     "artifacts.chat.selection_images": {
         "label": "Pictures per selection",
         "area": "server",

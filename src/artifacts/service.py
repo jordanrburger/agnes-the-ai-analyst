@@ -655,12 +655,6 @@ class ArtifactsService:
 
         return bool(switch_value("artifact_web_editor"))
 
-    @staticmethod
-    def _readership_by_default() -> bool:
-        from app.switches import switch_value
-
-        return bool(switch_value("artifact_readership_default"))
-
     @classmethod
     def _markdown_page(cls, content: Any) -> bool:
         return isinstance(content, dict) and isinstance(content.get("markdown"), str) and cls._web_editor_on()
@@ -1398,8 +1392,6 @@ class ArtifactsService:
         # overrides a presentation setting somebody may have chosen since.
         if author_slide_count(built[0].html) is not None:
             self.repo.update_settings(artifact["id"], presentation="start")
-        if self._readership_by_default():
-            self.repo.update_settings(artifact["id"], readership_enabled=True)
         # A failure below leaves an artifact row with no live version. That
         # is deliberate: the reserved row (if it survived) is the expiry job's
         # to clean, and cascade-deleting the parent here would orphan its blob

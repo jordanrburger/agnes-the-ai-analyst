@@ -5639,8 +5639,7 @@ create`/`update`/`propose` also accept `queries`. See the built-in `artifact-liv
 how to author `queries.json` and read it back in the document.
 
 **Readership and change webhooks** (wave 2 Task 5, spec §3) — off by
-default, unless the instance switch `features.artifact_readership_default`
-turns it on for every artifact created while it is on. `readership_enabled` is a settings field (`PATCH /api/artifacts/
+default. `readership_enabled` is a settings field (`PATCH /api/artifacts/
 {id}`, manage), disclosed to readers via the reader menu's About row
 ("Reads are recorded") when on. Once on, the reader host records at most
 one read per reader per artifact per 15 minutes on `GET /p/{share_id}`,
@@ -7501,9 +7500,7 @@ Linked rows come from two places, and which one a row came from is the
 - /api/data-apps/{slug}/usage
 
 **Usage statistics (Postgres-backed instances only).** Off by default per
-app, unless the instance switch `features.data_app_usage_tracking_default` turns
-it on for every hosted app created while it is on (the `data_app.create` audit
-record then carries `usage_tracking: true`): the owner or an Admin switches it on with `PATCH /{slug}` `{"usage_tracking":
+app: the owner or an Admin switches it on with `PATCH /{slug}` `{"usage_tracking":
 true}` (audit action `data_app.usage_tracking`; `false` stops recording and keeps
 what was recorded; `501` on a DuckDB-backed instance, `400 linked_app_not_hosted`
 for a linked app). While it is on, the app proxy records one open when a signed-in
