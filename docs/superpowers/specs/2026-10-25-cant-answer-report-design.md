@@ -100,7 +100,7 @@ All behind one rollout switch, `cant_answer_reports`, off by default. Off: the M
    - One Alembic revision: `cant_answer_reports`, and the partial unique index on open data-request keys.
    - `POST /api/cant-answer-reports` · `agnes report cant-answer` · MCP `report_cant_answer`, with the rate limits of L11.
    - The data branch to Data Requests, the definition branch to the semantic-issue queue.
-   - Admin `GET /api/admin/data-requests`, `GET /api/admin/data-requests/{id}`, `POST /api/admin/data-requests/{id}/resolution` · `agnes admin data-request list|show|resolve` · MCP `data_request_list|get|resolve`.
+   - Admin `GET /api/admin/data-requests`, `GET /api/admin/data-requests/{id}`, `POST /api/admin/data-requests/{id}/resolve` · `agnes admin data-request list|show|resolve` · MCP `data_request_list|get|resolve`.
    - The `data_requests` admin queue and card, and the Data requests tab on the Improvement page (the Source gaps tab's archetype).
    - Glossary, user docs and a changelog fragment.
 2. **S2, the reporter's side.** `GET /api/cant-answer-reports` (own) · `agnes report cant-answer list` · MCP `cant_answer_reports_list`; the resolution notice to reporters; the workspace-prompt line telling agents to file and tell (L9).
