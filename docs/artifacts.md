@@ -3525,8 +3525,8 @@ text beside it, and Accept replaces the range as one undoable step.
   `reply` is plain text and `operation` is null when the model only answered.
 - **Conversation**: a proposal can be refined. The request then also carries
   `history: [{instruction, reply, proposal_markdown}]`, oldest first, at most 6
-  turns and 12000 characters in total (instruction at most 500, reply 600, proposal
-  8000 characters each); anything over answers `400 assist_history_invalid` before
+  turns and 60000 characters in total (instruction at most 500, reply 600, proposal
+  20000 characters each); anything over answers `400 assist_history_invalid` before
   anything is reserved. `selection` stays the ORIGINAL selection: the proposal is
   validated against it, never against a proposal in the history, and the history is
   sent as fenced `<history>` data (the tags are escaped like the others) with a system
@@ -3591,15 +3591,12 @@ text beside it, and Accept replaces the range as one undoable step.
   `document_too_costly`) before anything is reserved: a prefix is never summarised. A
   blank document answers `400 invalid_content`. The text travels as data inside
   `<document>` with the prompt's own tags neutralised. The model answers `{reply,
-  summary}`; `summary` must be exactly one paragraph of at most 600 characters whose only
-  formatting is bold or italics. The server parses it and answers `422 proposal_rejected`
-  (charged) for a heading, list, table, quote, second paragraph, link, bare web address,
-  image, code, HTML, hard line break, strikethrough, control character, `javascript:`-style
-  text or any character reference other than `&amp;`, `&lt;` and `&gt;`; soft line wraps
-  become spaces and those three references are decoded. The editor also refuses to insert a
-  paragraph that parses to anything but plain text with bold or italics. An empty `summary`
-  is a reply only (the model is told to reply instead when the document already opens
-  with a summary). A refinement ("shorter") sends `message` with the earlier turns in
+  summary}`; `summary` is Markdown of any shape the request
+  asks for (by default one short paragraph), at most 20000 characters, validated by the
+  same firewall as every other editor assistant text. The server answers `422
+  proposal_rejected` (charged) when it holds the things listed under Proposal checks;
+  character references other than `&amp;`, `&lt;` and `&gt;` are decoded once. An empty
+  `summary` is a reply only. A refinement ("shorter") sends `message` with the earlier turns in
   `history` (both or neither), checked like `/assist` history. The summary goes at the
   start of the body, after the header and straight after a leading level-one heading
   (leading slide breaks are skipped, so it never lands before a break); in Slides mode
@@ -3690,12 +3687,21 @@ text beside it, and Accept replaces the range as one undoable step.
   `artifacts.editor_assistant.model`. There are no tools: the selection, the
   text around it and the request travel as separate tagged data in the user
   message, and the rules on the system channel.
-- **Proposal checks** (`src/artifacts/editor_assistant.py`): types and lengths,
-  then the proposal is parsed with the builder's Markdown parser and refused
-  when it holds HTML (block or inline), any code block (Mermaid included),
-  front matter, a new horizontal rule, or a link or image destination the
-  selection did not already have (normalized scheme, host, path, query),
-  `data:` URIs included. The editor refuses selections with images, tables,
+- **Proposal checks** (`src/artifacts/editor_assistant_firewall.py`, shared by
+  rewrite, insert and summary): the text is parsed with the builder's Markdown parser
+  and refused when it holds HTML (block or inline, except the editor's own task
+  checkbox in its exact generated form), front matter, a footnote, a `mermaid` fence,
+  a control, surrogate, bidirectional override or isolate character or a Unicode tag
+  character, a character reference other than the three the editor keeps that does not
+  decode cleanly, or a horizontal rule at top level on a Slides page. Every link,
+  image, autolink, reference definition and linkified address that spells a scheme or
+  starts with `www.` must be a destination the person typed in the request (or an
+  earlier turn) or that the stored document already links to (compared after the
+  parser's own normalisation), links must be http, https or mailto and images http or
+  https, and `data:`, `javascript:`, `vbscript:` and `file:` are always refused.
+  Scheme-less bare names such as `README.md` or `example.com` are plain text. Code
+  blocks, first-level headings, repeated text and any number of blocks are allowed.
+  Output is capped at 20000 characters and 4000 output tokens (summary 1000). The editor refuses selections with images, tables,
   code or opaque blocks, and applies a proposal only when the mapped text is
   structurally identical to the text the request was made for and the document
   was not restored, rebased or reloaded in between.

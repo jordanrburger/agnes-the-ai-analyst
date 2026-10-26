@@ -9,7 +9,8 @@ from urllib.parse import urlsplit, urlunsplit
 
 from src.artifacts.errors import ProposalRejected
 
-_URL = re.compile(r"(?:https?://|mailto:)[^\s<>()\[\]\"']+", re.IGNORECASE)
+_URL = re.compile(r"(?:https?://|mailto:|(?<![\w.])www\.)[^\s<>()\[\]\"']+", re.IGNORECASE)
+_EXPLICIT_ADDRESS = re.compile(r"(?:https?://|mailto:|www\.)", re.IGNORECASE)
 _UNSAFE_DESTINATION = re.compile(
     r"\]\(\s*<?\s*(?:javascript|vbscript|data|file):|^\s*\[[^\]]*\]:\s*<?\s*(?:javascript|vbscript|data|file):",
     re.IGNORECASE | re.MULTILINE,
@@ -42,6 +43,8 @@ def written_urls(text: str) -> set[str]:
     found: set[str] = set()
     for match in _URL.finditer(text):
         raw = match.group(0)
+        if raw.lower().startswith("www."):
+            raw = "http://" + raw
         found.add(normalize_url(raw))
         delimited = match.start() > 0 and text[match.start() - 1] in "<("
         if not delimited:
@@ -138,6 +141,11 @@ def check_text(
     for href in definitions:
         _check_destination(href, "link_open", permitted)
     for token in walk(tokens):
+        for index, child in enumerate(token.children or []):
+            if child.type == "link_open" and child.markup == "linkify":
+                label = token.children[index + 1].content if index + 1 < len(token.children) else ""
+                if _EXPLICIT_ADDRESS.match(label):
+                    _check_destination(str(child.attrGet("href") or ""), "link_open", permitted)
         if token.type == "html_inline" and _TASK_CHECKBOX.match(str(token.content).strip()):
             continue
         if token.type in ("html_block", "html_inline"):

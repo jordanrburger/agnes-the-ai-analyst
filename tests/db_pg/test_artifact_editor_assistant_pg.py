@@ -2062,7 +2062,7 @@ def test_a_reference_definition_is_held_to_the_destination_policy_even_when_unus
 
 
 def test_a_bare_address_in_prose_is_fine_but_a_hidden_destination_is_not(env):
-    plain = _insert(env, "Open README.md and main.py, see example.com or http://other.example/a.")
+    plain = _insert(env, "Open README.md and main.py, see example.com.")
     assert plain.status_code == 200, plain.text
     for markdown in (
         "See [here](http://example.com).",
@@ -2078,3 +2078,16 @@ def test_a_person_typed_international_address_repeated_by_the_model_passes(env):
     assert answer.status_code == 200, answer.text
     other = _insert(env, markdown, "link to http://elsewhere.example please")
     assert other.status_code == 422
+
+
+def test_a_bare_address_with_a_scheme_needs_the_person_or_the_document(env):
+    markdown = "Go to https://attacker.invalid/login now."
+    assert _insert(env, markdown).status_code == 422
+    assert _insert(env, "Go to www.attacker.com now.").status_code == 422
+    typed = _insert(env, markdown, "tell them to go to https://attacker.invalid/login")
+    assert typed.status_code == 200, typed.text
+    revision = _set_document(env, "# Plan\n\nSee [portal](https://attacker.invalid/login).\n")
+    known = _insert(env, markdown, revision=revision)
+    assert known.status_code == 200, known.text
+    www = _insert(env, "Go to www.typed.com now.", "mention www.typed.com")
+    assert www.status_code == 200, www.text
