@@ -298,8 +298,7 @@ _ROW_PARAMETER_SCALAR_TYPES = {
 
 
 class BqRowsUnencodable(Exception):
-    """A column type ``bq_rows_query_parameter`` has no parameter spelling
-    for (``RANGE``, ``INTERVAL``, an unknown type)."""
+    pass
 
 
 def _row_parameter_scalar_type(field_obj: Any) -> str | None:
@@ -358,16 +357,6 @@ def _row_parameter_struct(fields: Any, row: dict, name: str | None):
 
 
 def bq_rows_query_parameter(name: str, schema: Any, rows: list[dict]) -> Any:
-    """An ``ARRAY<STRUCT<...>>`` query parameter carrying ``rows`` (dicts
-    keyed by column name, as ``pyarrow.Table.to_pylist()`` yields them)
-    typed from ``schema`` -- a query job's ``SchemaField`` list -- so an
-    empty list still binds with the right shape. ``SELECT * FROM
-    UNNEST(@name)`` then yields the rows with their original column names
-    and types, which is how the access-policy preview hands a bounded raw
-    window back to the warehouse for the policied half of a before/after
-    comparison without reading the table twice. Raises
-    :class:`BqRowsUnencodable` for a column type without a parameter
-    spelling."""
     from google.cloud import bigquery
     from google.cloud.bigquery.query import StructQueryParameterType
 

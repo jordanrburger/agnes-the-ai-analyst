@@ -1,48 +1,3 @@
-"""Warehouse-native execution of the admin access-policy previews.
-
-The three previews in ``app/api/admin.py`` (``.../policy/preview``,
-``.../policy/preview-groups``, ``.../policy/preview-matrix``) execute a
-policy body on the server's local read-only DuckDB connection. For a
-``query_mode='remote'`` BigQuery row that local view is a ``SELECT *`` over
-the DuckDB BigQuery extension, so every ``COUNT(*)`` and sample pulls the
-whole table through the extension -- minutes on a large table, then an
-opaque failure -- while a live analyst read of the same table runs the
-TRANSPILED policy natively on BigQuery with the identity bound as query
-parameters (``app/api/query.py::_execute_policied_remote_bq``).
-
-This module is the preview's native arm: the same transpiled body, the
-persona's identity bound as BigQuery query parameters, one labelled job
-per statement, bounded by a dry-run byte estimate BEFORE anything runs.
-
-Cost model, per call:
-
-* ``rows_total`` is ``SELECT COUNT(*)`` over the physical table -- metadata
-  on a base table, free.
-* ``rows_visible`` per persona is ``SELECT COUNT(*)`` over the transpiled
-  policy -- BigQuery scans only the columns the policy's predicates touch.
-* The before/after sample reads ONE bounded window of raw rows with
-  ``TABLESAMPLE SYSTEM`` (a block sample, so a ``LIMIT`` that would
-  otherwise still scan a non-partitioned table in full reads a few
-  blocks) and feeds those rows back to every persona's policied sample as
-  an ``ARRAY<STRUCT>`` query parameter shadowing the table's own name in a
-  CTE. Both halves therefore cover the SAME rows, the guarantee
-  ``_policy_preview_samples`` documents for the DuckDB arm, and the
-  policied half never touches the table again. A column type the
-  parameter encoding cannot carry falls back to an independent policied
-  sample and reports ``base_sample_comparable=False``, exactly like the
-  DuckDB arm's own fallback.
-* Every statement is dry-run first; the summed estimate is refused against
-  ``access_policies.native_preview_max_bytes`` with a typed error before
-  the first real job, and each real job also carries that cap as its
-  ``maximum_bytes_billed``. The persona count is refused against
-  ``access_policies.native_preview_max_personas``. Both are read on every
-  call.
-
-Nothing here quotes the engine back to the caller: every failure is
-reported through ``NativePreviewFailed`` carrying the original exception
-for the route's existing table-scoped ``policy_preview_failed`` detail.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -61,10 +16,6 @@ _MIN_SAMPLE_PERCENT = 0.01
 
 
 class NativePreviewRefused(Exception):
-    """A typed refusal decided before any billable job ran. ``reason`` is a
-    closed code the route prefixes the detail with; ``detail`` carries
-    numbers and configuration key names only, never engine text."""
-
     def __init__(self, reason: str, detail: str) -> None:
         self.reason = reason
         self.detail = detail
@@ -72,9 +23,6 @@ class NativePreviewRefused(Exception):
 
 
 class NativePreviewFailed(Exception):
-    """A statement failed on the warehouse. ``cause`` is the engine's own
-    exception, for the route's log-only, table-scoped failure detail."""
-
     def __init__(self, cause: Exception) -> None:
         self.cause = cause
         super().__init__(type(cause).__name__)
@@ -97,9 +45,6 @@ def _positive_int(value: Any, default: int) -> int:
 
 
 def preview_caps() -> tuple[int, int]:
-    """``(max_personas, max_bytes)``, read from ``instance.yaml`` on every
-    call so an admin changes them live. ``max_bytes`` 0 disables the byte
-    gate; ``max_personas`` is at least 1."""
     from app.instance_config import get_value
 
     personas = _positive_int(
@@ -179,7 +124,11 @@ def _physical_path(row: dict, bq: Any) -> str:
             "policy_preview_native_unavailable",
             f"table {row.get('id')!r} has no resolvable BigQuery path (dataset and source table are required)",
         )
-    if not (validate_quoted_identifier(dataset, "dataset") and validate_quoted_identifier(table, "table")):
+    if not (
+        validate_quoted_identifier(project, "project")
+        and validate_quoted_identifier(dataset, "dataset")
+        and validate_quoted_identifier(table, "table")
+    ):
         raise NativePreviewRefused(
             "policy_preview_native_unavailable",
             f"table {row.get('id')!r} has a BigQuery path that cannot be addressed safely",
@@ -188,11 +137,6 @@ def _physical_path(row: dict, bq: Any) -> str:
 
 
 class NativePolicyPreview:
-    """One table's native preview: builds the statements once, estimates
-    them, then runs them per persona. ``referenced`` is the set of
-    identity variables the policy body binds (the route's own
-    ``_policy_preview_variable_usage`` result)."""
-
     def __init__(
         self,
         *,
@@ -208,6 +152,7 @@ class NativePolicyPreview:
         from connectors.bigquery.access import bq_row_target
         from connectors.bigquery.labels import job_labels_for
         from src.access_policy import transpile_policy_sql
+        from src.identifier_validation import validate_quoted_identifier
 
         self.row = row
         self.table_id = str(row["id"])
@@ -218,6 +163,11 @@ class NativePolicyPreview:
         self.sample_limit = int(sample_limit)
         self.labels = job_labels_for(user, "query")
         self.view_name, self.alias_names = _policy_preview_names(row)
+        if not all(validate_quoted_identifier(n, "table name") for n in (self.view_name, *self.alias_names)):
+            raise NativePreviewRefused(
+                "policy_preview_native_unavailable",
+                f"table {self.table_id!r} has a name that cannot be addressed safely",
+            )
         self.path = _physical_path(row, bq)
         self.transpiled_sql = transpile_policy_sql(policy_sql, table_id=self.table_id, dialect="bigquery")
 
@@ -311,9 +261,6 @@ class NativePolicyPreview:
         return max(_MIN_SAMPLE_PERCENT, math.floor(100.0 * budget / full_bytes * 100) / 100)
 
     def run(self, personas: list[NativePersona], *, with_samples: bool = True) -> NativePreviewResult:
-        """Estimate, refuse past the caps, then execute. Raises
-        ``NativePreviewRefused`` before any billable job, ``NativePreviewFailed``
-        when a statement fails on the warehouse."""
         from connectors.bigquery.access import BqRowsUnencodable, bq_rows_query_parameter
 
         max_personas, max_bytes = preview_caps()

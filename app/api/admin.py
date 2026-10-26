@@ -15144,15 +15144,6 @@ def _policy_preview_variable_usage(sql: str) -> tuple[set, set]:
 
 
 def _policy_preview_bound_variables(policy_sql: str, table_id: str) -> set:
-    """The identity variables a policy body binds, refusing (422) a body
-    that matches one as a LIKE/regex PATTERN -- the §6.3 screen the live
-    resolver (``src/access_policy.py::policied_relation``) applies to every
-    caller, mirrored here so no preview renders a slice the product cannot
-    serve. A candidate ``sql`` was already rejected by ``validate_policy_sql``
-    (rule 5); this catches the STORED body nothing re-validates. The bound
-    VALUES are deliberately not screened for ``%``/``_``: in every other
-    position a bound parameter is a value, so a group named ``sales_cz``
-    previews exactly as it reads."""
     try:
         referenced, pattern_positioned = _policy_preview_variable_usage(policy_sql)
     except Exception as exc:
@@ -15174,10 +15165,6 @@ def _policy_preview_bound_variables(policy_sql: str, table_id: str) -> set:
 
 
 def _policy_preview_native(row: dict, user: dict, bq: BqAccess, policy_sql: str, referenced: set):
-    """The warehouse-native preview for a ``query_mode='remote'`` BigQuery
-    row while the ``access_policy_native_preview`` switch is on, else
-    ``None`` (the caller keeps today's local-DuckDB path). A body that does
-    not transpile is the same 422 the display-only transpile raises."""
     from app.api.access_policy_native_preview import (
         NativePolicyPreview,
         NativePreviewRefused,
@@ -15235,9 +15222,6 @@ def _policy_preview_native_columns(table_id: str, row: dict, conn, bq: BqAccess,
 def _policy_preview_matrix_personas(
     table_id: str, policy_sql: str, *, families: str, max_group_sets: int
 ) -> tuple[list[dict[str, Any]], bool]:
-    """Persona enumeration (§13.1): the distinct group-sets of real users
-    who can reach the table, then every group literal the policy body
-    names plus the empty group set, deduplicated in that order."""
     personas: list[dict[str, Any]] = []
     seen_group_tuples: set = set()
     truncated = False
@@ -15273,8 +15257,6 @@ def _policy_preview_matrix_personas(
 def _policy_preview_matrix_derived(
     entries: list[dict[str, Any]], persona_visible_keys: list[set], universe_keys: set
 ) -> tuple[float | None, bool | None, list[dict[str, Any]]]:
-    """``(union_coverage, no_op, pairwise_overlap)`` over the bounded
-    sample every persona was checked against (§13.1)."""
     union_coverage = None
     no_op = None
     if universe_keys:
@@ -15349,13 +15331,11 @@ _POLICY_PREVIEW_REASONS = {
 def _policy_preview_failure_reason(exc: Exception) -> str:
     """A coarse class for WHY the preview failed, drawn from a closed
     vocabulary keyed on the exception TYPE -- never on its message, so no
-    policy-body text can ride along. A translated BigQuery failure
-    (``BqAccessError``) carries its own closed ``reason`` code, which is
-    used as is."""
+    policy-body text can ride along."""
     from connectors.bigquery.access import BqAccessError
 
-    if isinstance(exc, BqAccessError) and isinstance(getattr(exc, "reason", None), str):
-        return exc.reason
+    if isinstance(exc, BqAccessError) and isinstance(getattr(exc, "kind", None), str):
+        return exc.kind
     return _POLICY_PREVIEW_REASONS.get(type(exc).__name__, "execution_error")
 
 
@@ -15393,13 +15373,8 @@ def _policy_preview_local_view_unavailable(row: dict) -> str | None:
     "Table with name ... does not exist" catalog error that says nothing
     about the actual cause.
 
-    A typed refusal rather than dispatching the preview to the SQL
-    warehouse: the native arm that exists for BigQuery
-    (``app/api/access_policy_native_preview.py``, behind the
-    ``access_policy_native_preview`` switch) would need a Statement
-    Execution API counterpart here, and the all-groups sweep would turn one
-    warehouse round trip per group into the preview's cost model. Live
-    analyst reads are untouched either way; they never come through here.
+    Live analyst reads are untouched either way; they never come through
+    here.
     """
     if row.get("query_mode") != "remote" or row.get("source_type") != "databricks":
         return None
@@ -15782,6 +15757,13 @@ def preview_table_policy(
             "mapping_warning": mapping_warning,
         }
 
+    preview_unavailable = _policy_preview_local_view_unavailable(row)
+    if preview_unavailable:
+        raise HTTPException(
+            status_code=422,
+            detail=f"policy_preview_remote_unsupported: {preview_unavailable}",
+        )
+
     referenced = _policy_preview_bound_variables(policy_sql, table_id)
 
     native = _policy_preview_native(row, user, bq, policy_sql, referenced)
@@ -15824,13 +15806,6 @@ def preview_table_policy(
             "mapping_warning": mapping_warning,
             "native_execution": outcome.execution(),
         }
-
-    preview_unavailable = _policy_preview_local_view_unavailable(row)
-    if preview_unavailable:
-        raise HTTPException(
-            status_code=422,
-            detail=f"policy_preview_remote_unsupported: {preview_unavailable}",
-        )
 
     from src.access_policy_validate import PolicyValidationError, probe_policy
     from src.db import get_analytics_db_readonly
@@ -16016,6 +15991,13 @@ def preview_table_policy_all_groups(
 
     referenced = _policy_preview_bound_variables(policy_sql, table_id)
 
+    preview_unavailable = _policy_preview_local_view_unavailable(row)
+    if preview_unavailable:
+        raise HTTPException(
+            status_code=422,
+            detail=f"policy_preview_remote_unsupported: {preview_unavailable}",
+        )
+
     group_names = [g["name"] for g in user_groups_repo().list_all()]
 
     native = _policy_preview_native(row, user, bq, policy_sql, referenced)
@@ -16051,13 +16033,6 @@ def preview_table_policy_all_groups(
             "mapping_warning": mapping_warning,
             "native_execution": outcome.execution(),
         }
-
-    preview_unavailable = _policy_preview_local_view_unavailable(row)
-    if preview_unavailable:
-        raise HTTPException(
-            status_code=422,
-            detail=f"policy_preview_remote_unsupported: {preview_unavailable}",
-        )
 
     analytics_conn = get_analytics_db_readonly()
     try:
@@ -16387,6 +16362,13 @@ def preview_table_policy_matrix(
             "mapping_warning": mapping_warning,
         }
 
+    preview_unavailable = _policy_preview_local_view_unavailable(row)
+    if preview_unavailable:
+        raise HTTPException(
+            status_code=422,
+            detail=f"policy_preview_remote_unsupported: {preview_unavailable}",
+        )
+
     referenced = _policy_preview_bound_variables(policy_sql, table_id)
 
     native = _policy_preview_native(row, user, bq, policy_sql, referenced)
@@ -16403,13 +16385,6 @@ def preview_table_policy_matrix(
             max_group_sets=max_group_sets,
             transpiled=transpiled,
             mapping_warning=mapping_warning,
-        )
-
-    preview_unavailable = _policy_preview_local_view_unavailable(row)
-    if preview_unavailable:
-        raise HTTPException(
-            status_code=422,
-            detail=f"policy_preview_remote_unsupported: {preview_unavailable}",
         )
 
     from src.access_policy_schema import masked_output_columns
@@ -16543,10 +16518,6 @@ def _preview_table_policy_matrix_native(
     transpiled,
     mapping_warning,
 ):
-    """``preview_table_policy_matrix``'s warehouse-native arm: the same
-    persona enumeration and the same derived numbers, over the native
-    preview's one bounded raw window instead of the local analytics view.
-    Hidden columns come from the transpiled body's own dry-run schema."""
     from app.api.access_policy_native_preview import NativePersona
     from src.access_policy_schema import masked_output_columns
 

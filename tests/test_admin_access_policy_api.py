@@ -1800,6 +1800,12 @@ class TestPreviewFailuresCarryNoEngineDetail:
         assert _policy_preview_failure_reason(CatalogException("Table with name x does not exist")) == "catalog_error"
         assert _policy_preview_failure_reason(RuntimeError("boom")) == "execution_error"
 
+        from connectors.bigquery.access import BqAccessError
+
+        assert (
+            _policy_preview_failure_reason(BqAccessError("auth_failed", "GCP credentials unavailable")) == "auth_failed"
+        )
+
     def test_preview_groups_422_carries_no_engine_text(self, seeded_app, monkeypatch):
         """A policied table whose local view was never built: the
         ``SELECT COUNT(*)`` fails inside DuckDB, and the 422 must not repeat
@@ -2374,11 +2380,6 @@ class _FakeBqJob:
 
 
 class _FakeBqClient:
-    """Answers the native preview's statements over an in-memory table the
-    way BigQuery would: counts honour the bound `@user_groups`, the
-    shadowed sample reads the rows handed back in `@__agnes_policy_base`
-    and never the table, and every dry run prices the statement."""
-
     def __init__(self, rows, *, full_bytes, count_bytes):
         self.rows = rows
         self.full_bytes = full_bytes
@@ -2430,9 +2431,6 @@ class _FakeBqClient:
 
 
 def _override_bq_access(seeded, client):
-    """Point the SEEDED app's `get_bq_access` dependency at a fake client --
-    conftest's `bq_access` fixture overrides `app.main.app`, which is not
-    the session-shared app `seeded_app` serves."""
     from connectors.bigquery.access import BqAccess, BqProjects, get_bq_access
 
     bq = BqAccess(BqProjects(billing="billing-proj", data="data-proj"), client_factory=lambda projects: client)
@@ -2442,10 +2440,6 @@ def _override_bq_access(seeded, client):
 
 @pytest.fixture
 def native_bq_preview(policied_bq_remote_for_preview, monkeypatch):
-    """`policied_bq_remote_for_preview`'s row with the native switch on and
-    a fake BigQuery client behind `get_bq_access`. The local keboola rows
-    the fixture also seeds are deliberately DIFFERENT from the fake
-    warehouse's rows, so a count that came from the local view would show."""
     from app import switches
     from app.api.access_policy_native_preview import NATIVE_PREVIEW_SWITCH
 

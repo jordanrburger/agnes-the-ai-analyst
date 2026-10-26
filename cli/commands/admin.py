@@ -1520,10 +1520,6 @@ def table_policy_preview(
 
 
 def _echo_policy_preview_native_execution(body: dict) -> None:
-    """One line naming where a preview ran when it ran on the warehouse
-    (`native_execution` on the response) -- the evidence an auditor keeps
-    next to the counts: the engine, the estimate it was admitted on, what
-    it billed, and the job ids to look up."""
     native = body.get("native_execution")
     if not native:
         return
