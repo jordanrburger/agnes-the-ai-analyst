@@ -3257,6 +3257,9 @@ def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
             entry["auto_refresh_due"] = False
     manifest["held"] = hold
     manifest["numbers"] = verifiable_numbers_capability(ctx.artifact, signed_in=ctx.user is not None)
+    from src.artifacts import reader_params
+
+    manifest["reader_parameters"] = reader_params.enabled()
     return _data_json(manifest)
 
 
@@ -3454,9 +3457,9 @@ def _run_result_url(ctx: DataContext, name: str, run_key: str) -> str:
 
 @router.post("/p/{share_id}/data/{name}/runs", dependencies=[Depends(_require_host_scope)])
 async def data_filtered_run(request: Request, name: str, ctx: DataContext = _DATA, runs=_RUNS) -> Response:
-    """Run a verified-metric entry with the reader's own filters.
+    """Run a verified-metric entry with the reader's own filters, or a sql entry with the reader's own parameters.
 
-    Body `{filters?, time_range?}`. `200` with the result when an identical
+    Body `{filters?, time_range?}` for a metric entry, `{params}` for a sql entry that declares parameters. `200` with the result when an identical
     run is cached, `202 {run_key, result_url}` when it was queued (`shared`)
     or is already in flight; `viewer` mode runs inline as the reader. Every
     filter must be one the entry, the approved contract and the metric
@@ -3481,6 +3484,7 @@ async def data_filtered_run(request: Request, name: str, ctx: DataContext = _DAT
         viewer=ctx.user,
         requested_by=ctx.user_id,
         http_request=request,
+        raw_params=body.get("params"),
     )
     log_safe(
         user_id=ctx.user_id,
@@ -3490,6 +3494,7 @@ async def data_filtered_run(request: Request, name: str, ctx: DataContext = _DAT
             "query": name,
             "filter_keys": list(plan.filter_keys),
             "time_range": plan.used_range,
+            "param_names": list(plan.param_names),
             "run_key": plan.run_key,
             "status": payload["status"],
             "surface": "reader_host",
