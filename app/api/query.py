@@ -929,6 +929,14 @@ def _execute_internal_statement(
     shared_refs = [ref for ref in internal_refs if internal_rows_shared(user, ref, conn)]
     if isinstance(user, PRINCIPAL_TYPES):
         filter_user = {"id": "session.none", "email": "session.none@internal"}
+
+    def _refused(detail: str) -> HTTPException:
+        refused = HTTPException(status_code=400, detail=detail)
+        _audit_query_http_error(
+            user, request.sql, refused, t0, action=_audit_action(plan_only, "query.internal"), delegated=False
+        )
+        return refused
+
     try:
         columns, rows, truncated = execute_internal_query(
             system_db_path=system_db_path,
@@ -945,15 +953,11 @@ def _execute_internal_statement(
             plan_only=plan_only,
         )
     except InternalAccessError as exc:
-        raise HTTPException(status_code=400, detail=f"Internal query rejected: {exc}")
+        raise _refused(f"Internal query rejected: {exc}")
     except duckdb.InterruptException as exc:
-        interrupted = HTTPException(status_code=400, detail=f"Query error: {interrupted_reason()}")
-        _audit_query_http_error(
-            user, request.sql, interrupted, t0, action=_audit_action(plan_only, "query.internal"), delegated=False
-        )
-        raise interrupted from exc
+        raise _refused(f"Query error: {interrupted_reason()}") from exc
     except duckdb.Error as exc:
-        raise HTTPException(status_code=400, detail=f"DuckDB error: {exc}")
+        raise _refused(f"DuckDB error: {exc}")
     return columns, rows, truncated, is_admin, scoped_refs
 
 
