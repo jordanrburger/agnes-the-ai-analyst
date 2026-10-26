@@ -3,16 +3,6 @@
 Invoked from `app/api/sync.py` profile loop via
 ``python -m src._profiler_worker`` with JSON args on stdin.
 
-Why a separate worker process: ``profile_table`` opens a DuckDB
-connection that allocates anon mmap arenas for query buffers. When called repeatedly in
-a loop inside the same Python interpreter, those arenas don't reliably
-return to the OS between iterations — Python's allocator keeps them in
-its free-list, libc's malloc keeps them in its heap, and after N
-iterations the resident set has grown by ~N × peak-per-call even though
-each individual call cleaned up its DuckDB session correctly. Running
-each call as a separate subprocess means the OS reclaims **all** memory
-on process exit, no fragmentation, no anon-arena retention.
-
 Protocol:
 - Reads a single JSON object from stdin with the keys:
     - ``table_name`` (str): logical name for the profile output
@@ -47,7 +37,7 @@ def run_profiler_worker(table_name: str, table_id: str, parquet_path: str, *, ti
     from src.db import _get_state_dir
 
     try:
-        spill_parent = _get_state_dir() / "duckdb-tmp"
+        spill_parent = (_get_state_dir() / "duckdb-tmp").resolve()
         spill_parent.mkdir(parents=True, exist_ok=True)
         spill_dir: str | None = tempfile.mkdtemp(prefix="profiler-", dir=spill_parent)
     except OSError as e:
