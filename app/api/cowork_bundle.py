@@ -1568,13 +1568,13 @@ def revoke_setup_token(
     if row is None:
         raise HTTPException(status_code=404, detail="Setup token not found")
     bundle_pat_revoked = _revoke_bundle_pat(token_id, user["id"])
-    repo.mark_used(token_id)
+    claimed = repo.mark_used(token_id)
     repo.delete(token_id)
     log_safe(
         user_id=user["id"],
         action="setup_token.revoke",
         resource=f"setup_token:{token_id}",
-        params={"bundle_pat_revoked": bundle_pat_revoked, "bundle_exchanged": row["used_at"] is not None},
+        params={"bundle_pat_revoked": bundle_pat_revoked, "bundle_exchanged": row["used_at"] is not None or not claimed},
     )
 
 
