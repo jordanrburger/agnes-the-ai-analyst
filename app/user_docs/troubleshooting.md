@@ -131,6 +131,22 @@ installed with pip or pipx comes first on your `PATH`. Remove it with
 `pipx uninstall agnes-the-ai-analyst` or `pip uninstall agnes-the-ai-analyst`
 and check again. From then on the CLI upgrades itself.
 
+## An update failed and agnes is gone
+
+When an update can't be installed, the CLI checks that the version you had
+still works. If the failed install removed it, the CLI reinstalls that
+version and `agnes update` says so ("agnes was removed; rolled back to
+..."). If even that fails, the message ends with the command that brings the
+CLI back. On macOS or Linux:
+
+```bash
+curl -fsSL {{ server_url }}/cli/install.sh | bash
+```
+
+On an Intel Mac this also fixes updates that failed while building
+`cryptography`: the installer now uses a version that ships ready-built for
+Intel Macs instead of building it.
+
 ## On Windows, agnes works only inside the Claude desktop app
 
 If `agnes` works in the Claude desktop app but a normal PowerShell window, or

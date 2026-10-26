@@ -352,7 +352,10 @@ def _step_cli(*, quiet: bool, report: list[dict]) -> None:
             }
         )
     else:
-        report.append({"stage": "cli", "status": "error", "detail": "install failed; rolled back to current"})
+        from cli.upgrade_status import read_status
+
+        reason = read_status().get("last_failure_reason") or "install failed"
+        report.append({"stage": "cli", "status": "error", "detail": reason})
 
 
 # --------------------------------------------------------------------------- #
