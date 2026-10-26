@@ -769,6 +769,7 @@ from app.api.knowledge_repository_git import router as knowledge_repository_git_
 from app.api.data_apps_proxy import router as data_apps_proxy_router
 from app.api.data_apps_secrets import router as data_apps_secrets_router
 from app.api.data_apps_tables import router as data_apps_tables_router
+from app.api.data_apps_query_cost import router as data_apps_query_cost_router
 from app.api.data_apps_usage import router as data_apps_usage_router
 from app.api.data_packages import router as data_packages_router
 from app.api.db_state import router as db_state_router
@@ -4100,6 +4101,7 @@ def create_app() -> FastAPI:
     app.include_router(data_apps_collaborators_router)
     app.include_router(data_apps_deployments_router)
     app.include_router(data_apps_usage_router)
+    app.include_router(data_apps_query_cost_router)
 
     # Ingress proxy for hosted data apps: /apps/{slug}/... (+ the matching
     # websocket bridge) — auth-gated stream proxy, wake-on-request, and the

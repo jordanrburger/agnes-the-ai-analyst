@@ -7498,6 +7498,27 @@ Linked rows come from two places, and which one a row came from is the
 - /api/data-apps/{slug}/tables/{table}
 - /api/data-apps/{slug}/tables/{table}/rows
 - /api/data-apps/{slug}/usage
+- /api/data-apps/{slug}/query-cost
+
+**Query cost.** Behind the `data_app_query_cost` rollout switch (off by default; "Track
+query cost per data app" in Server settings), every query a hosted app sends through
+`POST /api/query` with its service token or viewer token carries `data_app_slug` in
+the `params` of its `query.remote` / `query.local` audit row, and its BigQuery jobs carry a
+`data_app` label. `GET /{slug}/query-cost?period=` (`today`, `yesterday`, `last_7_days`
+(default), `last_30_days`, `last_90_days`; owner, collaborator or Admin, `403` otherwise,
+`400 linked_app_not_hosted` for a linked app) returns `{slug, period, since,
+until, data_identity, usd_per_tib, summary: {queries, failed, bytes_scanned,
+bytes_billed, people, spend_usd}, daily: [{day, queries, bytes_billed, spend_usd}],
+by_user: [{user_id, name, email, queries, bytes_scanned, bytes_billed, spend_usd,
+share}]}`. `spend_usd` is `bytes_billed` times the price per TiB
+(`features.data_app_query_cost_usd_per_tib`, default 6.25), an estimate that only BigQuery
+can fill; rows written before the switch was turned on carry no slug. An owner-identity app runs its queries as its owner, so `by_user` holds one
+person for new queries; rows from before the identity was switched keep the people who
+ran them. Counts cover `query.remote`, `query.local` and `query.internal` rows stamped
+with the app; a request the app query cache answers writes no row and is not counted.
+`404 query_cost_disabled` while the switch is off. CLI: `agnes app query-cost <slug>
+[--period P] [--json]`. MCP: `data_app_query_cost(slug, period)`. Audit read action
+`data_app.query_cost_read`.
 
 **Usage statistics (Postgres-backed instances only).** Off by default per
 app: the owner or an Admin switches it on with `PATCH /{slug}` `{"usage_tracking":
@@ -9630,8 +9651,13 @@ runs, binds it with `EXPLAIN` so an unknown table or column is refused too, so
 a statement a real run refuses is refused the same way with the same status
 and reason (the excerpt of the statement DuckDB quotes in a bind error starts
 with `EXPLAIN`); the only engine calls are the BigQuery dry run the scan cap
-already needs and that bind. A statement on the internal telemetry tables is
-checked for access and joins but not bound. The `200` body is
+already needs and that bind. A statement on the internal tables
+(`agnes_sessions`, `agnes_audit`, ...) is bound the same way, over the same
+tables a real run reads. Where a real run first copies the readable rows into
+a per-request database (always on Postgres; on DuckDB for every caller except
+an admin who reads every referenced table with no row filter or column mask),
+the dry run builds that copy too, up to the 1,000,000-row cap, and is refused
+over the cap as a real run is. The `200` body is
 `QueryDryRunResponse`, not `QueryResponse`: `dry_run: true`; `engine`
 (`duckdb`, `bigquery` or `databricks`), where a real run would execute it;
 `estimated_bytes` (BigQuery's dry-run scan size; `null` for DuckDB and
@@ -10861,7 +10887,7 @@ The agent items of `GET /api/v1/agents`, `GET /api/v1/agents/index` and `GET /ap
 
 ### `/api/v1/agent-templates` and saving an agent as a template
 
-`GET /api/v1/agent-templates` — `200 {sections: [{key, templates: [...]}], categories, share_approval_required}` with sections `team` (agent templates shared with the caller's groups or with everyone, not their own), `mine` (the caller's own, any state but archived) and `builtin` (the starters shipped with the product). Each template is `{id, name, description, owner_name, access, used_count, category, schedule_text}`, and the caller's own also carry `shared_with`, `waiting_for`, `declined_for` (group names), `source_agent_id`, `source_agent_name` and `pending_review`; `access` is `private`, `groups`, `in_review` (a share waits for an admin), `everyone` or `builtin`, and a built-in's `id` is `builtin:<slug>`. Either id can be passed as `template_entity_id` to `POST /api/v1/agents`. `share_approval_required` is true when sharing a template with a new group waits for an admin, the same rule as sharing an agent.
+`GET /api/v1/agent-templates` — `200 {sections: [{key, templates: [...]}], categories, share_approval_required}` with sections `team` (agent templates shared with the caller's groups or with everyone, not their own), `mine` (the caller's own, any state but archived) and `builtin` (the starters shipped with the product). Each template is `{id, name, description, owner_name, access, used_count, category, schedule_text}`, and the caller's own also carry `shared_with`, `waiting_for`, `declined_for` (group names), `source_agent_id`, `source_agent_name`, `pending_review` and `review_blocked` (the store's review flagged the template; it stays until an admin resolves it, and the owner's `DELETE` answers `403 quarantined_owner_cannot_delete`); `access` is `private`, `groups`, `in_review` (a share waits for an admin), `everyone` or `builtin`, and a built-in's `id` is `builtin:<slug>`. Either id can be passed as `template_entity_id` to `POST /api/v1/agents`. `share_approval_required` is true when sharing a template with a new group waits for an admin, the same rule as sharing an agent.
 
 `GET /api/v1/agent-templates/{template_id}` — one template, readable by its owner, the groups it is shared with, everyone when shared with everyone, and admins (`404 template_not_found` otherwise). The list fields plus `section`, `instructions`, `role`, `tone`, `greeting`, `suggested_schedule` (`{cadence, text, prompt}` or `null`), `suggested_data` (`[{name, package_id}]`, only packages that exist here and that the caller can use), `suggested_data_names` and, for the owner, `source_agent_state` (`linked`, `never_linked` or `gone`). CLI `agnes agent template`; MCP `agent_template_get`.
 

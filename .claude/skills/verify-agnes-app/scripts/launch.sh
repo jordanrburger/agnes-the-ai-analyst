@@ -62,6 +62,7 @@ export DATA_DIR="$STATE/data"
 export STATE_DIR="$STATE/data/state"
 export CONFIG_DIR="$STATE/config"
 export DATABASE_URL="$DB_URL"
+export AGNES_MCP_INTERNAL_URL="http://127.0.0.1:$PORT"
 export TESTING=1 DEBUG=0 AGNES_CHAT_ENABLED="${AGNES_CHAT_ENABLED:-true}"
 if [[ "$AUTH" == dev ]]; then
   export LOCAL_DEV_MODE=1

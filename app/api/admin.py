@@ -7080,6 +7080,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "All / Mentions only / None choice on the profile. OFF by default. Takes effect on the next reply."
             ),
         },
+        "data_app_query_cost": {
+            "kind": "bool",
+            "default": _flag_default("features", "data_app_query_cost", False),
+            "hint": (
+                "Stamp every query a hosted data app sends with the app's slug on its audit row and "
+                "as a data_app job label on BigQuery, and show a Query cost section on the app's "
+                "page, `agnes app query-cost` and the data_app_query_cost MCP tool. OFF by default. "
+                "Rows written while it is off carry no slug and never appear in the report."
+            ),
+        },
+        "data_app_query_cost_usd_per_tib": {
+            "kind": "float",
+            "default": 6.25,
+            "hint": (
+                "US dollars per TiB of billed data, used to turn a data app's billed BigQuery bytes "
+                "into the estimated spend shown on its Query cost section. Read on every call."
+            ),
+        },
         "chat_data_overview": {
             "kind": "bool",
             "default": _flag_default("features", "chat_data_overview", False),
