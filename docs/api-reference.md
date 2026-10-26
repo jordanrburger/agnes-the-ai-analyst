@@ -8606,8 +8606,9 @@ the caller's own repository from their own credential: there is no user id in
 the path, so nobody can address another person's. Agent tokens, chat-sandbox
 and connector tokens, service accounts and view-as answer `404`, as does an
 admin for anyone's repository but their own. Creating one needs membership of
-`knowledge_repository.include_groups`. With the switch off, every route answers
-`404 knowledge_repository_disabled` to any signed-in caller.
+`knowledge_repository.include_groups`. With the switch off, every route under
+`/api/me/knowledge-repository` answers `404 knowledge_repository_disabled` to
+any signed-in caller, and the git route below answers a plain-text `404`.
 
 - `GET /api/me/knowledge-repository` — clone address, size, last push, head,
   Local-Only Paths; `exists: false` with `can_create` when there is none.
