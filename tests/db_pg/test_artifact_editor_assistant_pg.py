@@ -2091,3 +2091,10 @@ def test_a_bare_address_with_a_scheme_needs_the_person_or_the_document(env):
     assert known.status_code == 200, known.text
     www = _insert(env, "Go to www.typed.com now.", "mention www.typed.com", revision=revision)
     assert www.status_code == 200, www.text
+
+
+@pytest.mark.parametrize("markdown", ["Get ftp://attacker.example/a now.", "Get FTP://Attacker.com/a now."])
+def test_a_linkified_address_with_a_non_web_scheme_is_refused_even_when_the_person_typed_it(env, markdown):
+    refused = _insert(env, markdown, "fetch ftp://attacker.example/a and FTP://Attacker.com/a")
+    assert refused.status_code == 422, refused.text
+    assert _insert(env, "Open README.md and example.com.").status_code == 200

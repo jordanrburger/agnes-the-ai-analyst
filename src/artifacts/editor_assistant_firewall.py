@@ -10,7 +10,7 @@ from urllib.parse import urlsplit, urlunsplit
 from src.artifacts.errors import ProposalRejected
 
 _URL = re.compile(r"(?:https?://|mailto:|(?<![\w.])www\.)[^\s<>()\[\]\"']+", re.IGNORECASE)
-_EXPLICIT_ADDRESS = re.compile(r"(?:https?://|mailto:|www\.)", re.IGNORECASE)
+_EXPLICIT_ADDRESS = re.compile(r"(?:[a-z][a-z0-9+.-]*://|mailto:|www\.)", re.IGNORECASE)
 _UNSAFE_DESTINATION = re.compile(
     r"\]\(\s*<?\s*(?:javascript|vbscript|data|file):|^\s*\[[^\]]*\]:\s*<?\s*(?:javascript|vbscript|data|file):",
     re.IGNORECASE | re.MULTILINE,
@@ -145,7 +145,10 @@ def check_text(
             if child.type == "link_open" and child.markup == "linkify":
                 label = token.children[index + 1].content if index + 1 < len(token.children) else ""
                 if _EXPLICIT_ADDRESS.match(label):
-                    _check_destination(str(child.attrGet("href") or ""), "link_open", permitted)
+                    href = str(child.attrGet("href") or "")
+                    if urlsplit(href.strip()).scheme.lower() not in _LINK_SCHEMES:
+                        raise ProposalRejected("the text contained a link that is not a web or mail address")
+                    _check_destination(href, "link_open", permitted)
         if token.type == "html_inline" and _TASK_CHECKBOX.match(str(token.content).strip()):
             continue
         if token.type in ("html_block", "html_inline"):
