@@ -7851,6 +7851,7 @@ class ChatManager:
                 live.state = SessionState.DEAD
                 if holds_repository_lease:
                     await asyncio.to_thread(knowledge_repository_sandbox.release_after_crash, live.chat_id)
+                    await self._end_headless_waiters(live)
                 # Given up on respawning: whatever turn was in flight ends
                 # here, with no ``done`` and no teardown to follow, so this
                 # is the only chance to stop the rail row pulsing — and, for
@@ -11537,6 +11538,13 @@ class ChatManager:
                 raise
             except Exception:
                 logger.exception("chat idle reaper sweep failed; continuing to next sweep")
+
+    async def _end_headless_waiters(self, live: LiveSession) -> None:
+        from app.chat.headless import HeadlessSink
+
+        for entry in list(live.sinks):
+            if isinstance(entry.sink, HeadlessSink):
+                await entry.sink.close()
 
     async def _keep_repository_leases(self) -> None:
         live_ids = [
