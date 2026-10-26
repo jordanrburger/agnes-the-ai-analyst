@@ -17,7 +17,7 @@ def available() -> bool:
 
         return bool(use_pg())
     except Exception:
-        logger.debug("product events: could not tell the app-state backend", exc_info=True)
+        logger.debug("MCP client names: could not tell the app-state backend", exc_info=True)
         return False
 
 
@@ -66,11 +66,12 @@ def remember(
     user_agent: str | None,
 ) -> None:
     try:
+        from src.product_events import emit
         from src.repositories import product_events_repo
 
         if not available():
             return
-        agent = (user_agent or "")[:MAX_ATTR_CHARS] or None
+        agent = (user_agent or "")[:MAX_ATTR_CHARS] or None if emit.enabled() else None
         product_events_repo().upsert_client_name(
             credential_key=credential_key,
             client_name=normalise_client(client_name, user_agent),
