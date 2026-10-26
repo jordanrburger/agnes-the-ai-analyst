@@ -41,6 +41,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
+from markdown_it import MarkdownIt
 
 logger = logging.getLogger(__name__)
 
@@ -405,13 +406,30 @@ GATED_PATHS: dict[str, str] = {
 
 LINK_TITLE = r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?"""
 _LINK_RE = re.compile(r"\[([^\[\]]+)\]\((/[^)\s]*)" + LINK_TITLE + r"\)")
-_CODE_RE = re.compile(r"(`+).*?(?<!`)\1(?!`)|~{3,}.*?~{3,}", re.DOTALL)
+_CODE_SPAN_RE = re.compile(r"(`+).*?(?<!`)\1(?!`)", re.DOTALL)
+_BLOCK_PARSER = MarkdownIt("commonmark")
 
 
 def outside_code(markdown: str, fn: Callable[[str], str]) -> str:
+    starts = [0, *(m.end() for m in re.finditer(r"\r\n|\r|\n", markdown)), len(markdown)]
+    blocks = [
+        (starts[min(t.map[0], len(starts) - 1)], starts[min(t.map[1], len(starts) - 1)])
+        for t in _BLOCK_PARSER.parse(markdown)
+        if t.type in ("fence", "code_block") and t.map
+    ]
     out: list[str] = []
     pos = 0
-    for m in _CODE_RE.finditer(markdown):
+    for start, end in blocks:
+        out += [_outside_code_spans(markdown[pos:start], fn), markdown[start:end]]
+        pos = end
+    out.append(_outside_code_spans(markdown[pos:], fn))
+    return "".join(out)
+
+
+def _outside_code_spans(markdown: str, fn: Callable[[str], str]) -> str:
+    out: list[str] = []
+    pos = 0
+    for m in _CODE_SPAN_RE.finditer(markdown):
         out += [fn(markdown[pos : m.start()]), m.group(0)]
         pos = m.end()
     out.append(fn(markdown[pos:]))
