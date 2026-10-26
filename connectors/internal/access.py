@@ -1707,6 +1707,7 @@ def execute_internal_query(
     # raw rows, and the filter clause is empty for them anyway.
     if unscoped_tables is None:
         unscoped_tables = frozenset(refs) if is_admin else frozenset()
+    unscoped_tables = unscoped_tables - SHARED_USAGE_TABLE_IDS
     column_masks = (
         {table_id: transcript_column_masks(INTERNAL_TABLES_BY_ID[table_id], user) for table_id in refs}
         if withhold_transcript_columns

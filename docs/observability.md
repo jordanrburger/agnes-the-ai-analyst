@@ -297,8 +297,8 @@ Postgres read, matched on `session_id` or the session file's name, and the
 `row_scope` note says so; the caller's own private sessions stay.
 `agnes_sessions` keeps its own-rows meaning whatever the switch says, so a
 query, artifact or dashboard written against it never starts counting other
-people. With the switch off the table is left out of the catalog and a query on
-it answers 403. `agnes_telemetry`, `agnes_turns`, `agnes_llm_calls`,
+people. With the switch off the table is left out of the catalog and of the
+package's table list, and a query on it answers 403. `agnes_telemetry`, `agnes_turns`, `agnes_llm_calls`,
 `agnes_audit`, the issue tables, the two run tables and another person's
 personal-memory LLM calls are not covered, because they carry working
 directories, suggestion text, tool and MCP names, per-turn timing and per-call

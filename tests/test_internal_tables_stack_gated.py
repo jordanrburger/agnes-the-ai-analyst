@@ -374,9 +374,11 @@ def test_usage_switch_keeps_agnes_sessions_and_the_audit_log_to_their_owner(gate
 
 
 def test_everyone_sessions_table_is_absent_while_the_switch_is_off(gated):
+    from app.services.package_overview import named_package_tables
+
     conn = get_system_db()
     try:
-        _grant_usage_package(conn, ANALYST_ID)
+        package_id = _grant_usage_package(conn, ANALYST_ID)
     finally:
         conn.close()
     sql = {"sql": "SELECT COUNT(*) FROM agnes_sessions_everyone"}
@@ -386,9 +388,34 @@ def test_everyone_sessions_table_is_absent_while_the_switch_is_off(gated):
 
     assert "agnes_sessions_everyone" not in _catalog_ids(gated, gated["analyst_token"])
     assert "agnes_sessions_everyone" not in _catalog_ids(gated, gated["admin_token"])
+    assert "agnes_sessions_everyone" not in {t["id"] for t in named_package_tables(package_id)}
+    assert "agnes_sessions" in {t["id"] for t in named_package_tables(package_id)}
     assert analyst.status_code == 403, analyst.text
     assert "usage_visible_to_everyone" in analyst.json()["detail"]
     assert admin.status_code == 403, admin.text
+
+
+def test_an_admin_reads_the_everyone_table_only_through_its_column_list(gated, usage_visible_to_everyone):
+    from connectors.internal.access import execute_internal_query
+    from src.db import _get_state_dir
+
+    resp = gated["client"].post(
+        "/api/query",
+        json={"sql": "SELECT * FROM agnes_sessions_everyone ORDER BY session_id"},
+        headers=_auth(gated["admin_token"]),
+    )
+    columns, rows, _ = execute_internal_query(
+        str(_get_state_dir() / "system.duckdb"),
+        {"id": "admin1", "email": "admin@test.com"},
+        is_admin=True,
+        sql="SELECT * FROM agnes_sessions_everyone",
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert "session_file" not in resp.json()["columns"]
+    assert resp.json()["row_count"] == 3
+    assert "session_file" not in columns
+    assert rows == []
 
 
 @pytest.mark.parametrize(

@@ -22,7 +22,13 @@ import logging
 from collections.abc import Collection
 from dataclasses import dataclass
 
-from connectors.internal.access import INTERNAL_TABLES, SHARED_USAGE_TABLE_IDS, InternalTable, is_aggregate_table
+from connectors.internal.access import (
+    INTERNAL_TABLES,
+    SHARED_USAGE_TABLE_IDS,
+    InternalTable,
+    is_aggregate_table,
+    is_switch_gated,
+)
 from src.grant_sources import SYSTEM_SEED
 from src.repositories import (
     data_packages_repo,
@@ -247,6 +253,10 @@ def internal_table_available(table_id: str) -> bool:
     if table_id in SHARED_USAGE_TABLE_IDS and not usage_visible_to_everyone():
         return False
     return _served_by_backend(table_id)
+
+
+def switched_off_table(table_id: str) -> bool:
+    return is_switch_gated(table_id) and not internal_table_available(table_id)
 
 
 def registrable_internal_tables() -> tuple[InternalTable, ...]:

@@ -402,10 +402,9 @@ def _admin_table_ids_uncached(user_id: str) -> Optional[list[str]]:
 
 
 def switched_off_table(table_id: str) -> bool:
-    from connectors.internal.access import is_switch_gated
-    from connectors.internal.registry import internal_table_available
+    from connectors.internal.registry import switched_off_table as _switched_off
 
-    return is_switch_gated(table_id) and not internal_table_available(table_id)
+    return _switched_off(table_id)
 
 
 def tables_derived_from(collection_ids: frozenset[str], data_app_ids: frozenset[str]) -> frozenset[str]:
