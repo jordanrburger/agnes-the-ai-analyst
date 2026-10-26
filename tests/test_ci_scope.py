@@ -212,17 +212,15 @@ def test_main_without_shas_plans_the_full_suite(capsys: pytest.CaptureFixture[st
     ]
 
 
-def test_docker_build_inputs_follow_the_dockerfile(tmp_path: Path) -> None:
-    (tmp_path / "Dockerfile").write_text(
-        "COPY pyproject.toml uv.lock ./\nCOPY --chown=a:a src/x.py src/\nCOPY --chown=a:a . .\n"
-        "RUN uv build --out-dir /app/dist && cp /app/ops/run.sh /opt/\n"
+def test_docker_build_runs_for_what_the_build_context_holds(tmp_path: Path) -> None:
+    (tmp_path / ".dockerignore").write_text(
+        "tests/\ndocs/\n!docs/shipped.md\n.claude/\n*.pyc\n**/gha-creds-*.json\nweb/node_modules/\n"
     )
-    (tmp_path / ".dockerignore").write_text("docs/\n!docs/shipped.md\n")
-    assert touches_docker_build(tmp_path, ["src/x.py"])
-    assert touches_docker_build(tmp_path, ["ops/run.sh"])
-    assert touches_docker_build(tmp_path, ["Dockerfile"])
-    assert touches_docker_build(tmp_path, ["docs/shipped.md"])
-    assert not touches_docker_build(tmp_path, ["app/api/routes.py", "src/y.py", "docs/a.md", "dist/x.whl"])
+    for path in ["app/api/routes.py", "src/x.py", "scripts/ops/a.sh", "docs/shipped.md", "Dockerfile", "web/src/a.tsx"]:
+        assert touches_docker_build(tmp_path, [path]), path
+    assert touches_docker_build(tmp_path, [".github/workflows/ci.yml", "scripts/smoke-test.sh"])
+    for path in ["tests/test_a.py", "docs/a.md", ".claude/x.md", "web/node_modules/p/i.js", "a/b/gha-creds-1.json"]:
+        assert not touches_docker_build(tmp_path, [path]), path
 
 
 def test_main_rejects_a_single_sha(capsys: pytest.CaptureFixture[str]) -> None:

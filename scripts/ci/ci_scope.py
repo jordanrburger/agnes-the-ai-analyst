@@ -63,15 +63,13 @@ IMPACTABLE_ROOTS = (
 )
 WEB_ROOT = "web/"
 WEB_INPUTS = (WEB_ROOT, "tests/snapshots/openapi.json", "tests/snapshots/chat_frames.json")
-DOCKERFILE = "Dockerfile"
 DOCKER_BUILD_INPUTS = (
-    DOCKERFILE,
+    "Dockerfile",
     ".dockerignore",
     ".github/workflows/ci.yml",
     "docker-compose.ci.yml",
     "scripts/smoke-test.sh",
 )
-_DOCKER_APP_PATH = re.compile(r"/app/([A-Za-z0-9_./-]+)")
 MAIN_SUITE = (["tests", "connectors"], ["tests/db_pg"])
 PG_SUITE = (["tests/db_pg"], [])
 DURATIONS = ".test_durations"
@@ -515,35 +513,71 @@ def touches_web(paths: Iterable[str]) -> bool:
     return any(path.startswith(WEB_INPUTS) for path in paths)
 
 
-def docker_build_inputs(repo_dir: Path) -> tuple[str, ...]:
-    text = (repo_dir / DOCKERFILE).read_text(encoding="utf-8").replace("\\\n", " ")
-    found: set[str] = set(DOCKER_BUILD_INPUTS)
-    for line in text.splitlines():
-        parts = line.split()
-        if len(parts) > 2 and parts[0].upper() == "COPY" and not any(part.startswith("--from=") for part in parts):
-            sources = [part for part in parts[1:-1] if not part.startswith("--")]
-            found.update(source for source in sources if source not in (".", "./"))
-    for segment in re.split(r"&&|;", text):
-        words = segment.split()
-        if words[:1] == ["RUN"]:
-            words = words[1:]
-        if words[:1] == ["cp"]:
-            operands = [word for word in words[1:] if not word.startswith("-")]
-            for operand in operands[:-1]:
-                match = _DOCKER_APP_PATH.fullmatch(operand)
-                if match:
-                    found.add(match.group(1))
+def _dockerignore_regex(pattern: str) -> re.Pattern[str]:
+    out = []
+    i = 0
+    while i < len(pattern):
+        char = pattern[i]
+        if pattern.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+            continue
+        if pattern.startswith("**", i):
+            out.append(".*")
+            i += 2
+            continue
+        if char == "*":
+            out.append("[^/]*")
+        elif char == "?":
+            out.append("[^/]")
+        elif char == "[":
+            end = pattern.find("]", i + 2)
+            if end == -1:
+                out.append(re.escape(char))
+            else:
+                body = pattern[i + 1 : end]
+                body = "^" + body[1:] if body.startswith("!") else body
+                out.append("[" + body.replace("\\", "\\\\") + "]")
+                i = end
+        elif char == "\\" and i + 1 < len(pattern):
+            i += 1
+            out.append(re.escape(pattern[i]))
+        else:
+            out.append(re.escape(char))
+        i += 1
+    return re.compile("".join(out))
+
+
+def dockerignore_rules(repo_dir: Path) -> list[tuple[bool, re.Pattern[str]]]:
     ignore = repo_dir / ".dockerignore"
-    if ignore.exists():
-        for line in ignore.read_text(encoding="utf-8").splitlines():
-            if line.startswith("!") and line[1:].strip():
-                found.add(line[1:].strip())
-    return tuple(sorted(found))
+    if not ignore.exists():
+        return []
+    rules = []
+    for raw in ignore.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        negated = line.startswith("!")
+        pattern = line[1:].strip() if negated else line
+        pattern = pattern.strip("/")
+        if pattern:
+            rules.append((negated, _dockerignore_regex(pattern)))
+    return rules
+
+
+def in_docker_context(rules: list[tuple[bool, re.Pattern[str]]], path: str) -> bool:
+    parts = path.split("/")
+    prefixes = ["/".join(parts[: n + 1]) for n in range(len(parts))]
+    excluded = False
+    for negated, regex in rules:
+        if any(regex.fullmatch(prefix) for prefix in prefixes):
+            excluded = not negated
+    return not excluded
 
 
 def touches_docker_build(repo_dir: Path, paths: Iterable[str]) -> bool:
-    inputs = docker_build_inputs(repo_dir)
-    return any(path == entry or path.startswith(entry.rstrip("/") + "/") for path in paths for entry in inputs)
+    rules = dockerignore_rules(repo_dir)
+    return any(path in DOCKER_BUILD_INPUTS or in_docker_context(rules, path) for path in paths)
 
 
 def plan(
