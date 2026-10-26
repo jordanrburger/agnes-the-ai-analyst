@@ -522,29 +522,45 @@ check), so this is a guard against accidental god-mode use plus an audit
 hook (`admin_elevation_paused`/`admin_elevation_resumed` audit actions),
 not a containment boundary — a paused admin can re-elevate at will.
 
-Scope, precisely: the gate sits in `can_access` and `require_admin`, and,
-with the `admin_pause_covers_reads` rollout switch on
-(`features.admin_pause_covers_reads`, off by default), in the three
-full-surface admin predicates — `src/access_policy.py::is_admin_bypass`,
+Scope, precisely: the gate sits in `can_access`, `require_admin` and
+`app/auth/elevation.py::admin_reach`, the one admin decision every read
+path asks instead of `is_user_admin`: Admin membership (so a read-only
+view-as and the closed admin gate narrow it), the credential surface when
+the path passes the user dict (a `surface='stack'` PAT never has admin
+reach there; `get_accessible_ids`, the plugin leg and decision rights pass
+the user id and consult membership alone, as before) and the pause. Memory delivery
+(`src/corporate_memory/delivery.py::audience_for`), `StackResolver.stack`
+and the memory overview ask it as is, so a paused admin receives, browses
+and counts only their groups' memory domains, as since #4720. The paths the
+`admin_pause_covers_reads` rollout switch
+(`features.admin_pause_covers_reads`, off by default) still gates ask it
+with `rolling_out=True`, where the pause applies only while the switch is
+on: the table access policy bypass (`src/access_policy.py::is_admin_bypass`,
 `app/auth/access.py::is_unrestricted_admin` and `app/api/query.py`'s
-`_caller_is_unrestricted_admin` — through `app/auth/elevation.py::
-admin_bypass_paused`. A paused admin is then filtered by every
-[table access policy](table-access-policies.md#the-admin-bypass) like an
-analyst, the same way a `surface='stack'` PAT already is, reads the usage
-tables and hidden data packages only as their
-groups allow, and `GET /api/me/effective-access` shows them that filtered
-view. Surfaces that consult Admin membership directly rather than going
-through those — the table/catalog visibility path (`can_access_table`,
-`get_accessible_tables`) is the notable one — are unaffected, so a paused
-admin still sees every table, and the admin-only policy preview endpoints
-stay unfiltered. WebSocket routes are unaffected too: the stamping
-middleware is `@app.middleware("http")` and never runs for a `ws` scope, so
-those connections read the contextvar default (elevated). Both cases fail
-toward the historical behavior and neither can grant a non-admin anything.
-Widening the gate to the remaining membership checks is a separate change:
-several of them decide whether to offer the toggle at all. With the switch
-off, the three predicates follow Admin membership and the credential surface
-alone, as before.
+`_caller_is_unrestricted_admin`), the SharePoint document read scope, table
+visibility (`src/rbac.py::can_access_table`, `get_accessible_tables`, which
+then returns the stack-resolved list instead of the admin sentinel, and
+`get_accessible_ids`), the marketplace plugins knowledge search searches,
+decision rights (`src/company_decisions/rights.py::user_holds_rights`) and
+the owner-or-admin checks on collections. A paused admin is then filtered by
+every [table access policy](table-access-policies.md#the-admin-bypass) like
+an analyst, the same way a `surface='stack'` PAT already is, sees only the
+tables, plugins and collections their groups reach, reads the usage tables
+and hidden data packages only as their groups allow, and
+`GET /api/me/effective-access` shows them that stack-resolved, filtered
+view. With the switch off those paths follow Admin membership and the
+credential surface alone, as before. `tests/test_admin_elevation.py`
+ratchets the direct `is_user_admin` and `is_admin_bypass` calls under
+`app/` and `src/` to the modules that hold them today (`require_admin`,
+curation, the pause toggle, admin pages and actions), so a new read path
+has to ask `admin_reach`. Outside the gate on purpose: `require_admin`
+routes and curation refuse a paused admin as before, and the toggle itself
+(`POST /api/me/elevation`) asks raw membership so a paused admin can always
+resume; the admin-only policy preview endpoints stay unfiltered; WebSocket
+routes are unaffected, because the stamping middleware is
+`@app.middleware("http")` and never runs for a `ws` scope, so those
+connections read the contextvar default (elevated). Each case fails toward
+the historical behavior and none can grant a non-admin anything.
 
 The pause belongs to the admin who set it. `can_access` is also asked about
 OTHER users (co-drive invites check the invitee), so the request also carries

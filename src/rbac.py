@@ -268,11 +268,10 @@ def can_access_table(
         conn = get_system_db()
         should_close = True
     try:
-        from app.auth.access import is_user_admin
+        from app.auth.elevation import admin_reach
 
-        if is_user_admin(user_id, conn) and _credential_surface(user) == "all":
-            if not hidden_from_admin(user_id, [table_id]):
-                return True
+        if admin_reach(user, conn, rolling_out=True) and not hidden_from_admin(user_id, [table_id]):
+            return True
 
         # Collection-derived tables (uploaded files → SQL-queryable tables, #4)
         # inherit their owning collection's access — owner OR group share.
@@ -443,10 +442,11 @@ def get_accessible_ids(
         conn = get_system_db()
         should_close = True
     try:
-        from app.auth.access import is_user_admin, _allowed_ids_for_user
+        from app.auth.access import _allowed_ids_for_user
+        from app.auth.elevation import admin_reach
 
-        if is_user_admin(user_id, conn):
-            return None  # admin sees everything
+        if admin_reach(user_id, conn, rolling_out=True):
+            return None
 
         return _allowed_ids_for_user(user_id, resource_type, conn)
     finally:
@@ -513,9 +513,9 @@ def get_accessible_tables(
         conn = get_system_db()
         should_close = True
     try:
-        from app.auth.access import is_user_admin
+        from app.auth.elevation import admin_reach
 
-        if is_user_admin(user_id, conn) and _credential_surface(user) == "all":
+        if admin_reach(user, conn, rolling_out=True):
             return _admin_table_ids(user_id)
 
         from app.services.stack_resolver import StackResolver

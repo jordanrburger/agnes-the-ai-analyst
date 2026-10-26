@@ -3,8 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from app.auth.access import is_admin_session, is_user_admin
+from app.auth.access import is_admin_session
 from app.auth.dependencies import is_person_token_payload
+from app.auth.elevation import admin_reach
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.resource_types import ResourceType
 from src.corporate_memory.delivery import DeliveryAudience, audience_for
@@ -39,7 +40,7 @@ def owns(owned: set[str] | None, domain_id: str | None) -> bool:
 
 
 def user_holds_rights(user_id: str, domain_id: str | None) -> bool:
-    if is_user_admin(user_id):
+    if admin_reach(user_id, rolling_out=True):
         return True
     if domain_id is None:
         return False
