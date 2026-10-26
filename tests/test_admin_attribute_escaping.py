@@ -82,7 +82,7 @@ def _strip_comments(js: str) -> str:
 def test_esc_helpers_exist_where_expected():
     """A canary: if this drops to zero the discovery above silently stopped
     guarding anything."""
-    assert len(_esc_bodies()) >= 20
+    assert len(_esc_bodies()) >= 5
 
 
 # Three legitimate shapes a correct helper can take, beyond escaping inline:

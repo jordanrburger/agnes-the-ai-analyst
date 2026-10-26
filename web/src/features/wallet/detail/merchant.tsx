@@ -35,7 +35,7 @@ import {
 import { validId } from '../purchases/search'
 import { ControlResultDialog } from '../shell/ControlResultDialog'
 import { networkLabel } from '../shell/network'
-import { MUTED, STATE_COLOR } from '../shell/StatusBadge'
+import { MUTED, walletStatus } from '../shell/StatusBadge'
 import { useInvalidateWallet } from '../shell/WalletHeaderActions'
 import { useWalletApi } from '../shell/useWalletOverview'
 import { Address, AgentName, ContainmentDialog, PersonName, money, utcText } from '../ui'
@@ -112,11 +112,7 @@ const ACTION_LABEL: Record<MerchantAction, string> = {
 }
 
 export function merchantStatusBadge(merchant: Merchant): PageHeaderStatus {
-  const status = merchantStatus(merchant)
-  return {
-    label: statusText(merchant),
-    color: status ? STATE_COLOR[status] : STATE_COLOR.observed,
-  }
+  return walletStatus(merchantStatus(merchant) ?? 'observed', statusText(merchant))
 }
 
 export function useMerchantControls(merchant: Merchant | undefined, canControl: boolean) {

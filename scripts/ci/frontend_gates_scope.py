@@ -20,7 +20,7 @@ SOURCE_SUFFIXES = (".ts", ".tsx")
 IMPORT_SPECIFIER = re.compile(
     r"""(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"]([^'"]+)['"]""",
 )
-DYNAMIC_IMPORT = re.compile(r"""\bimport\(\s*(?!['"])|\brequire\(\s*(?!['"])""")
+DYNAMIC_IMPORT = re.compile(r"""\bimport\(\s*(?!['"\s]|/\*\s*@vite-ignore\s*\*/\s*[^'"\s])|\brequire\(\s*(?!['"\s])""")
 META_GLOB = re.compile(r"""import\.meta\.glob(?:Eager)?\(\s*(\[[^\]]*\]|['"][^'"]+['"])""")
 MODULE_ID = re.compile(r"^[\w@~/$.#-][\w@~/$.#:+-]*$")
 JINJA_LOAD = re.compile(r"\{%-?\s*(?:include|extends|import|from)\s+([^%]*?)-?%\}")
@@ -160,6 +160,24 @@ def router_prefixes(tree: ast.Module) -> dict[str, str | None]:
                 if isinstance(target, ast.Name):
                     prefixes[target.id] = prefix
     return prefixes
+
+
+def route_calls(tree: ast.Module) -> list[ast.Call]:
+    routers = set(router_prefixes(tree))
+    decorators = {
+        id(decorator)
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        for decorator in node.decorator_list
+    }
+    return [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in ROUTE_VERBS
+        and (id(node) in decorators or isinstance(node.func.value, ast.Name) and node.func.value.id in routers)
+    ]
 
 
 class Repo:
@@ -330,14 +348,14 @@ class Repo:
         match = FILE_ROUTE.search(text)
         return match.group(1) if match else None
 
-    def pages_for_route(self, route: str) -> set[str]:
+    def pages_for_route(self, route: str, gated_only: bool = False) -> set[str]:
         page, exact = route_path_to_page(route)
         pages = {p for p in self.universe if p == page or (not exact and p.startswith(page.rstrip("/") + "/"))}
-        if not pages:
+        if not pages and not gated_only:
             raise Everything(f"route {route} maps to no page in the gate manifest")
         return pages
 
-    def pages_for_web_file(self, rel: str) -> set[str]:
+    def pages_for_web_file(self, rel: str, gated_only: bool = False) -> set[str]:
         if matches_any(rel, self.config["everything"]):
             raise Everything(f"{rel} is on a path that runs every gate")
         if not (self.root / rel).is_file():
@@ -355,11 +373,11 @@ class Repo:
                 raise Everything(f"{rel} reaches {current}, which every page loads")
             route = self.route_of(current, self.sources.get(current))
             if route is not None:
-                pages |= self.pages_for_route(route)
+                pages |= self.pages_for_route(route, gated_only)
                 continue
             importers = self.importers.get(current, set())
             if not importers:
-                island = self.pages_for_island(current)
+                island = self.pages_for_island(current, required=not gated_only)
                 if island:
                     pages |= island
                 else:
@@ -368,7 +386,7 @@ class Repo:
                 if importer not in seen:
                     seen.add(importer)
                     queue.append(importer)
-        if dead_ends:
+        if dead_ends and not gated_only:
             raise Everything(f"{rel} reaches {dead_ends[0]}, which no file route or island loads")
         return pages
 
@@ -482,7 +500,7 @@ class Repo:
     def referencing(self, needle: str, rel: str) -> list[str]:
         return [other for other, text in self.jinja_files.items() if other != rel and needle in text]
 
-    def pages_for_jinja_file(self, rel: str, seen: set[str] | None = None) -> set[str]:
+    def pages_for_jinja_file(self, rel: str, seen: set[str] | None = None, required: bool = True) -> set[str]:
         seen = set() if seen is None else seen
         if rel in seen:
             return set()
@@ -500,7 +518,7 @@ class Repo:
             pages = self.gated(served)
             for path in served:
                 if not self.gated({path}):
-                    pages |= self.pages_for_api(path, seen)
+                    pages |= self.pages_for_api(path, seen, required)
             quoted = re.compile("[" + re.escape(QUOTES) + "]" + re.escape(name) + "[" + re.escape(QUOTES) + "]")
             includers = [
                 other
@@ -513,7 +531,7 @@ class Repo:
                 raise Everything(f"{rel} is rendered by no route this scan can see")
             for includer in [*includers, *self.dynamic_includers]:
                 if includer != rel:
-                    pages |= self.pages_for_jinja_file(includer, seen)
+                    pages |= self.pages_for_jinja_file(includer, seen, required)
             return pages
         if rel.startswith(static):
             name = rel.rsplit("/", 1)[-1]
@@ -528,7 +546,7 @@ class Repo:
             if not users and not pages:
                 raise Everything(f"{rel} is referenced by nothing this scan can see")
             for user in users:
-                pages |= self.pages_for_jinja_file(user, seen)
+                pages |= self.pages_for_jinja_file(user, seen, required)
             return pages & self.universe
         raise Everything(f"{rel} is a server-rendered file this scan cannot map")
 
@@ -541,14 +559,14 @@ class Repo:
             and any(not LITERAL_JINJA_ARGS.match(args.strip()) for args in JINJA_LOAD.findall(text) if args.strip())
         ]
 
-    def pages_for_island(self, rel: str) -> set[str] | None:
+    def pages_for_island(self, rel: str, required: bool = True) -> set[str] | None:
         entry = rel.removeprefix("web/")
         users = self.referencing(entry, rel)
         if not users:
             return None
-        return {page for user in users for page in self.pages_for_jinja_file(user)}
+        return {page for user in users for page in self.pages_for_jinja_file(user, required=required)}
 
-    def pages_for_api(self, api_path: str, seen: set[str] | None = None) -> set[str]:
+    def pages_for_api(self, api_path: str, seen: set[str] | None = None, required: bool = True) -> set[str]:
         seen = set() if seen is None else seen
         if f"api:{api_path}" in seen:
             return set()
@@ -559,12 +577,12 @@ class Repo:
         for rel, text in self.sources.items():
             if pattern.search(text):
                 callers += 1
-                pages |= self.pages_for_web_file(rel)
+                pages |= self.pages_for_web_file(rel, gated_only=not required)
         for rel, text in self.jinja_files.items():
             if pattern.search(text):
                 callers += 1
-                pages |= self.pages_for_jinja_file(rel, seen)
-        if not callers:
+                pages |= self.pages_for_jinja_file(rel, seen, required)
+        if not callers and required:
             raise Everything(f"{api_path} has no caller this scan can find by its literal path")
         return pages
 
@@ -582,6 +600,14 @@ class Repo:
         prefixes = router_prefixes(tree)
         if None in prefixes.values():
             raise Everything(f"{rel} builds a router prefix at runtime")
+        decorated = {
+            id(decorator)
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            for decorator in node.decorator_list
+        }
+        if any(id(call) not in decorated for call in route_calls(tree)):
+            raise Everything(f"{rel} registers a route outside a decorator")
         paths = []
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -603,9 +629,68 @@ class Repo:
                 ):
                     raise Everything(f"{rel} declares a route whose path is computed")
                 paths.append(f"{prefixes[owner.id]}{decorator.args[0].value}")
-        if not paths:
-            raise Everything(f"{rel} declares no route, so every importer is a candidate")
         return paths
+
+    @cached_property
+    def static_names(self) -> set[str]:
+        static = self.root / self.config["jinja_tree"] / "static"
+        return {path.name for path in static.rglob("*") if path.is_file()}
+
+    def sides(self, rel: str) -> list[ast.Module]:
+        texts = [text for text in (self.head_text(rel), self.base_text(rel)) if text is not None]
+        if not texts:
+            raise Everything(f"{rel} could not be read")
+        try:
+            return [ast.parse(text) for text in texts]
+        except SyntaxError as exc:
+            raise Everything(f"{rel} does not parse") from exc
+
+    def names_page_assets(self, rel: str) -> bool:
+        suffixes = tuple(self.config["page_asset_suffixes"])
+        markers = self.config["page_asset_markers"]
+        prefixes = tuple(self.config["page_asset_prefixes"])
+        for tree in self.sides(rel):
+            if computed_template_prefixes(tree) or self.identifiers(tree) & set(self.config["page_rendering"]):
+                return True
+            docstrings = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Expr)}
+            for node in ast.walk(tree):
+                if not (isinstance(node, ast.Constant) and isinstance(node.value, str)) or id(node) in docstrings:
+                    continue
+                text = node.value
+                if (
+                    text.lower().endswith(suffixes)
+                    or text.startswith(prefixes)
+                    or any(marker in text for marker in markers)
+                    or any(name in text for name in self.static_names)
+                ):
+                    return True
+        return False
+
+    @staticmethod
+    def identifiers(tree: ast.AST) -> set[str]:
+        found: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name):
+                found.add(node.id)
+            elif isinstance(node, ast.Attribute):
+                found.add(node.attr)
+            elif isinstance(node, ast.alias):
+                found.add((node.asname or node.name).rsplit(".", 1)[-1])
+        return found
+
+    def wires_routes(self, rel: str) -> bool:
+        return any(self.identifiers(tree) & set(self.config["route_wiring"]) for tree in self.sides(rel))
+
+    def declares_routes(self, rel: str) -> bool:
+        return any(route_calls(tree) for tree in self.sides(rel))
+
+    def backend_only(self, rel: str) -> bool:
+        return (
+            matches_any(rel, self.config["backend_python"])
+            and not self.names_page_assets(rel)
+            and not self.wires_routes(rel)
+            and not self.declares_routes(rel)
+        )
 
     def changed_operations(self) -> set[str]:
         rel = self.config["openapi_snapshot"]
@@ -662,12 +747,17 @@ def select(event: str, changed: list[str], repo: Repo) -> Decision:
     try:
         for rel in live:
             found = page_selection(rel, repo)
+            if found is None:
+                reasons.append(f"{rel}: no page reads it")
+                continue
             if not found:
                 raise Everything(f"{rel} is a gate input that maps to no gated page")
             reasons.append(f"{rel}: {len(found)} page(s)")
             pages |= found
     except Everything as why:
         return Decision("all", reasons=[str(why)])
+    if not pages:
+        return Decision("none", reasons=reasons)
     share = len(pages) / max(len(repo.universe), 1)
     if share > config["max_selected_share"]:
         return Decision(
@@ -680,7 +770,7 @@ def select(event: str, changed: list[str], repo: Repo) -> Decision:
     return Decision("selected", pages=pages, reasons=reasons)
 
 
-def page_selection(rel: str, repo: Repo) -> set[str]:
+def page_selection(rel: str, repo: Repo) -> set[str] | None:
     config = repo.config
     if matches_any(rel, config["everything"]):
         raise Everything(f"{rel} is on a path that runs every gate")
@@ -697,12 +787,21 @@ def page_selection(rel: str, repo: Repo) -> set[str]:
     if rel.startswith(config["jinja_tree"] + "/"):
         return repo.pages_for_jinja_file(rel)
     if rel == config["openapi_snapshot"]:
-        return {page for path in repo.changed_operations() for page in repo.pages_for_api(path)}
+        return {page for path in repo.changed_operations() for page in repo.pages_for_api(path, required=False)} or None
     for glob, api_paths in config["api_users"].items():
         if glob_pattern(glob).match(rel):
             return {page for path in api_paths for page in repo.pages_for_api(path)}
-    if matches_any(rel, [config["api_routers"]]):
-        return {page for path in repo.router_paths(rel) for page in repo.pages_for_api(path)}
+    if matches_any(rel, [config["api_routers"], *config["backend_python"]]) and repo.declares_routes(rel):
+        if repo.wires_routes(rel):
+            raise Everything(f"{rel} registers routes or app wiring this scan does not read")
+        required = repo.names_page_assets(rel)
+        paths = repo.router_paths(rel)
+        served = repo.gated(set(paths))
+        return served | {page for path in paths for page in repo.pages_for_api(path, required=required)} or None
+    if repo.backend_only(rel):
+        return None
+    if matches_any(rel, config["backend_python"]):
+        raise Everything(f"{rel} names a page asset or wires routes, templates or middleware")
     raise Everything(f"{rel} is a gate input no rule maps to pages")
 
 

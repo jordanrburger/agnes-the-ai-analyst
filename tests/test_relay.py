@@ -307,7 +307,7 @@ def test_relay_non_sse_anthropic_response_stays_buffered():
         class _Resp:
             status_code = 400
             reason_phrase = "Bad Request"
-            headers = {"content-type": "application/json"}
+            headers = {"content-type": "application/json", "x-should-retry": "false"}
             content = b'{"error":{"message":"nope"}}'
 
             async def aread(self):
@@ -346,6 +346,7 @@ def test_relay_non_sse_anthropic_response_stays_buffered():
                 data += chunk
             assert b"HTTP/1.1 400" in data
             assert b"Content-Length: 28" in data
+            assert b"x-should-retry: false" in data
             assert b'{"error":{"message":"nope"}}' in data
             writer.close()
         finally:

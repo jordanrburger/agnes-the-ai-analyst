@@ -164,6 +164,12 @@ def resolve_needs_fixing(*, force: bool = False) -> list[ResolvedSignal]:
         return _cache_value
 
 
+def needs_fixing_if_cached() -> list[ResolvedSignal] | None:
+    if _cache_value is None or (time.monotonic() - _cache_at) >= _ZONE_FIXING_TTL_SECONDS:
+        return None
+    return _cache_value
+
+
 #: The setup chain is INSTANCE state, not per-user — every admin sees the same
 #: six steps at the same progress — so one memo serves them all. It exists
 #: because the chain moved from one page (`/chat`) to the rail, which renders
@@ -337,15 +343,18 @@ def _is_distributable(row: dict) -> bool:
 
 
 def _data_package_grants() -> list[dict]:
-    from connectors.internal.registry import USAGE_PACKAGE_SLUG
+    from connectors.internal.registry import SYSTEM_PACKAGE_SLUGS
     from src.repositories import data_packages_repo, resource_grants_repo
 
-    usage = data_packages_repo().get_by_slug(USAGE_PACKAGE_SLUG, include_deleted=True)
+    repo = data_packages_repo()
+    seeded_ids = {
+        pkg["id"] for slug in SYSTEM_PACKAGE_SLUGS if (pkg := repo.get_by_slug(slug, include_deleted=True)) is not None
+    }
     grants = memoized(
         ("resource_grants_list_all", "data_package"),
         lambda: resource_grants_repo().list_all(resource_type="data_package"),
     )
-    return [g for g in grants if not usage or g["resource_id"] != usage["id"]]
+    return [g for g in grants if g["resource_id"] not in seeded_ids]
 
 
 def _plural(n: int, one: str, many: str) -> str:
@@ -513,9 +522,9 @@ def readable_connection_ids() -> set[str]:
 
 
 def _admin_packages(packages: list[dict]) -> list[dict]:
-    from connectors.internal.registry import USAGE_PACKAGE_SLUG
+    from connectors.internal.registry import SYSTEM_PACKAGE_SLUGS
 
-    return [p for p in packages if p.get("slug") != USAGE_PACKAGE_SLUG]
+    return [p for p in packages if p.get("slug") not in SYSTEM_PACKAGE_SLUGS]
 
 
 def _area_data() -> dict:
@@ -958,18 +967,42 @@ def _build_steps(data: dict | None, people: dict | None, access: dict | None) ->
                 else "No package has reached anyone besides admins yet."
             ),
             why=(
-                "Simulate a person to see the instance exactly as their groups leave it — the packages, "
+                "Open a person's page to see the instance exactly as their groups leave it — the packages, "
                 "tools and library they get — before they tell you something is missing."
             ),
             facts=[{"n": reached_people, "label": "reached"}],
-            # The Simulate LENS, not the Access workspace: Simulate is a real
-            # URL (`?lens=simulate`), and a CTA that says "Simulate a person"
-            # while landing on the grant editor is the one broken promise this
-            # step cannot afford — seeing it as they see it is its whole job.
-            href="/admin/access?lens=simulate",
-            cta="Simulate a person",
+            href="/admin/users",
+            cta="Check a person's access",
         )
     )
+    from app.instance_config import feature_enabled
+
+    if feature_enabled("data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False):
+        from src.repositories import resource_grants_repo
+
+        holders = {g["group_id"] for g in resource_grants_repo().list_all(resource_type="data_app_authoring")}
+        steps.append(
+            _step(
+                "builders",
+                "Let a team build apps",
+                area=access,
+                done=bool(holders),
+                detail=(
+                    f"{len(holders)} {_plural(len(holders), 'group', 'groups')} may create and deploy apps."
+                    if holders
+                    else "Data apps are on, but no group may create or deploy one yet."
+                ),
+                why=(
+                    "Anyone can open an app shared with them. Building one, pushing code and deploying it, "
+                    "is a permission you give a group. Admins can always build."
+                ),
+                facts=[{"n": len(holders), "label": "groups"}],
+                href="/admin/access?capability=data_app_authoring",
+                cta="Choose a group",
+                done_cta="Change who can build",
+                done_href="/admin/access?capability=data_app_authoring",
+            )
+        )
     return steps
 
 

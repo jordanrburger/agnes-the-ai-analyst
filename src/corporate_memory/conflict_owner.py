@@ -27,6 +27,11 @@ def contradicted_item_ids(proposal: dict[str, Any]) -> list[str]:
     return list(dict.fromkeys(str(i) for i in named if i))
 
 
+def reached_item_ids(proposal: dict[str, Any]) -> list[str]:
+    target = [str(proposal["target_id"])] if proposal.get("target_id") else []
+    return list(dict.fromkeys([*contradicted_item_ids(proposal), *target]))
+
+
 def is_conflict(proposal: dict[str, Any]) -> bool:
     return (proposal.get("target_kind") or "memory") == "memory" and bool(contradicted_item_ids(proposal))
 
@@ -145,7 +150,7 @@ def conflict_owner(proposal: dict[str, Any], *, conn: Connection | None = None) 
     if author is None:
         return None
     named = contradicted_item_ids(proposal)
-    if not _reaches_only_the_organisation(proposal, named, conn):
+    if not _reaches_only_the_organisation(proposal, reached_item_ids(proposal), conn):
         return None
     domains = item_domains(named, conn=conn)
     proposed = _ids((proposal.get("payload") or {}).get("domain_ids"))

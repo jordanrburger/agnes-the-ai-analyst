@@ -117,6 +117,10 @@ def known_model(model: str | None) -> bool:
     return _resolve(model)[0] is not None
 
 
+def costliest_model() -> str:
+    return max(PRICES, key=lambda key: (PRICES[key].output_per_mtok, PRICES[key].input_per_mtok))
+
+
 _SNAPSHOT_SUFFIX = re.compile(r"(-\d{8}|@[\w.-]+|-v\d+(:\d+)?)")
 
 

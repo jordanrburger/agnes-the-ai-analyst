@@ -13,7 +13,7 @@ const SUBTITLE = (
   <>
     Application state lives in one of three places: a DuckDB file on the VM, a Postgres container
     running next to the app, or a managed cloud Postgres. Migrate between them from here. See{' '}
-    <a href="/docs/postgres-cutover-runbook">the runbook</a> for operator detail.
+    <a href="/documentation/admin-database-backend">the documentation</a> for detail.
   </>
 )
 

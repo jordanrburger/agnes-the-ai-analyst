@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import os
 import shutil
 import subprocess
-import tempfile
 from pathlib import Path
 
 from src.memory_rules import USER_NOTES_FILENAME, USER_NOTES_HEADER
+from src.text_files import write_private_if_changed
 
 RULES_IGNORE_LINE = USER_NOTES_FILENAME
 
@@ -64,17 +63,6 @@ def _remove_our_copy(target: Path) -> None:
         target.unlink()
 
 
-def _write_private(target: Path, text: str) -> None:
-    descriptor, staged = tempfile.mkstemp(dir=target.parent, prefix=".agnes_memory.")
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            handle.write(text)
-        os.chmod(staged, 0o600)
-        os.replace(staged, target)
-    finally:
-        Path(staged).unlink(missing_ok=True)
-
-
 def write_personal_rules(workspace: Path, text: str | None) -> bool:
     try:
         return _write_personal_rules(workspace, text)
@@ -115,5 +103,5 @@ def _write_personal_rules(workspace: Path, text: str | None) -> bool:
             f"git does not ignore {target} (a .gitignore rule re-includes it), so your notes would be "
             "committed; the notes file was not written and an earlier copy Agnes wrote was removed"
         )
-    _write_private(target, text)
+    write_private_if_changed(target, text.encode("utf-8"), 0o600)
     return True

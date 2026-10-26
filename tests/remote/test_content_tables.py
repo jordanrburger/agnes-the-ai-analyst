@@ -3,6 +3,7 @@ from __future__ import annotations
 import duckdb
 import pytest
 
+from tests.remote import _content_collections as cc
 from tests.remote import _corpus
 from tests.remote import _corpus_agnes_data as data
 from tests.remote._client import brief, json_or_none
@@ -16,6 +17,7 @@ TABULAR = data.tabular_entries()
 DENIED = (403, 404)
 UNREGISTER_SIZE = "xs"
 EXCEL_HINT = "excel"
+COLLECTION_OWNED = "collection_owned_table"
 
 
 @pytest.fixture(scope="module")
@@ -176,18 +178,31 @@ def test_analyst_pull_delivers_package_tables(package_tables, personas, remote_c
     assert not miscounted, f"pulled parquet row counts differ (table, got, expected): {miscounted}"
 
 
-def test_unregister_removes_sample_tables(admin, seeder, remote_config, personas, sample_root):
+def test_unregister_refuses_collection_tables_and_file_delete_removes_them(
+    admin, seeder, remote_config, personas, sample_root
+):
     loaded = _sample(admin, seeder, remote_config, sample_root, UNREGISTER_SIZE)
-    table_ids = sorted(loaded.table_ids().values())
+    tables = sorted(loaded.indexed().values(), key=lambda t: str(t.table_id))
+    table_ids = [str(t.table_id) for t in tables]
     assert table_ids, "nothing to unregister"
     for table_id in table_ids:
         response = admin.delete(f"/api/admin/registry/{table_id}")
-        assert response.status_code == 204, f"unregister {table_id}; {brief(response)}"
-    remaining = set(data.registry_by_id(admin)) & set(table_ids)
-    assert not remaining, f"{len(remaining)} unregistered table(s) are still in the registry"
+        reason = ((json_or_none(response) or {}).get("detail") or {}).get("reason")
+        assert response.status_code == 409 and reason == COLLECTION_OWNED, (
+            f"unregistering collection table {table_id} must be refused with {COLLECTION_OWNED}; {brief(response)}"
+        )
+    kept = set(data.registry_by_id(admin)) & set(table_ids)
+    assert kept == set(table_ids), f"{len(table_ids) - len(kept)} refused table(s) left the registry anyway"
+    for table in tables:
+        assert table.file_id, f"{table.logical}: the loaded table carries no collection file id"
+        response = admin.delete(f"/api/collections/{loaded.collection_id}/files/{table.file_id}")
+        assert response.status_code == 204, f"delete the file behind {table.table_id}; {brief(response)}"
+    remaining = [t for t in table_ids if not cc.wait_table_gone(admin, t)]
+    assert not remaining, f"{len(remaining)} table(s) are still in the registry after their files were deleted"
     alive = data.wait_for_views_gone(
         admin, table_ids, timeout_s=get_config().view_wait_s, interval_s=remote_config.poll_interval_s
     )
     assert not alive, (
-        f"{len(alive)} unregistered table(s) still answer admin /api/query after {get_config().view_wait_s:.0f}s (NEW-TABLES-2)"
+        f"{len(alive)} table(s) still answer admin /api/query {get_config().view_wait_s:.0f}s after their files "
+        "were deleted (NEW-TABLES-2)"
     )

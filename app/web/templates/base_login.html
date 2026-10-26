@@ -58,7 +58,7 @@
       plain external link. Guarded off `/privacy` itself (which also extends
       this base) so the page never links a popup of itself over itself.
     #}
-    {% if request.url.path not in ('/privacy', '/_legacy/privacy') %}
+    {% if request.url.path not in ('/privacy',) %}
     <div class="pre-auth-privacy-link">
       {% if config.PRIVACY_POLICY_URL %}
       <a href="{{ config.PRIVACY_POLICY_URL }}" target="_blank" rel="noopener">Privacy</a>

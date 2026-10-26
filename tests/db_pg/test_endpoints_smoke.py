@@ -245,6 +245,16 @@ class TestPreferredLanguageSmoke:
         assert c.put("/api/me/preferences/language", json={"language": "xx"}, headers=h).status_code == 422
 
 
+class TestArtifactCommentEmailsSmoke:
+    def test_closed_while_switched_off(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        read = c.get("/api/me/preferences/artifact-comment-emails", headers=h)
+        write = c.put(
+            "/api/me/preferences/artifact-comment-emails", json={"artifact_comment_emails": "none"}, headers=h
+        )
+        assert (read.status_code, write.status_code) == (409, 409)
+
+
 class TestPhonePinSmoke:
     def test_round_trip(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
@@ -556,6 +566,13 @@ class TestMemoryReviewSmoke:
             assert {r.json()["error"] for r in responses} == {"requires_postgres_backend"}
         else:
             assert [r.status_code for r in responses] == [404] * 4, [r.text for r in responses]
+
+    def test_merge_is_off_until_switched_on(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        body = {"other_id": "prop_y", "statement": "s", "expected_statement": "s", "expected_other_statement": "s"}
+        r = c.post("/api/memory/proposals/prop_x/merge", json=body, headers=h)
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"] == {"error": "proposal_merge_disabled"}
 
     def test_requires_a_curator(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
@@ -2528,9 +2545,9 @@ class TestMcpBuilderSmoke:
         assert r.status_code == 404, r.text
 
     def test_builder_page_renders_for_an_admin(self, seeded_app_both):
-        r = seeded_app_both["client"].get("/_legacy/admin/mcp-sources/new", headers=_admin_headers(seeded_app_both))
+        r = seeded_app_both["client"].get("/admin/mcp-sources/new", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200, r.text
-        assert "mcp-builder-view" in r.text
+        assert 'id="agnes-spa"' in r.text
 
     def test_the_old_new_linked_app_path_redirects(self, seeded_app_both):
         """There is no separate create step for a linked app any more:
@@ -3265,9 +3282,6 @@ class TestPrivacyPageSmoke:
     def test_answers_without_credentials(self, seeded_app_both):
         r = seeded_app_both["client"].get("/privacy", follow_redirects=False)
         assert r.status_code == 200
-        r = seeded_app_both["client"].get("/_legacy/privacy", follow_redirects=False)
-        assert r.status_code == 200
-        assert "Where your data goes" in r.text
 
 
 class TestUpgradeFreezeSmoke:
@@ -3942,8 +3956,8 @@ class TestWalletPurchases:
             assert r.status_code == 501
             assert r.json()["error"] == "requires_postgres_backend"
             return
-        assert r.status_code == 503
-        assert r.json() == {"error": "discovery_unavailable", "detail": "catalog not synced yet"}
+        assert r.status_code == 404
+        assert r.json() == {"error": "wallet_disabled", "detail": "the wallet is switched off on this instance"}
         from src.repositories import wallet_repo
 
         at = datetime(2026, 10, 3, tzinfo=UTC)
@@ -5194,6 +5208,22 @@ class TestTelemetryIngestAdminSmoke:
             assert r.status_code == 200, r.text
         assert put.status_code == 404 and delete.status_code == 404
 
+    def test_quiet_routes_answer_per_backend(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        s = seeded_app_both
+        c = s["client"]
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "quiet_telemetry" or real(name))
+        admin = c.get("/api/admin/telemetry/quiet", headers=_admin_headers(s))
+        mine = c.get("/api/me/telemetry", headers=_analyst_headers(s))
+        if s["backend"] == "duckdb":
+            for r in (admin, mine):
+                assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend", r.text
+            return
+        assert admin.status_code == 200 and admin.json()["members"] == [], admin.text
+        assert mine.status_code == 200 and mine.json()["quiet"] is False, mine.text
+
 
 class TestUiPreviewsSmoke:
     def test_routes_answer_per_backend(self, seeded_app_both, monkeypatch):
@@ -5268,3 +5298,62 @@ class TestAgentSharePreviewSmoke:
             "/api/admin/agents/nope/share-preview?group_id=everyone", headers=_analyst_headers(seeded_app_both)
         )
         assert r.status_code == 403, r.text
+
+
+class TestAgentInstructionRevisionsSmoke:
+    def test_history_records_edits_restores_as_a_new_revision_and_fails_clean_on_duckdb(
+        self, seeded_app_both, monkeypatch
+    ):
+        import uuid as _uuid
+
+        from app import switches
+        from src.repositories import agents_repo
+
+        env = seeded_app_both
+        real = switches.switch_value
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: name == "agent_instruction_history" or real(name)
+        )
+        agent_id = str(_uuid.uuid4())
+        agents_repo().create(
+            id=agent_id, owner_user_id="analyst1", name="History Smoke", slug="history-smoke", system_prompt="Be brief."
+        )
+        owner = _analyst_headers(env)
+        base = f"/api/v1/agents/{agent_id}/instruction-revisions"
+        listed = env["client"].get(base, headers=owner)
+        if env["backend"] == "duckdb":
+            assert listed.status_code == 501, listed.text
+            assert listed.json()["error"] == "requires_postgres_backend"
+            return
+        assert listed.status_code == 200, listed.text
+        first = listed.json()["data"][0]["id"]
+
+        edited = env["client"].put(f"/api/v1/agents/{agent_id}", json={"instructions": "Be thorough."}, headers=owner)
+        assert edited.status_code == 200, edited.text
+        unchanged = env["client"].put(f"/api/v1/agents/{agent_id}", json={"instructions": "Be thorough."}, headers=owner)
+        assert unchanged.status_code == 200, unchanged.text
+        body = env["client"].get(base, headers=owner).json()
+        assert [r["source"] for r in body["data"]] == ["manual", "manual"]
+        assert body["data"][0]["current"] is True and body["instructions_follow"] == "inline"
+
+        shown = env["client"].get(f"{base}/{first}", headers=owner)
+        assert shown.status_code == 200 and shown.json()["text"] == "Be brief."
+
+        restored = env["client"].post(f"{base}/{first}/restore", headers=owner)
+        assert restored.status_code == 200, restored.text
+        assert restored.json()["source"] == "rollback" and restored.json()["restored_from_id"] == first
+        assert agents_repo().get_by_id(agent_id)["system_prompt"] == "Be brief."
+        assert len(env["client"].get(base, headers=owner).json()["data"]) == 3
+
+        again = env["client"].post(f"{base}/{first}/restore", headers=owner)
+        assert again.status_code == 409 and again.json()["detail"]["code"] == "revision_already_current"
+        admin = env["client"].post(f"{base}/{first}/restore", headers=_admin_headers(env))
+        assert admin.status_code == 403, admin.text
+        assert env["client"].get(base, headers=_admin_headers(env)).status_code == 200
+
+    def test_routes_are_closed_while_the_switch_is_off(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/api/v1/agents/nope/instruction-revisions", headers=_analyst_headers(seeded_app_both)
+        )
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["code"] == "agent_instruction_history_disabled"

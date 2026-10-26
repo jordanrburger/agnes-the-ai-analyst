@@ -49,7 +49,9 @@ from src.repositories import (
     users_repo,
 )
 from app.auth.dependencies import _get_db, get_current_user
+from app.auth.super_admin import user_reaches_private_content
 from app.chat.session_principal_guard import refuse_principal_read
+from app.cursor import MAX_OFFSET
 from app.resource_types import ResourceType
 from app.services.journey import mark_journey
 from app.utils import get_marketplace_cache_dir, get_marketplaces_dir
@@ -61,12 +63,14 @@ from src.marketplace_filter import (
     everyone_required_plugin_keys,
     granted_plugin_keys,
     is_unserved_path,
+    plugin_hidden_on_this_instance,
     required_plugin_keys,
     resolve_allowed_plugins,
     resolve_manifest_name,
     served_plugin_keys,
     served_store_installs,
     store_prefixed_name,
+    switched_off_plugin_ids,
 )
 from src.marketplace_listing import _parse_frontmatter
 from src.marketplace_urls import internal_asset_url, mirrored_url
@@ -91,6 +95,7 @@ metadata. To be replaced once ``marketplace_plugins.curator_owner`` lands."""
 # anyone; an admin who needs them has the Archived tab on
 # ``/admin/store/submissions``.
 ADMIN_BROWSE_VISIBILITY = ["pending", "approved", "hidden"]
+_ADMIN_NOT_PRIVATE_VISIBILITY = ["approved"]
 
 # ---------------------------------------------------------------------------
 # Pydantic response models
@@ -942,6 +947,7 @@ async def _browse_items(
             category=category or None,
             skip=0,
             limit=10000 if sort != "recent" else window,
+            exclude_ids=switched_off_plugin_ids(),
         )
         marketplace_meta: Dict[str, Dict[str, Optional[str]]] = {}
         for mp_id in {r["marketplace_id"] for r in curated_rows}:
@@ -982,6 +988,8 @@ async def _browse_items(
         # Everything except soft-deleted rows — see ADMIN_BROWSE_VISIBILITY.
         visibility_filter: Optional[List[str]] = list(ADMIN_BROWSE_VISIBILITY)
         include_owner = None
+        if not user_reaches_private_content(user["id"], conn):
+            visibility_filter, include_owner = _ADMIN_NOT_PRIVATE_VISIBILITY, user["id"]
     else:
         visibility_filter = ["approved"]
         include_owner = user["id"]
@@ -1042,7 +1050,7 @@ async def list_items(
     category: Optional[str] = Query(None),
     type: Optional[Literal["skill", "agent", "plugin"]] = Query(None),
     sort: Literal["recent", "most_used", "most_adopted", "trending"] = Query("recent"),
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=MAX_OFFSET),
     page_size: int = Query(24, ge=1, le=100),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -1098,6 +1106,7 @@ async def list_items(
                 category=category or None,
                 skip=0,
                 limit=10000,
+                exclude_ids=switched_off_plugin_ids(),
             )
         else:
             all_rows, total = marketplace_plugins_repo().list_with_filters(
@@ -1106,6 +1115,7 @@ async def list_items(
                 category=category or None,
                 skip=skip,
                 limit=page_size,
+                exclude_ids=switched_off_plugin_ids(),
             )
         marketplace_meta: Dict[str, Dict[str, Optional[str]]] = {}
         if all_rows:
@@ -1146,9 +1156,11 @@ async def list_items(
         # rows — see ADMIN_BROWSE_VISIBILITY.
         from app.auth.access import is_user_admin
 
-        if is_user_admin(user["id"], conn):
+        if is_user_admin(user["id"], conn) and user_reaches_private_content(user["id"], conn):
             visibility_filter = list(ADMIN_BROWSE_VISIBILITY)
             include_owner = None
+        elif is_user_admin(user["id"], conn):
+            visibility_filter, include_owner = _ADMIN_NOT_PRIVATE_VISIBILITY, user["id"]
         else:
             visibility_filter = ["approved"]
             include_owner = user["id"]
@@ -1357,12 +1369,16 @@ async def list_categories(
 
     if tab == "browse" and (type is None or type == "plugin"):
         group_ids = _user_group_ids(user["id"], conn) or set()
-        counts.update(marketplace_plugins_repo().category_counts(group_ids=group_ids))
+        counts.update(
+            marketplace_plugins_repo().category_counts(group_ids=group_ids, exclude_ids=switched_off_plugin_ids())
+        )
 
     if tab in ("curated", "my"):
         group_ids = _user_group_ids(user["id"], conn) or set()
         if tab == "curated":
-            counts.update(marketplace_plugins_repo().category_counts(group_ids=group_ids))
+            counts.update(
+                marketplace_plugins_repo().category_counts(group_ids=group_ids, exclude_ids=switched_off_plugin_ids())
+            )
         else:  # my — direct read mirroring the items endpoint's `my` branch.
             granted = resolve_allowed_plugins(conn, user)
             subs, _required = _curated_stack_sets(
@@ -1392,12 +1408,16 @@ async def list_categories(
         # grid). Admin counts everything.
         from app.auth.access import is_user_admin
 
-        if is_user_admin(user["id"], conn):
+        if is_user_admin(user["id"], conn) and user_reaches_private_content(user["id"], conn):
             # Admin counts everything the admin grid shows — i.e. everything
             # except soft-deleted rows, so the facet totals match it.
             cat_counts = store_entities_repo().category_counts(
                 type=type,
                 visibility_status=list(ADMIN_BROWSE_VISIBILITY),
+            )
+        elif is_user_admin(user["id"], conn):
+            cat_counts = store_entities_repo().category_counts(
+                type=type, visibility_status=_ADMIN_NOT_PRIVATE_VISIBILITY, owner_id=user["id"]
             )
         else:
             # Non-admin: approved for everyone, plus own non-archived
@@ -1783,7 +1803,7 @@ def _require_visible_plugin(
     like the nonexistent case on that endpoint.
     """
     row = marketplace_plugins_repo().get(marketplace_id, plugin_name)
-    if row is None or row.get("admin_disabled"):
+    if row is None or plugin_hidden_on_this_instance(row):
         raise HTTPException(status_code=404, detail=detail)
     return row
 
@@ -1832,7 +1852,7 @@ def curated_detail_payload(
     place for the two answers to drift.
     """
     plugin_row = marketplace_plugins_repo().get(marketplace_id, plugin_name)
-    if plugin_row is None or plugin_row.get("admin_disabled"):
+    if plugin_row is None or plugin_hidden_on_this_instance(plugin_row):
         return None
 
     _reject_unsafe_segment(marketplace_id, plugin_name)

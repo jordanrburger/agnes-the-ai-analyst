@@ -39,7 +39,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
 
 from app.auth.jwt import create_access_token, SESSION_COOKIE_MAX_AGE_SECONDS
-from app.auth._common import safe_next_path
+from app.auth._common import login_error_url, safe_next_path
 from app.auth.provider_registry import require_provider
 from app.instance_config import get_allowed_domains
 
@@ -270,7 +270,7 @@ async def microsoft_login(request: Request):
     managed by Authlib.
     """
     if not is_available():
-        return RedirectResponse(url="/login?error=microsoft_not_configured")
+        return RedirectResponse(url=login_error_url("microsoft_not_configured", request.query_params.get("next")))
     next_path = safe_next_path(request.query_params.get("next"), default="")
     if next_path:
         request.session["login_next"] = next_path
@@ -285,14 +285,14 @@ async def microsoft_login(request: Request):
 async def microsoft_callback(request: Request):
     """Handle Microsoft Entra ID OAuth callback."""
     if not is_available():
-        return RedirectResponse(url="/login?error=microsoft_not_configured")
+        return RedirectResponse(url=login_error_url("microsoft_not_configured", request.session.get("login_next")))
 
     try:
         try:
             token = await oauth.microsoft.authorize_access_token(request)
         except Exception as exc:
             logger.error("Microsoft OAuth token exchange failed: %s", type(exc).__name__)
-            return RedirectResponse(url="/login?error=microsoft_oauth_failed")
+            return RedirectResponse(url=login_error_url("microsoft_oauth_failed", request.session.get("login_next")))
         user_info = token.get("userinfo", {})
         # `email` first; `preferred_username` (the UPN) only as a narrowed
         # fallback — Entra work/school accounts often omit `email`, but a B2B
@@ -301,7 +301,7 @@ async def microsoft_callback(request: Request):
         name = user_info.get("name", "")
 
         if not email or "@" not in email:
-            return RedirectResponse(url="/login?error=microsoft_no_email")
+            return RedirectResponse(url=login_error_url("microsoft_no_email", request.session.get("login_next")))
 
         # Domain check. This is the only thing standing between a tenant's B2B
         # guests (whose `email` claim is their EXTERNAL address) and an Agnes
@@ -310,7 +310,7 @@ async def microsoft_callback(request: Request):
         if allowed:
             domain = email.split("@")[-1].lower()
             if domain not in allowed:
-                return RedirectResponse(url="/login?error=domain_not_allowed")
+                return RedirectResponse(url=login_error_url("domain_not_allowed", request.session.get("login_next")))
 
         # Find or create user. ``ensure_user`` grants Everyone membership at
         # creation time only (once) — we deliberately do NOT re-assert it on
@@ -322,7 +322,7 @@ async def microsoft_callback(request: Request):
         try:
             user = ensure_user(email, name, source="auth.microsoft:first-signin")
         except UserDeactivatedError:
-            return RedirectResponse(url="/login?error=deactivated")
+            return RedirectResponse(url=login_error_url("deactivated", request.session.get("login_next")))
 
         # Sync Entra ID groups → user_group_members (source='microsoft_sync').
         # Config-gated, off by default — see app.auth.microsoft_group_sync
@@ -351,7 +351,9 @@ async def microsoft_callback(request: Request):
         # error) does NOT trigger this, so a transient Graph outage or
         # the feature being off can never lock a user out.
         if sync_result.denied:
-            return RedirectResponse(url="/login?error=microsoft_not_in_allowed_group")
+            return RedirectResponse(
+                url=login_error_url("microsoft_not_in_allowed_group", request.session.get("login_next"))
+            )
 
         # Issue JWT — identity-only, authorization derives from
         # user_group_members at request time (see app.auth.access).
@@ -392,4 +394,4 @@ async def microsoft_callback(request: Request):
 
     except Exception:
         logger.exception("Microsoft OAuth callback failed")
-        return RedirectResponse(url="/login?error=microsoft_oauth_failed")
+        return RedirectResponse(url=login_error_url("microsoft_oauth_failed", request.session.get("login_next")))

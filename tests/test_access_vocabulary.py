@@ -37,7 +37,7 @@ def page(seeded_app):
     reached the boot blob — and the module is appended because that is where
     the same browser reads the rest of them from.
     """
-    r = seeded_app["client"].get("/admin/access", headers=_auth(seeded_app["admin_token"]))
+    r = seeded_app["client"].get("/_legacy/admin/access", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200, r.text
     return f"{r.text}\n{access_js()}"
 

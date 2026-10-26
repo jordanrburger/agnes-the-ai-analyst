@@ -14,25 +14,26 @@ user sees there, and when to send them.
   and on `/chat`) takes a conversation out of the list but keeps it:
   the *Archived* tab shows it and *Restore* brings it back. *Delete*, offered
   only on this page, removes it and every message in it for good.
-- `/library` — the browse surface for everything the user can have or
-  already has. It opens on **Overview** (one search across everything,
-  connections that need the user's sign-in, a count per kind that opens
-  a card on hover or tap) beside the
-  tabs **Skills**, **Data**, **Files**, **Apps** and **Connections**; a row
-  opens a details panel beside the list. Agent templates are not here: they
-  live in the Agents page's *Templates* view. What the Library holds depends
+- `/library` — what the agents know: data, files, memory and definitions.
+  Tabs **Data**, **Files** and **Memory**, with **Definitions** as a link to
+  the side; it opens on the first tab that holds something (usually Data). A
+  search with no matches on one tab lists the tabs that have matches, plus
+  Definitions and Plugins. A row opens a details panel beside the list. Skills, plugins and
+  connections are on `/plugins`, hosted apps on `/apps`, agent templates in
+  the Agents page's *Templates* view. What the Library holds depends
   on the instance's `named_browse_destinations` switch. **Switch off
-  (default):** everything above. **Switch on:** the Library holds only the
+  (default):** everything above, and an old `/library?view=skills`,
+  `?view=connections` or `?section=skill|plugin|mcp_source` link forwards to
+  `/plugins`. **Switch on:** the Library holds only the
   user's files, generated outputs, collections and hosted data apps; the
   other kinds live on the three named pages below, an old
   `/library?section=…` link forwards to the right one, and a connection link
   (`/library?view=connections…`) opens Settings › Connections. Either way: the
   *Agents use it* filter (in the Filter menu) narrows the list to *Added*,
   *Always on* or *Not added*, and each row's *Add* button subscribes it. The *Add*
-  menu on Overview is for creating things: build a skill, upload files, and for
-  admins connect a data source, new data package, add an app from a tool,
-  connect a tool. Each tab shows only its own options, as a single button when
-  there is one (Files also has *New folder*). Rows open detail pages:
+  menu is the same on every tab: upload files, and for admins connect a data
+  source and new data package (Files also has *New folder*).
+  Rows open detail pages:
   a collection at `/library/{slug}`, a single file at
   `/library/{slug}/f/{file_id}`, a table at `/catalog/t/{table_id}`
   (schema, sample rows, query mode), a data package at
@@ -49,8 +50,24 @@ user sees there, and when to send them.
   to date there, without an admin, while the background sync lags or is stuck.
   Pasting the folder's SharePoint link into that search box does the same for
   a brand-new folder the collection does not show yet.
+- `/plugins` — what the agents can do, in three tabs: **Skills** (the
+  default), **Plugins** (bundles of skills) and **Connections** (other tools;
+  some need the user's own sign-in). Each row has one button: *Add* / *Added*
+  for a skill or plugin (*Always on* when an admin requires it), *Sign in* /
+  *Reconnect* for a connection that runs as the user (it opens the sign-in
+  panel; a plugin's panel lists the skills it includes). Rows stay in place
+  whether added or not; *Filter → Agents use it*
+  narrows to what is added. Each skill or plugin carries a mark: *Verified*
+  (published or checked by the organization), *You*, or the author's name;
+  verified ones come first. Connections group into *Needs your sign-in* and
+  *Ready to use*. The header button follows the tab: *Build a skill*, *Build a
+  plugin*, or (admins) *Connect a tool*. A row opens a details panel
+  (a connection's panel is where the user signs in). The *Add* menu builds a
+  skill (opens `/skills`) and, for admins, connects a tool
+  (`/admin/mcp-sources?add=1`). "Where do I sign in to Linear?" or "where do I
+  find a skill to add?" → here.
 - `/marketplace` — (only when `named_browse_destinations` is on; otherwise
-  it forwards to the Library) skills, plugins and agent templates in one
+  it forwards to Plugins) skills, plugins and agent templates in one
   place, under two tabs: **Verified** — published or verified by the
   organisation — and **Community** — shared by other users. "Where do I find
   a skill / plugin to add?" → here. *Build your own* opens the builder at
@@ -183,8 +200,8 @@ user sees there, and when to send them.
 - `/admin/studio` — the Studio authoring surface for corporate-memory
   content. Despite the URL prefix it is open to every signed-in user — but
   **hidden by default** (`studio.enabled`): it redirects home unless the
-  instance turned it back on, and the Library's builders (`/library` →
-  "+ New") are the supported way in.
+  instance turned it back on, and the builders (`/plugins` → *Add*) are
+  the supported way in.
 
 ## Account & help (user menu)
 
@@ -205,8 +222,11 @@ user sees there, and when to send them.
   prompt counts — over 7/30/90 days (`?days=`), then the Sessions, Token
   usage, Data access and Sync activity tabs. When the admin has turned on
   `activity_leaderboard`, a "friendly competition" section ranks people by
-  active days with per-team participation; it never shows anyone's prompt
-  text.
+  tokens used (then prompts, then active days) with per-team
+  tokens and participation; it never shows anyone's prompt text. When the
+  admin has also turned on `activity_skills`, it adds a Skills section: the
+  most used skills with their author (only skills at least 3 people used in
+  the period), and new and updated skills per week with the top contributors.
 - `/me/personal-agent` — Your artifact agent (Settings › Notifications → *Open artifact agent* opens its conversation, or this page; when the personal artifact agent is on): whether the agent is waking or paused, this month's spend against its allowance, the standing rules it follows, its latest wakes, and the daily digests of what it parked and what it left alone, each with Report a missed change. Also the digest time, time zone, automatic following and pause or resume. `?digest=<id>` opens one digest.
 - `/inbox` — their Inbox: access requests on their artifacts, mentions, shares, watch answers, schedules that need them and similar, each with why they got it; selecting one opens the page where they act beside the list (newer pages render right there, others show a summary with Open page); filter by type; mark updates as read. Only on instances whose app state runs on Postgres.
 - `/me/issues` — the reports they've filed with "Report a problem" (Help menu →

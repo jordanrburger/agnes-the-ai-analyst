@@ -10,6 +10,7 @@ import shutil as _shutil
 import sys
 import time as _time
 import weakref
+from collections.abc import Sequence
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -764,6 +765,15 @@ def _reset_module_caches():
         _reset_audit_context()
     except ImportError:
         pass
+    try:
+        from app.coordination import factory as _coordination_factory
+        from app.services import activity_summary as _act
+
+        if _coordination_factory._instance is not None:
+            for _days in _act.PERIOD_DAYS_CHOICES:
+                _coordination_factory._instance.kv_delete(_act._leaderboard_rows_key(_days))
+    except (ImportError, AttributeError):
+        pass
     yield
     try:
         from app.api import v2_catalog as _vc
@@ -1274,6 +1284,18 @@ def admin_user(seeded_app):
     """Convenience fixture returning admin auth headers dict."""
     token = seeded_app["admin_token"]
     return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def super_admin_on(monkeypatch):
+    import app.auth.super_admin as super_admin_module
+
+    def enable(emails: Sequence[str]) -> None:
+        settings = {"super_admin_enabled": True, "super_admins": list(emails)}
+        monkeypatch.setattr(super_admin_module, "access_settings", lambda: settings)
+        monkeypatch.setattr(super_admin_module, "use_pg", lambda: True)
+
+    return enable
 
 
 @pytest.fixture

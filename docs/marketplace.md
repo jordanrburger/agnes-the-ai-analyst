@@ -83,6 +83,42 @@ FastAPI can read their contents from disk.
 - `src/marketplace.py` handles clone/fetch/reset with token redaction in any
   surfaced error message.
 
+### Reading the manifest from a subfolder
+
+A repository can ship more than one manifest: its own
+`.claude-plugin/marketplace.json` at the root for Claude Code, plus a second
+one in a folder written for Agnes. Set `manifest_dir` on the marketplace to
+that folder (`POST`/`PATCH /api/marketplaces` with `"manifest_dir": "agnes"`,
+or `agnes admin marketplace set-manifest-dir <slug> agnes`), and every sync
+reads `<manifest_dir>/.claude-plugin/marketplace.json` instead of the root
+one. An empty string, or `--clear`, goes back to the root.
+
+- **Sources resolve from that folder, as Claude Code resolves them.** The
+  folder that holds `.claude-plugin/` is the marketplace root, so with
+  `manifest_dir: agnes` a source of `"./plugin"` is `agnes/plugin` in the
+  repository, never `plugin` at its root. To serve a plugin directory that
+  doubles as its own marketplace, put the manifest at
+  `<plugin>/.claude-plugin/marketplace.json` with `"source": "./"` and set
+  `manifest_dir` to `<plugin>`. Agnes stores each source rebased onto the
+  repository root, so the plugin's row shows `./agnes/plugin`.
+- **Pin it.** Pair `manifest_dir` with a `ref` tag, so the folder Agnes reads
+  is the one that tag shipped and a change on the default branch never reaches
+  users unreviewed.
+- **The folder is checked twice.** The API refuses a value that is absolute,
+  holds `..`, or has a part starting with `.` (`400`). The sync refuses a
+  folder or a manifest that resolves outside the repository through a symlink,
+  and a folder with no manifest at the pinned commit; it records the sync
+  error and puts the previous checkout back, so it keeps serving.
+- `.claude-plugin/marketplace-metadata.json`, the Agnes-only covers and doc
+  links, is still read from the repository root, and so is the vendored
+  `plugins/<name>` copy Agnes serves for an entry whose source is external.
+- Behind the `marketplace_manifest_dir` rollout switch, off by default
+  ([`feature-flags.md`](feature-flags.md)): while it is off the API refuses a
+  non-empty value, a marketplace whose plugins were last synced from a folder
+  (`synced_manifest_dir`) serves none of them, and every sync reads the root
+  manifest, after which its plugins are served again. Stored on the Postgres app-state backend only; the frozen DuckDB
+  backend answers a typed `501`.
+
 ### Durable credentials
 
 A marketplace sync runs under whatever credential the admin pasted, and a
@@ -197,6 +233,23 @@ deleted". To retire a plugin permanently, tick **"Also revoke all group
 grants"** in the disable dialog (or POST the disable endpoint with
 `{"revoke_grants": true}`) — the grants are deleted in the same action and the
 response reports the count as `revoked_grants`.
+
+**A built-in plugin whose feature is off is hidden the same way, but not
+from admins' controls.** `agent-wallet`, `artifact-publisher` and
+`data-app-builder` belong to the `wallet`, `artifacts` and `data_apps` switches
+(`_FEATURE_GATED_PLUGINS` in `src/marketplace_filter.py`). While its switch is
+off, the plugin is neither served nor listed: the browse page and its category
+counts, `agnes marketplace search` and MCP `marketplace_search`, the Library
+and the admin person page's "What their Library shows", the v2 `/skills`
+endpoint and knowledge search leave it out, and the per-plugin curated
+endpoints (detail, inner skill/agent pages, `/doc/`, `POST …/install`) answer
+404, and `agnes library show|add|remove` answer `not_found`; the two cover-art
+paths (including mirrored docs under `…/mirrored/`) keep serving, and
+`DELETE …/install` still drops a user's own subscription (or answers 409 for a
+required plugin), as for a disabled plugin. The switch is read on every call, so the plugin is listed again as soon
+as its feature is switched on, with its grants untouched. Unlike an admin
+disable, the group Access tab's grant UI still lists it, so an admin can grant
+it before switching the feature on.
 
 The disable/enable pair is also scriptable: `agnes admin marketplace
 disable-plugin <marketplace>/<plugin> [--revoke-grants]` and

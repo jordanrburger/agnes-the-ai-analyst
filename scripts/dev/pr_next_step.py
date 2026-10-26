@@ -630,7 +630,8 @@ RULES: tuple[Rule, ...] = (
         State.AWAITING_APPROVAL,
         Verdict.WAIT,
         lambda s, now: s.review_decision != "APPROVED",
-        "Devin is done and its threads are settled. The bridge polls every 10 minutes; wait for its approval.",
+        "Devin is done and its threads are settled. devin-status-approves.yml starts the bridge two minutes after "
+        "Devin's status, and the bridge also polls every 10 minutes; wait for its approval.",
         deadline=lambda s: s.devin_done_at + APPROVAL_TIMEOUT,
         escalation="No approval 30 minutes after Devin finished. Read the bridge's reason: gh run list --workflow "
         + BRIDGE_WORKFLOW

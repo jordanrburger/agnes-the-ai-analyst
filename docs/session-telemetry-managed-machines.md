@@ -136,19 +136,29 @@ never in the file:
 { "otelHeadersHelper": "<agnes> --profile <profile> telemetry headers" }
 ```
 
-`agnes telemetry headers` prints the stored token as a JSON header and is what
-`agnes telemetry enable` writes into the user's own `~/.claude/settings.json`.
-The person must have run `agnes telemetry enable` (or have a token stored by
-other means) for the helper to answer. On a managed machine, `agnes onboard
+`agnes telemetry headers` prints the stored token as a JSON header. What
+`agnes telemetry enable` writes into the user's own `~/.claude/settings.json`
+is a different helper that does not need the CLI to start: a script in the
+profile's config directory (`~/.config/agnes/telemetry-headers.sh`, or
+`telemetry-headers.cmd` on Windows) that prints `telemetry-headers.json`
+(mode 0600) beside it, a file `enable` and `agnes update` write only from a
+token stored for the server Claude Code is pointed at. On macOS and Linux the
+script adds an `X-Agnes-Folder` header, a fingerprint of the session's folder
+(`docs/api-reference.md`, OTLP ingest), or `unknown` when no SHA-256 tool is
+found; `agnes telemetry headers` does not send one. Either helper answers
+only after the person has run `agnes telemetry enable` (or has a token stored
+by other means). On a managed machine, `agnes onboard
 --telemetry` does that right after sign-in. The helper answers whenever a server
 is configured and the stored token belongs to it: the telemetry token is its own
 credential, so it keeps working after the CLI login expires. It refuses, printing
 `{}`, only when no token is stored or the stored token belongs to another server.
 An explicit `agnes auth logout` is different from an expired login: it revokes
 the stored telemetry token on the server and, once the server confirms (or says
-it is already gone), deletes the local record, leaving the client settings in
-place, so the helper then refuses with "No telemetry token stored. Run: agnes
-telemetry enable". If the revoke cannot be confirmed, or the record belongs to
+it is already gone), deletes the local record and the header file, leaving the
+client settings in place, so the helper then refuses with "No telemetry token
+stored. Run: agnes telemetry enable" (the script `enable` writes: "No Agnes
+telemetry token for this server on this machine. Run: agnes telemetry
+enable"). If the revoke cannot be confirmed, or the record belongs to
 another server, the record is kept (logout warns; `agnes telemetry disable`
 retries) and the helper keeps answering.
 

@@ -29,6 +29,7 @@ function InboxRoute() {
       api={api}
       routes={bootstrap.routes}
       isAdmin={bootstrap.user.is_admin}
+      inboxNext={bootstrap.switches?.agents_inbox_next ?? false}
       search={search}
       onSearch={onSearch}
       onLeave={leave}

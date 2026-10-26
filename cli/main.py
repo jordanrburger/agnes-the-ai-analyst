@@ -122,12 +122,13 @@ from cli.commands.design_system import design_system_app
 from cli.commands.diagnose import diagnose_app
 from cli.commands.disk_info import disk_info_app
 from cli.commands.desktop import desktop_app
+from cli.commands.directory import directory_app
 from cli.commands.docs import docs_app
 from cli.commands.groups import groups_app
 from cli.commands.knowledge_repo import knowledge_repo_app
 from cli.commands.memory_user import memory_app
 from cli.commands.doctor import doctor_app
-from cli.commands.explore import explore_app
+from cli.commands.explore import explore
 from cli.commands.graph import graph_app
 from cli.commands.hook import hook_app
 from cli.commands.global_scope import global_app
@@ -150,8 +151,8 @@ from cli.commands.push_devices import push_devices_app
 from cli.commands.query import query_command
 from cli.commands.refresh_marketplace import refresh_marketplace_app
 from cli.commands.sample import sample
-from cli.commands.schema import schema_app
-from cli.commands.search import search_app
+from cli.commands.schema import schema
+from cli.commands.search import search
 from cli.commands.self_upgrade import self_upgrade_app
 from cli.commands.semantic_model import semantic_model_app
 from cli.commands.setup import setup_app
@@ -586,15 +587,19 @@ app.add_typer(setup_app, name="setup", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(catalog_app, name="catalog", rich_help_panel=_PANEL_DATA_QUERIES)
 app.add_typer(certified_query_app, name="certified-query", rich_help_panel=_PANEL_DATA_QUERIES)
 app.add_typer(certification_request_app, name="certification-request", rich_help_panel=_PANEL_DATA_QUERIES)
-app.add_typer(schema_app, name="schema", rich_help_panel=_PANEL_DATA_QUERIES)
+app.command("schema", help="Show column metadata for a table", rich_help_panel=_PANEL_DATA_QUERIES)(schema)
 app.command("describe", rich_help_panel=_PANEL_DATA_QUERIES)(describe)
 # `agnes sample <table>` — shorthand for `agnes describe <table> -n 5`.
 # CLAUDE.md and the agent-rails protocol have referenced `sample` for a
 # while; AI analysts following docs literally now Just Work. Issue #254.
 app.command("sample", rich_help_panel=_PANEL_DATA_QUERIES)(sample)
-app.add_typer(explore_app, name="explore", rich_help_panel=_PANEL_DATA_QUERIES)
+app.command("explore", help="Explore data tables", rich_help_panel=_PANEL_DATA_QUERIES)(explore)
 app.command("query", rich_help_panel=_PANEL_DATA_QUERIES)(query_command)
-app.add_typer(search_app, name="search", rich_help_panel=_PANEL_DATA_QUERIES)
+app.command(
+    "search",
+    help="Unified search across documents, knowledge, and the catalog.",
+    rich_help_panel=_PANEL_DATA_QUERIES,
+)(search)
 app.add_typer(snapshot_app, name="snapshot", rich_help_panel=_PANEL_DATA_QUERIES)
 app.add_typer(disk_info_app, name="disk-info", rich_help_panel=_PANEL_DATA_QUERIES)
 # `agnes watch` — poll for sync completion (issue #2535, polling re-scope
@@ -613,6 +618,7 @@ app.add_typer(graph_app, name="graph", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDG
 # written against the old name keep working. Remove with the 0166 view drop.
 app.add_typer(graph_app, name="facts", hidden=True)
 app.add_typer(docs_app, name="docs", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(directory_app, name="directory", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(memory_app, name="memory", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(knowledge_repo_app, name="knowledge-repo", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(groups_app, name="groups", rich_help_panel=_PANEL_LIBRARY_STACK)

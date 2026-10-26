@@ -1,5 +1,4 @@
 import type { CSSProperties } from 'react'
-import type { TokenStatus } from './types'
 
 const ELLIPSIS: CSSProperties = {
   display: 'block',
@@ -31,6 +30,8 @@ export const AVATAR: CSSProperties = {
   flexShrink: 0,
   textTransform: 'uppercase',
 }
+
+export const OWNER_EMAIL: CSSProperties = { minWidth: 0, overflowWrap: 'break-word' }
 
 export const TOKEN_TEXT: CSSProperties = { minWidth: 0 }
 
@@ -104,54 +105,9 @@ export const CARD_BODY: CSSProperties = {
   flexWrap: 'wrap',
 }
 
+export const CARD_STATUS: CSSProperties = { marginLeft: 'auto', fontSize: 13 }
+
 export const FILTER_BAR: CSSProperties = { display: 'contents' }
-
-const PILL: CSSProperties = {
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 6,
-  padding: '4px 10px',
-  borderRadius: 999,
-  fontSize: 11,
-  fontWeight: 500,
-  textTransform: 'uppercase',
-  letterSpacing: '0.3px',
-  whiteSpace: 'nowrap',
-}
-
-export const PILL_DOT: CSSProperties = {
-  width: 7,
-  height: 7,
-  borderRadius: '50%',
-  flexShrink: 0,
-}
-
-const PILL_TONES: Record<TokenStatus, { pill: CSSProperties; dot: string }> = {
-  active: {
-    pill: { background: 'var(--ds-accent-success-bg)', color: 'var(--ds-accent-success-ink)' },
-    dot: 'var(--ds-accent-success-line)',
-  },
-  expiring: {
-    pill: { background: 'var(--ds-accent-warn-bg)', color: 'var(--ds-accent-warn-ink)' },
-    dot: 'var(--ds-accent-warn-line)',
-  },
-  expired: {
-    pill: { background: 'var(--ds-accent-danger-bg)', color: 'var(--ds-accent-danger-ink)' },
-    dot: 'var(--ds-accent-danger-line)',
-  },
-  revoked: {
-    pill: { background: 'var(--ds-surface-dim)', color: 'var(--ds-text-secondary)' },
-    dot: 'var(--ds-text-muted)',
-  },
-}
-
-export function pillStyle(status: TokenStatus): CSSProperties {
-  return { ...PILL, ...PILL_TONES[status].pill }
-}
-
-export function pillDotStyle(status: TokenStatus): CSSProperties {
-  return { ...PILL_DOT, background: PILL_TONES[status].dot }
-}
 
 export const STRUCK: CSSProperties = {
   textDecoration: 'line-through',

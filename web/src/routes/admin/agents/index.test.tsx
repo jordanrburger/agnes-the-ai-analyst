@@ -596,10 +596,9 @@ describe('AdminAgentsPage', () => {
       mount(withPending)
       await screen.findByText('Pipeline notes')
       const row = within(rowOf('Pipeline notes'))
-      expect(row.getByRole('link', { name: /^Waiting for approval: Finance/ })).toHaveAttribute(
-        'href',
-        '/admin/agents/requests#request-r1',
-      )
+      const chip = row.getByRole('link', { name: /^Waiting for approval/ })
+      expect(chip).toHaveAttribute('href', '/admin/agents/requests#request-r1')
+      expect(chip).toHaveAttribute('title', expect.stringContaining('Finance'))
       expect(row.queryByTestId('pending-request')).toBeNull()
       expect(row.queryByRole('button', { name: /^Approve/ })).toBeNull()
       expect(row.queryByRole('button', { name: /^Decline/ })).toBeNull()

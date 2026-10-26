@@ -471,8 +471,28 @@ def messages_to_turns(chat_id: str, messages: list[ChatMessage]) -> list[dict]:
     return turns
 
 
+def drop_withheld_exports(owner_user_id: str, chat_ids: list[str]) -> None:
+    owner_dir = _session_data_dir() / owner_user_id
+    for chat_id in dict.fromkeys(c for c in chat_ids if c):
+        _drop_withheld_export(owner_dir, chat_id)
+
+
+def _drop_withheld_export(owner_dir: Path, chat_id: str) -> None:
+    try:
+        target = chat_transcript_path(owner_dir, chat_id)
+    except ValueError:
+        return
+    for path in (target, _watermark_path(target)):
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("chat session export: could not remove the withheld transcript of %s", chat_id)
+
+
 def chat_transcript_exportable(session: Any, owner: Mapping[str, Any] | None) -> bool:
     if not feature_enabled("sessions", "include_chat", env_var="AGNES_SESSIONS_INCLUDE_CHAT", default=True):
+        return False
+    if getattr(session, "knowledge_repository_touched_at", None) is not None:
         return False
     if getattr(session, "channel_thread_id", None) or not owner or is_system_identity(owner):
         return False
@@ -548,6 +568,9 @@ def export_chat_session_jsonl(chat_id: str) -> Path | None:
                 session.user_email,
             )
             return None
+        if getattr(session, "knowledge_repository_touched_at", None) is not None:
+            _drop_withheld_export(_session_data_dir() / owner["id"], chat_id)
+            return None
         if transcript_expired(session.last_message_at, get_session_transcripts_retention_days()):
             return None
         messages = _list_all_chat_messages(chat_id, chat_message_repo())
@@ -601,6 +624,11 @@ def export_chat_session_jsonl(chat_id: str) -> Path | None:
     if not _session_still_exists(chat_id):
         target.unlink(missing_ok=True)
         _watermark_path(target).unlink(missing_ok=True)
+        return None
+    from src.source_access.session_audience import repository_touched
+
+    if repository_touched(chat_id):
+        _drop_withheld_export(target_dir, chat_id)
         return None
 
     log_safe(

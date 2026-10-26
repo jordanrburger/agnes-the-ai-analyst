@@ -175,6 +175,7 @@ def _dry_run_query(sql: str, scope: str) -> dict:
 
 def _run_local_query(sql: str, limit: int, workspace: Path, tool_name: str) -> dict:
     from src.duckdb_conn import _open_duckdb
+    from src.sql_error_context import error_without_prefix
     from src.sql_masking import strip_one_trailing_semicolon, terminate_subquery_body
 
     db_path = workspace / "user" / "duckdb" / "analytics.duckdb"
@@ -183,7 +184,8 @@ def _run_local_query(sql: str, limit: int, workspace: Path, tool_name: str) -> d
 
     with _open_duckdb(str(db_path), read_only=True) as conn:
         body = terminate_subquery_body(strip_one_trailing_semicolon(sql))
-        wrapped = f"SELECT * FROM ({body}) AS _q LIMIT {int(limit)}"
+        prefix = "SELECT * FROM (\n"
+        wrapped = f"{prefix}{body}) AS _q LIMIT {int(limit)}"
         try:
             result = conn.execute(wrapped)
             columns = [d[0] for d in result.description]
@@ -192,7 +194,10 @@ def _run_local_query(sql: str, limit: int, workspace: Path, tool_name: str) -> d
             miss = classify_local_failure(exc)
             if miss is not None:
                 raise miss from exc
-            raise
+            unwrapped = error_without_prefix(exc, prefix, body)
+            if unwrapped is exc:
+                raise
+            raise unwrapped from exc
 
     return ensure_output_size(
         {
@@ -1200,7 +1205,11 @@ def _is_data_apps_disabled(exc: V2ClientError) -> bool:
 
 
 @tool(read_only=True)
-def data_apps_list(kind: Literal["", "hosted", "linked"] = "", query: str = "") -> dict:
+def data_apps_list(
+    kind: Literal["", "hosted", "linked"] = "",
+    query: str = "",
+    view: Literal["mine", "shared", "all", "instance"] = "all",
+) -> dict:
     """List data apps you can see (RBAC-filtered).
 
     Visible to any authenticated user: apps you own, apps a group you're in has
@@ -1216,13 +1225,21 @@ def data_apps_list(kind: Literal["", "hosted", "linked"] = "", query: str = "") 
         query: Optional words to find in an app's name, slug, description or
               owner (case and accent insensitive, every word must match);
               empty lists all.
+        view: ``"all"`` (default: apps you own, collaborate on, or were
+              granted), ``"mine"``, ``"shared"`` or ``"instance"`` (every app,
+              admins only).
 
-    Mirrors ``GET /api/data-apps[?kind=&q=]`` and ``agnes app list [SEARCH] [--linked]``.
+    Mirrors ``GET /api/data-apps[?kind=&q=&view=]`` and ``agnes app list [SEARCH] [--linked] [--view]``.
     Returns a friendly ``data_apps_disabled`` payload (not an error) if data
     apps are disabled on this instance, like the render-directive tools below.
     """
     try:
-        return api_get_json("/api/data-apps", **({"kind": kind} if kind else {}), **({"q": query} if query else {}))
+        return api_get_json(
+            "/api/data-apps",
+            **({"kind": kind} if kind else {}),
+            **({"q": query} if query else {}),
+            **({"view": view} if view != "all" else {}),
+        )
     except V2ClientError as exc:
         if _is_data_apps_disabled(exc):
             return _data_apps_disabled_payload()
@@ -1444,10 +1461,11 @@ def data_app_logs(slug: str, tail: int = 200) -> dict:
 def data_app_usage(slug: str, days: int = 30) -> dict:
     """Show how often a hosted data app was opened and by whom - owner/Admin only.
 
-    Usage is recorded only while the app's ``usage_tracking`` setting is on
-    (``data_app_set_settings``); an app with tracking off reports zeros. An open
-    is one signed-in person loading the app's page, counted at most once per
-    person per 15 minutes.
+    Opens are counted for every app while the instance's ``open_counts`` switch
+    is on, otherwise only while the app's ``usage_tracking`` setting is on
+    (``data_app_set_settings``); ``viewers`` lists only opens recorded with
+    tracking on. An open is one signed-in person loading the app's page, counted
+    at most once per person per 15 minutes.
 
     Args:
         slug: The app's slug.
@@ -1462,6 +1480,33 @@ def data_app_usage(slug: str, days: int = 30) -> dict:
         return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/usage", days=days)
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_usage({slug})", exc)) from exc
+
+
+@tool(read_only=True)
+def data_app_query_cost(slug: str, period: str = "last_7_days") -> dict:
+    """Show what a hosted data app's queries cost - owner, collaborator or Admin only.
+
+    Available only after an admin turns on "Track query cost per data app" in Server
+    settings; until then it answers ``query_cost_disabled``. Counts the queries the app
+    sent, the data they scanned and BigQuery billed, an estimated spend (billed bytes
+    times a price per TiB; only BigQuery reports billed bytes) and who was using the app.
+
+    Args:
+        slug: The app's slug.
+        period: ``today``, ``yesterday``, ``last_7_days`` (default), ``last_30_days`` or
+            ``last_90_days``.
+
+    Returns ``{slug, period, since, until, data_identity, usd_per_tib, summary: {queries,
+    failed, bytes_scanned, bytes_billed, people, spend_usd}, daily: [{day, queries,
+    bytes_billed, spend_usd}], by_user: [{name, email, queries, bytes_scanned,
+    bytes_billed, spend_usd, share}]}``. An app with ``data_identity`` ``owner`` runs
+    its queries as its owner, so ``by_user`` holds one person for new queries. Mirrors
+    ``GET /api/data-apps/{slug}/query-cost`` and ``agnes app query-cost``.
+    """
+    try:
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/query-cost", period=period)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_query_cost({slug})", exc)) from exc
 
 
 @tool(read_only=False, idempotent=True)
@@ -1972,8 +2017,8 @@ def data_app_set_settings(
         size:              Size class: ``xsmall``, ``small``, ``medium`` or ``large`` (Admin only).
         env:               ``{NAME: value}`` to set; names starting ``AGNES_`` are reserved.
         unset_env:         Names to remove.
-        usage_tracking:    ``True`` records who opens the app and how often (off by default,
-                           read with ``data_app_usage``); ``False`` stops recording.
+        usage_tracking:    ``True`` records who opens the app (off by default, read with
+                           ``data_app_usage``); ``False`` stops recording who opens it.
 
     Returns the updated app dict plus ``redeploy_required`` and
     ``redeploy_required_fields``. Mirrors ``PATCH /api/data-apps/{slug}`` and
@@ -2072,25 +2117,31 @@ def data_app_stop(slug: str) -> dict:
 
 
 @tool(read_only=False, destructive=True)
-def data_app_delete(slug: str, confirm_slug: str) -> dict:
+def data_app_delete(slug: str, confirm_slug: str, keep_tables: bool = False) -> dict:
     """Permanently delete a hosted app - IRREVERSIBLE - owner/Admin only.
 
     Stops the container, revokes its credentials, deletes its drafts, files and
-    secrets and removes the registry row. Its git repository stays on disk and
-    its app-owned tables stay in the catalog. There is no undo, so ``confirm_slug``
-    must repeat ``slug`` exactly; ask the user before calling.
+    secrets, the git repository Agnes hosts for it with its whole history and
+    its sharing, and removes the registry row; its app-owned tables are deleted unless ``keep_tables`` is true, and then stay in
+    the catalog for an admin. There is no undo, so ``confirm_slug`` must repeat
+    ``slug`` exactly; ask the user before calling.
 
     Args:
         slug:         The app's slug.
         confirm_slug: The same slug again, as an explicit confirmation.
+        keep_tables:  Keep the tables the app collected (default false).
 
-    Returns ``{"status": "deleted"}``. Mirrors ``DELETE /api/data-apps/{slug}``
-    and ``agnes app delete``.
+    Returns ``{"status": "deleted"}``. Mirrors ``DELETE /api/data-apps/{slug}[?delete_tables=]``
+    and ``agnes app delete [--keep-tables]``.
     """
     if confirm_slug != slug:
         raise ValueError("data_app_delete refused: confirm_slug must equal slug exactly")
     try:
-        api_delete(f"/api/data-apps/{_app_segment(slug, 'slug')}")
+        path = f"/api/data-apps/{_app_segment(slug, 'slug')}"
+        if keep_tables:
+            api_delete(path, params={"delete_tables": "false"})
+        else:
+            api_delete(path)
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_delete({slug})", exc)) from exc
     return {"status": "deleted"}

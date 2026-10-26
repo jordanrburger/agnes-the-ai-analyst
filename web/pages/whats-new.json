@@ -7,38 +7,11 @@
     "spa": true,
     "title": "What's new",
     "chrome": "app",
-    "admin": false
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/whats-new",
-    "flipped": "2026-10-14",
-    "heads": {
-      "jinja": [
-        "app/web/templates/whats_new.html"
-      ],
-      "react": [
-        "web/src/routes/whats-new.tsx",
-        "web/src/features/whats-new/"
-      ]
-    },
-    "shared": []
+    "admin": false,
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [
-      ".page-header__eyebrow",
-      ".wn-vhead h2",
-      ".wn-section h3",
-      ".collapsible-list__group",
-      ".wn-more",
-      ".collapsible-list__more",
-      ".wn-item summary",
-      ".collapsible-list__toggle",
-      ".wn-pager",
-      "nav.pager",
-      ".pattern-section__header",
-      ".wn-vhead"
-    ],
-    "reason": "React adds the 'Release notes' eyebrow. Version titles are plain section titles in React and self-anchor links on the twin. Section names are uppercased by CSS on the twin and are group headings in React. Entry headlines are collapsible buttons in React and details summaries on the twin; the show-more button reads 'Show N more' in React. The pager is the shared Pager pattern in React."
+    "masks": []
   }
 }

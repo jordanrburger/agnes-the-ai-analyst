@@ -45,6 +45,19 @@ export const WarnWithButtonAction: Story = {
   },
 }
 
+export const CalmError: Story = {
+  args: {
+    tone: 'neutral',
+    icon: 'danger',
+    children: "Agnes needs a chat engine to answer, and an admin hasn't set one up yet.",
+    details: {
+      summary: 'Technical details',
+      body: 'engine_error: engine turn failed: 503: kai_integration_not_configured',
+    },
+    actions: [{ label: 'Retry', onClick: () => {} }],
+  },
+}
+
 export const WarnWithHeading: Story = {
   args: {
     tone: 'warn',

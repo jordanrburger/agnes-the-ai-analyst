@@ -257,6 +257,7 @@ COVERED: frozenset[str] = frozenset(
         # the `# Task 13` comments at the call sites for the fail-closed fix
         # and the follow-up TODO for full BigQuery jobs-API wiring.
         "app/api/v2_sample.py::build_sample",
+        "app/api/v2_sample.py::_fetch_policied_remote_view_sample",
         "app/api/v2_scan.py::run_scan",
         "app/api/mcp_per_table.py::query_table",
         # Task 9 -- build_schema calls can_access_table directly and routes
@@ -310,6 +311,12 @@ COVERED: frozenset[str] = frozenset(
 # ---------------------------------------------------------------------------
 
 EXEMPT_WITH_REASON: dict[str, str] = {
+    "app/api/query.py::_allowed_tables_for_gates": (
+        "computes the registry-id set the SQL gates compare references against: get_accessible_tables as is, or "
+        "the explicit list of registered ids when a full-surface admin's paused elevation withdrew the admin "
+        "bypass while their table visibility stayed whole; it returns ids only and reads or returns no row, "
+        "column or value, and every read it feeds (execute_query, run_remote_select_to_arrow) is COVERED"
+    ),
     "src/ingest/collection_lock.py::master_view_error": (
         "runs a SELECT 1 ... LIMIT 0 existence probe against the master view of a table the ingest worker has "
         "just written and returns only None or a fixed status code; no row, column or value reaches any caller, "
@@ -358,19 +365,6 @@ EXEMPT_WITH_REASON: dict[str, str] = {
 EXEMPT: frozenset[str] = frozenset(
     {
         # ── the chat citation panel (app/api/chat_citation.py, #2258) ──
-        # `_table` resolves a `table:` chip: the registry row, its sync state,
-        # its parent packages and its COLUMN list. The column list is §11
-        # content, and it is filtered — but by
-        # `app/web/catalog_view.py::table_columns`, the shared helper
-        # `/catalog/t/{id}` also calls, which is a COVERED node above. This
-        # function's own body holds the RBAC gate (`can_access_table` plus the
-        # Data Package check, the same sequence the detail page applies) and
-        # nothing else that touches row or column content, so the enforcement
-        # point is the helper, not here. It never reads rows, a parquet, or a
-        # stored profile's stats: `table_columns` returns name/type/nullable
-        # and no caller of it forwards min/max/sample_values/top_values,
-        # because it never returns them.
-        "app/api/chat_citation.py::_table",
         "app/api/catalog.py::table_parent_packages_and_access",
         # `_metric` resolves a `metric:` chip out of `metric_definitions` —
         # a DEFINITION (description, grain, expression, the SQL text as

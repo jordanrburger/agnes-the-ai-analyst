@@ -1,2 +1,0 @@
-### Internal
-- The Devin approval bridge no longer approves a pull request on a `Devin Review` status that says the review was skipped (Devin posts a green status with "Full review skipped" when it has no credits); only a status saying the analysis completed counts, so such a PR needs a person's approval. `scripts/dev/pr_next_step.py` reports the case as `devin-skipped` instead of telling the agent to arm auto-merge.

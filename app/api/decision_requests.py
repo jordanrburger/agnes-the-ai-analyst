@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.api.company_decisions import CompanyDecisionRef, CompanyDecisionSourceRef, require_company_decisions
 from app.auth.dependencies import get_current_user, require_person_credential
 from app.auth.session_binding import request_chat_session_id
+from app.cursor import MAX_OFFSET
 from src.audit_helpers import client_kind_from_user, identity_for_audit, log_safe
 from src.company_decisions import requests as service
 from src.company_decisions.errors import DecisionError
@@ -205,7 +206,7 @@ def list_decision_requests(
     domain_id: str | None = None,
     q: str | None = Query(default=None, max_length=200),
     limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
     user: Any = Depends(get_current_user),
 ) -> DecisionRequestListOut:
     """List decision requests: `mine` (filed or voted on, drafts included), `routed` (in domains you decide for) or `all` (admins).

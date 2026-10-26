@@ -6,5 +6,5 @@
   correction, and can withdraw it while it waits. A suggestion never applies without a reviewer.
   `PATCH /api/v1/agents/{id}/memories/{memory_id}` gains the `promote` and `withdraw` actions;
   `POST …/promotion-draft` drafts the statement; `agnes agent memory promote` and `withdraw`. Migration
-  `0377_memory_item_links` adds the private link table and the trigger that withdraws a link with its signal.
+  `0404_memory_item_links` adds the private link table and the trigger that withdraws a link with its signal.
   See `docs/corporate-memory-v2.md`.

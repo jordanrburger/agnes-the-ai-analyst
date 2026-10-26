@@ -54,8 +54,8 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `e2b` E2B — kai-agent sandboxes
   - → `packageIndex` Python package index — Fetches the pinned keboola-mcp-server for Keboola MCP tools
   - → `acmeCa` Public ACME CA — Obtains TLS certificates
-  - → `googleFonts` Google Fonts — Browsers load web fonts
   - → `cdnjs` cdnjs — Browsers load the CodeMirror editor
+  - → `gravatar` Gravatar — Admins' browsers load people's avatar images
 - Used by:
   - ← `analyst` Data analyst — Pulls governed data, queries, publishes findings
   - ← `businessUser` Business user — Asks questions in chat, Slack or by phone; reads artifacts; gets Telegram notifications
@@ -163,6 +163,7 @@ React pages for sync, data packages, datasource credentials, semantic sources, M
   - → `spaPatterns` Page patterns — Page patterns [in-process]
   - → `apiAgentsApi` Agent profiles API — Agent inventory, token revocation and deletion [HTTPS]
   - → `apiSemanticApi` Semantic layer API — Semantic sources [HTTPS]
+  - → `gravatar` Gravatar — Avatar images of the people listed in a share request, on the admin People and Adoption pages [HTTPS]
 
 ##### Admin pages for the store and marketplaces — `spaAdminStore`
 
@@ -304,12 +305,14 @@ instance.yaml (the static file plus the admin-writable overlay, re-read when its
   - ← `apiDataApps` Hosted data apps — App secrets [in-process]
   - ← `apiVaultSecrets` Vault secret endpoints — Fernet-encrypted system_secrets [in-process]
   - ← `apiProductEvents` Product events — The switch, the settings and the receiver's vault secrets [in-process]
+  - ← `apiOpsExport` Ops export admin and provisioning — Writes the ops_export overlay section; reads the switch and settings [in-process]
   - ← `apiIssues` Issue reports and support mirror — Support intake and push secrets [in-process]
   - ← `apiPushDevices` Push devices and notification queue — push.apns settings and the push_notifications switch [in-process]
   - ← `apiNotify` Notifications and operator mirrors — Support intake URL, secret and cutover settings [in-process]
   - ← `apiWalletApi` Agent wallet API — Wallet signing key and RPC URL [in-process]
   - ← `apiSharepointAccess` SharePoint read scope — Reads sharepoint.read_model on every call [in-process]
   - ← `wkProductEventsJobs` Product-event jobs — The switch, the settings and the receiver's vault secrets [in-process]
+  - ← `wkOpsExport` Ops export job — The switch, the settings and the Storage token in the vault [in-process]
   - ← `wkMirror` Object store and distribution mirror — Distribution bucket and signed-URL mode [in-process]
 
 ##### HTTP middleware — `apiMiddleware`
@@ -356,6 +359,7 @@ Allowlists for every credential-bearing egress (DuckDB extensions, token names, 
   - ← `apiDuckdbSessions` DuckDB and DuckLake sessions — Extension, credential-host and token allowlists on re-attach and startup install [in-process]
   - ← `apiSemanticEngine` Semantic layer engine — Git host, scheme and token allowlists [in-process]
   - ← `apiMcpConnector` Universal MCP connector — SSRF-safe client for OAuth discovery, registration and token exchange [in-process]
+  - ← `wkOpsExport` Ops export job — Pinned public address and no redirects on every Storage request [in-process]
   - ← `wkKeboola` Keboola connector — Endpoint pin in the Storage API clients; config-secret allowlist [in-process]
   - ← `wkDatabricks` Databricks connector — Host allowlist check before a token is sent [in-process]
   - ← `wkSnowflake` Snowflake connector — Host allowlist check before the secret is created [in-process]
@@ -962,15 +966,17 @@ git smart HTTP at /knowledge-repository.git over git http-backend, with the pers
 
 *Component · FastAPI*
 
-/api/me/knowledge-repository: create, status, delete and the person's Local-Only Paths (a server commit removes newly covered files from main); the Repository Writer Lease (acquire, renew, release, the owner's force release; the first lease turns push enforcement on for good); /api/admin/knowledge-repositories counts and sizes and the admin erase. Repository data is read only through RepositoryReader, which has an owner reader and a counts-only reader and no admin reader.
+/api/me/knowledge-repository: create, status, delete and the person's Local-Only Paths (a server commit removes newly covered files from main); the Repository Writer Lease (acquire, renew, release, the owner's force release; the first lease turns push enforcement on for good); /api/admin/knowledge-repositories counts and sizes and the admin erase. Owner search, read and links over the index; inside chat only in a session claimed private to the owner (conditions 1-7, its own origin list; a Slack DM reads non-private notes only), which also withholds that session from admin transcript routes and OTLP content export. Repository data is read only through RepositoryReader, which has owner, private-session, index-job and counts-only readers and no admin reader.
 
 - Uses:
   - → `appState` App state — knowledge_repositories and knowledge_repository_leases rows [SQL]
   - → `stateDisk` Instance data disk — Creates and erases bare repositories; commits removals of Local-Only Paths [git]
+  - → `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — Queues knowledge-repository-index after every change of HEAD [job queue]
 - Used by:
   - ← `apiKnowledgeRepositoryGit` Personal Knowledge Repository git — The caller's own repository row and Local-Only Paths [in-process]
   - ← `apiIdentityApi` Users, groups and tokens API — Deleting a user erases their repository [in-process]
-  - ← `cliKnowledge` Knowledge, semantics and sources commands — agnes knowledge-repo: the caller's own repository, Local-Only Paths and writer lease [HTTPS]
+  - ← `apiMcp` MCP server — knowledge_repository_search, \_read and \_links, listed only where the caller may read their own repository [HTTP]
+  - ← `cliKnowledge` Knowledge, semantics and sources commands — agnes knowledge-repo: the caller's own repository, Local-Only Paths, writer lease, search, read and links [HTTPS]
   - ← `cliAdminContent` Admin commands for content and observability — Personal Knowledge Repository counts and erase [HTTPS]
 
 #### Agents and MCP
@@ -1085,6 +1091,7 @@ Agnes's MCP servers, SSE with a PAT at /api/mcp and Streamable HTTP with OAuth 2
   - → `apiPolicies` Table access policies — Substitutes the table's access policy in the per-table SELECT [in-process]
   - → `apiProductEvents` Product events — Records product events [in-process]
   - → `apiSharepointAccess` SharePoint read scope — Scopes the graph tools [in-process]
+  - → `apiKnowledgeRepository` Personal Knowledge Repository API — knowledge_repository_search, \_read and \_links, listed only where the caller may read their own repository [HTTP]
 - Used by:
   - ← `mcpClients` MCP client — MCP tools [Streamable HTTP + OAuth 2.1]
   - ← `apiBroker` Secret broker — Relays the kai engine's MCP requests [HTTP]
@@ -1132,17 +1139,18 @@ Agnes as an MCP client to registered upstream servers over pooled stdio subproce
 
 *Component · FastAPI*
 
-Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, watches, access requests, administration (usage, transfer, GC trigger, store credentials, usage telemetry), design systems and content systems, and the Reader, Commenter and Editor role model. Postgres-only. Data settings change only through ArtifactsService.set_data_settings, and a version's author is the publishing account.
+Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, watches, access requests, administration (usage, transfer, GC trigger, store credentials, usage telemetry), design systems and content systems, the web editor's private working copies (revision-checked autosave, retry-safe publish through the artifact service, an assistant that proposes a rewrite of selected text under a per-person daily spend reservation), and the Reader, Commenter and Editor role model. Postgres-only. Data settings change only through ArtifactsService.set_data_settings, and a version's author is the publishing account.
 
 - Uses:
+  - → `wkLlmClient` LLM extraction client — Editor assistant turn on the configured provider [in-process]
   - → `apiArtifactsService` Artifacts service — Publishes, versions, comments, decisions, watches and settings [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — Queues an admin-triggered GC [job queue]
   - → `otlpCollector` OTLP collector — Usage telemetry test send [HTTPS]
-  - → `appState` App state — Artifacts tables [SQL]
+  - → `appState` App state — Artifacts tables, and the editor assistant's per-day spend reservations [SQL]
   - → `apiArtifactsBlobStore` Artifacts blob store — Uploads design-system bundle versions; probes the store [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — Reads data manifests and snapshots; queues a shared refresh [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — Suggests a summary on request, sends the telemetry test batch, reads and resets review state [in-process]
-  - → `coordination` Coordination backend — One-time reader embed codes and per-user rate windows [Redis]
+  - → `coordination` Coordination backend — One-time reader embed and editor preview codes and per-user rate windows [Redis]
   - → `apiAccess` Access gates — Owner and admin checks under the Reader, Commenter and Editor role model [in-process]
 - Used by:
   - ← `apiChatClient` Chat browser client — Artifact picker and comment folds [HTTPS]
@@ -1158,16 +1166,15 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
 
 *Component · FastAPI*
 
-The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /p/{share_id} under a sandboxed CSP with reader comments, live data and refresh, diffs, exports and design-system assets, plus reader authorization, chrome pages and the reader runtime. Author content may reach no network but its own reader host, and reader authorization never reads the main-origin cookie.
+The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /p/{share_id} (and the web editor's /w/{id}/preview of one saved revision, behind a single-use code) under a sandboxed CSP with reader comments, live data and refresh, diffs, exports and design-system assets, plus reader authorization, chrome pages and the reader runtime. Author content may reach no network but its own reader host, and reader authorization never reads the main-origin cookie.
 
 - Uses:
-  - → `apiArtifactsService` Artifacts service — Audience, secrets and the design kit [in-process]
+  - → `apiArtifactsService` Artifacts service — Audience, secrets and the design kit; renders a working-copy preview with the one Markdown render function that publishing uses, including the pinned design system's colours and bundled fonts [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — Serves live data and queues a refresh [in-process]
   - → `apiPatResolver` Caller resolution — Resolves the PAT a CLI or agent reader presents; checks PAT expiry and session revocation [in-process]
   - → `objectStore` Object store — Streams head documents [S3]
-  - → `coordination` Coordination backend — Reader-session end markers and view-as epochs [Redis]
+  - → `coordination` Coordination backend — Reader-session end markers, view-as epochs and the spending of embed and preview codes [Redis]
   - → `appState` App state — Artifacts, comments, shares and reader sessions [SQL]
-  - → `googleFonts` Google Fonts — A reader's browser loads a design system's font stylesheet from an allowlisted host [HTTPS]
   - → `apiProductEvents` Product events — Records product events [in-process]
 
 ##### Artifacts service — `apiArtifactsService`
@@ -1190,7 +1197,7 @@ ArtifactsService, the single place artifact state changes (publish and build, ve
 - Used by:
   - ← `apiCollectionsApi` Collections and fact graph API — Publishes a Library .html or .md file as an artifact [in-process]
   - ← `apiArtifacts` Artifacts API — Publishes, versions, comments, decisions, watches and settings [in-process]
-  - ← `apiArtifactsReader` Artifacts reader host — Audience, secrets and the design kit [in-process]
+  - ← `apiArtifactsReader` Artifacts reader host — Audience, secrets and the design kit; renders a working-copy preview with the one Markdown render function that publishing uses, including the pinned design system's colours and bundled fonts [in-process]
   - ← `apiContentSystems` Content systems — Parses drafts with the artifact builder's Markdown parser [in-process]
   - ← `apiVoice` Voice calls — The agent reads artifacts during a call [in-process]
   - ← `apiWeb` Web pages — Artifact list, detail and content-system pages [in-process]
@@ -1623,6 +1630,17 @@ The product-events emitter (record, called beside existing audit writes) with it
   - ← `gwChatApi` Chat API — Records product events [in-process]
   - ← `gwChatManager` ChatManager — Records product events [in-process]
 
+##### Ops export admin and provisioning — `apiOpsExport`
+
+*Component · Python*
+
+The admin routes of the ops export (status, run now, hand setup, the write-only Storage token that also writes the opt-out) and the operator's POST /auth/ops-export/provision, authenticated by the instance's bootstrap token. Provisioning writes the destination into the instance.yaml overlay through the shared overlay writer, stores the token in the vault, enables the export only when the instance never stated a value, marks the instance provisioned and queues the first run.
+
+- Uses:
+  - → `appState` App state — Provisioning marker and run state; the Storage token in the vault; audit [SQL]
+  - → `apiConfig` Runtime configuration, switches and secrets — Writes the ops_export overlay section; reads the switch and settings [in-process]
+  - → `wkRuntime` Job runtime — Queues the first run and manual runs as ops-export jobs [job queue]
+
 ##### Issue reports and support mirror — `apiIssues`
 
 *Component · FastAPI*
@@ -1779,7 +1797,6 @@ Every server-rendered page (base_ds and base_page templates with page-model help
   - → `appState` App state — Page data [SQL]
   - → `apiMarketplaceApi` Marketplace and Store API — Store page visibility gate, covers and owner display [in-process]
   - → `apiArtifactsService` Artifacts service — Artifact list, detail and content-system pages [in-process]
-  - → `googleFonts` Google Fonts — Pages link the Inter font stylesheet the browser loads on the default theme [HTTPS]
   - → `cdnjs` cdnjs — /admin/prompts links the CodeMirror editor the browser loads [HTTPS]
   - → `apiSharepointAccess` SharePoint read scope — Scopes page reads of files and the graph [in-process]
 - Used by:
@@ -2175,6 +2192,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkSessionCollector` Session collector — session-collector [in-process]
   - → `wkKnowledgePackaging` Knowledge packaging and digests — knowledge-packaging [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — artifacts blob delete, reconcile, summarize, code-review and usage jobs [in-process]
+  - → `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — knowledge-repository-index [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — artifacts-refresh under a per-artifact lease [in-process]
   - → `gwAgentRuns` Agent runs — Closes agent_runs rows at the terminal seam [in-process]
   - → `gwChatManager` ChatManager — agent_response runs a turn on the live ChatManager [in-process]
@@ -2184,8 +2202,9 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkDeliveries` Outbound deliveries — Webhook, artifact watch, mention, expiry and agent-job-deliveries jobs [in-process]
   - → `wkPush` Push delivery — push-deliver jobs [in-process]
   - → `wkProductEventsJobs` Product-event jobs — product-events flush, prune and backfill jobs [in-process]
+  - → `wkOpsExport` Ops export job — ops-export jobs [in-process]
   - → `wkPersonalAgent` Personal artifact agent — personal-agent-provision, -sweep, -wake, -digest and -deliver jobs [in-process]
-  - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, session-taxonomy-name, session-failure-issues, conversation-export and client-session projection [in-process]
+  - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, session-taxonomy-name, session-failure-issues, session-topic-findings, conversation-export and client-session projection [in-process]
   - → `apiInstanceAdmin` Instance admin and operations — analytics-rebuild materializes the BigQuery extract [in-process]
   - → `apiCollectionsApi` Collections and fact graph API — collections-purge runs the derived-table purge [in-process]
   - → `apiCollectionsIngest` Collections ingestion — collections-purge re-ingests the file [in-process]
@@ -2202,6 +2221,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - ← `apiArtifactsLiveData` Artifacts live data — Queues artifacts-refresh [job queue]
   - ← `apiInstanceAdmin` Instance admin and operations — Queues analytics-rebuild, knowledge-packaging and other registered kinds [job queue]
   - ← `apiOnboarding` Onboarding and self-service API — Refresh my access marks the caller's Membership Snapshot due now and queues the users part [job queue]
+  - ← `apiOpsExport` Ops export admin and provisioning — Queues the first run and manual runs as ops-export jobs [job queue]
   - ← `gwAgentSessions` Agent sessions API — Queues an asynchronous response as an agent_response job [job queue]
   - ← `wkOrchestrator` SyncOrchestrator — Queues analytics-rebuild when the BigQuery attach URL drifts [job queue]
 
@@ -2298,6 +2318,20 @@ The three product-events worker jobs. product-events-flush claims a batch from t
   - → `apiConfig` Runtime configuration, switches and secrets — The switch, the settings and the receiver's vault secrets [in-process]
 - Used by:
   - ← `wkRuntime` Job runtime — product-events flush, prune and backfill jobs [in-process]
+
+##### Ops export job — `wkOpsExport`
+
+*Component · Python*
+
+The ops-export worker job, enqueued hourly by the scheduler once an instance is provisioned. A durable claim on the state row keeps two runs from overlapping and a slug recorded at provisioning must match the overlay's. A due-check (interval, slug jitter, 1 to 12 hour backoff after a failure) decides whether to run; a run reads the ops\_\* views with the application's database rights, asks the Storage API for each destination table's columns and primary key, deletes this instance's recent days from the daily tables, and uploads one gzipped CSV of every column per table to the Storage import service (https only, a keboola.com or keboola.cloud host, pinned public IP, no redirects). A watermark per table keeps one failing table from stopping the others; every outcome is a structured log line.
+
+- Uses:
+  - → `keboola` Keboola — Table description, row deletes and gzipped CSV uploads of the operating aggregates [Storage API and import service, HTTPS]
+  - → `appState` App state — Reads the ops\_\* views; run state and per-table watermarks [SQL]
+  - → `apiConfig` Runtime configuration, switches and secrets — The switch, the settings and the Storage token in the vault [in-process]
+  - → `apiEgressSafety` Egress allowlists and outbound safety — Pinned public address and no redirects on every Storage request [in-process]
+- Used by:
+  - ← `wkRuntime` Job runtime — ops-export jobs [in-process]
 
 #### Data path
 
@@ -2596,6 +2630,7 @@ A provider-agnostic structured-extraction client built from the instance ai bloc
   - ← `apiCollectionsApi` Collections and fact graph API — Ontology drafting [in-process]
   - ← `apiBuilders` Builder assistants — Builder turn on the configured provider [in-process]
   - ← `apiStandingInstructions` Standing instructions — Reads the person's own message with a small model to find the instruction [in-process]
+  - ← `apiArtifacts` Artifacts API — Editor assistant turn on the configured provider [in-process]
   - ← `apiArtifactsService` Artifacts service — Drafts decision suggestions [in-process]
   - ← `apiStore` Store guardrails — LLM security review and craft review [in-process]
   - ← `apiUsage` Usage and sessions admin API — Telemetry ask and facet-model resolution [in-process]
@@ -2653,7 +2688,7 @@ The corporate-memory-check job: drafts one or two questions, each with the claim
 
 *Component · Python, LLM*
 
-Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, session-taxonomy-name (one structured LLM call per new or drifted Conversation Topic, with the sampled labels fenced as untrusted, plus one grouping call that induces Conversation Categories and Themes on a first fit), session-failure-issues, conversation-export, client-session projection and the private-session raw-batch purge. The export advances its watermark only after a 2xx. session-failure-issues files recurring tool failures and capability gaps as issue reports, one open report per tool or gap with later failing conversations added as comments, and never as memory or skill proposals.
+Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, session-taxonomy-name (one structured LLM call per new or drifted Conversation Topic, with the sampled labels fenced as untrusted, plus one grouping call that induces Conversation Categories and Themes on a first fit), session-failure-issues, session-topic-findings, conversation-export, client-session projection and the private-session raw-batch purge. The export advances its watermark only after a 2xx. session-failure-issues files recurring tool failures and capability gaps as issue reports, one open report per tool or gap with later failing conversations added as comments, and never as memory or skill proposals. session-topic-findings records Topic Findings (low success, recurring missing knowledge, repeated teaching) per active Conversation Topic and Category from node health, with no LLM call; a finding changes nothing by itself.
 
 - Uses:
   - → `wkLlmClient` LLM extraction client — Facet extraction and Conversation Topic naming [in-process]
@@ -2667,7 +2702,7 @@ Conversation facet extraction (deterministic facets, one structured LLM call wit
   - ← `apiSessionTelemetry` Session telemetry and search — Queues client-session-projection [job queue]
   - ← `apiSessionTelemetry` Session telemetry and search — Queues private-session-batch-purge [job queue]
   - ← `apiSessionPipeline` Session pipeline — Facet decisions shared with the chat driver [in-process]
-  - ← `wkRuntime` Job runtime — session-facets, session-topics, session-taxonomy-name, session-failure-issues, conversation-export and client-session projection [in-process]
+  - ← `wkRuntime` Job runtime — session-facets, session-topics, session-taxonomy-name, session-failure-issues, session-topic-findings, conversation-export and client-session projection [in-process]
   - ← `wkMemoryCapture` Corporate memory capture — Conversation records and knowledge-signal references [in-process]
 
 ##### Session collector — `wkSessionCollector`
@@ -2714,6 +2749,19 @@ Clones or fast-forwards each registered marketplace into DATA_DIR/marketplaces/\
 - Used by:
   - ← `apiMarketplaceApi` Marketplace and Store API — Sync now in the request process [in-process]
   - ← `wkRuntime` Job runtime — marketplaces-sync [in-process]
+
+##### Personal Knowledge Repository index — `wkKnowledgeRepositoryIndex`
+
+*Component · Python, git*
+
+knowledge-repository-index: after every change of a person's repository HEAD (a push or a server commit) diffs indexed_sha..HEAD, labels each Markdown note with Scout's per-note privacy rules from the pushed privacy policy (failing closed to private), and writes its chunks, embeddings and [[wikilinks]] to an owner-only index. Never a Collection.
+
+- Uses:
+  - → `stateDisk` Instance data disk — Reads each person's bare repository at HEAD [git]
+  - → `appState` App state — knowledge_repository_files, \_chunks and \_links rows and indexed_sha [SQL]
+- Used by:
+  - ← `apiKnowledgeRepository` Personal Knowledge Repository API — Queues knowledge-repository-index after every change of HEAD [job queue]
+  - ← `wkRuntime` Job runtime — knowledge-repository-index [in-process]
 
 ##### Artifacts maintenance jobs — `wkArtifactsJobs`
 
@@ -2916,8 +2964,8 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract with Redis a
   - ← `apiCollectionsIngest` Collections ingestion — Per-collection ingest lease [Redis]
   - ← `apiStandingInstructions` Standing instructions — Capture context of the executing turn [Redis]
   - ← `apiBroker` Secret broker — Per-turn usage counters and the monthly budget cache [Redis]
-  - ← `apiArtifacts` Artifacts API — One-time reader embed codes and per-user rate windows [Redis]
-  - ← `apiArtifactsReader` Artifacts reader host — Reader-session end markers and view-as epochs [Redis]
+  - ← `apiArtifacts` Artifacts API — One-time reader embed and editor preview codes and per-user rate windows [Redis]
+  - ← `apiArtifactsReader` Artifacts reader host — Reader-session end markers, view-as epochs and the spending of embed and preview codes [Redis]
   - ← `apiArtifactsLiveData` Artifacts live data — Viewer-mode per-reader cache [Redis]
   - ← `apiStore` Store guardrails — Review-in-flight marker [Redis]
   - ← `apiDataApps` Hosted data apps — Wake lease and last-request touch [Redis]
@@ -2965,7 +3013,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `dataMigrate` DuckDB-to-Postgres copy — Copies its rows into Postgres [SQL]
   - ← `oneShotExtract` One-shot extract — Registered keboola rows, the vault storage token when the environment has none, sync_state [SQL]
   - ← `telegramBot` Telegram bot — Resolves users and writes audit rows [SQL]
-  - ← `nativeRuntimeHost` Native runtime host operations — Verifies conversation revisions and backup restoration before provider switching [SQL]
+  - ← `nativeRuntimeHost` Native runtime host operations — Verifies conversation revisions and backup restoration [SQL]
   - ← `apiAppFactory` App factory and process roles — Polls process_restart_requests and signals the addressed process [SQL]
   - ← `apiConfig` Runtime configuration, switches and secrets — Fernet-encrypted system_secrets rows; first-boot seed of source_connections [SQL]
   - ← `apiMiddleware` HTTP middleware — Writes the route's declared audit action when the handler wrote none [SQL]
@@ -2998,7 +3046,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiAgentAuthority` Agent authority and runs — agent_scope, data packages, collections, grants, agent_runs and credentials [SQL]
   - ← `apiMcpSources` MCP sources — mcp_sources, tool_registry, tool grants and source status [SQL]
   - ← `apiMcpConnector` Universal MCP connector — mcp_sources, tool_registry and per-user OAuth tokens [SQL]
-  - ← `apiArtifacts` Artifacts API — Artifacts tables [SQL]
+  - ← `apiArtifacts` Artifacts API — Artifacts tables, and the editor assistant's per-day spend reservations [SQL]
   - ← `apiArtifactsReader` Artifacts reader host — Artifacts, comments, shares and reader sessions [SQL]
   - ← `apiArtifactsService` Artifacts service — Artifacts, versions, threads, decisions and links [SQL]
   - ← `apiArtifactsSharing` Artifacts sharing — Grants, access requests, watch channels and watches [SQL]
@@ -3020,6 +3068,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiSessionPipeline` Session pipeline — Processor state, knowledge, usage, usage_turns and telemetry session events [SQL]
   - ← `apiLlmObservability` LLM observability and cost — llm_calls ledger [SQL]
   - ← `apiProductEvents` Product events — Product events outbox, delivery state and MCP client names [SQL]
+  - ← `apiOpsExport` Ops export admin and provisioning — Provisioning marker and run state; the Storage token in the vault; audit [SQL]
   - ← `apiIssues` Issue reports and support mirror — issue_reports and comments [SQL]
   - ← `apiPushDevices` Push devices and notification queue — Device bindings, delivery ledger and signing keys in the vault [SQL]
   - ← `apiNotify` Notifications and operator mirrors — Inbox rows and delivery markers [SQL]
@@ -3042,11 +3091,13 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `gwSlackBot` Slack bot — Slack binding codes and audit rows [SQL]
   - ← `gwVoice` Voice call endpoints — voice_calls rows [SQL]
   - ← `wkRuntime` Job runtime — claim_next, heartbeat, complete and fail on jobs; LISTEN agnes_jobs wakeup [SQL]
+  - ← `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — knowledge_repository_files, \_chunks and \_links rows and indexed_sha [SQL]
   - ← `wkPush` Push delivery — Devices, delivery ledger, PATs, sessions and the signing keys in the vault [SQL]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — agent_job_protocol, agent_runs, the agent notify outbox, agent tasks and questions, wallet and voice call rows [SQL]
   - ← `wkPersonalAgent` Personal artifact agent — personal_agents, batches, intents, outbox, digest items, digests, the disposition log, missed reports, notes, rules, the spend ledger and mention and share notices [SQL]
   - ← `wkDeliveries` Outbound deliveries — Delivery outbox, watch channels and agent webhooks [SQL]
   - ← `wkProductEventsJobs` Product-event jobs — Claims, sends and prunes the outbox [SQL]
+  - ← `wkOpsExport` Ops export job — Reads the ops\_\* views; run state and per-table watermarks [SQL]
   - ← `wkKeboola` Keboola connector — table_registry, source_connections and connection secrets; sync_state [SQL]
   - ← `wkBigQuery` BigQuery connector — bq_metadata_cache and table_registry [SQL]
   - ← `wkDatabricks` Databricks connector — table_registry and source_connections [SQL]
@@ -3159,6 +3210,7 @@ DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, 
   - ← `gwChatManager` ChatManager — Per-chat runtime generations and workspace snapshots (chat_runtime/) and native marketplace launch snapshots (native_runtime/) [File]
   - ← `gwFileIntake` File intake and previews — Caches rendered deck slides [File]
   - ← `gwArtifactChat` Ask Agnes in artifacts — Writes selection images into the user's uploads directory [File]
+  - ← `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — Reads each person's bare repository at HEAD [git]
   - ← `wkCrawler` SharePoint crawler — Per-connection state files on the frozen DuckDB backend [File]
   - ← `wkSessionCollector` Session collector — Copies home-directory transcripts into /data/user_sessions [File]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Packaged knowledge files under DATA_DIR/knowledge [File]
@@ -3172,7 +3224,7 @@ Operator-invoked portable migration with quiescence, verified backups, complete 
 
 - Uses:
   - → `stateDisk` Instance data disk — Reads the admin-selected runtime settings and imports verified conversation workspaces [File]
-  - → `appState` App state — Verifies conversation revisions and backup restoration before provider switching [SQL]
+  - → `appState` App state — Verifies conversation revisions and backup restoration [SQL]
   - → `appsRunner` apps-runner — Recreates the pinned runner as part of the selected host topology [Docker socket]
   - → `kaiAgent` kai-agent engine — Stops the old engine and disables restart on native cutover; restores its preserved topology on rollback [Docker socket]
 
@@ -3293,7 +3345,7 @@ Commands over semantic models, the glossary, collections, the fact graph, in-app
   - → `apiCatalog` Catalog and table metadata API — Glossary [HTTPS]
   - → `apiCollectionsApi` Collections and fact graph API — Collections and the fact graph [HTTPS]
   - → `apiDecisions` Company decisions API — /api/decisions, /api/decision-requests [HTTPS]
-  - → `apiKnowledgeRepository` Personal Knowledge Repository API — agnes knowledge-repo: the caller's own repository, Local-Only Paths and writer lease [HTTPS]
+  - → `apiKnowledgeRepository` Personal Knowledge Repository API — agnes knowledge-repo: the caller's own repository, Local-Only Paths, writer lease, search, read and links [HTTPS]
   - → `apiOnboarding` Onboarding and self-service API — Documentation and the connector manifest [HTTPS]
   - → `apiManifest` Distribution and sync API — Connector attachments [HTTPS]
   - → `apiSourceConnections` Source connections — Per-user data-source credentials [HTTPS]
@@ -3517,7 +3569,7 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Amazon Web Services** — `aws`: S3-compatible object storage for the distribution mirror and artifacts. Linked to: `agnes`.
 - **Microsoft Azure** — `azure`: Can host an instance; Entra ID and Microsoft Graph. Linked to: `agnes`.
 - **Google Cloud** — `gcp`: Hosts the fleet instances; BigQuery, Vertex AI, Cloud Storage and the metadata server. Linked to: `agnes`, `apiArtifactsBlobStore`, `wkBigQuery`.
-- **Keboola** — `keboola`: Storage tables pulled through the DuckDB extension or Storage API exports, the Metastore semantic layer, OAuth sign-in and the Keboola MCP server. Linked to: `agnes`, `apiAuthProviders`, `apiCatalog`, `apiDuckdbSessions`, `apiMcpConnector`, `apiPatResolver`, `apiSemanticEngine`, `apiSourceConnections`, `cli`, `cliAdminData`, `oneShotExtract`, `wkKeboola`, `wkOrchestrator`, `workstation`.
+- **Keboola** — `keboola`: Storage tables pulled through the DuckDB extension or Storage API exports, the Metastore semantic layer, OAuth sign-in and the Keboola MCP server. Linked to: `agnes`, `apiAuthProviders`, `apiCatalog`, `apiDuckdbSessions`, `apiMcpConnector`, `apiPatResolver`, `apiSemanticEngine`, `apiSourceConnections`, `cli`, `cliAdminData`, `oneShotExtract`, `wkKeboola`, `wkOpsExport`, `wkOrchestrator`, `workstation`.
 - **Google BigQuery** — `bigquery`: Remote views through the DuckDB BigQuery extension, materialized SQL and per-user passthrough reads, under a dry-run scan cap. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiRemoteEngines`, `apiSourceAccess`, `wkBigQuery`, `wkOrchestrator`.
 - **Databricks** — `databricks`: SQL warehouse through the Statement Execution API; Unity Catalog metric views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkDatabricks`, `wkOrchestrator`.
 - **Snowflake** — `snowflake`: Attached through DuckDB's snowflake extension for remote rows and materialized SQL; semantic views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkOrchestrator`, `wkSnowflake`.
@@ -3536,8 +3588,8 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Git hosts** — `gitHosts`: Customer git repositories: semantic-model sources, the initial workspace template and agents' git remotes. Linked to: `agnes`, `apiBroker`, `apiSemanticEngine`, `apiWorkspaceTemplates`.
 - **DuckDB extension repository** — `duckdbExtensions`: Community and core extensions installed at startup and named by \_remote_attach. Linked to: `agnes`, `apiDuckdbSessions`, `wkOrchestrator`.
 - **Public ACME CA** — `acmeCa`: The certificate authority Caddy obtains and renews TLS certificates from over ACME, unless the instance loads its own certificate. Linked to: `agnes`, `caddy`.
-- **Google Fonts** — `googleFonts`: fonts.googleapis.com: the Inter font the browser loads on the default paper theme, and design-system font stylesheets on the default font-host allowlist. Linked to: `agnes`, `apiArtifactsReader`, `apiWeb`.
 - **cdnjs** — `cdnjs`: Public CDN the browser loads the CodeMirror editor from on /admin/prompts. Linked to: `agnes`, `apiWeb`.
+- **Gravatar** — `gravatar`: secure.gravatar.com: avatar images the browser requests for listed people on the admin People and Adoption pages and in a share request's member list, keyed by a SHA-256 hash of each person's email. Linked to: `agnes`, `spaAdminData`.
 - **Hugging Face Hub** — `huggingFaceHub`: Model weights for the self-hosted embedder when the configured model is not baked into the image, and Docling's layout models on the -rich image. Linked to: `agnes`.
 - **Python package index** — `packageIndex`: PyPI or an internal mirror: uv resolves the agnes CLI's dependencies on install and self-upgrade, and the server fetches the pinned keboola-mcp-server for Keboola MCP tools. Linked to: `agnes`, `apiMcpConnector`, `cli`, `cliConverge`, `workstation`.
 - **Upstream MCP servers** — `externalMcpServers`: Admin-registered remote or stdio MCP servers whose tools Agnes materializes or passes through, and paid MCP endpoints. Linked to: `agnes`, `apiMcpConnector`, `apiWalletAccess`.

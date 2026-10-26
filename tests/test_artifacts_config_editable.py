@@ -42,7 +42,6 @@ NOT_EDITABLE: dict[tuple[str, ...], str] = {
     ("limits", "max_html_bytes"): "size or rate cap not yet exposed in the admin panel",
     ("limits", "max_live_versions"): "size or rate cap not yet exposed in the admin panel",
     ("limits", "max_reads_listed"): "size or rate cap not yet exposed in the admin panel",
-    ("limits", "max_refreshes_per_day"): "size or rate cap not yet exposed in the admin panel",
     ("limits", "max_versions_per_day"): "size or rate cap not yet exposed in the admin panel",
     ("limits", "max_watch_channels_per_user"): "size or rate cap not yet exposed in the admin panel",
     ("limits", "max_webhook_tests_per_hour"): "size or rate cap not yet exposed in the admin panel",
@@ -242,6 +241,7 @@ def test_allowlist_has_no_stale_entries() -> None:
 def test_declared_keys_are_accepted_by_the_save_validator() -> None:
     sets = {
         "code_review": admin._ARTIFACTS_EDITABLE_CODE_REVIEW_KEYS,
+        "editor_assistant": admin._ARTIFACTS_EDITABLE_EDITOR_ASSISTANT_KEYS,
         "status_bars": admin._ARTIFACTS_EDITABLE_STATUS_BARS_KEYS,
         "expiry_reminders": admin._ARTIFACTS_EDITABLE_EXPIRY_REMINDERS_KEYS,
         "usage_telemetry": admin._ARTIFACTS_EDITABLE_USAGE_TELEMETRY_KEYS,

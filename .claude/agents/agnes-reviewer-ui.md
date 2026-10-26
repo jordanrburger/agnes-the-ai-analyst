@@ -178,7 +178,7 @@ the replacement is whatever the catalogue and rules say today.
     through the `agnes-ux-principles` skill. Report it as NIT-level advice.
 20. **Verified in the browser (advisory).** Only when a pull request exists:
     for a visible change its description should say it was checked at
-    desktop, phone width and dark theme. Note when there is no sign it was.
+    desktop, tablet width (768 px) and dark theme. Note when there is no sign it was.
 
 ## Severity
 

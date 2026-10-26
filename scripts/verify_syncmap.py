@@ -122,6 +122,9 @@ _BANNED_SCOPE_FLAGS = {"--remote", "--local", "--server", "--server-side", "--lo
 # (Devin review round 4 on #2489).
 _AUTHZ_MARKERS = (
     "require_admin",
+    "require_super_admin",
+    "require_transcript_access",
+    "require_audit_log_access",
     "require_resource_access",
     "require_session_principal",
     "require_semantic_model_reader",
@@ -214,6 +217,21 @@ def parse_added_lines(diff_text: str) -> dict[str, list[tuple[int, str]]]:
 # empty, rather than waving through drift that lands on `main`.
 NON_TYPE_BEARING_SNAPSHOT_KEYS = frozenset({"info", "servers", "tags", "externalDocs", "security"})
 
+NON_TYPE_BEARING_BOUND_KEYWORDS = frozenset({"minimum", "maximum"})
+
+
+def _without_bounds(node: object) -> object:
+    if isinstance(node, dict):
+        numeric = node.get("type") in ("integer", "number")
+        return {
+            key: _without_bounds(value)
+            for key, value in node.items()
+            if not (numeric and key in NON_TYPE_BEARING_BOUND_KEYWORDS)
+        }
+    if isinstance(node, list):
+        return [_without_bounds(item) for item in node]
+    return node
+
 
 def _type_bearing(snapshot: str) -> object | None:
     """The part of an OpenAPI snapshot the type generator turns into output.
@@ -227,7 +245,7 @@ def _type_bearing(snapshot: str) -> object | None:
         return None
     if not isinstance(document, dict):
         return None
-    return {key: value for key, value in document.items() if key not in NON_TYPE_BEARING_SNAPSHOT_KEYS}
+    return _without_bounds({key: value for key, value in document.items() if key not in NON_TYPE_BEARING_SNAPSHOT_KEYS})
 
 
 def check_openapi_spa_types(changed_paths: list[str], snapshot_before: str, snapshot_after: str) -> list[Finding]:
@@ -1152,6 +1170,60 @@ def check_markitdown_imports(added: dict[str, list[tuple[int, str]]], sources: d
     return findings
 
 
+CLI_PACKAGE_PREFIX = "cli/"
+TYPER_CHOICE_EXAMPLE = "cli/commands/data_apps.py"
+
+
+def _standalone_click(name: str) -> bool:
+    return name == "click" or name.startswith("click.")
+
+
+def _standalone_click_imports_of(node: ast.AST) -> list[tuple[str, int, int | None]]:
+    if isinstance(node, ast.Import):
+        return [(a.name, node.lineno, node.end_lineno) for a in node.names if _standalone_click(a.name)]
+    if isinstance(node, ast.ImportFrom) and node.module and not node.level and _standalone_click(node.module):
+        return [(node.module, node.lineno, node.end_lineno)]
+    return []
+
+
+def check_cli_click_imports(added: dict[str, list[tuple[int, str]]], sources: dict[str, str]) -> list[Finding]:
+    findings: list[Finding] = []
+    for path, lines in added.items():
+        if not path.startswith(CLI_PACKAGE_PREFIX) or not path.endswith(".py"):
+            continue
+        source = sources.get(path) or ""
+        if "click" not in source:
+            continue
+        tree = _parse(source)
+        if tree is None:
+            continue
+        added_linenos = {n for n, _ in lines}
+        for node in ast.walk(tree):
+            for module, start, end in _standalone_click_imports_of(node):
+                lineno = _first_added_line(start, end, added_linenos)
+                if lineno is None:
+                    continue
+                findings.append(
+                    Finding(
+                        file=path,
+                        line=lineno,
+                        severity=BLOCKING,
+                        rule="the CLI uses Typer's API, never the standalone click package",
+                        message=(
+                            f"`{module}` is the standalone click package. Typer 0.26 and later vendors its own "
+                            f"click, and a CLI installed from the wheel gets the newest Typer, so click's classes "
+                            f"and exceptions are not the ones Typer uses: a `click.Choice` renders as `<function>` "
+                            f"and its error escapes as an internal CLI error, and `except click.exceptions.Exit` "
+                            f"never matches. Use Typer's own API instead: `typer.Exit`, `typer.Abort`, "
+                            f"`typer.BadParameter`, `typer.prompt`, and a StrEnum or Enum annotation for an option "
+                            f"with fixed values."
+                        ),
+                        mirror=TYPER_CHOICE_EXAMPLE,
+                    )
+                )
+    return findings
+
+
 @dataclass(frozen=True)
 class _OsBindings:
     os: frozenset[str]
@@ -1644,6 +1716,7 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
         *check_new_env_reads(added, _env_name_exists_at(base), sources),
         *check_async_route_blocking_repo(added, sources),
         *check_markitdown_imports(added, sources),
+        *check_cli_click_imports(added, sources),
     ]
     if agent_rules_only:
         return sorted(agent_rule_findings, key=lambda f: (order[f.severity], f.file, f.line))

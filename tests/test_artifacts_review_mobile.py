@@ -146,20 +146,8 @@ def test_mobile_pending_selection_neither_opens_the_composer_nor_focuses():
           focused: nodes['rv-comment'].focused, actionHidden: nodes['rv-maction'].hidden }));
         """
     )
-    assert result == {"before": "Add comment", "after": "Comment on selection", "view": "reading",
+    assert result == {"before": "Comment", "after": "Comment", "view": "reading",
                       "composerHidden": True, "focused": 0, "actionHidden": False}
-
-
-def test_mobile_selection_clear_reverts_the_label():
-    result = _review(
-        """
-        await settle();
-        frameSays({ type: 'pub-select', exact: 'Alternatives', pending: true });
-        frameSays({ type: 'pub-select-clear' });
-        console.log(JSON.stringify({ label: label() }));
-        """
-    )
-    assert result == {"label": "Add comment"}
 
 
 def test_a_clear_caused_by_pressing_the_action_keeps_the_selection():
@@ -174,7 +162,7 @@ def test_a_clear_caused_by_pressing_the_action_keeps_the_selection():
         console.log(JSON.stringify({ afterClear, view: view(), quote: nodes['rv-quote'].textContent }));
         """
     )
-    assert result == {"afterClear": "Comment on selection", "view": "composing-passage", "quote": "Alternatives"}
+    assert result == {"afterClear": "Comment", "view": "composing-passage", "quote": "Alternatives"}
 
 
 def test_tapping_the_action_opens_the_passage_composer_and_focuses_it():
@@ -228,7 +216,7 @@ def test_cancel_on_the_passage_composer_clears_it_and_returns_to_reading():
         console.log(JSON.stringify({ view: view(), draft: nodes['rv-comment'].value, label: label() }));
         """
     )
-    assert result == {"view": "reading", "draft": "", "label": "Add comment"}
+    assert result == {"view": "reading", "draft": "", "label": "Comment"}
 
 
 def test_desktop_ignores_pending_selections_and_still_opens_on_mouseup_ones():
@@ -281,7 +269,7 @@ def test_the_count_button_reflects_the_thread_count():
         console.log(JSON.stringify({ count: nodes['rv-mcount'].textContent }));
         """
     )
-    assert result == {"count": "1 thread"}
+    assert result == {"count": "1 comment"}
 
 
 def test_opening_a_highlighted_passage_shows_the_comments_view_on_mobile():
@@ -365,7 +353,7 @@ def test_dismissing_an_empty_passage_composer_frees_the_action_for_a_document_co
         console.log(JSON.stringify({ afterDismiss, view: view() }));
         """
     )
-    assert result == {"afterDismiss": "Add comment", "view": "composing-document"}
+    assert result == {"afterDismiss": "Comment", "view": "composing-document"}
 
 
 def test_reloading_the_frame_drops_a_pending_selection():
@@ -377,4 +365,4 @@ def test_reloading_the_frame_drops_a_pending_selection():
         console.log(JSON.stringify({ label: label() }));
         """
     )
-    assert result == {"label": "Add comment"}
+    assert result == {"label": "Comment"}

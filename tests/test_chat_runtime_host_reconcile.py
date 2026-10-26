@@ -389,7 +389,8 @@ def test_trust_check_refuses_application_owned_ancestor(tmp_path, monkeypatch):
         host.trusted(path)
 
 
-def test_maintenance_entrypoint_restores_only_declared_standalone_apps(machine, monkeypatch):
+@pytest.mark.parametrize("background", [False, True])
+def test_maintenance_entrypoint_restores_only_declared_standalone_apps(machine, monkeypatch, background):
     source = Path("scripts/ops/native_runtime")
     shutil.copytree(
         source, machine.app / "native_runtime", ignore=shutil.ignore_patterns("__pycache__"), dirs_exist_ok=True
@@ -453,6 +454,19 @@ def test_maintenance_entrypoint_restores_only_declared_standalone_apps(machine, 
         "reserve_memory_bytes": 128 * 1024**2,
         "reserve_cpus": 1,
     }
+    if background:
+        inventory = [{"chat_id": "old-chat", "engine_chat_id": "old-engine", "history_sha256": "b" * 64}]
+        config["workspace_migration"] = "background"
+        state.pop("migration")
+        state.update(
+            original_provider="kai-agent",
+            configuration_sha256="a" * 64,
+            background_migration={
+                "configuration_sha256": "a" * 64,
+                "inventory": inventory,
+                "inventory_sha256": hashlib.sha256(json.dumps(inventory, sort_keys=True).encode()).hexdigest(),
+            },
+        )
     (machine.state / "instance.yaml").write_text("chat:\n  provider: kai-agent\n")
     with pytest.raises(ValueError, match="approved maintenance target"):
         host.reconcile(maintenance_state=state, configuration=config)
@@ -490,6 +504,10 @@ def test_maintenance_entrypoint_restores_only_declared_standalone_apps(machine, 
     assert ("health", False) in machine.allocation_probe["observations"]
     assert all("--wait" not in call for call in machine.calls if "up" in call)
     assert record["provider"] == "docker"
+    assert record["workspace_migration"]["migration_verified"] is not background
+    assert record["workspace_migration"]["background_migration_ready"] is background
+    if background:
+        assert record["workspace_migration"]["pending_conversations"] == 1
     assert machine.rows["data-app"]["State"]["Running"]
     assert machine.rows["data-app"]["HostConfig"]["RestartPolicy"]["Name"] == "unless-stopped"
     assert ["systemctl", "start", "agnes-state-applier.timer"] not in machine.calls

@@ -30,8 +30,12 @@ def test_link_skills_creates_relative_links_and_prunes(tmp_path):
     (tmp_path / ".agents/skills").mkdir(parents=True)
     os.symlink("../../.claude/skills/gone", tmp_path / ".agents/skills/gone")
     assert W.link_skills(tmp_path) == ["one"]
-    assert os.readlink(tmp_path / ".agents/skills/one") == "../../.claude/skills/one"
+    link = tmp_path / ".agents/skills/one"
+    assert os.readlink(link) == "../../.claude/skills/one"
     assert not (tmp_path / ".agents/skills/gone").is_symlink()
+    os.utime(link, ns=(1_000_000_000, 1_000_000_000), follow_symlinks=False)
+    assert W.link_skills(tmp_path) == ["one"]
+    assert link.lstat().st_mtime_ns == 1_000_000_000
 
 
 def test_cli_access_grant_merges_and_revoke_takes_back_only_its_own(tmp_path):

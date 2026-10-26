@@ -72,7 +72,7 @@ export function configOf(connection: SourceConnection | undefined): Record<strin
   return config && typeof config === 'object' ? (config as Record<string, unknown>) : {}
 }
 
-const VAULT_MISSING = 'Server vault key missing — set AGNES_VAULT_KEY first.'
+export const VAULT_MISSING = 'Server vault key missing — set AGNES_VAULT_KEY first.'
 
 const DEFAULT_ONLY_WIZARDS = new Set(['bigquery', 'snowflake', 'databricks'])
 

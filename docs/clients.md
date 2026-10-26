@@ -81,7 +81,7 @@ one of the person's groups (`session_telemetry.required_for_groups`; `GET
 | | Claude Code | Codex |
 |---|---|---|
 | Endpoint | `OTEL_EXPORTER_OTLP_ENDPOINT=<server>/api/otlp` in the `env` of `~/.claude/settings.json` | `endpoint = "<server>/api/otlp/v1/logs"` in `[otel.exporter.otlp-http]` of `$CODEX_HOME/config.toml` |
-| Token | `otelHeadersHelper` = `<agnes> --profile <profile> telemetry headers`; no token in the file | `headers = { Authorization = "Bearer <token>" }` in the same table, file mode 0600 |
+| Token | `otelHeadersHelper` = the profile's `telemetry-headers.sh` (`.cmd` on Windows), which prints `telemetry-headers.json` (mode 0600) beside it without starting `agnes`, plus an `X-Agnes-Folder` fingerprint of the session's folder from the `.sh`; no token in the file | `headers = { Authorization = "Bearer <token>" }` in the same table, file mode 0600 |
 | Content | `OTEL_LOG_USER_PROMPTS`, `OTEL_LOG_ASSISTANT_RESPONSES`, `OTEL_LOG_TOOL_DETAILS`, `OTEL_LOG_TOOL_CONTENT` set to `1` | `log_user_prompt` and `log_agent_responses` in `[otel]` |
 
 Machine-wide variants for fleets:

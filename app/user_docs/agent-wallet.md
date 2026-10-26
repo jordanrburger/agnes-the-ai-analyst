@@ -807,7 +807,8 @@ searched. When the copy has not been refreshed for more than twice the
 refresh interval, the answer says so (`catalog_stale`) and the CLI prints a
 warning: results may be outdated. Right after the wallet is first switched on,
 the copy can take up to an hour to arrive; until then a search answers
-`discovery_unavailable`.
+`discovery_unavailable`. While the wallet is switched off, a search answers
+from the last copy, or `wallet_disabled` when there never was one.
 
 An admin sees how fresh the copy is, when the last refresh failed and why, and
 how many listings it holds with `agnes admin wallet catalog status` (MCP

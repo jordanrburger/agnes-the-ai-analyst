@@ -1,11 +1,12 @@
 import type { ReactNode } from 'react'
-import { Badge, Button } from '@keboola/design'
+import { Button } from '@keboola/design'
 import {
   EditableRows,
   FactList,
   IndexBody,
   Note,
   RowActions,
+  StatusMark,
   type Column,
   type DetailSection,
   type EditableRowEntry,
@@ -22,7 +23,8 @@ import {
   staleAuthMessage,
   TRANSPORT_OPTIONS,
 } from './settings'
-import { creatorLabel, sourceStatus, type SourceStatus } from '../mcp-sources/status'
+import { creatorLabel, sourceStatus } from '../mcp-sources/status'
+import { sourceStatusMark } from '../mcp-sources/columns'
 import {
   authLabel,
   endpointText,
@@ -51,17 +53,8 @@ function Muted({ children }: { children: ReactNode }) {
   return <p className="tw:text-sm tw:text-muted-foreground">{children}</p>
 }
 
-const STATUS_COLOR: Record<SourceStatus['dot'], PageHeaderStatus['color']> = {
-  success: 'green-inverse',
-  warning: 'orange-inverse',
-  info: 'gray-inverse',
-  destructive: 'red',
-  neutral: 'gray-inverse',
-}
-
 export function headerStatus(source: MCPSourceDetail): PageHeaderStatus {
-  const status = sourceStatus(source)
-  return { label: status.label, color: STATUS_COLOR[status.dot] }
+  return sourceStatusMark(source)
 }
 
 export function headerFacts(source: MCPSourceDetail): PageHeaderFact[] {
@@ -526,7 +519,7 @@ const TOOL_COLUMNS: Column<MCPToolSummary>[] = [
         {!t.enabled && (
           <span title={DISABLED_TITLE}>
             {' '}
-            <Badge color="gray-inverse">disabled</Badge>
+            <StatusMark tone="stopped" label="Disabled" />
           </span>
         )}
       </>

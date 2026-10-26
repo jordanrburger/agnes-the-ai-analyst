@@ -1,0 +1,105 @@
+.ask-search {
+  display: contents;
+}
+
+:root[data-look='next'] .ask-search {
+  display: flex;
+  flex: 1 1 260px;
+  min-width: 200px;
+  border-radius: 12px;
+  border: 1.5px solid transparent;
+}
+
+:root[data-look='next'] .ask-search > * {
+  flex: 1 1 auto;
+  max-width: none;
+}
+
+:root[data-look='next'] .ask-search[data-ready] {
+  box-shadow:
+    0 0 0 1.5px transparent,
+    0 6px 20px -8px color-mix(in srgb, var(--ai-light-b, var(--ds-primary)) 45%, transparent);
+  background:
+    linear-gradient(var(--ds-surface), var(--ds-surface)) padding-box,
+    linear-gradient(
+        95deg,
+        var(--ai-light-a, var(--ds-primary)),
+        var(--ai-light-b, var(--ds-primary)),
+        var(--ai-light-c, var(--ds-primary))
+      )
+      border-box;
+  border: 1.5px solid transparent;
+}
+
+.ask-search__hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: -6px 0 14px;
+  font-size: var(--fs-13, 13px);
+  color: var(--ds-text-secondary);
+}
+
+.ask-search__spark {
+  color: var(--ai-light-b, var(--ds-primary));
+}
+
+.ask-search__lead {
+  margin-right: 2px;
+}
+
+.ask-search__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background:
+    linear-gradient(var(--ds-surface-sunken), var(--ds-surface-sunken)) padding-box,
+    linear-gradient(
+        95deg,
+        var(--ai-light-a, var(--ds-primary)),
+        var(--ai-light-b, var(--ds-primary)),
+        var(--ai-light-c, var(--ds-primary))
+      )
+      border-box;
+  border: 1px solid transparent;
+  color: var(--ds-text-primary);
+}
+
+.ask-search__chip-label {
+  color: var(--ds-text-muted);
+}
+
+.ask-search__apply {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  margin-left: 4px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ds-primary) 10%, transparent);
+  color: var(--ds-primary);
+  font: inherit;
+  font-weight: var(--fw-600, 600);
+  cursor: pointer;
+}
+
+.ask-search__apply kbd {
+  font: inherit;
+  opacity: 0.7;
+}
+
+:root[data-look='next'] .fbar--ranked {
+  flex-wrap: wrap;
+  row-gap: 10px;
+}
+
+:root[data-look='next'] .fbar--ranked > .ask-search {
+  flex: 1 1 160px;
+  min-width: 160px;
+}

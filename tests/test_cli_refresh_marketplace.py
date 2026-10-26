@@ -139,10 +139,6 @@ def with_token(tmp_path, monkeypatch) -> str:
 
 @pytest.fixture
 def claude_in_path(monkeypatch):
-    # `shutil.which` returns the bare name (not a `/fake/...` path) so that on
-    # POSIX `_claude_base_cmd()` yields `["claude", ...]` — the argv prefix the
-    # scripts/assertions below match against. (The Windows `.cmd`-shim wrapping
-    # is covered directly in test_claude_base_cmd_* below.)
     monkeypatch.setattr(rm_module.shutil, "which", lambda name: "claude" if name == "claude" else None)
 
 
@@ -1183,21 +1179,6 @@ def test_enable_runs_regardless_of_override_sentinel(
 
     settings = _read_workspace_settings(workspace)
     assert settings.get("enabledPlugins") == {"grpn@agnes": True}
-
-
-# --- _claude_base_cmd: how the `claude` CLI gets launched cross-platform --------
-
-
-def test_claude_base_cmd_windows_cmd_shim_routes_through_cmd(monkeypatch):
-    """Windows: a `.cmd`/`.bat` npm shim can't be CreateProcess'd directly even
-    with its full path — it must go through `cmd /c`."""
-    monkeypatch.setattr(rm_module.os, "name", "nt")
-    monkeypatch.setattr(
-        rm_module.shutil,
-        "which",
-        lambda name: "C:\\path\\claude.cmd" if name == "claude" else None,
-    )
-    assert rm_module._claude_base_cmd() == ["cmd", "/c", "C:\\path\\claude.cmd"]
 
 
 # --- git hang-guards + stale-origin detection ------------------------------------
