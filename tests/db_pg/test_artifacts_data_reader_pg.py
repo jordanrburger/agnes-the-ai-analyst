@@ -137,8 +137,11 @@ def stack(pg_engine_at_head, tmp_path, monkeypatch):
         config=config,
         design_systems_repo=DesignSystemsPgRepository(pg_engine_at_head),
     )
+    from src import repositories
+
     catalog = FakeCatalog()
-    monkeypatch.setattr("src.repositories.table_registry_repo", lambda: catalog, raising=False)
+    build = repositories._build
+    monkeypatch.setattr(repositories, "_build", lambda key: catalog if key == "table_registry" else build(key))
     live = LiveDataService(
         repo=repo,
         data_repo=data_repo,
@@ -148,7 +151,6 @@ def stack(pg_engine_at_head, tmp_path, monkeypatch):
         limits=limits,
         users_repo=users,
         jobs_repo=jobs,
-        catalog_repo=catalog,
         # The reader may read every table the queries touch; revocation is
         # covered in tests/artifacts/test_live_data.py.
         table_access=lambda user, table_id: True,
