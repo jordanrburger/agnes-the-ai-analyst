@@ -43,7 +43,7 @@ function Owner({ t }: { t: AdminToken }) {
   return (
     <span className="token-main" style={TOKEN_MAIN}>
       <span className="avatar-sm" style={AVATAR} aria-hidden="true">
-        {initialsFor(email)}
+        {initialsFor(t.user_email)}
       </span>
       <span
         className="owner-email"
