@@ -880,7 +880,7 @@ A recorded observation that a Conversation Topic or Category stands out: it fail
 _Avoid_: Alert, insight, problem topic, finding (alone, which on the Improvement page also means a semantic-layer finding)
 
 **Instruction Proposal**:
-A proposed small edit to one agent's own instructions, drafted only when an agent finding shows the agent's behaviour, across several Topics and many people, is the problem; the last resort after knowledge and skills. It changes text only, never the agent's scope, tools or sharing, and it is reviewed by the agent's owner (and an admin for a shared agent) before it applies. Today an agent finding records only whether it qualifies; drafting comes later.
+An Improvement Proposal whose target is one agent's own instructions: a small edit, drafted only when an agent finding shows the agent's behaviour, across several Topics and many people, is the problem, and the last resort after knowledge and skills. It changes text only, never the agent's scope, tools or sharing, and it is reviewed by the agent's owner (and an admin for a shared agent) before it applies.
 _Avoid_: Prompt proposal, system prompt change
 
 ## Home

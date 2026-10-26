@@ -58,7 +58,7 @@ function count(value: number | null | undefined): number {
 export function findingSummary(row: TopicFinding): string {
   const m = row.metrics
   if (row.kind === 'agent_low_success')
-    return `${percent(m.success_rate)} succeeded, against ${percent(m.instance_success_rate)} for the rest of the instance on the same Topics; ${percent(m.behavioral_share)} of failures were behavioural.${qualificationSummary(row)}`
+    return `${percent(m.success_rate)} succeeded, against ${percent(m.instance_success_rate)} for the rest of the instance on the same Topics; ${percent(m.behavioral_share)} of failures were misunderstandings, incomplete or poor answers.${qualificationSummary(row)}`
   if (row.kind === 'low_success')
     return `${percent(m.success_rate)} succeeded, against ${percent(m.instance_success_rate)} across the instance; ${percent(m.behavioral_share)} of failures were behavioural`
   if (row.kind === 'recurring_missing_knowledge')

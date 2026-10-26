@@ -15,14 +15,14 @@ from urllib.parse import unquote_to_bytes
 
 from src.corporate_memory.allocation import RulesBudget
 from src.scheduler import parse_duration_minutes
-from src.session_analysis.naming import NamingPolicy
-from src.session_analysis.taxonomy import DEFAULT_MATCH_THRESHOLD, DEFAULT_RETIRE_AFTER_COLD_REFITS, MatchPolicy
 from src.session_analysis.agent_findings import (
     MIN_TOPICS,
     PRIVACY_MAX_PERSON_SHARE,
     PRIVACY_MIN_PEOPLE,
     AgentFindingThresholds,
 )
+from src.session_analysis.naming import NamingPolicy
+from src.session_analysis.taxonomy import DEFAULT_MATCH_THRESHOLD, DEFAULT_RETIRE_AFTER_COLD_REFITS, MatchPolicy
 from src.session_analysis.topic_findings import FindingThresholds
 
 logger = logging.getLogger(__name__)

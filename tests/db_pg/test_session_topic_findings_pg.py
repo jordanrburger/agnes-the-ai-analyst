@@ -169,14 +169,19 @@ def agent_world(seeded_app_both, monkeypatch, tmp_path):
     w.run({1: "invoices", 2: "forecasts"})
     w._exec("INSERT INTO agents (id, owner_user_id, name, slug) VALUES ('helper', 'admin1', 'Helper', 'helper')")
 
-    def conversation(thread, *, cluster, user, ok=True, failure=None, agent=None, private=False):
-        w.conversation(thread, cluster=cluster, user=user, ok=ok, failure=failure)
+    def conversation(thread, *, cluster, user, ok=True, failure=None, agent=None, session=None, days_ago=2):
+        w.conversation(thread, cluster=cluster, user=user, ok=ok, failure=failure, days_ago=days_ago)
         w._exec("UPDATE session_facets SET agent_id = :a WHERE thread_id = :t", a=agent, t=thread)
+        if session == "deleted":
+            return
+        flags = {"private_since": None, "memory_off": False, "is_co_session": False, "channel_thread_id": None}
+        flags.update(session or {})
         w._exec(
-            "INSERT INTO chat_sessions (id, user_email, surface, private_since) VALUES (:t, :e, 'web', :p)",
+            "INSERT INTO chat_sessions (id, user_email, surface, private_since, memory_off, is_co_session, "
+            "channel_thread_id) VALUES (:t, :e, 'web', :private_since, :memory_off, :is_co_session, :channel_thread_id)",
             t=thread,
             e=f"{user}@example.com",
-            p=NOW if private else None,
+            **flags,
         )
 
     for i in range(8):
@@ -185,9 +190,16 @@ def agent_world(seeded_app_both, monkeypatch, tmp_path):
     for person in ("a1", "a2", "a3"):
         conversation(f"h_inv_{person}", cluster=1, user=person, ok=False, failure="misunderstanding", agent="helper")
         conversation(f"h_fc_{person}", cluster=2, user=person, ok=False, failure="quality_issue", agent="helper")
-    for i in range(4):
+    hidden = {
+        "h_private": {"private_since": NOW},
+        "h_memory_off": {"memory_off": True},
+        "h_co_session": {"is_co_session": True},
+        "h_channel": {"channel_thread_id": "C1:1"},
+        "h_session_gone": "deleted",
+    }
+    for thread, session in hidden.items():
         conversation(
-            f"h_private{i}", cluster=1, user="a4", ok=False, failure="misunderstanding", agent="helper", private=True
+            thread, cluster=1, user="a4", ok=False, failure="misunderstanding", agent="helper", session=session
         )
     return seeded_app_both, w
 
@@ -208,7 +220,9 @@ def test_an_agent_finding_leaves_out_private_conversations_and_waits_for_a_propo
         "agent",
     )
     assert finding["metrics"]["conversations"] == 6 and finding["metrics"]["failure_people"] == 3
-    assert not any("private" in key for key in finding["evidence"])
+    assert sorted(finding["evidence"]) == sorted(
+        f"chat/h_{topic}_{person}" for topic in ("inv", "fc") for person in ("a1", "a2", "a3")
+    )
     assert finding["qualification"]["qualifies"] is True
     assert finding["qualification"]["instructions"] == "inline"
 
@@ -220,11 +234,17 @@ def test_an_agent_finding_leaves_out_private_conversations_and_waits_for_a_propo
         "INSERT INTO improvement_proposal_evidence (id, proposal_id, evidence_kind, evidence_key, source, thread_id) "
         "VALUES ('ev1', 'mem1', 'signal', 'k1', 'chat', 'h_fc_a2')"
     )
+    for i in range(4):
+        conversation_by_a5 = f"h_a5_{i}"
+        w.conversation(conversation_by_a5, cluster=2, user="a5", ok=False, failure="quality_issue", days_ago=1)
+        w._exec("UPDATE session_facets SET agent_id = 'helper' WHERE thread_id = :t", t=conversation_by_a5)
+        w._exec("INSERT INTO chat_sessions (id, user_email, surface) VALUES (:t, 'a5@x', 'web')", t=conversation_by_a5)
     _run(NOW + timedelta(days=1))
     held = client.get(ROOT, params={"agent_id": "helper"}, headers=admin).json()["findings"][0]
     assert held["metrics"] == finding["metrics"]
     assert held["qualification"]["qualifies"] is False
     assert held["qualification"]["waiting_on"] == ["mem1"]
+    assert held["qualification"]["rules"]["many_people"] is False
 
     monkeypatch.setattr("app.api.admin_session_taxonomy_findings.agent_findings_on", lambda: False)
     assert client.get(ROOT, params={"level": "agent"}, headers=admin).json()["findings"] == []

@@ -1574,12 +1574,14 @@ workspace prompt, and not a deleted one. Design: spec
   `quality_issue`.
 - **Storage.** A row in `session_topic_findings` with `agent_id` set and
   `node_id` null (Alembic revision `*_agent_findings`), at most one open per
-  agent. `metrics` and `evidence` stay as detected, like a Topic Finding's,
-  and add the spread the qualifying rules read: `failure_topics`,
-  `failure_people` and `top_person_share`.
+  agent. `metrics` and `evidence` stay as detected, like a Topic Finding's;
+  `metrics` adds the spread at detection (`failure_topics`, `failure_people`,
+  `top_person_share`), and `evidence` holds at most three conversations from
+  any one person.
 - **Qualifying for an Instruction Proposal** (`qualification`, rechecked by
-  every run while the finding is open). Each rule is checked without an LLM
-  call:
+  every run while the finding is open, on that run's window, so a spread that
+  narrows to one person later stops qualifying). Each rule is checked without
+  an LLM call:
   1. *Across tasks*: the behavioural failures span at least `min_topics` (2)
      Topics, counting a Topic once it holds `min_failures_per_topic` (2).
   2. *Not already explained*: no knowledge, semantic-model, source-gap or

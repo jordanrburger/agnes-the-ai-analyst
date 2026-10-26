@@ -22,7 +22,9 @@ from src.session_analysis.agent_findings import (
     EditableInstructions,
     qualify,
 )
-from src.session_analysis.agent_findings import evaluate as evaluate_agents
+from src.session_analysis.agent_findings import (
+    evaluate as evaluate_agents,
+)
 from src.session_analysis.topic_findings import (
     EVIDENCE_SAMPLE,
     FINDING_KINDS,
@@ -127,16 +129,8 @@ def _run_agents(
             findings.hold(current["id"], window_end=now, now=now)
             counts["held"] += 1
             if current["status"] == "open":
-                detected = current["detected_at"]
-                qualification = _qualification(
-                    findings,
-                    agent_id,
-                    current["metrics"],
-                    since=current["window_start"],
-                    until=detected,
-                    now=now,
-                    cfg=cfg,
-                )
+                fresh = {key: value for key, value in holding[agent_id].items() if not key.startswith("_")}
+                qualification = _qualification(findings, agent_id, fresh, since=since, until=now, now=now, cfg=cfg)
                 findings.qualify(current["id"], qualification=qualification, now=now)
                 counts["qualified"] += int(qualification["qualifies"])
         elif action == "open":

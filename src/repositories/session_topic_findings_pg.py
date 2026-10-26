@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import uuid
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -15,7 +16,12 @@ from src.models.session_topic_findings import SessionTopicFinding
 from src.repositories.improvement_proposals_pg import OPEN_STATUSES as OPEN_PROPOSAL_STATUSES
 from src.repositories.memory_signals_pg import KNOWLEDGE_MISSING_KIND
 from src.repositories.session_taxonomy_pg import CURRENT_SIGNAL_SQL, HEALTH_LEVELS
-from src.session_analysis.agent_findings import AGENT_LEVEL, BEHAVIOURAL_FAILURE_TYPES, Cell
+from src.session_analysis.agent_findings import (
+    AGENT_LEVEL,
+    BEHAVIOURAL_FAILURE_TYPES,
+    PRIVACY_MAX_PERSON_SHARE,
+    Cell,
+)
 from src.session_analysis.topic_findings import (
     LIVE_STATUSES,
     LOW_SUCCESS,
@@ -108,8 +114,10 @@ _AGENT_CELLS = sa.text(
 )
 
 _AGENT_EVIDENCE = sa.text(
-    f"SELECT c.source, c.thread_id FROM ({_AGENT_CONV}) c WHERE c.agent_id = :agent_id AND c.behavioural "
-    "AND c.topic_id = ANY(:topic_ids) ORDER BY c.conversation_end DESC, c.source, c.thread_id LIMIT :limit"
+    "SELECT source, thread_id FROM (SELECT c.source, c.thread_id, c.conversation_end, row_number() OVER ("
+    "PARTITION BY c.user_id ORDER BY c.conversation_end DESC, c.source, c.thread_id) AS per_person "
+    f"FROM ({_AGENT_CONV}) c WHERE c.agent_id = :agent_id AND c.behavioural AND c.topic_id = ANY(:topic_ids)) e "
+    "WHERE e.per_person <= :per_person ORDER BY e.conversation_end DESC, e.source, e.thread_id LIMIT :limit"
 )
 
 _AGENT_EXPLAINED_BY = sa.text(
@@ -210,6 +218,7 @@ class SessionTopicFindingsPgRepository:
             "agent_id": agent_id,
             "topic_ids": list(topic_ids),
             "limit": limit,
+            "per_person": max(1, math.floor(limit * PRIVACY_MAX_PERSON_SHARE)),
             "behavioural": list(BEHAVIOURAL_FAILURE_TYPES),
         }
         with self._engine.connect() as conn:

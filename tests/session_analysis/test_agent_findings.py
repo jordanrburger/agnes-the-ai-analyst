@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+import pytest
+
+from src.personal_agent.provisioning import AGENT_INSTRUCTIONS as BUILT_IN
 from src.session_analysis.agent_findings import (
     AgentFindingThresholds,
     Cell,
@@ -72,6 +77,12 @@ def _metrics(**overrides):
     return {"failure_topics": 2, "failure_people": 4, "top_person_share": 0.25, **overrides}
 
 
+def test_one_person_just_above_a_third_never_qualifies():
+    above = qualify(_metrics(top_person_share=1334 / 4001), explained_by=[], instructions=INLINE, t=DEFAULTS)
+
+    assert above["rules"]["many_people"] is False
+
+
 def test_a_finding_qualifies_only_when_every_rule_holds():
     ok = qualify(_metrics(), explained_by=[], instructions=INLINE, t=DEFAULTS)
     assert ok["qualifies"] and ok["instructions"] == "inline"
@@ -96,3 +107,29 @@ def test_one_persons_behaviour_never_qualifies_even_under_loosened_thresholds():
     assert not dominant["qualifies"] and dominant["rules"]["many_people"] is False
     assert not two_people["qualifies"] and two_people["rules"]["many_people"] is False
     assert not one_topic["qualifies"]
+
+
+@pytest.mark.parametrize(
+    ("agent", "mode", "personal", "expected"),
+    [
+        (None, "editor", False, EditableInstructions(None, "agent_missing")),
+        ({"deleted_at": "2026-10-01"}, "editor", False, EditableInstructions(None, "agent_missing")),
+        ({"is_default": True}, "editor", False, EditableInstructions(None, "default_agent")),
+        ({"system_prompt": "Be brief."}, "mystery", False, EditableInstructions(None, "unknown_source")),
+        ({"system_prompt": BUILT_IN}, "editor", True, EditableInstructions(None, "personal_agent_built_in")),
+        ({"system_prompt": "Ask for the period first."}, "editor", True, EditableInstructions("inline")),
+        ({"system_prompt": ""}, "editor", False, EditableInstructions("inline")),
+        ({"system_prompt": ""}, "artifact", False, EditableInstructions("artifact")),
+        ({"system_prompt": ""}, "git", False, EditableInstructions("git")),
+    ],
+)
+def test_which_agents_have_instructions_the_loop_can_edit(monkeypatch, agent, mode, personal, expected):
+    from app.worker import kinds_session_topic_findings as job
+
+    monkeypatch.setattr(job, "agents_repo", lambda: SimpleNamespace(get_by_id=lambda _id: agent))
+    monkeypatch.setattr(
+        job, "agent_prompt_bindings_repo", lambda: SimpleNamespace(get=lambda _id: {"source_mode": mode})
+    )
+    monkeypatch.setattr("src.personal_agent.provisioning.is_personal_agent", lambda _id: personal)
+
+    assert job.editable_instructions("a1") == expected

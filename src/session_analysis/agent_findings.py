@@ -107,7 +107,8 @@ def low_success(metrics: dict[str, Any] | None, t: AgentFindingThresholds) -> bo
         return False
     if metrics["conversations"] < t.min_conversations or metrics["users"] < t.min_users:
         return False
-    return metrics["gap_points"] + 1e-9 >= t.gap_points and metrics["behavioral_share"] + 1e-9 >= t.min_behavioral_share
+    gap = (metrics["instance_success_rate"] - metrics["success_rate"]) * 100
+    return gap + 1e-9 >= t.gap_points and metrics["behavioral_share"] + 1e-9 >= t.min_behavioral_share
 
 
 def spread(metrics: dict[str, Any], t: AgentFindingThresholds) -> dict[str, Any]:
@@ -118,7 +119,7 @@ def spread(metrics: dict[str, Any], t: AgentFindingThresholds) -> dict[str, Any]
     return {
         "failure_topics": sum(1 for n in topics.values() if n >= t.min_failures_per_topic),
         "failure_people": len(named),
-        "top_person_share": round(max(people.values()) / total, 3) if total else None,
+        "top_person_share": max(people.values()) / total if total else None,
     }
 
 
