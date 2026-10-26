@@ -794,7 +794,9 @@ describe('ArtifactsFiltersPage', () => {
       await screen.findByText('Board pack')
       await user.click(screen.getByRole('button', { name: 'Actions for Board pack' }))
       await user.click(await screen.findByRole('menuitem', { name: 'Edit' }))
-      await waitFor(() => expect(assign.mock.calls.at(-1)?.[0]).toMatch(/^\/artifacts\/d9\?return=.*&edit=1$/))
+      await waitFor(() =>
+        expect(assign.mock.calls.at(-1)?.[0]).toMatch(/^\/artifacts\/d9\?return=.*&edit=1$/),
+      )
     })
 
     it('offers no Edit with the web editor off, on a final artifact or without edit rights', async () => {
@@ -816,7 +818,7 @@ describe('ArtifactsFiltersPage', () => {
     })
 
     it('offers no Edit for a draft that has no version yet', async () => {
-      const { user } = mountEditable(true, [{ ...EDITABLE, head_version: null }])
+      const { user } = mountEditable(true, [{ ...EDITABLE, head_version: null } as typeof EDITABLE])
       await screen.findByText('Board pack')
       await user.click(screen.getByRole('button', { name: 'Actions for Board pack' }))
       await screen.findByRole('menuitem', { name: 'Open settings' })
@@ -829,7 +831,9 @@ describe('ArtifactsFiltersPage', () => {
       await user.keyboard('{Shift>}')
       await user.click(title)
       await user.keyboard('{/Shift}')
-      await waitFor(() => expect(assign.mock.calls.at(-1)?.[0]).toMatch(/^\/artifacts\/d9\?return=.*&edit=1$/))
+      await waitFor(() =>
+        expect(assign.mock.calls.at(-1)?.[0]).toMatch(/^\/artifacts\/d9\?return=.*&edit=1$/),
+      )
       await user.keyboard('{Alt>}')
       await user.click(title)
       await user.keyboard('{/Alt}')
