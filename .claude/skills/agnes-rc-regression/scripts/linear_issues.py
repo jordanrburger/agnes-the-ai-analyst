@@ -80,6 +80,10 @@ def labels_of(finding: dict) -> list[str]:
     return ["Bug", "Fix", area]
 
 
+def shown(value) -> str:
+    return "<withheld: secret-like>" if find_secrets(str(value)) else str(value)
+
+
 def evidence_paths(run: Path, finding: dict) -> list[str]:
     charter = finding["charter"]
     charter_dir = run / charter
@@ -92,13 +96,13 @@ def evidence_paths(run: Path, finding: dict) -> list[str]:
     for raw in finding.get("evidence") or []:
         if Path(raw).is_absolute():
             if not Path(raw).resolve().is_relative_to(root):
-                print(f"{finding['id']}: evidence path outside {charter}/ ignored: {raw}", file=sys.stderr)
+                print(f"{finding['id']}: evidence path outside {charter}/ ignored: {shown(raw)}", file=sys.stderr)
                 continue
             raw = str(Path(raw).resolve().relative_to(run.resolve()))
         rel = raw if raw.startswith(f"{charter}/") else f"{charter}/{raw}"
         candidate = run / rel
         if candidate.is_symlink() or not candidate.resolve().is_relative_to(root):
-            print(f"{finding['id']}: evidence path outside {charter}/ ignored: {raw}", file=sys.stderr)
+            print(f"{finding['id']}: evidence path outside {charter}/ ignored: {shown(raw)}", file=sys.stderr)
             continue
         paths.append(rel)
     return paths
@@ -115,12 +119,12 @@ def build_zip(run: Path, out: Path, name: str, rel_paths: list[str]) -> Path | N
     packed = [p for p in rel_paths if (run / p).is_file() and is_archive(run / p)]
     if packed:
         print(
-            f"{name}: compressed evidence left out, extract and attach it by hand after a scan: {packed}",
+            f"{name}: compressed evidence left out, extract and attach it by hand after a scan: {shown(packed)}",
             file=sys.stderr,
         )
     missing = [p for p in rel_paths if p not in existing and p not in packed]
     if missing:
-        print(f"{name}: evidence files missing, not attached: {missing}", file=sys.stderr)
+        print(f"{name}: evidence files missing, not attached: {shown(missing)}", file=sys.stderr)
     if not existing:
         return None
     target = out / f"{name}-evidence.zip"
@@ -535,9 +539,9 @@ def secret_hits(paths: list[Path]) -> list[str]:
     for path in paths:
         if path.suffix == ".zip":
             with zipfile.ZipFile(path) as archive:
-                for name in archive.namelist():
-                    if find_secrets(archive.read(name).decode("utf-8", "replace")):
-                        hits.append(f"{path.name}:{name}")
+                for index, name in enumerate(archive.namelist()):
+                    if find_secrets(name) or find_secrets(archive.read(name).decode("utf-8", "replace")):
+                        hits.append(f"{path.name}:member {index}")
         elif find_secrets(path.read_text()):
             hits.append(path.name)
     return hits
