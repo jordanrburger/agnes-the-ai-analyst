@@ -37,7 +37,15 @@ SYSTEM_PROMPT = (
     "rgb() or style, class, href, script, image, use or foreignObject. No comments, no XML declaration, no DOCTYPE, "
     'no entities other than &amp; &lt; &gt;. Numbers are plain decimals. Start with <svg xmlns="http://www.w3.org/2000/svg" '
     'viewBox="0 0 760 H"> and write nothing outside the SVG. If the request cannot be drawn, put the reason in '
-    "`reply` and leave `caption` and `svg` empty."
+    "`reply` and leave `caption` and `svg` empty. When the request asks for a picture, illustration or painting in an "
+    "artistic style (watercolour, oil, sketch and so on), draw a simple flat illustration of the subject that keeps "
+    "all the drawing rules above (pastel fills, few shapes, no more than about 40 elements), and say in one "
+    "sentence in `reply` that the editor draws simple flat pictures, not paintings."
+)
+
+REPAIR_NOTE = (
+    "\n\n<previous_answer_refused>\nYour previous answer was refused: {reason}. Answer again with a simpler, valid "
+    "drawing that keeps to all the drawing rules.\n</previous_answer_refused>"
 )
 
 OUTPUT_SCHEMA: dict = {
@@ -76,7 +84,10 @@ def _parse(result: Any) -> tuple[str, str, str]:
     try:
         figure = diagram_svg.build_figure(caption, svg)
     except diagram_svg.DiagramRejected as exc:
-        raise ProposalRejected(f"the diagram was refused: {exc}") from None
+        refused = ProposalRejected(f"the diagram was refused: {exc}")
+        refused.repairable = True  # type: ignore[attr-defined]
+        refused.reason = str(exc)  # type: ignore[attr-defined]
+        raise refused from None
     return reply, figure, caption
 
 
@@ -116,37 +127,57 @@ def generate(
         request = SELECTION_REQUEST
     extractor, model = core._model_client()
     prompt = build_prompt(request, selection, context_markdown)
-    bound = spend.reservation_bound(
-        model,
-        core.encoded_size(SYSTEM_PROMPT, OUTPUT_SCHEMA, prompt),
-        spend.worst_case_output_tokens(extractor, MAX_OUTPUT_TOKENS, MAX_ATTEMPTS),
-        spend.max_attempts(extractor, MAX_ATTEMPTS),
-    )
-    result, detail = core.run_turn(
-        svc,
-        user_id=user_id,
-        working_copy_id=working_copy_id,
-        extractor=extractor,
-        model=model,
-        bound=bound,
-        system=SYSTEM_PROMPT,
-        prompt=prompt,
-        schema=OUTPUT_SCHEMA,
-        schema_name="editor_assistant_diagram",
-        max_output_tokens=MAX_OUTPUT_TOKENS,
-        action=ACTION,
-        from_comment=False,
-        followup=False,
-        timeout_s=TIMEOUT_SECONDS,
-        call_attempts=MAX_ATTEMPTS,
-    )
+
+    def turn(turn_prompt: str) -> tuple[Any, dict]:
+        bound = spend.reservation_bound(
+            model,
+            core.encoded_size(SYSTEM_PROMPT, OUTPUT_SCHEMA, turn_prompt),
+            spend.worst_case_output_tokens(extractor, MAX_OUTPUT_TOKENS, MAX_ATTEMPTS),
+            spend.max_attempts(extractor, MAX_ATTEMPTS),
+        )
+        return core.run_turn(
+            svc,
+            user_id=user_id,
+            working_copy_id=working_copy_id,
+            extractor=extractor,
+            model=model,
+            bound=bound,
+            system=SYSTEM_PROMPT,
+            prompt=turn_prompt,
+            schema=OUTPUT_SCHEMA,
+            schema_name="editor_assistant_diagram",
+            max_output_tokens=MAX_OUTPUT_TOKENS,
+            action=ACTION,
+            from_comment=False,
+            followup=False,
+            timeout_s=TIMEOUT_SECONDS,
+            call_attempts=MAX_ATTEMPTS,
+        )
+
+    result, detail = turn(prompt)
     try:
         reply, figure, _caption = _parse(result)
-    except ProposalRejected as exc:
-        core._emit_assist(
-            row, user_id, detail["turn_id"], ACTION, False, "invalid", routing_turn_id=routing_turn_id, routed=routed
-        )
-        raise core.rejection(exc, detail, model) from None
+    except ProposalRejected as first:
+        failure: ProposalRejected | None = first
+        if getattr(first, "repairable", False):
+            result, detail = turn(prompt + REPAIR_NOTE.format(reason=first.reason))  # type: ignore[attr-defined]
+            try:
+                reply, figure, _caption = _parse(result)
+                failure = None
+            except ProposalRejected as second:
+                failure = second
+        if failure is not None:
+            core._emit_assist(
+                row,
+                user_id,
+                detail["turn_id"],
+                ACTION,
+                False,
+                "invalid",
+                routing_turn_id=routing_turn_id,
+                routed=routed,
+            )
+            raise core.rejection(failure, detail, model) from None
     if figure:
         core.record_proposal(
             row, user_id, detail["turn_id"], ACTION, False, routing_turn_id=routing_turn_id, routed=routed

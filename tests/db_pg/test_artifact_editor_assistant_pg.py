@@ -1161,6 +1161,43 @@ def test_a_hostile_diagram_is_refused_but_charged_and_is_not_a_proposal(env, svg
     )
 
 
+BROKEN_SVG = DIAGRAM_SVG.replace('fill="#dbeafe"', 'fill="#dbeafe" fill="#fff"')
+
+
+def _scripted(env, *answers):
+    extractor = FakeExtractor(answers[0])
+    extractor.during = lambda: setattr(extractor, "result", answers[min(extractor.calls, len(answers)) - 1])
+    env["holder"]["extractor"] = extractor
+    return extractor
+
+
+def test_a_malformed_diagram_is_repaired_by_one_more_turn(env):
+    extractor = _scripted(
+        env,
+        {"reply": "Drew it.", "caption": "Cap", "svg": BROKEN_SVG},
+        {"reply": "Drew it.", "caption": "Cap", "svg": DIAGRAM_SVG},
+    )
+    answer = _draw(env)
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["figure_html"].startswith("<figure")
+    assert extractor.calls == 2 and "previous answer was refused" in extractor.prompts[1]
+    assert "previous answer was refused" not in extractor.prompts[0]
+
+
+def test_a_diagram_refused_twice_raises_after_exactly_two_calls(env):
+    extractor = _scripted(env, {"reply": "Drew it.", "caption": "Cap", "svg": BROKEN_SVG})
+    answer = _draw(env)
+    assert answer.status_code == 422
+    assert extractor.calls == 2
+
+
+def test_a_deliberate_empty_drawing_is_not_repaired(env):
+    extractor = _scripted(env, {"reply": "Cannot draw that.", "caption": "", "svg": ""})
+    answer = _draw(env)
+    assert answer.status_code == 200 and answer.json()["figure_html"] == ""
+    assert extractor.calls == 1
+
+
 def test_turning_the_editor_off_during_a_drawing_keeps_the_turn_id_and_the_charge(env, switches):
     def flip():
         switches["artifact_web_editor"] = False
