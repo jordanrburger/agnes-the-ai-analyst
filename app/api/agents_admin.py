@@ -56,6 +56,7 @@ from app.services.agent_activity import RunStates
 from app.services.agent_attention_notify import resolve_schedule_attention
 from app.services.journey import mark_journey
 from app.services.library_sharing import withdraw_pending_shares
+from src.agent_instruction_history import RevisionMeta
 from src.agent_tool_preflight import run_start_toolset, tools_unavailable_to_caller
 from src.corporate_memory.explicit_capture import SuggestRefused, suggest_memory_note
 from src.corporate_memory.notebook import notebook_reader, notebook_scope
@@ -1086,6 +1087,7 @@ async def create_agent(
                 knowledge=json.dumps(payload.knowledge) if payload.knowledge is not None else None,
                 plugins=json.dumps(payload.plugins) if payload.plugins is not None else None,
                 surfaces=json.dumps(payload.surfaces) if payload.surfaces is not None else None,
+                revision=RevisionMeta(by=user["id"]),
             )
             break
         except (duckdb.ConstraintException, duckdb.TransactionException, sa_exc.IntegrityError):
@@ -2033,7 +2035,7 @@ async def update_agent(
         )
 
     if updates:
-        agents_repo().update(agent_id, **updates)
+        agents_repo().update(agent_id, revision=RevisionMeta(by=user["id"]), **updates)
         _audit(user["id"], "agent.update", agent_id, {"fields": sorted(updates)})
         if updates.get("memory_write_mode") and before.get("is_default") and use_pg():
             from app.chat.user_memory import set_personal_mode

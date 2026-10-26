@@ -8,7 +8,8 @@
     "0394_assist_turn_outcome",
     "0395_assist_followup",
     "0396_orphan_resource_grants",
-    "0397_session_topic_findings"
+    "0397_session_topic_findings",
+    "0398_agent_instruction_revisions"
   ],
-  "stamp": "0398_agent_max_run_minutes"
+  "stamp": "0399_agent_max_run_minutes"
 }

@@ -5,8 +5,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0398_agent_max_run_minutes"
-down_revision: str | Sequence[str] | None = "0397_session_topic_findings"
+revision: str = "0399_agent_max_run_minutes"
+down_revision: str | Sequence[str] | None = "0398_agent_instruction_revisions"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
