@@ -1172,8 +1172,8 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   memory proposal shows its Topic and, when people there keep teaching the
   assistant, says so for the reviewer. `agnes admin session-analysis
   findings list` lists them with sample conversations; its `--node` takes a
-  shortened node id only while the Conversation Taxonomy is turned on, and a
-  full node id either way.
+  shortened node id only while **Show the Conversation Taxonomy on the page**
+  is turned on, and a full node id either way.
 
 ### Hide weak search results
 
