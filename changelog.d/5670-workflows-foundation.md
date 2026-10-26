@@ -20,6 +20,6 @@
 ### Internal
 - New Postgres tables for workflow definitions, activations, runs, invocations,
   approvals, receipts, budget reservations and cross-run event keys (Alembic
-  `0402_agent_workflows`), with PG-only repositories and
+  `0403_agent_workflows`), with PG-only repositories and
   `ArtifactsService` accepting a callback that writes a typed row in the version's
   own transaction. ADR 0016.

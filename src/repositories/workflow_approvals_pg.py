@@ -177,7 +177,7 @@ class WorkflowApprovalsPgRepository:
             conn.execute(
                 sa.text(
                     "SELECT 1 FROM workflow_deputies d JOIN workflow_runs r ON r.artifact_id = d.artifact_id "
-                    "WHERE r.id = :root AND d.deputy_user_id = :user AND (d.ends_at IS NULL OR d.ends_at > :now)"
+                    "WHERE r.id = :root AND d.deputy_user_id = :user AND d.ends_at > :now"
                 ),
                 {"root": approval["root_run_id"], "user": user_id, "now": now},
             ).first()
@@ -214,7 +214,7 @@ class WorkflowApprovalsPgRepository:
                     "AND a.policy = 'person' AND a.expires_at > :now AND (a.assignee_user_id = :user OR "
                     "(a.owner_routed AND (w.owner_user_id = :user OR EXISTS (SELECT 1 FROM workflow_deputies d "
                     "WHERE d.artifact_id = w.artifact_id AND d.deputy_user_id = :user "
-                    "AND (d.ends_at IS NULL OR d.ends_at > :now))))) ORDER BY a.created_at LIMIT :limit"
+                    "AND d.ends_at > :now)))) ORDER BY a.created_at LIMIT :limit"
                 ),
                 {"user": user_id, "now": now, "limit": limit},
             ).mappings()

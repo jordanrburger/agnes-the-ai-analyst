@@ -91,6 +91,8 @@ def _nested_loop_limit(d: dict) -> None:
         (lambda d: d["do"][0]["read"].update(call="slack.post_message"), "ambiguous_step"),
         (lambda d: d["do"][1]["assess"].update(profile={"sandbox_template": "big"}), "sandbox_template_not_allowed"),
         (lambda d: d.pop("goal"), "schema"),
+        (lambda d: _notify(d).update(retry={"max_attempts": 2}), "retry_not_allowed"),
+        (lambda d: d["do"][0]["read"].update(retry={"max_attempts": 9}), "schema"),
     ],
 )
 def test_each_rejection_class_is_reported_with_its_code(mutate, code):
@@ -190,3 +192,11 @@ def test_a_pathologically_deep_definition_is_refused_instead_of_crashing_the_val
     assert _codes(deep) == ["too_deep"]
     with pytest.raises(DefinitionParseError):
         parse_definition_text("a: " + "[" * 100000 + "]" * 100000)
+
+
+def test_an_agent_or_read_step_may_retry_with_a_bounded_policy():
+    raw = _base()
+    raw["do"][0]["read"]["retry"] = {"max_attempts": 3}
+    result = validate_definition(raw)
+    assert result.valid
+    assert result.normalized["do"][0]["read"]["retry"] == {"max_attempts": 3, "backoff_seconds": 0}

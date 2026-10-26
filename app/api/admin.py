@@ -6608,6 +6608,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "features": {
+        "access_policy_remote_surfaces": {
+            "kind": "bool",
+            "default": _flag_default("features", "access_policy_remote_surfaces", False),
+            "hint": (
+                "Access policies on Preview data and `agnes snapshot create` for live (remote) tables: a "
+                "policied BigQuery or Databricks table is read through the same policied execution "
+                "`agnes query` uses, and a snapshot estimate with `from_query` prices that statement. OFF refuses "
+                "a non-admin's preview or snapshot of a policied live table, as before."
+            ),
+        },
         "quiet_telemetry": {
             "kind": "bool",
             "default": _flag_default("features", "quiet_telemetry", False),
@@ -6887,6 +6897,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Read on every request."
             ),
         },
+        "marketplace_manifest_dir": {
+            "kind": "bool",
+            "default": _flag_default("features", "marketplace_manifest_dir", False),
+            "hint": (
+                "Marketplace manifest folder: a registered marketplace can name manifest_dir, "
+                "a folder of its repository whose .claude-plugin/marketplace.json Agnes reads "
+                "instead of the root one. OFF by default. Off: the API refuses to set it and "
+                "a marketplace with a stored value serves none of its plugins until it syncs "
+                "from the root manifest. Read at every sync and request."
+            ),
+        },
         "chat_stream_block_sealing": {
             "kind": "bool",
             "default": _flag_default("features", "chat_stream_block_sealing", True),
@@ -6995,6 +7016,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "on DuckDB. Hides UI only: /api/issues/* keeps serving, so a "
                 "report already filed stays visible to its author and to admins "
                 "via the API."
+            ),
+        },
+        "data_app_discuss_chat_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "data_app_discuss_chat_enabled", False),
+            "hint": (
+                'The "Discuss in Agnes" header menu item on a data app\'s detail '
+                "page and the matching data-app-discuss chat profile. OFF by "
+                "default: new agent behavior on an existing managed surface."
             ),
         },
         "issue_reply_follow_up": {

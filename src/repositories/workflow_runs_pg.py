@@ -60,6 +60,7 @@ class WorkflowRunsPgRepository:
         trigger_key: str | None,
         mode: str = "live",
         budget_cap_usd: Decimal | None = None,
+        seeded_from_run_id: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
         run_id = new_id("wfr")
         try:
@@ -68,9 +69,9 @@ class WorkflowRunsPgRepository:
                 conn.execute(
                     sa.text(
                         "INSERT INTO workflow_runs (id, root_run_id, depth, artifact_id, activation_id, owner_user_id, "
-                        "initiator_user_id, mode, trigger_kind, trigger_key, authority_epoch, budget_cap_usd) "
-                        "VALUES (:id, :id, 0, :artifact_id, :activation_id, :owner, :initiator, :mode, :kind, :key, "
-                        ":epoch, :cap)"
+                        "initiator_user_id, mode, trigger_kind, trigger_key, authority_epoch, budget_cap_usd, "
+                        "seeded_from_run_id) VALUES (:id, :id, 0, :artifact_id, :activation_id, :owner, :initiator, "
+                        ":mode, :kind, :key, :epoch, :cap, :seeded)"
                     ),
                     {
                         "id": run_id,
@@ -83,6 +84,7 @@ class WorkflowRunsPgRepository:
                         "key": trigger_key,
                         "epoch": activation["authority_epoch"],
                         "cap": budget_cap_usd,
+                        "seeded": seeded_from_run_id,
                     },
                 )
         except IntegrityError:
@@ -226,15 +228,25 @@ class WorkflowRunsPgRepository:
             )
         return int(result.rowcount or 0)
 
-    def ensure_step_run(self, run_id: str, step_path: str, branch: str = "", iteration: int = 0) -> dict[str, Any]:
+    def ensure_step_run(
+        self, run_id: str, step_path: str, branch: str = "", iteration: int = 0, max_attempts: int = 1
+    ) -> dict[str, Any]:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "INSERT INTO workflow_step_runs (id, run_id, step_path, branch, iteration) "
-                    "VALUES (:id, :run, :path, :branch, :iteration) "
+                    "INSERT INTO workflow_step_runs (id, run_id, step_path, invocation_key, branch, iteration, max_attempts) "
+                    "VALUES (:id, :run, :path, :key, :branch, :iteration, :max_attempts) "
                     "ON CONFLICT (run_id, step_path, branch, iteration) DO NOTHING"
                 ),
-                {"id": new_id("wfs"), "run": run_id, "path": step_path, "branch": branch, "iteration": iteration},
+                {
+                    "id": new_id("wfs"),
+                    "run": run_id,
+                    "path": step_path,
+                    "key": f"{step_path}#{branch}#{iteration}",
+                    "branch": branch,
+                    "iteration": iteration,
+                    "max_attempts": max_attempts,
+                },
             )
             row = (
                 conn.execute(
@@ -281,3 +293,37 @@ class WorkflowRunsPgRepository:
                 .mappings()
                 .first()
             )
+
+    def begin_step_attempt(self, step_run_id: str) -> int | None:
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    "UPDATE workflow_step_runs SET attempts = attempts + 1, state = 'running', "
+                    "started_at = COALESCE(started_at, CURRENT_TIMESTAMP) "
+                    "WHERE id = :id AND finished_at IS NULL AND attempts < max_attempts RETURNING attempts"
+                ),
+                {"id": step_run_id},
+            ).first()
+        return int(row[0]) if row else None
+
+    def output_for(self, run_id: str, invocation_key: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT output FROM workflow_step_runs WHERE run_id = :run AND invocation_key = :key "
+                    "AND state = 'succeeded'"
+                ),
+                {"run": run_id, "key": invocation_key},
+            ).first()
+        return row[0] if row else None
+
+    def outputs_for(self, run_id: str) -> dict[str, Any]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT invocation_key, output FROM workflow_step_runs WHERE run_id = :run "
+                    "AND state = 'succeeded' AND output IS NOT NULL"
+                ),
+                {"run": run_id},
+            )
+            return {key: output for key, output in rows}

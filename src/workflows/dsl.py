@@ -9,6 +9,8 @@ MAX_DEFINITION_BYTES = 256 * 1024
 MAX_STEPS = 200
 MAX_CONTROL_DEPTH = 8
 MAX_DOCUMENT_DEPTH = 64
+MAX_RETRY_ATTEMPTS = 3
+MAX_RETRY_BACKOFF_SECONDS = 300
 MAX_FORK_BRANCHES = 8
 MAX_SWITCH_CASES = 16
 MAX_LOOP_ITERATIONS = 20
@@ -66,6 +68,7 @@ _STEP_BODY_KEYS = (
     "sandbox",
     "budget",
     "profile",
+    "retry",
     "digest",
 )
 
@@ -121,6 +124,14 @@ def workflow_json_schema() -> dict[str, Any]:
                 },
             },
             "profile": {"type": "object"},
+            "retry": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "max_attempts": {"type": "integer", "minimum": 1, "maximum": MAX_RETRY_ATTEMPTS},
+                    "backoff_seconds": {"type": "integer", "minimum": 0, "maximum": MAX_RETRY_BACKOFF_SECONDS},
+                },
+            },
             "do": step_list,
             "switch": {
                 "type": "array",

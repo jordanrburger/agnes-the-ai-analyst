@@ -226,9 +226,26 @@ class WorkflowDeputy(Base):
     granted_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
-    ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     __table_args__ = (Index("ix_workflow_deputies_user", "deputy_user_id"),)
+
+
+class WorkflowDeputyEvent(Base):
+    __tablename__ = "workflow_deputy_events"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("workflows.artifact_id", ondelete="CASCADE"))
+    deputy_user_id: Mapped[str] = mapped_column(String, nullable=False)
+    action: Mapped[str] = mapped_column(String, nullable=False)
+    run_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    detail: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    owner_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (Index("ix_workflow_deputy_events_artifact", "artifact_id", "at"),)
 
 
 class WorkflowRun(Base):
@@ -238,6 +255,7 @@ class WorkflowRun(Base):
     root_run_id: Mapped[str] = mapped_column(String, nullable=False)
     parent_run_id: Mapped[str | None] = mapped_column(String, nullable=True)
     parent_invocation_key: Mapped[str | None] = mapped_column(String, nullable=True)
+    seeded_from_run_id: Mapped[str | None] = mapped_column(String, nullable=True)
     depth: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     artifact_id: Mapped[str] = mapped_column(String, nullable=False)
     activation_id: Mapped[str] = mapped_column(
@@ -266,6 +284,9 @@ class WorkflowRun(Base):
         ),
         ForeignKeyConstraint(
             ["artifact_id"], ["workflows.artifact_id"], ondelete="RESTRICT", name="fk_workflow_runs_workflow"
+        ),
+        ForeignKeyConstraint(
+            ["seeded_from_run_id"], ["workflow_runs.id"], ondelete="SET NULL", name="fk_workflow_runs_seeded_from"
         ),
         Index(
             "uq_workflow_runs_child",
@@ -303,6 +324,9 @@ class WorkflowStepRun(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True)
     run_id: Mapped[str] = mapped_column(String, ForeignKey("workflow_runs.id", ondelete="CASCADE"), nullable=False)
     step_path: Mapped[str] = mapped_column(String, nullable=False)
+    invocation_key: Mapped[str] = mapped_column(String, nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    max_attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
     branch: Mapped[str] = mapped_column(String, nullable=False, server_default=text("''"))
     iteration: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     state: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'pending'"))
@@ -316,6 +340,8 @@ class WorkflowStepRun(Base):
 
     __table_args__ = (
         UniqueConstraint("run_id", "step_path", "branch", "iteration", name="uq_workflow_step_runs_identity"),
+        UniqueConstraint("run_id", "invocation_key", name="uq_workflow_step_runs_invocation"),
+        CheckConstraint("max_attempts BETWEEN 1 AND 3 AND attempts >= 0", name="ck_workflow_step_runs_attempts"),
         CheckConstraint(_in("state", STEP_STATES), name="ck_workflow_step_runs_state"),
         CheckConstraint("iteration >= 0", name="ck_workflow_step_runs_iteration"),
         Index("ix_workflow_step_runs_run", "run_id"),

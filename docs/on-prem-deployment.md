@@ -792,7 +792,9 @@ and `claude` on `PATH`, bootstraps the marketplace clone, and runs `diagnose`.
 The wheel comes from your server. **Its dependencies do not.** `install.sh`
 ends in a plain `uv tool install --force "$WHEEL"` or
 `python3 -m pip install --user --force-reinstall "$WHEEL"` — no `--no-deps`, no
-index pin — so the workstation resolves `duckdb`, `pyarrow`, `httpx`, `typer`,
+index pin (on an Intel Mac it only sets `UV_NO_BUILD_PACKAGE=cryptography` and
+`PIP_ONLY_BINARY=cryptography`, so `cryptography` comes as a wheel) — so the
+workstation resolves `duckdb`, `pyarrow`, `httpx`, `typer`,
 `anthropic`, `openai`, `mcp` and the rest from a package index. The same is
 true of `agnes self-upgrade`.
 

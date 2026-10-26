@@ -42,8 +42,10 @@ _SCHEDULE_CRON = re.compile(r"^cron ((?:\S+\s+){4}\S+)$")
 _BINDING_REF = re.compile(r"^\$bindings\.([a-z][a-z0-9_]*)$")
 
 _ALLOWED_KEYS: dict[str, frozenset[str]] = {
-    "agent": frozenset({"agent", "task", "tools", "input", "output_schema", "checks", "sandbox", "budget", "profile"}),
-    "call": frozenset({"call", "action", "input", "output_schema", "approval", "checks", "dedupe_by", "as"}),
+    "agent": frozenset(
+        {"agent", "task", "tools", "input", "output_schema", "checks", "sandbox", "budget", "profile", "retry"}
+    ),
+    "call": frozenset({"call", "action", "input", "output_schema", "approval", "checks", "dedupe_by", "as", "retry"}),
     "human": frozenset({"human", "task", "output_schema", "checks"}),
     "workflow": frozenset({"workflow", "digest", "input", "output_schema", "checks"}),
     "by": frozenset({"by", "scope", "source"}),
@@ -418,6 +420,8 @@ class _Walk:
         for key in ("sandbox", "budget"):
             if key in body:
                 out[key] = copy.deepcopy(body[key])
+        if "retry" in body:
+            out["retry"] = {"max_attempts": 1, "backoff_seconds": 0, **body["retry"]}
         if "profile" in body:
             self.profile(body["profile"], slug, path, out)
         self.common(body, out, path, scope)
@@ -467,6 +471,15 @@ class _Walk:
             self.check_expression(body["dedupe_by"], scope, f"{path}.dedupe_by")
             out["dedupe_by"] = body["dedupe_by"]
         out["approval"] = self.approval(contract, body.get("approval"), path)
+        if "retry" in body:
+            if contract.effect == "write":
+                self.error(
+                    "retry_not_allowed",
+                    f"{path}.retry",
+                    f"{tool!r} writes outside; a write is never retried by the workflow, only by its contract's own rules",
+                )
+            else:
+                out["retry"] = {"max_attempts": 1, "backoff_seconds": 0, **body["retry"]}
         if contract.effect == "write":
             self.write_calls.append((tool, out["input"]))
         else:

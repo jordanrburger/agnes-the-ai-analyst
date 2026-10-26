@@ -50,6 +50,7 @@ Serverless Workflow 1.0 so import and export can follow.
 | `do` | An ordered list of `{name: body}` steps; names are unique and become references |
 | step `agent` | A named agent works on a `task` with read-only `tools`, a typed `output_schema`, an optional `profile` and `sandbox` |
 | step `call` | One outside action from the action contract registry, with `input` and an `approval` policy; `action` is accepted as an alias |
+| step `retry` | On an agent step or a read-only call: `max_attempts` (1 to 3, default 1) and `backoff_seconds` (0 to 300). A failed attempt is stored as an attempt of the same step, not a new invocation; a write is never retried by the workflow |
 | step `human` | A named person answers |
 | step `workflow` | Another workflow of the same owner, pinned by `digest` |
 | step `by` | Dedupe by a business-event key (`by`, `scope: workflow`) |
@@ -107,7 +108,7 @@ unknown outcome that a person or a reconciliation settles.
 
 ## Contracts of the data model
 
-The tables exist in one Alembic revision (`0402_agent_workflows`); the engine,
+The tables exist in one Alembic revision (`0403_agent_workflows`); the engine,
 approval, consent and activation surfaces that use them arrive in later
 releases. The rules below are what those releases rely on and what the
 repositories already enforce.
@@ -182,7 +183,8 @@ repositories already enforce.
 | Budget | Advisory lock per root run |
 | Version, workflow, artifact | A version that was ever activated is never deleted; a workflow that was activated is never purged; trashing only pauses |
 | Runs | Retained as evidence; deleting a root run removes its whole tree (steps, invocations, attempts, receipts, approvals, reservations) by cascade. The retention period is a setting of the engine release |
-| Consents, deputies | Deleted with an unactivated workflow; a revoked consent stays as a row |
+| Consents, deputies | Deleted with an unactivated workflow; a revoked consent stays as a row. A deputy grant always has an end date; every deputy operation is stored with the deputy's identity and the owner is notified |
+| Debugging one step | A run may name `seeded_from_run_id`; the saved outputs of its steps are read by `(run, invocation key)` so a later test run can start at one step (the engine part comes later) |
 
 ## Not built yet
 

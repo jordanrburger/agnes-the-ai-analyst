@@ -114,7 +114,7 @@ class WorkflowAuthorityPgRepository:
             return [dict(r) for r in rows]
 
     def set_deputy(
-        self, artifact_id: str, deputy_user_id: str, granted_by: str | None, ends_at: datetime | None
+        self, artifact_id: str, deputy_user_id: str, granted_by: str | None, ends_at: datetime
     ) -> dict[str, Any]:
         with self._engine.begin() as conn:
             row = (
@@ -144,8 +144,7 @@ class WorkflowAuthorityPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT * FROM workflow_deputies WHERE artifact_id = :a AND (ends_at IS NULL OR ends_at > :now) "
-                    "ORDER BY granted_at"
+                    "SELECT * FROM workflow_deputies WHERE artifact_id = :a AND ends_at > :now ORDER BY granted_at"
                 ),
                 {"a": artifact_id, "now": now},
             ).mappings()
@@ -157,8 +156,44 @@ class WorkflowAuthorityPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT 1 FROM workflow_deputies WHERE artifact_id = :a AND deputy_user_id = :d "
-                        "AND (ends_at IS NULL OR ends_at > :now)"
+                        "AND ends_at > :now"
                     ),
                     {"a": artifact_id, "d": user_id, "now": now},
                 ).first()
             )
+
+    def record_deputy_event(
+        self, *, artifact_id: str, deputy_user_id: str, action: str, run_id: str | None, detail: dict[str, Any]
+    ) -> str:
+        event_id = new_id("wfe")
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO workflow_deputy_events (id, artifact_id, deputy_user_id, action, run_id, detail) "
+                    "VALUES (:id, :a, :d, :action, :run, CAST(:detail AS jsonb))"
+                ),
+                {
+                    "id": event_id,
+                    "a": artifact_id,
+                    "d": deputy_user_id,
+                    "action": action,
+                    "run": run_id,
+                    "detail": json.dumps(detail),
+                },
+            )
+        return event_id
+
+    def mark_owner_notified(self, event_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE workflow_deputy_events SET owner_notified_at = CURRENT_TIMESTAMP WHERE id = :id"),
+                {"id": event_id},
+            )
+
+    def deputy_events(self, artifact_id: str, limit: int = 100) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT * FROM workflow_deputy_events WHERE artifact_id = :a ORDER BY at DESC LIMIT :limit"),
+                {"a": artifact_id, "limit": limit},
+            ).mappings()
+            return [dict(r) for r in rows]

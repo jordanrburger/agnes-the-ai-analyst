@@ -1,7 +1,7 @@
 """Agentic workflows: definitions, activations, runs, approvals, receipts
 
-Revision ID: 0402_agent_workflows
-Revises: 0401_open_counts_for_every_item
+Revision ID: 0403_agent_workflows
+Revises: 0402_marketplace_manifest_dir
 Create Date: 2026-10-26
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0402_agent_workflows"
-down_revision: str | Sequence[str] | None = "0401_open_counts_for_every_item"
+revision: str = "0403_agent_workflows"
+down_revision: str | Sequence[str] | None = "0402_marketplace_manifest_dir"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -94,12 +94,28 @@ def upgrade() -> None:
         sa.Column(
             "granted_at", sa.DateTime(timezone=True), server_default=sa.text("CURRENT_TIMESTAMP"), nullable=False
         ),
-        sa.Column("ends_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("ends_at", sa.DateTime(timezone=True), nullable=False),
         sa.ForeignKeyConstraint(["artifact_id"], ["workflows.artifact_id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["deputy_user_id"], ["users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("artifact_id", "deputy_user_id"),
     )
     op.create_index("ix_workflow_deputies_user", "workflow_deputies", ["deputy_user_id"], unique=False)
+    op.create_table(
+        "workflow_deputy_events",
+        sa.Column("id", sa.String(), nullable=False),
+        sa.Column("artifact_id", sa.String(), nullable=False),
+        sa.Column("deputy_user_id", sa.String(), nullable=False),
+        sa.Column("action", sa.String(), nullable=False),
+        sa.Column("run_id", sa.String(), nullable=True),
+        sa.Column(
+            "detail", postgresql.JSONB(astext_type=sa.Text()), server_default=sa.text("'{}'::jsonb"), nullable=False
+        ),
+        sa.Column("owner_notified_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("at", sa.DateTime(timezone=True), server_default=sa.text("CURRENT_TIMESTAMP"), nullable=False),
+        sa.ForeignKeyConstraint(["artifact_id"], ["workflows.artifact_id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+    )
+    op.create_index("ix_workflow_deputy_events_artifact", "workflow_deputy_events", ["artifact_id", "at"], unique=False)
     op.create_table(
         "workflow_event_keys",
         sa.Column("artifact_id", sa.String(), nullable=False),
@@ -206,6 +222,7 @@ def upgrade() -> None:
         sa.Column("root_run_id", sa.String(), nullable=False),
         sa.Column("parent_run_id", sa.String(), nullable=True),
         sa.Column("parent_invocation_key", sa.String(), nullable=True),
+        sa.Column("seeded_from_run_id", sa.String(), nullable=True),
         sa.Column("depth", sa.Integer(), server_default=sa.text("0"), nullable=False),
         sa.Column("artifact_id", sa.String(), nullable=False),
         sa.Column("activation_id", sa.String(), nullable=False),
@@ -247,6 +264,9 @@ def upgrade() -> None:
         ),
         sa.ForeignKeyConstraint(
             ["root_run_id"], ["workflow_runs.id"], name="fk_workflow_runs_root", ondelete="CASCADE"
+        ),
+        sa.ForeignKeyConstraint(
+            ["seeded_from_run_id"], ["workflow_runs.id"], name="fk_workflow_runs_seeded_from", ondelete="SET NULL"
         ),
         sa.PrimaryKeyConstraint("id"),
     )
@@ -294,6 +314,9 @@ def upgrade() -> None:
         sa.Column("id", sa.String(), nullable=False),
         sa.Column("run_id", sa.String(), nullable=False),
         sa.Column("step_path", sa.String(), nullable=False),
+        sa.Column("invocation_key", sa.String(), nullable=False),
+        sa.Column("attempts", sa.Integer(), server_default=sa.text("0"), nullable=False),
+        sa.Column("max_attempts", sa.Integer(), server_default=sa.text("1"), nullable=False),
         sa.Column("branch", sa.String(), server_default=sa.text("''"), nullable=False),
         sa.Column("iteration", sa.Integer(), server_default=sa.text("0"), nullable=False),
         sa.Column("state", sa.String(), server_default=sa.text("'pending'"), nullable=False),
@@ -309,8 +332,10 @@ def upgrade() -> None:
             name="ck_workflow_step_runs_state",
         ),
         sa.CheckConstraint("iteration >= 0", name="ck_workflow_step_runs_iteration"),
+        sa.CheckConstraint("max_attempts BETWEEN 1 AND 3 AND attempts >= 0", name="ck_workflow_step_runs_attempts"),
         sa.ForeignKeyConstraint(["run_id"], ["workflow_runs.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("run_id", "invocation_key", name="uq_workflow_step_runs_invocation"),
         sa.UniqueConstraint("run_id", "step_path", "branch", "iteration", name="uq_workflow_step_runs_identity"),
     )
     op.create_index(
@@ -532,6 +557,8 @@ def downgrade() -> None:
     op.drop_table("workflow_versions")
     op.drop_table("workflow_event_keys")
     op.drop_index("ix_workflow_deputies_user", table_name="workflow_deputies")
+    op.drop_index("ix_workflow_deputy_events_artifact", table_name="workflow_deputy_events")
+    op.drop_table("workflow_deputy_events")
     op.drop_table("workflow_deputies")
     op.drop_table("workflow_cursors")
     op.drop_index(

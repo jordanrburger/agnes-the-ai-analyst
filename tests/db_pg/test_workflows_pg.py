@@ -467,3 +467,28 @@ def test_nested_runs_are_deduplicated_per_parent_invocation_and_stop_at_depth_th
         current = child
     with pytest.raises(E.NestingTooDeep):
         runs.create_child_run(parent_run_id=current["id"], parent_invocation_key="k4", activation_id=activation["id"])
+
+
+def test_a_step_retries_as_attempts_a_deputy_event_notifies_the_owner_and_a_run_can_be_seeded(svc):
+    from unittest.mock import patch
+
+    from src.repositories import workflow_authority_repo, workflow_runs_repo
+    from src.workflows.deputy import record_deputy_operation
+
+    runs = workflow_runs_repo()
+    saved = _save(svc)
+    activation = _activate(saved)
+    source = _running_run(activation)
+    step = runs.ensure_step_run(source["id"], "do[0].read", max_attempts=2)
+    assert [runs.begin_step_attempt(step["id"]) for _ in range(3)] == [1, 2, None]
+    assert runs.complete_step(step["id"], "succeeded", None, {"comments": []}, "d")
+    assert runs.output_for(source["id"], step["invocation_key"]) == {"comments": []}
+    assert runs.outputs_for(source["id"]) == {step["invocation_key"]: {"comments": []}}
+
+    seeded = _running_run(activation, trigger_kind="rerun", trigger_key="debug-1", seeded_from_run_id=source["id"])
+    assert seeded["seeded_from_run_id"] == source["id"]
+
+    with patch("app.notifications.publish_notification") as publish:
+        event = record_deputy_operation(artifact_id=saved["artifact_id"], deputy_user_id=OTHER, action="pause")
+    assert publish.call_args.args[0] == OWNER
+    assert workflow_authority_repo().deputy_events(saved["artifact_id"])[0]["id"] == event
