@@ -1099,7 +1099,9 @@ def test_an_approval_that_expires_while_its_consumer_waits_for_the_row_lock_is_n
         worker.start()
         _wait_until_blocked(pg_engine, 1)
         assert datetime.now(UTC) < expires
-        time.sleep(max(0.0, (expires - datetime.now(UTC)).total_seconds()) + 0.3)
+        deadline = time.monotonic() + 15
+        while datetime.now(UTC) <= expires + timedelta(milliseconds=200) and time.monotonic() < deadline:
+            time.sleep(0.05)
     worker.join(timeout=30)
     assert outcome == [False]
 
