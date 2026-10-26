@@ -2366,6 +2366,11 @@ docker compose $COMPOSE_PROFILES_ARG pull
 # failed reporting a missing image that was merely still downloading.
 # Best-effort (`|| true`) — a registry hiccup must not fail the whole boot;
 # the deploy path still works, just slowly, on the cold-pull backstop.
+DATA_APPS_RUNTIME_IMAGE_HOST="$${AGNES_DATA_APPS_RUNTIME_IMAGE%%/*}"
+case "$DATA_APPS_RUNTIME_IMAGE_HOST" in
+    *-docker.pkg.dev) gcloud auth configure-docker "$DATA_APPS_RUNTIME_IMAGE_HOST" --quiet \
+        || echo "WARN: gcloud auth configure-docker $DATA_APPS_RUNTIME_IMAGE_HOST failed — the data-app runtime image pull will likely fail" >&2 ;;
+esac
 docker pull "$AGNES_DATA_APPS_RUNTIME_IMAGE" || echo "WARN: could not pre-pull data-app runtime image $AGNES_DATA_APPS_RUNTIME_IMAGE"
 %{ endif ~}
 %{ if chat_provider == "docker" ~}

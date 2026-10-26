@@ -1061,9 +1061,12 @@ missing or does not match. A feature-branch image, a local `docker build` and an
   `describe` answer `command_unavailable_in_app`. It then runs the launcher as
   each absent architecture and requires the wrong-architecture explanation, and
   proves nothing inside the bundle changed and the signature still verifies.
-  `macos-desktop.yml` runs the whole packaging on every change under
-  `clients/macos/` and to `pyproject.toml` or `uv.lock`, so a dependency that
-  loses a macOS wheel is found on the pull request.
+  `macos-desktop.yml` runs the whole packaging on a pull request that changes
+  `clients/macos/`, `clients/shared/`, the desktop fixtures or
+  `scripts/ci/stamp_build_version.py`, or that carries the `macos` label, and
+  every night. A dependency that loses a macOS wheel is therefore found by the
+  nightly run or by the app build of the next push to `main`, not on the pull
+  request; label a dependency pull request `macos` to check it before merging.
 
 Size, measured on a packaging run: the Apple Silicon zip is about 102 MB (278 MB
 unpacked), the Intel zip about 103 MB (281 MB unpacked) and the light zip about

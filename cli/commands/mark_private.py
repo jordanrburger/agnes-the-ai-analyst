@@ -49,7 +49,13 @@ def mark_private(
     # order): the private mark must land in the workspace `agnes push`
     # scans, which is anchored on workspace_root exclusively.
     workspace_root = get_workspace_root()
-    workspace = Path(workspace_root) if workspace_root else (resolve_data_workspace() or Path.cwd().resolve())
+    workspace = Path(workspace_root) if workspace_root else resolve_data_workspace()
+    if workspace is None:
+        typer.echo(
+            f"Session {session_id} marked as private. No Agnes workspace is set up here, so only the server is told."
+        )
+        _hide_telemetry(None, session_id)
+        return
     newly_added = add_private(workspace, session_id)
 
     if newly_added:
@@ -61,15 +67,15 @@ def mark_private(
     _hide_telemetry(workspace, session_id)
 
 
-def _hide_telemetry(workspace: Path, session_id: str) -> None:
+def _hide_telemetry(workspace: Path | None, session_id: str) -> None:
     from cli.lib.removal_outcome import FAILED, TIMEOUT, request_failure
     from cli.lib.telemetry_private import FOREIGN, REMOVED, send_private, server_supports_private
 
     try:
         if not server_supports_private():
             typer.echo(
-                "This server does not erase the content from live session telemetry yet; "
-                "`agnes push` tells it once the server is updated."
+                "This server does not erase the content from live session telemetry yet"
+                + ("; `agnes push` tells it once the server is updated." if workspace else ".")
             )
             return
         outcome = send_private(workspace, session_id)
@@ -83,7 +89,15 @@ def _hide_telemetry(workspace: Path, session_id: str) -> None:
     elif outcome.kind == FOREIGN:
         typer.echo("The server holds this session under another account, so it was not changed.")
     elif outcome.kind in (TIMEOUT, FAILED):
-        typer.echo(_unfinished([outcome], do="erase", doing="erasing", what="the content from live session telemetry"))
+        typer.echo(
+            _unfinished(
+                [outcome],
+                do="erase",
+                doing="erasing",
+                what="the content from live session telemetry",
+                push_retries=workspace is not None,
+            )
+        )
     else:
         typer.echo("The server will keep live session telemetry of it without its content.")
 
@@ -117,18 +131,18 @@ def _retract_uploaded_copies(workspace: Path, session_id: str) -> None:
         typer.echo("Removed the copy already uploaded to the server.")
 
 
-def _unfinished(failures: list, *, do: str, doing: str, what: str) -> str:
+def _unfinished(failures: list, *, do: str, doing: str, what: str, push_retries: bool = True) -> str:
     from cli.lib.removal_outcome import TIMEOUT
 
     causes = ", ".join(dict.fromkeys(outcome.cause for outcome in failures if outcome.kind != TIMEOUT))
     timed_out = any(outcome.kind == TIMEOUT for outcome in failures)
     if not causes:
-        return (
-            f"The server did not answer in time while {doing} {what}; it may still finish. `agnes push` checks again."
-        )
+        check_again = "`agnes push` checks again." if push_retries else "Run `agnes mark-private` again to check."
+        return f"The server did not answer in time while {doing} {what}; it may still finish. {check_again}"
     if timed_out:
         causes += "; another request timed out and may still finish"
-    return f"Could not {do} {what} ({causes}); `agnes push` will retry."
+    retry = "`agnes push` will retry." if push_retries else "run `agnes mark-private` again to retry."
+    return f"Could not {do} {what} ({causes}); {retry}"
 
 
 def _forget_unuploaded_session(session_id: str) -> None:

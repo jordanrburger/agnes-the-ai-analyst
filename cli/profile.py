@@ -355,7 +355,10 @@ def _untrusted_marker(workspace: Path, name: str) -> WorkspaceProfileMismatch:
             f"the CLI profile marker in {display(workspace)} names profile '{name}', but it was not created by this "
             "machine's CLI for that profile (the workspace was never set up here, or it has moved)"
         ),
-        hint=f"If you trust this directory, bind it: run agnes --profile {name} init in {display(workspace)}",
+        hint=(
+            f"If you trust this directory, bind it: run agnes --profile {name} init --force --server-url "
+            f"{profile_server(name) or '<server>'} in {display(workspace)}"
+        ),
     )
 
 

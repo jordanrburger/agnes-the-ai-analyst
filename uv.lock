@@ -89,7 +89,7 @@ wheels = [
 
 [[package]]
 name = "agnes-the-ai-analyst"
-version = "2026.43.0"
+version = "2026.44.0"
 source = { editable = "." }
 dependencies = [
     { name = "anthropic", extra = ["vertex"] },

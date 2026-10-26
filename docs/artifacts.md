@@ -873,6 +873,84 @@ evidence bound to its effective filters and its own `result_id`;
 cached and says so once it expired, never substituting the unfiltered
 snapshot.
 
+**Reader parameters of SQL entries.** Behind the `artifact_reader_parameters`
+rollout switch (`features.artifact_reader_parameters`, off by default, read on
+every call). A `sql` entry may declare `parameters` in the certified query
+format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
+`default`, `min`/`max` or `allowed`) and use them as `$name` placeholders:
+
+```json
+{"name": "gb_by_vertical",
+ "sql": "SELECT vertical, SUM(gb) AS gb FROM deals WHERE day BETWEEN $from AND $to GROUP BY 1",
+ "parameters": [
+   {"name": "from", "type": "date", "min": {"days_ago": 1095}, "default": {"days_ago": 30}},
+   {"name": "to", "type": "date", "min": {"days_ago": 1095}, "max": "today", "default": {"days_ago": 1}}]}
+```
+
+- **Declaration (publish).** `src/artifacts/reader_params.py` resolves the
+  relative date values (`"today"`, `{"days_ago": N}`) of `default`, `min` and
+  `max` with the UTC date, then the certified-query validator runs:
+  `parse_template` (placeholders only in value positions, so a value can never
+  become an identifier; no comments, no `?`, no dollar quotes) and
+  `check_declarations` (every placeholder declared, every declaration used).
+  On top of it every parameter needs a default (a default implies
+  `required: false`), every date parameter a `min`, and `from` and `to` go
+  together as dates with the default `from` not after the default `to`. The
+  SELECT-only guard and the remote-table refusal run on `dependency_sql` (the
+  template with `NULL` in every placeholder), at publish and on every
+  re-validation. The stored `queries.json` keeps the declaration as written, so
+  relative bounds move with the clock. With the switch off, publishing an entry
+  with `parameters` answers `422 feature_disabled`.
+- **Snapshot.** Refresh (both modes) and `Agnes.data` bind the defaults
+  (`LiveDataService._resolve_executable`), so a published report shows the
+  default range without a reader; table dependencies come from
+  `dependency_sql`. This holds with the switch off too.
+- **Reader runs.** `POST /p/{share}/data/{name}/runs` (and the authenticated
+  `POST /api/artifacts/{id}/data/{name}/runs`, `agnes artifact query --param`,
+  MCP `artifact_query(params=...)`) takes `{"params": {name: value}}`. Values
+  are typed as declared and never coerced; a date may be `"YYYY-MM-DD"`,
+  `"today"` or `{"days_ago": N}` (UTC); parameters left out take their
+  defaults. A malformed value, one outside `min`/`max`/`allowed`, an unknown
+  name or `from` after `to` answers `422` (`invalid_parameter_value`,
+  `parameter_out_of_range`, `parameter_not_allowed`, `unexpected_parameter`);
+  `filters`/`time_range` on such an entry answer `422 filters_not_allowed` and
+  `params` on any other entry `422 params_not_allowed`. Values are bound with
+  `certified_query.bind`, which renders each as a typed SQL literal and refuses
+  a bound statement whose parse tree differs from the template's. The run uses
+  the filtered-run engine (`FilteredRuns`, plan kind `params`): the same
+  `viewer`/`shared` principals (`viewer` runs inline as the reader, so table
+  grants and access policies apply; `shared` queues an `artifacts-filtered-run`
+  job under the data identity), the same in-flight lease, hourly budgets,
+  daily refresh cap, cache-size ledger and serve-time re-checks (data
+  generation, manifest hash, the switch, the identity's table grants and
+  policy revisions, the viewer security hold). The cache key is made of the
+  instance, artifact, query, manifest hash, data mode and generation, effective
+  principal, the resolved typed values and the row and size caps; a `shared`
+  result therefore serves every reader who picks the same range. The result
+  echoes the resolved values as `filters.params` and is `unverified`
+  `sql_entry`: own SQL, never a Verified number. With the switch off a run
+  with `params` answers `404 feature_disabled`.
+- **Manifest.** `GET /p/{share}/data` lists each such entry's `parameters` with
+  bounds and defaults resolved for today (omitted when the switch is off);
+  `<agnes-time-filter>` reads them to bound its Custom From/To inputs and to
+  decide which components take a period (a SQL entry with `from` and `to`, or a
+  metric entry with `reader_time_range`). A preset "Last N days" is sent as
+  `{"last_days": N}` to a metric entry and as `{"from": {"days_ago": N}, "to":
+  {"days_ago": 1}}` to a SQL entry, the same N whole days; a custom To is
+  inclusive for a SQL entry and is sent as the next day to a metric entry,
+  whose range is half-open. `scope="report"` drives every component on the
+  page whose query takes a period and is applied to components connected
+  later. The reader-host manifest carries `reader_parameters` (the switch);
+  while it is off the time filter offers no Custom range, `scope="report"`
+  drives nothing and a metric entry's "Filtered by period" note keeps the
+  half-open end it showed before, so the switch gates every new reader-side
+  behaviour. A run with an empty `params` is refused (`422 no_filters`), as
+  an empty metric filter is: the defaults alone are the published result.
+- **Artifacts or Apps.** A read-only report whose readers pick values the
+  author declared (a period, a region from a fixed list) is an artifact with
+  reader parameters; a hosted data app is for free-form input, write-back or
+  logic the SQL cannot express.
+
 **Viewer evidence.** Every successful `viewer` query is kept as one result
 record in that reader's cache entry, the same record the data response is cut
 from, so rows are stored once. The record has a random `result_id` (also
@@ -5673,7 +5751,7 @@ a paused delivery is visible only on `/admin/server-config` and in
 
 All limits live under `artifacts.limits.*` (and
 `artifacts.design_systems.*`) in `instance.yaml` (the `artifacts:`
-section). Nine of them are also editable in `/admin/server-config` (or
+section). Ten of them are also editable in `/admin/server-config` (or
 `agnes admin config apply`) and are read on every call, so a save applies
 without a restart: `form_response_max_bytes` (1024 to 204800),
 `max_rows_per_query` (1 to 50000, the code ceiling on a query's own
@@ -5681,8 +5759,9 @@ without a restart: `form_response_max_bytes` (1024 to 204800),
 `viewer_results_per_query` (1 to 50),
 `viewer_query_concurrency_per_reader` (1 to 16),
 `viewer_query_concurrency_total` (1 to 64; see
-[Parallel per-reader refresh](#live-data)) and the three `max_filtered_*`
-caps (0 disables). `max_result_bytes` stops at 32 MiB because every read
+[Parallel per-reader refresh](#live-data)), `max_refreshes_per_day` and the
+three `max_filtered_*` caps (0 disables; every filtered run also counts
+against `max_refreshes_per_day`). `max_result_bytes` stops at 32 MiB because every read
 parses a result whole in server memory (about four to five times its
 size) and a per-reader result is also held in the coordination cache,
 once for the latest run and once per retained result. 32 MiB fits

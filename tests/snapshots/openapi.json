@@ -10127,6 +10127,22 @@
             "title": "Name",
             "type": "string"
           },
+          "parameters": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Reader parameters a sql entry declares (name, type, default, min, max, allowed), with relative dates resolved for today; run the entry with your own values through `POST .../data/{name}/runs` `params`.",
+            "title": "Parameters"
+          },
           "refreshed_at": {
             "anyOf": [
               {
@@ -11400,7 +11416,7 @@
                 "type": "null"
               }
             ],
-            "description": "The effective filters and resolved time range.",
+            "description": "The effective filters and resolved time range, or the resolved parameters (`params`).",
             "title": "Filters"
           },
           "mode": {
@@ -11566,6 +11582,19 @@
             ],
             "description": "Dimension -> value or list of values: strings, numbers, booleans or {\"date\": \"YYYY-MM-DD\"}. One type per key, no nulls, no duplicates, at most 8 keys and 100 values per key. Reader filters intersect the entry's own filters, never replace them.",
             "title": "Filters"
+          },
+          "params": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a sql entry that declares parameters: parameter name -> value, typed as declared. A date is \"YYYY-MM-DD\", \"today\" or {\"days_ago\": N}, resolved in UTC; values must lie within the declared min and max, and 'from' must not be after 'to'. Send at least one value; parameters left out take their defaults, and the defaults alone are the published result (GET .../data/{name}).",
+            "title": "Params"
           },
           "time_range": {
             "anyOf": [
@@ -31172,6 +31201,11 @@
             ],
             "title": "Parent Slug"
           },
+          "query_cost_enabled": {
+            "default": false,
+            "title": "Query Cost Enabled",
+            "type": "boolean"
+          },
           "reachable": {
             "title": "Reachable",
             "type": "boolean"
@@ -31937,6 +31971,11 @@
             ],
             "title": "Parent Slug"
           },
+          "query_cost_enabled": {
+            "default": false,
+            "title": "Query Cost Enabled",
+            "type": "boolean"
+          },
           "reachable": {
             "title": "Reachable",
             "type": "boolean"
@@ -32339,6 +32378,11 @@
             ],
             "title": "Parent Slug"
           },
+          "query_cost_enabled": {
+            "default": false,
+            "title": "Query Cost Enabled",
+            "type": "boolean"
+          },
           "reachable": {
             "title": "Reachable",
             "type": "boolean"
@@ -32521,6 +32565,195 @@
           "state_label"
         ],
         "title": "DataAppPatchOut",
+        "type": "object"
+      },
+      "DataAppQueryCostDay": {
+        "properties": {
+          "bytes_billed": {
+            "title": "Bytes Billed",
+            "type": "integer"
+          },
+          "day": {
+            "title": "Day",
+            "type": "string"
+          },
+          "queries": {
+            "title": "Queries",
+            "type": "integer"
+          },
+          "spend_usd": {
+            "title": "Spend Usd",
+            "type": "number"
+          }
+        },
+        "required": [
+          "day",
+          "queries",
+          "bytes_billed",
+          "spend_usd"
+        ],
+        "title": "DataAppQueryCostDay",
+        "type": "object"
+      },
+      "DataAppQueryCostOut": {
+        "properties": {
+          "by_user": {
+            "items": {
+              "$ref": "#/components/schemas/DataAppQueryCostPerson"
+            },
+            "title": "By User",
+            "type": "array"
+          },
+          "daily": {
+            "items": {
+              "$ref": "#/components/schemas/DataAppQueryCostDay"
+            },
+            "title": "Daily",
+            "type": "array"
+          },
+          "data_identity": {
+            "enum": [
+              "owner",
+              "viewer"
+            ],
+            "title": "Data Identity",
+            "type": "string"
+          },
+          "period": {
+            "enum": [
+              "today",
+              "yesterday",
+              "last_7_days",
+              "last_30_days",
+              "last_90_days"
+            ],
+            "title": "Period",
+            "type": "string"
+          },
+          "since": {
+            "title": "Since",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/DataAppQueryCostSummary"
+          },
+          "until": {
+            "title": "Until",
+            "type": "string"
+          },
+          "usd_per_tib": {
+            "title": "Usd Per Tib",
+            "type": "number"
+          }
+        },
+        "required": [
+          "slug",
+          "period",
+          "since",
+          "until",
+          "data_identity",
+          "usd_per_tib",
+          "summary",
+          "daily",
+          "by_user"
+        ],
+        "title": "DataAppQueryCostOut",
+        "type": "object"
+      },
+      "DataAppQueryCostPerson": {
+        "properties": {
+          "bytes_billed": {
+            "title": "Bytes Billed",
+            "type": "integer"
+          },
+          "bytes_scanned": {
+            "title": "Bytes Scanned",
+            "type": "integer"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "queries": {
+            "title": "Queries",
+            "type": "integer"
+          },
+          "share": {
+            "title": "Share",
+            "type": "number"
+          },
+          "spend_usd": {
+            "title": "Spend Usd",
+            "type": "number"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "name",
+          "queries",
+          "bytes_scanned",
+          "bytes_billed",
+          "spend_usd",
+          "share"
+        ],
+        "title": "DataAppQueryCostPerson",
+        "type": "object"
+      },
+      "DataAppQueryCostSummary": {
+        "properties": {
+          "bytes_billed": {
+            "title": "Bytes Billed",
+            "type": "integer"
+          },
+          "bytes_scanned": {
+            "title": "Bytes Scanned",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "queries": {
+            "title": "Queries",
+            "type": "integer"
+          },
+          "spend_usd": {
+            "title": "Spend Usd",
+            "type": "number"
+          }
+        },
+        "required": [
+          "queries",
+          "failed",
+          "bytes_scanned",
+          "bytes_billed",
+          "people",
+          "spend_usd"
+        ],
+        "title": "DataAppQueryCostSummary",
         "type": "object"
       },
       "DataAppResources": {
@@ -37630,7 +37863,7 @@
             "type": "integer"
           },
           "type": {
-            "description": "What was left out: data_package, memory_domain, collection, connection, skill, or missing (attached but no longer exists).",
+            "description": "What was left out: data_package, memory_domain, collection, table, connection, skill, or missing (attached but no longer exists).",
             "title": "Type",
             "type": "string"
           }
@@ -46031,6 +46264,10 @@
             "title": "Projects",
             "type": "integer"
           },
+          "projects_covered": {
+            "title": "Projects Covered",
+            "type": "integer"
+          },
           "prompts": {
             "title": "Prompts",
             "type": "integer"
@@ -46057,7 +46294,8 @@
           "sessions",
           "prompts",
           "tokens",
-          "projects"
+          "projects",
+          "projects_covered"
         ],
         "title": "HomeStatsResponse",
         "type": "object"
@@ -47768,6 +48006,14 @@
             ],
             "title": "External Key"
           },
+          "external_key_history": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "External Key History",
+            "type": "array"
+          },
           "external_replies_closed": {
             "default": false,
             "title": "External Replies Closed",
@@ -47835,6 +48081,11 @@
               }
             ],
             "title": "Removed Attachment Ids"
+          },
+          "replies_open": {
+            "default": true,
+            "title": "Replies Open",
+            "type": "boolean"
           },
           "resolution_note": {
             "anyOf": [
@@ -48109,6 +48360,14 @@
               }
             ],
             "title": "External Key"
+          },
+          "external_key_history": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "External Key History",
+            "type": "array"
           },
           "external_replies_closed": {
             "default": false,
@@ -73825,6 +74084,278 @@
           }
         },
         "title": "ResumeScanBody",
+        "type": "object"
+      },
+      "RevisionDetail": {
+        "description": "One version of an agent's instructions, with its full text.",
+        "properties": {
+          "chars": {
+            "title": "Chars",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Name"
+          },
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "preview": {
+            "title": "Preview",
+            "type": "string"
+          },
+          "previous_revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Revision Id"
+          },
+          "proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal Id"
+          },
+          "restored_from_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restored From Id"
+          },
+          "source": {
+            "enum": [
+              "manual",
+              "proposal",
+              "rollback",
+              "import"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "previous_revision_id",
+          "source",
+          "proposal_id",
+          "restored_from_id",
+          "created_by",
+          "created_by_name",
+          "created_at",
+          "chars",
+          "preview",
+          "current",
+          "text"
+        ],
+        "title": "RevisionDetail",
+        "type": "object"
+      },
+      "RevisionList": {
+        "description": "An agent's instruction revisions, newest first.",
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/RevisionSummary"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "instructions_follow": {
+            "enum": [
+              "inline",
+              "artifact",
+              "git"
+            ],
+            "title": "Instructions Follow",
+            "type": "string"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "source": {
+            "const": "server",
+            "default": "server",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "instructions_follow",
+          "data",
+          "has_more",
+          "next_cursor"
+        ],
+        "title": "RevisionList",
+        "type": "object"
+      },
+      "RevisionSummary": {
+        "description": "One version of an agent's instructions, without its text.",
+        "properties": {
+          "chars": {
+            "title": "Chars",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Name"
+          },
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "preview": {
+            "title": "Preview",
+            "type": "string"
+          },
+          "previous_revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Revision Id"
+          },
+          "proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal Id"
+          },
+          "restored_from_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restored From Id"
+          },
+          "source": {
+            "enum": [
+              "manual",
+              "proposal",
+              "rollback",
+              "import"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "previous_revision_id",
+          "source",
+          "proposal_id",
+          "restored_from_id",
+          "created_by",
+          "created_by_name",
+          "created_at",
+          "chars",
+          "preview",
+          "current"
+        ],
+        "title": "RevisionSummary",
         "type": "object"
       },
       "RevokeBody": {
@@ -103005,7 +103536,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.3.0"
+    "version": "2026.43.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -146190,7 +146721,7 @@
     },
     "/api/artifacts/{artifact_id}/data/{name}/runs": {
       "post": {
-        "description": "Run a verified-metric entry with the caller's own filters.\n\n`200` with the result when an identical run is cached; `202` with the\n`run_key` and `result_url` to poll when it was queued (`shared` mode) or is\nalready in flight; `viewer` mode runs inline as the caller. Filters must be\nones the entry (`reader_filters`), the approved contract and the metric\nowner's live policy all allow (`403 filter_not_allowed`); values are typed\nand never coerced (`422 invalid_filters`). Counts against the artifact's and\nthe data identity's hourly filtered-run budgets and the daily refresh cap\n(`429`); a cache hit or a wait on an in-flight run costs nothing.",
+        "description": "Run a verified-metric entry with the caller's own filters, or a sql entry with the caller's own parameters.\n\n`200` with the result when an identical run is cached; `202` with the\n`run_key` and `result_url` to poll when it was queued (`shared` mode) or is\nalready in flight; `viewer` mode runs inline as the caller. Filters must be\nones the entry (`reader_filters`), the approved contract and the metric\nowner's live policy all allow (`403 filter_not_allowed`); values are typed\nand never coerced (`422 invalid_filters`). A sql entry that declares\nparameters takes `params` instead (`422 invalid_parameter_value`,\n`parameter_out_of_range`, `unexpected_parameter`). Counts against the artifact's and\nthe data identity's hourly filtered-run budgets and the daily refresh cap\n(`429`); a cache hit or a wait on an in-flight run costs nothing.",
         "operationId": "create_filtered_run_api_artifacts__artifact_id__data__name__runs_post",
         "parameters": [
           {
@@ -157510,6 +158041,88 @@
           }
         },
         "summary": "Create Preview Grant",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/query-cost": {
+      "get": {
+        "description": "Queries a hosted data app sent, the data they scanned and billed, an estimated spend and who ran them.\n\nOwner, collaborator or Admin only, and ``404 query_cost_disabled`` until an admin turns on the\n``data_app_query_cost`` switch. Counts only queries stamped with the app's slug. Spend is an estimate:\nbilled bytes times the configured price per TiB, and only BigQuery reports billed bytes.",
+        "operationId": "get_data_app_query_cost_api_data_apps__slug__query_cost_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "default": "last_7_days",
+              "enum": [
+                "today",
+                "yesterday",
+                "last_7_days",
+                "last_30_days",
+                "last_90_days"
+              ],
+              "title": "Period",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppQueryCostOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Data App Query Cost",
         "tags": [
           "data-apps"
         ]
@@ -188226,6 +188839,244 @@
           }
         },
         "summary": "Put Instruction Artifact",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/instruction-revisions": {
+      "get": {
+        "operationId": "list_instruction_revisions_api_v1_agents__agent_id__instruction_revisions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Instruction Revisions",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/instruction-revisions/{revision_id}": {
+      "get": {
+        "operationId": "get_instruction_revision_api_v1_agents__agent_id__instruction_revisions__revision_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "revision_id",
+            "required": true,
+            "schema": {
+              "title": "Revision Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Instruction Revision",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/instruction-revisions/{revision_id}/restore": {
+      "post": {
+        "operationId": "restore_instruction_revision_api_v1_agents__agent_id__instruction_revisions__revision_id__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "revision_id",
+            "required": true,
+            "schema": {
+              "title": "Revision Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Instruction Revision",
         "tags": [
           "agents"
         ]

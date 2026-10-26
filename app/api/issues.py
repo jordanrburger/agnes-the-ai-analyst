@@ -250,6 +250,7 @@ class IssueQueueRow(BaseModel):
     external_category: str | None = None
     external_updated_at: datetime | None = None
     external_replies_closed: bool = False
+    external_key_history: list[str] = []
     next_attempt_at: datetime
     external_attempts: int
     screenshot_expected: bool
@@ -311,6 +312,7 @@ class IssueDetail(IssueQueueRow):
 
     comments: list[IssueComment]
     max_upload_bytes: int
+    replies_open: bool = True
 
 
 class IssueQueueTruncated(BaseModel):
@@ -352,11 +354,27 @@ def _replies_closed() -> HTTPException:
     return _err(409, "replies_closed", _REPLIES_CLOSED_MESSAGE)
 
 
+def _follow_up_on() -> bool:
+    from app.services.support_sender import follow_up_on
+
+    return follow_up_on()
+
+
+def _replies_open(row: dict) -> bool:
+    from src.repositories.issue_reports_pg import takes_replies
+
+    return takes_replies(
+        closed=bool(row.get("external_replies_closed")),
+        external_key=row.get("external_key"),
+        follow_up=_follow_up_on(),
+    )
+
+
 def _add_comment(repo: Any, issue_id: str, **fields: Any) -> dict:
     from src.repositories.issue_reports_pg import IssueRepliesClosed
 
     try:
-        return repo.add_comment(issue_id, **fields)
+        return repo.add_comment(issue_id, replies_on_closed=_follow_up_on(), **fields)
     except IssueRepliesClosed:
         raise _replies_closed() from None
 
@@ -365,7 +383,7 @@ def _create_upload(repo: Any, **fields: Any) -> dict | None:
     from src.repositories.issue_reports_pg import IssueRepliesClosed
 
     try:
-        return repo.create_upload(**fields)
+        return repo.create_upload(replies_on_closed=_follow_up_on(), **fields)
     except IssueRepliesClosed:
         (upload_dir(fields["issue_id"]) / fields["upload_id"]).unlink(missing_ok=True)
         raise _replies_closed() from None
@@ -1318,7 +1336,7 @@ async def post_comment_upload(
         raise _err(400, "filename_too_long", "filename must be under 256 characters")
 
     row = _owned_or_admin(repo, issue_id, user)
-    if row.get("external_replies_closed"):
+    if not _replies_open(row):
         raise _replies_closed()
     author_id, _ = _reporter(user)
     comment = repo.get_comment(comment_id)
@@ -1697,7 +1715,7 @@ async def get_issue(
             # A removed upload that is still listed was sent (support removed
             # it), so `sent` alone decides.
             upload["deletable"] = own and not upload["sent"]
-    return {**row, "comments": comments, "max_upload_bytes": _upload_cap()}
+    return {**row, "comments": comments, "max_upload_bytes": _upload_cap(), "replies_open": _replies_open(row)}
 
 
 @router.post("/api/issues/{issue_id}/comments", status_code=201, response_model=IssueComment)

@@ -1047,6 +1047,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "agent_tools": "List Your Agent Tools",
     "data_app_logs": "Get Data App Logs",
     "data_app_usage": "Get Data App Usage",
+    "data_app_query_cost": "Get Data App Query Cost",
     "data_app_secret_unset": "Remove Data App Secret",
     "data_app_readiness": "Check Data App Readiness",
     "data_app_stop": "Stop Data App",

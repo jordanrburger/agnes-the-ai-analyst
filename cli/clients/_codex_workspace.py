@@ -260,6 +260,12 @@ def _create_skill_entry(skill: Path, link: Path) -> None:
     (link / SKILL_COPY_MARKER).write_text("copied by agnes from .claude/skills\n", encoding="utf-8")
 
 
+def _links_to_skill(workspace: Path, skill: Path, link: Path) -> bool:
+    if link.is_symlink():
+        return os.readlink(link) == _SKILL_LINK_PREFIX + skill.name
+    return _is_junction(link) and _junction_points_at_skill(workspace, link)
+
+
 def link_skills(workspace: Path) -> list[str]:
     target_dir = workspace / ".agents" / "skills"
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -277,11 +283,10 @@ def link_skills(workspace: Path) -> list[str]:
     if source.is_dir():
         for skill in sorted(p for p in source.iterdir() if p.is_dir()):
             link = target_dir / skill.name
-            ours = (
-                link.is_symlink()
-                or (_is_junction(link) and _junction_points_at_skill(workspace, link))
-                or _is_skill_copy(link)
-            )
+            if _links_to_skill(workspace, skill, link):
+                names.append(skill.name)
+                continue
+            ours = link.is_symlink() or _is_skill_copy(link)
             if ours or not link.exists():
                 if ours:
                     _remove_skill_entry(link)

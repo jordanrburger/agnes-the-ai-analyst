@@ -522,6 +522,7 @@ def compute_home_stats(user: dict, window: str = "24h") -> dict:
             "total": input_t + output_t + cache_read + cache_creation,
         },
         "projects": stats["projects"],
+        "projects_covered": stats["projects_covered"],
     }
 
 
@@ -540,6 +541,7 @@ class HomeStatsResponse(BaseModel):
     prompts: int
     tokens: HomeStatsTokens
     projects: int
+    projects_covered: int
 
 
 @router.get("/home-stats", response_model=HomeStatsResponse)

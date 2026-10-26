@@ -1031,6 +1031,14 @@ FIELDS: dict[str, _Field] = {
         "unit": "bytes",
         "help": "The largest external change a report action may ask a reader to approve, 1024 to 262144 bytes. A larger one is refused, never shortened.",
     },
+    "artifacts.limits.max_refreshes_per_day": {
+        "label": "Refreshes per report per day",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many refreshes one report may run per day, all readers together. Every filtered run counts "
+        "as one. 0 means no cap.",
+    },
     "artifacts.limits.max_filtered_runs_per_hour": {
         "label": "Filtered runs per report per hour",
         "area": "server",
@@ -2144,6 +2152,15 @@ FIELDS: dict[str, _Field] = {
         "and admin issues pages. Off by default. Also needs a support "
         "channel set up.",
     },
+    "features.issue_reply_follow_up": {
+        "label": "Open a follow-up ticket on a reply to a closed report",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "A reply on a report whose support ticket was closed opens a follow-up ticket instead "
+        "of being refused. Off by default. Turn it on only once the support intake answers rebind.",
+        "control": "toggle",
+    },
     "features.maintainer_ops": {
         "label": "Maintainer operating numbers",
         "area": "integrations",
@@ -2356,6 +2373,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Adds the most used skills with their authors, and who added or updated skills each week, "
         "to the leaderboard on the Activity center. A skill is listed only once at least 3 people used it.",
+        "control": "toggle",
+    },
+    "features.agnes_private_everywhere": {
+        "label": "Mark sessions private in any folder",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Installs /agnes-private for Claude Code in every folder, not only the workspace folder, "
+        "so people can keep any session's content out of live telemetry. Applied on each person's next "
+        "agnes update.",
         "control": "toggle",
     },
     "features.quiet_telemetry": {
@@ -3356,6 +3383,15 @@ FIELDS: dict[str, _Field] = {
         "shortened, with a note saying so, before the chat model sees it.",
         "control": "toggle",
     },
+    "features.agent_instruction_history": {
+        "label": "Instruction history",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "An agent's owner sees every earlier version of the agent's instructions and can restore one. "
+        "Versions are recorded whether this is on or off.",
+        "control": "toggle",
+    },
     "features.agent_artifact_reach": {
         "label": "Agents reach their owner's artifacts",
         "area": "ai",
@@ -3372,6 +3408,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Artifact cards in the list show the cover image or a placeholder instead of a live preview, "
         "so the list opens faster.",
+        "control": "toggle",
+    },
+    "features.artifact_reader_parameters": {
+        "label": "Reader parameters for artifact queries",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Readers of an artifact pick their own values, such as a From/To date range, for the SQL entries "
+        "whose author declared parameters; each change re-runs the entry under the filtered-run budgets.",
         "control": "toggle",
     },
     "features.artifact_comment_emails": {
@@ -3403,6 +3448,22 @@ FIELDS: dict[str, _Field] = {
         "diagrams and a message box, which send the selected text and the document text to the AI model. Agents keep "
         "publishing as before.",
         "control": "toggle",
+    },
+    "features.data_app_query_cost": {
+        "label": "Track query cost per data app",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "basic",
+        "help": "Shows each hosted app how many queries it ran and how much data they scanned, and labels its BigQuery jobs with the app.",
+        "control": "toggle",
+    },
+    "features.data_app_query_cost_usd_per_tib": {
+        "label": "Price per TiB for app query spend",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "USD per TiB",
+        "help": "Turns the billed BigQuery bytes of a hosted app into the estimated spend on its page.",
     },
     "artifacts.editor_assistant.model": {
         "label": "Editor assistant model",

@@ -142,7 +142,10 @@ is a different helper that does not need the CLI to start: a script in the
 profile's config directory (`~/.config/agnes/telemetry-headers.sh`, or
 `telemetry-headers.cmd` on Windows) that prints `telemetry-headers.json`
 (mode 0600) beside it, a file `enable` and `agnes update` write only from a
-token stored for the server Claude Code is pointed at. Either helper answers
+token stored for the server Claude Code is pointed at. On macOS and Linux the
+script adds an `X-Agnes-Folder` header, a fingerprint of the session's folder
+(`docs/api-reference.md`, OTLP ingest), or `unknown` when no SHA-256 tool is
+found; `agnes telemetry headers` does not send one. Either helper answers
 only after the person has run `agnes telemetry enable` (or has a token stored
 by other means). On a managed machine, `agnes onboard
 --telemetry` does that right after sign-in. The helper answers whenever a server
