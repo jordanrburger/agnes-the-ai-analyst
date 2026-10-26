@@ -1318,7 +1318,7 @@ class IssueReportsPgRepository:
     # non-retryable outcomes only. Same exponential backoff as every other
     # queue here, and for the same starvation.
 
-    def list_pending_uploads(self, *, limit: int = 10, replies_on_closed: bool = False) -> list[dict[str, Any]]:
+    def list_pending_uploads(self, *, limit: int = 10) -> list[dict[str, Any]]:
         """Files that are SENDABLE NOW, oldest schedule first.
 
         **Joined to the comment and the report, so this means "sendable" and
@@ -1364,12 +1364,12 @@ class IssueReportsPgRepository:
                        AND c.external_error IS NULL
                        AND r.external_key IS NOT NULL
                        AND r.external_error IS NULL
-                       AND NOT (:replies_on_closed AND r.external_replies_closed)
+                       AND NOT r.external_replies_closed
                      ORDER BY u.next_attempt_at, u.created_at
                      LIMIT :limit
                     """
                 ),
-                {"limit": max(1, min(int(limit), 500)), "replies_on_closed": replies_on_closed},
+                {"limit": max(1, min(int(limit), 500))},
             ).mappings()
             return [dict(row) for row in rows]
 

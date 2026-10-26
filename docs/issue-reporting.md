@@ -180,9 +180,8 @@ so replies are turned off." instead, with no button. The API refuses a comment
 or a comment upload on such a report with `409 replies_closed`, for the
 reporter and for an admin, so `agnes issue comment`, `agnes admin issue reply`
 and the MCP comment tools say the same; a panel that meets the refusal shows
-it and swaps the reply box for the notice. A comment posted moments before the
-close arrived is still sent, to the closed ticket, but a file uploaded onto it
-after the close is refused, so the comment goes without it. The same refusal
+it and swaps the reply box for the notice. A file uploaded after the close onto a
+comment posted moments before it is refused, so the comment goes without it. The same refusal
 holds with the switch on for a report the tracker closed without naming a
 ticket, since there is no ticket to follow up.
 
@@ -195,7 +194,8 @@ between the two. `agnes issue show` prints `ticket closed` in its header line
 in both cases.
 
 The reply is stored as usual and waits in the outbound queue. Before the sender
-delivers any comment or comment file of a report with `replies_closed`, it asks
+delivers any comment or comment file of a report with `replies_closed`, with the
+switch on or off, it asks
 the support intake to move the report (`op: "rebind"`, below) and waits for the
 answer; the upload queue skips such a report until then. Only after the new key
 is recorded does it deliver the queued replies, with the ordinary `comment` and
@@ -204,7 +204,9 @@ is in flight while the key changes, and the guard that refuses to record a
 comment against a key the report no longer holds never fires for it. Both
 senders (the write path's background task and the retry worker) do this; the
 intake answers both with the same key and the write below makes the second a
-no-op.
+no-op. The switch decides only whether a reply is accepted: a reply accepted
+while it was on, and one posted moments before the close arrived, both go to
+the follow-up ticket, even if the switch is off by the time they are sent.
 
 The support contract operation:
 

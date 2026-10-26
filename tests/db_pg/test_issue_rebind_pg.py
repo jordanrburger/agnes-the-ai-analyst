@@ -262,7 +262,7 @@ class TestTheSender:
             headers={**auth(app["analyst_token"]), "Content-Type": "application/octet-stream"},
         )
         assert r.status_code == 201, r.text
-        assert repo().list_pending_uploads(replies_on_closed=True) == []
+        assert repo().list_pending_uploads() == []
         calls = _wire(monkeypatch, rebind="EXT-42")
 
         assert sender.deliver_comment(repo().get_comment(comment["id"])) is True
@@ -270,19 +270,19 @@ class TestTheSender:
         assert [op for op, _ in calls] == ["rebind", "comment_attachment", "comment"]
         assert calls[1][1]["key_at_send"] == "EXT-42"
 
-    def test_with_the_switch_off_a_queued_reply_goes_to_the_closed_ticket(self, env, monkeypatch):
+    def test_a_reply_accepted_before_the_switch_went_off_still_moves_the_report(self, env, monkeypatch):
         import app.services.support_sender as sender
 
         app, c, row = env
-        comment = add_comment(c, row["id"], app["analyst_token"], "sent before the close")
         _close(c, row["id"])
+        comment = add_comment(c, row["id"], app["analyst_token"], "still broken")
         app["flags"]["issue_reply_follow_up"] = False
         calls = _wire(monkeypatch, rebind="EXT-42")
 
         assert sender.deliver_comment(repo().get_comment(comment["id"])) is True
 
-        assert [op for op, _ in calls] == ["comment"]
-        assert calls[0][1]["key_at_send"] == "EXT-9"
+        assert [op for op, _ in calls] == ["rebind", "comment"]
+        assert calls[1][1]["key_at_send"] == "EXT-42"
 
 
 class TestTheHistoryIsShown:

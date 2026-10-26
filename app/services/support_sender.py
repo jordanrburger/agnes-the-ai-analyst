@@ -1295,7 +1295,7 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
     # the ordering guard above on purpose: only the thread's oldest unsent
     # comment spends a single byte on the wire.
     issue_key = str(issue["external_key"])
-    if issue.get("external_replies_closed") and follow_up_on():
+    if issue.get("external_replies_closed"):
         rebound = _rebind(comment, issue, repo)
         if rebound is None:
             return False
@@ -1555,7 +1555,7 @@ def send_pending_uploads(
     # instance without the Postgres backend that resolution raises.
     return _drain(
         _UPLOAD_DRAIN_LOCK,
-        lambda: _repo().list_pending_uploads(limit=limit, replies_on_closed=follow_up_on()),
+        lambda: _repo().list_pending_uploads(limit=limit),
         lambda row, _deadline: _guarded(
             "comment_attachment", str(row.get("id")), lambda: _send_upload(row, _repo())[0].ok
         ),
