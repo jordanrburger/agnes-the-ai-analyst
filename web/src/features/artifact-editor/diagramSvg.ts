@@ -902,7 +902,8 @@ export function sanitizeSvg(text: string, idChars = MODEL_ID_CHARS): Sanitized {
     }
     const rules = idRules(idChars)
     const box = numbers(root.getAttribute('viewBox') ?? '')
-    const extent = box !== null && box.length === 4 ? Math.max(box[2] as number, box[3] as number) : 0
+    const extent =
+      box !== null && box.length === 4 ? Math.max(box[2] as number, box[3] as number) : 0
     const ctx: Context = { rules, ...collectIds(flat, rules), edges: new Map(), extent }
     const svg = emit(root, ctx, true, null)
     checkReferences(root, ctx)
