@@ -13,7 +13,7 @@ APP = {
     "sleep_mode": "recreate",
 }
 DEFAULTS = {
-    "runtime_image": "keboolapublic.azurecr.io/data-app-python-js:1.6.2_python-3.13_node-24",
+    "runtime_image": "keboolapublic.azurecr.io/data-app-python-js:1.6.5_python-3.13_node-24",
     "default_mem_limit": "1g",
     "default_cpus": 1.0,
 }
