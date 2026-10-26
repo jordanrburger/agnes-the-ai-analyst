@@ -151,7 +151,7 @@ PR 1 is independent and can land first. PR 2 does not need #5101; its session ch
     - `agent:<A>` → `agent:<A>/user:<w>`, where `w` is the note's original writer (revision 1's `created_by`, or the agent's owner when it has none), never the person who unshares it;
     - `None` for any `user:` note.
   - `live_private(note) -> bool`: False when `source_kind` is null. For `personal_repo` it reads the cited path's current label from the repository index once it exists (#5101), and fails closed (True) when the index cannot be read (default D3).
-  - `@dataclass(frozen=True) class ScopeMovePermit: note_id: str; source: str; target: str; issuer: object`. Its constructor refuses any `issuer` but the module's private `_ISSUER`, so only `scope_moves` builds one, and only after `refuse_leaving` passes. The repository methods that move a note (`rescope`, and in PR 3 `claim_note` and `create`) refuse anything else and repeat the provenance checks under the note's row lock.
+  - `@dataclass(frozen=True) class ScopeMovePermit: note_id: str; source: str; target: str; issuer: object; actor_user_id: str | None`. Its constructor refuses any `issuer` but the module's private `_ISSUER`, so only `scope_moves` builds one, and only after `refuse_leaving` passes. The repository methods that move a note (`rescope`, and in PR 3 `claim_note` and `create`) refuse anything else and repeat the provenance checks under the note's row lock.
   - `move(note_id: str, action: Literal["share", "unshare"], *, actor_user_id: str | None, reader: MemoryReader) -> dict`, the only caller of `rescope`. PR 3 adds `"promote"` and `"withdraw"`, and Q3 adds `"suggest"`.
 
 - [ ] **Step 1: Write the failing tests (exception 2).**
@@ -228,7 +228,7 @@ As the outline ("The `memory_item_links` table and its withdrawal trigger", R5, 
 **Files:** `src/corporate_memory/promotion.py`, `src/repositories/memory_signals_pg.py`, `src/repositories/improvement_proposals_pg.py`, `src/corporate_memory/policy.py`, `src/corporate_memory/conflict_owner.py`, `src/corporate_memory/scope_moves.py`, `src/session_purge.py`.
 
 **Interfaces:**
-- `scope_moves.promote(note_id, statement, *, actor_user_id, writes_per_hour, reader)` → `promotion.check_promotable(note, actor_user_id)` and `refuse_leaving(note, ORGANISATION_REVIEW)`, then `promotion.submit(permit, note, statement, actor_user_id=..., writes_per_hour=...) -> dict`. `submit` re-checks the note under its row lock (`MemoryItemLinksPgRepository.claim_note`) before writing. `scope_moves.withdraw(note_id, *, reader)` is the other entry.
+- `scope_moves.promote(note_id, statement, *, actor_user_id, writes_per_hour, reader)` → `promotion.check_promotable(note, actor_user_id)` and `refuse_leaving(note, ORGANISATION_REVIEW)`, then `promotion.submit(permit, note, statement, actor_user_id=..., writes_per_hour=...) -> dict`. `submit` re-checks the note under its row lock (`MemoryItemLinksPgRepository.claim_note`) before writing: its scope still equals the permit's, it is active, its provenance allows it, and the permit's actor still curates it. That means the person in the note's own or caller scope, or for an agent's shared note the agent's owner (its row read-locked) or an admin on an admin-manageable system agent. Otherwise `409 memory_not_shareable`. `scope_moves.withdraw(note_id, *, reader)` is the other entry.
 - Who may promote is default D5:
   - for a `user:` note, its owner;
   - for `agent:<A>` and `agent:<A>/user:<owner>`, the agent's owner, or an admin on an admin-manageable system agent for `agent:<A>` only;
