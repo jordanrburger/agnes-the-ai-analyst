@@ -369,7 +369,9 @@ def test_proxy_strips_caller_credentials(client_granted, fake_runner, respx_upst
     assert "cookie" not in sent
 
 
-def test_proxy_keeps_app_cookies_on_the_app_host(client_granted, fake_runner, running_app, proxy_env, monkeypatch):
+def test_proxy_keeps_app_cookies_on_the_app_host(
+    client_granted, fake_runner, running_app, proxy_env, monkeypatch
+):
     import app.api.data_apps_proxy as proxy_api
 
     upstream_cookies = [
@@ -1102,27 +1104,51 @@ def mint_preview(proxy_env):
 
 def test_preview_token_authorizes_iframe(proxy_client, fake_runner, respx_upstream, running_app, mint_preview):
     tok = mint_preview("s", ttl_s=1800)
-    r = proxy_client.get("/apps/s/hello", headers={"cookie": f"{_session_cookie()}; {tok.cookie}"})
+    r = proxy_client.get("/apps/s/hello", headers={"cookie": tok.cookie})
     assert r.status_code == 200, r.text
     # Body, not just status: a 401 here is redirected to `/login`, which also
     # answers 200, so status alone passes whether or not the token was read.
     assert r.text == "hello from app"
 
 
-@pytest.mark.parametrize("viewer_signed_in", [False, True])
-def test_preview_cookie_of_another_user_is_not_a_preview(
-    proxy_client, fake_runner, respx_upstream, running_app, mint_preview, proxy_env, viewer_signed_in
+def test_over_https_only_the_host_prefixed_preview_cookie_is_read(
+    fake_runner, respx_upstream, running_app, mint_preview, proxy_env
 ):
+    from fastapi.testclient import TestClient
+
+    _set_data_apps_config(proxy_env["data_dir"], allow_same_origin=False)
+    client = TestClient(proxy_env["app"], base_url="https://testserver")
+    tok = mint_preview("s", ttl_s=1800)
+    for planted in (f"adp_preview_s={tok.jwt}", f"adp_preview={tok.jwt}"):
+        r = client.get(
+            "/apps/s/hello",
+            headers={"cookie": f"{_session_cookie()}; {planted}", "accept": "application/json"},
+        )
+        assert r.status_code == 403, planted
+        assert r.json()["detail"] == "data_app_same_origin_disabled"
+    r = client.get("/apps/s/hello", headers={"cookie": f"{_session_cookie()}; __Host-adp_preview_s={tok.jwt}"})
+    assert r.status_code == 200, r.text
+    assert r.text == "hello from app"
+
+
+def test_preview_token_serves_same_origin_without_global_ack(
+    proxy_client, fake_runner, respx_upstream, running_app, mint_preview, proxy_env
+):
+    """A per-app preview token serves same-origin even with
+    `allow_same_origin=False` — the in-chat preview works WITHOUT the global
+    flag. A plain navigation (no preview token) to the same origin is still
+    refused (see `test_same_origin_serving_refused_by_default`), so enabling the
+    preview does not re-open drive-by same-origin serving for every app.
+
+    NOTE: this sends ONLY the preview cookie — an anonymous caller. That shape
+    alone let the session-first resolution bug slip (Devin Review on this PR):
+    a real logged-in browser sends the session cookie TOO, which is the twin
+    `test_logged_in_browser_with_preview_cookie_serves_same_origin` below."""
     _set_data_apps_config(proxy_env["data_dir"], allow_same_origin=False)
     tok = mint_preview("s", ttl_s=1800)
-    session = f"{_session_cookie('other1', 'other@test.local')}; " if viewer_signed_in else ""
-    r = proxy_client.get(
-        "/apps/s/hello",
-        headers={"cookie": f"{session}{tok.cookie}", "accept": "application/json"},
-        follow_redirects=False,
-    )
-    assert r.status_code in (302, 401, 403), r.text
-    assert r.text != "hello from app"
+    r = proxy_client.get("/apps/s/hello", headers={"cookie": tok.cookie})
+    assert r.status_code == 200, r.text
+    assert r.text == "hello from app"
 
 
 def _session_cookie(user_id: str = "owner1", email: str = "owner@test.local") -> str:
@@ -1319,7 +1345,7 @@ def test_a_preview_token_can_poll_readiness(proxy_client, fake_runner, running_a
     forever and never noticed the app come up (Devin Review on this PR).
     """
     tok = mint_preview("s", ttl_s=1800)
-    r = proxy_client.get("/api/data-apps/s/readiness", headers={"cookie": f"{_session_cookie()}; {tok.cookie}"})
+    r = proxy_client.get("/api/data-apps/s/readiness", headers={"cookie": tok.cookie})
     assert r.status_code == 200, r.text
     assert "ready" in r.json()
 
@@ -1384,7 +1410,7 @@ def test_a_legacy_named_preview_cookie_still_authorizes(
     whether or not the cookie was ever read.
     """
     tok = mint_preview("s", ttl_s=1800)
-    r = proxy_client.get("/apps/s/hello", headers={"cookie": f"{_session_cookie()}; adp_preview={tok.jwt}"})
+    r = proxy_client.get("/apps/s/hello", headers={"cookie": f"adp_preview={tok.jwt}"})
     assert r.status_code == 200, r.text
     assert r.text == "hello from app", "served the login page, not the app — the cookie was not accepted"
 
@@ -1435,7 +1461,7 @@ def test_readiness_answers_cors_for_the_apps_own_subdomain_origin(
     # No subdomain_base configured -> no CORS grant, even for a matching shape.
     r = proxy_client.get(
         "/api/data-apps/s/readiness",
-        headers={"cookie": f"{_session_cookie()}; {tok.cookie}", "origin": "https://s.apps.example.com"},
+        headers={"cookie": tok.cookie, "origin": "https://s.apps.example.com"},
     )
     assert r.status_code == 200, r.text
     assert "access-control-allow-origin" not in r.headers
@@ -1443,7 +1469,7 @@ def test_readiness_answers_cors_for_the_apps_own_subdomain_origin(
     _set_data_apps_config(proxy_env["data_dir"], subdomain_base="apps.example.com")
     r = proxy_client.get(
         "/api/data-apps/s/readiness",
-        headers={"cookie": f"{_session_cookie()}; {tok.cookie}", "origin": "https://s.apps.example.com"},
+        headers={"cookie": tok.cookie, "origin": "https://s.apps.example.com"},
     )
     assert r.status_code == 200, r.text
     assert r.headers.get("access-control-allow-origin") == "https://s.apps.example.com"
@@ -1466,7 +1492,7 @@ def test_readiness_cors_is_pinned_to_the_apps_own_origin(
     ):
         r = proxy_client.get(
             "/api/data-apps/s/readiness",
-            headers={"cookie": f"{_session_cookie()}; {tok.cookie}", "origin": origin},
+            headers={"cookie": tok.cookie, "origin": origin},
         )
         assert r.status_code == 200, r.text
         assert "access-control-allow-origin" not in r.headers, f"origin {origin} must not be CORS-readable"
@@ -1493,7 +1519,7 @@ def test_readiness_cors_grant_is_withheld_under_wildcard_cors(
     tok = mint_preview("s", ttl_s=1800)
     r = proxy_client.get(
         "/api/data-apps/s/readiness",
-        headers={"cookie": f"{_session_cookie()}; {tok.cookie}", "origin": "https://s.apps.example.com"},
+        headers={"cookie": tok.cookie, "origin": "https://s.apps.example.com"},
     )
     assert r.status_code == 200, r.text
     # The grant marker is Allow-ORIGIN: the app-wide middleware contributes a
@@ -1926,7 +1952,7 @@ def test_viewer_assertion_via_preview_token(proxy_client, fake_runner, respx_ups
 
     row = _set_service_token("s")
     tok = mint_preview("s", ttl_s=1800)
-    r = proxy_client.get("/apps/s/hello", headers={"cookie": f"{_session_cookie()}; {tok.cookie}"})
+    r = proxy_client.get("/apps/s/hello", headers={"cookie": tok.cookie})
     assert r.status_code == 200, r.text
     claims = _decode_assertion(respx_upstream.calls[0].request.headers[VIEWER_HEADER], "s", row["service_token_id"])
     assert claims["via"] == "preview"

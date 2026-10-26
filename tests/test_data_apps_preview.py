@@ -28,12 +28,6 @@ import yaml
 from cryptography.fernet import Fernet
 
 
-def _owner_session() -> str:
-    from app.auth.jwt import create_access_token
-
-    return create_access_token("owner1", "owner@test.local")
-
-
 def _auth(pat: str) -> dict:
     return {"Authorization": f"Bearer {pat}"}
 
@@ -121,6 +115,17 @@ def preview_api_env(e2e_env, monkeypatch, shared_app):
 
 
 class TestPreviewGrantEndpoint:
+    def test_over_https_the_cookie_is_host_prefixed_and_secure(self, preview_api_env, shared_app):
+        from fastapi.testclient import TestClient
+
+        env = preview_api_env
+        client = TestClient(shared_app, base_url="https://testserver")
+        r = client.post("/api/data-apps/dash/preview-grant", headers=_auth(env["owner_pat"]))
+        assert r.status_code == 200, r.text
+        set_cookie = r.headers.get("set-cookie", "")
+        assert set_cookie.startswith("__Host-adp_preview_dash=")
+        assert "; Secure" in set_cookie and "Path=/;" in set_cookie and "Domain" not in set_cookie
+
     def test_owner_gets_scoped_cookie(self, preview_api_env):
         env = preview_api_env
         r = env["client"].post("/api/data-apps/dash/preview-grant", headers=_auth(env["owner_pat"]))
@@ -164,7 +169,6 @@ class TestPreviewGrantEndpoint:
         """
         env = preview_api_env
         client = env["client"]
-        client.cookies.set("access_token", _owner_session())
 
         assert client.post("/api/data-apps/dash/preview-grant", headers=_auth(env["owner_pat"])).status_code == 200
         assert client.post("/api/data-apps/dash-two/preview-grant", headers=_auth(env["owner_pat"])).status_code == 200
@@ -176,7 +180,6 @@ class TestPreviewGrantEndpoint:
 
         # Minting in the other order must be symmetric — neither app is special.
         client.cookies.clear()
-        client.cookies.set("access_token", _owner_session())
         assert client.post("/api/data-apps/dash-two/preview-grant", headers=_auth(env["owner_pat"])).status_code == 200
         assert client.post("/api/data-apps/dash/preview-grant", headers=_auth(env["owner_pat"])).status_code == 200
         assert client.get("/api/data-apps/dash-two/readiness").status_code == 200
@@ -190,15 +193,12 @@ class TestPreviewGrantEndpoint:
         A jar holding ONLY `dash`'s credential must still be refused on
         `dash-two`.
         """
-        from app.auth.jwt import create_access_token
-
         env = preview_api_env
         client = env["client"]
-        client.cookies.set("access_token", create_access_token("grantee1", "grantee@test.local"))
 
-        assert client.post("/api/data-apps/dash/preview-grant", headers=_auth(env["grantee_pat"])).status_code == 200
+        assert client.post("/api/data-apps/dash/preview-grant", headers=_auth(env["owner_pat"])).status_code == 200
         assert client.get("/api/data-apps/dash/readiness").status_code == 200
-        assert client.get("/api/data-apps/dash-two/readiness").status_code in (401, 403)
+        assert client.get("/api/data-apps/dash-two/readiness").status_code == 401
 
     def test_grant_minted_under_requester_not_app_owner(self, preview_api_env):
         """The preview token belongs to the CALLER who requested it (a grantee

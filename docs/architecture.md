@@ -1049,11 +1049,16 @@ its original creation time, so the planted one is still sent last. Signing out
 first does help, until the app plants the cookie again; so does clearing the
 site's cookies for `D`. The same write can plant `agnes_elevation`
 (`app/auth/elevation.py`), un-pausing an admin's elevation, which is a consent
-gate rather than a boundary. A planted preview cookie (`adp_preview_<slug>`)
-is not honoured: `_resolve_proxy_caller` accepts a preview token from a cookie
-only when the request's own session belongs to the user it was minted for.
-Otherwise an author's preview token, planted in a viewer's browser, would get
-the app served on the main origin with the viewer's session.
+gate rather than a boundary. The in-chat preview cookie is closed to this
+write. Over HTTPS (`cookie_secure()`), `POST /api/data-apps/{slug}/preview-grant`
+sets it as `__Host-adp_preview_<slug>`, and `_resolve_proxy_caller` reads only
+that name. A browser accepts a `__Host-` cookie only host-only, `Secure` and
+with `Path=/`, so an app host cannot plant it for the main host. Without this,
+an app could plant its author's preview token, together with the author's
+session, and get itself served on the main origin with the viewer's session,
+bypassing the origin isolation above. Over plain HTTP the bare names are still
+read, because browsers refuse the prefix there; subdomain serving over plain
+HTTP is for local development only.
 
 This risk is accepted: authors who can build and deploy apps
 are trusted to this degree, and an instance whose app authors are not should
