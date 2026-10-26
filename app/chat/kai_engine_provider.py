@@ -442,6 +442,7 @@ class _TurnStop:
     def __init__(self) -> None:
         self.task: asyncio.Task
         self.closed = False
+        self.settling = False
 
 
 _CONTINUE_DELIVERY_TEXT = "[Agnes: continuing delivery of a large attachment]"
@@ -1234,6 +1235,7 @@ class KaiEngineHandle:
         current = self._turn_stop
         if current is not None and (
             current.closed
+            or current.settling
             or not current.task.done()
             or (not current.task.cancelled() and current.task.exception() is None and current.task.result())
         ):
@@ -1256,6 +1258,7 @@ class KaiEngineHandle:
         stop = self._turn_stop
         if stop is None:
             return
+        stop.settling = True
         try:
             await asyncio.wait({stop.task}, timeout=_STOP_BUDGET_SECONDS)
         finally:
@@ -1265,7 +1268,8 @@ class KaiEngineHandle:
                 await asyncio.wait({stop.task})
             if not stop.task.cancelled():
                 stop.task.exception()
-            self._turn_stop = None
+            if self._turn_stop is stop:
+                self._turn_stop = None
 
     def _spawn_side_task(self, coro) -> asyncio.Task:
         task = asyncio.create_task(coro)

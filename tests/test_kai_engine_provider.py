@@ -6446,3 +6446,39 @@ def test_a_stop_that_overruns_its_budget_is_reaped_before_the_next_turn_and_neve
         await handle.kill()
 
     asyncio.run(_run())
+
+
+def test_a_cancel_arriving_while_a_finished_failed_stop_is_settled_starts_no_new_stop():
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "start"}, {"type": "finish"}]}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        first_bearer = asyncio.Event()
+        calls = 0
+
+        async def _bearer():
+            nonlocal calls
+            calls += 1
+            mine = calls
+            if mine == 1:
+                await first_bearer.wait()
+            if mine == 2:
+                raise RuntimeError("mint down")
+            return "t"
+
+        handle._bearer = _bearer
+        await _send(handle, {"type": "user_msg", "text": "a"})
+        await _until(lambda: calls == 1)
+        await _send(handle, {"type": "user_msg", "text": "b"})
+        await _send(handle, {"type": "cancel"})
+        await _until(lambda: handle._turn_stop is not None and handle._turn_stop.task.done())
+        first_bearer.set()
+        await _until(lambda: handle._turn_stop is not None and handle._turn_stop.settling)
+        handle._dispatch({"type": "cancel"})
+        assert handle._turn_stop.task.done()
+        await _until(lambda: engine.chat_requests)
+        assert engine.stop_count == 0
+        await handle.kill()
+
+    asyncio.run(_run())
