@@ -57,11 +57,23 @@ def helper_body() -> bytes:
     lines = [
         "#!/bin/sh",
         f"f={shlex.quote(str(headers_path()))}",
-        'if [ -r "$f" ] && cat "$f" 2>/dev/null; then',
-        "  exit 0",
+        'if [ ! -r "$f" ] || ! h=$(cat "$f" 2>/dev/null); then',
+        f"  echo {shlex.quote(HELPER_REFUSAL)} >&2",
+        "  exit 1",
         "fi",
-        f"echo {shlex.quote(HELPER_REFUSAL)} >&2",
-        "exit 1",
+        "fp=unknown",
+        "d=$(pwd -P 2>/dev/null) || d=",
+        "while case $d in ?*/) true ;; *) false ;; esac; do d=${d%/}; done",
+        'if [ -n "$d" ]; then',
+        "  for t in sha256sum 'shasum -a 256' 'openssl dgst -sha256 -r'; do",
+        "    v=$(printf 'agnes-folder-v1:%s' \"$d\" | $t 2>/dev/null | cut -c1-32 2>/dev/null)",
+        f"    case $v in {'[0-9a-f]' * 32}) fp=$v; break ;; esac",
+        "  done",
+        "fi",
+        "case $h in",
+        """  '{"'*) printf '{"X-Agnes-Folder": "%s", %s\\n' "$fp" "${h#?}" ;;""",
+        "  *) printf '%s\\n' \"$h\" ;;",
+        "esac",
     ]
     return ("\n".join(lines) + "\n").encode("utf-8")
 
