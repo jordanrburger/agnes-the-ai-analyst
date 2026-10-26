@@ -14,4 +14,14 @@
   the legitimate telemetry ones: entries from `POST /auth/tokens/telemetry`
   carry `replaced` and a name starting with `telemetry · `, and entries from
   the service-account route carry `for_user_id` (only `telemetry` is
-  legitimate there). Entries from `POST /auth/tokens` carry neither.
+  legitimate there). Entries from `POST /auth/tokens` carry neither. The
+  audit log can miss a token: a mint whose audit write failed left a
+  `token.create` entry with only `status`, and pruned entries are gone. The
+  complete record is the `scopes` column of the `personal_access_tokens`
+  table in the app-state database, which only these three routes fill: a
+  token that is not revoked and whose `scopes` is not `general`,
+  `bootstrap-analyst` or `telemetry` came through one of the closed routes,
+  and a `telemetry` token without a matching audit entry carrying `replaced`
+  or `for_user_id` should be checked with its owner. After this fix, a
+  refused request also leaves a `token.create` entry with only
+  `status: 400`; it minted nothing.
