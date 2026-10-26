@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from app.api.me_memory import _CLIENT_SESSION_ID, CLIENTS
+from app.cursor import MAX_OFFSET
 from app.auth.access import request_agent_id, require_admin
 from app.auth.dependencies import get_current_user
 from app.auth.session_binding import request_chat_session_id
@@ -261,7 +262,7 @@ def file_cant_answer_report(
 def list_data_requests(
     state: Literal["open", "closed", "all"] = Query("open"),
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
     q: str = Query("", max_length=200),
     admin: dict = Depends(require_admin),
     repo: Any = Depends(_reports_repo),
