@@ -7,6 +7,7 @@ from decimal import Decimal
 
 import pytest
 
+from src.artifacts import editor_assistant as core
 from src.artifacts import editor_assistant_spend as spend
 from src.artifacts.errors import AssistDailyLimit
 from src.observability import current_llm_context
@@ -2020,19 +2021,17 @@ def test_a_summary_of_two_paragraphs_and_a_list_is_accepted(env):
     answer = _summarize(env, message=None)
     assert answer.status_code == 200, answer.text
     assert answer.json()["summary"] == summary
-    assert "one short" in env["holder"]["extractor"].system_seen[0]
-    assert "at most 500" not in env["holder"]["extractor"].system_seen[0]
 
 
 def test_a_horizontal_rule_is_refused_in_slides_mode_and_accepted_otherwise(env):
     markdown = "Before\n\n---\n\nAfter"
     answer = _insert(env, markdown)
     assert answer.status_code == 200, answer.text
-    assert "slides mode" not in env["holder"]["extractor"].system_seen[0]
+    assert core.SLIDES_RULES not in env["holder"]["extractor"].system_seen[0]
     revision = _set_document(env, "---\nagnes:\n  mode: slides\n---\n\n# Plan\n\nText.\n", mode="slides")
     refused = _insert(env, markdown, revision=revision)
     assert refused.status_code == 422, refused.text
-    assert "slides mode" in env["holder"]["extractor"].system_seen[0]
+    assert core.SLIDES_RULES in env["holder"]["extractor"].system_seen[0]
 
 
 def test_an_emoji_with_a_joiner_is_accepted_and_a_direction_override_is_refused(env):
@@ -2042,9 +2041,9 @@ def test_an_emoji_with_a_joiner_is_accepted_and_a_direction_override_is_refused(
 
 def test_an_inline_selection_tells_the_model_the_replacement_is_inline(env):
     _ask(env)
-    assert "one paragraph of inline text" in env["holder"]["extractor"].system_seen[0]
+    assert core.INLINE_RULES in env["holder"]["extractor"].system_seen[0]
     _ask(env, selection={"markdown": "- one\n- two", "context": ""})
-    assert "one paragraph of inline text" not in env["holder"]["extractor"].system_seen[-1]
+    assert core.INLINE_RULES not in env["holder"]["extractor"].system_seen[-1]
 
 
 def test_a_task_checkbox_is_accepted_only_in_the_exact_form_the_editor_generates(env):

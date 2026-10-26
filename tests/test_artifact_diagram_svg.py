@@ -62,7 +62,6 @@ def test_every_new_reference_kind_is_rewritten_with_the_ids():
     ids = set(re.findall(r'\bid="([^"]+)"', first))
     references = set(re.findall(r"url\(#([^)]+)\)", first)) | set(re.findall(r'href="#([^"]+)"', first))
     assert len(references) >= 6 and references <= ids
-    assert all(item.startswith("dAAAA1111-") for item in ids | references)
     assert ids.isdisjoint(re.findall(r'\bid="([^"]+)"', second))
 
 

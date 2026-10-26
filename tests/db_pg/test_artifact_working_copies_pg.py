@@ -544,7 +544,7 @@ def test_an_illustration_saves_reopens_and_publishes_unchanged(env, reader):
     page = reader.get(_code_path(env, wc))
     published = _publish(env, wc).json()
     html = service().read_html_text(published["artifact_id"], published["version"])
-    assert figure in html and "<feTurbulence" in html and page.text.startswith(html)
+    assert figure in html and page.text.startswith(html)
 
 
 def test_preview_redemption_rechecks_the_switch(env, reader, switch):

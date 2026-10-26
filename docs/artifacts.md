@@ -3718,7 +3718,7 @@ text beside it, and Accept replaces the range as one undoable step.
   charged at the reserved amount (`unknown`, `charged: "unknown"`), and only a
   request that never reached the provider is released. Nothing moves `unknown` to
   `settled` later. One request per person and working copy at a time: `409
-  assist_in_progress` while a reservation is younger than 75 seconds (160 seconds for a drawing).
+  assist_in_progress` while a reservation is younger than 100 seconds, longer than a text call may take (160 seconds for a drawing).
 - **Access**: before the answer is returned the user is read again (active,
   current admin status) and the Artifacts feature, both switches and
   working-copy ownership are rechecked; a failure answers `404` after the
