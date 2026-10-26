@@ -1161,6 +1161,59 @@ def test_a_hostile_diagram_is_refused_but_charged_and_is_not_a_proposal(env, svg
     )
 
 
+BROKEN_SVG = DIAGRAM_SVG.replace('fill="#dbeafe"', 'fill="#dbeafe" fill="#fff"')
+
+
+def _scripted(env, *answers):
+    extractor = FakeExtractor(answers[0])
+    extractor.during = lambda: setattr(extractor, "result", answers[min(extractor.calls, len(answers)) - 1])
+    env["holder"]["extractor"] = extractor
+    return extractor
+
+
+def test_a_malformed_diagram_is_repaired_by_one_more_turn(env):
+    extractor = _scripted(
+        env,
+        {"reply": "Drew it.", "caption": "Cap", "svg": BROKEN_SVG},
+        {"reply": "Drew it.", "caption": "Cap", "svg": DIAGRAM_SVG},
+    )
+    answer = _draw(env)
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["figure_html"]
+    assert extractor.calls == 2
+    assert extractor.prompts[1].startswith(extractor.prompts[0]) and extractor.prompts[1] != extractor.prompts[0]
+
+
+def test_a_diagram_refused_twice_raises_after_exactly_two_calls(env):
+    extractor = _scripted(env, {"reply": "Drew it.", "caption": "Cap", "svg": BROKEN_SVG})
+    answer = _draw(env)
+    assert answer.status_code == 422
+    assert extractor.calls == 2
+
+
+def test_a_repair_that_hits_the_daily_limit_keeps_the_original_refusal(env, monkeypatch):
+    extractor = _scripted(env, {"reply": "Drew it.", "caption": "Cap", "svg": BROKEN_SVG})
+    real = spend.reserve
+
+    def reserve_once(*args, **kwargs):
+        if extractor.calls:
+            raise AssistDailyLimit("the assistant's daily limit is used up")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(spend, "reserve", reserve_once)
+    answer = _draw(env)
+    assert answer.status_code == 422
+    assert answer.json()["detail"]["error"] == "proposal_rejected"
+    assert extractor.calls == 1
+
+
+def test_a_deliberate_empty_drawing_is_not_repaired(env):
+    extractor = _scripted(env, {"reply": "Cannot draw that.", "caption": "", "svg": ""})
+    answer = _draw(env)
+    assert answer.status_code == 200 and answer.json()["figure_html"] == ""
+    assert extractor.calls == 1
+
+
 def test_turning_the_editor_off_during_a_drawing_keeps_the_turn_id_and_the_charge(env, switches):
     def flip():
         switches["artifact_web_editor"] = False
@@ -1241,7 +1294,27 @@ def test_a_refused_drawing_is_reported_as_invalid_not_as_a_rejection(env, monkey
     monkeypatch.setattr(usage_telemetry, "emit", lambda name, artifact, **kw: events.append(kw["attributes"]))
     env["holder"]["extractor"] = FakeExtractor({"reply": "ok", "caption": "Cap", "svg": "<svg/>"})
     assert _draw(env).status_code == 422
-    assert [(event["agnes.assist.action"], event["agnes.assist.stage"]) for event in events] == [("diagram", "invalid")]
+    assert [(event["agnes.assist.action"], event["agnes.assist.stage"]) for event in events] == [
+        ("diagram", "invalid"),
+        ("diagram", "invalid"),
+    ]
+    assert len({event["agnes.assist.turn_id"] for event in events}) == 2
+
+
+def test_a_repaired_drawing_still_reports_the_refused_first_turn(env, monkeypatch):
+    from src.artifacts import usage_telemetry
+
+    events = []
+    monkeypatch.setattr(usage_telemetry, "emit", lambda name, artifact, **kw: events.append(kw["attributes"]))
+    _scripted(
+        env,
+        {"reply": "Drew it.", "caption": "Cap", "svg": BROKEN_SVG},
+        {"reply": "Drew it.", "caption": "Cap", "svg": DIAGRAM_SVG},
+    )
+    answer = _draw(env)
+    assert answer.status_code == 200, answer.text
+    assert events[0]["agnes.assist.stage"] == "invalid"
+    assert events[0]["agnes.assist.turn_id"] != answer.json()["turn_id"]
 
 
 def _save_meanwhile(env):

@@ -835,7 +835,7 @@ export function AssistantPanel({
           </span>
         )}
       </div>
-      <div style={{ flex: 'none', paddingBottom: 'var(--space-3)' }}>
+      <div style={{ flex: 'none', padding: '0 var(--space-3) var(--space-5)' }}>
         <Composer
           ref={composer}
           label={label}

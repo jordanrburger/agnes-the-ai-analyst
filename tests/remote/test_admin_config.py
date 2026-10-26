@@ -68,6 +68,7 @@ EXCLUDED_FROM_SWEEP = {
     "chat_user_memory": "a chat session prepared while it is on keeps the person's notes in its workspace",
     "company_decisions": "a chat session prepared while it is on keeps the decisions in its rule files",
     "usage_visible_to_everyone": "changes whose agnes_sessions rows each persona reads, which the RBAC tests assert",
+    "admin_pause_covers_reads": "changes which rows a paused admin reads, which the RBAC tests assert",
     "inprocess_llm_runtime": "changes the client every server-side LLM call runs through while the other tests make them",
 }
 
@@ -335,6 +336,7 @@ SWEEP: dict[str, SweptFlag] = {
         ),
     ),
     "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),
+    "open_counts": SweptFlag(("features", "open_counts")),
 }
 
 

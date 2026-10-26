@@ -146,6 +146,24 @@ def test_opens_are_aggregated_for_the_owner_only(state_backend, seeded_app_both)
     assert top["id"] == pub["id"]
 
 
+@pytest.mark.pg_only
+def test_with_open_counts_on_a_reader_sees_the_opens_without_readership(state_backend, seeded_app_both, monkeypatch):
+    from app import switches
+    from src.repositories import artifact_reads_repo
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    other = _auth(_other_user(state_backend))
+    pub = _create(c, me, "Read me", instance_audience="everyone")
+    reads = artifact_reads_repo()
+    reads.record(artifact_id=pub["id"], version_number=1, user_id="other1", named=False)
+    reads.record(artifact_id=pub["id"], version_number=1, anonymous=True, named=False)
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "open_counts" else real(name))
+    seen_by_reader = c.get("/api/artifacts", params={"view": "shared"}, headers=other).json()["data"][0]
+    assert (seen_by_reader["opens_total"], seen_by_reader["opens_unique"]) == (2, 1)
+
+
 def test_tags_fail_clean_on_duckdb(state_backend, seeded_app_both):
     if state_backend != "duckdb":
         pytest.skip("DuckDB fail-clean contract")

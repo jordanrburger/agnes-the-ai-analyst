@@ -494,7 +494,7 @@ def _drop_manager_only(row: dict) -> None:
         row.pop(key, None)
 
 
-def _principal_row(principal: Any, row: dict) -> dict:
+def _principal_row(principal: Any, row: dict, *, opens_for_all: bool = False) -> dict:
     """A list row as a restricted principal may see it (review round 2, R1).
 
     ``list_view`` computes its per-row projections for the PERSON (``uid``):
@@ -513,7 +513,8 @@ def _principal_row(principal: Any, row: dict) -> dict:
         "share": False,
     }
     if not pub_access.at_least(level, "manage"):
-        out["opens_total"] = out["opens_unique"] = None
+        if not opens_for_all:
+            out["opens_total"] = out["opens_unique"] = None
         _drop_manager_only(out)
     out["my_tags"] = []
     out["via_group_ids"] = []
@@ -563,7 +564,8 @@ def list_artifacts(
     empty page as any other filter that matches nothing, never a 404.
     Each row adds ``owner_name``, ``owner_email``, ``via_group_ids``,
     ``open_comments``, ``opens_total``/``opens_unique``
-    (``null`` unless readership is on and the caller may see it),
+    (``null`` unless readership is on and the caller may see it; with the
+    ``open_counts`` switch on, set on every row for every caller),
     ``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,
     ``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and
     ``created_by_agent_name``. ``keyword`` matches the normalized topic;
@@ -585,9 +587,13 @@ def list_artifacts(
         enqueue_index()
     filters = _list_filters(user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents)
     governed = get_metric_governance_enabled()
+    from app.switches import switch_value
+
+    opens_for_all = bool(switch_value("open_counts"))
     rows, total = svc.repo.list_view(
         uid,
         report=report and governed,
+        opens_for_all=opens_for_all,
         q=q,
         status=status,
         include_trashed=include_trashed,
@@ -629,7 +635,7 @@ def list_artifacts(
         if not edits:
             _drop_manager_only(row)
     if scope is not None:
-        rows = [_principal_row(user, row) for row in rows]
+        rows = [_principal_row(user, row, opens_for_all=opens_for_all) for row in rows]
     return {
         "data": [svc._decorated(row) for row in rows],
         "total": total,

@@ -2403,6 +2403,15 @@ FIELDS: dict[str, _Field] = {
         "person's card or one unit from the CLI and MCP. Off, the leaderboard takes its teams from groups.",
         "control": "toggle",
     },
+    "features.open_counts": {
+        "label": "Count opens of artifacts and apps",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Counts how many times and by how many people every artifact and app was opened, and shows "
+        "the numbers to everyone who can see the item. Names are shown only where the owner turned tracking on.",
+        "control": "toggle",
+    },
     "features.telemetry_session_download": {
         "label": "Let people download their telemetry sessions",
         "area": "privacy",
@@ -3436,6 +3445,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Everyone who can open the Agnes Usage tables sees all people's sessions (when each started and "
         "ended, activity counts, model and tokens), not only their own, except sessions marked private. Tool use, "
         "per-turn tokens, LLM costs, the audit log, issue reports and conversations stay private.",
+        "control": "toggle",
+    },
+    "features.admin_pause_covers_reads": {
+        "label": "Paused admin mode also applies to reads",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "An admin who paused admin mode is filtered by table access policies like an analyst and reads "
+        "the usage tables and hidden data packages only as their groups allow, until "
+        "they resume. Which tables they see at all does not change; commands signed in with a token stay admins.",
         "control": "toggle",
     },
     "features.artifact_web_editor": {

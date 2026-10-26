@@ -188,6 +188,30 @@ def test_admin_target_who_is_admin_sees_unfiltered_count(policied_workspace):
     assert entry["policy"]["reason"] == "ok"
 
 
+def test_me_effective_access_shows_a_paused_admin_their_filtered_slice(policied_workspace, monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: True if name == "admin_pause_covers_reads" else real(name)
+    )
+    c = policied_workspace["client"]
+    c.cookies.set("agnes_elevation", "paused")
+    try:
+        r = c.get("/api/me/effective-access", headers=_auth(policied_workspace["admin_token"]))
+    finally:
+        c.cookies.delete("agnes_elevation")
+    assert r.status_code == 200, r.text
+    entry = _find(r.json()["tables"], "tbl_orders")
+    assert entry is not None
+    assert entry["policy"]["applies"] is True
+    assert entry["policy"]["rows_visible"] == 0
+    assert entry["policy"]["reason"] == "empty_slice"
+
+    r = c.get("/api/me/effective-access", headers=_auth(policied_workspace["admin_token"]))
+    assert _find(r.json()["tables"], "tbl_orders")["policy"]["rows_visible"] == 3
+
+
 def test_empty_mapping_table_reports_mapping_empty_reason(policied_workspace):
     c = policied_workspace["client"]
     r = c.get("/api/me/effective-access", headers=_auth(policied_workspace["team_a_token"]))

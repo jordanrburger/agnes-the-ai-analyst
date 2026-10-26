@@ -1823,6 +1823,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="open_counts",
+        purpose="rollout",
+        issue=5398,
+        introduced="2026-10-26",
+        config_keys=("features", "open_counts"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Count opens of every artifact and hosted app, whatever its owner's tracking setting, and show "
+            "the counts (opens and distinct people) to everyone who can see the item: the artifacts list, "
+            "the apps list and the admin apps list. Names stay as today: the Access analytics readers and "
+            "the app Usage viewers list only opens recorded while the owner's tracking was on. Off: opens "
+            "are recorded only where the owner turned tracking on, and only managers see the counts. "
+            "Postgres only. Read on every open and every list."
+        ),
+    ),
+    Switch(
         name="activity_leaderboard",
         purpose="config",
         config_keys=("instance", "activity_leaderboard"),
@@ -2535,6 +2556,31 @@ SWITCHES: tuple[Switch, ...] = (
             "Off: the command is installed in the workspace folder only, as before; a user-level copy "
             "installed while it was on stays, since every CLI profile shares that directory. Advertised to the CLI as the `agnes-private-everywhere` token of the "
             "`X-Agnes-Accepts` header; the CLI applies it on its next `agnes update`."
+        ),
+    ),
+    Switch(
+        name="admin_pause_covers_reads",
+        purpose="rollout",
+        issue=5288,
+        introduced="2026-10-26",
+        config_keys=("features", "admin_pause_covers_reads"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Pausing admin mode also pauses the admin bypass of table access policies: an admin whose "
+            "elevation is paused (the `agnes_elevation` cookie, or the `paused` instance default for a "
+            "browser session) is filtered by every policy like an analyst, the same way a `surface='stack'` "
+            "token already is, on `/api/query` and its dry run, `/api/v2/sample`, `/api/v2/scan`, "
+            "`/api/v2/schema`, snapshots, the catalog preview and `GET /api/me/effective-access`; the "
+            "same person also loses the full-surface admin reading of the usage tables and hidden data "
+            "packages for that request. Bearer requests without a cookie "
+            "and background jobs stay elevated. Table visibility (which tables the admin sees at all) and "
+            "the admin policy preview endpoints do not follow the pause. Off: the bypass follows Admin "
+            "membership and the credential surface alone. Read on every request."
         ),
     ),
     Switch(

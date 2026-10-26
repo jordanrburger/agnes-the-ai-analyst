@@ -153,3 +153,11 @@ def elevation_paused(subject_user_id: Optional[str] = None) -> bool:
         return True
     caller = _elevation_caller.get()
     return caller is None or caller == subject_user_id
+
+
+def admin_bypass_paused(subject_user_id: Optional[str] = None) -> bool:
+    from app.switches import switch_value
+
+    if not bool(switch_value("admin_pause_covers_reads")):
+        return False
+    return elevation_paused(subject_user_id)

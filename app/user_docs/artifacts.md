@@ -134,6 +134,12 @@ editor when the page can be edited by hand, and becomes **Edit with {{ brand }}*
 Markdown the editor cannot keep safely, such as text with HTML inside it). The document
 menu of a draft shows the same **Edit** to an Editor.
 
+On the [Artifacts](/artifacts) page, the **...** menu of a draft you can edit has **Edit**
+right after **Open in new tab**; it opens the editor the same way. Hold **Shift** while
+you click an artifact to open the editor, or **Alt** (**Option** on a Mac) to open its
+settings. **Ctrl**, **Cmd** and the middle button still open it in a new tab. If the page
+cannot be edited by hand (an HTML page, for example), **Edit** takes you to the same place as **Edit** on its page, which offers **Edit with {{ brand }}**.
+
 What you type lives in a **working copy**: your private text, visible to nobody
 else. It is saved as you type and the header of the editor says where it stands: *Saving*,
 *Saved privately*, *Offline, kept on this device* or *Save failed*. Closing the
@@ -213,7 +219,7 @@ goes away when you publish or discard the working copy.
   that paragraph meanwhile. Your message, the selected text and the text of the whole document
   (without code, diagrams, web addresses behind links and images) are sent to the AI model
   your administrator configured, and the request counts against the same daily limit; a
-  diagram counts as two requests, except when you plainly ask for a drawing ("draw a diagram of ..."), which counts as one and is faster. The box empties when you send; if the request is refused, your text comes back into the box. To
+  diagram counts as two requests, except when you plainly ask for a drawing ("draw a diagram of ..."), which counts as one and is faster. If a drawing comes back invalid, Agnes draws it once more, and that second attempt counts as one more request. The box empties when you send; if the request is refused, your text comes back into the box. To
   change the whole document, select the part you want changed and ask again. When a rewrite
   would change the structure of the selected text, **Insert below the selection** adds it
   under the selection and **Copy text** copies it.
@@ -892,7 +898,8 @@ owner, agent, label, access or when it was last edited, each group with a count
 that you can fold away, and chooses what each artifact shows: its status,
 tags, my labels, summary, marks (new, live data, open comments, link warnings), who made
 it, who can open it, how often it was opened (on artifacts you manage with
-readership on; off by default), and when it was created or last edited. An artifact with
+readership on; off by default — or on every artifact you can see, where your
+administrator has turned on open counts), and when it was created or last edited. An artifact with
 several labels appears under each of them, and labels are ordered as in your
 **My labels** list, most used first. {{ brand }} remembers your display
 choices in this browser, and **Reset to default** brings back the usual view.
@@ -980,6 +987,13 @@ comma-separated list of at most 20 tags of at most 40 characters, without
 publishing a new version. A new version keeps the current tags unless you send
 its own; send an empty list to remove them all. The **Artifacts** link at the top of the page brings you back
 to the same list.
+
+The facts box in the side panel shows the **Content system** and the
+**Design system** the current version was written with, by name and version
+(for example "Product proposal v3"). Each links to its page under
+[Systems](/artifacts?view=systems). When the system no longer exists or you
+cannot see it, the row shows its reference without a link; a version written
+without one has no row.
 
 The **⋯** menu on a row also has **Edit my labels…**, which opens the page at **My
 labels**, and **Share…**, which opens it at **People & access**. **Add my label…** on
