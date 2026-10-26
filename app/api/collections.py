@@ -48,6 +48,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import unicodedata
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
@@ -189,6 +190,10 @@ class CollectionFileListOut(BaseModel):
 # ---------------------------------------------------------------------------
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
+
+
+def _blank_name(name: str) -> bool:
+    return all(ch.isspace() or unicodedata.category(ch) == "Cf" for ch in name)
 
 
 def _auto_slug(name: str) -> str:
@@ -369,11 +374,17 @@ async def create_collection(
     # provided or derived from the name. An explicit slug like "my/collection"
     # becomes "my-collection"; a whitespace-only or all-symbol slug collapses to
     # empty and falls back to the name (then _auto_slug's "collection" default).
-    slug = _auto_slug(payload.slug) if (payload.slug or "").strip() else _auto_slug(payload.name)
+    name = payload.name.strip()
+    if _blank_name(name):
+        raise HTTPException(
+            status_code=400,
+            detail="collection_name_empty: a collection needs a name with at least one visible character.",
+        )
+    slug = _auto_slug(payload.slug) if (payload.slug or "").strip() else _auto_slug(name)
     repo = file_corpora_repo()
     try:
         corpus_id = repo.create(
-            name=payload.name,
+            name=name,
             slug=slug,
             description=payload.description,
             created_by=user["id"],
@@ -989,7 +1000,7 @@ async def update_collection(
 
     if "name" in sent:
         name = (payload.name or "").strip()
-        if not name:
+        if _blank_name(name):
             raise HTTPException(
                 status_code=400,
                 detail="collection_name_empty: a collection must keep a name — omit the field to leave it unchanged.",
