@@ -523,9 +523,21 @@ def docker_build_inputs(repo_dir: Path) -> tuple[str, ...]:
         if len(parts) > 2 and parts[0].upper() == "COPY" and not any(part.startswith("--from=") for part in parts):
             sources = [part for part in parts[1:-1] if not part.startswith("--")]
             found.update(source for source in sources if source not in (".", "./"))
-    for relative in _DOCKER_APP_PATH.findall(text):
-        if (repo_dir / relative).exists():
-            found.add(relative)
+    for segment in re.split(r"&&|;", text):
+        words = segment.split()
+        if words[:1] == ["RUN"]:
+            words = words[1:]
+        if words[:1] == ["cp"]:
+            operands = [word for word in words[1:] if not word.startswith("-")]
+            for operand in operands[:-1]:
+                match = _DOCKER_APP_PATH.fullmatch(operand)
+                if match:
+                    found.add(match.group(1))
+    ignore = repo_dir / ".dockerignore"
+    if ignore.exists():
+        for line in ignore.read_text(encoding="utf-8").splitlines():
+            if line.startswith("!") and line[1:].strip():
+                found.add(line[1:].strip())
     return tuple(sorted(found))
 
 

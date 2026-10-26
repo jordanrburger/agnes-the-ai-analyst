@@ -215,14 +215,14 @@ def test_main_without_shas_plans_the_full_suite(capsys: pytest.CaptureFixture[st
 def test_docker_build_inputs_follow_the_dockerfile(tmp_path: Path) -> None:
     (tmp_path / "Dockerfile").write_text(
         "COPY pyproject.toml uv.lock ./\nCOPY --chown=a:a src/x.py src/\nCOPY --chown=a:a . .\n"
-        "RUN cp /app/ops/run.sh /opt/\n"
+        "RUN uv build --out-dir /app/dist && cp /app/ops/run.sh /opt/\n"
     )
-    (tmp_path / "ops").mkdir()
-    (tmp_path / "ops" / "run.sh").write_text("")
+    (tmp_path / ".dockerignore").write_text("docs/\n!docs/shipped.md\n")
     assert touches_docker_build(tmp_path, ["src/x.py"])
     assert touches_docker_build(tmp_path, ["ops/run.sh"])
     assert touches_docker_build(tmp_path, ["Dockerfile"])
-    assert not touches_docker_build(tmp_path, ["app/api/routes.py", "src/y.py", "docs/a.md"])
+    assert touches_docker_build(tmp_path, ["docs/shipped.md"])
+    assert not touches_docker_build(tmp_path, ["app/api/routes.py", "src/y.py", "docs/a.md", "dist/x.whl"])
 
 
 def test_main_rejects_a_single_sha(capsys: pytest.CaptureFixture[str]) -> None:
