@@ -196,6 +196,7 @@ SWEEP: dict[str, SweptFlag] = {
     "mcp_source_url_runtime_enforce": SweptFlag(("mcp", "source_url_runtime_enforce")),
     "claude_http_mcp": SweptFlag(("features", "claude_http_mcp")),
     "mcp_fast_start_windows": SweptFlag(("features", "mcp_fast_start_windows")),
+    "agnes_private_everywhere": SweptFlag(("features", "agnes_private_everywhere")),
     "activity_skills": SweptFlag(("features", "activity_skills")),
     "agent_memory_capture": SweptFlag(("features", "agent_memory_capture"), inert_while_off=("corporate_memory_v2",)),
     "agent_panel": SweptFlag(
@@ -235,6 +236,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "agnes_features"),
         (StatusProbe("analyst_a", "/api/agnes-features", (404,), (200,)),),
     ),
+    "artifact_reader_parameters": SweptFlag(("features", "artifact_reader_parameters")),
     "artifact_static_previews": SweptFlag(("features", "artifact_static_previews")),
     "artifact_web_editor": SweptFlag(("features", "artifact_web_editor")),
     "artifacts_apps_merged": SweptFlag(("features", "artifacts_apps_merged_enabled")),

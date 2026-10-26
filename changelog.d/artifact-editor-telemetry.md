@@ -1,2 +1,0 @@
-### Added
-- **Workspace usage telemetry now measures the web editor and its assistant.** While `artifact_web_editor` is on, publish records say whether the version came from the web editor and which page settings (fonts, width, design system, Slides) it uses. A new `agnes.artifact.assist` event reports each assistant proposal and whether the person accepted or rejected it, without any text or model name. See "Workspace usage telemetry" in `docs/artifacts.md`.
