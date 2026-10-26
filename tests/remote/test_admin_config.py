@@ -196,6 +196,7 @@ SWEEP: dict[str, SweptFlag] = {
     "mcp_source_url_runtime_enforce": SweptFlag(("mcp", "source_url_runtime_enforce")),
     "claude_http_mcp": SweptFlag(("features", "claude_http_mcp")),
     "mcp_fast_start_windows": SweptFlag(("features", "mcp_fast_start_windows")),
+    "agnes_private_everywhere": SweptFlag(("features", "agnes_private_everywhere")),
     "activity_skills": SweptFlag(("features", "activity_skills")),
     "agent_memory_capture": SweptFlag(("features", "agent_memory_capture"), inert_while_off=("corporate_memory_v2",)),
     "agent_panel": SweptFlag(
@@ -207,6 +208,19 @@ SWEEP: dict[str, SweptFlag] = {
                 (404,),
                 (403, 404),
                 off_code="agent_panel_disabled",
+            ),
+        ),
+        surface_needs_on=("agent_profiles",),
+    ),
+    "agent_instruction_history": SweptFlag(
+        ("features", "agent_instruction_history"),
+        (
+            StatusProbe(
+                "analyst_a",
+                "/api/v1/agents/{slug_prefix}none/instruction-revisions",
+                (409,),
+                (404,),
+                off_code="agent_instruction_history_disabled",
             ),
         ),
         surface_needs_on=("agent_profiles",),

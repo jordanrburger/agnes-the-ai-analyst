@@ -175,6 +175,14 @@ def test_create_get_roundtrip(repo):
     assert row["memory_write_mode"] == "propose"
 
 
+def test_a_revision_note_is_accepted_on_both_backends_and_leaves_the_row_as_written(repo):
+    from src.agent_instruction_history import RevisionMeta
+
+    repo.create(id="rv1", owner_user_id="u1", name="R", slug="r", system_prompt="v1", revision=RevisionMeta(by="u1"))
+    repo.update("rv1", system_prompt="v2", revision=RevisionMeta(source="rollback", by="u1", restored_from_id="x"))
+    assert repo.get_by_id("rv1")["system_prompt"] == "v2"
+
+
 def test_get_by_ids_returns_present_rows_only(repo):
     repo.create(id="a1", owner_user_id="u1", name="A", slug="a")
     repo.create(id="a2", owner_user_id="u1", name="B", slug="b")

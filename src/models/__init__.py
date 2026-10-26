@@ -15,6 +15,7 @@ from src.models.agent_notify_outbox import AgentNotifyOutbox
 from src.models.agent_credentials import AgentCredential
 from src.models.agent_execution_profiles import AgentExecutionProfile
 from src.models.agent_avatars import AgentAvatar
+from src.models.agent_instruction_revisions import AgentInstructionRevision
 from src.models.agent_pauses import AgentPause
 from src.models.agent_questions import AgentContact, AgentQuestion
 from src.models.agent_tasks import AgentTask, AgentTaskRun
@@ -284,6 +285,7 @@ from src.models.ui_preview_feedback import UiPreviewFeedback
 __all__ = [
     "AgentActionTool",
     "AgentConnectionSignIn",
+    "AgentInstructionRevision",
     "AccessCredential",
     "AccessUsage",
     "PurchasedAccess",
