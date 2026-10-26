@@ -43,6 +43,8 @@ def parse_definition_text(text: str) -> Any:
         return yaml.load(text, Loader=_StrictLoader)
     except yaml.YAMLError as exc:
         raise DefinitionParseError(f"not valid YAML: {exc}") from exc
+    except RecursionError as exc:
+        raise DefinitionParseError("the document nests too deeply") from exc
 
 
 def canonical_json(value: Any) -> str:

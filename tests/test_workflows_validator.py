@@ -180,3 +180,13 @@ def test_the_definition_is_not_mutated_by_validation():
     before = copy.deepcopy(raw)
     validate_definition(raw)
     assert raw == before
+
+
+def test_a_pathologically_deep_definition_is_refused_instead_of_crashing_the_validator():
+    body: dict = {"agent": "a"}
+    for index in range(400):
+        body = {"switch": [{"when": "true", "do": [{f"s{index}": body}]}]}
+    deep = {"workflow": "w", "goal": "g", "do": [{"top": body}]}
+    assert _codes(deep) == ["too_deep"]
+    with pytest.raises(DefinitionParseError):
+        parse_definition_text("a: " + "[" * 100000 + "]" * 100000)

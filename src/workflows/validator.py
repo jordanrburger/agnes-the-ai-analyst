@@ -17,6 +17,7 @@ from src.workflows.dsl import (
     DSL_VERSION,
     MAX_CONTROL_DEPTH,
     MAX_DEFINITION_BYTES,
+    MAX_DOCUMENT_DEPTH,
     MAX_LOOP_ITERATIONS,
     MAX_LOOP_NESTING,
     MAX_NESTING_DEPTH,
@@ -858,11 +859,35 @@ def _disclosure(walk: _Walk) -> dict[str, Any]:
     return {"acknowledgements_required": required, "blocked": blocked}
 
 
+def _too_deep(raw: Any) -> bool:
+    stack: list[tuple[Any, int]] = [(raw, 1)]
+    while stack:
+        value, depth = stack.pop()
+        if depth > MAX_DOCUMENT_DEPTH:
+            return True
+        if isinstance(value, dict):
+            stack.extend((item, depth + 1) for item in value.values())
+        elif isinstance(value, list):
+            stack.extend((item, depth + 1) for item in value)
+    return False
+
+
 def validate_definition(raw: Any, ctx: ValidationContext | None = None) -> ValidationResult:
-    ctx = ctx or ValidationContext()
+    try:
+        return _validate(raw, ctx or ValidationContext())
+    except RecursionError:
+        refused = ValidationResult()
+        refused.errors.append(Issue("too_deep", "(root)", f"a definition nests at most {MAX_DOCUMENT_DEPTH} levels"))
+        return refused
+
+
+def _validate(raw: Any, ctx: ValidationContext) -> ValidationResult:
     result = ValidationResult()
     if not isinstance(raw, dict):
         result.errors.append(Issue("schema", "(root)", "a workflow definition is an object"))
+        return result
+    if _too_deep(raw):
+        result.errors.append(Issue("too_deep", "(root)", f"a definition nests at most {MAX_DOCUMENT_DEPTH} levels"))
         return result
     if len(canonical_json(raw)) > MAX_DEFINITION_BYTES:
         result.errors.append(Issue("too_large", "(root)", f"a definition is at most {MAX_DEFINITION_BYTES // 1024} KB"))
