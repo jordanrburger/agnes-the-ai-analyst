@@ -523,15 +523,29 @@ check), so this is a guard against accidental god-mode use plus an audit
 hook (`admin_elevation_paused`/`admin_elevation_resumed` audit actions),
 not a containment boundary — a paused admin can re-elevate at will.
 
-Scope, precisely: the gate sits in `can_access` and `require_admin`. Surfaces
-that consult Admin membership directly rather than going through those — the
-table/catalog visibility path is the notable one — are unaffected, so a paused
-admin still sees every table. WebSocket routes are unaffected too: the stamping
+Scope, precisely: the gate sits in `can_access` and `require_admin`, and,
+with the `admin_pause_covers_reads` rollout switch on
+(`features.admin_pause_covers_reads`, off by default), in the three
+full-surface admin predicates — `src/access_policy.py::is_admin_bypass`,
+`app/auth/access.py::is_unrestricted_admin` and `app/api/query.py`'s
+`_caller_is_unrestricted_admin` — through `app/auth/elevation.py::
+admin_bypass_paused`. A paused admin is then filtered by every
+[table access policy](table-access-policies.md#the-admin-bypass) like an
+analyst, the same way a `surface='stack'` PAT already is, reads the usage
+tables and hidden data packages only as their
+groups allow, and `GET /api/me/effective-access` shows them that filtered
+view. Surfaces that consult Admin membership directly rather than going
+through those — the table/catalog visibility path (`can_access_table`,
+`get_accessible_tables`) is the notable one — are unaffected, so a paused
+admin still sees every table, and the admin-only policy preview endpoints
+stay unfiltered. WebSocket routes are unaffected too: the stamping
 middleware is `@app.middleware("http")` and never runs for a `ws` scope, so
 those connections read the contextvar default (elevated). Both cases fail
 toward the historical behavior and neither can grant a non-admin anything.
-Widening the gate to the membership checks is a separate change: several of
-them decide whether to offer the toggle at all.
+Widening the gate to the remaining membership checks is a separate change:
+several of them decide whether to offer the toggle at all. With the switch
+off, the three predicates follow Admin membership and the credential surface
+alone, as before.
 
 The pause belongs to the admin who set it. `can_access` is also asked about
 OTHER users (co-drive invites check the invitee), so the request also carries

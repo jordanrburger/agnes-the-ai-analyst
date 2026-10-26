@@ -577,9 +577,10 @@ def is_admin_bypass(principal) -> bool:
         return False
 
     from app.auth.access import is_user_admin
+    from app.auth.elevation import admin_bypass_paused
     from src.rbac import _credential_surface
 
-    return is_user_admin(user_id) and _credential_surface(principal) == "all"
+    return is_user_admin(user_id) and _credential_surface(principal) == "all" and not admin_bypass_paused(user_id)
 
 
 def _resolve_identity(principal, *, table_id: str):
@@ -1548,45 +1549,9 @@ def policy_mapping_statuses(
 # ---------------------------------------------------------------------------
 
 
-def policy_cache_identity(principal, *, table_id: str) -> tuple[str | None, str | None, tuple[str, ...]]:
-    """``(user_id, user_email, sorted-group-tuple)`` -- the identity
-    component a policied table's response-cache key must carry (§9), so one
-    caller's filtered/masked slice out of ``_sample_cache`` /
-    ``_schema_cache`` is never served to another.
-
-    Reuses ``_resolve_identity``'s own principal-shape handling rather than
-    inventing a second one: a plain user dict binds itself, an
-    ``AgentPrincipal`` binds its CALLER -- the same identity
-    ``policied_relation`` would actually execute the policy as for it, so
-    an agent's cached slice is correctly shared with (and only with) other
-    requests reading as that same caller (never leaked across grantees) --
-    and a ``SessionPrincipal`` raises
-    ``PolicyIdentityUnresolvable`` here exactly as ``policied_relation``
-    would a moment later: refused before a cache lookup ever computes a key
-    from an identity the resolver is about to refuse outright, rather than
-    silently falling back to some shared or guessed key.
-
-    Always includes the caller's LIVE group list, whether or not the
-    table's policy text currently references ``$user_groups`` -- unlike
-    ``policied_relation``'s own lazy ``params`` (only the variables ONE
-    specific policy body references), a cache key must stay correct across
-    an admin editing that policy body to start referencing groups it did
-    not before, without an old, narrower-keyed cache entry ever being
-    mistaken for a hit against the new policy.
-
-    Includes the resolved EMAIL for the same reason, and against a second
-    change an admin can make out from under a warm cache entry: a policy
-    binding ``$user_email`` makes the response a function of the email, so
-    once an account is renamed the pre-rename slice must not keep being
-    served out of ``_sample_cache`` / ``_schema_cache`` for the rest of the
-    TTL. ``user_id`` alone does not cover it -- the id is exactly what
-    survives an email change -- and, as with groups, the email belongs in
-    the key whether or not the policy text references it today, because the
-    policy body an entry was computed under can be edited to start doing so
-    tomorrow.
-    """
+def policy_cache_identity(principal, *, table_id: str) -> tuple[str | None, str | None, tuple[str, ...], bool]:
     user_id, user_email, live_groups = _resolve_identity(principal, table_id=table_id)
-    return (user_id, user_email, tuple(sorted(live_groups())))
+    return (user_id, user_email, tuple(sorted(live_groups())), is_admin_bypass(principal))
 
 
 # ---------------------------------------------------------------------------
@@ -1636,6 +1601,6 @@ def policy_fingerprint(table_id: str, principal) -> str | None:
     if is_admin_bypass(principal):
         return None
 
-    _, user_email, groups = policy_cache_identity(principal, table_id=row["id"])
+    _, user_email, groups, _ = policy_cache_identity(principal, table_id=row["id"])
     digest_input = f"{policy_sql}|{user_email!r}|{sorted(groups)!r}"
     return hashlib.sha256(digest_input.encode()).hexdigest()
