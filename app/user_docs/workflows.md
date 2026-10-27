@@ -162,6 +162,15 @@ Only the owner activates, using their own session or token. Nothing runs without
 
 When a workflow uses someone else's connection, the definition names that person. They lend it with `agnes workflow consent grant <workflow> --connection slack --operation slack.post_message`, can narrow it, and withdraw it with `agnes workflow consent revoke`. Giving or withdrawing a consent means the owner activates the workflow again; withdrawing pauses it.
 
+### Lending an agent
+
+A workflow can name an agent that belongs to someone else, written as an agent binding with an `owner` (`cos: {agent: chief-of-staff, owner: $bindings.sender}`). With the `workflow_shared_agents` switch on there are two cases.
+
+- **As an approver** (`approval: agent($bindings.cos)`). The agent's owner lends it with `agnes workflow consent grant <workflow> --connection agent:chief-of-staff --operation approve:<step>`, naming the steps it may approve. The agent only gives an advisory check: it decides with no tools, and Agnes records who owns the agent, who runs the workflow and whose budget pays. The lend is tied to the agent's prompt and model. If its owner changes them, the approval is denied, you are told, and the workflow has to be activated again after the owner lends the changed agent. Withdrawing the consent stops the approvals the same way. Mail sent in a person's name still needs that person's own approval.
+- **As a step agent** (`agent: $bindings.analyst` on a step). No consent is needed, but the agent must be shared with the workflow's owner, and readiness is red until it is. The agent's owner is told when the workflow is activated. The step runs with the owner's rights, not the agent owner's. If the sharing ends, the step is blocked.
+
+With the switch off, such a workflow is not ready and its approvals and steps stop.
+
 ## Deputies and handover
 
 The owner names a deputy until an end date with `agnes workflow deputy add <workflow> <user> --until <date>`. A deputy can pause and resume, rerun a failed run, settle an unknown outcome and answer approvals routed to the owner. Each of these is recorded under the deputy's name and the owner is told. A deputy never activates, changes consents or uses their own accounts.
