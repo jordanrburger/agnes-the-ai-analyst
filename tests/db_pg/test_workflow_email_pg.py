@@ -412,3 +412,42 @@ def test_a_sender_consent_covers_data_read_by_a_nested_child(svc, monkeypatch): 
     pin = si.pin_for(req, row)
     live = workflow_authority_repo().live_consents(artifact_id, datetime.now(UTC))
     assert si.authorize_problem(_activation(artifact_id, pin), definition, OWNER, live, ("p@example.com",)) is None
+
+
+def test_an_invalid_newer_draft_does_not_block_consent_to_the_valid_active_version(svc, monkeypatch):  # noqa: F811
+    import sqlalchemy as sa
+
+    from src.repositories import workflow_activations_repo, workflow_authority_repo, workflows_repo
+
+    first = _definition(["$bindings.partner"])
+    saved = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=first, artifacts_service=svc)
+    artifact_id = saved["artifact_id"]
+    reviewed = _requirement(artifact_id, first)
+    workflows.add_version(
+        actor={"id": OWNER}, artifact_id=artifact_id, raw=first, base_version=1, note=None, artifacts_service=svc
+    )
+    with workflows_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE workflow_versions SET definition = CAST(:d AS jsonb) WHERE version_number = 2"),
+            {"d": '{"workflow": "broken"}'},
+        )
+    monkeypatch.setattr(type(workflow_activations_repo()), "get_active", lambda self, aid: {"version_number": 1})
+
+    def grant(version):
+        return consent_rules.grant_consent(
+            person_user_id=OTHER,
+            artifact_id=artifact_id,
+            connection=si.SENDER_CONNECTION,
+            operations=["email.send"],
+            resources=list(reviewed.recipients),
+            outputs=None,
+            expires_at=None,
+            succession_allowed=False,
+            disclosure_digest=reviewed.disclosure_digest,
+            contract_fingerprint=reviewed.contract_fingerprint,
+            definition_version=version,
+        )
+
+    with pytest.raises(consent_rules.ConsentInvalid):
+        grant(2)
+    assert grant(1)["person_user_id"] == OTHER
