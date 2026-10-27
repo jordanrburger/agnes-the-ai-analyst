@@ -268,8 +268,6 @@ class KeboolaClient:
         return self._resolve_keboola_column(col_meta_list)[0]
 
     def _resolve_keboola_column(self, col_meta_list: Any) -> tuple[str, Optional[str]]:
-        """Resolve the winning provider's type together with that same
-        provider's ``KBC.datatype.length`` (None when it declares none)."""
         PROVIDER_PRIORITY = ["user", "ai-metadata-enrichment", "keboola.snowflake-transformation", "storage"]
 
         kbc_type = "STRING"
@@ -310,8 +308,6 @@ class KeboolaClient:
 
         Args:
             table_id: Full table ID
-            pyarrow_schema: the schema the caller already resolved for this
-                table; every decimal field in it keeps its CSV text ("object")
 
         Returns:
             Dictionary {column_name: pandas_dtype}
@@ -376,9 +372,6 @@ class KeboolaClient:
 
         Args:
             table_id: Full table ID
-            exact: map NUMBER/NUMERIC/DECIMAL columns with a valid declared
-                precision to decimal128; the caller reads the switch once per
-                table operation and passes the result
 
         Returns:
             PyArrow schema or None if metadata unavailable

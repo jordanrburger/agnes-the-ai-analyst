@@ -230,13 +230,6 @@ _ASCII_WHITESPACE = " \t\n\r\v\f"
 
 
 def _cast_strings_to_decimal(col: pa.ChunkedArray, name: str, target: pa.DataType) -> pa.Array:
-    """Exact string → decimal128 cast that never passes through float.
-
-    Rounds half away from zero to the target scale (as DuckDB TRY_CAST does);
-    empty text is NULL silently; anything outside an ASCII decimal grammar (NaN,
-    Infinity, misplaced underscores, non-ASCII digits or whitespace), malformed text and values
-    with more integer digits than the target holds become NULL with a warning.
-    """
     quantum = decimal.Decimal(1).scaleb(-target.scale)
     values: list = []
     invalid: list = []

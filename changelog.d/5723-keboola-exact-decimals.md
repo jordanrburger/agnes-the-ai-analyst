@@ -9,5 +9,5 @@
   partitioned tables keep their current behavior. A column without usable
   precision metadata keeps its current type and the sync logs one warning per
   table naming it. Turning the switch on or off re-extracts each Keboola table
-  once. Exact decimal columns come back as strings in JSON query results, as
+  on its next scheduled sync. Exact decimal columns come back as strings in JSON query results, as
   DECIMAL columns already do.

@@ -213,3 +213,16 @@ def test_streaming_retype_casts_decimals_like_the_arrow_fallback(tmp_path):
     arrow = apply_schema_to_table(pa.table({"v": pa.array(values, pa.string())}), target)
     assert streamed.schema.field("v").type == pa.decimal128(5, 2)
     assert streamed.column("v").to_pylist() == arrow.column("v").to_pylist()
+
+
+def test_streaming_retype_warns_when_a_decimal_target_arrives_as_floating_point(tmp_path, caplog):
+    from connectors.keboola.extractor import _retype_parquet_streaming
+
+    src = tmp_path / "t.parquet"
+    pq.write_table(pa.table({"id": pa.array([1234567890123456789.0], pa.float64())}), src)
+
+    with caplog.at_level(logging.WARNING):
+        _retype_parquet_streaming(src, pa.schema([pa.field("id", pa.decimal128(19, 0))]))
+
+    assert pq.read_table(src).schema.field("id").type == pa.decimal128(19, 0)
+    assert "['id'] arrived as floating point" in caplog.text

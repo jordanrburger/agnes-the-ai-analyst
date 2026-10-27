@@ -2332,7 +2332,7 @@ SWITCHES: tuple[Switch, ...] = (
             "number, so 19-digit keys keep every digit. Applies to tables that are fully re-extracted on "
             "each sync; incremental and partitioned tables keep the floating-point behavior. Off by "
             "default. Off: every table is stored exactly as before. Turning it on or off re-extracts "
-            "each Keboola table once. Read on every extraction."
+            "each Keboola table on its next scheduled sync. Read on every extraction."
         ),
     ),
     Switch(

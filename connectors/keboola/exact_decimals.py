@@ -1,10 +1,3 @@
-"""Exact-decimal policy for Keboola NUMBER / NUMERIC / DECIMAL columns.
-
-Behind the ``keboola_exact_decimals`` rollout switch (issue 5723). A column
-whose winning metadata provider declares a valid ``KBC.datatype.length``
-becomes ``decimal128(p, s)``; everything else keeps its legacy mapping.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -40,7 +33,6 @@ def resolve_exact_decimals(table_config: dict) -> bool:
 
 
 def decimal_target(kbc_type: str, length: str | None) -> tuple[pa.DataType | None, str | None]:
-    """Return ``(decimal128 type, None)`` or ``(None, reason)`` for an unusable length."""
     import pyarrow as pa
 
     if length is None:
