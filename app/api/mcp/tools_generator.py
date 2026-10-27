@@ -134,6 +134,17 @@ def passthrough_arguments(schema: Any, arguments: Optional[Mapping[str, Any]]) -
     return {name: value for name, value in given.items() if name in properties and value is not None}
 
 
+def _note_unavailable(caller: Any, caller_agent_id: Optional[str], tool_id: str, code: str) -> None:
+    try:
+        from app.api.mcp_policy import agent_call_authority, credential_agent_id, note_denial
+
+        active = _active_caller(caller)
+        agent_id = caller_agent_id if caller_agent_id is not None else credential_agent_id(active)
+        note_denial(agent_call_authority(active, agent_id), {"tool_id": tool_id}, code)
+    except Exception:
+        logger.warning("a refused passthrough call could not be recorded", exc_info=True)
+
+
 def _authorize_call(
     *,
     source: Optional[Dict[str, Any]],
@@ -171,13 +182,16 @@ def _authorize_call(
         enforce_personal_sign_in,
         enforce_source_url_runtime_policy,
         forward_agent_id,
+        note_denial,
     )
     from src.agent_credentials import AgentCredentialUnavailable
 
     fresh = tool_registry_repo().get(tool_id)
     if fresh is None or fresh.get("mode") != PASSTHROUGH or not fresh.get("enabled", True):
+        _note_unavailable(caller, caller_agent_id, tool_id, "tool_unavailable")
         raise PassthroughRefusal(f"passthrough tool {tool_id!r} not found or disabled")
     if row is not None and any(row.get(name) != fresh.get(name) for name in _IDENTITY_FIELDS):
+        _note_unavailable(caller, caller_agent_id, tool_id, "tool_changed")
         raise PassthroughRefusal(TOOL_CHANGED_MESSAGE)
     caller = _active_caller(caller)
     if caller_agent_id is None:
@@ -197,12 +211,14 @@ def _authorize_call(
     arguments = shaped["arguments"]
     live_source = mcp_sources_repo().get(fresh["source_id"])
     if live_source is None or not live_source.get("enabled", True):
+        note_denial(authority, fresh, "source_unavailable")
         raise PassthroughRefusal(
             source_unavailable_text(live_source or source, fresh["original_name"], fresh["source_id"])
         )
     try:
         enforce_source_url_runtime_policy(live_source)
     except SourceUrlRefused as exc:
+        note_denial(authority, fresh, "SourceUrlRefused")
         raise _source_url_refused(exc, live_source) from exc
     try:
         forward_user_id = enforce_personal_sign_in(fresh, live_source, authority)
@@ -212,10 +228,13 @@ def _authorize_call(
     try:
         enforce_per_user_credential(live_source, forward_user_id, agent_id=forwarded_agent_id)
     except PerUserCredentialMissing as exc:
+        note_denial(authority, fresh, "PerUserCredentialMissing")
         raise PassthroughRefusal(str(exc)) from exc
     except AgentCredentialUnavailable as exc:
+        note_denial(authority, fresh, "AgentCredentialUnavailable")
         raise PassthroughRefusal(str(SignInUnavailable(live_source.get("name") or live_source["id"]))) from exc
     except PerUserCredentialUnavailable as exc:
+        note_denial(authority, fresh, "PerUserCredentialUnavailable")
         raise PassthroughRefusal(credential_read_refusal(live_source)) from exc
     try:
         enforce_agent_tool_arguments(fresh, authority, arguments)
