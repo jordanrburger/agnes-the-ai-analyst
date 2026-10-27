@@ -24,6 +24,8 @@ from src.workflows.errors import (
 )
 from src.workflows.fence import Fence, assert_fence
 from src.workflows.locks import (
+    chain_gates,
+    chain_problem,
     lock_root,
     root_of_invocation,
     run_chain_ids,
@@ -173,34 +175,16 @@ class WorkflowDispatchPgRepository:
                 .mappings()
                 .one()
             )
-            gates = (
-                conn.execute(
-                    sa.text(
-                        "SELECT r.id, r.state AS run_state, r.mode, r.authority_epoch AS run_epoch, "
-                        "r.cancel_requested_at, w.authority_epoch AS current_epoch, w.paused_at, "
-                        "a.state AS activation_state, a.authority_epoch AS activation_epoch "
-                        "FROM workflow_runs r JOIN workflows w ON w.artifact_id = r.artifact_id "
-                        "JOIN workflow_activations a ON a.id = r.activation_id "
-                        "WHERE r.id = ANY(CAST(:ids AS VARCHAR[]))"
-                    ),
-                    {"ids": chain_ids},
-                )
-                .mappings()
-                .all()
-            )
+            gates = chain_gates(conn, chain_ids)
             gate = next(g for g in gates if g["id"] == inv["run_id"])
-            if any(g["cancel_requested_at"] is not None or g["run_state"] == "cancelled" for g in gates):
+            problem = chain_problem(gates)
+            if problem == "cancel":
                 raise RunCancelled("the run is being cancelled")
             if gate["run_state"] != "running":
                 raise ActivationInactive(f"the run is {gate['run_state']}, not running")
-            if any(g["paused_at"] is not None for g in gates):
+            if problem == "paused":
                 raise WorkflowPaused("the workflow or one of its parents is paused")
-            if any(
-                g["current_epoch"] != g["run_epoch"]
-                or g["activation_epoch"] != g["run_epoch"]
-                or g["activation_state"] != "active"
-                for g in gates
-            ):
+            if problem == "authority":
                 raise ActivationInactive("the run's authority epoch is no longer current")
             if inv["effect"] == "write" and gate["mode"] == "test":
                 raise DryRunWrite("a test run sends nothing")

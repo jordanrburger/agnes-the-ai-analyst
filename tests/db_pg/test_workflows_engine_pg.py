@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
+from src.workflows import errors as E
 from src.workflows import service as workflows
 from src.workflows.canonical import parse_definition_text
 from src.workflows.engine.coordinator import Coordinator
@@ -31,7 +32,9 @@ def _artifacts_env(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _claim_authority_is_not_under_test(monkeypatch):
+def _claim_authority_is_not_under_test(request, monkeypatch):
+    if request.node.name.startswith("test_real_claim_authority"):
+        return
     monkeypatch.setattr("src.workflows.authority.claim_precheck", lambda inv: None)
     monkeypatch.setattr("src.workflows.authority.claim_check", lambda conn, inv: None)
 
@@ -1135,3 +1138,78 @@ def test_a_later_verdict_naming_another_credential_subject_blocks_the_send(svc):
     assert _state(root) == "blocked" and "another credential subject" in _run_error(root)
     assert [name for name, _ in scripted.delivered] == ["read"]
     assert _tick(root, scripted).state in ("succeeded", "blocked")
+
+
+CHILD_TEXT = """
+workflow: pause-child
+goal: "g"
+trigger: {manual: true}
+bindings:
+  reviewer: {agent: reviewer}
+do:
+  - inner: {agent: $bindings.reviewer, task: "i", output_schema: {n: int}}
+"""
+
+
+def _parent_of_child(svc):
+    from src.repositories import workflows_repo
+
+    child, child_activation = _save(svc, CHILD_TEXT)
+    digest = workflows_repo().get_version(child["artifact_id"], 1)["digest"]
+    text = f"""
+workflow: pause-parent
+goal: "g"
+trigger: {{manual: true}}
+do:
+  - sub: {{workflow: "{child["artifact_id"]}", digest: "{digest}"}}
+"""
+    parent, activation = _save(svc, text)
+    return parent, activation, child_activation
+
+
+def test_pausing_the_root_stops_a_child_agent_before_it_starts(svc):
+    from src.repositories import workflow_runs_repo, workflows_repo
+
+    parent, activation, _ = _parent_of_child(svc)
+    root = _root(activation)
+    runs = workflow_runs_repo()
+    real = runs.create_child_run
+
+    def create_then_pause(**kwargs):
+        created = real(**kwargs)
+        workflows_repo().pause(parent["artifact_id"], "owner_request")
+        return created
+
+    runs.create_child_run = create_then_pause
+    scripted = Scripted(outputs={"inner": {"n": 1}})
+    co = Coordinator(fence=_fence(), executors=scripted_registry(scripted), runs=runs, switch=lambda: True)
+    result = co.tick(root)
+    runs.create_child_run = real
+    assert not result.done and _state(root) == "blocked"
+    assert [c for c in scripted.calls if c[:2] == ("run", "inner")] == []
+
+
+def test_a_child_run_cannot_be_created_under_a_paused_parent(svc):
+    from src.repositories import workflow_runs_repo, workflows_repo
+
+    parent, activation, child_activation = _parent_of_child(svc)
+    root = _root(activation)
+    workflows_repo().pause(parent["artifact_id"], "owner_request")
+    with pytest.raises(E.WorkflowPaused):
+        workflow_runs_repo().create_child_run(
+            parent_run_id=root, parent_invocation_key="sub#0", activation_id=child_activation["id"]
+        )
+
+
+def test_real_claim_authority_blocks_a_step_whose_source_was_never_pinned(svc):
+    _, activation = _save(svc, BASIC)
+    root = _root(activation)
+    scripted = _scripted()
+    assert not _tick(root, scripted).done
+    assert _state(root) == "blocked" and "not authorized" in _run_error(root)
+    assert scripted.delivered == []
+    assert _steps(root)["read"]["attempts"] == 0
+    from src.repositories import workflow_engine_repo
+
+    invocation = workflow_engine_repo().invocations_for_root(root)[0]
+    assert invocation["attempts"] == [] and invocation["state"] == "planned"

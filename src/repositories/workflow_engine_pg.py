@@ -12,7 +12,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from src.workflows.errors import WorkflowError, new_id
 from src.workflows.fence import Fence, assert_fence
-from src.workflows.locks import lock_root
+from src.workflows.locks import chain_gates, chain_problem, lock_root, run_chain_ids
 
 TERMINAL = ("rejected", "failed", "cancelled", "succeeded")
 OPEN_RUN_STATES = ("queued", "running", "waiting_for_approval", "blocked", "outcome_unknown")
@@ -321,34 +321,7 @@ class WorkflowEnginePgRepository:
         with self._engine.begin() as conn:
             lock_root(conn, root_run_id)
             assert_fence(conn, fence)
-            row = (
-                conn.execute(
-                    sa.text(
-                        "SELECT root.cancel_requested_at, w.paused_at, w.authority_epoch AS current_epoch, "
-                        "r.authority_epoch AS run_epoch, a.state AS activation_state, "
-                        "a.authority_epoch AS activation_epoch FROM workflow_runs r "
-                        "JOIN workflow_runs root ON root.id = r.root_run_id "
-                        "JOIN workflows w ON w.artifact_id = r.artifact_id "
-                        "JOIN workflow_activations a ON a.id = r.activation_id WHERE r.id = :id"
-                    ),
-                    {"id": run_id},
-                )
-                .mappings()
-                .first()
-            )
-        if row is None:
-            return "authority"
-        if row["cancel_requested_at"] is not None:
-            return "cancel"
-        if row["paused_at"] is not None:
-            return "paused"
-        if (
-            row["activation_state"] != "active"
-            or row["activation_epoch"] != row["current_epoch"]
-            or row["run_epoch"] != row["current_epoch"]
-        ):
-            return "authority"
-        return None
+            return chain_problem(chain_gates(conn, run_chain_ids(conn, run_id)))
 
     def observe_and_finish(
         self,
