@@ -44,6 +44,9 @@ class FakeSmtp:
 
     def docmd(self, cmd):
         self.calls.append(cmd)
+        hook = self.script.get("on_data")
+        if hook:
+            hook()
         return 354, b"go"
 
     def send(self, data):
@@ -155,7 +158,7 @@ def test_message_id_is_stable_per_invocation():
     assert first != mail_send.message_id_for("root", "inv2", "noreply@agnes.invalid")
 
 
-def test_authority_revoked_during_rcpt_stops_before_data(relay):
+def test_authority_revoked_during_rcpt_stops_before_the_body(relay):
     state = {"revoked": False}
     relay.script = {"on_rcpt": lambda: state.update(revoked=True)}
     outcome = mail_send.deliver(
@@ -166,8 +169,37 @@ def test_authority_revoked_during_rcpt_stops_before_data(relay):
     )
     smtp = relay.instances[0]
     assert outcome.status == "blocked"
-    assert "DATA" not in smtp.calls and "body" not in smtp.calls
-    assert "rset" in smtp.calls and "quit" in smtp.calls
+    assert "body" not in smtp.calls
+    assert "quit" not in smtp.calls and "close" in smtp.calls
+
+
+def test_authority_revoked_while_the_relay_delays_354_stops_before_the_body(relay):
+    state = {"revoked": False}
+    relay.script = {"on_data": lambda: state.update(revoked=True)}
+    outcome = mail_send.deliver(
+        _message(),
+        envelope_from="noreply@agnes.invalid",
+        recipients=["a@example.invalid"],
+        before_data=lambda: "consent revoked" if state["revoked"] else None,
+    )
+    smtp = relay.instances[0]
+    assert outcome.status == "blocked"
+    assert "DATA" in smtp.calls and "body" not in smtp.calls
+    assert "quit" not in smtp.calls and "close" in smtp.calls
+
+
+def test_a_failing_authority_check_is_blocked_never_unknown(relay):
+    def broken():
+        raise RuntimeError("database unavailable")
+
+    outcome = mail_send.deliver(
+        _message(),
+        envelope_from="noreply@agnes.invalid",
+        recipients=["a@example.invalid"],
+        before_data=broken,
+    )
+    assert outcome.status == "blocked"
+    assert "body" not in relay.instances[0].calls
 
 
 def test_before_data_hook_that_allows_still_sends(relay):

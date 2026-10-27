@@ -34,8 +34,10 @@ def _plan(**content) -> EffectPlan:
     )
 
 
-def _ctx():
-    return SimpleNamespace(root_run_id="root", artifact_id="art_1", invocation_key="do[0].note#0")
+def _ctx(mode="live"):
+    return SimpleNamespace(
+        root_run_id="root", artifact_id="art_1", invocation_key="do[0].note#0", mode=mode
+    )
 
 
 ATTEMPT = AttemptRef(invocation_id="inv_1", attempt_id="att_1", attempt_no=1, keyed=False)
@@ -143,6 +145,57 @@ def test_a_simulated_send_feeds_find_replies_in_a_test_run(monkeypatch):
         raise AssertionError("a simulated id must not search a mailbox")
 
     monkeypatch.setattr(email, "call_connected_tool", never)
-    result = finder.send(_ctx(), plan, ATTEMPT)
+    result = finder.send(_ctx("test"), plan, ATTEMPT)
     assert result.outcome == "accepted"
     assert result.output == {"replies": []}
+
+
+def _finder(monkeypatch, message_id):
+    plan = EffectPlan(
+        contract_name="email.find_replies",
+        effect="read",
+        retry="safe",
+        payload={"input": {"from": ["a@example.invalid"], "message_id": message_id, "since": "0"}},
+        destination={"from": ["a@example.invalid"], "connection": "c", "tool": "t"},
+    )
+    monkeypatch.setattr(email.EmailFindReplies, "plan", lambda self, ctx: plan)
+    monkeypatch.setattr(
+        email.EmailFindReplies,
+        "authorize",
+        lambda self, p, ctx: SimpleNamespace(allowed=True, credential_subject_user_id="u"),
+    )
+    monkeypatch.setattr(email, "reauthorize", lambda p, ctx, decision: "u")
+    monkeypatch.setattr(email, "find_connection", lambda ctx, provider: {"id": "c"})
+    calls = []
+
+    def search(*args, **kwargs):
+        calls.append(args[1])
+        return SimpleNamespace(is_error=False, error_text=None, data={}, digest="d")
+
+    monkeypatch.setattr(email, "call_connected_tool", search)
+    return email.EmailFindReplies(), plan, calls
+
+
+def test_a_live_id_on_the_simulated_domain_still_reads_the_mailbox(monkeypatch):
+    finder, plan, calls = _finder(monkeypatch, "<wf-" + "b" * 32 + "@simulated.invalid>")
+    result = finder.send(_ctx("live"), plan, ATTEMPT)
+    assert result.outcome == "accepted"
+    assert calls
+
+
+def test_a_simulated_id_in_a_live_run_still_reads_the_mailbox(monkeypatch):
+    simulated = email.EmailSend().simulate(_ctx("test"), _plan())["message_id"]
+    finder, plan, calls = _finder(monkeypatch, simulated)
+    finder.send(_ctx("live"), plan, ATTEMPT)
+    assert calls
+
+
+def test_a_recovered_send_gets_its_message_id_from_the_plan():
+    plan = _plan()
+    recoverable = EffectPlan(
+        **{**plan.__dict__, "recovery_output": {"ref": MESSAGE_ID, "message_id": MESSAGE_ID}}
+    )
+    assert recoverable.recovered({}) == {"ref": MESSAGE_ID, "message_id": MESSAGE_ID}
+    assert recoverable.recovered({"ref": "x"})["ref"] == "x"
+    assert recoverable.recovered({"ref": "x"})["message_id"] == MESSAGE_ID
+    assert plan.recovered({"a": 1}) == {"a": 1}

@@ -453,3 +453,27 @@ def test_email_send_needs_a_sender_person_binding(email_on):
 def test_an_address_in_to_and_cc_is_refused(email_on):
     raw = _mail_definition(approval="person($bindings.sender_person)", cc=["p@example.com"])
     assert "recipient_duplicate" in _codes(raw)
+
+
+def test_reply_sources_resolve_every_address_in_the_list_field(email_on):
+    from src.workflows.actions.disclosure import read_sources_of
+
+    raw = _mail_definition(approval="person($bindings.sender_person)")
+    raw["do"].append(
+        {
+            "replies": {
+                "call": "email.find_replies",
+                "input": {
+                    "from": ["$bindings.partner", "$bindings.other", "literal@example.com"],
+                    "message_id": "$note.output.message_id",
+                    "since": "2026-01-01T00:00:00+00:00",
+                },
+            }
+        }
+    )
+    sources = read_sources_of(raw)
+    assert sources == [
+        {"kind": "email_reply", "value": "p@example.com"},
+        {"kind": "email_reply", "value": "o@example.com"},
+        {"kind": "email_reply", "value": "literal@example.com"},
+    ]
