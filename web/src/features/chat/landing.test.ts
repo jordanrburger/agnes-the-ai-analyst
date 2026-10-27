@@ -138,6 +138,14 @@ describe('connectionIssuesLine sign-in wording', () => {
       link: { href: '/a', label: 'Sign in' },
     })
   })
+
+  it('agrees with more than one connection', () => {
+    const line = connectionIssuesLine([
+      { name: 'Slack', state: 'not_connected', href: '/a' },
+      { name: 'Google', state: 'not_connected', href: '/b' },
+    ])
+    expect(line.text).toBe('Slack and Google need your sign-in')
+  })
 })
 
 describe('starterRow', () => {

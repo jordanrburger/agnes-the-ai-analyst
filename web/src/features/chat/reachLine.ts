@@ -41,7 +41,8 @@ const note = (text: string, link: ReachLink | null = null): ReachLine => ({
 export const connectionIssuesLine = (issues: readonly ConnectionIssue[]): ReachLine => {
   const expired = issues.filter((issue) => issue.state === 'expired')
   const shown = expired.length ? expired : issues
-  return note(`${listNames(shown)} ${expired.length ? 'sign-in expired' : 'needs your sign-in'}`, {
+  const verb = shown.length > 1 ? 'need' : 'needs'
+  return note(`${listNames(shown)} ${expired.length ? 'sign-in expired' : `${verb} your sign-in`}`, {
     href: shown[0]?.href ?? '/me/connections',
     label: expired.length ? 'Reconnect' : 'Sign in',
   })
