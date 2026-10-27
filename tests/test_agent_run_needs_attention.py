@@ -250,15 +250,17 @@ class TestARunnerRefusalInAWorkflowStepIsRecordedOnce:
         assert self._run(manager, monkeypatch, "Bash", True, step=False) == []
 
     def test_the_refusal_is_recorded_before_the_turn_completes(self, manager, monkeypatch):  # noqa: F811
-        import time
+        import threading
 
         from src.agent_action_policy import WORKFLOW_STEP_PROFILE
 
         noted: list[str] = []
         seen_at_done: list[bool] = []
 
+        done_published = threading.Event()
+
         def slow_note(sid, code, tool=None):
-            time.sleep(0.2)
+            done_published.wait(0.3)
             noted.append(code)
 
         monkeypatch.setattr("src.workflows.agent_claims.note_step_refusal", slow_note)
@@ -267,6 +269,7 @@ class TestARunnerRefusalInAWorkflowStepIsRecordedOnce:
         async def spy(live, frame):
             if frame.get("type") == "done":
                 seen_at_done.append(bool(noted))
+                done_published.set()
             return await original(live, frame)
 
         monkeypatch.setattr(manager, "_broadcast", spy)
