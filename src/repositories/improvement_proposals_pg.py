@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import secrets
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -133,6 +134,10 @@ def _normalised(column) -> sa.ColumnElement:
 
 def normalise_statement(text: Any) -> str:
     return " ".join(str(text or "").split()).lower()
+
+
+def statement_fingerprint(text: Any) -> str:
+    return hashlib.sha256(normalise_statement(text).encode()).hexdigest()[:16]
 
 
 def _evidence_key(evidence: dict[str, Any]) -> str:
@@ -1197,6 +1202,28 @@ class ImprovementProposalsPgRepository:
             sa.update(proposals)
             .where(proposals.c.id == proposal_id, proposals.c.status.in_(OPEN_STATUSES))
             .values(payload=payload, updated_at=sa.func.now())
+        )
+        with self._engine.begin() as conn:
+            return (conn.execute(stmt).rowcount or 0) == 1
+
+    def add_cosign(self, proposal_id: str, domain_id: str, entry: dict[str, str], *, statement: str) -> bool:
+        proposals = self._proposals
+        empty = sa.cast(sa.literal("{}", sa.Text), JSONB)
+        signed = sa.func.jsonb_build_object(domain_id, sa.cast(sa.literal(json.dumps(entry), sa.Text), JSONB))
+        cosigns = sa.func.coalesce(proposals.c.payload["cosigns"], empty).op("||")(signed)
+        names_domain = sa.cast(sa.literal(json.dumps([domain_id]), sa.Text), JSONB)
+        stmt = (
+            sa.update(proposals)
+            .where(
+                proposals.c.id == proposal_id,
+                proposals.c.status.in_(OPEN_STATUSES),
+                sa.func.coalesce(proposals.c.payload["statement"].astext, "") == statement,
+                proposals.c.payload["domain_ids"].op("@>")(names_domain),
+            )
+            .values(
+                payload=proposals.c.payload.op("||")(sa.func.jsonb_build_object("cosigns", cosigns)),
+                updated_at=sa.func.now(),
+            )
         )
         with self._engine.begin() as conn:
             return (conn.execute(stmt).rowcount or 0) == 1

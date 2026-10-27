@@ -247,8 +247,21 @@ function ProposalRoute() {
     onError: failed('Could not merge the proposals'),
   })
 
+  const cosign = useMutation({
+    mutationFn: (domainId: string) => client.cosign(proposal_id, domainId),
+    onSuccess: () => {
+      toast('Co-signed. An admin sees it when deciding.', 'success')
+      return refresh()
+    },
+    onError: failed('Could not co-sign it'),
+  })
+
   const handlers: ProposalHandlers = {
     isAdmin,
+    curatedDomainIds: reviewRoles(bootstrap).curatedDomainIds,
+    cosign: (domainId) => {
+      if (!cosign.isPending) cosign.mutate(domainId)
+    },
     readable: statusOn,
     approveLabel: proposal.data
       ? retiredTargetApproveLabel(proposal.data, current.data ?? null)

@@ -521,7 +521,6 @@ apiWeb -> cdnjs "/admin/prompts links the CodeMirror editor the browser loads" "
 
 apiChatClient -> gwChatApi "Chat WebSocket with last_seq; chat REST; per-user status stream" "WebSocket, HTTPS"
 apiChatClient -> gwVoice "Voice call WebSocket" "WebSocket"
-apiChatClient -> apiWebAssets "Sanitizes markdown through markdown_safe.js" "in-process"
 apiChatClient -> apiUsage "Posts web-chat journey timings; loads admin session transcripts" "HTTPS"
 apiChatClient -> apiAgentsApi "Runnable agents and agent memories" "HTTPS"
 apiChatClient -> apiArtifacts "Artifact picker and comment folds" "HTTPS"

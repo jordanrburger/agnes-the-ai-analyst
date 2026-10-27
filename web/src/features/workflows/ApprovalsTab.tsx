@@ -141,7 +141,7 @@ export function ApprovalsTab({ api, show }: { api: ApiClient; show: WorkflowShow
   return (
     <SectionCard
       id="workflow-approvals"
-      title="Waiting for you"
+      title="Actions to approve"
       description="Actions of this workflow that wait for your answer. Approving sends exactly what is shown."
     >
       {items.length >= APPROVALS_CAP && (

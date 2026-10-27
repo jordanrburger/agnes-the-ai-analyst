@@ -962,6 +962,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "workflow_consent_revoke": "Revoke A Workflow Consent",
     "workflow_deputy_set": "Name A Workflow Deputy",
     "workflow_handover": "Hand Over A Workflow",
+    "workflow_reconcile": "Set A Workflow Action Outcome",
     "admin_data_app_transfer": "Update App Owner",
     "admin_data_apps_gc": "List Or Delete Idle Apps",
     "directory_person": "Read A Person's Place In The Directory",

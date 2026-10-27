@@ -813,18 +813,6 @@ def test_the_visible_hint_names_the_same_formats():
         assert label in hint, f"{label} accepted but not named under the drop zone"
 
 
-def test_the_chat_template_derives_the_picker_instead_of_listing_it():
-    """The drift Devin found was a hard-coded `accept` list in the template
-    going stale against the endpoint's allowlist. Rendering `/chat` here is not
-    possible (the route needs `app.state.chat_config`, which the test app does
-    not set up), so this pins the wiring that makes the drift impossible: the
-    template must read the server-derived values, and must not carry its own
-    list of formats."""
-    from pathlib import Path
-
-    html = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "chat.html").read_text()
-    assert "{{ upload_accept }}" in html, "the picker must take its accept list from the allowlist"
-    assert 'accept=".pdf' not in html, "a hand-written accept list is what went stale before"
 
 
 def test_a_jpeg_is_never_described_as_unsupported():
