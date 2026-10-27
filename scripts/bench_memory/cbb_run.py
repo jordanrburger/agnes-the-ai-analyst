@@ -145,7 +145,10 @@ def _state_all(driver: Any, uploads: tuple[Upload, ...], people: dict, state: Ru
             if (statement.lesson_id, statement.channel) in done:
                 continue
             person = people[statement.author]
-            note = driver.state_note(person, statement.text)
+            signal = driver.stated_signal(person.user_id, statement.text)
+            if signal is None:
+                note = driver.state_note(person, statement.text)
+                signal = {"id": note.get("signal_id"), "thread_id": f"{NOTE_THREAD_PREFIX}{note['id']}"}
             rows.append(
                 {
                     "lesson": statement.lesson_id,
@@ -153,10 +156,9 @@ def _state_all(driver: Any, uploads: tuple[Upload, ...], people: dict, state: Ru
                     "author_user_id": person.user_id,
                     "channel": statement.channel,
                     "text": statement.text,
-                    "note_id": note["id"],
-                    "note_status": note.get("status"),
-                    "signal_id": note.get("signal_id"),
-                    "thread_id": f"{NOTE_THREAD_PREFIX}{note['id']}",
+                    "note_id": str(signal["thread_id"]).removeprefix(NOTE_THREAD_PREFIX),
+                    "signal_id": signal["id"],
+                    "thread_id": signal["thread_id"],
                 }
             )
             save()
