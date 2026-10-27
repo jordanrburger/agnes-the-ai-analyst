@@ -90,3 +90,20 @@ bin, it is paused; restoring it from the bin does not turn it back on.
 
 An admin turns Workflows on in the server settings. Until then these commands
 and tools say workflows are not turned on.
+
+## Approvals
+
+A step that writes outside {{ brand }} says how it is approved. `none` asks nobody; the checks on the
+destination and the content still run. `agent($bindings.reviewer)` has the named agent read the exact action
+and answer allow or deny with a reason; the agent has no tools and treats the message text as untrusted. A
+denial stops that action and tells the workflow's owner. `person` waits for a person: the named one, or the
+owner or an active deputy.
+
+```bash
+agnes workflow approvals
+```
+
+lists what is waiting for you. Approving or rejecting is done in the web app, by you in your own signed-in
+session; the command line, your agent and tokens can only list. You approve exactly the content you were shown:
+if it changes, the approval no longer matches and you are asked again. An approval that is not answered in
+72 hours expires and never approves.

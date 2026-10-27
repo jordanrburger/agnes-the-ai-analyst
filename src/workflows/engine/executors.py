@@ -194,9 +194,18 @@ class ExecutorRegistry:
 
 _lock = threading.Lock()
 _registry = ExecutorRegistry()
+_defaults_installed = False
 
 
 def registry() -> ExecutorRegistry:
+    global _defaults_installed
+    if not _defaults_installed:
+        with _lock:
+            if not _defaults_installed:
+                from src.workflows.actions import install
+
+                install(_registry)
+                _defaults_installed = True
     return _registry
 
 

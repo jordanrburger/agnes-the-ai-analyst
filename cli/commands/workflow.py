@@ -197,3 +197,24 @@ def workflow_update(
         return
     typer.echo(f"Saved v{body['version_number']} of {body['artifact_id']} ({body['digest']})")
     _issues("warning", body["warnings"])
+
+
+@workflow_app.command("approvals")
+def workflow_approvals(as_json: bool = typer.Option(False, "--json"), limit: int = typer.Option(100, "--limit")):
+    """List the workflow actions waiting for your approval. Approve or reject them in the web app."""
+    resp = api_get(f"/api/workflow-approvals?limit={limit}")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    items = body["data"]
+    if not items:
+        typer.echo("No workflow actions are waiting for you.")
+        return
+    for item in items:
+        typer.echo(
+            f"{item['id']}  {item.get('contract') or '-'}  step {item.get('step') or '-'}  expires {item['expires_at']}"
+        )
+    typer.echo("Approving or rejecting needs a person in the web app; the command line only lists.")

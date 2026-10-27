@@ -1133,6 +1133,7 @@ Agnes as an MCP client to registered upstream servers over pooled stdio subproce
 - Used by:
   - ← `apiSourceConnections` Source connections — Introspects a derived MCP source's tools; PKCE for per-user source OAuth [in-process]
   - ← `apiMcpSources` MCP sources — Introspects and calls upstream tools [in-process]
+  - ← `apiWorkflows` Workflows API — Sends workflow call actions (Linear, Slack) through the connected MCP source with the credential subject the authority check names [in-process]
 
 #### Artifacts
 
@@ -1173,6 +1174,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
   - → `apiArtifactsService` Artifacts service — Creates the workflow Artifact and its versions; the version row is written in the publish transaction [in-process]
   - → `appState` App state — Workflow definitions, activations, runs, approvals and receipts [SQL]
   - → `apiAccess` Access gates — Artifact level checks: Reader to show, Editor to save a version [in-process]
+  - → `apiMcpConnector` Universal MCP connector — Sends workflow call actions (Linear, Slack) through the connected MCP source with the credential subject the authority check names [in-process]
 - Used by:
   - ← `apiArtifactsService` Artifacts service — Pauses a trashed workflow and refuses to delete or purge what an activation pins [in-process]
 

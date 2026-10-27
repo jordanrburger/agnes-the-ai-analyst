@@ -195,9 +195,32 @@ Two transaction-scoped advisory locks decide every ordering question; row locks 
 
 An operation that needs both takes the workflow lock first and the root-run lock second. After its lock an operation may take row locks freely: a claim shares the workflow rows of its parent chain so a pause or an epoch bump either happens before it or waits for it, and it consumes only the approvals named for the invocation being claimed, in sorted id order. Expiry processes one root per transaction in sorted order. Reads take no locks.
 
+## Call actions and approvals
+
+A `call` step is run by an action executor per contract (`src/workflows/actions/`). Planning renders the input,
+refuses unknown or empty fields, re-checks that every destination is the fixed value or the binding fixed at
+activation (a value taken from a step's output is refused), finds the workflow's `connection` binding for the
+provider, enforces the disclosure rule against the pinned definition and calls `authorize_operation`; the
+engine then plans the invocation and claims, sends and records the receipt. Sending re-runs the planning and
+refuses when anything changed. Linear and Slack go through the connected MCP source with the credential
+subject the authority decision names; `artifact.update` goes through `ArtifactsService` as that subject and
+tags its version note with the invocation so a keyed resend finds the version it already wrote.
+
+Disclosure at dispatch: every write to an audience is checked against the pinned definition. A source and
+destination pair that is not Linear project to Slack channel blocks; the supported pair needs an
+acknowledgement recorded at activation.
+
+Approvals: `none` asks nobody and the checks still run. `agent($bindings.x)` opens an approval, starts a
+tool-less approver run of the named agent with a fixed policy text (`approver-policy-1`) that sees only the
+canonical action, destination, evidence digests and policy, treats the payload as untrusted, and answers allow
+or deny with a reason; anything malformed or failed denies. A denial stops the action and tells the owner.
+`person` approvals are decided in the web app by the named person, or by the owner or an active deputy when
+the approval is owner-routed; the decision names the `payload_hash` the person reviewed. A stage opens only
+after the previous one approved. The Inbox item is a projection of pending approval rows, with the exact
+content taken from the waiting step. Approving and rejecting are interactive-session only on purpose.
+
 ## Not built yet
 
-Activation and the readiness check, runs and test runs, the engine, approvals
-and their surfaces, consent and deputy management, the workflow watcher, the web
+Activation and the readiness check, consent and deputy management, the workflow watcher, the web
 pages and the designer agent's skill. They land one release at a time behind the
 same switch.

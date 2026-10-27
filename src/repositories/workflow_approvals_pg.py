@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
@@ -170,6 +171,7 @@ class WorkflowApprovalsPgRepository:
         via: str,
         now: datetime,
         agent_run_id: str | None = None,
+        in_txn: Callable[[Connection, dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
         with self._engine.begin() as conn:
             root = conn.execute(
@@ -220,7 +222,34 @@ class WorkflowApprovalsPgRepository:
                 .mappings()
                 .one()
             )
+            if in_txn is not None:
+                in_txn(conn, dict(updated))
         return dict(updated)
+
+    def for_invocation(self, invocation_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT * FROM workflow_approvals WHERE invocation_id = :id ORDER BY stage, created_at DESC"),
+                {"id": invocation_id},
+            ).mappings()
+            return [dict(r) for r in rows]
+
+    def context_for(self, approval_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not approval_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT a.id, i.contract_name, i.invocation_key, i.run_id, r.artifact_id, "
+                    "s.step_path, s.decision FROM workflow_approvals a "
+                    "JOIN workflow_invocations i ON i.id = a.invocation_id "
+                    "JOIN workflow_runs r ON r.id = i.run_id "
+                    "LEFT JOIN workflow_step_runs s ON s.id = i.step_run_id "
+                    "WHERE a.id = ANY(CAST(:ids AS VARCHAR[]))"
+                ),
+                {"ids": list(approval_ids)},
+            ).mappings()
+            return {r["id"]: dict(r) for r in rows}
 
     @staticmethod
     def _agent_run_belongs(conn: Connection, agent_run_id: str | None, approver_agent_id: str | None) -> bool:
