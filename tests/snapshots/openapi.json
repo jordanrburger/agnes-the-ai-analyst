@@ -17313,6 +17313,24 @@
         "title": "BindResult",
         "type": "object"
       },
+      "BlindSpot": {
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "text"
+        ],
+        "title": "BlindSpot",
+        "type": "object"
+      },
       "Body_chat_upload_api_chat_uploads_post": {
         "properties": {
           "chat_id": {
@@ -44683,6 +44701,19 @@
         "title": "FreezeStatus",
         "type": "object"
       },
+      "FreshnessThresholds": {
+        "properties": {
+          "overdue_seconds": {
+            "title": "Overdue Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "overdue_seconds"
+        ],
+        "title": "FreshnessThresholds",
+        "type": "object"
+      },
       "FullPermissionRefresh": {
         "properties": {
           "ancestor_folders": {
@@ -45923,6 +45954,431 @@
           "mode"
         ],
         "title": "HeadUpdate",
+        "type": "object"
+      },
+      "HeadroomThresholds": {
+        "properties": {
+          "minutes": {
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "utilisation": {
+            "title": "Utilisation",
+            "type": "number"
+          },
+          "wait_ms": {
+            "title": "Wait Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "utilisation",
+          "wait_ms",
+          "minutes"
+        ],
+        "title": "HeadroomThresholds",
+        "type": "object"
+      },
+      "HeadroomTiming": {
+        "properties": {
+          "max_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Ms"
+          },
+          "mean_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Ms"
+          },
+          "measured": {
+            "title": "Measured",
+            "type": "integer"
+          },
+          "p95_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 Ms"
+          },
+          "p95_over": {
+            "title": "P95 Over",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "measured",
+          "mean_ms",
+          "p95_ms",
+          "p95_over",
+          "max_ms"
+        ],
+        "title": "HeadroomTiming",
+        "type": "object"
+      },
+      "HeadroomWeek": {
+        "properties": {
+          "ingest_ms_max": {
+            "title": "Ingest Ms Max",
+            "type": "integer"
+          },
+          "requests_per_minute_peak": {
+            "title": "Requests Per Minute Peak",
+            "type": "integer"
+          },
+          "utilisation_peak": {
+            "title": "Utilisation Peak",
+            "type": "number"
+          },
+          "wait_ms_max": {
+            "title": "Wait Ms Max",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "utilisation_peak",
+          "wait_ms_max",
+          "ingest_ms_max",
+          "requests_per_minute_peak"
+        ],
+        "title": "HeadroomWeek",
+        "type": "object"
+      },
+      "HealthCoverage": {
+        "properties": {
+          "rejected": {
+            "$ref": "#/components/schemas/RejectedTokens"
+          },
+          "required": {
+            "$ref": "#/components/schemas/RequiredCoverage"
+          },
+          "senders": {
+            "$ref": "#/components/schemas/SenderCounts"
+          },
+          "sessions_without_account": {
+            "$ref": "#/components/schemas/SessionsWithoutAccount"
+          }
+        },
+        "required": [
+          "required",
+          "senders",
+          "sessions_without_account",
+          "rejected"
+        ],
+        "title": "HealthCoverage",
+        "type": "object"
+      },
+      "HealthFreshness": {
+        "properties": {
+          "behind": {
+            "title": "Behind",
+            "type": "boolean"
+          },
+          "failed_jobs_in_period": {
+            "title": "Failed Jobs In Period",
+            "type": "integer"
+          },
+          "lag_seconds": {
+            "title": "Lag Seconds",
+            "type": "integer"
+          },
+          "oldest_behind_received_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Behind Received At"
+          },
+          "overdue_seconds": {
+            "title": "Overdue Seconds",
+            "type": "integer"
+          },
+          "queued_jobs": {
+            "title": "Queued Jobs",
+            "type": "integer"
+          },
+          "reports_current_until": {
+            "format": "date-time",
+            "title": "Reports Current Until",
+            "type": "string"
+          },
+          "running_jobs": {
+            "title": "Running Jobs",
+            "type": "integer"
+          },
+          "sessions_behind": {
+            "title": "Sessions Behind",
+            "type": "integer"
+          },
+          "thresholds": {
+            "$ref": "#/components/schemas/FreshnessThresholds"
+          }
+        },
+        "required": [
+          "sessions_behind",
+          "oldest_behind_received_at",
+          "reports_current_until",
+          "lag_seconds",
+          "queued_jobs",
+          "running_jobs",
+          "overdue_seconds",
+          "failed_jobs_in_period",
+          "thresholds",
+          "behind"
+        ],
+        "title": "HealthFreshness",
+        "type": "object"
+      },
+      "HealthHeadroom": {
+        "properties": {
+          "busy_share": {
+            "title": "Busy Share",
+            "type": "number"
+          },
+          "hot_minutes": {
+            "title": "Hot Minutes",
+            "type": "integer"
+          },
+          "ingest": {
+            "$ref": "#/components/schemas/HeadroomTiming"
+          },
+          "lock_waits": {
+            "$ref": "#/components/schemas/LockWaits"
+          },
+          "requests_per_minute": {
+            "$ref": "#/components/schemas/RequestRate"
+          },
+          "slots_per_process": {
+            "title": "Slots Per Process",
+            "type": "integer"
+          },
+          "thresholds": {
+            "$ref": "#/components/schemas/HeadroomThresholds"
+          },
+          "utilisation": {
+            "$ref": "#/components/schemas/SlotUtilisation"
+          },
+          "wait": {
+            "$ref": "#/components/schemas/HeadroomTiming"
+          },
+          "wait_limit_ms": {
+            "title": "Wait Limit Ms",
+            "type": "integer"
+          },
+          "week": {
+            "$ref": "#/components/schemas/HeadroomWeek"
+          }
+        },
+        "required": [
+          "slots_per_process",
+          "wait_limit_ms",
+          "thresholds",
+          "requests_per_minute",
+          "utilisation",
+          "hot_minutes",
+          "busy_share",
+          "lock_waits",
+          "wait",
+          "ingest",
+          "week"
+        ],
+        "title": "HealthHeadroom",
+        "type": "object"
+      },
+      "HealthLedger": {
+        "properties": {
+          "counting_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counting Since"
+          },
+          "covers_period": {
+            "title": "Covers Period",
+            "type": "boolean"
+          },
+          "flush_interval_seconds": {
+            "title": "Flush Interval Seconds",
+            "type": "integer"
+          },
+          "retention_days": {
+            "title": "Retention Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "counting_since",
+          "covers_period",
+          "flush_interval_seconds",
+          "retention_days"
+        ],
+        "title": "HealthLedger",
+        "type": "object"
+      },
+      "HealthPeriod": {
+        "properties": {
+          "minutes": {
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "until": {
+            "format": "date-time",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since",
+          "until",
+          "minutes"
+        ],
+        "title": "HealthPeriod",
+        "type": "object"
+      },
+      "HealthPoint": {
+        "properties": {
+          "bucket": {
+            "format": "date-time",
+            "title": "Bucket",
+            "type": "string"
+          },
+          "lock_waiters": {
+            "title": "Lock Waiters",
+            "type": "integer"
+          },
+          "outcomes": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Outcomes",
+            "type": "object"
+          },
+          "utilisation": {
+            "title": "Utilisation",
+            "type": "number"
+          },
+          "wait_ms_max": {
+            "title": "Wait Ms Max",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "bucket",
+          "outcomes",
+          "utilisation",
+          "wait_ms_max",
+          "lock_waiters"
+        ],
+        "title": "HealthPoint",
+        "type": "object"
+      },
+      "HealthRequests": {
+        "properties": {
+          "by_outcome": {
+            "items": {
+              "$ref": "#/components/schemas/OutcomeCount"
+            },
+            "title": "By Outcome",
+            "type": "array"
+          },
+          "by_signal": {
+            "items": {
+              "$ref": "#/components/schemas/SignalCount"
+            },
+            "title": "By Signal",
+            "type": "array"
+          },
+          "refused": {
+            "title": "Refused",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "refused",
+          "by_outcome",
+          "by_signal"
+        ],
+        "title": "HealthRequests",
+        "type": "object"
+      },
+      "HealthVerdict": {
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/VerdictEvidence"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "headline": {
+            "title": "Headline",
+            "type": "string"
+          },
+          "loss_measured": {
+            "title": "Loss Measured",
+            "type": "boolean"
+          },
+          "state": {
+            "enum": [
+              "refusing",
+              "missing_events",
+              "near_limit",
+              "ok"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "loss_measured",
+          "headline",
+          "detail",
+          "evidence"
+        ],
+        "title": "HealthVerdict",
         "type": "object"
       },
       "HistoryChange": {
@@ -52293,6 +52749,42 @@
           "removed_from_head"
         ],
         "title": "LocalOnlyPathsResponse",
+        "type": "object"
+      },
+      "LockWaits": {
+        "properties": {
+          "longest_ms": {
+            "title": "Longest Ms",
+            "type": "integer"
+          },
+          "minutes": {
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "peak_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peak At"
+          },
+          "peak_waiters": {
+            "title": "Peak Waiters",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "peak_waiters",
+          "longest_ms",
+          "minutes",
+          "peak_at"
+        ],
+        "title": "LockWaits",
         "type": "object"
       },
       "LockedGroupOut": {
@@ -65753,6 +66245,29 @@
         "title": "OtlpTestResult",
         "type": "object"
       },
+      "OutcomeCount": {
+        "properties": {
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "share": {
+            "title": "Share",
+            "type": "number"
+          }
+        },
+        "required": [
+          "outcome",
+          "requests",
+          "share"
+        ],
+        "title": "OutcomeCount",
+        "type": "object"
+      },
       "OverviewDelivery": {
         "properties": {
           "auto_people": {
@@ -72277,6 +72792,70 @@
         "title": "RecipeRelatedTable",
         "type": "object"
       },
+      "ReconcileBody": {
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What you checked, kept with the receipt.",
+            "title": "Note"
+          },
+          "outcome": {
+            "description": "accepted: the outside service did take it. not_sent: nothing was sent.",
+            "enum": [
+              "accepted",
+              "not_sent"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "title": "ReconcileBody",
+        "type": "object"
+      },
+      "ReconcileOut": {
+        "properties": {
+          "already_decided": {
+            "title": "Already Decided",
+            "type": "boolean"
+          },
+          "invocation_id": {
+            "title": "Invocation Id",
+            "type": "string"
+          },
+          "receipt_state": {
+            "title": "Receipt State",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "invocation_id",
+          "state",
+          "receipt_state",
+          "already_decided"
+        ],
+        "title": "ReconcileOut",
+        "type": "object"
+      },
       "ReconciliationBridge": {
         "properties": {
           "reserved_before_settled_in_usd": {
@@ -73442,6 +74021,115 @@
         "title": "ReissuedTicket",
         "type": "object"
       },
+      "RejectedToken": {
+        "properties": {
+          "first_seen_at": {
+            "format": "date-time",
+            "title": "First Seen At",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "reason_text": {
+            "title": "Reason Text",
+            "type": "string"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "token_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Id"
+          },
+          "token_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Name"
+          },
+          "user_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Email"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "token_id",
+          "token_name",
+          "user_id",
+          "user_email",
+          "reason",
+          "reason_text",
+          "requests",
+          "first_seen_at",
+          "last_seen_at"
+        ],
+        "title": "RejectedToken",
+        "type": "object"
+      },
+      "RejectedTokens": {
+        "properties": {
+          "anonymous_requests": {
+            "title": "Anonymous Requests",
+            "type": "integer"
+          },
+          "identified_requests": {
+            "title": "Identified Requests",
+            "type": "integer"
+          },
+          "tokens": {
+            "items": {
+              "$ref": "#/components/schemas/RejectedToken"
+            },
+            "title": "Tokens",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tokens",
+          "identified_requests",
+          "anonymous_requests"
+        ],
+        "title": "RejectedTokens",
+        "type": "object"
+      },
       "RejectionDoc": {
         "properties": {
           "collection": {
@@ -74232,6 +74920,109 @@
         "title": "RepositoryStatus",
         "type": "object"
       },
+      "RequestRate": {
+        "properties": {
+          "mean": {
+            "title": "Mean",
+            "type": "number"
+          },
+          "peak": {
+            "title": "Peak",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mean",
+          "peak"
+        ],
+        "title": "RequestRate",
+        "type": "object"
+      },
+      "RequiredCoverage": {
+        "properties": {
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/RequiredGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "never_sent": {
+            "title": "Never Sent",
+            "type": "integer"
+          },
+          "never_sent_people": {
+            "items": {
+              "$ref": "#/components/schemas/RequiredPerson"
+            },
+            "title": "Never Sent People",
+            "type": "array"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "quiet": {
+            "title": "Quiet",
+            "type": "integer"
+          },
+          "quiet_people": {
+            "items": {
+              "$ref": "#/components/schemas/RequiredPerson"
+            },
+            "title": "Quiet People",
+            "type": "array"
+          },
+          "sent": {
+            "title": "Sent",
+            "type": "integer"
+          },
+          "setting": {
+            "title": "Setting",
+            "type": "string"
+          }
+        },
+        "required": [
+          "setting",
+          "configured",
+          "groups",
+          "people",
+          "sent",
+          "never_sent",
+          "quiet",
+          "never_sent_people",
+          "quiet_people"
+        ],
+        "title": "RequiredCoverage",
+        "type": "object"
+      },
+      "RequiredGroup": {
+        "properties": {
+          "found": {
+            "title": "Found",
+            "type": "boolean"
+          },
+          "members": {
+            "title": "Members",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "found",
+          "members"
+        ],
+        "title": "RequiredGroup",
+        "type": "object"
+      },
       "RequiredGroupRow": {
         "properties": {
           "found": {
@@ -74314,6 +75105,47 @@
           "stale"
         ],
         "title": "RequiredMemberRow",
+        "type": "object"
+      },
+      "RequiredPerson": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "last_telemetry_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Telemetry At"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "email"
+        ],
+        "title": "RequiredPerson",
         "type": "object"
       },
       "RequiredTelemetryResponse": {
@@ -75681,6 +76513,12 @@
             "additionalProperties": true,
             "title": "Paths",
             "type": "object"
+          },
+          "reduced": {
+            "default": false,
+            "description": "True when you may only settle actions of unknown outcome: nothing else of the run is shown.",
+            "title": "Reduced",
+            "type": "boolean"
           },
           "run": {
             "$ref": "#/components/schemas/RunOut"
@@ -81335,6 +82173,24 @@
         "title": "SendSessionMessageBody",
         "type": "object"
       },
+      "SenderCounts": {
+        "properties": {
+          "new_senders": {
+            "title": "New Senders",
+            "type": "integer"
+          },
+          "sent": {
+            "title": "Sent",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sent",
+          "new_senders"
+        ],
+        "title": "SenderCounts",
+        "type": "object"
+      },
       "SentimentRow": {
         "properties": {
           "total": {
@@ -83777,6 +84633,37 @@
         "title": "SessionTrendPoint",
         "type": "object"
       },
+      "SessionsWithoutAccount": {
+        "properties": {
+          "identities": {
+            "items": {
+              "$ref": "#/components/schemas/UnassignedIdentity"
+            },
+            "title": "Identities",
+            "type": "array"
+          },
+          "sessions_in_period": {
+            "title": "Sessions In Period",
+            "type": "integer"
+          },
+          "sessions_in_period_without_identity": {
+            "title": "Sessions In Period Without Identity",
+            "type": "integer"
+          },
+          "sessions_total": {
+            "title": "Sessions Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sessions_in_period",
+          "sessions_total",
+          "sessions_in_period_without_identity",
+          "identities"
+        ],
+        "title": "SessionsWithoutAccount",
+        "type": "object"
+      },
       "SetCollaboratorsRequest": {
         "properties": {
           "confirm_owner_data_access": {
@@ -85938,6 +86825,24 @@
         "title": "SheetPreview",
         "type": "object"
       },
+      "SignalCount": {
+        "properties": {
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "signal": {
+            "title": "Signal",
+            "type": "string"
+          }
+        },
+        "required": [
+          "signal",
+          "requests"
+        ],
+        "title": "SignalCount",
+        "type": "object"
+      },
       "SignalVolumeOut": {
         "properties": {
           "by_kind": {
@@ -86377,6 +87282,32 @@
           "charged"
         ],
         "title": "SlidesTurnOut",
+        "type": "object"
+      },
+      "SlotUtilisation": {
+        "properties": {
+          "peak": {
+            "title": "Peak",
+            "type": "number"
+          },
+          "peak_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peak At"
+          }
+        },
+        "required": [
+          "peak",
+          "peak_at"
+        ],
+        "title": "SlotUtilisation",
         "type": "object"
       },
       "SourceCertificate": {
@@ -93149,6 +94080,75 @@
         "title": "TelemetryHeadersStatus",
         "type": "object"
       },
+      "TelemetryHealthResponse": {
+        "properties": {
+          "blind_spots": {
+            "items": {
+              "$ref": "#/components/schemas/BlindSpot"
+            },
+            "title": "Blind Spots",
+            "type": "array"
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/HealthCoverage"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/HealthFreshness"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "headroom": {
+            "$ref": "#/components/schemas/HealthHeadroom"
+          },
+          "ledger": {
+            "$ref": "#/components/schemas/HealthLedger"
+          },
+          "period": {
+            "$ref": "#/components/schemas/HealthPeriod"
+          },
+          "requests": {
+            "$ref": "#/components/schemas/HealthRequests"
+          },
+          "series": {
+            "items": {
+              "$ref": "#/components/schemas/HealthPoint"
+            },
+            "title": "Series",
+            "type": "array"
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/HealthVerdict"
+          },
+          "window": {
+            "enum": [
+              "1h",
+              "24h",
+              "7d",
+              "30d"
+            ],
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "generated_at",
+          "period",
+          "ledger",
+          "verdict",
+          "requests",
+          "series",
+          "headroom",
+          "freshness",
+          "coverage",
+          "blind_spots"
+        ],
+        "title": "TelemetryHealthResponse",
+        "type": "object"
+      },
       "TelemetryStatus": {
         "properties": {
           "backlog": {
@@ -97163,6 +98163,40 @@
         "title": "UiPreviewSummary",
         "type": "object"
       },
+      "UnassignedIdentity": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "value",
+          "last_seen_at",
+          "sessions"
+        ],
+        "title": "UnassignedIdentity",
+        "type": "object"
+      },
       "UnbackedEvidenceOut": {
         "properties": {
           "count": {
@@ -100390,6 +101424,29 @@
           "disclosure"
         ],
         "title": "ValidationOut",
+        "type": "object"
+      },
+      "VerdictEvidence": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "count",
+          "text"
+        ],
+        "title": "VerdictEvidence",
         "type": "object"
       },
       "VerificationUpdateRequest": {
@@ -107926,7 +108983,7 @@
     },
     "/api/admin/adoption/kpis": {
       "get": {
-        "description": "Headline adoption numbers for the selected window.\n\n``cost_usd`` prices the window's tokens through the shared read model\n(``app.services.usage_stats``), so the figure here is the same one\n/me/activity shows its owner. It is ``null`` \u2014 not zero \u2014 when it cannot be\ncomputed: an instance-wide per-model split needs the Postgres-only\n``usage_turns`` table, and a DuckDB-backed instance has no equivalent.",
+        "description": "Headline adoption numbers for the selected window.\n\n``cost_usd`` prices the window's tokens through the shared read model\n(``app.services.usage_stats``), so the figure here is the same one\n/me/activity shows its owner.",
         "operationId": "adoption_kpis_api_admin_adoption_kpis_get",
         "parameters": [
           {
@@ -108125,7 +109182,7 @@
     },
     "/api/admin/adoption/top-users": {
       "get": {
-        "description": "Most active users in the window, ranked by active time.\n\n``cost_usd`` prices each row's tokens through the SAME read model the KPI\ncards use, rather than a second pricing\npath that could disagree with the card above the table. It is `None` when\nthe cost cannot be computed \u2014 which the UI must render as \"unknown\", never\nas zero.\n\nThe whole page is priced in ONE read per grain\n(`usage_stats.costs_for_users`). It used to call `cost_usd_for_user` per\nrow, and each of those did three reads \u2014 one a Python fold over that\nuser's entire session list \u2014 so a `limit=100` page issued hundreds of\nsequential queries.\n\nThe bulk path keeps the drill-down's GRAIN as well as its arithmetic: a\nuser whose `usage_turns` rows account for exactly the tokens the\nsummaries report is priced from the finer turn split, and only a user\nwhose ledger does not reconcile falls back to the summaries' single\n`primary_model` per session. Without that the two surfaces would disagree\nfor any session spanning two models, which is what the cross-check test\nbeside this endpoint exists to catch. The reconciliation is the\ndrill-down's, warts and all \u2014 it compares aggregates windowed on\ndifferent columns \u2014 because making this side stricter on its own is what\nwould put the two figures back out of step.",
+        "description": "Most active users in the window, ranked by active time.\n\n``cost_usd`` prices each row's tokens through the SAME read model the KPI\ncards use, rather than a second pricing\npath that could disagree with the card above the table. It is `None` when\nthe cost cannot be computed \u2014 which the UI must render as \"unknown\", never\nas zero.",
         "operationId": "adoption_top_users_api_admin_adoption_top_users_get",
         "parameters": [
           {
@@ -139887,7 +140944,7 @@
     },
     "/api/admin/store/submissions/{submission_id}/override": {
       "post": {
-        "description": "Force-publish a previously-blocked submission.\n\nFlips the submission to ``status='overridden'`` and the linked\nstore_entities row to ``visibility_status='approved'``. Audit row\ncaptures who, why, and the verdict that was overridden so the next\ntime this submission shows up, the trail is intact.",
+        "description": "Force-publish a previously-blocked submission.\n\nFlips the submission to ``status='overridden'`` and the linked\nstore_entities row to ``visibility_status='approved'``, except a\n``hidden`` row, which is Private and stays Private: the override clears\nthe verdict, it does not choose the audience. Audit row captures who,\nwhy, and the verdict that was overridden so the next time this\nsubmission shows up, the trail is intact.",
         "operationId": "admin_override_store_submission_api_admin_store_submissions__submission_id__override_post",
         "parameters": [
           {
@@ -139962,7 +141019,7 @@
     },
     "/api/admin/store/submissions/{submission_id}/rescan": {
       "post": {
-        "description": "Re-run **all** guardrail checks (inline + LLM) against the current\nbundle.\n\nDifferent from ``/retry``: rescan starts from scratch (re-runs the\ndeterministic inline checks too) and is allowed regardless of\ncurrent status. Use when check rules have changed and a previously-\napproved entity might now fail (or vice versa).\n\nEffects:\n  * inline checks run sync; verdict written to ``inline_checks``\n  * on inline fail \u2192 ``status='blocked_inline'``, entity hidden\n  * on inline pass \u2192 ``status='pending_llm'``, LLM call scheduled,\n    entity visibility flipped to ``pending`` until verdict lands\n  * audit_log entry recorded for both outcomes \u2014 admin sees the\n    rescan in the detail-page activity timeline\n  * audit row recorded\n\nRequires the bundle to still be on disk. Inline-blocked submissions\nwhose bundle was rolled back (no ``entity_id``) cannot be rescanned \u2014\nnothing to scan.",
+        "description": "Re-run **all** guardrail checks (inline + LLM) against the current\nbundle.\n\nDifferent from ``/retry``: rescan starts from scratch (re-runs the\ndeterministic inline checks too) and is allowed regardless of\ncurrent status. Use when check rules have changed and a previously-\napproved entity might now fail (or vice versa).\n\nEffects:\n  * inline checks run sync; verdict written to ``inline_checks``\n  * on inline fail \u2192 ``status='blocked_inline'``, entity held at\n    ``pending`` (a ``hidden`` Private entity stays ``hidden``)\n  * on inline pass \u2192 ``status='pending_llm'``, LLM call scheduled,\n    entity visibility flipped to ``pending`` until verdict lands\n    (a ``hidden`` Private entity stays ``hidden``; the runner still\n    promotes the version when it passes)\n  * audit_log entry recorded for both outcomes \u2014 admin sees the\n    rescan in the detail-page activity timeline\n  * audit row recorded\n\nRequires the bundle to still be on disk. Inline-blocked submissions\nwhose bundle was rolled back (no ``entity_id``) cannot be rescanned \u2014\nnothing to scan.\n\nRefused with 409 ``review_would_serve_blocked_bundle`` when the verdict\nis what keeps a Private item's live bundle quarantined: the rescan would\nreopen it to its owner and groups while the review runs. Override the\nverdict, or have the owner upload a fixed version.",
         "operationId": "admin_rescan_store_submission_api_admin_store_submissions__submission_id__rescan_post",
         "parameters": [
           {
@@ -140027,7 +141084,7 @@
     },
     "/api/admin/store/submissions/{submission_id}/retry": {
       "post": {
-        "description": "Re-queue the LLM review for a submission.\n\nEligible statuses:\n  * ``review_error`` \u2014 LLM call failed, admin retrying after the\n    underlying issue (rate limit, timeout, transient outage) clears.\n  * ``blocked_llm`` \u2014 admin disagrees with the prior verdict; rerun\n    from a clean slate (review rules may have shifted since).\n  * ``pending_llm`` \u2014 submission was held when the LLM provider had\n    no credentials in env (fail-CLOSED matrix: intent True + not\n    ready). Admin sets the key and re-fires from here. A row whose\n    review is already running (``review_state=\"in_flight\"`` on the\n    detail payload) is refused with 409 ``review_in_flight`` rather\n    than reviewed a second time.\n  * ``unpublished`` \u2014 the entity was created Private, so it was never\n    put into review (see ``UNPUBLISHED_SUBMISSION_STATUS``). This is\n    the path an admin takes to review one BEFORE publishing it: the\n    bundle is still on disk, resolved below exactly as for any other\n    retried status.\n\nOnly valid when the original submission's plugin tree is still on\ndisk \u2014 for inline-blocked rows the bundle was deleted at POST time.",
+        "description": "Re-queue the LLM review for a submission.\n\nEligible statuses:\n  * ``review_error`` \u2014 LLM call failed, admin retrying after the\n    underlying issue (rate limit, timeout, transient outage) clears.\n  * ``blocked_llm`` \u2014 admin disagrees with the prior verdict; rerun\n    from a clean slate (review rules may have shifted since).\n  * ``pending_llm`` \u2014 submission was held when the LLM provider had\n    no credentials in env (fail-CLOSED matrix: intent True + not\n    ready). Admin sets the key and re-fires from here. A row whose\n    review is already running (``review_state=\"in_flight\"`` on the\n    detail payload) is refused with 409 ``review_in_flight`` rather\n    than reviewed a second time.\n  * ``unpublished`` \u2014 the entity was created Private, so it was never\n    put into review (see ``UNPUBLISHED_SUBMISSION_STATUS``). This is\n    the path an admin takes to review one BEFORE publishing it: the\n    bundle is still on disk, resolved below exactly as for any other\n    retried status.\n\nOnly valid when the original submission's plugin tree is still on\ndisk \u2014 for inline-blocked rows the bundle was deleted at POST time.\n\nRefused with 409 ``review_would_serve_blocked_bundle`` when the verdict\nis what keeps a Private item's live bundle quarantined, as for rescan.",
         "operationId": "admin_retry_store_submission_api_admin_store_submissions__submission_id__retry_post",
         "parameters": [
           {
@@ -141046,6 +142103,78 @@
         "summary": "Feedback",
         "tags": [
           "admin-telemetry"
+        ]
+      }
+    },
+    "/api/admin/telemetry/health": {
+      "get": {
+        "description": "Session telemetry health for one period: whether the OTLP receiver refused requests, how close its slots are to the limit, how far the usage reports are behind what was received, and who is covered. Every figure covers the same minutes (`period`) except `freshness`, which is the state now. `verdict.loss_measured` is false until event completeness is measured, so `ok` never means nothing was lost. Answers 404 while the telemetry health switch is off.",
+        "operationId": "telemetry_health_api_admin_telemetry_health_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": "24h",
+              "enum": [
+                "1h",
+                "24h",
+                "7d",
+                "30d"
+              ],
+              "title": "Window",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryHealthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Telemetry Health",
+        "tags": [
+          "admin-telemetry-health"
         ]
       }
     },
@@ -175399,7 +176528,7 @@
             }
           },
           {
-            "description": "Only sessions started in the last N days",
+            "description": "Only sessions started or ended in the last N calendar days (UTC)",
             "in": "query",
             "name": "days",
             "required": false,
@@ -175414,7 +176543,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Only sessions started in the last N days",
+              "description": "Only sessions started or ended in the last N calendar days (UTC)",
               "title": "Days"
             }
           },
@@ -205221,6 +206350,90 @@
           }
         },
         "summary": "Cancel Run",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile": {
+      "post": {
+        "description": "Say whether an action whose outcome is unknown was sent. The owner, an active deputy or the person whose connection made the send. The run then carries on; sending the same answer again is harmless.",
+        "operationId": "reconcile_invocation_api_workflow_runs__run_id__invocations__invocation_id__reconcile_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "invocation_id",
+            "required": true,
+            "schema": {
+              "title": "Invocation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReconcileBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReconcileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reconcile Invocation",
         "tags": [
           "workflows"
         ]

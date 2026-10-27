@@ -2153,13 +2153,9 @@ async def flea_detail(
 
     # Mirror POST /api/store/entities/{id}/install's gate so the detail page's
     # install button reflects what the server would actually do (#1178).
-    from app.api.store import is_own_unflagged_private
+    from app.api.store import entity_installable
 
-    installable = (
-        (entity.get("visibility_status") or "approved") == "approved"
-        or is_admin_user
-        or is_own_unflagged_private(entity, user.get("id") or "")
-    )
+    installable = entity_installable(entity, user, conn)
 
     return PluginDetailResponse(
         source="flea",

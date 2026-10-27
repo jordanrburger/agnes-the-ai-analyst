@@ -14,6 +14,7 @@ from src.workflows.validator import (
     ValidationContext,
     iter_steps,
     nested_references,
+    supported_disclosure_pairs,
     validate_definition,
 )
 
@@ -159,10 +160,9 @@ def enforce(ctx: StepContext, contract: contract_registry.ActionContract, destin
                 code="disclosure_not_acknowledged",
             )
     acknowledged_children = acknowledged
-    supported = data_sources.supported_disclosure_pairs()
     for source in extra:
         for target in targets:
-            allowed = (source["kind"], target[0]) in supported
+            allowed = (source["kind"], target[0]) in supported_disclosure_pairs()
             if not allowed:
                 raise ActionBlocked(
                     "a nested workflow reads a source whose data this destination may not see",

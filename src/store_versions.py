@@ -36,7 +36,9 @@ sits underneath both callers.
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Iterable, Optional
+
+from src.repositories.store_submissions import BLOCKING_SUBMISSION_STATUSES
 
 # The two statuses under which an item is being served to somebody:
 # ``approved`` is live and installable, ``archived`` is soft-deleted but
@@ -66,6 +68,31 @@ def version_no_for_submission(
             except (TypeError, ValueError):
                 return None
     return None
+
+
+def live_submission_id(entity_row: Dict[str, Any]) -> Optional[str]:
+    live_n = str(entity_row.get("version_no") or "")
+    for entry in entity_row.get("version_history") or []:
+        if str(entry.get("n")) == live_n:
+            return entry.get("submission_id") or None
+    return None
+
+
+def review_quarantined(entity_row: Dict[str, Any], submissions: Iterable[Dict[str, Any]]) -> bool:
+    by_id = {s.get("id"): s for s in submissions}
+    blocking = [s for s in by_id.values() if (s.get("status") or "") in BLOCKING_SUBMISSION_STATUSES]
+    live = by_id.get(live_submission_id(entity_row))
+    if live is None:
+        return bool(blocking)
+    linked = {entry.get("submission_id") for entry in entity_row.get("version_history") or []}
+    return any(s is live or (s.get("id") not in linked and _not_older(s, live)) for s in blocking)
+
+
+def _not_older(submission: Dict[str, Any], live: Dict[str, Any]) -> bool:
+    try:
+        return bool(submission["created_at"] >= live["created_at"])
+    except (KeyError, TypeError):
+        return True
 
 
 def safe_to_remove_whole_item(

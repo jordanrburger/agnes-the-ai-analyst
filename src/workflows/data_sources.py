@@ -33,14 +33,16 @@ def enabled() -> bool:
     return bool(switch_value(SWITCH))
 
 
-def supported_disclosure_pairs() -> frozenset[tuple[str, str]]:
-    from src.workflows.validator import SUPPORTED_DISCLOSURE_PAIRS
-
+def data_disclosure_pairs() -> frozenset[tuple[str, str]]:
     if not enabled():
-        return SUPPORTED_DISCLOSURE_PAIRS
-    return SUPPORTED_DISCLOSURE_PAIRS | frozenset(
-        (source, destination) for source in DATA_SOURCE_KINDS for destination in DATA_DESTINATION_KINDS
-    )
+        return frozenset()
+    return frozenset((source, destination) for source in DATA_SOURCE_KINDS for destination in DATA_DESTINATION_KINDS)
+
+
+def supported_disclosure_pairs() -> frozenset[tuple[str, str]]:
+    from src.workflows.validator import supported_disclosure_pairs as combined
+
+    return combined()
 
 
 def static_sql_problem(sql: Any) -> str | None:

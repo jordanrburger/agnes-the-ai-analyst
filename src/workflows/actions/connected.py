@@ -25,6 +25,7 @@ LINEAR_LIST_ISSUES = "list_issues"
 LINEAR_LIST_COMMENTS = "list_comments"
 LINEAR_CREATE_COMMENT = "save_comment"
 SLACK_POST_MESSAGE = "slack_send_message"
+JIRA_CREATE_ISSUE = "createJiraIssue"
 
 MAX_ISSUES = 50
 MAX_COMMENTS_PER_ISSUE = 50
@@ -33,6 +34,7 @@ MAX_COMMENTS = 200
 LIMITS: dict[str, dict[str, int]] = {
     "linear.create_comment": {"body": 20000},
     "slack.post_message": {"text": 39000},
+    "jira.create_issue": {"summary": 255, "description": 30000},
 }
 
 PROVIDERS = {
@@ -40,6 +42,7 @@ PROVIDERS = {
     "linear.read_comments": "linear",
     "linear.create_comment": "linear",
     "slack.post_message": "slack",
+    "jira.create_issue": "jira",
 }
 
 TOOLS = {
@@ -47,6 +50,7 @@ TOOLS = {
     "linear.read_comments": LINEAR_LIST_COMMENTS,
     "linear.create_comment": LINEAR_CREATE_COMMENT,
     "slack.post_message": SLACK_POST_MESSAGE,
+    "jira.create_issue": JIRA_CREATE_ISSUE,
 }
 
 

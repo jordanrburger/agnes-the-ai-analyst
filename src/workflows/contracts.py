@@ -218,6 +218,27 @@ _CONTRACTS: tuple[ActionContract, ...] = (
         mcp_tool="slack_send_message",
     ),
     ActionContract(
+        name="jira.create_issue",
+        title="Jira: create an issue",
+        provider="jira",
+        effect="write",
+        credential_source="owner_connection",
+        retry="once",
+        destinations=(DestinationField("project", ("jira_project",), allow_literal=False),),
+        inputs=(
+            InputField("project", destination=True),
+            InputField("summary"),
+            InputField("description", required=False),
+        ),
+        output_schema={
+            "type": "object",
+            "properties": {"ref": {"type": "string"}, "key": {"type": "string"}},
+            "required": ["ref", "key"],
+        },
+        audience_kind="jira_project",
+        mcp_tool="createJiraIssue",
+    ),
+    ActionContract(
         name="artifact.update",
         title="Artifact: publish a new version",
         provider="agnes",
@@ -283,33 +304,32 @@ _CONTRACTS: tuple[ActionContract, ...] = (
 
 REGISTRY: dict[str, ActionContract] = {c.name: c for c in _CONTRACTS}
 
+_GATED_BY_JIRA = frozenset({"jira.create_issue"})
 
-def _switched_on(contract: ActionContract) -> bool:
-    if contract.switch is None:
-        return True
-    from app.switches import switch_value
 
-    return bool(switch_value(contract.switch))
+def _available(name: str) -> bool:
+    if name in _GATED_BY_JIRA:
+        from app.instance_config import get_workflow_jira_actions_enabled
+
+        return get_workflow_jira_actions_enabled()
+    contract = REGISTRY.get(name)
+    if contract is not None and contract.switch is not None:
+        from app.switches import switch_value
+
+        return bool(switch_value(contract.switch))
+    return True
 
 
 def get_contract(name: str) -> ActionContract | None:
-    contract = REGISTRY.get(name)
-    if contract is None or not _switched_on(contract):
-        return None
-    return contract
+    return REGISTRY.get(name) if _available(name) else None
 
 
 def list_contracts() -> list[ActionContract]:
-    return [c for c in _CONTRACTS if _switched_on(c)]
+    return [c for c in _CONTRACTS if _available(c.name)]
 
 
 def fingerprints_for(names: set[str] | list[str]) -> dict[str, str]:
-    out: dict[str, str] = {}
-    for name in sorted(set(names)):
-        contract = get_contract(name)
-        if contract is not None:
-            out[name] = contract.fingerprint()
-    return out
+    return {name: REGISTRY[name].fingerprint() for name in sorted(set(names)) if name in REGISTRY and _available(name)}
 
 
 @dataclass(frozen=True)
