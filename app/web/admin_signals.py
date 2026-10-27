@@ -684,10 +684,7 @@ def _resolve_data_disk_low() -> Optional[Signal]:
     return Signal(
         count=1,
         href="/admin/tables",
-        blurb=(
-            f"only {free_pct} of the data disk is free. Ask whoever runs Agnes to grow the data disk, "
-            "or unregister tables you no longer need."
-        ),
+        blurb=f"only {free_pct} of the data disk is free.",
     )
 
 

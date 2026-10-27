@@ -2,21 +2,18 @@ import { Progress } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { KpiTiles, Note, StateView, type KpiTile } from '../../patterns'
-import { formatBytes } from '../admin-telemetry/sections'
+import { formatBytes } from '../admin-common/formatBytes'
 import { dashboardApi, type ServerResources } from './api'
 
 const REFRESH_MS = 30_000
-const MEMORY_WARN_RATIO = 0.9
 const TOP_SOURCES = 3
-const GROW_DISK_FIX =
-  'Ask whoever runs Agnes to grow the data disk, or unregister tables you no longer need.'
 
 type Variant = 'default' | 'warning' | 'error'
 
 interface Usage {
   used: number
   total: number
-  scope: 'container' | 'host'
+  limited: boolean
 }
 
 function percent(ratio: number | null | undefined): string {
@@ -25,13 +22,13 @@ function percent(ratio: number | null | undefined): string {
 
 function memoryUsage(memory: ServerResources['memory']): Usage | null {
   if (memory.limit_bytes && memory.used_bytes != null) {
-    return { used: memory.used_bytes, total: memory.limit_bytes, scope: 'container' }
+    return { used: memory.used_bytes, total: memory.limit_bytes, limited: true }
   }
   if (memory.total_bytes && memory.available_bytes != null) {
     return {
       used: memory.total_bytes - memory.available_bytes,
       total: memory.total_bytes,
-      scope: 'host',
+      limited: false,
     }
   }
   return null
@@ -63,21 +60,24 @@ function memoryTile(usage: Usage | null): KpiTile {
   if (!usage) return { label: 'Memory', value: '—', footnote: 'Could not be read.' }
   return {
     label: 'Memory',
-    value: formatBytes(usage.used),
-    footnote: `used of ${formatBytes(usage.total)} (${usage.scope})`,
+    value: `${formatBytes(usage.used)} used`,
+    footnote: usage.limited
+      ? `of ${formatBytes(usage.total)}, the limit for this server`
+      : `of ${formatBytes(usage.total)} on this machine`,
   }
 }
 
 function cpuTile(cpu: ServerResources['cpu']): KpiTile {
-  const load = [cpu.load_1m, cpu.load_5m, cpu.load_15m]
-  const loadText = load.every((value) => value == null)
-    ? 'Load not available'
-    : `Load ${load.map((value) => value ?? '—').join(' / ')} (1/5/15 min)`
-  const quota = cpu.quota_cores == null ? '' : ` · container limit ${cpu.quota_cores} cores`
+  const { load_1m: now, load_5m: five, load_15m: fifteen } = cpu
+  const load =
+    now == null || five == null || fifteen == null
+      ? 'Load not available'
+      : `Load ${now} now, ${five} over 5 min, ${fifteen} over 15 min`
+  const limit = cpu.quota_cores == null ? '' : `Limited to ${cpu.quota_cores} cores. `
   return {
     label: 'CPU',
     value: cpu.logical_count == null ? '—' : `${cpu.logical_count} cores`,
-    footnote: `${loadText}${quota}`,
+    footnote: `${limit}${load}`,
   }
 }
 
@@ -85,24 +85,15 @@ function UsageMeter({
   label,
   used,
   total,
-  detail,
   variant,
 }: {
   label: string
   used: number
   total: number
-  detail: string
   variant: Variant
 }) {
   const pct = total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0
-  return (
-    <>
-      <p>
-        {label}: {formatBytes(used)} of {formatBytes(total)} used{detail}
-      </p>
-      <Progress value={pct} variant={variant} aria-label={`${label} used`} />
-    </>
-  )
+  return <Progress value={pct} variant={variant} aria-label={`${label} used`} />
 }
 
 function DiskNote({
@@ -112,21 +103,16 @@ function DiskNote({
   status: ServerResources['disk']['status']
   free: number | null | undefined
 }) {
-  if (status === 'critical') {
-    return (
-      <Note tone="danger" heading="Data disk is almost full">
-        Only {percent(free)} is free. {GROW_DISK_FIX}
-      </Note>
-    )
-  }
-  if (status === 'warning') {
-    return (
-      <Note tone="warn" heading="Data disk is under 10% free">
-        {percent(free)} is free. {GROW_DISK_FIX}
-      </Note>
-    )
-  }
-  return null
+  if (status !== 'critical' && status !== 'warning') return null
+  return (
+    <Note
+      tone={status === 'critical' ? 'danger' : 'warn'}
+      heading={status === 'critical' ? 'Data disk is almost full' : 'Data disk is under 10% free'}
+      actions={[{ label: 'Open tables', href: '/admin/tables' }]}
+    >
+      {percent(free)} is free: ask whoever runs Agnes to grow the data disk.
+    </Note>
+  )
 }
 
 function diskVariant(status: ServerResources['disk']['status']): Variant {
@@ -150,7 +136,6 @@ export function ResourcesBody({ resources }: { resources: ServerResources }) {
           label="Data disk"
           used={disk.data.used_bytes}
           total={disk.data.total_bytes}
-          detail={`, ${percent(disk.data.free_ratio)} free`}
           variant={diskVariant(disk.status)}
         />
       )}
@@ -159,18 +144,11 @@ export function ResourcesBody({ resources }: { resources: ServerResources }) {
           label="State disk"
           used={disk.state.used_bytes}
           total={disk.state.total_bytes}
-          detail={`, ${percent(disk.state.free_ratio)} free`}
           variant="default"
         />
       )}
       {usage && (
-        <UsageMeter
-          label="Memory"
-          used={usage.used}
-          total={usage.total}
-          detail={` (${usage.scope})`}
-          variant={usage.used / usage.total >= MEMORY_WARN_RATIO ? 'warning' : 'default'}
-        />
+        <UsageMeter label="Memory" used={usage.used} total={usage.total} variant="default" />
       )}
     </>
   )
@@ -181,6 +159,7 @@ export function ServerResourcesCard({ api }: { api: ApiClient }) {
     queryKey: ['admin-dashboard', 'resources'],
     queryFn: () => dashboardApi(api).resources(),
     staleTime: REFRESH_MS,
+    refetchInterval: REFRESH_MS,
   })
   if (query.isPending) return <StateView state="loading" message="Reading server resources…" />
   if (query.isError)

@@ -23,6 +23,7 @@ import {
   type KpiTile,
   type TimeRangeOption,
 } from '../../patterns'
+import { formatBytes } from '../admin-common/formatBytes'
 import { formatCount, formatUsd } from '../admin-adoption/sections'
 import {
   FILTER_KEYS,
@@ -120,18 +121,6 @@ const GROUP_TITLES: Record<GroupBy, string> = {
   source: 'Source',
   ref_id: 'Plugin',
   raw: 'Raw events',
-}
-
-export function formatBytes(value: number | null | undefined): string {
-  let n = Number(value) || 0
-  if (n < 1024) return `${n} B`
-  const units = ['KB', 'MB', 'GB', 'TB', 'PB']
-  let i = -1
-  do {
-    n /= 1024
-    i++
-  } while (n >= 1024 && i < units.length - 1)
-  return `${n.toFixed(1)} ${units[i]}`
 }
 
 function count(value: number | null | undefined): string {

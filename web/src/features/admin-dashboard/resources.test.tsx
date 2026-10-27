@@ -37,18 +37,23 @@ describe('ResourcesBody', () => {
     expect(screen.getByText('Synced extracts')).toBeInTheDocument()
     expect(screen.getByText('keboola 3.0 GB')).toBeInTheDocument()
     expect(screen.getByText('4 cores')).toBeInTheDocument()
+    expect(screen.getByText('of 16.0 GB on this machine')).toBeInTheDocument()
+    expect(screen.getByText('Load 0.5 now, 0.4 over 5 min, 0.3 over 15 min')).toBeInTheDocument()
     expect(screen.queryByText(/grow the data disk/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Open tables' })).not.toBeInTheDocument()
   })
 
   it('warns below 10% free and says what to do', () => {
     render(<ResourcesBody resources={resources(0.08, 'warning')} />)
     expect(screen.getByText('Data disk is under 10% free')).toBeInTheDocument()
-    expect(screen.getByText(/Ask whoever runs Agnes to grow the data disk/)).toBeInTheDocument()
+    expect(screen.getByText(/ask whoever runs Agnes to grow the data disk/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open tables' })).toHaveAttribute('href', '/admin/tables')
   })
 
   it('goes red below 5% free', () => {
     render(<ResourcesBody resources={resources(0.03, 'critical')} />)
     expect(screen.getByText('Data disk is almost full')).toBeInTheDocument()
-    expect(screen.getByText(/Only 3.0% is free/)).toBeInTheDocument()
+    expect(screen.getByText(/3.0% is free/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open tables' })).toHaveAttribute('href', '/admin/tables')
   })
 })
