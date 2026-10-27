@@ -70,7 +70,7 @@ export function DiagramTab({ show, api }: { show: WorkflowShow; api: ApiClient }
         title="Workflow diagram"
         description={`Version ${show.version.version_number}, drawn from its definition. Select a step to jump to its description below.`}
       >
-        {show.deputy_view !== true ? (
+        {show.can_manage === true ? (
           <RunOverlayDiagram
             api={api}
             show={show}

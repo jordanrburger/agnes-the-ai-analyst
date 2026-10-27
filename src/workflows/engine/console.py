@@ -4,17 +4,11 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
-from src.workflows.engine.jobs import next_slot
+from src.workflows.engine.jobs import latest_slot, next_slot
 
 ACTIVITY_CAP = 500
 CURRENT_STATES = ("running", "waiting_for_approval", "blocked", "outcome_unknown")
 FINISHED_STATES = ("succeeded", "skipped")
-
-
-def console_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("agent_workflows"))
 
 
 def initiator_names(user_ids: list[str | None]) -> dict[str, str]:
@@ -58,28 +52,37 @@ def enrich_list(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def next_schedule(artifact_id: str, now: datetime | None = None) -> dict[str, Any] | None:
-    from src.repositories import workflow_activations_repo, workflow_engine_repo, workflows_repo
+    from src.repositories import workflow_activations_repo, workflow_engine_repo, workflow_runs_repo, workflows_repo
 
     moment = now or datetime.now(UTC)
-    activation = workflow_activations_repo().get_active(artifact_id)
     workflow = workflows_repo().get(artifact_id)
     if workflow is None:
         return None
-    if activation is None:
-        return {"status": "inactive", "next_at": None}
-    version = workflows_repo().get_version(artifact_id, activation["version_number"])
+    activation = workflow_activations_repo().get_active(artifact_id)
+    version = (
+        workflows_repo().get_version(artifact_id, activation["version_number"])
+        if activation
+        else workflows_repo().latest_version(artifact_id)
+    )
     trigger = ((version or {}).get("definition") or {}).get("trigger") or {}
     schedule = trigger.get("schedule")
     if not isinstance(schedule, str):
         return None
+    if activation is None:
+        return {"status": "inactive", "next_at": None}
     if workflow.get("paused_at") is not None:
         return {"status": "paused", "next_at": None}
-    slot = next_slot(schedule, activation["activated_at"], moment)
-    if slot is None:
-        return None
+    due = latest_slot(schedule, activation["activated_at"], moment)
+    unstarted = due is not None and (
+        workflow_runs_repo().find_by_trigger(activation["id"], "schedule", due.astimezone(UTC).isoformat()) is None
+    )
     if workflow_engine_repo().has_open_run(activation["id"], "schedule"):
-        return {"status": "previous_open", "next_at": slot}
-    return {"status": "scheduled", "next_at": slot}
+        slot = due if unstarted else next_slot(schedule, activation["activated_at"], moment)
+        return {"status": "previous_open", "next_at": slot} if slot else None
+    if unstarted:
+        return {"status": "due", "next_at": due}
+    slot = next_slot(schedule, activation["activated_at"], moment)
+    return {"status": "scheduled", "next_at": slot} if slot else None
 
 
 def _progress(root_id: str, steps: list[dict[str, Any]]) -> dict[str, Any]:
@@ -100,7 +103,7 @@ def _activity(
     invocations: list[dict[str, Any]],
     approvals: list[dict[str, Any]],
     tasks: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], bool]:
     path_of = {s["id"]: s["step_path"] for s in steps}
     events: list[dict[str, Any]] = []
 
@@ -135,13 +138,11 @@ def _activity(
         )
     for approval in approvals:
         add(approval["created_at"], "approval_requested", approval["run_id"], approval["step_run_id"])
-        add(
-            approval["decided_at"],
-            "approval_decided",
-            approval["run_id"],
-            approval["step_run_id"],
-            state=approval["state"],
-        )
+        if approval["state"] == "escalated":
+            add(approval["decided_at"], "approval_escalated", approval["run_id"], approval["step_run_id"])
+        else:
+            verdict = "rejected" if approval["state"] == "rejected" else "approved"
+            add(approval["decided_at"], "approval_decided", approval["run_id"], approval["step_run_id"], state=verdict)
     for task in tasks:
         add(task["created_at"], "task_opened", task["run_id"], task["step_run_id"])
         add(task["answered_at"], "task_answered", task["run_id"], task["step_run_id"])
@@ -158,7 +159,7 @@ def _activity(
                     state=event["to_state"],
                 )
     events.sort(key=lambda e: (e["at"], e["kind"]))
-    return events[-ACTIVITY_CAP:]
+    return events[-ACTIVITY_CAP:], len(events) > ACTIVITY_CAP
 
 
 def detail_view(
@@ -169,16 +170,18 @@ def detail_view(
     seen = {r["id"] for r in tree}
     names = initiator_names([root.get("initiator_user_id")])
     definition = snapshot.get("definition") or {}
+    activity, truncated = _activity(
+        tree,
+        steps,
+        invocations,
+        [a for a in snapshot.get("approvals", []) if a["run_id"] in seen],
+        [t for t in snapshot.get("tasks", []) if t["run_id"] in seen],
+    )
     return {
         "initiator_name": names.get(root.get("initiator_user_id") or ""),
         "progress": _progress(root["id"], steps),
-        "activity": _activity(
-            tree,
-            steps,
-            invocations,
-            [a for a in snapshot.get("approvals", []) if a["run_id"] in seen],
-            [t for t in snapshot.get("tasks", []) if t["run_id"] in seen],
-        ),
+        "activity": activity,
+        "activity_truncated": truncated,
         "budget": budget_view(snapshot.get("budget")),
         "definition_version": definition.get("version_number"),
         "definition": definition.get("definition"),

@@ -4,7 +4,6 @@ from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from app.api.workflows import require_workflows_enabled
@@ -75,12 +74,8 @@ class RunConsoleOut(RunOut):
 
 
 class RunNextScheduleOut(BaseModel):
-    status: Literal["scheduled", "paused", "inactive", "previous_open"]
+    status: Literal["scheduled", "due", "paused", "inactive", "previous_open"]
     next_at: datetime | None = None
-
-
-class RunListOut(BaseModel):
-    data: list[RunOut]
 
 
 class RunListConsoleOut(BaseModel):
@@ -107,6 +102,7 @@ class RunConsoleDetailOut(BaseModel):
     initiator_name: str | None = None
     progress: ProgressOut
     activity: list[ActivityOut]
+    activity_truncated: bool = False
     budget: RunBudgetOut
     definition_version: int | None = None
     definition: dict[str, Any] | None = None
@@ -219,25 +215,22 @@ def list_runs(
     limit: int = Query(default=50, ge=1, le=200),
     before: str | None = Query(default=None, max_length=100, description="A run id: only runs older than it."),
     ctx: Any = Depends(_require_manage),
-) -> JSONResponse:
+) -> dict:
     """The workflow's runs, newest first. An Editor sees them; stays available when workflows are turned off."""
     _user, pub, _level = ctx
-    data = engine_runs.list_runs(artifact_id=pub["id"], limit=limit, before=before)
-    if not console.console_enabled():
-        return JSONResponse(RunListOut.model_validate({"data": data}).model_dump(mode="json"))
-    payload = {"data": data, "next_schedule": console.next_schedule(pub["id"])}
-    return JSONResponse(RunListConsoleOut.model_validate(payload).model_dump(mode="json", exclude_none=False))
+    return {
+        "data": engine_runs.list_runs(artifact_id=pub["id"], limit=limit, before=before),
+        "next_schedule": console.next_schedule(pub["id"]),
+    }
 
 
 @router.get("/api/workflow-runs/{run_id}", response_model=RunDetailConsoleOut)
-def show_run(run_id: str, user: Any = Depends(get_current_user)) -> JSONResponse:
+def show_run(run_id: str, user: Any = Depends(get_current_user)) -> dict:
     """One run: its steps, nested runs, every attempt and receipt, and which paths it exercised."""
     try:
-        detail = engine_runs.inspect_run(user=user, caller_user_id=human_id(user), run_id=run_id)
+        return engine_runs.inspect_run(user=user, caller_user_id=human_id(user), run_id=run_id)
     except RunRefused as exc:
         raise _refused(exc) from exc
-    model = RunDetailConsoleOut if "console" in detail else RunDetailOut
-    return JSONResponse(model.model_validate(detail).model_dump(mode="json"))
 
 
 @router.post("/api/workflow-runs/{run_id}/cancel", response_model=CancelOut)

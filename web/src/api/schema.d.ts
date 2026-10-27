@@ -61123,6 +61123,11 @@ export interface components {
         RunConsoleDetailOut: {
             /** Activity */
             activity: components["schemas"]["ActivityOut"][];
+            /**
+             * Activity Truncated
+             * @default false
+             */
+            activity_truncated: boolean;
             budget: components["schemas"]["RunBudgetOut"];
             /** Definition */
             definition?: {
@@ -61247,7 +61252,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "scheduled" | "paused" | "inactive" | "previous_open";
+            status: "scheduled" | "due" | "paused" | "inactive" | "previous_open";
         };
         /**
          * RunNowOut
@@ -70538,6 +70543,11 @@ export interface components {
             artifact_status?: string | null;
             /** Authority Epoch */
             authority_epoch: number;
+            /**
+             * Can Manage
+             * @default false
+             */
+            can_manage: boolean;
             /**
              * Deputy View
              * @default false

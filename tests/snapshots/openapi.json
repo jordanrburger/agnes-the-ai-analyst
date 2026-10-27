@@ -77269,6 +77269,11 @@
             "title": "Activity",
             "type": "array"
           },
+          "activity_truncated": {
+            "default": false,
+            "title": "Activity Truncated",
+            "type": "boolean"
+          },
           "budget": {
             "$ref": "#/components/schemas/RunBudgetOut"
           },
@@ -77663,6 +77668,7 @@
           "status": {
             "enum": [
               "scheduled",
+              "due",
               "paused",
               "inactive",
               "previous_open"
@@ -106438,6 +106444,11 @@
           "authority_epoch": {
             "title": "Authority Epoch",
             "type": "integer"
+          },
+          "can_manage": {
+            "default": false,
+            "title": "Can Manage",
+            "type": "boolean"
           },
           "deputy_view": {
             "default": false,

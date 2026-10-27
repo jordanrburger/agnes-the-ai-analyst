@@ -1,29 +1,52 @@
-import { useState } from 'react'
-import { ActivityList, dateTime, FactList, type Fact } from '../../patterns'
+import { ActivityList, dateTime, FactList, Note, type Fact, type StatusTone } from '../../patterns'
 import type { ActivityRowItem } from '../../patterns/ActivityList'
 import { SectionCard } from '../../patterns/SectionCard'
-import { budgetText, milestoneText, progressText, runElapsed, startedBy, stepMark } from './runs'
-import type { RunConsole as RunConsoleData, WorkflowRun } from './types'
+import { STATUS_WORDS } from '../../patterns/statusWords'
+import {
+  budgetText,
+  milestoneText,
+  progressText,
+  runElapsed,
+  runMark,
+  startedBy,
+  stepMark,
+} from './runs'
+import type { RunActivity, RunConsole as RunConsoleData, WorkflowRun } from './types'
+import { useNow } from './useNow'
 
-function countWord(state: string): string {
-  return state === 'pending' ? 'Not reached yet' : stepMark({ state }).label
+const LOUD: ReadonlySet<StatusTone> = new Set(['failed', 'needs-you', 'stuck'])
+
+function toneOf(entry: RunActivity): StatusTone {
+  let tone: StatusTone = 'nothing-new'
+  if (entry.kind === 'run_finished')
+    tone = runMark({ state: entry.state ?? '', cancel_requested_at: null }).tone
+  else if (entry.kind === 'step_finished') tone = stepMark({ state: entry.state ?? '' }).tone
+  else if (entry.kind === 'approval_decided' && entry.state === 'rejected') tone = 'failed'
+  else if (entry.kind === 'receipt_event' && entry.state === 'unknown') tone = 'needs-you'
+  return LOUD.has(tone) ? tone : 'nothing-new'
+}
+
+function countMark(state: string) {
+  return state === 'pending'
+    ? { tone: 'scheduled' as const, label: STATUS_WORDS.scheduled }
+    : stepMark({ state })
 }
 
 export function RunConsoleView({ data, run }: { data: RunConsoleData; run: WorkflowRun }) {
-  const [now] = useState(() => new Date())
+  const now = useNow()
   const elapsed = runElapsed(run, now)
   const facts: Fact[] = [
     { label: 'Started by', value: startedBy({ ...run, initiator_name: data.initiator_name }) },
     { label: 'Time', value: elapsed },
     { label: 'Budget', value: budgetText(data.budget) },
     ...Object.entries(data.progress.counts).map(([state, count]) => ({
-      label: countWord(state),
+      label: countMark(state).label,
       value: String(count),
     })),
   ]
   const items: ActivityRowItem[] = data.activity.map((entry, index) => ({
     id: `${index}-${entry.kind}-${entry.at}`,
-    tone: 'stopped',
+    tone: toneOf(entry),
     title: milestoneText(entry),
     when: dateTime(entry.at, now),
   }))
@@ -41,6 +64,11 @@ export function RunConsoleView({ data, run }: { data: RunConsoleData; run: Workf
         title="Activity"
         description="Recorded milestones only. Waiting and retries between them are not timed."
       >
+        {data.activity_truncated && (
+          <Note tone="neutral" heading="Earlier milestones are not shown">
+            Only the latest {data.activity.length} milestones are listed.
+          </Note>
+        )}
         <ActivityList label="Activity (recorded milestones)" layout="compact" items={items} />
       </SectionCard>
     </>

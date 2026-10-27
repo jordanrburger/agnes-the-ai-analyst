@@ -198,12 +198,10 @@ def cancel_run(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, Any]
 
 def list_runs(*, artifact_id: str, limit: int = 50, before: str | None = None) -> list[dict[str, Any]]:
     from src.repositories import workflow_runs_repo
-
-    rows = workflow_runs_repo().list_for_artifact(artifact_id, limit, before)
-    summaries = [_summary(r) for r in rows]
     from src.workflows.engine import console
 
-    return console.enrich_list(summaries) if console.console_enabled() else summaries
+    rows = workflow_runs_repo().list_for_artifact(artifact_id, limit, before)
+    return console.enrich_list([_summary(r) for r in rows])
 
 
 def _summary(run: dict[str, Any]) -> dict[str, Any]:
@@ -310,8 +308,7 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
     engine = workflow_engine_repo()
     from src.workflows.engine import console
 
-    console_on = console.console_enabled()
-    snapshot = engine.snapshot(root_id, console=True) if console_on else engine.snapshot(root_id)
+    snapshot = engine.snapshot(root_id, console=True)
     tree = snapshot["tree"]
     seen = {r["id"] for r in tree}
     for artifact_id in {r["artifact_id"] for r in tree} - {tree[0]["artifact_id"]}:
@@ -341,8 +338,7 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
         "invocations": invocations,
         "paths": paths_report(tree, definitions, steps, tree[0]["mode"]),
     }
-    if console_on:
-        result["console"] = console.detail_view(snapshot, shown, invocations)
+    result["console"] = console.detail_view(snapshot, shown, invocations)
     return result
 
 

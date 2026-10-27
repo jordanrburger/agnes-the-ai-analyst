@@ -1,4 +1,5 @@
 import { FINISHED_WORD, runStatus, STATUS_WORDS, type StatusTone } from '../../patterns'
+import { durationText } from '../../patterns/moment'
 import type {
   NextSchedule,
   RunActivity,
@@ -159,31 +160,14 @@ export function listOrNone(names: string[]): string {
   return names.length > 0 ? names.join(', ') : 'None'
 }
 
-const MINUTE_MS = 60_000
-const HOUR_MS = 60 * MINUTE_MS
-const DAY_MS = 24 * HOUR_MS
-
-export function spanText(ms: number): string {
-  if (ms < MINUTE_MS) return 'under a minute'
-  if (ms < HOUR_MS) return `${Math.floor(ms / MINUTE_MS)} min`
-  if (ms < DAY_MS) {
-    const minutes = Math.floor((ms % HOUR_MS) / MINUTE_MS)
-    return minutes > 0
-      ? `${Math.floor(ms / HOUR_MS)} h ${minutes} min`
-      : `${Math.floor(ms / HOUR_MS)} h`
-  }
-  const hours = Math.floor((ms % DAY_MS) / HOUR_MS)
-  return hours > 0 ? `${Math.floor(ms / DAY_MS)} d ${hours} h` : `${Math.floor(ms / DAY_MS)} d`
-}
-
 export function runElapsed(
   run: Pick<WorkflowRun, 'started_at' | 'finished_at'>,
   now: Date,
 ): string {
   if (!run.started_at) return 'not started'
   const start = new Date(run.started_at).getTime()
-  if (run.finished_at) return `took ${spanText(new Date(run.finished_at).getTime() - start)}`
-  return `running for ${spanText(Math.max(0, now.getTime() - start))}`
+  if (run.finished_at) return `took ${durationText(new Date(run.finished_at).getTime() - start)}`
+  return `running for ${durationText(Math.max(0, now.getTime() - start))}`
 }
 
 export function startedBy(
@@ -219,6 +203,8 @@ export function scheduleNote(schedule: NextSchedule | null | undefined): string 
       return 'No version is active'
     case 'previous_open':
       return 'The previous scheduled run is still open, so the next one waits'
+    case 'due':
+      return 'Due now, starts at the next check'
     default:
       return null
   }
@@ -253,7 +239,9 @@ export function milestoneText(item: RunActivity): string {
     case 'step_finished':
       return `Step ${stepMark({ state: item.state ?? '' }).label.toLowerCase()}${where}${item.attempts && item.attempts > 1 ? ` after ${item.attempts} attempts` : ''}`
     case 'approval_decided':
-      return `Approval ${item.state === 'approved' ? 'approved' : item.state === 'rejected' ? 'refused' : (item.state ?? 'decided')}${where}`
+      return `Approval ${item.state === 'rejected' ? 'refused' : 'approved'}${where}`
+    case 'approval_escalated':
+      return `Approval handed to a person${where}`
     case 'receipt_event':
       return `Receipt: ${receiptWord(item.state ?? '')}${where}`
     default:

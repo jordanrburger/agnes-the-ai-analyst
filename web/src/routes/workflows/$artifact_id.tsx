@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
-import { DEPUTIES_KEY, RUNS_KEY, SHOW_KEY } from '../../features/workflows/keys'
+import { DEPUTIES_KEY, SHOW_KEY } from '../../features/workflows/keys'
 import { scheduleNote } from '../../features/workflows/runs'
+import { useRuns } from '../../features/workflows/useRuns'
 import { useRunNow } from '../../features/workflows/useRunNow'
 import { workflowsApi } from '../../features/workflows/api'
 import { ApprovalsTab } from '../../features/workflows/ApprovalsTab'
@@ -21,7 +22,15 @@ import type {
   WorkflowShow,
 } from '../../features/workflows/types'
 import { pausedNote, useWorkflowControls, type Role } from '../../features/workflows/useControls'
-import { DetailPage, IconButton, Note, StateView, Timestamp, UrlTabs } from '../../patterns'
+import {
+  DetailPage,
+  IconButton,
+  InfoTip,
+  Note,
+  StateView,
+  Timestamp,
+  UrlTabs,
+} from '../../patterns'
 
 function scheduleFactOf(schedule: NextSchedule) {
   const note = scheduleNote(schedule)
@@ -68,28 +77,26 @@ function WorkflowRoute() {
       : show?.deputy_view || deputies.data?.deputies.some((row) => row.deputy_user_id === viewer.id)
         ? 'deputy'
         : 'none'
-  const runsPage = useQuery({
-    queryKey: RUNS_KEY(id),
-    queryFn: () => client.runsPage(id),
-    enabled: show !== undefined && show.deputy_view !== true,
-    retry: false,
-  })
+  const runsPage = useRuns(client, id, show?.can_manage === true && !query.isError)
   const runNow = useRunNow(api, id)
   const state = workflowState(show ?? {})
   const controls = useWorkflowControls(api, show, state, role)
   const runNowAvailable =
-    role === 'owner' && show?.active_version != null && state.kind === 'active'
+    !query.isError && role === 'owner' && show?.active_version != null && state.kind === 'active'
   const schedule = runsPage.data?.schedule
   const scheduleFact = schedule ? scheduleFactOf(schedule) : null
   const runNowButton = (
-    <IconButton
-      variant={controls.canActivate ? 'secondary' : 'primary'}
-      label="Start a live run with your authority"
-      disabled={runNow.busy}
-      onClick={runNow.start}
-    >
-      {runNow.busy ? 'Starting…' : 'Run now'}
-    </IconButton>
+    <span className="tw:inline-flex tw:items-center tw:gap-1">
+      <IconButton
+        variant={controls.canActivate ? 'secondary' : 'primary'}
+        label="Run now"
+        disabled={runNow.busy}
+        onClick={runNow.start}
+      >
+        {runNow.busy ? 'Starting…' : 'Run now'}
+      </IconButton>
+      <InfoTip label="About Run now">Starts the workflow now with your rights.</InfoTip>
+    </span>
   )
 
   useEffect(() => {

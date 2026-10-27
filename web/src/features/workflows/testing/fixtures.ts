@@ -66,6 +66,7 @@ export const SHOW: WorkflowShow = {
   active_activation_id: 'a-1',
   needs_reactivation: false,
   deputy_view: false,
+  can_manage: true,
   versions: [
     {
       version_number: 2,

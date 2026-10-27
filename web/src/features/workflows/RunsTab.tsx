@@ -1,5 +1,5 @@
 import { Button } from '@keboola/design'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouter, useRouterState } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -18,10 +18,10 @@ import { workflowsApi } from './api'
 import { isForbidden, workflowError } from './errors'
 import { RUNS_KEY, RUNS_PAGE } from './keys'
 import { RunDetail } from './RunDetail'
+import { useNow } from './useNow'
+import { useRuns } from './useRuns'
 import { budgetText, modeLabel, runElapsed, scheduleNote, runMark, startedBy } from './runs'
 import type { NextSchedule, WorkflowRun, WorkflowShow } from './types'
-
-const POLL_MS = 10000
 
 function scheduleValue(schedule: NextSchedule) {
   const note = scheduleNote(schedule)
@@ -64,15 +64,8 @@ export function RunsTab({
       resetScroll: false,
     })
   }
-  const runs = useQuery({
-    queryKey: RUNS_KEY(id),
-    queryFn: () => client.runsPage(id),
-    retry: false,
-    refetchInterval: (state) => {
-      if (state.state.status === 'error') return false
-      return POLL_MS
-    },
-  })
+  const runs = useRuns(client, id, true)
+  const now = useNow()
   const [foreign, setForeign] = useState(false)
   const newestKey = (runs.data?.rows ?? []).map((run) => run.id).join(',')
   const [loaded, setLoaded] = useState<{ key: string; rows: WorkflowRun[]; more: boolean } | null>(
@@ -132,7 +125,6 @@ export function RunsTab({
   const canStart = isOwner && show.active_version != null
   const newest = runs.data?.rows ?? []
   const schedule = runs.data?.schedule ?? null
-  const now = new Date()
   const known = new Set(newest.map((run) => run.id))
   const shown = [...newest, ...(older?.rows ?? []).filter((run) => !known.has(run.id))]
   const hasMore = older?.more ?? newest.length >= RUNS_PAGE
