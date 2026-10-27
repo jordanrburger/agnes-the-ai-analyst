@@ -206,45 +206,45 @@ class TestTheManagerCountsAnUnattendedDenialOnTheLiveSession:
         asyncio.run(_run())
 
 
-class TestAFailedToolCallOfAWorkflowStepCountsAsARefusal:
-    async def _tool_round(self, manager, live, is_error):
+class TestARunnerRefusalInAWorkflowStepIsRecordedOnce:
+    async def _tool_round(self, manager, live, tool, is_error):
         pump = asyncio.create_task(manager._pump_subprocess_to_ws(live))
-        live.handle.emit({"type": "tool_call", "tool": "mcp__agnes__linear_issues", "args": {}, "tool_use_id": "t1"})
-        live.handle.emit({"type": "tool_result", "tool_use_id": "t1", "is_error": is_error, "content": "refused"})
+        live.handle.emit({"type": "tool_call", "tool": tool, "args": {}, "tool_use_id": "t1"})
+        live.handle.emit({"type": "tool_result", "tool_use_id": "t1", "is_error": is_error, "content": "x"})
         await _wait_until(lambda: len(live.turn_buffer) >= 2)
+        await asyncio.sleep(0.05)
         pump.cancel()
         try:
             await pump
         except asyncio.CancelledError:
             pass
 
-    def test_an_error_result_in_a_step_session_is_counted_with_the_tool_name(self, manager):  # noqa: F811
+    def _run(self, manager, monkeypatch, tool, is_error, step=True):
         from src.agent_action_policy import WORKFLOW_STEP_PROFILE
 
-        async def _run():
+        noted: list[tuple] = []
+        monkeypatch.setattr(
+            "src.workflows.agent_claims.note_step_refusal", lambda sid, code, tool=None: noted.append((code, tool))
+        )
+
+        async def go():
             live = await _api_live(manager)
-            live.profile = WORKFLOW_STEP_PROFILE
-            await self._tool_round(manager, live, True)
-            assert live.turn_unattended_denials == 1
-            assert live.turn_unattended_denied_tool == "mcp__agnes__linear_issues"
-
-        asyncio.run(_run())
-
-    def test_a_successful_result_in_a_step_session_is_not_counted(self, manager):  # noqa: F811
-        from src.agent_action_policy import WORKFLOW_STEP_PROFILE
-
-        async def _run():
-            live = await _api_live(manager)
-            live.profile = WORKFLOW_STEP_PROFILE
-            await self._tool_round(manager, live, False)
+            if step:
+                live.profile = WORKFLOW_STEP_PROFILE
+            await self._tool_round(manager, live, tool, is_error)
             assert live.turn_unattended_denials == 0
 
-        asyncio.run(_run())
+        asyncio.run(go())
+        return noted
 
-    def test_an_error_result_in_an_ordinary_session_is_not_counted(self, manager):  # noqa: F811
-        async def _run():
-            live = await _api_live(manager)
-            await self._tool_round(manager, live, True)
-            assert live.turn_unattended_denials == 0
+    def test_a_denied_non_agnes_tool_in_a_step_session_is_recorded(self, manager, monkeypatch):  # noqa: F811
+        assert self._run(manager, monkeypatch, "Bash", True) == [("runner_confinement", "Bash")]
 
-        asyncio.run(_run())
+    def test_a_transient_error_of_an_agnes_tool_is_not_a_refusal(self, manager, monkeypatch):  # noqa: F811
+        assert self._run(manager, monkeypatch, "mcp__agnes__linear_issues", True) == []
+
+    def test_a_successful_result_is_not_a_refusal(self, manager, monkeypatch):  # noqa: F811
+        assert self._run(manager, monkeypatch, "Bash", False) == []
+
+    def test_an_ordinary_session_is_unaffected(self, manager, monkeypatch):  # noqa: F811
+        assert self._run(manager, monkeypatch, "Bash", True, step=False) == []
