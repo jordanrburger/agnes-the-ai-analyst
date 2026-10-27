@@ -137,45 +137,53 @@ class WorkflowWatchPgRepository:
         "WHERE w.owner_user_id = :owner AND i.handled_at IS NULL "
     )
 
-    def claim_batch(self, owner_user_id: str, cutoff: datetime, limit: int) -> tuple[str, list[dict[str, Any]]] | None:
+    def claim_batches(
+        self, owner_user_id: str, cutoff: datetime, limit: int, max_unfinished: int
+    ) -> list[tuple[str, list[dict[str, Any]]]]:
         with self._engine.begin() as conn:
             conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"workflow-watch:{owner_user_id}"})
-            existing = conn.execute(
-                sa.text(
-                    "SELECT i.batch_key FROM workflow_watch_items i JOIN workflows w ON w.artifact_id = i.artifact_id "
-                    "WHERE w.owner_user_id = :owner AND i.handled_at IS NULL AND i.batch_key IS NOT NULL "
-                    "ORDER BY i.created_at, i.batch_key LIMIT 1"
-                ),
-                {"owner": owner_user_id},
-            ).scalar()
-            if existing is None:
-                ids = [
-                    str(r[0])
-                    for r in conn.execute(
-                        sa.text(
-                            "SELECT i.run_id FROM workflow_watch_items i "
-                            "JOIN workflows w ON w.artifact_id = i.artifact_id "
-                            "WHERE w.owner_user_id = :owner AND i.handled_at IS NULL AND i.batch_key IS NULL "
-                            "AND i.created_at <= :cutoff ORDER BY i.created_at, i.run_id LIMIT :limit"
-                        ),
-                        {"owner": owner_user_id, "cutoff": cutoff, "limit": limit},
-                    )
-                ]
-                if not ids:
-                    return None
-                existing = uuid.uuid4().hex
+            keys = [
+                str(r[0])
+                for r in conn.execute(
+                    sa.text(
+                        "SELECT i.batch_key FROM workflow_watch_items i "
+                        "JOIN workflows w ON w.artifact_id = i.artifact_id "
+                        "WHERE w.owner_user_id = :owner AND i.handled_at IS NULL AND i.batch_key IS NOT NULL "
+                        "GROUP BY i.batch_key ORDER BY MIN(i.created_at), i.batch_key LIMIT :n"
+                    ),
+                    {"owner": owner_user_id, "n": max_unfinished},
+                )
+            ]
+            ids = [
+                str(r[0])
+                for r in conn.execute(
+                    sa.text(
+                        "SELECT i.run_id FROM workflow_watch_items i "
+                        "JOIN workflows w ON w.artifact_id = i.artifact_id "
+                        "WHERE w.owner_user_id = :owner AND i.handled_at IS NULL AND i.batch_key IS NULL "
+                        "AND i.created_at <= :cutoff ORDER BY i.created_at, i.run_id LIMIT :limit"
+                    ),
+                    {"owner": owner_user_id, "cutoff": cutoff, "limit": limit},
+                )
+            ]
+            if ids:
+                fresh = uuid.uuid4().hex
                 conn.execute(
                     sa.text(
                         "UPDATE workflow_watch_items SET batch_key = :key "
                         "WHERE run_id = ANY(CAST(:ids AS VARCHAR[]))"
                     ),
-                    {"key": existing, "ids": ids},
+                    {"key": fresh, "ids": ids},
                 )
-            rows = conn.execute(
-                sa.text(self._ITEMS + "AND i.batch_key = :key ORDER BY i.created_at, i.run_id"),
-                {"owner": owner_user_id, "key": existing},
-            ).mappings()
-            return str(existing), [dict(r) for r in rows]
+                keys.append(fresh)
+            batches = []
+            for key in keys:
+                rows = conn.execute(
+                    sa.text(self._ITEMS + "AND i.batch_key = :key ORDER BY i.created_at, i.run_id"),
+                    {"owner": owner_user_id, "key": key},
+                ).mappings()
+                batches.append((key, [dict(r) for r in rows]))
+            return batches
 
     def failed_steps(self, run_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
         if not run_ids:

@@ -517,3 +517,79 @@ def test_an_inactive_owner_does_not_hide_the_failure_from_an_active_deputy(svc, 
     assert watcher.run_watch_job({"owner_user_id": OWNER})["notified"] == 1
     assert len(_inbox(pg_engine, OTHER)) == 1 and _inbox(pg_engine, OWNER) == []
     assert model.calls == []
+
+
+def _fail_for(monkeypatch, user, should_fail):
+    from src.repositories import notifications_inbox_repo
+
+    cls = type(notifications_inbox_repo())
+    original = cls.add
+    seen = {"n": 0}
+
+    def flaky(self, *args, **kwargs):
+        if kwargs.get("user_id") == user:
+            seen["n"] += 1
+            if should_fail(seen["n"]):
+                raise RuntimeError("inbox down")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(cls, "add", flaky)
+
+
+def test_a_batch_that_keeps_failing_for_one_recipient_does_not_block_newer_batches(
+    svc, pg_engine, model, monkeypatch
+):
+    from src.repositories import workflow_authority_repo
+
+    saved, activation = _workflow(svc)
+    workflow_authority_repo().set_deputy(saved["artifact_id"], OTHER, OWNER, datetime.now(UTC) + timedelta(days=1))
+    _fail_for(monkeypatch, OTHER, lambda n: True)
+    model.replies = [_reply({"explanations": {}, "draft": None})] * 6
+    _run(activation)
+    _age_items(pg_engine)
+    assert watcher.run_watch_job({"owner_user_id": OWNER})["pending"] is True
+    _run(activation)
+    _age_items(pg_engine)
+    result = watcher.run_watch_job({"owner_user_id": OWNER})
+    assert result["pending"] is True
+    assert len(_inbox(pg_engine, OWNER)) == 2
+    assert _inbox(pg_engine, OTHER) == []
+
+
+def test_a_recipient_who_loses_eligibility_between_attempts_still_gets_the_rest(svc, pg_engine, model, monkeypatch):
+    from src.repositories import workflow_authority_repo
+
+    workflows_ = []
+    for _ in range(3):
+        saved, activation = _workflow(svc)
+        workflow_authority_repo().set_deputy(saved["artifact_id"], OTHER, OWNER, datetime.now(UTC) + timedelta(days=1))
+        _run(activation)
+        workflows_.append(saved["artifact_id"])
+    _age_items(pg_engine)
+    model.replies = [_reply({"explanations": {}, "draft": None})] * 4
+    _fail_for(monkeypatch, OTHER, lambda n: n == 2)
+    assert watcher.run_watch_job({"owner_user_id": OWNER})["pending"] is True
+    assert len(_inbox(pg_engine, OTHER)) == 1
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE workflow_deputies SET ends_at = CURRENT_TIMESTAMP - interval '1 minute' WHERE artifact_id = :a"),
+            {"a": workflows_[0]},
+        )
+    assert "pending" not in watcher.run_watch_job({"owner_user_id": OWNER})
+    bodies = [n["body"] for n in _inbox(pg_engine, OTHER)]
+    assert sum(b.count("Watch demo failed.") for b in bodies) >= 3
+
+
+def test_a_repeated_delivery_stores_one_row_and_publishes_once(svc, pg_engine, monkeypatch):
+    from app import notifications
+    from src.workflows.notify import deliver
+
+    published = []
+    monkeypatch.setattr(
+        notifications, "coordination", lambda: SimpleNamespace(publish=lambda channel, message: published.append(channel))
+    )
+    payload = {"kind": "workflow_watch", "title": "t", "body": "b", "event_key": "workflow-watch:dup:1"}
+    assert deliver(OWNER, payload) is True
+    assert deliver(OWNER, payload) is True
+    assert len(_inbox(pg_engine, OWNER)) == 1
+    assert len(published) == 1

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from datetime import UTC, datetime, timedelta
@@ -16,6 +17,7 @@ STREAK_SWEEP_LIMIT = 200
 OWNERS_PER_SWEEP = 50
 ITEMS_PER_BATCH = 10
 PER_NOTICE = 2
+UNFINISHED_BATCHES = 5
 ERROR_CHARS = 300
 EXPLANATION_CHARS = 400
 NOTE_CHARS = 300
@@ -141,22 +143,30 @@ def run_watch_job(payload: dict[str, Any]) -> dict[str, Any]:
         return {"skipped": "off"}
     repo = workflow_watch_repo()
     now = datetime.now(UTC)
-    claimed = repo.claim_batch(owner, now, ITEMS_PER_BATCH)
-    if claimed is None:
+    batches = repo.claim_batches(owner, now, ITEMS_PER_BATCH, UNFINISHED_BATCHES)
+    if not batches:
         return {"items": 0}
-    batch_key, items = claimed
-    handled = [str(i["run_id"]) for i in items]
-    live = [i for i in items if _actionable(i)]
-    if not live:
+    total = notified = 0
+    pending = False
+    for batch_key, items in batches:
+        total += len(items)
+        handled = [str(i["run_id"]) for i in items]
+        live = [i for i in items if _actionable(i)]
+        if not live:
+            repo.mark_handled(handled, now)
+            continue
+        steps = repo.failed_steps([str(i["run_id"]) for i in live])
+        explanations, draft_lines = _explain(owner, live, steps) if _active_user(owner) else ({}, [])
+        delivered = _deliver(owner, batch_key, live, explanations, draft_lines, now)
+        if delivered is None:
+            pending = True
+            continue
         repo.mark_handled(handled, now)
-        return {"items": len(items), "notified": 0}
-    steps = repo.failed_steps([str(i["run_id"]) for i in live])
-    explanations, draft_lines = _explain(owner, live, steps) if _active_user(owner) else ({}, [])
-    delivered = _deliver(owner, batch_key, live, explanations, draft_lines, now)
-    if delivered is None:
-        return {"items": len(items), "notified": 0, "pending": True}
-    repo.mark_handled(handled, now)
-    return {"items": len(items), "notified": delivered}
+        notified += delivered
+    result: dict[str, Any] = {"items": total, "notified": notified}
+    if pending:
+        result["pending"] = True
+    return result
 
 
 def _record(item: dict[str, Any], steps: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
@@ -375,7 +385,8 @@ def _deliver(
             chunk = mine[index : index + PER_NOTICE]
             body = "\n".join(_line(i, explanations.get(str(i["run_id"])), budget) for i in chunk)
             title = "A workflow needs a look" if len(chunk) == 1 else f"{len(chunk)} workflows need a look"
-            key = f"workflow-watch:{batch_key}:{person}:{index // PER_NOTICE}"
+            ids = ",".join(sorted(str(i["run_id"]) for i in chunk))
+            key = f"workflow-watch:{batch_key}:{person}:{hashlib.sha256(ids.encode()).hexdigest()[:20]}"
             if not _send(person, key, title, body, str(chunk[0]["artifact_id"])):
                 return None
             sent += 1
