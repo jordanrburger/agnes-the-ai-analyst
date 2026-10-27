@@ -44,6 +44,7 @@ class AuthorityDecision:
     authority_epoch: int | None = None
     limits: dict[str, Any] = field(default_factory=dict)
     denials: tuple[Denial, ...] = ()
+    connection_source_id: str | None = None
 
     def public(self) -> dict[str, Any]:
         return {
@@ -142,39 +143,36 @@ def _authorize(op: Operation, now: datetime) -> AuthorityDecision:
         gate.refuse("owner_inactive", "the workflow's owner is not an active account")
     _check_contract(gate, contract, activation)
 
-    operation = op.operation or contract.name
-    connection = op.connection or contract.provider
+    if op.operation not in (None, contract.name):
+        gate.refuse("operation_mismatch", f"{contract.name} is the only operation this contract performs")
+    if op.connection not in (None, contract.provider):
+        gate.refuse("connection_mismatch", f"{contract.name} runs on the {contract.provider} connection")
+    operation = contract.name
+    connection = contract.provider
+    if op.step is None or contract.name not in view.step_contracts(definition, op.step):
+        gate.refuse("step_contract_mismatch", f"step {op.step} does not declare {contract.name}")
     subject = owner
     consent_id: str | None = None
-    scope_problem: str | None = None
     if contract.credential_source != "owner_service":
-        pin = next(
-            (
-                p
-                for p in (activation["pins"] or {}).get("consents") or []
-                if p["connection"].lower() == connection.lower()
-                and consent_rules.operation_matches(p["operations"], operation)
-            ),
-            None,
-        )
-        if pin is not None:
-            row = next(
-                (
-                    r
-                    for r in workflow_authority_repo().live_consents(activation["artifact_id"], now)
-                    if r["id"] == pin["consent_id"]
-                ),
-                None,
-            )
-            if row is None or row["person_user_id"] != pin["person_user_id"]:
+        pins = [
+            p for p in (activation["pins"] or {}).get("consents") or [] if p["connection"].lower() == connection.lower()
+        ]
+        if pins:
+            pin = next((p for p in pins if consent_rules.operation_matches(p["operations"], operation)), None)
+            live = {r["id"]: r for r in workflow_authority_repo().live_consents(activation["artifact_id"], now)}
+            row = live.get(pin["consent_id"]) if pin else None
+            if pin is None:
+                gate.refuse("consent_scope", f"no consent covers {operation}")
+            elif row is None or row["person_user_id"] != pin["person_user_id"]:
+                subject = pin["person_user_id"]
                 gate.refuse("consent_not_live", "the consent this workflow runs under was revoked or has expired")
             else:
                 subject = row["person_user_id"]
                 consent_id = row["id"]
-                scope_problem = _scope_problem(row, operation, op)
-                if scope_problem:
-                    gate.refuse("consent_scope", scope_problem)
-    _check_subject(gate, subject, contract, connection, op)
+                problem = _scope_problem(row, operation, op)
+                if problem:
+                    gate.refuse("consent_scope", problem)
+    source_id = _check_subject(gate, subject, contract, connection, op)
     _check_destinations(gate, definition, contract, op)
     limits: dict[str, Any] = {}
     if contract.name == "agent.start" or op.agent_slug:
@@ -201,6 +199,7 @@ def _authorize(op: Operation, now: datetime) -> AuthorityDecision:
         activation_id=activation["id"],
         authority_epoch=int(workflow["authority_epoch"]),
         limits=limits,
+        connection_source_id=source_id,
     )
 
 
@@ -236,12 +235,14 @@ def _scope_problem(row: dict[str, Any], operation: str, op: Operation) -> str | 
     return consent_rules.scope_allows(row.get("scope") or {}, operation, op.resources, op.outputs)
 
 
-def _check_subject(gate: _Gate, subject: str, contract: Any, connection: str, op: Operation) -> None:
+def _check_subject(gate: _Gate, subject: str, contract: Any, connection: str, op: Operation) -> str | None:
+    source_id: str | None = None
     if not rights.user_is_active(subject):
         gate.refuse("subject_inactive", "the person whose connection this uses is not an active account")
-        return
+        return None
     if contract.credential_source != "owner_service":
         access = rights.connection_rights(subject, connection)
+        source_id = access.source_id
         if not access.ok:
             gate.refuse(access.code, access.message)
     if contract.audience_kind == "artifact" and contract.effect == "write":
@@ -249,6 +250,7 @@ def _check_subject(gate: _Gate, subject: str, contract: Any, connection: str, op
             access = rights.artifact_rights(subject, resource, "manage")
             if not access.ok:
                 gate.refuse(access.code, access.message)
+    return source_id
 
 
 def _check_destinations(gate: _Gate, definition: dict[str, Any], contract: Any, op: Operation) -> None:
@@ -296,3 +298,47 @@ def _check_agent(
     if template and template not in allowed_templates:
         gate.refuse("template_not_allowed", f"sandbox template {template} is no longer allowed")
     return limits
+
+
+def claim_guard(decision: AuthorityDecision):
+    from sqlalchemy import text
+
+    from src.workflows.errors import AuthorityRevoked
+
+    def guard(conn: Any) -> None:
+        if not decision.allowed:
+            raise AuthorityRevoked("the operation was not authorized")
+        subject = decision.credential_subject_user_id
+        if subject is not None:
+            active = conn.execute(text("SELECT active FROM users WHERE id = :u"), {"u": subject}).scalar()
+            if active is False or active is None:
+                raise AuthorityRevoked("the person whose connection this uses is no longer active")
+        if decision.consent_id is not None:
+            live = conn.execute(
+                text(
+                    "SELECT 1 FROM workflow_consents WHERE id = :id AND revoked_at IS NULL "
+                    "AND (expires_at IS NULL OR expires_at > clock_timestamp())"
+                ),
+                {"id": decision.consent_id},
+            ).first()
+            if live is None:
+                raise AuthorityRevoked("the consent was revoked or has expired")
+        if decision.connection_source_id is not None:
+            source = (
+                conn.execute(
+                    text("SELECT enabled, scope FROM mcp_sources WHERE id = :s"), {"s": decision.connection_source_id}
+                )
+                .mappings()
+                .first()
+            )
+            if source is None or source["enabled"] is False:
+                raise AuthorityRevoked("the connection was turned off")
+            if str(source["scope"] or "shared") == "per_user":
+                token = conn.execute(
+                    text("SELECT 1 FROM mcp_user_oauth_tokens WHERE source_id = :s AND user_id = :u"),
+                    {"s": decision.connection_source_id, "u": subject},
+                ).first()
+                if token is None:
+                    raise AuthorityRevoked("the person disconnected their account")
+
+    return guard

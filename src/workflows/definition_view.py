@@ -98,6 +98,17 @@ def step_body(definition: dict[str, Any], step: str) -> dict[str, Any] | None:
     return None
 
 
+def step_contracts(definition: dict[str, Any], step: str) -> set[str]:
+    body = step_body(definition, step)
+    if body is None:
+        return set()
+    if "agent" in body:
+        return {"agent.start", *(body.get("tools") or [])}
+    if body.get("call") or body.get("action"):
+        return {str(body.get("call") or body.get("action"))}
+    return set()
+
+
 def step_destinations(definition: dict[str, Any], step: str, contract_name: str) -> set[str] | None:
     body = step_body(definition, step)
     contract = contract_registry.get_contract(contract_name)
@@ -110,6 +121,16 @@ def step_destinations(definition: dict[str, Any], step: str, contract_name: str)
             resolved = resolve_value(definition, value)
             if isinstance(resolved, str):
                 found.add(resolved)
+    return found
+
+
+def destinations_for_connection(definition: dict[str, Any], provider: str) -> set[str]:
+    found: set[str] = set()
+    for name, _body in iter_steps(definition.get("do") or []):
+        for contract_name in step_contracts(definition, name):
+            contract = contract_registry.get_contract(contract_name)
+            if contract is not None and contract.provider.lower() == provider.lower():
+                found |= step_destinations(definition, name, contract_name) or set()
     return found
 
 

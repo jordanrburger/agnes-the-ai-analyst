@@ -30,32 +30,34 @@ def hand_over(*, user_id: str, artifact_id: str, new_owner_user_id: str) -> dict
             raise NotEligible("only the workflow's owner hands it over")
 
     outcome = transfer_ownership_locked(
-        artifacts_repo(), artifact_id, new_owner_user_id, precheck=precheck, check=check
+        artifacts_repo(),
+        artifact_id,
+        new_owner_user_id,
+        precheck=precheck,
+        check=check,
+        expected_workflow_owner=user_id,
     )
     _notify(new_owner_user_id, user_id, artifact_id)
     return {
         "artifact_id": artifact_id,
         "new_owner_user_id": new_owner_user_id,
-        "paused_reason": "ownership_transfer",
+        "paused_reason": (workflows_repo().get(artifact_id) or {}).get("paused_reason"),
         **outcome,
     }
 
 
 def _notify(new_owner: str, previous: str, artifact_id: str) -> None:
-    try:
-        from app.notifications import publish_notification
+    from src.workflows.notify import deliver
 
-        publish_notification(
-            new_owner,
-            {
-                "kind": "workflow_handover",
-                "title": "A workflow was handed to you",
-                "body": "It is paused. Check it, ask for the consents it needs, then resume and activate it.",
-                "event_key": f"workflow-handover:{artifact_id}:{previous}",
-                "url": f"/artifacts/{artifact_id}",
-                "target_type": "artifact",
-                "target_id": artifact_id,
-            },
-        )
-    except Exception:
-        logger.warning("the new owner could not be told", exc_info=True)
+    deliver(
+        new_owner,
+        {
+            "kind": "workflow_handover",
+            "title": "A workflow was handed to you",
+            "body": "It is paused. Check it, ask for the consents it needs, then resume and activate it.",
+            "event_key": f"workflow-handover:{artifact_id}:{previous}",
+            "url": f"/artifacts/{artifact_id}",
+            "target_type": "artifact",
+            "target_id": artifact_id,
+        },
+    )

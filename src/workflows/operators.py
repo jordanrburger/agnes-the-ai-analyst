@@ -55,41 +55,47 @@ def resolve_operator(user_id: str, artifact_id: str, operation: str, now: dateti
     return Operator(user_id, artifact_id, owner, "deputy")
 
 
-def notify_deputy_action(operator: Operator, event_id: str | None, action: str) -> None:
+def notify_deputy_action(operator: Operator, event_id: str | None, action: str) -> bool:
     if not operator.acting_as_deputy or event_id is None:
-        return
-    try:
-        from app.notifications import publish_notification
-        from src.repositories import workflow_authority_repo
+        return False
+    from src.repositories import workflow_authority_repo
+    from src.workflows.notify import deliver
 
-        publish_notification(
-            operator.owner_user_id,
-            {
-                "kind": "workflow_deputy_action",
-                "title": "A deputy acted on your workflow",
-                "body": action,
-                "event_key": f"workflow-deputy:{event_id}",
-                "url": f"/artifacts/{operator.artifact_id}",
-                "target_type": "artifact",
-                "target_id": operator.artifact_id,
-            },
-        )
+    delivered = deliver(
+        operator.owner_user_id,
+        {
+            "kind": "workflow_deputy_action",
+            "title": "A deputy acted on your workflow",
+            "body": action,
+            "event_key": f"workflow-deputy:{event_id}",
+            "url": f"/artifacts/{operator.artifact_id}",
+            "target_type": "artifact",
+            "target_id": operator.artifact_id,
+        },
+    )
+    if delivered:
         workflow_authority_repo().mark_owner_notified(event_id)
-    except Exception:
-        logger.warning("the owner could not be told about a deputy action", exc_info=True)
+    else:
+        logger.warning("the owner was not told about deputy event %s", event_id)
+    return delivered
 
 
 def pause(*, user_id: str, artifact_id: str) -> dict[str, Any]:
     from src.repositories import workflow_authority_repo
 
     operator = resolve_operator(user_id, artifact_id, "pause")
-    result = workflow_authority_repo().pause_workflow(
-        artifact_id,
-        "owner_request",
-        deputy_user_id=user_id if operator.acting_as_deputy else None,
+    result = workflow_authority_repo().pause_workflow(artifact_id, "owner_request", actor_user_id=user_id)
+    notify_deputy_action(
+        Operator(user_id, artifact_id, operator.owner_user_id, result["role"]),
+        result["event_id"],
+        "paused the workflow",
     )
-    notify_deputy_action(operator, result["event_id"], "paused the workflow")
-    return {"paused": True, "changed": result["changed"], "paused_reason": result["paused_reason"], "by": operator.role}
+    return {
+        "paused": True,
+        "changed": result["changed"],
+        "paused_reason": result["paused_reason"],
+        "by": result["role"],
+    }
 
 
 def resume(*, user_id: str, artifact_id: str) -> dict[str, Any]:
@@ -97,14 +103,18 @@ def resume(*, user_id: str, artifact_id: str) -> dict[str, Any]:
     from src.repositories import workflow_authority_repo
 
     operator = resolve_operator(user_id, artifact_id, "resume")
-    allowed = DEPUTY_RESUMABLE_PAUSES if operator.acting_as_deputy else tuple(PAUSE_REASONS)
     result = workflow_authority_repo().resume_workflow(
         artifact_id,
-        allowed_reasons=allowed,
-        deputy_user_id=user_id if operator.acting_as_deputy else None,
+        actor_user_id=user_id,
+        owner_reasons=tuple(PAUSE_REASONS),
+        deputy_reasons=DEPUTY_RESUMABLE_PAUSES,
     )
-    notify_deputy_action(operator, result["event_id"], "resumed the workflow")
-    return {"paused": False, "changed": result["changed"], "by": operator.role}
+    notify_deputy_action(
+        Operator(user_id, artifact_id, operator.owner_user_id, result["role"]),
+        result["event_id"],
+        "resumed the workflow",
+    )
+    return {"paused": False, "changed": result["changed"], "by": result["role"]}
 
 
 def set_deputy(
@@ -143,7 +153,7 @@ def remove_deputy(*, owner_user_id: str, artifact_id: str, deputy_user_id: str) 
         raise WorkflowError("no such workflow")
     if workflow["owner_user_id"] != owner_user_id:
         raise NotEligible("only the workflow's owner removes deputies")
-    return workflow_authority_repo().remove_deputy(artifact_id, deputy_user_id)
+    return workflow_authority_repo().remove_deputy(artifact_id, deputy_user_id, owner_user_id)
 
 
 def list_deputies(*, user_id: str, artifact_id: str, events_limit: int = 50) -> dict[str, Any]:
@@ -159,20 +169,17 @@ def list_deputies(*, user_id: str, artifact_id: str, events_limit: int = 50) -> 
 
 
 def _tell_deputy(user_id: str, artifact_id: str, body: str) -> None:
-    try:
-        from app.notifications import publish_notification
+    from src.workflows.notify import deliver
 
-        publish_notification(
-            user_id,
-            {
-                "kind": "workflow_deputy_named",
-                "title": "You were named a deputy",
-                "body": body,
-                "event_key": f"workflow-deputy-named:{artifact_id}:{user_id}:{body[-10:]}",
-                "url": f"/artifacts/{artifact_id}",
-                "target_type": "artifact",
-                "target_id": artifact_id,
-            },
-        )
-    except Exception:
-        logger.warning("the deputy could not be told", exc_info=True)
+    deliver(
+        user_id,
+        {
+            "kind": "workflow_deputy_named",
+            "title": "You were named a deputy",
+            "body": body,
+            "event_key": f"workflow-deputy-named:{artifact_id}:{user_id}:{body[-10:]}",
+            "url": f"/artifacts/{artifact_id}",
+            "target_type": "artifact",
+            "target_id": artifact_id,
+        },
+    )

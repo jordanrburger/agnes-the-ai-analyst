@@ -114,7 +114,7 @@ def deactivate(*, user_id: str, artifact_id: str) -> dict[str, Any]:
     active = repo.get_active(artifact_id)
     if active is None:
         return {"deactivated": False, "activation_id": None}
-    return {"deactivated": repo.retire(active["id"]), "activation_id": active["id"]}
+    return {"deactivated": repo.retire(active["id"], by_owner=user_id), "activation_id": active["id"]}
 
 
 def list_activations(artifact_id: str) -> list[dict[str, Any]]:

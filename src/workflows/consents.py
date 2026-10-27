@@ -233,7 +233,9 @@ def revoke_consent(*, user_id: str, artifact_id: str, consent_id: str) -> dict[s
     owner = workflow["owner_user_id"] if workflow else None
     if user_id not in (consent["person_user_id"], owner):
         raise NotEligible("only the person who gave a consent or the workflow's owner can revoke it")
-    revoked = repo.revoke_consent(consent_id, user_id, pause_if_active_reason="consent_revoked")
+    revoked = repo.revoke_consent(
+        consent_id, user_id, pause_if_active_reason="consent_revoked", artifact_id=artifact_id
+    )
     if revoked is None:
         return None
     if owner and user_id != owner:
@@ -272,20 +274,17 @@ def _notify_person(person: str, artifact_id: str, detail: str) -> None:
 
 
 def _publish(user: str, artifact_id: str, title: str, body: str, event_key: str) -> None:
-    try:
-        from app.notifications import publish_notification
+    from src.workflows.notify import deliver
 
-        publish_notification(
-            user,
-            {
-                "kind": "workflow_consent",
-                "title": title,
-                "body": body,
-                "event_key": event_key,
-                "url": f"/artifacts/{artifact_id}",
-                "target_type": "artifact",
-                "target_id": artifact_id,
-            },
-        )
-    except Exception:
-        logger.warning("workflow notification could not be published", exc_info=True)
+    deliver(
+        user,
+        {
+            "kind": "workflow_consent",
+            "title": title,
+            "body": body,
+            "event_key": event_key,
+            "url": f"/artifacts/{artifact_id}",
+            "target_type": "artifact",
+            "target_id": artifact_id,
+        },
+    )

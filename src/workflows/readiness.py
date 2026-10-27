@@ -9,6 +9,7 @@ import time
 from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from fnmatch import fnmatchcase
 from typing import Any, Literal
 
 from src.workflows import contracts as contract_registry
@@ -107,10 +108,22 @@ def pair_id(pair: dict[str, Any]) -> str:
     return "pair_" + hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
+def _resolved_pair(definition: dict[str, Any], pair: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for side in ("source", "destination"):
+        item = pair[side]
+        value = item.get("value")
+        if item.get("binding"):
+            found = view.binding_entry(definition, f"$bindings.{item['binding']}")
+            value = found[1] if found else value
+        out[side] = {"kind": item["kind"], "value": value}
+    return out
+
+
 def _describe_pair(pair: dict[str, Any]) -> str:
     source, destination = pair["source"], pair["destination"]
-    seen = source.get("value") or source.get("binding") or source["kind"]
-    target = destination.get("value") or destination.get("binding") or destination["kind"]
+    seen = f"{source['kind']} {source.get('value') or '(unspecified)'}"
+    target = f"{destination['kind']} {destination.get('value') or '(unspecified)'}"
     return f"{target} may see {seen}"
 
 
@@ -233,7 +246,7 @@ def _evaluate(
     consent_pins = _consent_checks(run, report, definition, owner, connection_sources)
     report.pins["consents"] = consent_pins
     _nested_checks(run, report, definition, owner, probe, prober, depth, visited | {run.artifact_id})
-    _disclosure_checks(run, report, validated.disclosure, acknowledged)
+    _disclosure_checks(run, report, validated.disclosure, acknowledged, definition)
     report.pins["agents"] = {slug: data["agent_id"] for slug, data in agents.items()}
     report.execution_snapshot["agents"] = _snapshot_agents(definition, agents)
     if probe:
@@ -404,8 +417,14 @@ def _sandbox_checks(run: _Run, definition: dict[str, Any]) -> None:
 
 
 def _connection_checks(run: _Run, definition: dict[str, Any], owner: str) -> dict[tuple[str, str], dict[str, Any]]:
+    from src.workflows.consents import required_consents
+
+    borrowed = {req.connection.lower() for req in required_consents(definition)}
     sources: dict[tuple[str, str], dict[str, Any]] = {}
     for connection in sorted(view.owner_connections(definition)):
+        if connection.lower() in borrowed:
+            run.ok("connection_borrowed", f"connection {connection} is lent by a consenter", subject=connection)
+            continue
         result = rights.connection_rights(owner, connection)
         if result.ok:
             run.ok("connection_available", f"connection {connection} is available to the owner", subject=connection)
@@ -466,6 +485,18 @@ def _consent_checks(
                 subject=req.person_label,
             )
             continue
+        wanted = view.destinations_for_connection(definition, req.connection)
+        scope_resources = match["scope"].get("resources")
+        if scope_resources is not None:
+            uncovered = sorted(d for d in wanted if not any(fnmatchcase(d, str(p)) for p in scope_resources))
+            if uncovered:
+                run.red(
+                    "consent_resources",
+                    f"{req.person_label}'s consent does not cover {', '.join(uncovered)}",
+                    path=path,
+                    subject=req.person_label,
+                )
+                continue
         access = rights.connection_rights(req.person_user_id, req.connection)
         if not access.ok:
             run.red(access.code, f"{req.person_label}: {access.message}", path=path, subject=req.person_label)
@@ -546,11 +577,19 @@ def _nested_checks(
     report.pins["nested"] = pins
 
 
-def _disclosure_checks(run: _Run, report: ReadinessReport, disclosure: dict[str, Any], acknowledged: set[str]) -> None:
-    required = []
-    for pair in disclosure["acknowledgements_required"]:
-        required.append({**pair, "pair_id": pair_id(pair), "text": _describe_pair(pair)})
-    blocked = [{**pair, "pair_id": pair_id(pair), "text": _describe_pair(pair)} for pair in disclosure["blocked"]]
+def _disclosure_checks(
+    run: _Run,
+    report: ReadinessReport,
+    disclosure: dict[str, Any],
+    acknowledged: set[str],
+    definition: dict[str, Any],
+) -> None:
+    def shaped(pair: dict[str, Any]) -> dict[str, Any]:
+        resolved = _resolved_pair(definition, pair)
+        return {**pair, **resolved, "pair_id": pair_id(resolved), "text": _describe_pair(resolved)}
+
+    required = [shaped(pair) for pair in disclosure["acknowledgements_required"]]
+    blocked = [shaped(pair) for pair in disclosure["blocked"]]
     report.disclosure = {"acknowledgements_required": required, "blocked": blocked}
     for pair in blocked:
         run.red("disclosure_blocked", f"{pair['text']}: this pair is not supported, so it is blocked")

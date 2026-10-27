@@ -3,13 +3,12 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from app.api.workflows import require_workflows_enabled
-from app.artifacts import access as pub_access
 from app.artifacts.access import effective_level, human_id
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_user, require_person_credential
 from src.audit_helpers import log_safe
 from src.workflows import activation as activation_rules
 from src.workflows import consents as consent_rules
@@ -19,6 +18,7 @@ from src.workflows import operators
 from src.workflows.operators import Operator
 
 router = APIRouter(prefix="/api/workflows", tags=["workflows"], dependencies=[Depends(require_workflows_enabled)])
+safety_router = APIRouter(prefix="/api/workflows", tags=["workflows"])
 
 
 class WorkflowCheckOut(BaseModel):
@@ -183,17 +183,16 @@ def _http(exc: E.WorkflowError) -> HTTPException:
     return HTTPException(status_code=status, detail={"error": exc.code, "message": exc.message})
 
 
-def _person(user: Any) -> str:
-    return pub_access.require_person(user)
-
-
 def _operator(user: Any, artifact_id: str, operation: str) -> Operator:
+    from app.auth.session_principal import PRINCIPAL_TYPES
     from src.repositories import artifacts_repo
 
+    artifact = artifacts_repo().get(artifact_id)
+    if isinstance(user, PRINCIPAL_TYPES) and (artifact is None or effective_level(user, artifact) is None):
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
     try:
         return operators.resolve_operator(human_id(user), artifact_id, operation)
     except E.NotEligible as exc:
-        artifact = artifacts_repo().get(artifact_id)
         if artifact is None or effective_level(user, artifact) is None:
             raise HTTPException(status_code=404, detail={"error": "not_found"}) from exc
         raise _http(exc) from exc
@@ -201,8 +200,17 @@ def _operator(user: Any, artifact_id: str, operation: str) -> Operator:
         raise HTTPException(status_code=404, detail={"error": "not_a_workflow"}) from exc
 
 
+def _is_person_credential(request: Request, user: Any) -> bool:
+    try:
+        require_person_credential(request, user)
+    except HTTPException:
+        return False
+    return True
+
+
 @router.get("/{artifact_id}/readiness", response_model=WorkflowReadinessOut)
 def get_readiness(
+    request: Request,
     artifact_id: str,
     version: int | None = Query(
         default=None, ge=1, description="The version to check; the active one, else the latest."
@@ -214,15 +222,18 @@ def get_readiness(
     """Check whether a workflow can be activated: local checks plus bounded live checks of its connections."""
     _operator(user, artifact_id, "view")
     report = activation_rules.check_readiness(
-        artifact_id=artifact_id, version_number=version, acknowledged=acknowledged or (), probe=probe
+        artifact_id=artifact_id,
+        version_number=version,
+        acknowledged=acknowledged or (),
+        probe=probe and _is_person_credential(request, user),
     )
     return report.public()
 
 
 @router.post("/{artifact_id}/activate", response_model=WorkflowActivationOut)
-def activate(artifact_id: str, body: WorkflowActivateBody, user: Any = Depends(get_current_user)) -> dict:
+def activate(artifact_id: str, body: WorkflowActivateBody, user: Any = Depends(require_person_credential)) -> dict:
     """Activate a version (owner only). The readiness check has to be green; the owner's acknowledgements are recorded."""
-    owner = _person(user)
+    owner = human_id(user)
     try:
         activation = activation_rules.activate(
             user_id=owner, artifact_id=artifact_id, version_number=body.version, acknowledged=body.acknowledged
@@ -243,10 +254,10 @@ def activate(artifact_id: str, body: WorkflowActivateBody, user: Any = Depends(g
     return activation
 
 
-@router.post("/{artifact_id}/deactivate", response_model=WorkflowDeactivateOut)
-def deactivate(artifact_id: str, user: Any = Depends(get_current_user)) -> dict:
+@safety_router.post("/{artifact_id}/deactivate", response_model=WorkflowDeactivateOut)
+def deactivate(artifact_id: str, user: Any = Depends(require_person_credential)) -> dict:
     """Retire the active activation (owner only). A saved version is kept as evidence."""
-    owner = _person(user)
+    owner = human_id(user)
     try:
         result = activation_rules.deactivate(user_id=owner, artifact_id=artifact_id)
     except E.WorkflowError as exc:
@@ -255,10 +266,10 @@ def deactivate(artifact_id: str, user: Any = Depends(get_current_user)) -> dict:
     return result
 
 
-@router.post("/{artifact_id}/pause", response_model=WorkflowPauseOut)
-def pause(artifact_id: str, user: Any = Depends(get_current_user)) -> dict:
+@safety_router.post("/{artifact_id}/pause", response_model=WorkflowPauseOut)
+def pause(artifact_id: str, user: Any = Depends(require_person_credential)) -> dict:
     """Pause a workflow (the owner or an active deputy). Nothing is dispatched while it is paused."""
-    person = _person(user)
+    person = human_id(user)
     try:
         result = operators.pause(user_id=person, artifact_id=artifact_id)
     except E.WorkflowError as exc:
@@ -268,9 +279,9 @@ def pause(artifact_id: str, user: Any = Depends(get_current_user)) -> dict:
 
 
 @router.post("/{artifact_id}/resume", response_model=WorkflowPauseOut)
-def resume(artifact_id: str, user: Any = Depends(get_current_user)) -> dict:
+def resume(artifact_id: str, user: Any = Depends(require_person_credential)) -> dict:
     """Resume a paused workflow (the owner; a deputy only after a pause the owner or a failure limit set)."""
-    person = _person(user)
+    person = human_id(user)
     try:
         result = operators.resume(user_id=person, artifact_id=artifact_id)
     except E.WorkflowError as exc:
@@ -297,9 +308,9 @@ def list_consents(artifact_id: str, user: Any = Depends(get_current_user)) -> di
 
 
 @router.post("/{artifact_id}/consents", status_code=201, response_model=WorkflowConsentOut)
-def grant_consent(artifact_id: str, body: WorkflowConsentBody, user: Any = Depends(get_current_user)) -> dict:
+def grant_consent(artifact_id: str, body: WorkflowConsentBody, user: Any = Depends(require_person_credential)) -> dict:
     """Lend your own connection to a workflow that asks for it. The consent is yours; a narrower scope is allowed, a wider one is not."""
-    person = _person(user)
+    person = human_id(user)
     try:
         row = consent_rules.grant_consent(
             person_user_id=person,
@@ -327,10 +338,10 @@ def grant_consent(artifact_id: str, body: WorkflowConsentBody, user: Any = Depen
     return row
 
 
-@router.delete("/{artifact_id}/consents/{consent_id}", response_model=WorkflowConsentRevokedOut)
-def revoke_consent(artifact_id: str, consent_id: str, user: Any = Depends(get_current_user)) -> dict:
+@safety_router.delete("/{artifact_id}/consents/{consent_id}", response_model=WorkflowConsentRevokedOut)
+def revoke_consent(artifact_id: str, consent_id: str, user: Any = Depends(require_person_credential)) -> dict:
     """Withdraw a consent (the person who gave it, or the workflow's owner). A running workflow is paused."""
-    person = _person(user)
+    person = human_id(user)
     try:
         revoked = consent_rules.revoke_consent(user_id=person, artifact_id=artifact_id, consent_id=consent_id)
     except E.WorkflowError as exc:
@@ -355,10 +366,10 @@ def list_deputies(artifact_id: str, user: Any = Depends(get_current_user)) -> di
 
 @router.put("/{artifact_id}/deputies/{deputy_user_id}", response_model=WorkflowDeputyOut)
 def set_deputy(
-    artifact_id: str, deputy_user_id: str, body: WorkflowDeputyBody, user: Any = Depends(get_current_user)
+    artifact_id: str, deputy_user_id: str, body: WorkflowDeputyBody, user: Any = Depends(require_person_credential)
 ) -> dict:
     """Name a deputy until an end date (owner only). A deputy can pause, resume, rerun failures, settle an unknown outcome and answer approvals routed to the owner; nothing else."""
-    owner = _person(user)
+    owner = human_id(user)
     try:
         row = operators.set_deputy(
             owner_user_id=owner, artifact_id=artifact_id, deputy_user_id=deputy_user_id, ends_at=body.ends_at
@@ -375,9 +386,9 @@ def set_deputy(
 
 
 @router.delete("/{artifact_id}/deputies/{deputy_user_id}", response_model=WorkflowDeputyRemovedOut)
-def remove_deputy(artifact_id: str, deputy_user_id: str, user: Any = Depends(get_current_user)) -> dict:
+def remove_deputy(artifact_id: str, deputy_user_id: str, user: Any = Depends(require_person_credential)) -> dict:
     """End a deputy grant (owner only)."""
-    owner = _person(user)
+    owner = human_id(user)
     try:
         removed = operators.remove_deputy(owner_user_id=owner, artifact_id=artifact_id, deputy_user_id=deputy_user_id)
     except E.WorkflowError as exc:
@@ -392,9 +403,9 @@ def remove_deputy(artifact_id: str, deputy_user_id: str, user: Any = Depends(get
 
 
 @router.post("/{artifact_id}/handover", response_model=WorkflowHandoverOut)
-def handover(artifact_id: str, body: WorkflowHandoverBody, user: Any = Depends(get_current_user)) -> dict:
+def handover(artifact_id: str, body: WorkflowHandoverBody, user: Any = Depends(require_person_credential)) -> dict:
     """Hand the workflow to another person (owner only). It is paused, authority moves on, pending approvals are void and consents that do not allow succession lapse."""
-    owner = _person(user)
+    owner = human_id(user)
     try:
         result = handover_rules.hand_over(
             user_id=owner, artifact_id=artifact_id, new_owner_user_id=body.new_owner_user_id
@@ -410,4 +421,4 @@ def handover(artifact_id: str, body: WorkflowHandoverBody, user: Any = Depends(g
     return result
 
 
-__all__ = ["router"]
+__all__ = ["router", "safety_router"]

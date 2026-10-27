@@ -89,6 +89,7 @@ def transfer_ownership_locked(
     *,
     precheck: Any,
     check: Any,
+    expected_workflow_owner: str | None = None,
 ) -> dict:
     """The locked body of an ownership transfer, shared by the admin route and
     the workflow handover: ``precheck()`` runs first under the reach lock,
@@ -124,7 +125,7 @@ def transfer_ownership_locked(
             repo.bump_share_generation(conn, artifact_id)
             from src.workflows.lifecycle import handover_in
 
-            return handover_in(conn, artifact_id, new_owner)
+            return handover_in(conn, artifact_id, new_owner, expected_workflow_owner)
 
 
 # The handler answers the raw repository row; ``ArtifactOut`` declares no

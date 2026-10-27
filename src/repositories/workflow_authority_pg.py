@@ -81,18 +81,28 @@ class WorkflowAuthorityPgRepository:
             )
 
     def revoke_consent(
-        self, consent_id: str, revoked_by: str, pause_if_active_reason: str | None = None
+        self,
+        consent_id: str,
+        revoked_by: str,
+        pause_if_active_reason: str | None = None,
+        artifact_id: str | None = None,
     ) -> dict[str, Any] | None:
         with self._engine.begin() as conn:
             owner_workflow = conn.execute(
                 sa.text("SELECT artifact_id FROM workflow_consents WHERE id = :id"), {"id": consent_id}
             ).scalar()
-            if owner_workflow is None:
+            if owner_workflow is None or (artifact_id is not None and owner_workflow != artifact_id):
                 return None
             lock_workflow(conn, owner_workflow)
-            conn.execute(
-                sa.text("SELECT 1 FROM workflows WHERE artifact_id = :id FOR UPDATE"), {"id": owner_workflow}
-            ).all()
+            owner = conn.execute(
+                sa.text("SELECT owner_user_id FROM workflows WHERE artifact_id = :id FOR UPDATE"),
+                {"id": owner_workflow},
+            ).scalar()
+            holder = conn.execute(
+                sa.text("SELECT person_user_id FROM workflow_consents WHERE id = :id"), {"id": consent_id}
+            ).scalar()
+            if revoked_by not in (owner, holder):
+                raise NotEligible("only the person who gave a consent or the workflow's owner can revoke it")
             row = (
                 conn.execute(
                     sa.text(
@@ -135,11 +145,20 @@ class WorkflowAuthorityPgRepository:
             ).mappings()
             return [dict(r) for r in rows]
 
+    @staticmethod
+    def _require_owner_in(conn: Connection, artifact_id: str, user_id: str | None) -> None:
+        owner = conn.execute(
+            sa.text("SELECT owner_user_id FROM workflows WHERE artifact_id = :a"), {"a": artifact_id}
+        ).scalar()
+        if owner is None or owner != user_id:
+            raise NotEligible("only the workflow's owner can do this")
+
     def set_deputy(
         self, artifact_id: str, deputy_user_id: str, granted_by: str | None, ends_at: datetime
     ) -> dict[str, Any]:
         with self._engine.begin() as conn:
             lock_workflow(conn, artifact_id)
+            self._require_owner_in(conn, artifact_id, granted_by)
             row = (
                 conn.execute(
                     sa.text(
@@ -155,9 +174,11 @@ class WorkflowAuthorityPgRepository:
             )
         return dict(row)
 
-    def remove_deputy(self, artifact_id: str, deputy_user_id: str) -> bool:
+    def remove_deputy(self, artifact_id: str, deputy_user_id: str, by_owner: str | None = None) -> bool:
         with self._engine.begin() as conn:
             lock_workflow(conn, artifact_id)
+            if by_owner is not None:
+                self._require_owner_in(conn, artifact_id, by_owner)
             result = conn.execute(
                 sa.text("DELETE FROM workflow_deputies WHERE artifact_id = :a AND deputy_user_id = :d"),
                 {"a": artifact_id, "d": deputy_user_id},
@@ -268,9 +289,9 @@ class WorkflowAuthorityPgRepository:
         result = conn.execute(sa.text("DELETE FROM workflow_deputies WHERE artifact_id = :id"), {"id": artifact_id})
         return int(result.rowcount or 0)
 
-    def void_open_approvals_in(self, conn: Connection, artifact_id: str) -> int:
+    def lock_approval_roots_in(self, conn: Connection, artifact_id: str) -> list[str]:
         lock_workflow(conn, artifact_id)
-        roots = (
+        roots = list(
             conn.execute(
                 sa.text(
                     "SELECT DISTINCT a.root_run_id FROM workflow_approvals a "
@@ -283,9 +304,13 @@ class WorkflowAuthorityPgRepository:
             .scalars()
             .all()
         )
-        total = 0
         for root in roots:
             lock_root(conn, root)
+        return roots
+
+    def void_open_approvals_in(self, conn: Connection, artifact_id: str, roots: list[str]) -> int:
+        total = 0
+        for root in roots:
             result = conn.execute(
                 sa.text(
                     "UPDATE workflow_approvals SET state = 'cancelled' WHERE state IN ('pending', 'approved') "
@@ -297,40 +322,39 @@ class WorkflowAuthorityPgRepository:
             total += int(result.rowcount or 0)
         return total
 
-    @staticmethod
-    def require_active_deputy_in(conn: Connection, artifact_id: str, user_id: str) -> None:
-        held = conn.execute(
-            sa.text(
-                "SELECT 1 FROM workflow_deputies WHERE artifact_id = :a AND deputy_user_id = :d "
-                "AND ends_at > CURRENT_TIMESTAMP"
-            ),
-            {"a": artifact_id, "d": user_id},
-        ).first()
-        if held is None:
-            raise NotEligible("the deputy grant ended")
+    def actor_role_in(self, conn: Connection, artifact_id: str, actor_user_id: str) -> str:
+        owner = conn.execute(
+            sa.text("SELECT owner_user_id FROM workflows WHERE artifact_id = :a"), {"a": artifact_id}
+        ).scalar()
+        if owner is None:
+            raise WorkflowError("no such workflow")
+        if actor_user_id == owner:
+            return "owner"
+        try:
+            self.require_active_deputy_in(conn, artifact_id, actor_user_id)
+        except NotEligible as exc:
+            raise NotEligible("only the workflow's owner or an active deputy can do this") from exc
+        return "deputy"
 
     def pause_workflow(
         self,
         artifact_id: str,
         reason: str,
         *,
-        deputy_user_id: str | None = None,
+        actor_user_id: str,
         detail: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         with self._engine.begin() as conn:
             lock_workflow(conn, artifact_id)
-            if deputy_user_id is not None:
-                self.require_active_deputy_in(conn, artifact_id, deputy_user_id)
+            role = self.actor_role_in(conn, artifact_id, actor_user_id)
             row = (
                 conn.execute(
                     sa.text("SELECT paused_at, paused_reason FROM workflows WHERE artifact_id = :id FOR UPDATE"),
                     {"id": artifact_id},
                 )
                 .mappings()
-                .first()
+                .one()
             )
-            if row is None:
-                raise WorkflowError("no such workflow")
             changed = row["paused_at"] is None
             if changed:
                 conn.execute(
@@ -341,11 +365,11 @@ class WorkflowAuthorityPgRepository:
                     {"id": artifact_id, "reason": reason},
                 )
             event_id = None
-            if deputy_user_id is not None:
+            if role == "deputy":
                 event_id = self.record_deputy_event_in(
                     conn,
                     artifact_id=artifact_id,
-                    deputy_user_id=deputy_user_id,
+                    deputy_user_id=actor_user_id,
                     action="pause",
                     run_id=None,
                     detail={**(detail or {}), "changed": changed},
@@ -354,20 +378,22 @@ class WorkflowAuthorityPgRepository:
                 "changed": changed,
                 "paused_reason": reason if changed else row["paused_reason"],
                 "event_id": event_id,
+                "role": role,
             }
 
     def resume_workflow(
         self,
         artifact_id: str,
         *,
-        allowed_reasons: tuple[str, ...],
-        deputy_user_id: str | None = None,
+        actor_user_id: str,
+        owner_reasons: tuple[str, ...],
+        deputy_reasons: tuple[str, ...],
         detail: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         with self._engine.begin() as conn:
             lock_workflow(conn, artifact_id)
-            if deputy_user_id is not None:
-                self.require_active_deputy_in(conn, artifact_id, deputy_user_id)
+            role = self.actor_role_in(conn, artifact_id, actor_user_id)
+            allowed = owner_reasons if role == "owner" else deputy_reasons
             row = (
                 conn.execute(
                     sa.text(
@@ -377,14 +403,12 @@ class WorkflowAuthorityPgRepository:
                     {"id": artifact_id},
                 )
                 .mappings()
-                .first()
+                .one()
             )
-            if row is None:
-                raise WorkflowError("no such workflow")
             if row["status"] == "trashed":
                 raise NotEligible("restore the workflow from the bin first")
             changed = row["paused_at"] is not None
-            if changed and row["paused_reason"] not in allowed_reasons:
+            if changed and row["paused_reason"] not in allowed:
                 raise NotEligible(f"a workflow paused because of {row['paused_reason']} is resumed by its owner")
             if changed:
                 conn.execute(
@@ -395,13 +419,13 @@ class WorkflowAuthorityPgRepository:
                     {"id": artifact_id},
                 )
             event_id = None
-            if deputy_user_id is not None:
+            if role == "deputy":
                 event_id = self.record_deputy_event_in(
                     conn,
                     artifact_id=artifact_id,
-                    deputy_user_id=deputy_user_id,
+                    deputy_user_id=actor_user_id,
                     action="resume",
                     run_id=None,
                     detail={**(detail or {}), "changed": changed},
                 )
-            return {"changed": changed, "event_id": event_id}
+            return {"changed": changed, "event_id": event_id, "role": role}
