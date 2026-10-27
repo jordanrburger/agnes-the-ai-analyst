@@ -231,7 +231,7 @@ the rollup does not keep single requests. Prompts, sessions and hours on the Ado
 the digest, still count by session start. A session file that has turns but
 no rollup rows is read from `usage_turns` directly, with the same result, so
 the numbers never depend on how far the rollup has been filled. Migrations
-`0393_usage_turn_days` and `0398_usage_turn_days_model` fill it during the
+`0393_usage_turn_days` and `0407_usage_turn_days_model` fill it during the
 upgrade when `usage_turns` has at most 5,000,000 rows; above that it logs a warning, and
 `python scripts/backfill_usage_turn_days.py` fills it in batches (idempotent,
 safe to re-run while sessions are processed). The leaderboard's per-person
