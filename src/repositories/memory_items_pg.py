@@ -501,6 +501,19 @@ class MemoryItemsPgRepository:
         with self._engine.connect() as conn:
             return {row[0]: row[1] for row in conn.execute(stmt)}
 
+    def current_titles(self, item_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, str]:
+        wanted = list(dict.fromkeys(i for i in item_ids if i))
+        if not wanted:
+            return {}
+        items, revisions = self._items, self._revisions
+        stmt = (
+            sa.select(items.c.id, revisions.c.title)
+            .join(revisions, sa.and_(revisions.c.item_id == items.c.id, revisions.c.revision == items.c.current_revision))
+            .where(items.c.id.in_(wanted), reader.item_clause(items))
+        )
+        with self._engine.connect() as conn:
+            return {row[0]: row[1] for row in conn.execute(stmt)}
+
     def count(self, *, reader: MemoryReader) -> int:
         with self._engine.connect() as conn:
             stmt = sa.select(sa.func.count()).select_from(self._items).where(reader.item_clause(self._items))

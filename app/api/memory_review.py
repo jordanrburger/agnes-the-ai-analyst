@@ -37,7 +37,7 @@ from src.corporate_memory.check_summary import (
     verdict_text,
 )
 from src.corporate_memory.checks import check_waits
-from src.corporate_memory.conflict_owner import is_conflict
+from src.corporate_memory.conflict_owner import RESOLVE_CONFLICT, is_conflict
 from src.corporate_memory.curation import (
     curated_domain_ids,
     explicit_curated_domain_ids,
@@ -230,6 +230,11 @@ class MemoryDecisionEffectsOut(BaseModel):
     )
 
 
+class ConflictItemOut(BaseModel):
+    id: str
+    title: str | None
+
+
 class MemoryProposalSummaryOut(BaseModel):
     id: str
     target_kind: str
@@ -250,6 +255,12 @@ class MemoryProposalSummaryOut(BaseModel):
     audience_hint: str | None = None
     domain_ids: list[str]
     conflict_item_ids: list[str]
+    conflict_items: list[ConflictItemOut] = Field(
+        default_factory=list,
+        description="For a `resolve_conflict` proposal, the items involved: its target first, then the items it "
+        "retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other "
+        "action, and while the `improvement_five_tabs` switch is off.",
+    )
     support_distinct_users: int
     evidence_count: int = 0
     signal_kinds: dict[str, int] = Field(default_factory=dict)
@@ -814,6 +825,7 @@ def _summary(
     topic: Mapping[str, Any] | None = None,
     target_scope: str | None = None,
     curator_sets: Sequence[frozenset[str]] = (),
+    item_titles: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     payload = row.get("payload") or {}
     scope = str(payload.get("scope") or payload.get("audience") or "all")
@@ -835,6 +847,9 @@ def _summary(
         "audience_hint": payload.get("audience_hint"),
         "domain_ids": domain_ids,
         "conflict_item_ids": list(payload.get("conflict_item_ids") or []),
+        "conflict_items": []
+        if item_titles is None
+        else [{"id": i, "title": item_titles.get(i)} for i in _conflict_ids(row)],
         "support_distinct_users": int(row.get("support_distinct_users") or 0),
         "evidence_count": int((evidence or {}).get("evidence_count") or 0),
         "signal_kinds": dict((evidence or {}).get("signal_kinds") or {}),
@@ -1079,6 +1094,7 @@ def _proposal(
     target_scope = _target_scopes([row], reviewer).get(row.get("target_id") or "")
     curator_sets = _curator_sets([row])
     effects = _effects([row], reviewer).get(row["id"])
+    item_titles = _conflict_titles([row], reviewer)
     if withhold_evidence:
         summary = _summary(
             row,
@@ -1091,6 +1107,7 @@ def _proposal(
             can_decide=can_decide,
             target_scope=target_scope,
             curator_sets=curator_sets,
+            item_titles=item_titles,
         )
         if summary["semantic"] is not None:
             summary["semantic"]["probe_reason"] = None
@@ -1120,6 +1137,7 @@ def _proposal(
                 target_scope=target_scope,
                 curator_sets=curator_sets,
                 topic=topic,
+                item_titles=item_titles,
             ),
             **_original_statement(row, reviewer),
             "effects": effects,
@@ -1276,6 +1294,28 @@ def _revision(row: dict[str, Any], hidden: Collection[str], names: Mapping[str, 
     return out.model_copy(update={"proposal_id": None}) if out.proposal_id in hidden else out
 
 
+def _conflict_ids(row: Mapping[str, Any]) -> list[str]:
+    if row.get("action") != RESOLVE_CONFLICT:
+        return []
+    named = [row.get("target_id"), *((row.get("payload") or {}).get("conflict_item_ids") or [])]
+    return list(dict.fromkeys(str(i) for i in named if i))
+
+
+def _conflict_titles(rows: Sequence[dict[str, Any]], reviewer: _Reviewer) -> dict[str, str] | None:
+    from app.switches import switch_value
+
+    if not switch_value("improvement_five_tabs"):
+        return None
+    wanted = [i for r in rows for i in _conflict_ids(r)]
+    items = memory_items_repo()
+    titles = items.current_titles(wanted, reader=MemoryReader.organisation())
+    if reviewer.curated is None or not titles:
+        return titles
+    with items.transaction() as conn:
+        domains = items.domain_ids_for(list(titles), conn=conn, reader=MemoryReader.organisation())
+    return {i: title for i, title in titles.items() if reviewer.sees(domains.get(i, []))}
+
+
 def _target_scopes(rows: Sequence[dict[str, Any]], reviewer: _Reviewer) -> dict[str, str]:
     targets = [str(r["target_id"]) for r in rows if r.get("target_id") and r.get("action") in SCOPE_KEEPING_ACTIONS]
     items = memory_items_repo()
@@ -1417,6 +1457,7 @@ def list_memory_proposals(
     target_scopes = _target_scopes(rows, reviewer)
     curator_sets = _curator_sets(rows)
     effects = _effects(rows, reviewer)
+    item_titles = _conflict_titles(rows, reviewer)
     return MemoryProposalListResponse(
         status_counts=status_counts,
         next_cursor=next_cursor,
@@ -1435,6 +1476,7 @@ def list_memory_proposals(
                         topic=topics.get(r["id"]),
                         target_scope=target_scopes.get(r.get("target_id") or ""),
                         curator_sets=curator_sets,
+                        item_titles=item_titles,
                     ),
                     "effects": effects.get(r["id"]),
                 }

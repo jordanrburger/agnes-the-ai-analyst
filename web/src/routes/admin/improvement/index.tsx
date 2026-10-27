@@ -6,6 +6,7 @@ import { improvementApi } from '../../../features/improvement/api'
 import { BulkApproveDialog } from '../../../features/improvement/BulkApproveDialog'
 import { hasSemanticTarget } from '../../../features/improvement/bulk'
 import { ApproveProposalDialog } from '../../../features/improvement/ApproveProposalDialog'
+import { withItemsInvolved } from '../../../features/improvement/conflict-columns'
 import { DecisionResultDialog } from '../../../features/improvement/DecisionResultDialog'
 import { failed, PROPOSAL_NOT_OPEN } from '../../../features/improvement/decide'
 import { RejectDialog } from '../../../features/improvement/RejectDialog'
@@ -19,8 +20,10 @@ import {
 } from '../../../features/improvement/proposalList'
 import { ProposalQuickActions } from '../../../features/improvement/ProposalQuickActions'
 import {
+  fiveTabsOn,
   IMPROVEMENT_PATH,
   improvementTabs,
+  isConflictFilter,
   REVIEW_GUIDE_MENU,
   topicFindingsOn,
   reviewRoles,
@@ -120,6 +123,7 @@ function ReviewRoute() {
     : waiting
       ? waitingColumns(isAdmin, knownDomains, linkFor, topicFindingsOn(bootstrap))
       : decidedColumns(isAdmin, knownDomains, linkFor)
+  const conflictView = fiveTabsOn(bootstrap) && isConflictFilter(search.f)
   const chosen = useMemo(() => rows?.filter((row) => selected.has(row.id)) ?? [], [rows, selected])
 
   const cancelDialog = () => {
@@ -198,7 +202,7 @@ function ReviewRoute() {
         error: proposals.error,
       }}
       body={{
-        columns,
+        columns: conflictView ? withItemsInvolved(columns) : columns,
         rowKey: (row) => row.id,
         onRowActivate: open,
         ...(waiting
