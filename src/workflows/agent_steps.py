@@ -5,6 +5,7 @@ import json
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -476,4 +477,39 @@ def reconcile_unknown_costs(root_run_id: str, settle: Callable[[str, Decimal], A
             continue
         settle(reservation["id"], spend)
         settled += 1
+    return settled
+
+
+MISSING_RUN_GRACE = timedelta(hours=1)
+RECONCILE_BATCH = 200
+
+
+def reconcile_due_reservations(
+    settle: Callable[[str, Decimal], Any], *, limit: int = RECONCILE_BATCH, now: datetime | None = None
+) -> int:
+    from src.repositories import agent_runs_repo, workflow_engine_repo
+
+    repo = workflow_engine_repo()
+    current = now or datetime.now(UTC)
+    settled = 0
+    checked: list[str] = []
+    for reservation in repo.unknown_step_reservations_due(limit):
+        checked.append(reservation["id"])
+        try:
+            reserved = Decimal(str(reservation["reserved_usd"]))
+            key = marker_key(reservation["root_run_id"], reservation["invocation_id"])
+            run = agent_runs_repo().get(agent_run_id_for(key))
+            if run is None:
+                if current - reservation["created_at"] >= MISSING_RUN_GRACE:
+                    settle(reservation["id"], reserved)
+                    settled += 1
+                continue
+            spend = final_spend(run, reserved)
+            if spend is None:
+                continue
+            settle(reservation["id"], spend)
+            settled += 1
+        except Exception:
+            logger.warning("workflow step: reservation %s could not be reconciled", reservation["id"], exc_info=True)
+    repo.mark_reservations_checked(checked)
     return settled

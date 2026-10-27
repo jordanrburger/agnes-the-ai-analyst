@@ -331,3 +331,67 @@ def _tick_cancel(root):
     from src.workflows.engine.deterministic import Scripted
 
     return _tick(root, Scripted()).state
+
+
+def _unknown_reservation(root, marker):
+    from src.repositories import workflow_budget_repo
+
+    reservation = workflow_budget_repo().reserve(
+        root_run_id=root, run_id=root, invocation_id=marker, kind="step", bound_usd=Decimal("0.5")
+    )
+    assert workflow_budget_repo().mark_unknown(reservation)
+    return reservation
+
+
+def _end_root(pg_engine, root):
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("UPDATE workflow_runs SET state = 'cancelled' WHERE id = :r"), {"r": root})
+
+
+def test_unfinished_agents_cannot_starve_a_finished_one_in_the_sweep(svc, pg_engine, monkeypatch):
+    from src.repositories import workflow_engine_repo
+    from src.workflows import agent_steps
+
+    _, activation = _save(svc, AGENT_ONLY)
+    root = _root(activation)
+    reservations = {m: _unknown_reservation(root, m) for m in ("m1", "m2", "m3")}
+    _end_root(pg_engine, root)
+    finished = agent_steps.agent_run_id_for(agent_steps.marker_key(root, "m3"))
+    monkeypatch.setattr(
+        "src.repositories.agent_runs_repo",
+        lambda: types.SimpleNamespace(
+            get=lambda rid: (
+                {"status": "cancelled", "session_id": None}
+                if rid == finished
+                else {"status": "running", "session_id": None}
+            )
+        ),
+    )
+    settled = []
+    first = agent_steps.reconcile_due_reservations(lambda r, a: settled.append((r, a)), limit=2)
+    assert first == 0 and settled == []
+    second = agent_steps.reconcile_due_reservations(lambda r, a: settled.append((r, a)), limit=2)
+    assert second == 1 and settled == [(reservations["m3"], Decimal(0))]
+    assert workflow_engine_repo().reservation_state(reservations["m1"]) == "unknown"
+
+
+def test_a_reservation_whose_agent_run_never_existed_is_settled_at_its_bound_after_the_grace(
+    svc, pg_engine, monkeypatch
+):
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import workflow_budget_repo, workflow_engine_repo
+    from src.workflows import agent_steps
+
+    _, activation = _save(svc, AGENT_ONLY)
+    root = _root(activation)
+    reservation = _unknown_reservation(root, "lost")
+    _end_root(pg_engine, root)
+    monkeypatch.setattr("src.repositories.agent_runs_repo", lambda: types.SimpleNamespace(get=lambda rid: None))
+    budgets = workflow_budget_repo()
+    assert agent_steps.reconcile_due_reservations(budgets.settle) == 0
+    assert workflow_engine_repo().reservation_state(reservation) == "unknown"
+    later = datetime.now(UTC) + agent_steps.MISSING_RUN_GRACE + timedelta(minutes=1)
+    assert agent_steps.reconcile_due_reservations(budgets.settle, now=later) == 1
+    assert workflow_engine_repo().reservation_state(reservation) == "settled"
+    assert budgets.committed(root) == Decimal("0.5")

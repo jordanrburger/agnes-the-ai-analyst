@@ -281,19 +281,31 @@ class WorkflowEnginePgRepository:
                 .all()
             )
 
-    def roots_with_unknown_step_costs(self, limit: int = 200) -> list[str]:
+    def unknown_step_reservations_due(self, limit: int) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
-            return list(
+            return _rows(
                 conn.execute(
                     sa.text(
-                        "SELECT DISTINCT b.root_run_id FROM workflow_budget_reservations b "
-                        "JOIN workflow_runs r ON r.id = b.root_run_id WHERE b.kind = 'step' AND b.state = 'unknown' "
-                        "AND b.invocation_id IS NOT NULL AND r.state <> ALL(CAST(:open AS VARCHAR[])) LIMIT :limit"
+                        "SELECT b.id, b.root_run_id, b.invocation_id, b.reserved_usd, b.created_at "
+                        "FROM workflow_budget_reservations b JOIN workflow_runs r ON r.id = b.root_run_id "
+                        "WHERE b.kind = 'step' AND b.state = 'unknown' AND b.invocation_id IS NOT NULL "
+                        "AND r.state <> ALL(CAST(:open AS VARCHAR[])) "
+                        "ORDER BY b.checked_at ASC NULLS FIRST, b.created_at LIMIT :limit"
                     ),
                     {"open": list(OPEN_RUN_STATES), "limit": limit},
                 )
-                .scalars()
-                .all()
+            )
+
+    def mark_reservations_checked(self, ids: list[str]) -> None:
+        if not ids:
+            return
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE workflow_budget_reservations SET checked_at = CURRENT_TIMESTAMP "
+                    "WHERE id = ANY(CAST(:ids AS VARCHAR[]))"
+                ),
+                {"ids": ids},
             )
 
     def wake_job(self, idempotency_key: str) -> bool:
