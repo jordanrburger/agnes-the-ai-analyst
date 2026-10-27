@@ -199,6 +199,10 @@ class Mailbox(Protocol):
     def close(self) -> None: ...
 
 
+def _imap_quoted(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def _imap_date(value: date) -> str:
     return f"{value.day:02d}-{_MONTHS[value.month - 1]}-{value.year}"
 
@@ -232,10 +236,11 @@ class ImapMailbox:
     def candidates(self, reply_address: str, since: date) -> list[int]:
         if not _SEARCH_VALUE.match(reply_address):
             raise MailboxError("the reply address holds characters a mailbox search cannot take")
-        quoted = f'"{reply_address}"'
+        quoted = _imap_quoted(reply_address)
         typ, data = self.connection.uid(
             "SEARCH",
             None,
+            "OR",
             "OR",
             "OR",
             "TO",
@@ -244,6 +249,9 @@ class ImapMailbox:
             quoted,
             "HEADER",
             "Delivered-To",
+            quoted,
+            "HEADER",
+            "X-Original-To",
             quoted,
             "SINCE",
             _imap_date(since),
@@ -272,8 +280,9 @@ class ImapMailbox:
         chunks: list[str] = []
         for item in data:
             if isinstance(item, tuple):
-                literal = item[1].decode("latin-1").replace("\\", "\\\\").replace('"', '\\"')
-                chunks.append(_LITERAL_MARK.sub("", item[0].decode("latin-1")) + f'"{literal}"')
+                chunks.append(
+                    _LITERAL_MARK.sub("", item[0].decode("latin-1")) + _imap_quoted(item[1].decode("latin-1"))
+                )
             elif isinstance(item, bytes):
                 chunks.append(item.decode("latin-1"))
         joined = "".join(chunks)
@@ -444,12 +453,21 @@ def open_mailbox(secret: MailboxSecret) -> Mailbox:
     context = ssl.create_default_context()
     try:
         connection = imaplib.IMAP4_SSL(secret.host, secret.port, ssl_context=context, timeout=IMAP_TIMEOUT_SECONDS)
-        connection.login(secret.username, secret.password)
-        typ, _ = connection.select(secret.folder, readonly=True)
     except (imaplib.IMAP4.error, OSError, ssl.SSLError) as exc:
         raise MailboxError(f"the reply mailbox could not be opened ({type(exc).__name__})") from exc
-    if typ != "OK":
-        raise MailboxError("the reply mailbox folder could not be opened read-only")
+    opened = False
+    try:
+        connection.login(secret.username, secret.password)
+        typ, _ = connection.select(secret.folder, readonly=True)
+        if typ != "OK":
+            raise MailboxError("the reply mailbox folder could not be opened read-only")
+        opened = True
+    except (imaplib.IMAP4.error, OSError, ssl.SSLError) as exc:
+        raise MailboxError(f"the reply mailbox could not be opened ({type(exc).__name__})") from exc
+    finally:
+        if not opened:
+            with contextlib.suppress(imaplib.IMAP4.error, OSError):
+                connection.logout()
     return ImapMailbox(connection)
 
 

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import os
 import re
 import smtplib
 import ssl
@@ -102,24 +101,26 @@ def deliver(
     recipients: list[str],
     before_data: Callable[[], str | None] | None = None,
 ) -> MailOutcome:
-    host = os.environ.get("SMTP_HOST")
-    if not host:
+    from app.auth._common import smtp_settings
+
+    settings = smtp_settings()
+    if not settings.host:
         return MailOutcome("rejected", "the instance has no mail relay configured")
-    port = int(os.environ.get("SMTP_PORT", "587"))
+    if settings.insecure_login:
+        return MailOutcome("rejected", "the mail relay needs a login but TLS is off, so nothing was sent")
     wire = _wire(message)
     smtp: smtplib.SMTP | None = None
     phase = "connect"
     abandoned = False
     try:
-        smtp = smtplib.SMTP(host, port, timeout=SMTP_TIMEOUT_SECONDS)
+        smtp = smtplib.SMTP(settings.host, settings.port, timeout=SMTP_TIMEOUT_SECONDS)
         phase = "session"
         smtp.ehlo()
-        if os.environ.get("SMTP_USE_TLS", "true").lower() == "true":
+        if settings.use_tls:
             smtp.starttls(context=ssl.create_default_context())
             smtp.ehlo()
-        user = os.environ.get("SMTP_USER")
-        if user:
-            smtp.login(user, os.environ.get("SMTP_PASSWORD", ""))
+        if settings.user:
+            smtp.login(settings.user, settings.password)
         code, reply = smtp.mail(envelope_from)
         if code != 250:
             return MailOutcome("rejected", f"the relay refused the sender ({code})")

@@ -5,6 +5,7 @@ thin provider modules that only need these stdlib-only helpers.
 """
 
 import os
+from dataclasses import dataclass
 
 
 def smtp_from_address() -> str:
@@ -60,6 +61,30 @@ def _smtp_from_header() -> str:
     return formataddr((name, address)) if name else address
 
 
+@dataclass(frozen=True)
+class SmtpSettings:
+    host: str | None
+    port: int
+    use_tls: bool
+    user: str | None
+    password: str
+
+    @property
+    def insecure_login(self) -> bool:
+        return bool(self.user) and not self.use_tls
+
+
+def smtp_settings() -> SmtpSettings:
+    """The relay settings every outgoing-mail path reads, in one place."""
+    return SmtpSettings(
+        host=os.environ.get("SMTP_HOST") or None,
+        port=int(os.environ.get("SMTP_PORT", "587")),
+        use_tls=os.environ.get("SMTP_USE_TLS", "true").lower() == "true",
+        user=os.environ.get("SMTP_USER") or None,
+        password=os.environ.get("SMTP_PASSWORD", ""),
+    )
+
+
 def smtp_configured() -> bool:
     """Whether an SMTP relay is set up at all (``SMTP_HOST``).
 
@@ -69,7 +94,7 @@ def smtp_configured() -> bool:
     this before calling :func:`send_smtp_email`, rather than treating the
     resulting ``RuntimeError`` as a failure.
     """
-    return bool(os.environ.get("SMTP_HOST"))
+    return bool(smtp_settings().host)
 
 
 def send_smtp_email(to_email: str, subject: str, body_text: str, body_html: str | None = None) -> None:
@@ -88,7 +113,8 @@ def send_smtp_email(to_email: str, subject: str, body_text: str, body_html: str 
     import smtplib
     from email.message import EmailMessage
 
-    smtp_host = os.environ.get("SMTP_HOST")
+    settings = smtp_settings()
+    smtp_host = settings.host
     if not smtp_host:
         raise RuntimeError("SMTP_HOST is not configured")
     msg = EmailMessage()
@@ -98,12 +124,12 @@ def send_smtp_email(to_email: str, subject: str, body_text: str, body_html: str 
     msg["Subject"] = subject
     msg["From"] = _smtp_from_header()
     msg["To"] = to_email
-    with smtplib.SMTP(smtp_host, int(os.environ.get("SMTP_PORT", "587"))) as s:
-        if os.environ.get("SMTP_USE_TLS", "true").lower() == "true":
+    with smtplib.SMTP(smtp_host, settings.port) as s:
+        if settings.use_tls:
             s.starttls()
-        smtp_user = os.environ.get("SMTP_USER")
+        smtp_user = settings.user
         if smtp_user:
-            s.login(smtp_user, os.environ.get("SMTP_PASSWORD", ""))
+            s.login(smtp_user, settings.password)
         s.send_message(msg)
 
 

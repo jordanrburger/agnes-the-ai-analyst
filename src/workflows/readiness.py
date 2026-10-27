@@ -609,6 +609,10 @@ def _email_checks(
             run.ok("mail_relay_configured", "the instance has a mail relay")
         else:
             run.red("mail_not_configured", "the instance has no mail relay configured, so no email can be sent")
+        from app.auth._common import smtp_settings
+
+        if smtp_settings().insecure_login:
+            run.red("mail_insecure", "the mail relay needs a login but TLS is off; no email is sent without TLS")
         from src.workflows import reply_mailbox as routing
 
         problem = routing.routing_problem()
