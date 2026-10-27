@@ -205,11 +205,12 @@ class ChatChannelsPgRepository:
         context_mode: str = "floor",
     ) -> dict:
         channel_id = _new_id("ch")
+        mode_column, mode_value = (", context_mode", ", :mode") if context_mode != "floor" else ("", "")
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "INSERT INTO chat_channels (id, name, description, agent_id, created_by_user_id, context_mode) "
-                    "VALUES (:id, :name, :description, :agent_id, :creator, :mode)"
+                    f"INSERT INTO chat_channels (id, name, description, agent_id, created_by_user_id{mode_column}) "
+                    f"VALUES (:id, :name, :description, :agent_id, :creator{mode_value})"
                 ),
                 {
                     "id": channel_id,
