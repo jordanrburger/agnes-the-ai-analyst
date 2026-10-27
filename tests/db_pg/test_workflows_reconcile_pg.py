@@ -32,7 +32,7 @@ def _artifacts_env(monkeypatch):
 @pytest.fixture(autouse=True)
 def _claim_authority_is_not_under_test(monkeypatch):
     monkeypatch.setattr("src.workflows.authority.claim_precheck", lambda inv: None)
-    monkeypatch.setattr("src.workflows.authority.claim_check", lambda conn, inv: None)
+    monkeypatch.setattr("src.workflows.authority.claim_check", lambda conn, inv, verified=None: None)
 
 
 @pytest.fixture

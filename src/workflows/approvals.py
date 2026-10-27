@@ -533,7 +533,7 @@ def _approver_agent_id(ctx: StepContext, binding: str) -> str:
         return _lent_agent_id(ctx, binding)
     owner_ref = (ctx.bindings.get(binding) or {}).get("owner")
     if isinstance(owner_ref, str) and owner_ref.startswith("$bindings."):
-        lender = _person_id(ctx, owner_ref.split(".", 1)[1])
+        lender = person_user_id(ctx, owner_ref.split(".", 1)[1])
         if lender is None:
             raise _Refused(f"the owner of approver agent {binding!r} names nobody Agnes knows")
         if lender != ctx.owner_user_id:
