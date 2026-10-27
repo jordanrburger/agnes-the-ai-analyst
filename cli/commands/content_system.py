@@ -22,8 +22,10 @@ def _fail(resp) -> None:
     except ValueError:
         body = None
     detail = body.get("detail") if isinstance(body, dict) else None
+    disabled = isinstance(detail, dict) and detail.get("error") == "artifacts_disabled"
     if isinstance(detail, dict):
-        typer.echo(f"Error: {detail.get('message') or detail.get('code')} (HTTP {resp.status_code})", err=True)
+        message = detail.get("message") or detail.get("code") or detail.get("error") or f"HTTP {resp.status_code}"
+        typer.echo(f"Error: {message} (HTTP {resp.status_code})", err=True)
         if detail.get("hint"):
             typer.echo(f"  hint: {detail['hint']}", err=True)
         for finding in detail.get("findings") or []:
@@ -34,7 +36,7 @@ def _fail(resp) -> None:
         typer.echo(f"Error: {detail} (HTTP {resp.status_code})", err=True)
     else:
         typer.echo(f"Error (HTTP {resp.status_code}): {resp.text or ''}", err=True)
-    if resp.status_code == 404:
+    if resp.status_code == 404 and not disabled:
         typer.echo("No such content system. List them with: agnes content-system list", err=True)
     raise typer.Exit(1)
 

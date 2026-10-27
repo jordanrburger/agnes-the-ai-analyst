@@ -3219,6 +3219,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "query",
     "upload",
     "agent_runtime",
+    "workflows",
     "knowledge",
     "agents",
     "personal_agent",
@@ -3508,6 +3509,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "query": "live",
     "upload": "live",
     "agent_runtime": "live",
+    "workflows": "live",
     "knowledge": "live",
     "certified_queries": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
@@ -5026,6 +5028,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "(POST /api/v1/sessions/{session_id}/files/link and the agent_session_file_download "
                 "MCP tool). Clamped to 60-86400; default 600. Read on every mint, so a save applies "
                 "to the next link without a restart."
+            ),
+        },
+    },
+    "workflows": {
+        "approval_ttl_hours": {
+            "kind": "int",
+            "default": 72,
+            "hint": (
+                "Hours a workflow approval stays open before it expires. An expired approval never approves. "
+                "Clamped to 1-720; default 72. Read each time an approval is opened."
+            ),
+        },
+        "approver_budget_usd": {
+            "kind": "float",
+            "default": 0.05,
+            "hint": (
+                "The most one approver-agent check of a workflow action may cost, in US dollars. An action whose "
+                "text would cost more to check is denied without asking the approver. Default 0.05. Read on every check."
             ),
         },
     },

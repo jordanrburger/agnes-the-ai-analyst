@@ -85,3 +85,6 @@ class SeedNotAllowed(WorkflowError):
 
 class AuthorityRevoked(WorkflowError):
     code = "authority_revoked"
+
+
+SWITCH_OFF_ERROR = "workflows are switched off"

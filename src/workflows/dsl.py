@@ -168,7 +168,7 @@ def workflow_json_schema() -> dict[str, Any]:
             },
             "approval": {"type": ["string", "array"], "items": {"type": "string"}, "maxItems": 3},
             "scope": {"enum": ["workflow"]},
-            "source": _string(100),
+            "source": {**_string(100), "pattern": "^(?!agnes:)"},
             "digest": {"type": "string", "pattern": DIGEST_PATTERN},
         }
     )
@@ -233,6 +233,11 @@ def workflow_json_schema() -> dict[str, Any]:
                     "tokens": {"type": "integer", "minimum": 1},
                     "minutes": {"type": "integer", "minimum": 1},
                 },
+            },
+            "watch": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {"max_failures": {"type": "integer", "minimum": 1, "maximum": 20}},
             },
             "do": step_list,
             "tests": {

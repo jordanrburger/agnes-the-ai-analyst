@@ -31,6 +31,7 @@ PAUSE_REASONS: tuple[str, ...] = (
     "failure_threshold",
     "owner_request",
 )
+WATCH_OUTCOMES: tuple[str, ...] = ("failed", "blocked", "outcome_unknown")
 ACTIVATION_STATES: tuple[str, ...] = ("active", "superseded", "retired")
 RUN_STATES: tuple[str, ...] = (
     "queued",
@@ -94,6 +95,7 @@ class Workflow(Base):
     paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     paused_reason: Mapped[str | None] = mapped_column(String, nullable=True)
     schema_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    failure_streak_reset_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -109,6 +111,7 @@ class Workflow(Base):
         ),
         CheckConstraint("(paused_at IS NULL) = (paused_reason IS NULL)", name="ck_workflows_paused_pair"),
         Index("ix_workflows_owner", "owner_user_id"),
+        Index("ix_workflows_recent", text("updated_at DESC"), text("artifact_id DESC")),
     )
 
 
@@ -591,3 +594,30 @@ class WorkflowCursor(Base):
     )
 
     __table_args__ = (CheckConstraint("kind IN ('text', 'number', 'timestamp')", name="ck_workflow_cursors_kind"),)
+
+
+class WorkflowWatchItem(Base):
+    __tablename__ = "workflow_watch_items"
+
+    run_id: Mapped[str] = mapped_column(String, ForeignKey("workflow_runs.id", ondelete="CASCADE"), primary_key=True)
+    artifact_id: Mapped[str] = mapped_column(
+        String, ForeignKey("workflows.artifact_id", ondelete="CASCADE"), nullable=False
+    )
+    outcome: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    handled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    batch_key: Mapped[str | None] = mapped_column(String, nullable=True)
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    seen_error: Mapped[str] = mapped_column(String, nullable=False, server_default="")
+    generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+
+    __table_args__ = (
+        CheckConstraint(_in("outcome", WATCH_OUTCOMES), name="ck_workflow_watch_items_outcome"),
+        Index("ix_workflow_watch_items_artifact", "artifact_id"),
+        Index("ix_workflow_watch_items_open", "created_at", postgresql_where=text("handled_at IS NULL")),
+    )

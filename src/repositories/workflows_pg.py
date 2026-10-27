@@ -147,6 +147,24 @@ class WorkflowsPgRepository:
             ).mappings()
             return [dict(r) for r in rows]
 
+    def list_workflows_after(self, limit: int, after: tuple[Any, str] | None = None) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT w.artifact_id, w.owner_user_id, w.authority_epoch, w.paused_at, w.paused_reason, "
+                    "w.created_at, w.updated_at, "
+                    "(SELECT MAX(v.version_number) FROM workflow_versions v WHERE v.artifact_id = w.artifact_id) "
+                    "AS latest_version, "
+                    "(SELECT a.version_number FROM workflow_activations a WHERE a.artifact_id = w.artifact_id "
+                    "AND a.state = 'active') AS active_version "
+                    "FROM workflows w WHERE (CAST(:ts AS TIMESTAMPTZ) IS NULL "
+                    "OR (w.updated_at, w.artifact_id) < (CAST(:ts AS TIMESTAMPTZ), CAST(:aid AS TEXT))) "
+                    "ORDER BY w.updated_at DESC, w.artifact_id DESC LIMIT :limit"
+                ),
+                {"limit": limit, "ts": after[0] if after else None, "aid": after[1] if after else None},
+            ).mappings()
+            return [dict(r) for r in rows]
+
     def pause_in(self, conn: Connection, artifact_id: str, reason: str) -> bool:
         lock_workflow(conn, artifact_id)
         result = conn.execute(
@@ -164,7 +182,7 @@ class WorkflowsPgRepository:
 
     def handover_in(
         self, conn: Connection, artifact_id: str, new_owner_user_id: str, expected_owner: str | None = None
-    ) -> bool:
+    ) -> int | None:
         lock_workflow(conn, artifact_id)
         if expected_owner is not None:
             current = conn.execute(
@@ -179,11 +197,11 @@ class WorkflowsPgRepository:
                 "UPDATE workflows SET owner_user_id = :owner, authority_epoch = authority_epoch + 1, "
                 "paused_at = COALESCE(paused_at, CURRENT_TIMESTAMP), "
                 "paused_reason = COALESCE(paused_reason, 'ownership_transfer'), updated_at = CURRENT_TIMESTAMP "
-                "WHERE artifact_id = :id"
+                "WHERE artifact_id = :id RETURNING authority_epoch"
             ),
             {"id": artifact_id, "owner": new_owner_user_id},
-        )
-        return bool(result.rowcount)
+        ).first()
+        return int(result[0]) if result else None
 
     def bump_epoch_in(self, conn: Connection, artifact_id: str) -> int | None:
         lock_workflow(conn, artifact_id)

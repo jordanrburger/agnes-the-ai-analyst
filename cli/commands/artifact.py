@@ -113,7 +113,7 @@ _ARTIFACT_REF_AS_GIVEN = typer.Argument(
 _QUERY_TIMEOUT_S = 300.0
 
 
-_NOT_AN_ARTIFACT_404 = frozenset({"no_such_query", "feature_disabled", "run_not_found"})
+_NOT_AN_ARTIFACT_404 = frozenset({"no_such_query", "feature_disabled", "run_not_found", "artifacts_disabled"})
 
 
 def _fail(resp, *, ref: str | None = None) -> None:

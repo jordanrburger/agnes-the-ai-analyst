@@ -211,6 +211,14 @@ class WorkflowAuthorityPgRepository:
                 ).first()
             )
 
+    def deputy_artifact_ids(self, user_id: str, now: datetime) -> set[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT artifact_id FROM workflow_deputies WHERE deputy_user_id = :d AND ends_at > :now"),
+                {"d": user_id, "now": now},
+            )
+            return {r[0] for r in rows}
+
     def record_deputy_event(
         self, *, artifact_id: str, deputy_user_id: str, action: str, run_id: str | None, detail: dict[str, Any]
     ) -> str:
@@ -361,41 +369,54 @@ class WorkflowAuthorityPgRepository:
         detail: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         with self._engine.begin() as conn:
-            lock_workflow(conn, artifact_id)
-            row = (
-                conn.execute(
-                    sa.text("SELECT paused_at, paused_reason FROM workflows WHERE artifact_id = :id FOR UPDATE"),
-                    {"id": artifact_id},
-                )
-                .mappings()
-                .one()
+            return self.pause_workflow_in(conn, artifact_id, reason, actor_user_id=actor_user_id, detail=detail)
+
+    def pause_workflow_in(
+        self,
+        conn: Connection,
+        artifact_id: str,
+        reason: str,
+        *,
+        actor_user_id: str,
+        detail: dict[str, Any] | None = None,
+        reset_failure_streak: bool = False,
+    ) -> dict[str, Any]:
+        lock_workflow(conn, artifact_id)
+        row = (
+            conn.execute(
+                sa.text("SELECT paused_at, paused_reason FROM workflows WHERE artifact_id = :id FOR UPDATE"),
+                {"id": artifact_id},
             )
-            role = self.actor_role_in(conn, artifact_id, actor_user_id)
-            changed = row["paused_at"] is None
-            if changed:
-                conn.execute(
-                    sa.text(
-                        "UPDATE workflows SET paused_at = CURRENT_TIMESTAMP, paused_reason = :reason, "
-                        "updated_at = CURRENT_TIMESTAMP WHERE artifact_id = :id"
-                    ),
-                    {"id": artifact_id, "reason": reason},
-                )
-            event_id = None
-            if role == "deputy":
-                event_id = self.record_deputy_event_in(
-                    conn,
-                    artifact_id=artifact_id,
-                    deputy_user_id=actor_user_id,
-                    action="pause",
-                    run_id=None,
-                    detail={**(detail or {}), "changed": changed},
-                )
-            return {
-                "changed": changed,
-                "paused_reason": reason if changed else row["paused_reason"],
-                "event_id": event_id,
-                "role": role,
-            }
+            .mappings()
+            .one()
+        )
+        role = self.actor_role_in(conn, artifact_id, actor_user_id)
+        changed = row["paused_at"] is None
+        if changed:
+            conn.execute(
+                sa.text(
+                    "UPDATE workflows SET paused_at = CURRENT_TIMESTAMP, paused_reason = :reason, "
+                    "failure_streak_reset_at = CASE WHEN :reset THEN CURRENT_TIMESTAMP "
+                    "ELSE failure_streak_reset_at END, updated_at = CURRENT_TIMESTAMP WHERE artifact_id = :id"
+                ),
+                {"id": artifact_id, "reason": reason, "reset": reset_failure_streak},
+            )
+        event_id = None
+        if role == "deputy":
+            event_id = self.record_deputy_event_in(
+                conn,
+                artifact_id=artifact_id,
+                deputy_user_id=actor_user_id,
+                action="pause",
+                run_id=None,
+                detail={**(detail or {}), "changed": changed},
+            )
+        return {
+            "changed": changed,
+            "paused_reason": reason if changed else row["paused_reason"],
+            "event_id": event_id,
+            "role": role,
+        }
 
     def resume_workflow(
         self,

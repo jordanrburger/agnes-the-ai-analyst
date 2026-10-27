@@ -10,12 +10,23 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.workflows.errors import WorkflowError, new_id
+from src.workflows.errors import SWITCH_OFF_ERROR, WorkflowError, new_id
 from src.workflows.fence import Fence, assert_fence
 from src.workflows.locks import chain_gates, chain_problem, lock_root, run_chain_ids
 
 TERMINAL = ("rejected", "failed", "cancelled", "succeeded")
 OPEN_RUN_STATES = ("queued", "running", "waiting_for_approval", "blocked", "outcome_unknown")
+WATCHED_STATES = ("failed", "blocked", "outcome_unknown")
+CHANGED_WATCH_ITEM = (
+    "(workflow_watch_items.outcome <> EXCLUDED.outcome OR workflow_watch_items.seen_error <> EXCLUDED.seen_error "
+    "OR (workflow_watch_items.handled_at IS NOT NULL "
+    "AND workflow_watch_items.last_seen_at < CURRENT_TIMESTAMP - interval '10 minutes'))"
+)
+REOPEN_WATCH_ITEM = (
+    "(workflow_watch_items.outcome <> EXCLUDED.outcome OR (workflow_watch_items.handled_at IS NOT NULL AND "
+    "(workflow_watch_items.last_seen_at < CURRENT_TIMESTAMP - interval '10 minutes' "
+    "OR workflow_watch_items.seen_error <> EXCLUDED.seen_error)))"
+)
 
 
 def _rows(result: Any) -> list[dict[str, Any]]:
@@ -694,6 +705,29 @@ class WorkflowEnginePgRepository:
                     "terminal": list(TERMINAL),
                 },
             )
+            if (
+                result.rowcount
+                and run_id == root_run_id
+                and to_state in WATCHED_STATES
+                and not (to_state == "blocked" and error == SWITCH_OFF_ERROR)
+            ):
+                conn.execute(
+                    sa.text(
+                        (
+                            "INSERT INTO workflow_watch_items (run_id, artifact_id, outcome, last_seen_at, seen_error) "
+                            "SELECT id, artifact_id, CAST(:outcome AS VARCHAR), CURRENT_TIMESTAMP, "
+                            "md5(COALESCE(error, '')) FROM workflow_runs WHERE id = :id AND mode = 'live' "
+                            "ON CONFLICT (run_id) DO UPDATE SET outcome = EXCLUDED.outcome, "
+                            "handled_at = CASE WHEN {reopen} THEN NULL ELSE workflow_watch_items.handled_at END, "
+                            "batch_key = CASE WHEN {reopen} THEN NULL ELSE workflow_watch_items.batch_key END, "
+                            "created_at = CASE WHEN {reopen} THEN CURRENT_TIMESTAMP "
+                            "ELSE workflow_watch_items.created_at END, "
+                            "generation = workflow_watch_items.generation + CASE WHEN {changed} THEN 1 ELSE 0 END, "
+                            "last_seen_at = CURRENT_TIMESTAMP, seen_error = EXCLUDED.seen_error"
+                        ).replace("{reopen}", REOPEN_WATCH_ITEM).replace("{changed}", CHANGED_WATCH_ITEM)
+                    ),
+                    {"id": run_id, "outcome": to_state},
+                )
         return bool(result.rowcount)
 
     def ensure_step(
