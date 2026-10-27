@@ -84,7 +84,6 @@ from app.auth.dependencies import (
     reject_keboola_header_credential,
     request_credential_anchor_claims,
     request_credential_lineage_claims,
-    revocable_credential_id,
 )
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import DATA_APP_PREVIEW_SCOPE_PREFIX, PARENT_TOKEN_ID_CLAIM
@@ -1527,20 +1526,6 @@ def mint_git_token(row: dict, *, lineage: dict | None = None, for_user: dict | N
     `app/api/broker.py::data_apps_git_broker`). The token id comes back so
     that caller can revoke it the moment the request is done — a per-request
     credential that outlived the request would pile up rows for nothing.
-
-    ``lineage`` binds the minted credential's life to the credential that
-    asked for it and to every credential that one was minted from
-    (`pat_resolver.lineage_claims`): revoking any of them revokes this one,
-    checked in `resolve_token_to_user`. Pass it whenever the mint is driven
-    by a caller holding a revocable credential — i.e. a PAT, via
-    `app.auth.dependencies.request_credential_lineage_claims`. Without it a
-    leaked PAT's 24-hour successors survived the revocation of the PAT itself,
-    on every data app its owner owned, silently.
-
-    Defaults to ``None`` for the two mints that have no such parent: the
-    broker's per-request token (already revoked in its own ``finally``) and
-    any mint driven by an interactive session JWT, which has no
-    ``personal_access_tokens`` row to bind to.
     """
     owner = for_user or users_repo().get_by_id(row["owner_user_id"])
     if not owner:
@@ -3351,12 +3336,6 @@ async def mint_git_credential(
     holder reaches the same repo one `git push` away with no mint call at all.
     The mint is a convenience wrapper over authority the caller already holds,
     not the gate that grants it.
-
-    What the mint DID add was persistence: the credential is its own
-    `personal_access_tokens` row, so revoking the PAT that produced it left it
-    pushing for the rest of its 24 hours. `revocable_credential_id` closes
-    that — when the caller holds a PAT, the successor is stamped with its id
-    and dies with it.
     """
     _feature_gate()
     row = _get_row_or_404(slug)
@@ -3408,7 +3387,7 @@ async def create_preview_grant(
             row,
             user,
             chat_session_id=chat_session_id,
-            parent_token_id=revocable_credential_id(request),
+            parent_token_id=request_credential_lineage_claims(request).get(PARENT_TOKEN_ID_CLAIM),
             anchor_claims=request_credential_anchor_claims(request),
             secure=cookie_secure(request),
         )

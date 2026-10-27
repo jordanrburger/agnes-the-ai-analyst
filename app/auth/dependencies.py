@@ -682,14 +682,6 @@ def revocable_credential_id(request: Request) -> Optional[str]:
     None: there is no row to bind to, so a token minted from one is
     unconstrained exactly as it was before.
 
-    Used by ``app.api.data_apps`` to stamp
-    ``pat_resolver.PARENT_TOKEN_ID_CLAIM`` onto a minted ``data-app-git:``
-    credential, so revoking the PAT that asked for it revokes the credential
-    too. Sibling of ``non_interactive_credential_kind`` in shape and for the
-    same reason: a plain function, not a dependency, so a surface that cannot
-    take a FastAPI ``Depends(...)`` reuses it verbatim instead of growing a
-    hand-rolled copy that silently drifts.
-
     Classifies the CREDENTIAL, not the caller's authority: it says nothing
     about whether the token is valid, live, or authorized. Callers must still
     authenticate the request separately — in practice this runs behind

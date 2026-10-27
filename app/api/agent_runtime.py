@@ -97,11 +97,11 @@ from app.auth.dependencies import (
     get_current_user,
     refuse_driving_another_session,
     request_credential_anchor_claims,
+    request_credential_lineage_claims,
     require_human_credential,
     require_session_token,
-    revocable_credential_id,
 )
-from app.auth.pat_resolver import agent_id_from_request, session_revoked
+from app.auth.pat_resolver import PARENT_TOKEN_ID_CLAIM, agent_id_from_request, session_revoked
 from app.auth.public_url import shareable_origin
 from app.auth.session_binding import request_chat_session_id
 from app.auth.session_principal import PRINCIPAL_TYPES
@@ -3110,7 +3110,7 @@ async def create_agent_session_file_link(
         email=user["email"],
         session_id=session_id,
         path=rel,
-        parent_token_id=revocable_credential_id(request),
+        parent_token_id=request_credential_lineage_claims(request).get(PARENT_TOKEN_ID_CLAIM),
         anchor_claims=request_credential_anchor_claims(request),
     )
     log_safe(
