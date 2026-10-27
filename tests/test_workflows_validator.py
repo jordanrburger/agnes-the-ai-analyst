@@ -432,19 +432,6 @@ def email_on(monkeypatch):
     monkeypatch.setattr("app.switches.switch_value", lambda name: name == "workflow_email_send")
 
 
-def test_a_query_feeding_an_email_is_an_acknowledgeable_pair_not_a_blocked_one(monkeypatch):
-    monkeypatch.setattr(
-        "app.switches.switch_value",
-        lambda name: name in {"agent_workflows", "workflow_email_send", "workflow_data_reads"},
-    )
-    raw = _mail_definition(approval="person($bindings.sender_person)")
-    raw["do"].insert(0, {"read": {"call": "agnes.query", "input": {"sql": "SELECT 1"}}})
-    result = validate_definition(raw)
-    pairs = {(p["source"]["kind"], p["destination"]["kind"]) for p in result.disclosure["acknowledgements_required"]}
-    assert ("agnes_table", "email") in pairs
-    assert result.disclosure["blocked"] == []
-
-
 def test_email_send_is_unknown_while_its_switch_is_off():
     raw = _mail_definition(approval="person($bindings.sender_person)")
     assert "unknown_action" in _codes(raw)

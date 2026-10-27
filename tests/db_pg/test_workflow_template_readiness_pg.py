@@ -14,6 +14,7 @@ from tests.db_pg.test_workflows_authority_pg import (  # noqa: F401
     Prober,
     _artifacts_env,
     _save,
+    switch,
     world,
 )
 
