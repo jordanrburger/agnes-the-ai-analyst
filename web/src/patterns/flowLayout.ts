@@ -232,7 +232,10 @@ export function readElkResult(
     const sameLevel = spec !== undefined && rootLevel.has(spec.from) && rootLevel.has(spec.to)
     const points =
       section && sameLevel
-        ? [section.startPoint, ...(section.bendPoints ?? []), section.endPoint]
+        ? orthogonal(
+            [section.startPoint, ...(section.bendPoints ?? []), section.endPoint],
+            vertical,
+          )
         : []
     return {
       id: `e${index}`,
@@ -241,10 +244,7 @@ export function readElkResult(
       label: spec?.label ? shortLabel(spec.label, narrow) : undefined,
       title: spec?.title || spec?.label,
       points,
-      labelAt:
-        label && sameLevel && label.x !== undefined && label.y !== undefined
-          ? { x: label.x + (label.width ?? 0) / 2, y: label.y + (label.height ?? 0) / 2 }
-          : null,
+      labelAt: label && points.length >= 2 ? labelOnPath(points) : null,
     }
   })
   return {
@@ -265,6 +265,47 @@ export async function layoutFlow(
   const { default: Elk } = await import('elkjs/lib/elk.bundled.js')
   const result = await new Elk().layout(buildElkGraph(nodes, edges, vertical, narrow))
   return readElkResult(result, nodes, edges, vertical, narrow)
+}
+
+export function orthogonal(points: readonly Point[], vertical: boolean): Point[] {
+  const out: Point[] = []
+  for (const point of points) {
+    const last = out[out.length - 1]
+    if (last && last.x !== point.x && last.y !== point.y) {
+      if (vertical) {
+        const mid = (last.y + point.y) / 2
+        out.push({ x: last.x, y: mid }, { x: point.x, y: mid })
+      } else {
+        const mid = (last.x + point.x) / 2
+        out.push({ x: mid, y: last.y }, { x: mid, y: point.y })
+      }
+    }
+    out.push(point)
+  }
+  return out
+}
+
+export function labelOnPath(points: readonly Point[]): Point {
+  let best: { a: Point; b: Point; length: number } | null = null
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1] as Point
+    const b = points[i] as Point
+    const length = Math.abs(b.x - a.x) + Math.abs(b.y - a.y)
+    if (!best || length > best.length) best = { a, b, length }
+  }
+  if (!best) return points[0] as Point
+  return { x: (best.a.x + best.b.x) / 2, y: (best.a.y + best.b.y) / 2 }
+}
+
+export const MIN_NARROW_ZOOM = 0.85
+
+export function narrowZoom(availableWidth: number, layoutWidth: number): number {
+  const fit = (availableWidth - 24) / Math.max(layoutWidth, 1)
+  return Math.max(MIN_NARROW_ZOOM, Math.min(1, fit))
+}
+
+export function marksStatus(status: FlowStatus): boolean {
+  return !status.finished && !status.skipped
 }
 
 export function roundedPath(points: readonly Point[], radius = 10): string {

@@ -37,6 +37,8 @@ import {
   MAX_FLOW_NODES,
   NARROW_PX,
   layoutFlow,
+  marksStatus,
+  narrowZoom,
   nextVertical,
   roundedPath,
   type FlowEdgeSpec,
@@ -168,7 +170,7 @@ function CardNode({ data }: NodeProps<FlowCard>) {
           <CardBody spec={spec} />
         </div>
       )}
-      {status ? <Badge status={status} /> : null}
+      {status && marksStatus(status) ? <Badge status={status} /> : null}
     </>
   )
 }
@@ -190,7 +192,7 @@ function GroupNode({ data }: NodeProps<FlowGroup>) {
         <span className="flow-diagram__group-title">{spec.title}</span>
         {spec.detail ? <span className="flow-diagram__group-detail">{spec.detail}</span> : null}
       </div>
-      {status ? <Badge status={status} /> : null}
+      {status && marksStatus(status) ? <Badge status={status} /> : null}
     </div>
   )
 }
@@ -324,8 +326,10 @@ function Canvas({
   narrow,
   layout,
   height,
+  width,
 }: Pick<FlowDiagramProps, 'label' | 'nodes' | 'statuses' | 'selectedId' | 'onOpen'> & {
   height: number
+  width: number
   narrow: boolean
   layout: FlowLayout
 }) {
@@ -334,18 +338,23 @@ function Canvas({
     () => toFlow(layout, specs, { statuses, selectedId, onOpen }),
     [layout, specs, statuses, selectedId, onOpen],
   )
-  const { fitView } = useReactFlow()
+  const { fitView, setViewport } = useReactFlow()
+  const zoom = narrowZoom(width, layout.width)
+  const overflowing = narrow && layout.width * zoom > width - 12
   useEffect(() => {
-    void fitView({ padding: narrow ? 0.06 : 0.1, maxZoom: 1, duration: 0 })
-  }, [fitView, layout, height, narrow])
+    if (narrow) {
+      const x = Math.max(12, (width - layout.width * zoom) / 2)
+      void setViewport({ x, y: 24, zoom }, { duration: 0 })
+    } else void fitView({ padding: 0.1, maxZoom: 1, duration: 0 })
+  }, [fitView, setViewport, layout, height, narrow, width, zoom])
   return (
     <ReactFlow
       nodes={flow.nodes}
       edges={flow.edges}
       nodeTypes={NODE_TYPES}
       edgeTypes={EDGE_TYPES}
-      fitView
-      fitViewOptions={{ padding: narrow ? 0.06 : 0.1, maxZoom: 1 }}
+      fitView={!narrow}
+      fitViewOptions={{ padding: 0.1, maxZoom: 1 }}
       minZoom={0.3}
       maxZoom={1.6}
       nodesDraggable={false}
@@ -356,7 +365,7 @@ function Canvas({
       deleteKeyCode={null}
       selectionKeyCode={null}
       multiSelectionKeyCode={null}
-      panOnDrag={!narrow}
+      panOnDrag={!narrow || overflowing}
       panOnScroll={false}
       zoomOnScroll={false}
       zoomOnDoubleClick={false}
@@ -394,7 +403,7 @@ function frameHeight(layout: FlowLayout, width: number, narrow: boolean): number
   const scale = Math.min(1, Math.max(width - 24, 1) / Math.max(layout.width, 1))
   return Math.round(
     narrow
-      ? Math.min(Math.max(240, layout.height * scale + 48), 1600)
+      ? Math.min(Math.max(240, layout.height * narrowZoom(width, layout.width) + 56), 1600)
       : Math.min(Math.max(260, layout.height * scale + 64), layout.vertical ? 1600 : 640),
   )
 }
@@ -465,6 +474,7 @@ function Diagram({ label, nodes, edges, statuses, selectedId, onOpen }: FlowDiag
           onOpen={onOpen}
           layout={layout}
           height={height}
+          width={width}
           narrow={narrow}
         />
       </Frame>

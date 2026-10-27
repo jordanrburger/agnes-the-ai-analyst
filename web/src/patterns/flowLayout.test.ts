@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildElkGraph,
+  labelOnPath,
+  marksStatus,
+  narrowZoom,
   nextVertical,
+  orthogonal,
   readElkResult,
   roundedPath,
   type FlowEdgeSpec,
@@ -135,5 +139,72 @@ describe('roundedPath', () => {
     ])
     expect(path).toBe('M0,0 L40,0 Q50,0 50,10 L50,40')
     expect(roundedPath([])).toBe('')
+  })
+})
+
+describe('orthogonal and labelOnPath', () => {
+  it('turns a slanted segment into right angles and keeps straight ones', () => {
+    expect(
+      orthogonal(
+        [
+          { x: 0, y: 0 },
+          { x: 10, y: 40 },
+        ],
+        true,
+      ),
+    ).toEqual([
+      { x: 0, y: 0 },
+      { x: 0, y: 20 },
+      { x: 10, y: 20 },
+      { x: 10, y: 40 },
+    ])
+    expect(
+      orthogonal(
+        [
+          { x: 0, y: 0 },
+          { x: 40, y: 10 },
+        ],
+        false,
+      ),
+    ).toEqual([
+      { x: 0, y: 0 },
+      { x: 20, y: 0 },
+      { x: 20, y: 10 },
+      { x: 40, y: 10 },
+    ])
+    const straight = [
+      { x: 0, y: 0 },
+      { x: 0, y: 30 },
+    ]
+    expect(orthogonal(straight, true)).toEqual(straight)
+  })
+
+  it('puts the label in the middle of the longest segment of its line', () => {
+    expect(
+      labelOnPath([
+        { x: 0, y: 0 },
+        { x: 0, y: 10 },
+        { x: 100, y: 10 },
+        { x: 100, y: 30 },
+      ]),
+    ).toEqual({ x: 50, y: 10 })
+  })
+})
+
+describe('narrowZoom', () => {
+  it('fits a narrow diagram but never goes below a readable zoom', () => {
+    expect(narrowZoom(390, 300)).toBe(1)
+    expect(narrowZoom(390, 400)).toBeCloseTo(0.915, 2)
+    expect(narrowZoom(390, 900)).toBe(0.85)
+  })
+})
+
+describe('marksStatus', () => {
+  it('marks only what needs attention', () => {
+    expect(marksStatus({ tone: 'stopped', label: 'Finished', finished: true })).toBe(false)
+    expect(marksStatus({ tone: 'stopped', label: 'Stopped', skipped: true })).toBe(false)
+    expect(marksStatus({ tone: 'failed', label: 'Failed' })).toBe(true)
+    expect(marksStatus({ tone: 'needs-you', label: 'Needs you' })).toBe(true)
+    expect(marksStatus({ tone: 'running', label: 'Running' })).toBe(true)
   })
 })

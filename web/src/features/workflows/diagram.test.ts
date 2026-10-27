@@ -38,6 +38,13 @@ describe('diagramModel', () => {
     expect(labelled.title).toBe('$read.output.problem == true')
   })
 
+  it('calls a case without a condition an option', () => {
+    const g = graphOf({
+      do: [{ pick: { switch: [{ do: [{ one: { agent: 'a' } }] }, { default: 'end' }] } }],
+    })
+    expect(g.edges.find((e) => e.to === g.byTitle('One').id)?.label).toBe('Option 1')
+  })
+
   it('starts at a trigger card that says when it runs', () => {
     const g = graphOf(DEFINITION_V2)
     expect(g.nodes[0]).toMatchObject({ kindLabel: 'Starts', title: 'Runs every 3 hours' })

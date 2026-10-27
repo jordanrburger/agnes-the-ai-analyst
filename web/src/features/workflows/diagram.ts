@@ -117,7 +117,7 @@ export function diagramModel(definition: Definition): DiagramModel {
             const said =
               typeof entry.when === 'string'
                 ? describeCondition(entry.when)
-                : { text: `case ${index + 1}`, exact: '' }
+                : { text: `Option ${index + 1}`, exact: '' }
             exits.push(
               ...walk(
                 items(entry.do),
