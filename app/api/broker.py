@@ -574,8 +574,10 @@ def require_broker_ticket(request: Request) -> Dict[str, Any]:
 
     session = ticket_session(row)
     if session is not None and agent_is_paused(getattr(session, "agent_id", None)):
+        note_step_refusal(row.get("session_id"), AGENT_PAUSED)
         raise HTTPException(status_code=403, detail=AGENT_PAUSED)
     if session_run_is_yielded(row.get("session_id")):
+        note_step_refusal(row.get("session_id"), TASK_YIELDED)
         raise HTTPException(status_code=403, detail=TASK_YIELDED)
     step_refusal = ticket_refusal(row)
     if step_refusal is not None:
@@ -606,6 +608,7 @@ def _require_scope(row: Dict[str, Any], *scopes: str) -> None:
     narrower ticket narrow.
     """
     if row.get("scope") not in scopes:
+        note_step_refusal(row.get("session_id"), "ticket_scope_mismatch")
         try:
             audit_repo().log(
                 action="broker_ticket_scope_mismatch",

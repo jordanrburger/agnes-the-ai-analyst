@@ -498,6 +498,14 @@ def enforce_passthrough_access(
 
 
 def _enforce_access_gates(tool: Dict[str, Any], authority: CallerAuthority, *, include_mutating: bool = True) -> None:
+    try:
+        _run_access_gates(tool, authority, include_mutating=include_mutating)
+    except (GrantDenied, MutatingNotAllowed) as exc:
+        note_denial(authority, tool, type(exc).__name__)
+        raise
+
+
+def _run_access_gates(tool: Dict[str, Any], authority: CallerAuthority, *, include_mutating: bool = True) -> None:
     from app.auth.access import _user_group_ids
     from src.repositories import tool_registry_repo
 
@@ -572,6 +580,7 @@ def authority_policy(
         try:
             found = step_policy(authority.session_id, fresh=fresh)
         except StepClaimRevoked as exc:
+            note_denial(authority, {}, exc.code)
             raise ToolNotInActionPolicy(f"this workflow step can no longer use tools ({exc.code})") from exc
         except Exception as exc:
             raise ActionPolicyUnavailable() from exc
@@ -580,11 +589,15 @@ def authority_policy(
     return agent_tool_policy(authority.agent_id), None
 
 
-def _refused(authority: CallerAuthority, tool: Dict[str, Any], code: str, exc: GrantDenied) -> GrantDenied:
+def note_denial(authority: CallerAuthority, tool: Dict[str, Any], code: str) -> None:
     if authority.action_mode and authority.session_id:
         from src.workflows.agent_claims import note_step_refusal
 
         note_step_refusal(authority.session_id, code, str(tool.get("tool_id") or "") or None)
+
+
+def _refused(authority: CallerAuthority, tool: Dict[str, Any], code: str, exc: GrantDenied) -> GrantDenied:
+    note_denial(authority, tool, code)
     return exc
 
 
@@ -824,6 +837,14 @@ def credential_read_refusal(source: dict[str, Any]) -> str:
 
 
 def enforce_personal_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authority: CallerAuthority) -> Optional[str]:
+    try:
+        return _plan_personal_sign_in(tool, source, authority)
+    except (OwnerLoginNotLent, ReaderSignInRequired, SignInUnavailable, GrantDenied, MutatingNotAllowed) as exc:
+        note_denial(authority, tool, type(exc).__name__)
+        raise
+
+
+def _plan_personal_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authority: CallerAuthority) -> Optional[str]:
     from src.agent_credentials import AgentCredentialUnavailable
 
     if authority.action_mode:

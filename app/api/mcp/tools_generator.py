@@ -171,6 +171,7 @@ def _authorize_call(
         enforce_personal_sign_in,
         enforce_source_url_runtime_policy,
         forward_agent_id,
+        note_denial,
     )
     from src.agent_credentials import AgentCredentialUnavailable
 
@@ -203,6 +204,7 @@ def _authorize_call(
     try:
         enforce_source_url_runtime_policy(live_source)
     except SourceUrlRefused as exc:
+        note_denial(authority, fresh, "SourceUrlRefused")
         raise _source_url_refused(exc, live_source) from exc
     try:
         forward_user_id = enforce_personal_sign_in(fresh, live_source, authority)
@@ -212,10 +214,13 @@ def _authorize_call(
     try:
         enforce_per_user_credential(live_source, forward_user_id, agent_id=forwarded_agent_id)
     except PerUserCredentialMissing as exc:
+        note_denial(authority, fresh, "PerUserCredentialMissing")
         raise PassthroughRefusal(str(exc)) from exc
     except AgentCredentialUnavailable as exc:
+        note_denial(authority, fresh, "AgentCredentialUnavailable")
         raise PassthroughRefusal(str(SignInUnavailable(live_source.get("name") or live_source["id"]))) from exc
     except PerUserCredentialUnavailable as exc:
+        note_denial(authority, fresh, "PerUserCredentialUnavailable")
         raise PassthroughRefusal(credential_read_refusal(live_source)) from exc
     try:
         enforce_agent_tool_arguments(fresh, authority, arguments)

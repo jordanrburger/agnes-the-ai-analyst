@@ -58,6 +58,7 @@ from app.api.mcp_policy import (
     enforce_agent_tool_arguments,
     enforce_driver_grant,
     enforce_passthrough_access,
+    note_denial,
     enforce_per_user_credential,
     enforce_personal_sign_in,
     enforce_source_url_runtime_policy,
@@ -495,6 +496,7 @@ async def invoke_passthrough_tool(
     try:
         enforce_source_url_runtime_policy(source)
     except SourceUrlRefused as exc:
+        note_denial(authority, tool, "SourceUrlRefused")
         raise _source_url_refused(exc, source, authority) from exc
 
     # Fail-closed guard for per-user sources — shared with the SSE / Streamable
@@ -517,10 +519,13 @@ async def invoke_passthrough_tool(
     try:
         enforce_per_user_credential(source, sign_in_user, agent_id=forwarded_agent_id)
     except PerUserCredentialMissing as exc:
+        note_denial(authority, tool, "PerUserCredentialMissing")
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except AgentCredentialUnavailable as exc:
+        note_denial(authority, tool, "AgentCredentialUnavailable")
         raise HTTPException(status_code=403, detail=str(SignInUnavailable(source.get("name") or source["id"]))) from exc
     except PerUserCredentialUnavailable as exc:
+        note_denial(authority, tool, "PerUserCredentialUnavailable")
         raise HTTPException(status_code=403, detail=credential_read_refusal(source)) from exc
 
     try:
