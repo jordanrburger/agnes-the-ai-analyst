@@ -449,14 +449,19 @@ def _is_source_owned(row: dict) -> bool:
     return is_source_owned(row)
 
 
-def _source_owned_reason(row: dict, source_removed: bool) -> str:
+def _source_owned_reason(row: dict, source_removed: bool, *, admin_caller: bool = True) -> str:
     owner = f"source '{row['source']}'" + (f" (source_ref={row['source_ref']!r})" if row.get("source_ref") else "")
-    if source_removed:
-        return (
-            f"{owner}, which no longer exists, so no re-sync will change it — detach it first "
-            f"(POST /api/admin/semantic-models/{row['id']}/detach with confirm_detach=true), then change it here"
-        )
-    return f"{owner} — edit it there, then re-sync, rather than here"
+    if not source_removed:
+        return f"{owner} — edit it there, then re-sync, rather than here"
+    gone = f"{owner}, which no longer exists, so no re-sync will change it"
+    if not use_pg():
+        return f"{gone}, and detaching it, the only way to change it here, needs the Postgres app-state backend"
+    if not admin_caller:
+        return f"{gone} — an admin has to detach it first, then it can be changed here"
+    return (
+        f"{gone} — detach it first "
+        f"(POST /api/admin/semantic-models/{row['id']}/detach with confirm_detach=true), then change it here"
+    )
 
 
 def _raise_source_owned(row: dict) -> None:
@@ -541,7 +546,8 @@ def _check_write_guards(slug: str, expected_content_hash: str | None) -> None:
     if existing is not None and _is_source_owned(existing):
         raise SemanticApplyError(
             "source_owned",
-            f"slug '{slug}' is owned by {_source_owned_reason(existing, is_owning_source_removed(existing))}",
+            f"slug '{slug}' is owned by "
+            + _source_owned_reason(existing, is_owning_source_removed(existing), admin_caller=False),
         )
     if expected_content_hash is not None:
         current = existing.get("content_hash") if existing is not None else None
