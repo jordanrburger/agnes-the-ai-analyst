@@ -147,7 +147,7 @@ async def receive(signal: str, request: Request, user: dict = Depends(require_ot
     finally:
         _slots.release()
     if result.changed_sessions:
-        await run_in_threadpool(enqueue_projections, result.changed_sessions)
+        await run_in_threadpool(enqueue_projections, result.changed_sessions, paced=True)
     if result.conflicts:
         logger.warning(
             "otlp ingest: token %s sent %d session(s) owned by another account; their events were skipped",
