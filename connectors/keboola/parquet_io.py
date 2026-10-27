@@ -224,7 +224,9 @@ def _try_pandas_fallback(
 
 
 _DECIMAL_CONTEXT = decimal.Context(prec=76, rounding=decimal.ROUND_HALF_UP)
-_DECIMAL_TEXT = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", re.ASCII)
+_DIGITS = r"[0-9]+(?:_[0-9]+)*"
+_DECIMAL_TEXT = re.compile(rf"[+-]?(?:{_DIGITS}(?:\.(?:{_DIGITS})?)?|\.{_DIGITS})(?:[eE][+-]?[0-9]+)?")
+_ASCII_WHITESPACE = " \t\n\r\v\f"
 
 
 def _cast_strings_to_decimal(col: pa.ChunkedArray, name: str, target: pa.DataType) -> pa.Array:
@@ -232,18 +234,18 @@ def _cast_strings_to_decimal(col: pa.ChunkedArray, name: str, target: pa.DataTyp
 
     Rounds half away from zero to the target scale (as DuckDB TRY_CAST does);
     empty text is NULL silently; anything outside an ASCII decimal grammar (NaN,
-    Infinity, underscores, non-ASCII digits), malformed text and values
+    Infinity, misplaced underscores, non-ASCII digits or whitespace), malformed text and values
     with more integer digits than the target holds become NULL with a warning.
     """
     quantum = decimal.Decimal(1).scaleb(-target.scale)
     values: list = []
     invalid: list = []
     for raw in col.to_pylist():
-        if raw is None or raw.strip() == "":
+        text = None if raw is None else raw.strip(_ASCII_WHITESPACE)
+        if not text:
             values.append(None)
             continue
         try:
-            text = raw.strip()
             if _DECIMAL_TEXT.fullmatch(text) is None:
                 raise decimal.InvalidOperation
             parsed = decimal.Decimal(text)
