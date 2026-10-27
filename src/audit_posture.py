@@ -507,6 +507,7 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/chat-channels/{channel_id}/contributions/copy": "chat_channel.contribution_copy",
     "PUT /api/v1/chat-channels/{channel_id}/contributions/{contribution_id}/guard-rails": "chat_channel.guard_rails_update",
     "POST /api/v1/me/guard-rails": "guard_rail.create",
+    "POST /api/v1/me/guard-rails/suggest": "guard_rail.suggest",
     "PATCH /api/v1/me/guard-rails/{rail_id}": "guard_rail.update",
     "DELETE /api/v1/me/guard-rails/{rail_id}": "guard_rail.retire",
     "POST /api/v1/agents/{agent_id}/standing-instructions": "standing_instruction.add",

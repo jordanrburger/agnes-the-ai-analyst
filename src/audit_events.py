@@ -1192,6 +1192,9 @@ CATALOG: dict[str, AuditEvent] = {
     "guard_rail.create": AuditEvent(
         "guard_rail.create", "mutation", "A person saved a guard rail to their own guard rail library."
     ),
+    "guard_rail.suggest": AuditEvent(
+        "guard_rail.suggest", "read", "A person asked the server-side model to propose guard rails for what they share."
+    ),
     "guard_rail.update": AuditEvent("guard_rail.update", "mutation", "A person edited a guard rail in their library."),
     "guard_rail.retire": AuditEvent(
         "guard_rail.retire", "mutation", "A person retired a guard rail from their library."

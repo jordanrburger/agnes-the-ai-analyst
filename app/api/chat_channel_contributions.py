@@ -1083,3 +1083,82 @@ def copy_contributions(channel_id: str, body: CopyContributionsBody, user: dict 
     )
     resolved = [_resolved(channel, row) for row in rows]
     return {"source": "server", "data": _views(resolved, user, member)}
+
+
+class SuggestItemIn(BaseModel):
+    kind: Kind
+    ref_id: str | None = Field(default=None, max_length=400)
+    tools: list[str] | None = Field(default=None, max_length=200)
+    body: str | None = Field(default=None, max_length=20_000)
+
+
+class GuardRailSuggestBody(BaseModel):
+    text: str | None = Field(default=None, max_length=4000)
+    markdown: str | None = Field(default=None, max_length=50_000)
+    channel_id: str | None = Field(default=None, max_length=200)
+    items: list[SuggestItemIn] | None = Field(default=None, max_length=20)
+    contribution_id: str | None = Field(default=None, max_length=200)
+
+
+class GuardRailSuggestionOut(BaseModel):
+    text: str
+    reason: str = ""
+    enforce: list[str] = Field(default_factory=list)
+    enforced: bool = False
+    library_id: str | None = None
+
+
+class GuardRailSuggestionsOut(BaseModel):
+    source: Literal["server"] = "server"
+    suggestions: list[GuardRailSuggestionOut]
+
+
+@router.post("/me/guard-rails/suggest", response_model=GuardRailSuggestionsOut)
+def suggest_guard_rails(body: GuardRailSuggestBody, user: dict = Depends(_person)) -> dict:
+    """ "Suggest guard rails with Agnes": up to 5 proposed guard rails (`text`, `reason`, `enforce`, `enforced`, `library_id` when it matches a library entry) for what you are sharing. Input: your own words (`text`) and/or an uploaded Markdown file's content (`markdown`), the items being shared (`items`, as in a batch) or one of your contributions (`contribution_id`, with `channel_id`). With `channel_id` the model also knows your role and what the channel accepts. Items are checked like a share before any model call (`422` with `index`). Nothing is saved; add the ones you want through `/me/guard-rails` or the item's guard rails. `409 llm_not_configured`, `502 llm_failed`, `422 suggestion_input_required`."""
+    from src.chat_channels import guard_rail_suggestions as gs
+
+    channel = None
+    member = None
+    contribution = None
+    current: list[str] = []
+    accepted: list[str] | None = None
+    if body.channel_id:
+        channel, member = _contributed_ctx(body.channel_id, user)
+        accepted = _accepted_kinds(chat_channel_contributions_repo().get_policy(body.channel_id))
+    if body.contribution_id:
+        if channel is None:
+            raise _error(422, "channel_id_required")
+        contribution = _one(channel, body.contribution_id)
+        if contribution["contributed_by_user_id"] != user["id"]:
+            raise _error(403, "contribution_not_yours")
+        current = [
+            r["text"]
+            for r in chat_channel_contributions_repo().guard_rails_for([contribution["id"]]).get(contribution["id"], [])
+        ]
+    try:
+        suggestions = gs.suggest(
+            user=user,
+            text=body.text,
+            markdown=body.markdown,
+            channel=channel,
+            role=member["role"] if member else None,
+            accepted_kinds=accepted,
+            items=[i.model_dump() for i in body.items or []],
+            contribution=contribution,
+            current_rails=current,
+        )
+    except gs.SuggestionError as exc:
+        raise _error(exc.status, exc.code, **exc.detail) from exc
+    log_safe(
+        user_id=user["id"],
+        action="guard_rail.suggest",
+        resource=f"chat_channel:{channel['id']}" if channel else f"user:{user['id']}",
+        params={
+            "items": len(body.items or []),
+            "contribution_id": body.contribution_id,
+            "suggestions": len(suggestions),
+            "markdown": bool(body.markdown),
+        },
+    )
+    return {"source": "server", "suggestions": suggestions}
