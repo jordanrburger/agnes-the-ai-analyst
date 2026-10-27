@@ -472,7 +472,7 @@ def session_budget_refusal(session_id: str, ttl_s: int) -> Optional[str]:
     agent_id = getattr(session, "agent_id", None) if session is not None else None
     if not agent_id:
         return None
-    agent_row = agents_repo().get_by_id(agent_id)
+    agent_row = agents_repo().get_by_id(agent_id, include_managed=True)
     if agent_row is None:
         return None
     if agent_row.get("token_budget_monthly") is not None:

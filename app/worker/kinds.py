@@ -1319,7 +1319,7 @@ def _toolset_for_run(payload: dict, chat_id: str) -> dict:
     from src.repositories import agents_repo
 
     try:
-        agent = agents_repo().get_by_id(payload.get("agent_id")) if payload.get("agent_id") else None
+        agent = agents_repo().get_by_id(payload.get("agent_id"), include_managed=True) if payload.get("agent_id") else None
         return snapshot_for_chat(chat_id, agent, payload.get("owner_user_id"), "api") or {}
     except Exception:
         logger.warning(

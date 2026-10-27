@@ -205,7 +205,7 @@ def pick_copy_id(spec: AgentSpec, borrower_user_id: str, artifact_id: str) -> st
     base = spec.base_id(borrower_user_id, artifact_id)
     for generation in range(10):
         candidate = base if generation == 0 else f"{base}-{generation}"
-        row = agents_repo().get_by_id(candidate)
+        row = agents_repo().get_by_id(candidate, include_managed=True)
         if row is None:
             return candidate
         if row.get("deleted_at") is None and row["owner_user_id"] == borrower_user_id:
@@ -220,7 +220,7 @@ def materialize(spec: AgentSpec, borrower_user_id: str, clone_id: str) -> None:
 
     repo = agents_repo()
     with allow_writes():
-        if repo.get_by_id(clone_id) is None:
+        if repo.get_by_id(clone_id, include_managed=True) is None:
             try:
                 repo.create(
                     id=clone_id,

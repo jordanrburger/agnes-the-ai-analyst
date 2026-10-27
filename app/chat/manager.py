@@ -660,7 +660,7 @@ def runner_model(agent_id: str | None) -> str:
     from app.instance_config import get_value
     from src.repositories import agents_repo
 
-    agent = agents_repo().get_by_id(agent_id) if agent_id else None
+    agent = agents_repo().get_by_id(agent_id, include_managed=True) if agent_id else None
     if agent and agent.get("deleted_at") is None:
         pinned = agent.get("model")
         if isinstance(pinned, str) and pinned.strip():
@@ -4187,7 +4187,7 @@ class ChatManager:
         try:
             from src.repositories import agents_repo
 
-            return agents_repo().get_by_id(agent_id)
+            return agents_repo().get_by_id(agent_id, include_managed=True)
         except Exception:
             logger.exception("agent row lookup failed for agent_id=%s — spawn continues without it", agent_id)
             return None

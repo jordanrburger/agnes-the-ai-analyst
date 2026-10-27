@@ -11,7 +11,6 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from src.agents_managed import is_managed
 from src.workflows import shared_agents
 from src.workflows.actions.common import binding_value, digest_of
 from src.workflows.engine.executors import ApprovalState, EffectPlan, StepContext
@@ -357,7 +356,7 @@ class WorkflowApprovalGate:
 
         repo = workflow_approvals_repo()
         runs = agent_runs_repo()
-        agent = agents_repo().get_by_id(row["approver_agent_id"])
+        agent = agents_repo().get_by_id(row["approver_agent_id"], include_managed=True)
         if agent is None:
             raise _Refused("the approver agent no longer exists")
         problem = _loan_problem(ctx, agent["id"])
@@ -565,7 +564,7 @@ def _agent_id(ctx: StepContext, binding: str) -> str | None:
     if value is None:
         return None
     agent = agents_repo().get_by_slug(ctx.owner_user_id, value)
-    return str(agent["id"]) if agent and not is_managed(agent["id"]) else None
+    return str(agent["id"]) if agent else None
 
 
 def item_view(row: Mapping[str, Any], context: Mapping[str, Any] | None) -> dict[str, Any]:

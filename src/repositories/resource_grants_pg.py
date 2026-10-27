@@ -360,6 +360,8 @@ class ResourceGrantsPgRepository:
         *,
         conn: Optional[Connection] = None,
     ) -> bool:
+        if resource_type == "agent":
+            assert_unmanaged(resource_id)
         """Create a grant if it does not already exist, and widen a
         membership-only row on the same key to ``scope`` when one is given.
         Returns True iff the grant row exists after the call (whether newly

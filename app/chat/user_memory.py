@@ -80,7 +80,7 @@ def _session(session_id: str) -> Any:
 def _agent(agent_id: str) -> dict[str, Any] | None:
     from src.repositories import agents_repo
 
-    return agents_repo().get_by_id(agent_id)
+    return agents_repo().get_by_id(agent_id, include_managed=True)
 
 
 _ORGANIZATION_MESSAGE = (

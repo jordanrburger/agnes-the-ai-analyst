@@ -288,7 +288,7 @@ def test_activation_copies_the_lent_agent_into_an_agent_of_the_borrower(lent_run
     from src.repositories import agents_repo, notifications_inbox_repo
 
     pin = _pins(lent_run)["cos"]
-    clone = agents_repo().get_by_id(pin["agent_id"])
+    clone = agents_repo().get_by_id(pin["agent_id"], include_managed=True)
     assert clone["owner_user_id"] == OWNER and clone["status"] == "ready"
     assert clone["system_prompt"] == LENDER_PROMPT and clone["slug"] == pin["slug"]
     assert pin["source_agent_id"] == "wfa-chief" and pin["lender_user_id"] == LENDER
@@ -379,7 +379,7 @@ def test_a_borrowed_step_agent_runs_as_a_copy_and_stops_with_the_loan(world, sha
     entry = activation["execution_snapshot"]["agents"]["assess"]
     assert entry["slug"] == "analyst" and entry["exec_slug"].startswith("borrowed-")
     assert entry["borrowed"]["lender_user_id"] == LENDER
-    clone = agents_repo().get_by_id(entry["agent_id"])
+    clone = agents_repo().get_by_id(entry["agent_id"], include_managed=True)
     assert clone["owner_user_id"] == OWNER and clone["system_prompt"] == LENDER_PROMPT
 
     run = _run(activation)
@@ -482,7 +482,7 @@ def test_another_workflow_cannot_bind_the_copy(lent_run, world):  # noqa: F811
     raw["bindings"]["other"] = {"agent": pin["slug"]}
     assert "managed_agent" in {issue.code for issue in workflows.validate(raw, owner_user_id=OWNER).errors}
     result, _ = rights.agent_rights(OWNER, pin["slug"])
-    assert result.code == "agent_managed"
+    assert result.code == "agent_missing"
 
     called: list[int] = []
     gate = A.WorkflowApprovalGate(runner=lambda action, agent: called.append(1) or A.Verdict(True, "fine"))
@@ -505,4 +505,4 @@ def test_one_copy_per_workflow_and_a_deleted_copy_is_made_again_on_activation(le
     _sql(world, "UPDATE agents SET deleted_at = CURRENT_TIMESTAMP WHERE id = :a", a=first)
     renewed = _activate(lent_run["artifact_id"])["pins"]["borrowed_agents"]["cos"]["agent_id"]
     assert renewed.startswith(first) and renewed != first
-    assert agents_repo().get_by_id(renewed)["deleted_at"] is None
+    assert agents_repo().get_by_id(renewed, include_managed=True)["deleted_at"] is None

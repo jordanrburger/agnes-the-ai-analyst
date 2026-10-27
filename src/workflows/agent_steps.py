@@ -250,7 +250,7 @@ class AgentStepExecutor:
         snapshot = (ctx.execution_snapshot.get("agents") or {}).get(ctx.step_name)
         if not isinstance(snapshot, Mapping) or not snapshot.get("agent_id"):
             return StepBlocked("this step has no activated agent snapshot")
-        agent = agents_repo().get_by_id(str(snapshot["agent_id"]))
+        agent = agents_repo().get_by_id(str(snapshot["agent_id"]), include_managed=True)
         if agent is None or agent.get("deleted_at") is not None:
             return StepBlocked("the step's agent no longer exists")
         if str(agent.get("owner_user_id")) != str(ctx.owner_user_id):
@@ -463,7 +463,7 @@ def step_launch_kwargs(context: Any) -> dict[str, Any]:
     if claim.agent_digest:
         from src.repositories import agents_repo
 
-        agent = agents_repo().get_by_id(claim.agent_id)
+        agent = agents_repo().get_by_id(claim.agent_id, include_managed=True)
         try:
             unchanged = agent is not None and current_agent_digest(agent) == claim.agent_digest
         except Exception as exc:
