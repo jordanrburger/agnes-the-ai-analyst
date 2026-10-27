@@ -103,7 +103,7 @@ from src.scheduler import (
 from src.source_access.refusals import refuse_unsupported_bigquery_path
 from src.sql_safe import is_safe_project_id as _is_safe_project_id
 from src.store_guardrails import review_marker
-from src.store_versions import safe_to_remove_whole_item
+from src.store_versions import review_quarantined, safe_to_remove_whole_item
 from src.wallet.networks import NETWORK_KEYS as WALLET_NETWORK_KEYS
 from src.wallet.settings import AUTHORIZATION_CEILING_ERROR, valid_authorization_ceiling
 
@@ -19261,9 +19261,11 @@ async def admin_override_store_submission(
     """Force-publish a previously-blocked submission.
 
     Flips the submission to ``status='overridden'`` and the linked
-    store_entities row to ``visibility_status='approved'``. Audit row
-    captures who, why, and the verdict that was overridden so the next
-    time this submission shows up, the trail is intact.
+    store_entities row to ``visibility_status='approved'``, except a
+    ``hidden`` row, which is Private and stays Private: the override clears
+    the verdict, it does not choose the audience. Audit row captures who,
+    why, and the verdict that was overridden so the next time this
+    submission shows up, the trail is intact.
     """
 
     subs = store_submissions_repo()
@@ -19289,7 +19291,19 @@ async def admin_override_store_submission(
 
     subs.set_override(submission_id, admin_user_id=user["id"], reason=body.reason)
     ents_repo = store_entities_repo()
-    ents_repo.set_visibility(entity_id, "approved")
+    from app.api.store import _current_access, _version_no_for_submission
+
+    entity_before = ents_repo.get(entity_id) or {}
+    publish = _current_access(entity_before) != "private"
+    overridden_n = _version_no_for_submission(entity_before, submission_id)
+    publish_after_promotion = (
+        publish
+        and overridden_n is not None
+        and overridden_n > int(entity_before.get("version_no") or 0)
+        and review_quarantined(entity_before, subs.list_for_entity(entity_id))
+    )
+    if publish and not publish_after_promotion:
+        ents_repo.set_visibility(entity_id, "approved")
 
     # Mirror the runner's deferred-promotion path. An override on a
     # v2+ edit/restore must promote the overridden version + swap the
@@ -19308,25 +19322,11 @@ async def admin_override_store_submission(
     # entry's n. The forward-only `target > current` guard then
     # skips the promote, leaving the entity stuck at v1. Surfaced
     # live on a development deployment.
-    from app.api.store import _version_no_for_submission
-
     target_version_no: int | None = _version_no_for_submission(
         entity_row,
         submission_id,
     )
-    # Forward-only: refuse to promote backwards. An admin overriding a
-    # stale v2 submission when v3 is already approved + live must NOT
-    # demote the live bundle back to v2's bytes. Override flips the
-    # row's status + visibility regardless; only the version-promote
-    # is gated. Forward (target > current) is the only motion the
-    # publish-gate model is designed to express.
     if target_version_no is not None and target_version_no > int(entity_row.get("version_no") or 0):
-        # Atomic helper: swap live bundle first, then update the DB.
-        # Eliminates the "DB promoted but live still on prior bytes"
-        # window. If the helper returns None (source missing / swap
-        # failed) the row's status + visibility are still flipped
-        # above — admin can re-trigger via /rescan once the bundle
-        # is recovered.
         from app.api.store import promote_to_version
 
         promoted_to = promote_to_version(
@@ -19338,6 +19338,8 @@ async def admin_override_store_submission(
             # Re-read after promotion so attribution picks up the
             # new version's name/type if a rename was bundled in.
             entity_row = ents_repo.get(entity_id) or entity_row
+            if publish_after_promotion:
+                ents_repo.set_visibility(entity_id, "approved")
     if target_version_no == 1:
         from app.api.store import add_for_author
 
@@ -19413,9 +19415,12 @@ async def admin_rescan_store_submission(
 
     Effects:
       * inline checks run sync; verdict written to ``inline_checks``
-      * on inline fail → ``status='blocked_inline'``, entity hidden
+      * on inline fail → ``status='blocked_inline'``, entity held at
+        ``pending`` (a ``hidden`` Private entity stays ``hidden``)
       * on inline pass → ``status='pending_llm'``, LLM call scheduled,
         entity visibility flipped to ``pending`` until verdict lands
+        (a ``hidden`` Private entity stays ``hidden``; the runner still
+        promotes the version when it passes)
       * audit_log entry recorded for both outcomes — admin sees the
         rescan in the detail-page activity timeline
       * audit row recorded
@@ -19423,6 +19428,11 @@ async def admin_rescan_store_submission(
     Requires the bundle to still be on disk. Inline-blocked submissions
     whose bundle was rolled back (no ``entity_id``) cannot be rescanned —
     nothing to scan.
+
+    Refused with 409 ``review_would_serve_blocked_bundle`` when the verdict
+    is what keeps a Private item's live bundle quarantined: the rescan would
+    reopen it to its owner and groups while the review runs. Override the
+    verdict, or have the owner upload a fixed version.
     """
     from app.api.store import (
         _plugin_dir,
@@ -19457,6 +19467,8 @@ async def admin_rescan_store_submission(
 
     review_token = _claim_review_slot(submission_id)
     try:
+        if entity:
+            _refuse_reopening_blocked_bundle(entity, submission_id, subs)
         return _rescan_under_claim(
             submission_id,
             sub=sub,
@@ -19473,6 +19485,24 @@ async def admin_rescan_store_submission(
     except BaseException:
         review_marker.clear(submission_id, review_token)
         raise
+
+
+def _refuse_reopening_blocked_bundle(entity: dict, submission_id: str, subs: Any) -> None:
+    from app.api.store import _current_access
+
+    if _current_access(entity) != "private":
+        return
+    history = subs.list_for_entity(entity["id"])
+    reviewing = [{**s, "status": "pending_llm"} if s.get("id") == submission_id else s for s in history]
+    if review_quarantined(entity, history) and not review_quarantined(entity, reviewing):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "review_would_serve_blocked_bundle",
+                "hint": "Review blocked the version this private item serves, so reviewing it again would serve "
+                "it while the review runs. Override the verdict, or ask the owner to upload a fixed version.",
+            },
+        )
 
 
 def _rescan_under_claim(
@@ -19506,16 +19536,18 @@ def _rescan_under_claim(
         type_=sub["type"],
         description=description,
     )
+    from app.api.store import _current_access
+
+    private = _current_access(ents.get(entity_id) or {}) == "private"
 
     if not inline.passed:
-        # Re-failed inline. Hide the entity (was approved or pending);
-        # admin can either fix the bundle (PUT to recreate) or override.
         subs.set_inline_result(
             submission_id,
             inline_checks=inline.to_response_dict(),
             status="blocked_inline",
         )
-        ents.set_visibility(entity_id, "hidden")
+        if not private:
+            ents.set_visibility(entity_id, "pending")
         audit_repo().log(
             user_id=user["id"],
             action="store.submission.rescan",
@@ -19541,10 +19573,9 @@ def _rescan_under_claim(
         inline_checks=inline.to_response_dict(),
         status=new_status,
     )
-    if hold_for_review:
-        ents.set_visibility(entity_id, "pending")
-    else:
-        ents.set_visibility(entity_id, "approved")
+    if not private:
+        ents.set_visibility(entity_id, "pending" if hold_for_review else "approved")
+    if not hold_for_review:
         # Guardrails explicitly disabled — immediately live. Promote
         # the rescanned submission's version forward (same atomic
         # helper the create / update / restore inline-promote paths
@@ -19623,6 +19654,9 @@ async def admin_retry_store_submission(
 
     Only valid when the original submission's plugin tree is still on
     disk — for inline-blocked rows the bundle was deleted at POST time.
+
+    Refused with 409 ``review_would_serve_blocked_bundle`` when the verdict
+    is what keeps a Private item's live bundle quarantined, as for rescan.
     """
     from app.api.store import (
         _plugin_dir,
@@ -19673,6 +19707,8 @@ async def admin_retry_store_submission(
 
     review_token = _claim_review_slot(submission_id)
     try:
+        if ent:
+            _refuse_reopening_blocked_bundle(ent, submission_id, subs)
         subs.update_status(submission_id, status="pending_llm")
         audit_repo().log(
             user_id=user["id"],
@@ -19730,11 +19766,6 @@ async def admin_delete_store_submission(
     # Within the bound the reach IS the item: a rejected first upload has no
     # other home to be removed from, and leaving it would strand the bundle on
     # disk with no queue row pointing at it.
-    #
-    # Removing a single version is deliberately not offered, and is not a gap
-    # this route should close: `_entity_review_blocked` treats ANY rejected
-    # submission row as a standing flag on the whole item, so an action that
-    # made one disappear would let a failed review be un-flagged.
     #
     # The cleanup is not open-coded here — it goes through
     # `app.api.store._purge_entity`, the same path the entity hard-delete

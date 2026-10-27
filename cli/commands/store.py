@@ -415,8 +415,11 @@ def entity_status(
     """Show the review-pipeline status of your uploaded entity.
 
     After `agnes store upload` the guardrail review runs asynchronously
-    server-side; the entity stays hidden (`visibility: pending`) until it
-    passes. Use `--wait` to block until the verdict lands. Exit codes:
+    server-side; an item shared with everyone stays hidden
+    (`visibility: pending`) until it passes. A Private item
+    (`visibility: hidden`) stays Private after it passes: only you and groups
+    it is shared with can install it; `agnes store update <id> --access
+    everyone` publishes it. Use `--wait` to block until the verdict lands. Exit codes:
     0 = live (approved/overridden), 1 = blocked or review error,
     2 = still pending (timeout with --wait, or non-terminal without).
 
