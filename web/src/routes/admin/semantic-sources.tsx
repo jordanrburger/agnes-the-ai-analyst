@@ -48,6 +48,7 @@ function SemanticSourcesRoute() {
   const [deleting, setDeleting] = useState<SemanticSource | null>(null)
   const [creating, setCreating] = useState(false)
   const [tokenFor, setTokenFor] = useState<SemanticSource | null>(null)
+  const [removingToken, setRemovingToken] = useState<SemanticSource | null>(null)
   const vaultToken = bootstrap.switches?.semantic_source_vault_token === true
   const [filter, setFilter] = useState('')
   const [writing, setWriting] = useState<readonly string[]>([])
@@ -112,10 +113,14 @@ function SemanticSourcesRoute() {
     mutationFn: (id: string) => client.clearSecret(id),
     onSuccess: () => {
       toast('Access token removed', 'success')
+      setRemovingToken(null)
       setTokenFor(null)
       return invalidate()
     },
-    onError: (e: Error) => toast('Could not remove the token: ' + e.message, 'error'),
+    onError: (e: Error) => {
+      toast('Could not remove the token: ' + e.message, 'error')
+      setRemovingToken(null)
+    },
   })
 
   const toggle = useMutation({
@@ -227,9 +232,24 @@ function SemanticSourcesRoute() {
       <SourceTokenPanel
         source={tokenFor}
         busy={tokenFor !== null && writing.includes(tokenTarget(tokenFor.id))}
+        saving={saveToken.isPending}
         onClose={() => setTokenFor(null)}
         onSave={(token) => tokenFor && saveToken.mutate({ id: tokenFor.id, token })}
-        onRemove={() => tokenFor && removeToken.mutate(tokenFor.id)}
+        onRemove={() => setRemovingToken(tokenFor)}
+      />
+      <ConfirmAction
+        open={removingToken !== null}
+        title="Remove the access token?"
+        body={
+          removingToken
+            ? `Private-repository sync for "${removingToken.name || removingToken.id}" stops working until a new token is set.`
+            : undefined
+        }
+        confirmLabel="Remove token"
+        busyLabel="Removing…"
+        busy={removeToken.isPending}
+        onCancel={() => setRemovingToken(null)}
+        onConfirm={() => removingToken && removeToken.mutate(removingToken.id)}
       />
       <ConfirmAction
         open={deleting !== null}

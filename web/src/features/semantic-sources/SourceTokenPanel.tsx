@@ -1,4 +1,4 @@
-import { Button, Label, PasswordInput } from '@keboola/design'
+import { Button, FormGroup, Label, PasswordInput } from '@keboola/design'
 import { useState } from 'react'
 import { SidePanel } from '../../patterns'
 import type { SemanticSource } from './types'
@@ -6,6 +6,7 @@ import type { SemanticSource } from './types'
 export interface SourceTokenPanelProps {
   source: SemanticSource | null
   busy: boolean
+  saving: boolean
   onClose: () => void
   onSave: (token: string) => void
   onRemove: () => void
@@ -14,6 +15,7 @@ export interface SourceTokenPanelProps {
 export function SourceTokenPanel({
   source,
   busy,
+  saving,
   onClose,
   onSave,
   onRemove,
@@ -50,29 +52,29 @@ export function SourceTokenPanel({
             onClick={() => onSave(token.trim())}
             disabled={busy || !token.trim()}
           >
-            {busy ? 'Saving…' : 'Save token'}
+            {saving ? 'Saving…' : 'Save token'}
           </Button>
         </>
       }
     >
-      <div>
+      <FormGroup>
         <Label htmlFor="source-token">Access token</Label>
         <PasswordInput
           id="source-token"
-          autoComplete="off"
+          autoComplete="new-password"
           value={token}
           disabled={busy}
           placeholder={stored ? 'Paste a new token to replace the stored one' : 'Paste the token'}
           onValueChange={setToken}
         />
-        <div>
+        <FormGroup.Help>
           {stored
             ? 'A token is stored for this source. It is never shown again.'
             : 'No token is stored for this source.'}{' '}
           It is encrypted and used for this source&apos;s clone ahead of any environment variable.
           Changing the repository host removes it.
-        </div>
-      </div>
+        </FormGroup.Help>
+      </FormGroup>
     </SidePanel>
   )
 }

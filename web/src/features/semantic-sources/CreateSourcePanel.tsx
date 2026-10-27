@@ -1,5 +1,6 @@
 import {
   Button,
+  FormGroup,
   Label,
   PasswordInput,
   Select,
@@ -205,23 +206,23 @@ export function CreateSourcePanel({
             />
           </div>
           {vaultToken && (
-            <div>
+            <FormGroup>
               <Label htmlFor="new-token">
                 Access token <span>(optional, private repos)</span>
               </Label>
               <PasswordInput
                 id="new-token"
-                autoComplete="off"
+                autoComplete="new-password"
                 value={token}
                 onValueChange={setToken}
                 placeholder="Paste the token"
               />
-              <div>Stored encrypted and never shown again.</div>
-            </div>
+              <FormGroup.Help>Stored encrypted and never shown again.</FormGroup.Help>
+            </FormGroup>
           )}
           <div>
             <Label htmlFor="new-token-env">
-              Token env var{' '}
+              Token environment variable{' '}
               <span>
                 {vaultToken
                   ? '(advanced, used when no token is stored)'

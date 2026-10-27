@@ -207,6 +207,36 @@ describe('SemanticSourcesPage', () => {
     expect(JSON.stringify(post?.body)).not.toContain('tok-123')
   })
 
+  it('asks before removing a stored token and removes it only on confirm', async () => {
+    mount(
+      {
+        'GET /api/admin/semantic-sources': () =>
+          json([{ ...GIT_SOURCE, secret_stored: true }, CONNECTION_SOURCE]),
+        'DELETE /api/admin/semantic-sources/s1/secret': () => new Response(null, { status: 204 }),
+      },
+      true,
+    )
+    await screen.findByText('Finance models')
+    await userEvent.click(
+      within(rowOf('Finance models')).getByRole('button', { name: 'Replace token' }),
+    )
+    const panel = await screen.findByRole('dialog', { name: 'Replace access token' })
+    await userEvent.click(within(panel).getByRole('button', { name: 'Remove token' }))
+    const confirm = await screen.findByRole('dialog', { name: 'Remove the access token?' })
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }))
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
+    await userEvent.click(within(panel).getByRole('button', { name: 'Remove token' }))
+    const again = await screen.findByRole('dialog', { name: 'Remove the access token?' })
+    await userEvent.click(within(again).getByRole('button', { name: 'Remove token' }))
+    await toastShown('Access token removed')
+    expect(
+      calls.some(
+        (c) => c.method === 'DELETE' && c.path === '/api/admin/semantic-sources/s1/secret',
+      ),
+    ).toBe(true)
+  })
+
   it('offers Set token on a git row only while the switch is on', async () => {
     const { unmount } = mount({}, true)
     await screen.findByText('Finance models')
