@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import uuid
@@ -10,6 +11,7 @@ from decimal import Decimal
 from typing import Any
 
 from src.workflows import rework as rework_rules
+from src.workflows import shared_agents
 from src.workflows.actions.common import binding_value, digest_of
 from src.workflows.approval_policy import parse_policy, uses_escalation
 from src.workflows.engine.executors import ApprovalSpec, ApprovalState, EffectPlan, StepContext
@@ -181,10 +183,10 @@ def approver_system(agent: Mapping[str, Any], escalation: bool = False) -> str:
 
 
 def approver_bound_usd(system: str, prompt: str, model: str) -> Decimal:
-    from src.llm_pricing import cost_usd
+    from src.llm_pricing import call_cost_usd
 
     tokens = len((system + prompt).encode("utf-8")) + APPROVER_FRAMING_TOKENS
-    return Decimal(str(cost_usd(model=model, input_tokens=tokens, output_tokens=APPROVER_MAX_TOKENS)))
+    return Decimal(str(call_cost_usd(model=model, input_tokens=tokens, output_tokens=APPROVER_MAX_TOKENS)))
 
 
 def priced_model(model: str) -> bool:
@@ -194,11 +196,11 @@ def priced_model(model: str) -> bool:
 
 
 def actual_cost_usd(model: str, usage: Mapping[str, int]) -> Decimal:
-    from src.llm_pricing import cost_usd
+    from src.llm_pricing import call_cost_usd
 
     return Decimal(
         str(
-            cost_usd(
+            call_cost_usd(
                 model=model,
                 input_tokens=int(usage.get("input_tokens", 0)),
                 output_tokens=int(usage.get("output_tokens", 0)),
@@ -278,9 +280,10 @@ def _pick(rows: list[dict[str, Any]], stage: int) -> dict[str, Any] | None:
 
 
 class _Refused(Exception):
-    def __init__(self, reason: str):
+    def __init__(self, reason: str, *, notify: bool = False):
         super().__init__(reason)
         self.reason = reason
+        self.notify = notify
 
 
 class WorkflowApprovalGate:
@@ -322,8 +325,15 @@ class WorkflowApprovalGate:
                 if row["state"] == "escalated":
                     row = self._open_escalated(ctx, invocation, spec, stage, row, now)
             except _Refused as exc:
+                if exc.notify:
+                    _loan_notice(ctx, exc.reason)
                 return ApprovalState("denied", detail={"reason": exc.reason})
             state = row["state"]
+            if state in ("approved", "consumed") and row.get("approver_agent_id"):
+                problem = _loan_problem(ctx, row["approver_agent_id"])
+                if problem:
+                    _loan_notice(ctx, problem)
+                    return ApprovalState("denied", detail={"reason": problem})
             if state == "denied":
                 return ApprovalState(
                     "denied",
@@ -375,9 +385,7 @@ class WorkflowApprovalGate:
         else:
             if not spec.approver_binding:
                 raise _Refused("an agent approval needs an approver agent: approval: agent($bindings.<name>)")
-            agent_id = _agent_id(ctx, spec.approver_binding)
-            if agent_id is None:
-                raise _Refused(f"the approver agent {spec.approver_binding!r} is not one of the owner's agents")
+            agent_id = _approver_agent_id(ctx, spec.approver_binding)
         try:
             row, _ = workflow_approvals_repo().request(
                 root_run_id=ctx.root_run_id,
@@ -410,8 +418,10 @@ class WorkflowApprovalGate:
             pin = pinned.get(spec.approver_binding) if spec.policy == "agent" and spec.approver_binding else None
             if not isinstance(pin, Mapping):
                 continue
-            agent = agents_repo().get_by_id(str(pin.get("agent_id")))
-            selected = _agent_id(ctx, spec.approver_binding)
+            agent = agents_repo().get_by_id(str(pin.get("agent_id")), include_managed=True)
+            selected = (_loan_pins(ctx).get(spec.approver_binding) or {}).get("agent_id") or _agent_id(
+                ctx, spec.approver_binding
+            )
             if (
                 agent is None
                 or agent.get("deleted_at") is not None
@@ -444,9 +454,12 @@ class WorkflowApprovalGate:
 
         repo = workflow_approvals_repo()
         runs = agent_runs_repo()
-        agent = agents_repo().get_by_id(row["approver_agent_id"])
+        agent = agents_repo().get_by_id(row["approver_agent_id"], include_managed=True)
         if agent is None:
             raise _Refused("the approver agent no longer exists")
+        problem = _loan_problem(ctx, agent["id"])
+        if problem:
+            raise _Refused(problem, notify=True)
         if row.get("approver_agent_run_id"):
             return self._resume(ctx, repo, runs, row, now, spec)
         asked = {**action, "escalation_allowed": True} if spec.offer_escalation or spec.escalate_person else action
@@ -562,6 +575,11 @@ class WorkflowApprovalGate:
     def _decide(
         self, ctx: StepContext, repo: Any, row: dict[str, Any], verdict: Verdict, run_id: str, spec: ApprovalSpec
     ) -> dict:
+        if verdict.allow:
+            problem = _loan_problem(ctx, row["approver_agent_id"])
+            if problem:
+                _loan_notice(ctx, problem)
+                verdict = Verdict(False, problem, verdict.usage)
         no_person = verdict.escalate and not spec.escalate_person
         reason = rework_rules.clean_reason(verdict.reason)
         if no_person:
@@ -619,6 +637,55 @@ def person_user_id(ctx: StepContext, binding: str) -> str | None:
     repo = users_repo()
     user = repo.get_by_id(value) or repo.get_by_email_ci(value)
     return str(user["id"]) if user else None
+
+
+def _loan_pins(ctx: StepContext) -> dict[str, Any]:
+    from src.repositories import workflow_activations_repo
+
+    activation = workflow_activations_repo().get(ctx.activation_id)
+    return ((activation or {}).get("pins") or {}).get("borrowed_agents") or {}
+
+
+def _approver_agent_id(ctx: StepContext, binding: str) -> str:
+    pin = _loan_pins(ctx).get(binding)
+    if pin is not None:
+        problem = shared_agents.borrow_problem(pin)
+        if problem:
+            raise _Refused(problem, notify=True)
+        return str(pin["agent_id"])
+    owner_ref = (ctx.bindings.get(binding) or {}).get("owner")
+    if isinstance(owner_ref, str) and owner_ref.startswith("$bindings."):
+        lender = person_user_id(ctx, owner_ref.split(".", 1)[1])
+        if lender is None or lender != ctx.owner_user_id:
+            raise _Refused(f"the approver agent {binding!r} was not lent to this workflow when it was activated")
+    agent_id = _agent_id(ctx, binding)
+    if agent_id is None:
+        raise _Refused(f"the approver agent {binding!r} is not one of the owner's agents")
+    return agent_id
+
+
+def _loan_problem(ctx: StepContext, agent_id: str) -> str | None:
+    pin = next((p for p in _loan_pins(ctx).values() if p.get("agent_id") == agent_id), None)
+    if pin is None:
+        return None
+    return shared_agents.borrow_problem(pin)
+
+
+def _loan_notice(ctx: StepContext, reason: str) -> None:
+    try:
+        from src.repositories import notifications_inbox_repo
+
+        notifications_inbox_repo().add(
+            user_id=ctx.owner_user_id,
+            kind="workflow_agent_loan_ended",
+            title="A lent approver agent stopped a workflow action",
+            body=reason[:MAX_REASON_CHARS],
+            event_key=f"workflow-loan:{ctx.activation_id}:{hashlib.sha256(reason.encode()).hexdigest()[:16]}",
+            target_type="artifact",
+            target_id=ctx.artifact_id,
+        )
+    except Exception:
+        logger.warning("the owner could not be told about a lent approver agent problem", exc_info=True)
 
 
 def _agent_id(ctx: StepContext, binding: str) -> str | None:

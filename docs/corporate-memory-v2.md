@@ -74,8 +74,12 @@ corporate_memory_v2:
   proposal that meets the policy without a person (see
   [Memory checks](#memory-checks-m4)). Only the memory checks set `verified`,
   so under `auto` a proposal no check has verified still waits for a person. A
-  `retire`, a conflict, a directive finding, or a proposal not naming exactly
-  one domain is routed to `review` under `auto` too. So is an `update` the
+  `retire`, a directive finding, or a proposal not naming exactly one domain is
+  routed to `review` under `auto` too, and so is a conflict, except on the
+  owner path: a `verified` conflict that names one domain, reaches everyone and
+  whose newer statement is the confirmed own words of a Decision Owner of every
+  contradicted item's domain and of the proposal's own domain
+  (`src/corporate_memory/conflict_owner.py`, `policy._owner_resolves`). So is an `update` the
   improvement agent wrote before it filed contradictions as `resolve_conflict`
   (one without `conflict_aware` in its payload): it may be a contradiction, so
   it always waits for a person, on the trusted-upstream path as well.
@@ -238,8 +242,8 @@ The model then picks one of six actions:
   person to settle. The proposal targets the contradicted item and carries the
   signal's statement and evidence; approving it gives the item that statement
   and retires any other item making the same claim (`conflict_item_ids`),
-  rejecting it keeps the item. It is never applied automatically, and a single
-  contradicted item is enough;
+  rejecting it keeps the item. It applies automatically only on the owner path
+  described under `approval_policy`, and a single contradicted item is enough;
 - `attach` — added support for a proposal that is already open;
 - `no_change` — nothing is worth proposing.
 
@@ -998,7 +1002,18 @@ attempt's error names its cause: `turn_failed` (with the engine's error kind
 when it reported one, as in `turn_failed:engine_error`), `timeout`,
 `concurrency_cap`, or `chat_limit` when a sending limit refused the turn (the
 message length, the conversation's token budget or the sender's rate), never
-`budget_exhausted`, which only the check budget sets. A
+`budget_exhausted`, which only the check budget sets.
+
+An attempt refused a sandbox because the host is full (`sandbox_full`: the
+docker provider's `chat.docker_max_total_sandboxes` is reached and no paused
+sandbox can be freed) is not an error. Its position waits 15 seconds and tries
+again, until the tick's time or the budget runs out. The refusal is recorded on
+the attempt, but it does not count toward the two errors that lose a position,
+it does not hold back budget, and the review page does not list it as a failed
+attempt. With `check_parallel_attempts` above the host's sandbox limit, the
+extra attempts therefore queue rather than fail. When concurrent spawns find
+the host full, they free paused sandboxes one at a time, so each frees a
+different one. A
 proposal has one to four checks (up to two drafted and up to two regression
 checks), so with `check_runs_per_arm: 3` its evaluation is 6 to 24 attempts;
 an explicit capture's proposal then finishes in a few rounds of parallel

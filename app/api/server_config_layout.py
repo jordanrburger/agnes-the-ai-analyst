@@ -2087,6 +2087,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets people write, validate and list workflows: processes in a declarative language stored as "
         "Artifacts. Needs Artifacts. Off by default.",
     },
+    "features.workflow_shared_agents": {
+        "label": "Other people's agents in workflows",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets a person lend an agent to run or approve steps of a workflow; the workflow's owner runs a copy "
+        "under their own account. Needs Agentic workflows. Off by default.",
+    },
     "features.workflow_data_reads": {
         "label": "Data for workflow agents",
         "area": "server",
@@ -3133,6 +3141,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Shares collections an admin creates with everyone when they "
         "are made. Off by default. It can still be revoked per "
         "collection.",
+    },
+    "features.library_xlsm_and_visio": {
+        "label": "Accept .xlsm workbooks and Visio diagrams",
+        "area": "knowledge",
+        "group": "Library",
+        "tier": "advanced",
+        "help": "The Library takes macro-enabled Excel workbooks (.xlsm), loaded as tables with macros never "
+        "run, and Visio diagrams (.vsdx), indexed as their shape text and connections. Off by default.",
+        "control": "toggle",
     },
     "library.rail_bands": {
         "label": "Show Library sections in sidebar",
@@ -4490,8 +4507,9 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Corporate memory",
         "tier": "advanced",
-        "help": "Removals and conflicts always wait for a person. Automatic approval applies "
-        "nothing yet, because the memory checks it relies on aren't built.",
+        "help": "Automatic approval applies a new or changed item once its memory check verifies it and enough "
+        "people agree, and settles a verified conflict only when its decision owner stated the newer version themselves. "
+        "Removals and every other conflict wait for a person.",
         "option_labels": {
             "review": ["A person reviews each one", ""],
             "auto": ["Automatic when enough people agree", ""],

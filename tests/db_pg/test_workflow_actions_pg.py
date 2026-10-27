@@ -437,7 +437,6 @@ def _client(monkeypatch, user_id: str):
     from app.auth.dependencies import get_current_user
 
     monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: True)
-    monkeypatch.setattr("app.api.workflows.get_agent_workflows_enabled", lambda: True)
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_current_user] = lambda: {"id": user_id, "email": f"{user_id}@example.com"}
@@ -470,11 +469,11 @@ def test_the_decision_route_refuses_tokens_a_changed_content_and_the_wrong_perso
 
 
 def test_the_approver_cost_bound_counts_every_byte_and_settles_actual_usage(running, switch_on):
-    from src.llm_pricing import cost_usd
+    from src.llm_pricing import call_cost_usd
 
     system, prompt = A.APPROVER_POLICY_TEXT, "a1b2c3d4" * 4000
     bound = A.approver_bound_usd(system, prompt, "claude-haiku-4-5-20251001")
-    floor = cost_usd(
+    floor = call_cost_usd(
         model="claude-haiku-4-5-20251001",
         input_tokens=len((system + prompt).encode()),
         output_tokens=A.APPROVER_MAX_TOKENS,

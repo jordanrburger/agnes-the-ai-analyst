@@ -8,7 +8,7 @@ from typing import Any
 from src.workflows import consents as consent_rules
 from src.workflows import contracts as contract_registry
 from src.workflows import definition_view as view
-from src.workflows import rights
+from src.workflows import rights, shared_agents
 
 logger = logging.getLogger(__name__)
 
@@ -320,10 +320,18 @@ def _check_agent(
     if snapshot is None or step is None or snapshot.get("slug") != op.agent_slug or step.slug != op.agent_slug:
         gate.refuse("agent_not_activated", f"agent {op.agent_slug} was not activated for step {op.step}")
         return {}
-    result, agent = rights.agent_rights(owner, op.agent_slug)
+    result, agent = rights.agent_rights(
+        owner, snapshot.get("exec_slug") or op.agent_slug, allow_managed=bool(snapshot.get("exec_slug"))
+    )
     if not result.ok or agent is None:
         gate.refuse(result.code, result.message)
         return {}
+    borrowed = snapshot.get("borrowed")
+    if borrowed:
+        problem = shared_agents.borrow_problem(borrowed)
+        if problem:
+            gate.refuse("agent_loan_ended", problem)
+            return {}
     if agent["id"] != snapshot.get("agent_id") or rights.agent_digest(agent) != snapshot.get("agent_digest"):
         gate.refuse(
             "agent_changed",
@@ -498,6 +506,7 @@ def claim_check(conn: Any, inv: Any) -> None:
         ).first()
         if live is None:
             raise AuthorityRevoked("the consent was revoked or has expired")
+    _borrowed_approvers_check(conn, inv, pins)
     if contract.credential_source != "owner_service":
         source_id = (pins.get("connections") or {}).get(rights.norm_connection(contract.provider))
         source = (
@@ -564,7 +573,40 @@ def claim_check(conn: Any, inv: Any) -> None:
                 or str(agent["status"] or "draft") != "ready"
                 or paused is not None
                 or agent["owner_user_id"] != head["owner_user_id"]
-                or agent["slug"] != snap.get("slug")
+                or agent["slug"] != (snap.get("exec_slug") or snap.get("slug"))
                 or rights.agent_digest(dict(agent)) != snap["agent_digest"]
             ):
                 raise AuthorityRevoked(f"agent {snap.get('slug')} changed, was paused or is gone")
+            borrowed = snap.get("borrowed")
+            if borrowed:
+                problem = shared_agents.borrow_problem(borrowed, conn)
+                if problem:
+                    raise AuthorityRevoked(problem)
+
+
+def _borrowed_approvers_check(conn: Any, inv: Any, pins: dict[str, Any]) -> None:
+    from sqlalchemy import text
+
+    from src.workflows.errors import AuthorityRevoked
+
+    borrowed = {p["agent_id"]: p for p in (pins.get("borrowed_agents") or {}).values()}
+    if not borrowed:
+        return
+    agent_ids = (
+        conn.execute(
+            text(
+                "SELECT DISTINCT approver_agent_id FROM workflow_approvals WHERE invocation_id = :i "
+                "AND approver_agent_id IS NOT NULL AND state IN ('approved', 'consumed')"
+            ),
+            {"i": inv["id"]},
+        )
+        .scalars()
+        .all()
+    )
+    for agent_id in agent_ids:
+        pin = borrowed.get(agent_id)
+        if pin is None:
+            continue
+        problem = shared_agents.borrow_problem(pin, conn)
+        if problem:
+            raise AuthorityRevoked(problem)

@@ -2399,6 +2399,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="workflow_shared_agents",
+        purpose="rollout",
+        issue=5670,
+        introduced="2026-10-27",
+        config_keys=("features", "workflow_shared_agents"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Other people's agents in workflows: a person can lend one of their agents, by their own consent, "
+            "to run or approve named steps of one workflow. Activation copies the agent into an agent of the "
+            "workflow's owner, which runs under the owner's account and budget. Needs agent_workflows. Off "
+            "by default. Off: a workflow that uses another person's agent is not ready and its steps and "
+            "approvals stop. Read on every call."
+        ),
+    ),
+    Switch(
         name="workflow_data_reads",
         purpose="rollout",
         issue=5670,
@@ -3015,6 +3035,25 @@ SWITCHES: tuple[Switch, ...] = (
             "questions in their domains read-only; and a curator of one domain a proposal names can co-sign "
             'it ("Looks right for Sales") while an admin keeps the decision. Off: none of these, as before. '
             "Live, read on every call."
+        ),
+    ),
+    Switch(
+        name="library_xlsm_and_visio",
+        purpose="rollout",
+        issue=5791,
+        introduced="2026-10-27",
+        config_keys=("features", "library_xlsm_and_visio"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Library accepts macro-enabled Excel workbooks (.xlsm) and Visio diagrams (.vsdx). An .xlsm "
+            "becomes a queryable table per sheet like an .xlsx (its macros are never run); a .vsdx is indexed "
+            "as the text on each page's shapes plus the connections between them, so it can be searched and "
+            "cited. Off: both are refused at upload as before. Live, read on every upload."
         ),
     ),
 )

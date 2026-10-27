@@ -1194,6 +1194,15 @@ def _run_agent_response(payload: dict) -> dict:
     """
     import asyncio
 
+    from src.workflows.agent_claims import assert_managed_session_allowed
+
+    assert_managed_session_allowed(payload.get("agent_id"), payload.get("workflow_step"))
+    if payload.get("mode") == "continue" and payload.get("chat_id"):
+        from src.repositories import chat_session_repo
+        from src.workflows.agent_claims import assert_session_may_use_agent
+
+        assert_session_may_use_agent(chat_session_repo().get_session(payload["chat_id"]))
+
     from app.chat.manager import ConcurrencyCapHit, get_current_chat_loop, get_current_chat_manager
 
     manager = get_current_chat_manager()
@@ -1319,7 +1328,7 @@ def _toolset_for_run(payload: dict, chat_id: str) -> dict:
     from src.repositories import agents_repo
 
     try:
-        agent = agents_repo().get_by_id(payload.get("agent_id")) if payload.get("agent_id") else None
+        agent = agents_repo().get_by_id(payload.get("agent_id"), include_managed=True) if payload.get("agent_id") else None
         return snapshot_for_chat(chat_id, agent, payload.get("owner_user_id"), "api") or {}
     except Exception:
         logger.warning(

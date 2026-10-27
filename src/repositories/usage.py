@@ -138,7 +138,11 @@ _TOKEN_GROUPS = """
         SUM(input_tokens),
         SUM(output_tokens),
         SUM(cache_read_tokens),
-        SUM(cache_creation_tokens)
+        SUM(cache_creation_tokens),
+        SUM(long_prompt_input_tokens),
+        SUM(long_prompt_output_tokens),
+        SUM(long_prompt_cache_read_tokens),
+        SUM(long_prompt_cache_creation_tokens)
     FROM token_groups
     GROUP BY user_id, session, day, model, basis
     ORDER BY user_id, session, day, basis, model
@@ -158,6 +162,12 @@ def _token_group_rows(rows: Sequence) -> list[dict]:
             "output": int(r[7] or 0),
             "cache_read": int(r[8] or 0),
             "cache_creation": int(r[9] or 0),
+            "long_prompt": {
+                "input": int(r[10] or 0),
+                "output": int(r[11] or 0),
+                "cache_read": int(r[12] or 0),
+                "cache_creation": int(r[13] or 0),
+            },
         }
         for r in rows
     ]
@@ -299,7 +309,11 @@ class UsageRepository:
                 CASE WHEN priced THEN input_tokens ELSE 0 END AS input_tokens,
                 CASE WHEN priced THEN output_tokens ELSE 0 END AS output_tokens,
                 CASE WHEN priced THEN cache_read_tokens ELSE 0 END AS cache_read_tokens,
-                CASE WHEN priced THEN cache_creation_tokens ELSE 0 END AS cache_creation_tokens
+                CASE WHEN priced THEN cache_creation_tokens ELSE 0 END AS cache_creation_tokens,
+                0 AS long_prompt_input_tokens,
+                0 AS long_prompt_output_tokens,
+                0 AS long_prompt_cache_read_tokens,
+                0 AS long_prompt_cache_creation_tokens
             FROM span_days
         ),
         {active},
@@ -1171,6 +1185,9 @@ class UsageRepository:
                 "cache_read_tokens": int(r[4] or 0),
                 "cache_creation_tokens": int(r[5] or 0),
                 "measured_sessions": int(r[6] or 0),
+                "long_prompt": dict.fromkeys(
+                    ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens"), 0
+                ),
             }
             for r in rows
         ]

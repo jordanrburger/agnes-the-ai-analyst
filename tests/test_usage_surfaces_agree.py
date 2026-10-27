@@ -38,7 +38,7 @@ from connectors.internal.registry import (
     ensure_internal_tables_registered,
 )
 from src.db import get_system_db
-from src.llm_pricing import cost_usd
+from src.llm_pricing import aggregate_cost_usd
 from src.repositories import data_packages_repo
 
 ANALYST_ID = "analyst1"
@@ -58,7 +58,7 @@ _SESSIONS = [
 #: sessions and nothing of the viewer's.
 EXPECTED = {"input": 107, "output": 211, "cache_read": 313, "cache_creation": 57}
 EXPECTED_TOTAL = sum(EXPECTED.values())
-EXPECTED_COST = cost_usd(
+EXPECTED_COST = aggregate_cost_usd(
     model=MODEL,
     input_tokens=EXPECTED["input"],
     output_tokens=EXPECTED["output"],

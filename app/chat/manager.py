@@ -118,7 +118,7 @@ from app.services.journey import mark_journey_by_email
 from src.agent_runs import COMPLETION_UNVERIFIED, COMPLETIONS, completion_verified, summarize_answer
 from src.artifacts import action_dispatch
 from src.audit_helpers import log_safe
-from src.llm_pricing import cost_usd
+from src.llm_pricing import aggregate_cost_usd
 from src.observability import otel as _otel
 from src.product_events import emit as product_events
 from src.product_events.schema import client_kind_for_surface
@@ -660,7 +660,7 @@ def runner_model(agent_id: str | None) -> str:
     from app.instance_config import get_value
     from src.repositories import agents_repo
 
-    agent = agents_repo().get_by_id(agent_id) if agent_id else None
+    agent = agents_repo().get_by_id(agent_id, include_managed=True) if agent_id else None
     if agent and agent.get("deleted_at") is None:
         pinned = agent.get("model")
         if isinstance(pinned, str) and pinned.strip():
@@ -1669,6 +1669,7 @@ class ChatManager:
         # which bounds worst-case memory instead of chasing full
         # eviction-time safety with no clean way to prove it.
         self._session_locks: OrderedDict[str, asyncio.Lock] = OrderedDict()
+        self._reclaim_lock = asyncio.Lock()
         # TEAG-214 Devin finding ("Concurrent resumes exceed conversation
         # cap"): _enforce_concurrency_cap_on_resume's own check-then-act was
         # racy across two DIFFERENT chat_ids of the same user — a per-chat_id
@@ -2228,7 +2229,7 @@ class ChatManager:
                     "cache_creation_tokens": int(frame.get("cache_creation_tokens") or 0),
                 }
                 cost = round(
-                    cost_usd(
+                    aggregate_cost_usd(
                         model=frame.get("model"),
                         input_tokens=usage["input_tokens"],
                         output_tokens=usage["output_tokens"],
@@ -3104,6 +3105,9 @@ class ChatManager:
             await asyncio.to_thread(assert_email_may_use, user_email, agent_id)
         if not self._config.enabled:
             raise RuntimeError("chat.enabled is false")
+        from src.workflows.agent_claims import assert_managed_session_allowed
+
+        assert_managed_session_allowed(agent_id, profile_context_json)
         self._refuse_if_shutting_down("create a session")
         # intentional: no await between SELECT and INSERT — Slack uniqueness without DB partial unique index
         if surface == Surface.SLACK_DM and slack_channel_id:
@@ -4179,7 +4183,7 @@ class ChatManager:
             stamp_frame(live.chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight, "heartbeat": True})
         )
 
-    def _load_agent_row(self, agent_id: str | None) -> dict | None:
+    def _load_agent_row(self, agent_id: str | None, session: Any = None) -> dict | None:
         """Best-effort load of an `agents` row for spawn-time profile
         resolution (Task 7). Returns ``None`` on a missing id, a missing
         row, or any repo error — a lookup failure must never block a chat
@@ -4187,10 +4191,13 @@ class ChatManager:
         profile behavior and no scope snapshot is recorded."""
         if not agent_id:
             return None
+        from src.workflows.agent_claims import assert_session_may_use_agent
+
+        assert_session_may_use_agent(session)
         try:
             from src.repositories import agents_repo
 
-            return agents_repo().get_by_id(agent_id)
+            return agents_repo().get_by_id(agent_id, include_managed=True)
         except Exception:
             logger.exception("agent row lookup failed for agent_id=%s — spawn continues without it", agent_id)
             return None
@@ -4324,7 +4331,7 @@ class ChatManager:
         if step_claim is not None:
             text = (step_claim.instructions or "").strip()
         else:
-            agent_row = self._load_agent_row(session.agent_id)
+            agent_row = self._load_agent_row(session.agent_id, session)
             text = resolve_agent_instructions(agent_row).text.strip() if agent_row else ""
         if not text:
             return ACTION_MODE_CLAUDE_MD
@@ -4514,7 +4521,7 @@ class ChatManager:
         """
 
         chat_id = session.id
-        agent_row = self._load_agent_row(session.agent_id)
+        agent_row = self._load_agent_row(session.agent_id, session)
         companion: CompanionResolution | None = None
         channel_seat = bool(getattr(session, "channel_thread_id", None))
         if session.is_co_session:
@@ -5520,7 +5527,7 @@ class ChatManager:
             and not is_action_mode_session(session)
             and getattr(self._provider, "provides_own_credentials", False) is not True
         ):
-            agent_row = self._load_agent_row(session.agent_id)
+            agent_row = self._load_agent_row(session.agent_id, session)
             companion_prof = self._resolve_native_persona(session, agent_row)
         if await self._durable.prepare(session.id) is not None:
             refreshed = self._repo.get_session(session.id)
@@ -11453,6 +11460,10 @@ class ChatManager:
 
         Returns True when a slot was actually freed. Never raises.
         """
+        async with self._reclaim_lock:
+            return await self._reclaim_oldest_paused_sandbox()
+
+    async def _reclaim_oldest_paused_sandbox(self) -> bool:
         try:
             paused = self._repo.list_paused_sessions(paused_before=datetime.now(UTC))
         except Exception:
@@ -12143,7 +12154,7 @@ def daily_spend_usd(repo: ChatRepository, sender: str) -> float:
     # ChatManager._record_daily_tokens), priced here at the plain input rate
     # rather than 1.25x: the counter keeps one in-bucket, so the small
     # under-price is stated rather than hidden.
-    return cost_usd(
+    return aggregate_cost_usd(
         model=None,
         input_tokens=tokens_in,
         output_tokens=tokens_out,

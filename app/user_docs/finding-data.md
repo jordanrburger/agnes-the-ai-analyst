@@ -152,6 +152,8 @@ Some collections from a connected source keep their facts at several access leve
 
 A spreadsheet or CSV file uploaded to a collection becomes a table you can query. The person who uploaded the file, anyone the collection is shared with, and anyone who gets a data package holding the table can query it under the name the catalog shows for it, in the chat, over MCP or with `agnes query`. Access policies apply to it like to any other table. Upload it in the [Library](/library): **Add**, then **Upload files** (on the Files tab it is a button of its own). It starts private to you: share the collection, or ask an admin to add the table to a data package. On an instance that shares admin uploads automatically, an admin's upload starts shared with Everyone.
 
+Where an admin has turned on macro-enabled workbooks and Visio diagrams, the Library also takes `.xlsm` and `.vsdx` files. An `.xlsm` becomes one table per sheet, like an `.xlsx`; its macros never run. A `.vsdx` is read as text, page by page: the text in each shape and the connections between shapes, so search and the agent can find and cite a diagram. Elsewhere both are refused at upload.
+
 ## When a table is missing
 
 If you can't find the data you expected, work through these steps:

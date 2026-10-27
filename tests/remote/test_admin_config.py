@@ -77,6 +77,7 @@ EXCLUDED_FROM_SWEEP = {
     "workflow_data_reads": "gates workflow actions that only run inside an activated workflow, which the shared instance has none of",
     "workflow_jira_actions": "adds no route and needs a connected Atlassian source; its effects are covered by the workflow unit tests",
     "inprocess_llm_runtime": "changes the client every server-side LLM call runs through while the other tests make them",
+    "library_xlsm_and_visio": "adds no route; it only widens which file types a Library upload accepts",
 }
 
 
@@ -265,6 +266,7 @@ SWEEP: dict[str, SweptFlag] = {
         (StatusProbe("analyst_a", "/api/workflows/{slug_prefix}none", (404,), (404,), off_code="feature_disabled"),),
         surface_needs_on=("artifacts",),
     ),
+    "workflow_shared_agents": SweptFlag(("features", "workflow_shared_agents"), surface_needs_on=("agent_workflows",)),
     "agnes_features": SweptFlag(
         ("features", "agnes_features"),
         (StatusProbe("analyst_a", "/api/agnes-features", (404,), (200,)),),

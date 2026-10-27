@@ -8,7 +8,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from scripts.bench_memory.run import ALL_ARMS, E2E_ARM, NOTEBOOK_ARMS, _segment, latest, read_jsonl
+from scripts.bench_memory.run import ALL_ARMS, E2E_ARMS, NOTEBOOK_ARMS, _segment, latest, read_jsonl
 
 SHEET = "sheet.csv"
 KEY = "key.jsonl"
@@ -24,8 +24,8 @@ def _current_notebook(run_dir: Path, arm: str, row: dict[str, Any]) -> str | Non
 def _current(run_dir: Path, arm: str, row: dict[str, Any]) -> bool:
     if arm in NOTEBOOK_ARMS:
         return row.get("notebook_id") == _current_notebook(run_dir, arm, row)
-    if arm == E2E_ARM:
-        return row.get("notebook_id") == _current_notebook(run_dir, "b1", row)
+    if arm in E2E_ARMS:
+        return row.get("notebook_id") == _current_notebook(run_dir, E2E_ARMS[arm], row)
     return True
 
 

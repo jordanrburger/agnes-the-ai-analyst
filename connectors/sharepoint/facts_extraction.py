@@ -3292,7 +3292,7 @@ class _Report:
         pass (where it is simply unused), the same "resolved regardless of
         whether it matters" posture ``transport`` already takes.
         """
-        from src.llm_pricing import cost_usd
+        from src.llm_pricing import aggregate_cost_usd
 
         elapsed = max(time.monotonic() - self.started, 1e-6)
         priced = dict(usage)
@@ -3302,13 +3302,13 @@ class _Report:
             field: int(usage.get(field, 0)) - int(batch_usage.get(field, 0))
             for field in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
         }
-        cost = cost_usd(
+        cost = aggregate_cost_usd(
             model=model,
             input_tokens=sync_portion["input_tokens"],
             output_tokens=sync_portion["output_tokens"],
             cache_read_tokens=sync_portion["cache_read_input_tokens"],
             cache_creation_tokens=sync_portion["cache_creation_input_tokens"],
-        ) + cost_usd(
+        ) + aggregate_cost_usd(
             model=model,
             input_tokens=batch_usage.get("input_tokens", 0),
             output_tokens=batch_usage.get("output_tokens", 0),

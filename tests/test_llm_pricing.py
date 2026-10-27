@@ -15,8 +15,9 @@ from src.llm_pricing import (
     CACHE_WRITE_MULTIPLIER,
     DEFAULT_PRICE,
     PRICES,
+    aggregate_cost_usd,
     budget_tokens,
-    cost_usd,
+    call_cost_usd,
     resolve_price,
 )
 
@@ -70,29 +71,29 @@ class TestResolvePrice:
 
 class TestCostUsd:
     def test_uncached_input_and_output(self):
-        assert cost_usd(model="claude-sonnet-5", input_tokens=1_000_000) == 2.0
-        assert cost_usd(model="claude-sonnet-5", output_tokens=1_000_000) == 10.0
+        assert call_cost_usd(model="claude-sonnet-5", input_tokens=1_000_000) == 2.0
+        assert call_cost_usd(model="claude-sonnet-5", output_tokens=1_000_000) == 10.0
 
     def test_cached_read_is_a_tenth_of_input_not_full_input(self):
         """The single most consequential line in this module: the term a
         hand-built cost model is most likely to overcharge by ~10x."""
-        full = cost_usd(model="claude-sonnet-5", input_tokens=1_000_000)
-        cached = cost_usd(model="claude-sonnet-5", cache_read_tokens=1_000_000)
+        full = call_cost_usd(model="claude-sonnet-5", input_tokens=1_000_000)
+        cached = call_cost_usd(model="claude-sonnet-5", cache_read_tokens=1_000_000)
         assert cached == full * CACHE_READ_MULTIPLIER
 
     def test_cache_write_is_a_premium_over_input(self):
-        full = cost_usd(model="claude-opus-5", input_tokens=1_000_000)
-        written = cost_usd(model="claude-opus-5", cache_creation_tokens=1_000_000)
+        full = call_cost_usd(model="claude-opus-5", input_tokens=1_000_000)
+        written = call_cost_usd(model="claude-opus-5", cache_creation_tokens=1_000_000)
         assert written == full * CACHE_WRITE_MULTIPLIER
 
     def test_terms_are_additive_and_not_double_counted(self):
         """`input_tokens` is UNCACHED input (the Anthropic field semantics),
         so the four terms sum — a cached token must never be billed twice."""
         parts = sum(
-            cost_usd(model="claude-sonnet-5", **{k: 1000})
+            call_cost_usd(model="claude-sonnet-5", **{k: 1000})
             for k in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
         )
-        combined = cost_usd(
+        combined = call_cost_usd(
             model="claude-sonnet-5",
             input_tokens=1000,
             output_tokens=1000,
@@ -102,12 +103,12 @@ class TestCostUsd:
         assert combined == parts
 
     def test_zero_tokens_costs_nothing(self):
-        assert cost_usd(model="claude-opus-5") == 0.0
+        assert call_cost_usd(model="claude-opus-5") == 0.0
 
     def test_a_cheaper_model_costs_less_for_identical_usage(self):
         usage = dict(input_tokens=500_000, output_tokens=100_000, cache_read_tokens=9_000_000)
-        assert cost_usd(model="claude-haiku-4-5", **usage) < cost_usd(model="claude-sonnet-5", **usage)
-        assert cost_usd(model="claude-sonnet-5", **usage) < cost_usd(model="claude-opus-5", **usage)
+        assert call_cost_usd(model="claude-haiku-4-5", **usage) < call_cost_usd(model="claude-sonnet-5", **usage)
+        assert call_cost_usd(model="claude-sonnet-5", **usage) < call_cost_usd(model="claude-opus-5", **usage)
 
     def test_batch_is_half_the_synchronous_price(self):
         """The Anthropic Batches API prices every token term at 50% —
@@ -118,21 +119,31 @@ class TestCostUsd:
             cache_read_tokens=1_000_000,
             cache_creation_tokens=1_000_000,
         )
-        sync = cost_usd(model="claude-sonnet-5", **usage)
-        batch = cost_usd(model="claude-sonnet-5", batch=True, **usage)
+        sync = call_cost_usd(model="claude-sonnet-5", **usage)
+        batch = call_cost_usd(model="claude-sonnet-5", batch=True, **usage)
         assert batch == sync * 0.5
 
     def test_batch_defaults_to_false(self):
-        assert cost_usd(model="claude-sonnet-5", input_tokens=1_000_000) == cost_usd(
+        assert call_cost_usd(model="claude-sonnet-5", input_tokens=1_000_000) == call_cost_usd(
             model="claude-sonnet-5", input_tokens=1_000_000, batch=False
         )
 
     def test_haiku_5_5_prompts_over_100k_tokens_bill_at_the_long_prompt_rate(self):
-        assert cost_usd(model="claude-haiku-5-5", input_tokens=100_000) == pytest.approx(0.01)
-        assert cost_usd(model="claude-haiku-5-5", input_tokens=150_000) == pytest.approx(0.075)
-        assert cost_usd(
+        assert call_cost_usd(model="claude-haiku-5-5", input_tokens=100_000) == pytest.approx(0.01)
+        assert call_cost_usd(model="claude-haiku-5-5", input_tokens=150_000) == pytest.approx(0.075)
+        assert call_cost_usd(
             model="claude-haiku-5-5", input_tokens=10_000, cache_read_tokens=100_000, output_tokens=1_000_000
         ) == pytest.approx((10_000 * 0.50 + 100_000 * 0.05 + 1_000_000 * 2.50) / 1_000_000)
+
+    def test_a_sum_of_calls_never_takes_the_long_prompt_tier(self):
+        assert aggregate_cost_usd(model="claude-haiku-5-5", input_tokens=120_000) == pytest.approx(0.012)
+        assert aggregate_cost_usd(
+            model="claude-haiku-5-5", input_tokens=150_000, long_prompt_input_tokens=150_000
+        ) == pytest.approx(0.075)
+        assert (
+            aggregate_cost_usd(model="claude-sonnet-5", input_tokens=1_000_000, long_prompt_input_tokens=1_000_000)
+            == 2.0
+        )
 
 
 class TestBudgetTokens:
@@ -160,8 +171,12 @@ class TestResolvePriceKey:
         assert resolve_price_key("anthropic.claude-opus-5") == "claude-opus-5"
         assert resolve_price_key("claude-opus-5-5") == "claude-opus-5-5"
         assert resolve_price_key("claude-sonnet-5-5-20261001") == "claude-sonnet-5-5"
-        assert cost_usd(model="claude-sonnet-5-5", input_tokens=1_000_000, output_tokens=1_000_000, cache_read_tokens=1_000_000) == pytest.approx(12.1)
-        assert cost_usd(model="claude-opus-5-5", input_tokens=1_000_000, output_tokens=1_000_000, cache_read_tokens=1_000_000) == pytest.approx(24.2)
+        assert call_cost_usd(
+            model="claude-sonnet-5-5", input_tokens=1_000_000, output_tokens=1_000_000, cache_read_tokens=1_000_000
+        ) == pytest.approx(12.1)
+        assert call_cost_usd(
+            model="claude-opus-5-5", input_tokens=1_000_000, output_tokens=1_000_000, cache_read_tokens=1_000_000
+        ) == pytest.approx(24.2)
         assert resolve_price_key("totally-unknown") is None
         assert resolve_price_key(None) is None
         assert resolve_price("totally-unknown") is DEFAULT_PRICE
