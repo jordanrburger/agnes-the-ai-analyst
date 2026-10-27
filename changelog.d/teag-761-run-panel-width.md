@@ -1,6 +1,6 @@
 ### Changed
 
-- The run reading changes below (wider and resizable panel, Expand, folded reports, run rows that open in place, the new card top line and the table edge fade) follow the existing `agents_inbox_next` switch (off by default). The fixes for the agents page's chat ship to everyone.
+- For everyone on /agents: the agent panel opens at 440px instead of 380px, and a wide table in a run scrolls inside its own box instead of the whole panel. The rest of the run reading changes below (resizable panel, Expand, folded reports, run rows that open in place, the new card top line and the table edge fade) follow the existing `agents_inbox_next` switch (off by default). The fixes for the agents page's chat ship to everyone.
 
 - On /agents the right-hand panel can be dragged wider and opens wider by default. A run's detail has an Expand button that hides the agents list and gives the run about two thirds of the width, so tables in a run's output are readable; Collapse brings the list back. Wide tables scroll inside the run output instead of the whole panel, and a table with columns out of view fades at that edge, in the panel and in chat answers alike.
 

@@ -1342,6 +1342,10 @@
   font-size: var(--fs-12, 12px);
 }
 
+.split-view:has(.agents-pane__aside) {
+  --split-view-aside-width: 440px;
+}
+
 .agents-pane__aside {
   display: flex;
   flex: 1 1 auto;
