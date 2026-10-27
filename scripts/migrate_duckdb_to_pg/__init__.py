@@ -305,6 +305,12 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "sp_walk_reads": ["connection_id", "drive_id", "epoch", "item_id"],
     "artifact_follows": ["user_id", "artifact_id"],
     "personal_agent_settings": ["user_id"],
+    "chat_channel_context_blocks": ["channel_id", "kind", "ref_id"],
+    "chat_channel_context_policy": ["channel_id"],
+    "chat_channel_member_guard_rails": ["channel_id", "user_id"],
+    "chat_channel_contribution_guard_rails": ["contribution_id", "position"],
+    "chat_channel_contribution_uses": ["contribution_id", "turn_id"],
+    "chat_channel_artifact_grants": ["channel_id", "user_id", "artifact_id"],
 }
 
 
