@@ -517,7 +517,8 @@ def test_readiness_is_red_when_a_step_bound_cannot_fit_the_run_budget():
     run = readiness._Run("art", None)
     readiness._step_budget_checks(run, raw, agents)
     reds = [c for c in run.checks if c.code == "step_budget_exceeds_run"]
-    assert reds and "assess" in reds[0].message and "5" in reds[0].message and "2" in reds[0].message
+    assert {c.subject for c in reds} == {"read", "assess"}
+    assert "bounded at 5 USD" in reds[0].message and "is 2 USD" in reds[0].message
 
     raw["do"][0]["read"]["budget"] = {"usd": 1}
     raw["do"][1]["assess"]["budget"] = {"usd": 1}
