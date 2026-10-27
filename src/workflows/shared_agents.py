@@ -339,15 +339,6 @@ def workflow_session_blocked(session: Any, user: dict[str, Any]) -> bool:
     return _claim_unreadable_by(claim, user)
 
 
-def job_event_blocked(job_id: Any) -> bool:
-    if not job_id:
-        return False
-    from src.repositories import jobs_repo
-
-    job = jobs_repo().get(str(job_id))
-    return job is not None and agent_owner_blocked_for_job(job.get("payload_json"))
-
-
 def agent_owner_blocked_for_job(payload: dict[str, Any] | None) -> bool:
     from src.workflows.agent_claims import StepClaim
 
