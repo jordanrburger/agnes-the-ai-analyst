@@ -144,7 +144,7 @@ describe('connectionIssuesLine sign-in wording', () => {
       { name: 'Slack', state: 'not_connected', href: '/a' },
       { name: 'Google', state: 'not_connected', href: '/b' },
     ])
-    expect(line.text).toBe('Slack and Google aren’t connected for you')
+    expect(line).toMatchObject({ kind: 'note', text: 'Slack and Google aren’t connected for you' })
   })
 })
 
