@@ -1054,3 +1054,25 @@ def test_the_response_format_is_real_json_schema_compiled_from_the_shorthand(wor
     validator = Draft202012Validator(schema)
     assert validator.is_valid(good)
     assert not validator.is_valid(bad)
+
+
+def test_a_refused_tool_fails_the_attempt_even_when_the_answer_is_valid_json(world):
+    world.executor().run(_ctx())
+    world.jobs[0].update(
+        status="done",
+        payload_json={
+            "result": {
+                "parsed": {"problem": True},
+                "session_id": "sess1",
+                "unattended_denials": 1,
+                "unattended_denied_tool": "mcp__agnes__linear_issues",
+            }
+        },
+    )
+    world.reservation = {"id": "res1", "state": "reserved", "reserved_usd": Decimal(5)}
+    budget = Budget()
+    outcome = world.executor().run(_ctx(budget))
+    assert isinstance(outcome, StepFailed) and outcome.retryable
+    assert "linear_issues" in outcome.error and "refused" in outcome.error
+    assert budget.settled == [("res1", Decimal(5))]
+    assert not world.outcomes

@@ -204,3 +204,47 @@ class TestTheManagerCountsAnUnattendedDenialOnTheLiveSession:
             assert live.turn_unattended_denied_tool is None
 
         asyncio.run(_run())
+
+
+class TestAFailedToolCallOfAWorkflowStepCountsAsARefusal:
+    async def _tool_round(self, manager, live, is_error):
+        pump = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        live.handle.emit({"type": "tool_call", "tool": "mcp__agnes__linear_issues", "args": {}, "tool_use_id": "t1"})
+        live.handle.emit({"type": "tool_result", "tool_use_id": "t1", "is_error": is_error, "content": "refused"})
+        await _wait_until(lambda: len(live.turn_buffer) >= 2)
+        pump.cancel()
+        try:
+            await pump
+        except asyncio.CancelledError:
+            pass
+
+    def test_an_error_result_in_a_step_session_is_counted_with_the_tool_name(self, manager):  # noqa: F811
+        from src.agent_action_policy import WORKFLOW_STEP_PROFILE
+
+        async def _run():
+            live = await _api_live(manager)
+            live.profile = WORKFLOW_STEP_PROFILE
+            await self._tool_round(manager, live, True)
+            assert live.turn_unattended_denials == 1
+            assert live.turn_unattended_denied_tool == "mcp__agnes__linear_issues"
+
+        asyncio.run(_run())
+
+    def test_a_successful_result_in_a_step_session_is_not_counted(self, manager):  # noqa: F811
+        from src.agent_action_policy import WORKFLOW_STEP_PROFILE
+
+        async def _run():
+            live = await _api_live(manager)
+            live.profile = WORKFLOW_STEP_PROFILE
+            await self._tool_round(manager, live, False)
+            assert live.turn_unattended_denials == 0
+
+        asyncio.run(_run())
+
+    def test_an_error_result_in_an_ordinary_session_is_not_counted(self, manager):  # noqa: F811
+        async def _run():
+            live = await _api_live(manager)
+            await self._tool_round(manager, live, True)
+            assert live.turn_unattended_denials == 0
+
+        asyncio.run(_run())
