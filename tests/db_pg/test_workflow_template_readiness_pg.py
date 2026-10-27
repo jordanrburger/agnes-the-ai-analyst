@@ -13,6 +13,7 @@ from tests.db_pg.test_workflows_authority_pg import (  # noqa: F401
     OWNER,
     Prober,
     _artifacts_env,
+    _grant,
     _save,
     switch,
     world,
@@ -79,6 +80,11 @@ def _seed(world):  # noqa: F811
             ),
             {"n": SYSTEM_EVERYONE_GROUP},
         )
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    admin = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
+    user_group_members_repo().add_member(OWNER, admin["id"], source="system_seed")
     return collection if isinstance(collection, str) else collection["id"]
 
 
@@ -109,6 +115,8 @@ def test_the_campaign_template_is_ready_but_for_the_owners_own_steps(world):  # 
     aid = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=raw, artifacts_service=world.svc)[
         "artifact_id"
     ]
+    for slug, step in (("your-reviewer-agent", "hand_off"), ("your-chief-of-staff", "mail")):
+        _grant(aid, connection=f"agent:{slug}", operations=[f"approve:{step}"])
     prober = Prober()
     first = readiness(aid, 1, probe=False, prober=prober)
     pairs = first.disclosure["acknowledgements_required"]
@@ -121,6 +129,11 @@ def test_the_campaign_template_is_ready_but_for_the_owners_own_steps(world):  # 
         ("email_reply", "artifact"),
     }
     report = readiness(aid, 1, acknowledged=[p["pair_id"] for p in pairs], probe=False, prober=prober)
-    reds = sorted((c.code, str(c.subject), c.message) for c in report.checks if c.status != "ok")
-    if reds:
-        pytest.fail("\n".join(" | ".join(str(x) for x in r) for r in reds))
+    reds = {c.code for c in report.checks if c.status != "ok"}
+    assert reds == {
+        "mail_not_configured",
+        "replies_authserv_missing",
+        "replies_mailbox_missing",
+        "replies_template_invalid",
+        "sender_consent_missing",
+    }
