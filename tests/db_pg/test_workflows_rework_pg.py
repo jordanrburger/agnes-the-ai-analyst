@@ -1,4 +1,3 @@
-# ruff: noqa: F811
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -11,18 +10,12 @@ import sqlalchemy as sa
 from src.workflows import approvals as A
 from src.workflows.engine.deterministic import Scripted, ScriptedGate, SimulatedCrash
 from src.workflows.engine.executors import ApprovalState, StepDone, StepWaiting
-from tests.db_pg.test_workflows_engine_pg import (  # noqa: F401
-    OTHER,
-    OWNER,
-    _artifacts_env,
-    _claim_authority_is_not_under_test,
-    _drive,
-    _root,
-    _save,
-    _state,
-    _tick,
-    svc,
-)
+from tests.db_pg import test_workflows_engine_pg as engine_tests
+from tests.db_pg.test_workflows_engine_pg import OTHER, OWNER, _drive, _root, _save, _state, _tick
+
+svc = engine_tests.svc
+_artifacts_env = engine_tests._artifacts_env
+_claim_authority_is_not_under_test = engine_tests._claim_authority_is_not_under_test
 
 pytestmark = pytest.mark.pg_only
 

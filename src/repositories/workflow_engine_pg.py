@@ -840,6 +840,95 @@ class WorkflowEnginePgRepository:
                 in_txn(conn)
         return done
 
+    def retire_iteration(
+        self, root_run_id: str, run_id: str, branch_prefix: str, *, fence: Fence | None
+    ) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            lock_root(conn, root_run_id)
+            assert_fence(conn, fence)
+            invocations = [
+                dict(row)
+                for row in conn.execute(
+                    sa.text(
+                        "SELECT i.id, i.state FROM workflow_invocations i "
+                        "JOIN workflow_step_runs s ON s.id = i.step_run_id "
+                        "WHERE s.run_id = :run AND starts_with(s.branch, :prefix) ORDER BY i.id"
+                    ),
+                    {"run": run_id, "prefix": branch_prefix},
+                ).mappings()
+            ]
+            ids = [i["id"] for i in invocations]
+            if ids:
+                conn.execute(
+                    sa.text(
+                        "SELECT id FROM workflow_approvals WHERE invocation_id = ANY(CAST(:ids AS VARCHAR[])) "
+                        "AND state IN ('pending', 'approved') ORDER BY id FOR UPDATE"
+                    ),
+                    {"ids": ids},
+                ).all()
+                conn.execute(
+                    sa.text(
+                        "UPDATE workflow_approvals SET state = 'cancelled' "
+                        "WHERE invocation_id = ANY(CAST(:ids AS VARCHAR[])) AND state IN ('pending', 'approved')"
+                    ),
+                    {"ids": ids},
+                )
+                conn.execute(
+                    sa.text(
+                        "UPDATE workflow_invocations SET state = 'cancelled', updated_at = CURRENT_TIMESTAMP "
+                        "WHERE id = ANY(CAST(:ids AS VARCHAR[])) AND state IN ('planned', 'failed')"
+                    ),
+                    {"ids": ids},
+                )
+            states = {
+                row["id"]: row["state"]
+                for row in conn.execute(
+                    sa.text("SELECT id, state FROM workflow_invocations WHERE id = ANY(CAST(:ids AS VARCHAR[]))"),
+                    {"ids": ids},
+                ).mappings()
+            }
+            open_steps = _rows(
+                conn.execute(
+                    sa.text(
+                        "SELECT s.*, r.mode, r.artifact_id, r.activation_id, r.owner_user_id, r.initiator_user_id, "
+                        "r.authority_epoch, r.depth FROM workflow_step_runs s JOIN workflow_runs r ON r.id = s.run_id "
+                        "WHERE s.run_id = :run AND starts_with(s.branch, :prefix) AND s.finished_at IS NULL "
+                        "ORDER BY s.id"
+                    ),
+                    {"run": run_id, "prefix": branch_prefix},
+                )
+            )
+        return {
+            "inflight": [i for i, state in states.items() if state in ("claimed", "sent")],
+            "unknown": [i for i, state in states.items() if state == "outcome_unknown"],
+            "open_steps": open_steps,
+        }
+
+    def accepted_write_before(
+        self, root_run_id: str, run_id: str, step_path: str, block_prefix: str, before_iteration: int
+    ) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            return _row(
+                conn.execute(
+                    sa.text(
+                        "SELECT s.iteration, s.output, i.id AS invocation_id, i.payload_hash "
+                        "FROM workflow_step_runs s JOIN workflow_invocations i ON i.step_run_id = s.id "
+                        "WHERE s.run_id = :run AND s.step_path = :path AND starts_with(s.branch, :prefix) "
+                        "AND s.iteration < :before AND s.state = 'succeeded' AND i.state = 'succeeded' "
+                        "AND i.root_run_id = :root ORDER BY s.iteration DESC LIMIT 1"
+                    ),
+                    {
+                        "run": run_id,
+                        "path": step_path,
+                        "prefix": block_prefix,
+                        "before": before_iteration,
+                        "root": root_run_id,
+                    },
+                )
+                .mappings()
+                .first()
+            )
+
     def get_step(self, step_run_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             return _row(

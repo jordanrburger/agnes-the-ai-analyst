@@ -71,6 +71,10 @@ class ApprovalClosed(WorkflowError):
     code = "approval_closed"
 
 
+class ReasonRequired(WorkflowError):
+    code = "reason_required"
+
+
 class ConsentExists(WorkflowError):
     code = "consent_exists"
 

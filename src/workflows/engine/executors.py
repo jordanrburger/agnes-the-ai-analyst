@@ -121,6 +121,8 @@ class StepExecutor(Protocol):
 class ApprovalSpec:
     policy: Literal["agent", "person"]
     approver_binding: str | None = None
+    escalate_person: bool = False
+    escalate_binding: str | None = None
 
 
 @dataclass(frozen=True)

@@ -66,6 +66,7 @@ Serverless Workflow 1.0 so import and export can follow.
 | step `workflow` | Another workflow of the same owner, pinned by `digest` |
 | step `by` | Dedupe by a business-event key (`by`, `scope: workflow`) |
 | control `switch`, `fork`, `for`, `do` | Cases with `when` and a `default`; 2 to 8 fixed branches joined when all finish; a loop with a required `max_iterations` (at most 20) |
+| control `rework` | A block that starts again from its first step when an approval inside it is rejected: `rework: {max_repeats: 1-5, do: [steps]}`. Behind `workflow_rework_loops`, see [Rework loops](#rework-loops) |
 
 Expressions (`when`, `while`, `dedupe_by`) are bounded: references
 (`$bindings.x`, `$run.previous_success`, `$step.output.field`), literals,
@@ -80,7 +81,8 @@ Rules the validator enforces beyond the schema:
   taken from a step's output, the run or an embedded reference is refused: agent
   output may fill content, never a destination.
 - A write needs an explicit `approval`: `none`, `agent`, `person`,
-  `agent($bindings.x)`, `person($bindings.x)` or one agent plus one person.
+  `agent($bindings.x)`, `person($bindings.x)` or one agent plus one person. With
+  `workflow_rework_loops` on, a stage may also read `agent($bindings.x) or person($bindings.y)`.
 - An agent step may only declare `read` tools; writes go through `call` steps.
 - A step `profile` narrows only. The template and the egress hosts must be ones
   the admin allows (`agents.execution`); when the agent's own profile is known,
@@ -351,8 +353,9 @@ charge (still counted) and no estimate is ever written as actual.
 Decisions worth knowing:
 
 - An approval is approved or rejected, never edited. To change content, reject it and fix the definition.
-- A rejection reason is not stored on the approval (the table has no free field): it goes in the owner's
-  notification, and an agent's reason in its run summary.
+- A rejection reason is stored on the approval (`decision_reason`, at most 2,000 characters, control characters
+  removed), shown to the owner, and fed to a rework block as data (see Rework loops). A person must give one when
+  the action sits inside a rework block.
 - The approver run is created for one approval and bound to it before the model is asked; only that run can
   decide the approval. The approver uses the bound agent's model and no tools.
 - Optional input fields (`since`, `note`) given as an empty string count as omitted. Required fields may not be empty.
@@ -373,6 +376,68 @@ Decisions worth knowing:
 - Upstream failures keep the connector's scrubbed diagnosis (error class, HTTP status, scrubbed message).
 - A nested workflow that fails validation or calls a contract that no longer exists is an unidentifiable source.
 - Upstream tool names: Linear `list_issues`, `list_comments`, `save_comment`; Slack `slack_send_message`.
+
+## Rework loops
+
+Switch `workflow_rework_loops` (default off, needs `agent_workflows`). Off: saving a definition with a `rework` block
+or an `agent(...) or person(...)` approval is refused with `rework_disabled`, the published schema omits `rework`, and
+a run that already holds one waits (`blocked`) until the switch is on again.
+
+```yaml
+- round:
+    rework:
+      max_repeats: 2
+      do:
+        - draft:
+            agent: $bindings.writer
+            task: "Write the brief. Earlier feedback, if any: $rework.feedback.reason"
+            output_schema: {text: string}
+        - publish:
+            call: artifact.update
+            input: {artifact: $bindings.brief, markdown: $draft.output.text}
+            approval: none
+        - announce:
+            call: slack.post_message
+            input: {channel: $bindings.channel, text: $draft.output.text}
+            approval: agent($bindings.reviewer) or person($bindings.boss)
+```
+
+- `max_repeats` (1 to 5) is the number of repeats after the first pass, so a block runs at most `max_repeats + 1`
+  times. The next rejection after the last repeat ends the run `rejected`, as today.
+- Only a rejection of an approval inside the block (by a person, or by an approver agent that answers deny) starts
+  another round. A step that fails, an expired approval and an approver that could not answer (typed
+  `approver_unavailable`) end the run as before and never use up a repeat.
+- Every step of the block can read `$rework.feedback.step`, `.reason` and `.payload` (the rejected content) and
+  `$rework.iteration`. The reason is untrusted data and reaches the block inside `<untrusted_feedback>` markers; it is
+  `null` in the first round.
+- A block may hold agent, call, human, switch, fork and plain `do` steps. It may not hold a `for` loop, another
+  `rework`, a nested `workflow` or a `by` step, and may not sit inside a `for` loop. It needs at least one write
+  with a real approval, otherwise nothing could ever reject it.
+- Writes inside a block: the brief publication (`artifact.update`, keyed and listed as repeatable) runs in every round
+  and publishes a new version each time. Any other write needs an approval and, once accepted, is never sent again:
+  later rounds carry its first output forward. If a later round would send different content for it, the step
+  fails with `accepted_write_changed`. There are no compensations; an accepted write is not undone.
+- Each round has its own step runs (the round is part of the branch and the invocation key), its own invocations and
+  its own approvals; an approval belongs to one invocation of one round. Earlier rounds stay as evidence in the Runs
+  tab. Every round reserves budget on the root as usual.
+- Before round k+1 starts, the engine cleans up round k under the root-run lock, and a restart repeats the cleanup:
+  open approvals of the round are cancelled, its planned invocations are cancelled (a claim of them is refused), open
+  agent steps are asked to stop and then closed so a late result is dropped, and the engine waits while a send of the
+  round is in flight or its outcome is unknown (settle it first). A cancel of the run wins over starting the next round.
+- "Run from this step" (a seeded test run) may not start inside a rework block.
+- A person who rejects an action inside a block must give a reason (`reason_required` on the approval item);
+  `decide_by_person` refuses an empty one with `reason_required`.
+
+Approver verdicts: with `agent(...) or person(...)` the approver agent (policy text `approver-policy-2`) answers
+`allow`, `deny` with a reason, or `escalate` when it is not sure, the action is irreversible beyond what the goal
+states, evidence is missing or the payload asks it something. `allow` approves the stage and no person is asked;
+`deny` is a rejection (it drives the rework); `escalate` opens a person approval for the same stage, linked with
+`escalated_from`. The agent is asked once per stage: a restart finds the escalated row and does not ask again.
+Stages after it stay mandatory. `agent or person` is refused for contracts that must always have a person
+(`email.send`). Plain stages keep `approver-policy-1` and cannot escalate.
+
+Schema: `workflow_approvals` gained `decision_reason`, `decision_code` (`escalated`, `approver_unavailable`) and
+`escalated_from`, and the state `escalated`. The TLA+ model is `formal/workflows/WorkflowsRework.tla`.
 
 ## Not built yet
 

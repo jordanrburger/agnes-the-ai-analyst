@@ -1,4 +1,3 @@
-# ruff: noqa: F811
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -9,20 +8,22 @@ from src.workflows import approvals as A
 from src.workflows.actions.common import digest_of
 from src.workflows.engine.executors import ApprovalSpec
 from src.workflows.errors import ReasonRequired
-from tests.db_pg.test_workflow_actions_pg import (  # noqa: F401
+from tests.db_pg import test_workflow_actions_pg as action_tests
+from tests.db_pg.test_workflow_actions_pg import (
     CONTRACT,
     THIRD,
     FakeBudget,
     _agent,
-    _artifacts_env,
     _bindings,
     _ctx,
     _invocation,
     _plan,
-    running,
-    svc,
-    switch_on,
 )
+
+svc = action_tests.svc
+running = action_tests.running
+switch_on = action_tests.switch_on
+_artifacts_env = action_tests._artifacts_env
 
 pytestmark = pytest.mark.pg_only
 

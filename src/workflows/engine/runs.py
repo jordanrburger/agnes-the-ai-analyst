@@ -7,6 +7,7 @@ from typing import Any
 from src.workflows.engine.coordinator import OPEN_STATES, TERMINAL_STATES, rerun_key, step_names
 from src.workflows.engine.jobs import kick_run
 from src.workflows.errors import ActivationInactive, SeedNotAllowed, WorkflowError, WorkflowPaused
+from src.workflows.rework import steps_in_rework
 
 INTERNAL_STEP_SUFFIXES = (":iter",)
 INTERNAL_STEPS = ("__input",)
@@ -104,8 +105,15 @@ def start_test_run(
             )
         else:
             version = workflows_repo().get_version(artifact_id, activation["version_number"])
-            if from_step not in step_names((version or {}).get("definition") or {}):
+            definition = (version or {}).get("definition") or {}
+            if from_step not in step_names(definition):
                 raise RunRefused("unknown_step", f"the active version has no step {from_step!r}", 422)
+            if from_step in steps_in_rework(definition):
+                raise RunRefused(
+                    "step_in_rework",
+                    f"{from_step!r} is inside a rework block: start at the block or before it",
+                    422,
+                )
             seed = workflow_runs_repo().get(seed_run_id)
             if seed is None or seed["artifact_id"] != artifact_id or seed["parent_run_id"] is not None:
                 raise RunRefused("seed_not_allowed", "the saved run belongs to another workflow", 403)

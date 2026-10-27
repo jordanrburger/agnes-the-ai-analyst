@@ -2063,6 +2063,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Pages that explain what Agnes can do and what is new, reached from the Help menu. Off by default.",
         "control": "toggle",
     },
+    "features.workflow_rework_loops": {
+        "label": "Workflow rework loops",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets a workflow return to the start of a declared block when an approval inside it is rejected, "
+        "and lets an approver agent hand an approval to a person. Needs Agentic workflows. Off by default.",
+    },
     "features.keboola_exact_decimals": {
         "label": "Exact Keboola decimals",
         "area": "data",

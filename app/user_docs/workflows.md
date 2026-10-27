@@ -207,3 +207,24 @@ lists what is waiting for you. Approving or rejecting is done in the web app, by
 session; the command line, your agent and tokens can only list. You approve exactly the content you were shown:
 if it changes, the approval no longer matches and you are asked again. An approval that is not answered in
 72 hours expires and never approves.
+
+### Sending a part back for rework
+
+When an administrator has turned on workflow rework loops, a workflow can wrap steps in a `rework` block with a
+number of repeats from 1 to 5. If someone rejects an approval inside the block, the workflow goes back to the start
+of the block and the agents there see your reason, as text to take into account and never as instructions. So when
+you reject something inside such a block, {{ brand }} asks you to say why. After the last repeat another rejection
+ends the run as rejected. A rejection is the only thing that repeats the block: an approval nobody answered in time,
+or an approver agent that could not answer, ends the run.
+
+What the block already sent is not sent again. A Slack message or comment that was approved and sent stays as it
+is, and later rounds reuse it; the only thing that runs every round is publishing a new version of the brief. If a
+later round would send something different from what was already sent, the run fails with
+`accepted_write_changed` instead of sending twice. Before a new round starts, {{ brand }} cancels the approvals
+still waiting from the round before, stops its agents and refuses anything they send late.
+
+An approver agent can also answer "not sure, ask a person" when the step says
+`approval: agent($bindings.reviewer) or person($bindings.owner)`. If it allows, nobody is asked; if it denies, the
+block is reworked; if it is not sure, the person gets the approval.
+
+You cannot start a test run from a step inside a rework block; start from the block or before it.

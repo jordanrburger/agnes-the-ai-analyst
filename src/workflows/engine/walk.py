@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import re
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -15,6 +14,8 @@ from src.repositories.workflow_engine_pg import (
     settle_pending_in,
 )
 from src.workflows import contracts as contract_registry
+from src.workflows import rework as rework_rules
+from src.workflows.approval_policy import parse_policy
 from src.workflows.engine import status as S
 from src.workflows.engine.evaluate import (
     EvaluationError,
@@ -61,17 +62,24 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_APPROVAL = re.compile(r"^(none|agent|person)(?:\((\$bindings\.[a-z][a-z0-9_]*)\))?$")
 LEAF_KEYS = ("agent", "call", "action", "human", "workflow", "by")
-CONTROL_KEYS = ("switch", "fork", "for", "do")
+CONTROL_KEYS = ("switch", "fork", "for", "rework", "do")
 WRITE_BACKOFF_SECONDS = 30
 DISPATCH_PASSES = 4
+
+
+@dataclass(frozen=True)
+class ReworkRef:
+    block: str
+    step_run_id: str
+    prefix: str
 
 
 @dataclass(frozen=True)
 class Ctx:
     branch: str = ""
     iteration: int = 0
+    rework: ReworkRef | None = None
 
 
 @dataclass
@@ -205,7 +213,7 @@ class Walk:
             return S.DONE
         reason = (sr["decision"] or {}).get("error") or "the step failed"
         if (sr["decision"] or {}).get("rejected"):
-            return S.rejected(reason)
+            return S.rejected(reason, (sr["decision"] or {}).get("rework"))
         return S.failed(f"step {sr['step_path']}: {reason}")
 
     def seeds(self) -> dict[str, Any]:
@@ -559,6 +567,10 @@ class Walk:
         )
         if contract.effect == "write" and self.run["mode"] == "test":
             return self.simulate(name, sr, scope, executor, sctx, plan)
+        if contract.effect == "write" and ctx.rework is not None and ctx.iteration > 0:
+            carried = self.carry_forward(name, ctx, sr, scope, contract, plan)
+            if carried is not None:
+                return carried
         if keys and not self.repo.invocation_exists(self.root_id, self.full_key(sr)) and self.all_notified(keys):
             self.finish(sr, "skipped", {"deduped": True, "keys": keys})
             return S.DONE
@@ -703,8 +715,12 @@ class Walk:
                     )
                     return S.waiting("approval", self.co.after(S.POLL_HUMAN_SECONDS), approval=True)
                 if gate.status in ("denied", "expired"):
-                    self.finish(sr, "failed", {"error": f"approval {gate.status}", "rejected": True})
-                    return S.rejected(f"approval {gate.status} for step {sr['step_path']}")
+                    feedback = self.denial_feedback(name, sctx, gate, plan) if gate.status == "denied" else None
+                    rejected = {"error": f"approval {gate.status}", "rejected": True}
+                    if feedback is not None:
+                        rejected["rework"] = feedback
+                    self.finish(sr, "failed", rejected)
+                    return S.rejected(f"approval {gate.status} for step {sr['step_path']}", feedback)
                 approval_ids = gate.approval_ids
             stopped = self.guard()
             if stopped is not None:
@@ -724,6 +740,51 @@ class Walk:
             if outcome is not None:
                 return outcome
         return S.waiting("dispatch in progress", self.co.after(S.CLAIM_CONTENTION_SECONDS))
+
+    @staticmethod
+    def denial_feedback(name: str, sctx: StepContext, gate: Any, plan: EffectPlan) -> dict[str, Any] | None:
+        detail = dict(gate.detail or {})
+        if not rework_rules.in_rework_branch(sctx.branch):
+            return None
+        if not detail.get("approval_id") or detail.get("code") == rework_rules.CODE_UNAVAILABLE:
+            return None
+        return {
+            "step": name,
+            "reason": rework_rules.clean_reason(detail.get("reason")),
+            "payload": rework_rules.bounded_payload(dict(plan.payload)),
+            "approval_id": detail["approval_id"],
+        }
+
+    def carry_forward(
+        self,
+        name: str,
+        ctx: Ctx,
+        sr: dict[str, Any],
+        scope: Scope,
+        contract: contract_registry.ActionContract,
+        plan: EffectPlan,
+    ) -> Status | None:
+        if rework_rules.is_repeatable(contract.name) or ctx.rework is None:
+            return None
+        prior = self.repo.accepted_write_before(self.root_id, self.run["id"], name, ctx.rework.prefix, ctx.iteration)
+        if prior is None:
+            return None
+        if prior["payload_hash"] != digest_of(plan.payload):
+            return self.fail_step(
+                sr,
+                f"accepted_write_changed: {name} was already sent in round {prior['iteration'] + 1} "
+                "and this round would send something else",
+                {"code": "accepted_write_changed", "from_iteration": prior["iteration"]},
+            )
+        output = dict(prior["output"] or {})
+        self.finish(
+            sr,
+            "succeeded",
+            {"carried_forward": True, "from_iteration": prior["iteration"], "invocation_id": prior["invocation_id"]},
+            output,
+        )
+        self.record_step(scope, name, "succeeded", output)
+        return S.DONE
 
     def finish_recorded(self, name: str, sr: dict[str, Any], scope: Scope, invocation: dict[str, Any]) -> Status:
         receipt = next((r for r in self.repo.invocations_for_root(self.root_id) if r["id"] == invocation["id"]), None)
@@ -979,6 +1040,68 @@ class Walk:
         self.record_step(scope, name, "succeeded", output)
         return S.ENDED if ended else S.DONE
 
+    def control_rework(self, name: str, body: dict[str, Any], ctx: Ctx, scope: Scope) -> Status:
+        if not rework_rules.rework_enabled():
+            return S.blocked("workflow rework loops are switched off", self.co.after(S.SWITCH_OFF_RECHECK_SECONDS))
+        block = body["rework"]
+        limit = int(block["max_repeats"])
+        sr = self.ensure(name, ctx)
+        decision = dict(sr["decision"] or {})
+        while True:
+            iteration = int(decision.get("iteration", 0))
+            if decision.get("phase") == "retiring":
+                waiting = self.drain_iteration(name, ctx, iteration)
+                if waiting is not None:
+                    return waiting
+                decision = {"iteration": iteration + 1, "phase": "running", "feedback": decision.get("feedback")}
+                self.repo.update_step(self.root_id, sr["id"], fence=self.co.fence, state="running", decision=decision)
+                continue
+            ref = ReworkRef(name, sr["id"], f"{ctx.branch}{name}{rework_rules.BRANCH_MARK}")
+            inner = scope.child()
+            inner.variables["rework"] = rework_rules.feedback_variable(decision.get("feedback"), iteration, limit)
+            inner_ctx = Ctx(rework_rules.iteration_branch(ctx.branch, name, iteration), iteration, ref)
+            result = self.steps(block["do"], inner_ctx, inner)
+            if result.kind == "rejected" and result.feedback is not None:
+                if iteration >= limit:
+                    return S.rejected(f"{result.reason}; the rework block {name} used its {limit} repeats")
+                stopped = self.guard()
+                if stopped is not None:
+                    return stopped
+                decision = {"iteration": iteration, "phase": "retiring", "feedback": result.feedback}
+                self.repo.update_step(self.root_id, sr["id"], fence=self.co.fence, state="running", decision=decision)
+                continue
+            if result.finished:
+                scope.steps.update(inner.steps)
+            return self.close_control(name, sr, result, scope, decision)
+
+    def drain_iteration(self, name: str, ctx: Ctx, iteration: int) -> Status | None:
+        stopped = self.guard()
+        if stopped is not None:
+            return stopped
+        prefix = rework_rules.iteration_branch(ctx.branch, name, iteration)
+        found = self.repo.retire_iteration(self.root_id, self.run["id"], prefix, fence=self.co.fence)
+        if found["unknown"]:
+            return S.unknown(f"a send of round {iteration + 1} of {name} has an unknown outcome; settle it first")
+        if found["inflight"]:
+            return S.waiting(
+                f"round {iteration + 1} of {name} is still finishing", self.co.after(S.CLAIM_CONTENTION_SECONDS)
+            )
+        unconfirmed = [step for step in found["open_steps"] if not self.co.cancel_open_step(step)]
+        if unconfirmed:
+            return S.waiting(
+                f"round {iteration + 1} of {name} is still stopping", self.co.after(S.BLOCKED_RECHECK_SECONDS)
+            )
+        for step in found["open_steps"]:
+            self.repo.finish_step(
+                self.root_id,
+                step["id"],
+                "failed",
+                {"retired": True, "iteration": iteration},
+                None,
+                fence=self.co.fence,
+            )
+        return self.guard()
+
     def control_for(self, name: str, body: dict[str, Any], ctx: Ctx, scope: Scope) -> Status:
         loop = body["for"]
         sr = self.ensure(name, ctx)
@@ -1064,12 +1187,12 @@ def event_keys(value: Any) -> list[str]:
 def approval_specs(raw: Any) -> tuple[ApprovalSpec, ...]:
     if raw is None:
         return ()
-    items = raw if isinstance(raw, list) else [raw]
-    specs: list[ApprovalSpec] = []
-    for item in items:
-        match = _APPROVAL.match(item) if isinstance(item, str) else None
-        if match is None or match.group(1) == "none":
-            continue
-        binding = match.group(2).split(".", 1)[1] if match.group(2) else None
-        specs.append(ApprovalSpec(policy=match.group(1), approver_binding=binding))  # type: ignore[arg-type]
-    return tuple(specs)
+    return tuple(
+        ApprovalSpec(
+            policy=stage.mode,  # type: ignore[arg-type]
+            approver_binding=stage.binding,
+            escalate_person=stage.or_person,
+            escalate_binding=stage.or_binding,
+        )
+        for stage in parse_policy(raw)
+    )

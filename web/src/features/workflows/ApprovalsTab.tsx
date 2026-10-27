@@ -137,6 +137,7 @@ export function ApprovalsTab({ api, show }: { api: ApiClient; show: WorkflowShow
     defaultOpen: true,
   }))
   const approving = choice?.decision === 'approve'
+  const reasonRequired = !approving && choice?.approval.reason_required === true
 
   return (
     <SectionCard
@@ -160,12 +161,15 @@ export function ApprovalsTab({ api, show }: { api: ApiClient; show: WorkflowShow
         body={
           approving
             ? 'It will be sent exactly as shown. Nothing else is covered by this approval.'
-            : 'It will not be sent and the run stops.'
+            : reasonRequired
+              ? 'It will not be sent. The workflow goes back to the start of its rework block and uses your reason.'
+              : 'It will not be sent and the run stops.'
         }
         confirmLabel={approving ? 'Approve' : 'Reject'}
         busyLabel={approving ? 'Approving…' : 'Rejecting…'}
         tone={approving ? 'primary' : 'danger'}
         busy={decide.isPending}
+        confirmDisabled={reasonRequired && reason.trim() === ''}
         error={problem}
         onCancel={() => {
           setChoice(null)
@@ -176,12 +180,14 @@ export function ApprovalsTab({ api, show }: { api: ApiClient; show: WorkflowShow
       >
         {!approving && (
           <FormGroup>
-            <Label htmlFor="workflow-approval-reason">Why? (optional)</Label>
+            <Label htmlFor="workflow-approval-reason">
+              {reasonRequired ? 'Why? (required)' : 'Why? (optional)'}
+            </Label>
             <Textarea
               id="workflow-approval-reason"
               value={reason}
               onValueChange={setReason}
-              maxLength={500}
+              maxLength={2000}
               disabled={decide.isPending}
             />
           </FormGroup>

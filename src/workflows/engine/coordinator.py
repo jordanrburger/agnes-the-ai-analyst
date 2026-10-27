@@ -123,6 +123,9 @@ def _bodies(items: list[dict[str, Any]], out: dict[str, dict[str, Any]]) -> None
             loop = body.get("for")
             if isinstance(loop, dict) and isinstance(loop.get("do"), list):
                 _bodies(loop["do"], out)
+            block = body.get("rework")
+            if isinstance(block, dict) and isinstance(block.get("do"), list):
+                _bodies(block["do"], out)
 
 
 class Coordinator:

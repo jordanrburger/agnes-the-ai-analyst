@@ -75,7 +75,15 @@ RECEIPT_STATES: tuple[str, ...] = (
     "reconciled_not_sent",
 )
 APPROVAL_POLICIES: tuple[str, ...] = ("agent", "person")
-APPROVAL_STATES: tuple[str, ...] = ("pending", "approved", "denied", "expired", "cancelled", "consumed")
+APPROVAL_STATES: tuple[str, ...] = (
+    "pending",
+    "approved",
+    "denied",
+    "expired",
+    "cancelled",
+    "consumed",
+    "escalated",
+)
 RESERVATION_KINDS: tuple[str, ...] = ("model_call", "approver", "child", "step")
 RESERVATION_STATES: tuple[str, ...] = ("reserved", "settled", "unknown", "released")
 RETRY_CLASSES: tuple[str, ...] = ("safe", "keyed", "once")
@@ -493,6 +501,9 @@ class WorkflowApproval(Base):
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     consumed_by_attempt_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    decision_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decision_code: Mapped[str | None] = mapped_column(String, nullable=True)
+    escalated_from: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )

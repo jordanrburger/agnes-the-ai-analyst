@@ -121,3 +121,56 @@ other properties, it finds no error.
   there.
 - A model call costs 0 or 1 against a reservation of 1; time, timeouts and
   lease expiry are abstract.
+
+## Rework loops (`WorkflowsRework.tla`)
+
+A second module models one `rework` block on its own, with the engine as one actor and people, the approver agent
+and a cancel as the environment. It is separate from `Workflows.tla` so the fork, lease and handover state space
+does not multiply; it assumes what that model proves (a claim is the linearization point, an approval is consumed
+once) and adds the rounds. Two steps stand for the block's writes: `r`, a repeatable keyed write whose approval is
+`agent or person`, and `p`, a write that is never repeated and carries a `dedupe_by` key.
+
+    formal/run_tlc.sh formal/workflows/WorkflowsRework.cfg
+
+| Actions | Engine |
+|---|---|
+| `PlanStep` | `Walk.do_call`, `Walk.carry_forward`: a round plans its own invocations; an accepted write of an earlier round is carried, not planned |
+| `AgentAllow`, `AgentDeny`, `AgentUnavailable`, `AgentEscalate`, `PersonAnswer` | `WorkflowApprovalGate.evaluate`, `_ask_agent`, `_decide`, `_open_escalated`, `decide_by_person` |
+| `Claim`, `Receive` | `Walk.dispatch`, `Walk.attempt`, `WorkflowDispatchPgRepository.claim_attempt` |
+| `ObserveReject`, `EndRejected` | `Walk.control_rework`, `Walk.denial_feedback`: only a recorded denial repeats the block |
+| `Void`, `Advance` | `Walk.drain_iteration`, `WorkflowEnginePgRepository.retire_iteration` |
+| `Cancel`, `Finalize` | `Walk.guard`, `Coordinator.finalize_cancel` |
+| `Crash` | a restart; the escalation is read from the stored approval rows |
+
+| Property | Meaning |
+|---|---|
+| `ApprovalBoundToIteration` | no send in round k+1 is authorized by an approval of round k |
+| `RejectedNeverDispatched` | a denied action is never claimed |
+| `ReworkBounded` | at most `max_repeats` + 1 rounds |
+| `AcceptedNotRedone` | a write that is not repeatable is sent at most once across all rounds |
+| `RetiredIterationFenced` | no claim is accepted for a round that is retiring or retired |
+| `NextIterationAfterDrain` | the next round starts only when nothing of the previous round is in flight |
+| `PendingKeyUnique` | one pending or finalized business key at a time |
+| `OnlyDenialRepeats` | an expired approval or an unavailable approver ends the run without a repeat |
+| `CancelWinsOverRepeat` | a requested cancel stops the next round from starting |
+| `ConditionalPolicySatisfied` | the approver agent is asked once per stage, and a stage is satisfied by exactly one recorded path |
+| `NoSilentStall`, `RunSettles` | the run settles or waits for a person |
+
+| Configuration | Result |
+|---|---|
+| `WorkflowsRework.cfg` | every safety property holds |
+| `__liveness` | `RunSettles` holds under fairness of the engine |
+| `__key_without_iteration` | the iteration is not in the invocation key: `ApprovalBoundToIteration` fails |
+| `__unbounded` | a rejection at the last round repeats: `ReworkBounded` fails |
+| `__start_before_drain` | the next round starts with a send in flight: `NextIterationAfterDrain` fails |
+| `__accepted_keyed_by_iteration` | an accepted write is recorded per round: `AcceptedNotRedone` fails |
+| `__fence_off` | a claim for a retiring round is accepted: `RetiredIterationFenced` fails |
+| `__no_reservation` | the business key is not reserved while in flight: `PendingKeyUnique` fails |
+| `__repeat_on_any_rejection` | expiry or an unavailable approver repeats: `OnlyDenialRepeats` fails |
+| `__path_lost_on_restart` | a restart asks the approver agent again: `ConditionalPolicySatisfied` fails |
+| `__claim_any_state` | the claim does not check the approval: `RejectedNeverDispatched` fails |
+| `__cancel_ignored` | the next round ignores a cancel: `CancelWinsOverRepeat` fails |
+
+A broken configuration removes the defence named and, where two defences guard the same property (voiding
+approvals and fencing claims; the iteration in the key and voiding approvals), the second one too. Not modelled:
+human tasks (they join the cleanup when the human step executor lands), budget, and the lease of the worker.
