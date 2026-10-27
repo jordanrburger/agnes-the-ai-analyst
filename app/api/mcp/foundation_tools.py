@@ -1370,6 +1370,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_decision_suggest",
     "workflow_dsl",
     "workflow_validate",
+    "workflow_import_bpmn",
     "workflow_list",
     "workflow_show",
     "workflow_create",
@@ -1697,7 +1698,15 @@ DECISION_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
-    {"workflow_dsl", "workflow_validate", "workflow_list", "workflow_show", "workflow_create", "workflow_update"}
+    {
+        "workflow_dsl",
+        "workflow_validate",
+        "workflow_import_bpmn",
+        "workflow_list",
+        "workflow_show",
+        "workflow_create",
+        "workflow_update",
+    }
 )
 
 ARTIFACT_TOOL_NAMES: frozenset[str] = frozenset(
@@ -13933,6 +13942,26 @@ def register_foundation_tools(
         """
         payload = {k: v for k, v in {"definition": definition, "yaml": yaml}.items() if v is not None}
         return await _artifact_call("post", "/api/workflows/validate", json=payload)
+
+    @tool(read_only=True, title="Read A BPMN File As A Workflow Draft")
+    async def workflow_import_bpmn(xml: str, process: str | None = None) -> dict:
+        """Convert a BPMN 2.0 file into a workflow draft plus a report of what every element became. Saves nothing.
+
+        Present the report to the person before saving: read each `approximated` and `not_carried` element aloud
+        with its `reason`, ask what to do about each one, and ask who or which agent fills every binding in
+        `bindings_to_fill` (they hold the placeholder "unassigned"). Fix the draft, check it with
+        ``workflow_validate`` and save it with ``workflow_create``.
+
+        Args:
+            xml:     The BPMN 2.0 file as XML text, at most 1 MB. DTDs, entities and external references are refused.
+            process: The id of the process to convert when the file holds several; the first executable one by default.
+
+        Returns ``{"draft", "yaml", "report": {"process", "summary", "elements": [{"id", "type", "name", "outcome",
+        "became", "reason", "step", "needs_binding"}], "bindings_to_fill", "notes"}, "validation"}``. Mirrors
+        ``POST /api/workflows/bpmn-drafts`` and ``agnes workflow import-bpmn``.
+        """
+        payload = {k: v for k, v in {"xml": xml, "process": process}.items() if v is not None}
+        return await _artifact_call("post", "/api/workflows/bpmn-drafts", json=payload)
 
     @tool(read_only=True, title="List Workflows")
     async def workflow_list(limit: int = 100) -> dict:

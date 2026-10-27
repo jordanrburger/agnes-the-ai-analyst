@@ -55,6 +55,17 @@ destinations). Use only actions listed there. Today they are
 anything else, say that it is not available yet and describe the closest
 workflow you can build.
 
+## When the user has a BPMN file
+
+If the user already has the process drawn as a BPMN 2.0 file, do not interview
+from scratch: call `workflow_import_bpmn` with the file's XML (and `process`
+when the file holds several). It saves nothing and returns a draft, its YAML,
+a report and the validator's verdict. Walk the user through the report: read
+each `approximated` and `not_carried` element aloud with its `reason` and ask
+what to do about it, and ask who or which agent fills every binding in
+`bindings_to_fill` (they hold the placeholder "unassigned"). Then fix the draft,
+validate it and continue as below.
+
 ## Write the definition (DSL v1)
 
 YAML or JSON. Keep it small.
