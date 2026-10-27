@@ -1012,10 +1012,19 @@ async def create_agent(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     prefill: dict[str, Any] = {}
+    presets: dict[str, Any] = {}
     if payload.template_entity_id:
+        from app.agent_templates import load_builtin
         from app.api.agents_builder_shared import _template_prefill
+        from src.chief_of_staff.provisioning import enabled as chief_of_staff_enabled
 
         prefill = _template_prefill(payload.template_entity_id, user)
+        if payload.template_entity_id.startswith(BUILTIN_PREFIX) and chief_of_staff_enabled():
+            presets = (load_builtin(payload.template_entity_id[len(BUILTIN_PREFIX) :]) or {}).get("presets") or {}
+    from app.agent_template_presets import apply_presets, merged_connections, merged_sign_in_modes, plan_presets
+
+    preset_plan = plan_presets(presets, user["id"])
+    connections = merged_connections(preset_plan, payload.connections)
 
     name = _validated_agent_name(payload.name if payload.name.strip() else _plain_agent_name(prefill.get("name", "")))
     _validate_description(payload.description)
@@ -1064,8 +1073,8 @@ async def create_agent(
 
     from app.api.agents_builder_shared import _validated_connections
 
-    _validated_connections(payload.connections, user["id"])
-    sign_in_modes = _validated_sign_in_modes(payload.sign_in_modes)
+    _validated_connections(connections, user["id"])
+    sign_in_modes = _validated_sign_in_modes(merged_sign_in_modes(preset_plan, payload.sign_in_modes))
     action_policy = _validated_action_policy(payload.action_policy)
     graph_mode = payload.graph_mode or "all"
     _validate_mode_values({"graph_mode": graph_mode})
@@ -1115,14 +1124,13 @@ async def create_agent(
     # no existing `agent_scope` rows to replace.
     from app.api.agents_builder_shared import _sync_builder_scope
 
-    _sync_builder_scope(
-        agent_id, payload.knowledge or [], payload.plugins or [], user["id"], connections=payload.connections
-    )
+    _sync_builder_scope(agent_id, payload.knowledge or [], payload.plugins or [], user["id"], connections=connections)
 
     if sign_in_modes:
         agent_connection_sign_ins_repo().replace(agent_id, sign_in_modes, user["id"])
     if action_policy:
         agent_action_policy_repo().replace(agent_id, action_policy, user["id"])
+    preset_result = apply_presets(agent_id, user["id"], preset_plan, presets) if presets else None
 
     template_id = (payload.template_entity_id or "").strip()
     if template_id and not template_id.startswith(BUILTIN_PREFIX):
@@ -1141,6 +1149,7 @@ async def create_agent(
             "sign_in_modes": sign_in_modes or {},
             "action_tools": sorted(action_policy or {}),
             **({"template_id": template_id} if template_id else {}),
+            **({"presets": preset_result} if preset_result else {}),
         },
     )
     # Same "Create your first agent" onboarding step the retired /agents
@@ -1150,6 +1159,8 @@ async def create_agent(
     created = _serialize(row, uid=user["id"], auth=build_auth_context(user, conn=conn))  # type: ignore[arg-type]
     if avatars_enabled() and row:
         created["avatar"] = _avatar_for(row, _avatar_writer(user), _template_look_hint(template_id))
+    if preset_result is not None:
+        created["presets"] = preset_result
     return created
 
 
