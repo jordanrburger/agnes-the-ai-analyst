@@ -31,8 +31,8 @@ saving a version never makes it run.
 The `workflow-designer` built-in plugin (skill and a Linear-watch example in
 `src/_builtin_marketplace/plugins/workflow-designer/`) teaches an agent to
 interview, write, validate and save a draft; it is listed only while the switch
-is on, and the analyst prompt carries a one-line offer ("Shall I make this a
-workflow?") only then. An agent never saves without the user's yes and never
+is on, and its trigger description carries the offer ("Shall I make this a
+workflow?"). An agent never saves without the user's yes and never
 activates.
 
 While the switch is off every route answers `404 feature_disabled`, the CLI says

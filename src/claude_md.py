@@ -280,13 +280,6 @@ def _graph_enabled() -> bool:
     return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
 
 
-def _workflows_enabled() -> bool:
-    """True iff agentic workflows are switched on; gates the workflow offer in CLAUDE.md."""
-    from app.switches import switch_value
-
-    return bool(switch_value("agent_workflows"))
-
-
 def _marketplaces_for_user(conn: duckdb.DuckDBPyConnection | None, user: dict[str, Any]) -> list[dict[str, Any]]:
     """Return marketplaces with the plugins the user is allowed to see.
 
@@ -487,7 +480,6 @@ def build_claude_md_context(
             "cache_ttl_hours": DEFAULT_TTL_SECONDS // 3600,
         },
         "graph": {"enabled": graph_enabled and _graph_enabled()},
-        "workflows": {"enabled": _workflows_enabled()},
         "collections": _collections_for_user(conn, user=user),
         "marketplaces": _marketplaces_for_user(conn, user),
         "user": {

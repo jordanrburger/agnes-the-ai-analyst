@@ -843,18 +843,6 @@ class TestGraphSection:
         assert "graph_search" not in out
 
 
-class TestWorkflowOffer:
-    def test_offer_follows_the_agent_workflows_switch(self, conn, monkeypatch):
-        user = _admin_user(conn)
-        monkeypatch.setattr("app.switches.switch_value", lambda name: name == "agent_workflows")
-        on = render_claude_md(conn, user=user, server_url="https://example.com")
-        monkeypatch.setattr("app.switches.switch_value", lambda name: False)
-        off = render_claude_md(conn, user=user, server_url="https://example.com")
-        assert "Shall I make this a" in on
-        assert "workflow-designer" in on
-        assert "workflow-designer" not in off
-
-
 # ---------------------------------------------------------------------------
 # Vendor-neutral "Remote Queries" — BigQuery/Databricks content is gated on
 # the instance actually having that engine (primary data_source.type or a
