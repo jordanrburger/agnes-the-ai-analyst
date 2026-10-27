@@ -11,6 +11,7 @@ from typing import Any
 
 import duckdb
 
+from connectors.keboola.exact_decimals import exact_decimals_enabled
 from connectors.keboola.remote_attach import GLOBAL_ALIAS as _KBC_GLOBAL_ALIAS
 from connectors.keboola.remote_attach import alias_for_connection as _kbc_alias_for_connection
 from src.duckdb_conn import _open_duckdb
@@ -213,6 +214,8 @@ def _duckdb_type_for(pa_type) -> str | None:
         return "DATE"
     if pa.types.is_timestamp(pa_type):
         return "TIMESTAMPTZ" if pa_type.tz else "TIMESTAMP"
+    if pa.types.is_decimal(pa_type):
+        return f"DECIMAL({pa_type.precision},{pa_type.scale})"
     return None
 
 
@@ -384,6 +387,7 @@ def _retype_best_effort(tmp_parquet: Path, storage_client, full_table_id: str) -
     passes a pre-built storage_client and may leave those unset.
     """
     pyarrow_schema = None
+    exact_decimals = exact_decimals_enabled()
     if isinstance(getattr(storage_client, "token", None), str) and isinstance(
         getattr(storage_client, "base", None), str
     ):
@@ -394,7 +398,9 @@ def _retype_best_effort(tmp_parquet: Path, storage_client, full_table_id: str) -
                 token=storage_client.token,
                 url=storage_client.base.removesuffix("/v2/storage"),
             )
-            pyarrow_schema = metadata_client.get_pyarrow_schema(full_table_id)
+            pyarrow_schema = metadata_client.get_pyarrow_schema(
+                full_table_id, **({"exact": True} if exact_decimals else {})
+            )
         except Exception as e:
             logger.warning(
                 "Keboola schema unavailable for %s (%s); materialized parquet "
@@ -1922,8 +1928,9 @@ def _extract_via_legacy(
     # PyArrow schema; storage_api.KeboolaStorageClient handles the export
     # path. Both are kept side by side intentionally.
     metadata_client = KeboolaClient(token=keboola_token, url=keboola_url)
+    exact_decimals = exact_decimals_enabled()
     try:
-        pyarrow_schema = metadata_client.get_pyarrow_schema(table_id)
+        pyarrow_schema = metadata_client.get_pyarrow_schema(table_id, **({"exact": True} if exact_decimals else {}))
     except Exception as e:
         logger.warning(
             "Keboola schema unavailable for %s (%s); writing string-typed parquet",
@@ -1932,7 +1939,13 @@ def _extract_via_legacy(
         )
         pyarrow_schema = None
     try:
-        dtypes = metadata_client.get_pandas_dtypes(table_id) if pyarrow_schema else {}
+        dtypes = (
+            metadata_client.get_pandas_dtypes(
+                table_id, **({"pyarrow_schema": pyarrow_schema} if exact_decimals else {})
+            )
+            if pyarrow_schema
+            else {}
+        )
     except Exception:
         dtypes = {}
     try:

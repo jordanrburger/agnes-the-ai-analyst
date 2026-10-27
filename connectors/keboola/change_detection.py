@@ -79,6 +79,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from connectors.keboola.exact_decimals import exact_decimals_enabled
+
 logger = logging.getLogger(__name__)
 
 SKIP_REASON_UNCHANGED = "unchanged_upstream"
@@ -287,6 +289,8 @@ def extraction_fingerprint(row: dict, connection_identity: str | None = None) ->
     payload: dict[str, Any] = {k: row.get(k) for k in FINGERPRINT_FIELDS if row.get(k) is not None}
     if connection_identity:
         payload["__connection__"] = connection_identity
+    if exact_decimals_enabled():
+        payload["__exact_decimals__"] = True
     text = json.dumps(payload, sort_keys=True, default=str, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 

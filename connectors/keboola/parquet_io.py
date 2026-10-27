@@ -15,6 +15,7 @@ for any feature that forces the SDK path (incremental, where_filters).
 
 from __future__ import annotations
 
+import decimal
 import logging
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -208,6 +209,9 @@ def _try_pandas_fallback(
             )
             return None
 
+    if is_string_src and pa.types.is_decimal(target):
+        return _cast_strings_to_decimal(col, name, target)
+
     logger.warning(
         "Column %r: cannot cast %s to %s, keeping original. Error: %s",
         name,
@@ -216,6 +220,46 @@ def _try_pandas_fallback(
         cast_err,
     )
     return None
+
+
+_DECIMAL_CONTEXT = decimal.Context(prec=76, rounding=decimal.ROUND_HALF_UP)
+
+
+def _cast_strings_to_decimal(col: pa.ChunkedArray, name: str, target: pa.DataType) -> pa.Array:
+    """Exact string → decimal128 cast that never passes through float.
+
+    Rounds half away from zero to the target scale (as DuckDB TRY_CAST does);
+    empty text is NULL silently; NaN, Infinity, malformed text and values
+    with more integer digits than the target holds become NULL with a warning.
+    """
+    quantum = decimal.Decimal(1).scaleb(-target.scale)
+    values: list = []
+    invalid: list = []
+    for raw in col.to_pylist():
+        if raw is None or raw.strip() == "":
+            values.append(None)
+            continue
+        try:
+            parsed = decimal.Decimal(raw.strip())
+            if not parsed.is_finite():
+                raise decimal.InvalidOperation
+            rounded = _DECIMAL_CONTEXT.quantize(parsed, quantum)
+            if len(rounded.as_tuple().digits) > target.precision:
+                raise decimal.InvalidOperation
+        except decimal.InvalidOperation:
+            invalid.append(raw)
+            values.append(None)
+            continue
+        values.append(rounded)
+    if invalid:
+        logger.warning(
+            "Column %r: %d value(s) not representable as %s → NULL. Examples: %s",
+            name,
+            len(invalid),
+            target,
+            invalid[:3],
+        )
+    return pa.array(values, type=target)
 
 
 # ───────────────────────────── per-column conversion ──────────────────────────

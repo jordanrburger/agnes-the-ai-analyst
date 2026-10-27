@@ -385,3 +385,22 @@ def test_csv_to_parquet_temp_is_per_process_and_never_matches_the_parquet_glob(t
     assert str(os.getpid()) in seen[0].name
     assert [p.name for p in tmp_path.glob("*.parquet")] == ["out.parquet"]
     assert not list(tmp_path.glob("*.parquet.*"))
+
+
+def test_string_to_decimal_is_exact_and_aligned_with_duckdb_rounding(caplog):
+    from connectors.keboola.parquet_io import apply_schema_to_table
+
+    wide = "9" * 38
+    table = pa.table({"v": pa.array([wide, "1234567890123456789", None, ""], pa.string())})
+    out = apply_schema_to_table(table, pa.schema([pa.field("v", pa.decimal128(38, 0))]))
+    assert [str(x) if x is not None else None for x in out.column("v").to_pylist()] == [
+        wide, "1234567890123456789", None, None,
+    ]
+
+    with caplog.at_level(logging.WARNING):
+        table = pa.table({"v": pa.array(["1.235", "-1.235", "123456", "NaN", "Infinity", "abc", "1E+2"], pa.string())})
+        out = apply_schema_to_table(table, pa.schema([pa.field("v", pa.decimal128(5, 2))]))
+    assert [str(x) if x is not None else None for x in out.column("v").to_pylist()] == [
+        "1.24", "-1.24", None, None, None, None, "100.00",
+    ]
+    assert "not representable" in caplog.text
