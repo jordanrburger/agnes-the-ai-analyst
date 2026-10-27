@@ -90,8 +90,10 @@ def deliveries_for(job: Mapping[str, Any], status: str) -> list[dict[str, Any]]:
     agent_id = (job.get("payload_json") or {}).get("agent_id")
     if agent_id:
         from app.chat.webhook_delivery import job_event_deliveries
+        from src.workflows.shared_agents import agent_owner_blocked_for_job
 
-        deliveries.extend(job_event_deliveries(agent_id=agent_id, job_id=job["id"], status=worker_status))
+        if not agent_owner_blocked_for_job(job.get("payload_json")):
+            deliveries.extend(job_event_deliveries(agent_id=agent_id, job_id=job["id"], status=worker_status))
     from app.artifacts.watch_delivery import relay_destination
 
     relay = relay_destination(dict(job), worker_status)

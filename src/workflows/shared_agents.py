@@ -315,3 +315,34 @@ def live_shared_problem(owner_user_id: str, agent_id: str) -> str | None:
     if not rights.agent_shared_with(owner_user_id, agent_id):
         return "the agent is not shared with the workflow's owner"
     return None
+
+
+def _claim_unreadable_by(claim: Any, user: dict[str, Any]) -> bool:
+    from src.workflows.engine.runs import authorize_agent_run
+
+    try:
+        authorize_agent_run(user, str(user["id"]), f"{claim.root_run_id}:{claim.run_id}")
+    except Exception:
+        return True
+    return False
+
+
+def workflow_session_blocked(session: Any, user: dict[str, Any]) -> bool:
+    from src.agent_action_policy import is_workflow_step_session
+    from src.workflows.agent_claims import StepClaim
+
+    if session is None or not is_workflow_step_session(session):
+        return False
+    claim = StepClaim.from_context(getattr(session, "profile_context", None))
+    if claim is None:
+        return True
+    return _claim_unreadable_by(claim, user)
+
+
+def agent_owner_blocked_for_job(payload: dict[str, Any] | None) -> bool:
+    from src.workflows.agent_claims import StepClaim
+
+    claim = StepClaim.from_context(payload)
+    if claim is None or not claim.agent_owner_user_id or claim.agent_owner_user_id == claim.owner_user_id:
+        return False
+    return _claim_unreadable_by(claim, {"id": claim.agent_owner_user_id})

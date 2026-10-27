@@ -497,6 +497,11 @@ def require_session_principal(
     if not can_access(user["id"], ResourceType.CHAT.value, "chat", conn):
         raise HTTPException(status_code=403, detail={"code": "chat_access_denied"})
 
+    from src.workflows.shared_agents import workflow_session_blocked
+
+    if workflow_session_blocked(session, user):
+        raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+
     principal = SessionRuntimePrincipal(user=user, agent=agent, session=session)
     if getattr(session, "private_since", None) is not None and (
         _drives_someone_elses_session(principal)
