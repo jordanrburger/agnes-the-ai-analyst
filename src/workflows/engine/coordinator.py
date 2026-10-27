@@ -148,6 +148,7 @@ class Coordinator:
         self._runs = runs
         self._dispatcher = dispatcher
         self._approvals = approvals
+        self._human_tasks: Any = None
         self._budgets = budgets
         self._events = events
         self._activations = activations
@@ -177,6 +178,14 @@ class Coordinator:
 
             self._dispatcher = workflow_dispatch_repo()
         return self._dispatcher
+
+    @property
+    def human_tasks(self) -> Any:
+        if self._human_tasks is None:
+            from src.repositories import workflow_human_tasks_repo
+
+            self._human_tasks = workflow_human_tasks_repo()
+        return self._human_tasks
 
     @property
     def approvals(self) -> Any:
@@ -435,7 +444,9 @@ class Coordinator:
         try:
             watcher.check_streak(artifact_id)
         except Exception:
-            logger.warning("the failure counter of workflow %s will be retried by the sweep", artifact_id, exc_info=True)
+            logger.warning(
+                "the failure counter of workflow %s will be retried by the sweep", artifact_id, exc_info=True
+            )
 
     def resolve_orphans(self, root_run_id: str) -> None:
         for attempt in self.engine.inflight_attempts(root_run_id):
@@ -492,6 +503,7 @@ class Coordinator:
             confirmed = stopped and confirmed
         confirmed = confirmed and not self.engine.unconfirmed_stops(root_run_id)
         self.approvals.cancel_open_for_root(root_run_id, fence=self.fence)
+        self.human_tasks.cancel_open_for_root(root_run_id, fence=self.fence)
         self.release_leftovers(root_run_id, confirmed=confirmed)
         return confirmed
 

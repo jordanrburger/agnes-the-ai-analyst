@@ -1,5 +1,6 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
+import { refreshRail } from './railRefresh'
 import type {
   Check,
   CheckDetail,
@@ -33,6 +34,7 @@ import type {
 
 export function improvementApi(api: ApiClient) {
   return {
+    refreshRail: (): Promise<void> => refreshRail(api),
     proposalPage: (params: ProposalListParams = {}): Promise<ProposalPage> =>
       unwrap(api.GET('/api/memory/proposals', { params: { query: { limit: 200, ...params } } })),
     proposals: async (params: ProposalListParams = {}): Promise<ProposalSummary[]> =>
@@ -127,6 +129,19 @@ export function improvementApi(api: ApiClient) {
           }),
         )
       ).questions,
+    curatedQuestions: async (): Promise<OpenQuestion[]> =>
+      (
+        await unwrap(
+          api.GET('/api/memory/curated-questions', { params: { query: { limit: 200 } } }),
+        )
+      ).questions,
+    cosign: (id: string, domainId: string): Promise<Proposal> =>
+      unwrap(
+        api.PUT('/api/memory/proposals/{proposal_id}/cosign', {
+          params: { path: { proposal_id: id } },
+          body: { domain_id: domainId },
+        }),
+      ),
     answer: (id: string, answer: string): Promise<OpenQuestion> =>
       unwrap(
         api.POST('/api/memory/open-questions/{question_id}/answer', {

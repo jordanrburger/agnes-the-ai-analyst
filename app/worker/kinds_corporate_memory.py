@@ -5,6 +5,7 @@ import logging
 import time
 
 from app.instance_config import get_memory_config, get_session_analysis_config
+from app.services.admin_queue_notify import refresh_waiting_counts
 from app.services.memory_improvement_profile import get_memory_improvement_policy_text
 from app.worker.registry import job_max_attempts
 from src.corporate_memory.checks import request_memory_checks
@@ -77,4 +78,6 @@ def run_corporate_memory_improve(payload: dict) -> dict:
     except Exception:
         logger.exception("memory-improvement: requesting checks for the new proposals failed")
         checks = {"status": "error", "reason": "internal_error"}
+    if stats.get("proposal_ids"):
+        refresh_waiting_counts()
     return {"status": "ok", **stats, "checks": checks}

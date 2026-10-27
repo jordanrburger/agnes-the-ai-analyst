@@ -46,6 +46,7 @@ class ActionContract:
     mcp_tool: str | None = None
     mcp_destination_args: tuple[tuple[str, str], ...] = ()
     mcp_forbidden_args: tuple[str, ...] = ()
+    switch: str | None = None
 
     def definition(self) -> dict[str, Any]:
         return {
@@ -113,6 +114,38 @@ _LINEAR_ISSUES = {
         }
     },
     "required": ["issues"],
+}
+
+_QUERY_RESULT = {
+    "type": "object",
+    "properties": {
+        "columns": {"type": "array", "items": {"type": "string"}},
+        "rows": {"type": "array", "items": {"type": "array"}},
+        "row_count": {"type": "integer"},
+        "truncated": {"type": "boolean"},
+        "sources": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["columns", "rows", "row_count", "truncated", "sources"],
+}
+
+_SEARCH_RESULT = {
+    "type": "object",
+    "properties": {
+        "results": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string"},
+                    "filename": {"type": ["string", "null"]},
+                    "score": {"type": "number"},
+                },
+                "required": ["text"],
+            },
+        },
+        "sources": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["results", "sources"],
 }
 
 _ACK = {
@@ -185,6 +218,27 @@ _CONTRACTS: tuple[ActionContract, ...] = (
         mcp_tool="slack_send_message",
     ),
     ActionContract(
+        name="jira.create_issue",
+        title="Jira: create an issue",
+        provider="jira",
+        effect="write",
+        credential_source="owner_connection",
+        retry="once",
+        destinations=(DestinationField("project", ("jira_project",), allow_literal=False),),
+        inputs=(
+            InputField("project", destination=True),
+            InputField("summary"),
+            InputField("description", required=False),
+        ),
+        output_schema={
+            "type": "object",
+            "properties": {"ref": {"type": "string"}, "key": {"type": "string"}},
+            "required": ["ref", "key"],
+        },
+        audience_kind="jira_project",
+        mcp_tool="createJiraIssue",
+    ),
+    ActionContract(
         name="artifact.update",
         title="Artifact: publish a new version",
         provider="agnes",
@@ -205,6 +259,36 @@ _CONTRACTS: tuple[ActionContract, ...] = (
         audience_kind="artifact",
     ),
     ActionContract(
+        name="agnes.query",
+        title="Agnes data: run a fixed query",
+        provider="agnes",
+        effect="read",
+        credential_source="owner_service",
+        retry="safe",
+        destinations=(),
+        inputs=(InputField("sql"),),
+        output_schema=_QUERY_RESULT,
+        source_label="agnes_table",
+        switch="workflow_data_reads",
+    ),
+    ActionContract(
+        name="agnes.search_collection",
+        title="Agnes data: search a collection",
+        provider="agnes",
+        effect="read",
+        credential_source="owner_service",
+        retry="safe",
+        destinations=(DestinationField("collection", ("collection",), allow_literal=False),),
+        inputs=(
+            InputField("collection", destination=True),
+            InputField("query"),
+            InputField("top_k", required=False, schema="integer"),
+        ),
+        output_schema=_SEARCH_RESULT,
+        source_label="collection",
+        switch="workflow_data_reads",
+    ),
+    ActionContract(
         name="agent.start",
         title="Agent: start a run",
         provider="agnes",
@@ -220,17 +304,32 @@ _CONTRACTS: tuple[ActionContract, ...] = (
 
 REGISTRY: dict[str, ActionContract] = {c.name: c for c in _CONTRACTS}
 
+_GATED_BY_JIRA = frozenset({"jira.create_issue"})
+
+
+def _available(name: str) -> bool:
+    if name in _GATED_BY_JIRA:
+        from app.instance_config import get_workflow_jira_actions_enabled
+
+        return get_workflow_jira_actions_enabled()
+    contract = REGISTRY.get(name)
+    if contract is not None and contract.switch is not None:
+        from app.switches import switch_value
+
+        return bool(switch_value(contract.switch))
+    return True
+
 
 def get_contract(name: str) -> ActionContract | None:
-    return REGISTRY.get(name)
+    return REGISTRY.get(name) if _available(name) else None
 
 
 def list_contracts() -> list[ActionContract]:
-    return list(_CONTRACTS)
+    return [c for c in _CONTRACTS if _available(c.name)]
 
 
 def fingerprints_for(names: set[str] | list[str]) -> dict[str, str]:
-    return {name: REGISTRY[name].fingerprint() for name in sorted(set(names)) if name in REGISTRY}
+    return {name: REGISTRY[name].fingerprint() for name in sorted(set(names)) if name in REGISTRY and _available(name)}
 
 
 @dataclass(frozen=True)
@@ -247,7 +346,7 @@ class Drift:
 def detect_drift(pinned: dict[str, str]) -> list[Drift]:
     out: list[Drift] = []
     for name in sorted(pinned):
-        contract = REGISTRY.get(name)
+        contract = get_contract(name)
         if contract is None:
             out.append(Drift(name, "removed", pinned[name], None))
             continue

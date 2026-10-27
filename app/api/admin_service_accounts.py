@@ -24,7 +24,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from app.api.tokens import CreateTokenRequest, CreateTokenResponse, mint_pat
+from app.api.tokens import SELF_SERVICE_SCOPES, CreateTokenRequest, CreateTokenResponse, mint_pat
 from app.auth.access import require_admin
 from app.auth.pat_resolver import TELEMETRY_SCOPE
 from app.auth.dependencies import require_session_token
@@ -162,6 +162,8 @@ async def mint_service_account_token(
     """
     account = _get_service_account_or_404(service_account_id)
     guard_protected_account(account["id"], admin)
+    if payload.scope not in SELF_SERVICE_SCOPES | {TELEMETRY_SCOPE}:
+        raise HTTPException(status_code=400, detail="scope must be 'general', 'bootstrap-analyst' or 'telemetry'")
     if payload.scope == TELEMETRY_SCOPE and payload.ttl_seconds is not None:
         raise HTTPException(status_code=400, detail="A telemetry token never expires; ttl_seconds is not allowed")
     result = mint_pat(account["id"], account["email"], payload)

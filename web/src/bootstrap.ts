@@ -77,6 +77,8 @@ export const BootstrapSchema = z.object({
       curator: z.boolean(),
       metric_owner: z.boolean(),
       topic_findings: z.boolean().optional(),
+      curator_tools: z.boolean().optional(),
+      curated_domain_ids: z.array(z.string()).optional(),
       five_tabs: z.boolean().optional(),
       review_status: z.boolean().optional(),
     })
@@ -87,6 +89,8 @@ export const BootstrapSchema = z.object({
   news: z.boolean().optional(),
   graph: z.boolean().optional(),
   quiet_telemetry: z.boolean().optional(),
+  review_counts: z.boolean().optional(),
+  telemetry_health: z.boolean().optional(),
   feature_off: z
     .object({ name: z.string(), what: z.string(), setting_href: z.string().nullable() })
     .optional(),
