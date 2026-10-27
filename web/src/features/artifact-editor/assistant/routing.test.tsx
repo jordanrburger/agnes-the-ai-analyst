@@ -1259,3 +1259,38 @@ describe('block edits and an erased conversation', () => {
     expect(assistOutcome).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('block edits and Ask again on a saved rewrite', () => {
+  it('discards an open edit before a free-text rewrite is sent again as a fresh request', async () => {
+    const editor = open(paragraphs(3))
+    const assistOutcome = vi.fn(async () => undefined)
+    const stored = {
+      turn_id: 'old',
+      kind: 'rewrite' as const,
+      asked: 'make it friendlier',
+      answered: 'Here.',
+      proposal: 'Hello.',
+      outcome: 'open' as const,
+      created_at: '2026-10-27T10:00:00Z',
+    }
+    const assistMessage = vi
+      .fn()
+      .mockImplementationOnce(async () => editTurn([{ kind: 'delete', block: 1 }], 't-edit'))
+      .mockImplementation(async () => rewriteTurn('Hi there.', 't-new'))
+    const { ctx, store } = storeCtx(editor, {
+      assistChat: vi.fn(async () => ({ generation: 0, turns: [stored] })),
+      assistMessage,
+      assistOutcome,
+    })
+    store.loadChat(ctx)
+    await vi.waitFor(() => expect(store.get().chatStatus).toBe('ready'))
+    store.sendRouted(ctx, { message: 'delete the middle one' })
+    await vi.waitFor(() => expect(store.get().phase).toBe('edit'))
+    select(editor, 'Paragraph 0 is here.')
+    expect(store.askFromHistory(ctx, 0)).toBe('sent')
+    expect(assistOutcome).toHaveBeenCalledWith('wc', 't-edit', 'rejected', 0)
+    await vi.waitFor(() => expect(store.get().phase).toBe('proposal'))
+    expect(store.get().edit).toBeNull()
+    expect(assistMessage.mock.calls).toHaveLength(2)
+  })
+})
