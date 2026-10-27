@@ -65,6 +65,10 @@ def test_a_question_is_asked_kept_as_a_classifier_refusal_and_answered_on_postgr
         is None
     )
 
+    overturned = repo.overturn_refusal(refused["id"], note="my call, my responsibility")
+    assert overturned["status"] == "allowed" and overturned["request"]["overturned"] is True
+    assert repo.overturn_refusal(asked["id"], note=None) is None
+
     mine = repo.list_questions(channel, lender_user_id="u-ana")
     assert [q["id"] for q in mine] == [asked["id"]]
     everything = repo.list_questions(channel, lender_user_id="u-ana", include_decided=True)

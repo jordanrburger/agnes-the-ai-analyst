@@ -35,6 +35,8 @@ Your guard rails are **one Markdown document per person and session**: plain wor
 
 Never put a password, token or key in your guard rails; text that looks like one is refused.
 
+Before every use of your harness a decision function reads your guard rails and answers allow, refuse or **ask**. When it asks, you get a question on the [Sessions](/sessions) page and in your inbox, with the use, who asked and the answer it proposes; your answer is kept, so the same use is not asked again, and the agent goes on by itself. When it refuses, the refusal is final for the agent, but not for you: the refused use is in your questions too, and you can **allow it anyway** — you take the responsibility, your answer goes into the main session in your name, and the agent retries. Nobody else can overturn a refusal on your harness.
+
 ## The main session and member sessions
 
 - The **main session** is where the agent does the shared work. Only agents write there: a message you post into it is refused and you are pointed to your own member session. What you agree on in your member session, your agent carries into the main session.

@@ -444,9 +444,15 @@ def collab_questions(
         for q in rows:
             asker = (q.get("asker") or {}).get("name") or "the agent"
             lender = (q.get("lender") or {}).get("name") or "?"
+            if q.get("overturned"):
+                mark = "  (refused by the decision function, overturned by the lender)"
+            elif q.get("decided_by") == "classifier":
+                mark = "  (refused by the decision function; --allow overturns it)"
+            else:
+                mark = ""
             typer.echo(
                 f"{q['id']}  {q['status']}  {q.get('tool') or ''}  asked by {asker} of {lender}  "
-                f"proposal: {q.get('proposal') or '-'}"
+                f"proposal: {q.get('proposal') or '-'}{mark}"
             )
             if q.get("reason"):
                 typer.echo(f"    {q['reason']}")

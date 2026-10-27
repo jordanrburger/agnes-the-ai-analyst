@@ -911,6 +911,8 @@ def question_view(row: dict, info: dict) -> dict:
         "proposal": row.get("proposal"),
         "status": row["status"],
         "note": row.get("note"),
+        "decided_by": request.get("decided_by"),
+        "overturned": bool(request.get("overturned")),
         "created_at": row["created_at"],
         "answered_at": row.get("answered_at"),
     }
@@ -921,7 +923,7 @@ def list_questions(channel: dict, user: dict, *, status: str | None, mine_only: 
 
     statuses = (status,) if status else None
     rows = chat_channel_contributions_repo().list_questions(
-        channel["id"], lender_user_id=user["id"] if mine_only else None, statuses=statuses
+        channel["id"], lender_user_id=user["id"] if mine_only else None, statuses=statuses, include_decided=True
     )
     ids = {r["lender_user_id"] for r in rows} | {r["asker_user_id"] for r in rows if r.get("asker_user_id")}
     info = users_repo().get_info_by_ids(sorted(ids)) if ids else {}
@@ -936,11 +938,27 @@ def answer_question(channel: dict, user: dict, question_id: str, *, decision: st
     question = repo.get_question(question_id)
     if question is None or question["channel_id"] != channel["id"] or question["lender_user_id"] != user["id"]:
         raise CollaborativeError(404, "question_not_found")
-    if question["status"] != QUESTION_OPEN:
-        raise CollaborativeError(409, "question_not_open", status=question["status"])
     if decision not in ("allow", "refuse"):
         raise CollaborativeError(422, "decision_invalid", allowed=["allow", "refuse"])
     cleaned = _clean_line(note, INVITE_MESSAGE_MAX_CHARS)
+    if question["status"] != QUESTION_OPEN:
+        from src.chat_channels.guard_rail_gate import DECIDED_BY_CLASSIFIER
+
+        request = question.get("request") or {}
+        refused_by_function = (
+            question["status"] == QUESTION_REFUSED
+            and request.get("decided_by") == DECIDED_BY_CLASSIFIER
+            and not request.get("overturned")
+        )
+        if not (refused_by_function and decision == "allow"):
+            raise CollaborativeError(409, "question_not_open", status=question["status"])
+        overturned = repo.overturn_refusal(question_id, note=cleaned)
+        if overturned is None:
+            raise CollaborativeError(409, "question_not_open", status=question["status"])
+        ids = {overturned["lender_user_id"]} | (
+            {overturned["asker_user_id"]} if overturned.get("asker_user_id") else set()
+        )
+        return question_view(overturned, users_repo().get_info_by_ids(sorted(ids)))
     status = QUESTION_ALLOWED if decision == "allow" else QUESTION_REFUSED
     answered = repo.answer_question_and_close_calls(
         question_id,
@@ -959,6 +977,14 @@ def answer_question(channel: dict, user: dict, question_id: str, *, decision: st
 def retry_text(question: dict, decision: str, note: str | None) -> str:
     asker = (question.get("asker") or {}).get("name") or "the asker"
     tool = question.get("tool") or "the call"
+    if question.get("overturned"):
+        text = (
+            f"Guard rail answer: the decision function refused the use of my {tool} for {asker}'s request; "
+            "I allow it anyway and take responsibility for it"
+        )
+        if note:
+            text += f" ({note})"
+        return text + ". Go ahead and retry it."
     verb = "allowed" if decision == "allow" else "refused"
     text = f"Guard rail answer: I {verb} the use of my {tool} for {asker}'s request"
     if note:

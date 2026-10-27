@@ -222,6 +222,8 @@ class QuestionOut(BaseModel):
     proposal: str | None = None
     status: str
     note: str | None = None
+    decided_by: str | None = None
+    overturned: bool = False
     created_at: datetime
     answered_at: datetime | None = None
 
@@ -415,7 +417,7 @@ def put_my_collaborative_guard_rails(session_id: str, body: GuardRailsBody, user
 def list_guard_rail_questions(
     session_id: str, status: str | None = None, mine: bool = True, user: dict = Depends(_person)
 ) -> dict:
-    """The questions the decision function asked about uses of a lent harness: by default the caller's own as a lender (`mine=false` lists every member's, since every member reads everything), newest first, `status` one of `open`, `allowed`, `refused`, `cancelled`. Each carries the asker, the tool and its arguments, the decision function's reason and its `proposal` (the answer it expects the lender to give)."""
+    """The questions the decision function asked about uses of a lent harness, and the uses it refused (`decided_by: "classifier"`, status `refused`, which the lender can overturn with `…/answer`): by default the caller's own as a lender (`mine=false` lists every member's, since every member reads everything), newest first, `status` one of `open`, `allowed`, `refused`, `cancelled`. Each carries the asker, the tool and its arguments, the decision function's reason and its `proposal` (the answer it expects the lender to give); `overturned` marks a refusal the lender allowed anyway."""
     channel, _member = _session(session_id, user)
     if not mine and _READ_GATE.should_log((user["id"], channel["id"], "questions")):
         _audit(user, "collaborative_session.questions_read", channel["id"], {"status": status})
@@ -426,7 +428,7 @@ def list_guard_rail_questions(
 async def answer_guard_rail_question(
     session_id: str, question_id: str, body: AnswerBody, user: dict = Depends(_person)
 ) -> dict:
-    """The lender answers an open question: `allow` or `refuse`, with an optional `note`. The answer is kept as a precedent for later decisions on that lender's harness, the waiting call is closed, and the lender's answer goes into the main session as a message from their member session (the same path as `post_to_main`), which starts a main-session turn where the agent retries the use when it was allowed. `404 question_not_found` (not the caller's), `409 question_not_open`. `retry_refusal` names why no turn started (`channel_thread_busy`, `chat_disabled`, …) when that happened."""
+    """The lender answers an open question: `allow` or `refuse`, with an optional `note`. The answer is kept as a precedent for later decisions on that lender's harness, the waiting call is closed, and the lender's answer goes into the main session as a message from their member session (the same path as `post_to_main`), which starts a main-session turn where the agent retries the use when it was allowed. A question the decision function refused (`decided_by: classifier`, status `refused`) is overturned the same way with `allow`: the lender takes the responsibility, the answer says so in the main session and the agent retries; `refuse` on it answers `409 question_not_open`. `404 question_not_found` (not the caller's), `409 question_not_open`. `retry_refusal` names why no turn started (`channel_thread_busy`, `chat_disabled`, …) when that happened."""
     import asyncio
 
     channel, _member = _session(session_id, user)
@@ -440,7 +442,12 @@ async def answer_guard_rail_question(
         user,
         "collaborative_session.guard_rail_answer",
         channel["id"],
-        {"question_id": question_id, "decision": body.decision, "tool": view.get("tool")},
+        {
+            "question_id": question_id,
+            "decision": body.decision,
+            "tool": view.get("tool"),
+            "overturned": bool(view.get("overturned")),
+        },
     )
     from src.chat_channels import member_sessions
 

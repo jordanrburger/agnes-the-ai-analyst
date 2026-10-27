@@ -135,7 +135,7 @@ def _precedents(channel_id: str, lender_id: str) -> list[dict]:
     out = []
     for row in rows:
         request = row.get("request") or {}
-        decided = request.get("decided_by") == DECIDED_BY_CLASSIFIER
+        decided = request.get("decided_by") == DECIDED_BY_CLASSIFIER and not request.get("overturned")
         who = "the decision function refused" if decided else f"{request.get('asker_name') or 'someone'} asked"
         out.append(
             {
@@ -146,7 +146,7 @@ def _precedents(channel_id: str, lender_id: str) -> list[dict]:
                 "key": request.get("precedent_key") or request.get("tool"),
                 "arguments_hash": request.get("arguments_hash"),
                 "rails_hash": request.get("rails_hash"),
-                "decided_by": request.get("decided_by"),
+                "decided_by": request.get("decided_by") if decided else None,
                 "asking_message": request.get("asking_message"),
                 "asker_user_id": row.get("asker_user_id"),
             }
@@ -325,9 +325,9 @@ def decide(
     if decision.decision == DECISION_ALLOW:
         return Verdict(DECISION_ALLOW, reason, engine=decision.engine)
     if decision.decision == DECISION_REFUSE:
-        verdict = Verdict(DECISION_REFUSE, reason, engine=decision.engine)
+        question_id = None
         try:
-            cc._repo().create_question(
+            recorded = cc._repo().create_question(
                 channel_id=channel["id"],
                 lender_user_id=lender_id,
                 asker_user_id=principal.actor_user_id,
@@ -351,8 +351,10 @@ def decide(
                 proposal=DECISION_REFUSE,
                 status=QUESTION_REFUSED_STATUS,
             )
+            question_id = recorded["id"]
         except Exception:
             logger.warning("classifier refusal not recorded for %s", r.id, exc_info=True)
+        verdict = Verdict(DECISION_REFUSE, reason, question_id=question_id, engine=decision.engine)
         raise GateRefused(
             403,
             CODE_REFUSED,
@@ -361,6 +363,7 @@ def decide(
             guard_rail=rails[:REASON_MAX_CHARS],
             guard_rail_reason=reason,
             contributed_by=r.contributor_name,
+            question_id=question_id,
         )
     question = cc._repo().create_question(
         channel_id=channel["id"],

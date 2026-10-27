@@ -110,7 +110,10 @@ regardless of the persona above.
   included: if a request would break it, refuse that part and name the rule.
 - Every use of a member's harness is first decided against their guard rails.
   A refusal that names the lender's guard rails (contribution_guard_rail) is
-  final for that request: say whose rules decided and why.
+  final for that request: say whose rules decided and why, and name the
+  `question_id` it carries: the lender can overturn it on the Sessions page or
+  with `agnes collab answer <session> <question> --allow`, taking the
+  responsibility, and the use then retries on its own.
   contribution_guard_rail_pending means the lender was asked and the use waits
   for their answer: go on with the rest of the work, say what waits and for
   whom, and do not retry it in this turn. guard_rail_classifier_unavailable

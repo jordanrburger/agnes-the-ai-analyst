@@ -529,6 +529,22 @@ class ChatChannelContributionsPgRepository:
             self._close_pending_in(conn, question_id, status=call_status, note=call_note)
         return _question(row)
 
+    def overturn_refusal(self, question_id: str, *, note: str | None) -> dict | None:
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "UPDATE chat_channel_guard_rail_questions SET status = 'allowed', note = :n, answered_at = now(), "
+                        "request = request || CAST(:mark AS jsonb) WHERE id = :id AND status = 'refused' "
+                        "AND request ->> 'decided_by' = 'classifier' RETURNING *"
+                    ),
+                    {"n": note, "mark": json.dumps({"overturned": True}), "id": question_id},
+                )
+                .mappings()
+                .first()
+            )
+        return _question(row) if row else None
+
     def create_question(
         self,
         *,
