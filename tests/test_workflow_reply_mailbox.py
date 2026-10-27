@@ -512,3 +512,8 @@ def test_an_oversized_structure_response_is_refused_before_it_is_parsed(imap, mo
     imap.structure_items = [(b"4 (UID 4 BODYSTRUCTURE (", b"x" * (rm.MAX_STRUCTURE_BYTES + 1)), b"))"]
     with pytest.raises(rm.MailboxError):
         rm.open_mailbox(SECRET).fetch_text(4, 1000)
+
+
+def test_imap_quoting_escapes_backslash_and_double_quote():
+    assert rm._imap_quoted('a"b\\c') == '"a\\"b\\\\c"'
+    assert rm._imap_quoted("plain") == '"plain"'
