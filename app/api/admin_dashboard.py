@@ -24,10 +24,10 @@ import asyncio
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.auth.access import require_admin
-from app.services.admin_dashboard import resolve_journey, resolve_needs_fixing, resolve_needs_you
+from app.services.admin_dashboard import nav_waiting, resolve_journey, resolve_needs_fixing, resolve_needs_you
 from app.services.server_resources import collect_resources
 from app.web.admin_signals import ZONE_NEEDS_FIXING
 
@@ -93,10 +93,21 @@ class SetupChain(BaseModel):
     summary: str
 
 
+class NavWaiting(BaseModel):
+    section: str
+    count: int
+    label: str
+
+
 class DashboardOverviewResponse(BaseModel):
     needs_you: list[DashboardSignal]
     setup: Optional[SetupChain] = None
     server_resources: bool = False
+    nav: list[NavWaiting] = Field(
+        default_factory=list,
+        description="The admin menu's waiting badges: each section with something waiting, its count and the "
+        "label that names what waits.",
+    )
 
 
 class DiskUsageModel(BaseModel):
@@ -148,7 +159,7 @@ class ServerResourcesResponse(BaseModel):
 
 @router.get("/overview", response_model=DashboardOverviewResponse)
 async def dashboard_overview(_admin: dict = Depends(require_admin)) -> dict:
-    """The setup chain and the "Needs you" approval queues of `/admin`.
+    """The setup chain, the "Needs you" approval queues of `/admin` and the admin menu's waiting badges.
 
     Both are cheap repo counts, resolved on every call. ``setup`` is null only
     when the whole chain failed to build; a step whose area could not be read
@@ -156,10 +167,12 @@ async def dashboard_overview(_admin: dict = Depends(require_admin)) -> dict:
     """
     from app.switches import switch_value
 
+    needs_you = resolve_needs_you()
     return {
-        "needs_you": [r.as_dict() for r in resolve_needs_you()],
+        "needs_you": [r.as_dict() for r in needs_you],
         "setup": resolve_journey().get("setup"),
         "server_resources": bool(switch_value("admin_server_resources")),
+        "nav": nav_waiting(needs_you),
     }
 
 

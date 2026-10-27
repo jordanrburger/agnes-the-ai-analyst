@@ -2071,6 +2071,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets people write, validate and list workflows: processes in a declarative language stored as "
         "Artifacts. Needs Artifacts. Off by default.",
     },
+    "features.workflow_data_reads": {
+        "label": "Data for workflow agents",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets workflows read a fixed query over catalog tables and search a collection, and hand the "
+        "result to an agent step. Needs agentic workflows. Off by default.",
+    },
     "features.workflow_jira_actions": {
         "label": "Workflow Jira action",
         "area": "server",
@@ -2901,6 +2909,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Conflicts becomes a view of Review, and Loop health and Impact become one Health & impact "
         "page. Off by default: the seven tabs.",
+        "control": "toggle",
+    },
+    "features.improvement_review_counts": {
+        "label": "Review filters and counts cover every proposal",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The Review page filters and counts every proposal on the server, not only the loaded page, and "
+        "the Review tab, Overview, Inbox and Improvement badge show the same waiting number.",
         "control": "toggle",
     },
     "memory.rules_budget_tokens": {

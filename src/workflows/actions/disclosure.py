@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from src.workflows import contracts as contract_registry
+from src.workflows import data_sources
 from src.workflows import definition_view as view
 from src.workflows.actions.common import Destination
 from src.workflows.actions.errors import ActionBlocked
@@ -108,6 +109,10 @@ def read_sources_of(definition: Mapping[str, Any]) -> list[dict[str, Any]]:
                 out.append({"kind": None, "value": None})
                 continue
             if contract.effect != "read" or contract.source_label is None:
+                continue
+            if contract.name == data_sources.QUERY:
+                sql = (body.get("input") or {}).get("sql")
+                out.extend({"kind": src["kind"], "value": src["value"]} for src in data_sources.query_sources(sql))
                 continue
             raw = (body.get("input") or {}).get(contract.destinations[0].path) if contract.destinations else None
             match = _REF.match(raw) if isinstance(raw, str) else None

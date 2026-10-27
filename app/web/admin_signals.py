@@ -245,7 +245,9 @@ def _resolve_semantic_findings() -> Optional[Signal]:
     from src.corporate_memory.delivery import delivery_enabled
     from src.semantic.effective import annotations_enabled
 
-    if not delivery_enabled() or not annotations_enabled():
+    from app.services.improvement_waiting import one_count_on
+
+    if not delivery_enabled() or not annotations_enabled() or one_count_on():
         return None
     total = _waiting_count("semantic_findings")
     if not total:
@@ -327,15 +329,22 @@ def _memory_couldnt_check_count() -> Optional[int]:
     return cached_count("memory_checks_failed", count) or None
 
 
+def _memory_review_waiting() -> tuple[Optional[int], str]:
+    from app.services.improvement_waiting import one_count_on, review_waiting
+
+    if not one_count_on():
+        return _memory_queue("memory_review"), "Changes to corporate memory that wait for your decision."
+    waiting = review_waiting()
+    if waiting is None:
+        return None, ""
+    return waiting.total, waiting.decision_blurb()
+
+
 def _resolve_memory_review() -> Optional[Signal]:
-    total = _memory_queue("memory_review")
+    total, blurb = _memory_review_waiting()
     if not total:
         return None
-    return Signal(
-        count=total,
-        href="/admin/improvement",
-        blurb="Changes to corporate memory that wait for your decision.",
-    )
+    return Signal(count=total, href="/admin/improvement", blurb=blurb)
 
 
 def _resolve_memory_conflicts() -> Optional[Signal]:

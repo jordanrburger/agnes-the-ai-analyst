@@ -89,7 +89,10 @@ What an agent step may and may not do:
   input, not chosen by the agent. If the agent has its own limits on a tool,
   those still apply.
 - It has no shell, files, web, delegation or wallet tools, and cannot reach other
-  data than the listed tools.
+  data than the listed tools. Where your administrator has turned it on, a step
+  before it can read {{ brand }} tables or a collection and pass the result in as
+  input; see [Data for workflow agents](/documentation/workflow-data). BigQuery
+  tables there need full dataset paths, and CTEs are not supported.
 - It costs at most the step's budget. {{ brand }} sets that amount aside
   before the agent starts and settles it when the agent has finished; if a run is
   cancelled while the agent works, the settling follows once the agent has

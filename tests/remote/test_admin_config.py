@@ -71,6 +71,7 @@ EXCLUDED_FROM_SWEEP = {
     "usage_visible_to_everyone": "decides whether agnes_sessions_everyone exists, which the RBAC tests assert",
     "admin_pause_covers_reads": "changes which rows a paused admin reads, which the RBAC tests assert",
     "access_policy_remote_surfaces": "its surfaces need a policied live BigQuery or Databricks table, and the shared instance has none",
+    "workflow_data_reads": "gates workflow actions that only run inside an activated workflow, which the shared instance has none of",
     "workflow_jira_actions": "adds no route and needs a connected Atlassian source; its effects are covered by the workflow unit tests",
     "inprocess_llm_runtime": "changes the client every server-side LLM call runs through while the other tests make them",
 }
@@ -313,6 +314,9 @@ SWEEP: dict[str, SweptFlag] = {
                 off_code="knowledge_repository_disabled",
             ),
         ),
+    ),
+    "improvement_review_counts": SweptFlag(
+        ("features", "improvement_review_counts"), inert_while_off=("corporate_memory_v2",)
     ),
     "admin_queue_skips_linked_reports": SweptFlag(("features", "admin_queue_skips_linked_reports")),
     "issue_reply_follow_up": SweptFlag(("features", "issue_reply_follow_up")),

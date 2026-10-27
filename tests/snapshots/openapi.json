@@ -31009,6 +31009,14 @@
       },
       "DashboardOverviewResponse": {
         "properties": {
+          "nav": {
+            "description": "The admin menu's waiting badges: each section with something waiting, its count and the label that names what waits.",
+            "items": {
+              "$ref": "#/components/schemas/NavWaiting"
+            },
+            "title": "Nav",
+            "type": "array"
+          },
           "needs_you": {
             "items": {
               "$ref": "#/components/schemas/DashboardSignal"
@@ -58812,6 +58820,30 @@
       },
       "MemoryProposalListResponse": {
         "properties": {
+          "action_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many proposals have each action for the same status, `q`, `domain_id` and `check`.",
+            "title": "Action Counts",
+            "type": "object"
+          },
+          "check_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many proposals are in each check state for the same status, `q`, `action` and `domain_id`.",
+            "title": "Check Counts",
+            "type": "object"
+          },
+          "domain_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many proposals carry each domain id for the same status, `q`, `action` and `check`; `none` counts the proposals with no domain, and a proposal in two domains counts in both.",
+            "title": "Domain Counts",
+            "type": "object"
+          },
           "next_cursor": {
             "anyOf": [
               {
@@ -58835,9 +58867,15 @@
             "additionalProperties": {
               "type": "integer"
             },
-            "description": "How many proposals the reviewer can list in each status, for the same target kind and action; unaffected by `status`, `limit` and `cursor`.",
+            "description": "How many proposals the reviewer can list in each status, for the same target kind, `q`, `action`, `domain_id` and `check`; unaffected by `status`, `limit` and `cursor`.",
             "title": "Status Counts",
             "type": "object"
+          },
+          "total": {
+            "default": 0,
+            "description": "How many proposals match every filter and `status`; unaffected by `limit` and `cursor`.",
+            "title": "Total",
+            "type": "integer"
           }
         },
         "required": [
@@ -63157,6 +63195,29 @@
           "data"
         ],
         "title": "MyWatchesResponse",
+        "type": "object"
+      },
+      "NavWaiting": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "section": {
+            "title": "Section",
+            "type": "string"
+          }
+        },
+        "required": [
+          "section",
+          "count",
+          "label"
+        ],
+        "title": "NavWaiting",
         "type": "object"
       },
       "NewInstanceDoctorRequest": {
@@ -113705,7 +113766,7 @@
     },
     "/api/admin/dashboard/overview": {
       "get": {
-        "description": "The setup chain and the \"Needs you\" approval queues of `/admin`.\n\nBoth are cheap repo counts, resolved on every call. ``setup`` is null only\nwhen the whole chain failed to build; a step whose area could not be read\ncomes back with ``failed: true``.",
+        "description": "The setup chain, the \"Needs you\" approval queues of `/admin` and the admin menu's waiting badges.\n\nBoth are cheap repo counts, resolved on every call. ``setup`` is null only\nwhen the whole chain failed to build; a step whose area could not be read\ncomes back with ``failed: true``.",
         "operationId": "dashboard_overview_api_admin_dashboard_overview_get",
         "parameters": [
           {
@@ -179503,7 +179564,7 @@
     },
     "/api/memory/proposals": {
       "get": {
-        "description": "Proposals waiting for or past review, newest first, each with its latest check evaluation.\n\nAdmins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from\nthe semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings\ninstead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;\nboth are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics\nthey own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`. `status=open` lists every\nproposal still waiting for review (queued, checking, or checked), however many were decided since. `cursor` (the\n`next_cursor` of the previous page) pages through the list newest first, `q` narrows it to proposals whose\ntitle, statement or subject contains the text, and `status_counts` gives the true total per status for the\nsame filters. Each row's\n`can_decide` says whether the signed-in reviewer may reject it.",
+        "description": "Proposals waiting for or past review, newest first, each with its latest check evaluation.\n\nAdmins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from\nthe semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings\ninstead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;\nboth are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics\nthey own. `action` narrows the list to proposal actions, e.g. `resolve_conflict`, `domain_id` to proposals in\nany of the given domains (`none`: proposals with no domain) and `check` to check states (`queued`, `checking`,\n`verified`, `no_gain`, `failed`, `could_not_check`, `decided_without`, `not_checked`); each may repeat and\nkeeps the proposals matching any of its values. `status=open` lists every\nproposal still waiting for review (queued, checking, or checked), however many were decided since. `cursor` (the\n`next_cursor` of the previous page) pages through the list newest first, `q` narrows it to proposals whose\ntitle, statement or subject contains the text, and `status_counts` gives the true total per status for the\nsame filters. `total` counts every match, and `action_counts`, `domain_counts` and `check_counts` count the\nproposals each value of that filter would show with the other filters kept. Each row's\n`can_decide` says whether the signed-in reviewer may reject it.",
         "operationId": "list_memory_proposals_api_memory_proposals_get",
         "parameters": [
           {
@@ -179600,19 +179661,71 @@
             "schema": {
               "anyOf": [
                 {
-                  "enum": [
-                    "create",
-                    "update",
-                    "retire",
-                    "resolve_conflict"
-                  ],
-                  "type": "string"
+                  "items": {
+                    "enum": [
+                      "create",
+                      "update",
+                      "retire",
+                      "resolve_conflict"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 {
                   "type": "null"
                 }
               ],
               "title": "Action"
+            }
+          },
+          {
+            "in": "query",
+            "name": "domain_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 100,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Domain Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "check",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "queued",
+                      "checking",
+                      "verified",
+                      "no_gain",
+                      "failed",
+                      "could_not_check",
+                      "decided_without",
+                      "not_checked"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Check"
             }
           },
           {

@@ -574,15 +574,20 @@ def test_general_mint_still_expires_and_is_audited_as_general(tmp_path, monkeypa
     assert params["scope"] == "general"
 
 
-def test_telemetry_scope_mint_refuses_ttl_seconds(tmp_path, monkeypatch, pg_engine):
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"name": "telemetry", "scope": "telemetry", "expires_in_days": None, "ttl_seconds": 3600},
+        {"name": "p", "scope": "data-app-preview:some-app", "expires_in_days": 365},
+        {"name": "g", "scope": "data-app-git:some-app", "expires_in_days": 365},
+        {"name": "c", "scope": "chat", "expires_in_days": 365},
+    ],
+)
+def test_service_account_mint_refuses_telemetry_ttl_and_reserved_scopes(tmp_path, monkeypatch, pg_engine, body):
     client, admin_headers = _pg_admin_client(tmp_path, monkeypatch, pg_engine)
     sa = _create_service_account(client, admin_headers, "ttl-bot")
 
-    r = client.post(
-        f"/api/admin/service-accounts/{sa['id']}/tokens",
-        json={"name": "telemetry", "scope": "telemetry", "expires_in_days": None, "ttl_seconds": 3600},
-        headers=admin_headers,
-    )
+    r = client.post(f"/api/admin/service-accounts/{sa['id']}/tokens", json=body, headers=admin_headers)
     assert r.status_code == 400, r.text
 
 
