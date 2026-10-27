@@ -341,3 +341,34 @@ def test_readiness_is_red_for_a_table_that_is_not_registered_and_for_a_missing_c
 
     missing = _save(world, _definition("col_missing"))
     assert "binding_collection" in _red(readiness(missing, 1, probe=False))
+
+
+def test_a_bare_table_that_is_not_registered_is_red_and_a_table_free_select_is_ready(world):
+    missing = _definition(world.collection)
+    missing["do"][0]["orders_q"]["input"]["sql"] = "select * from definitely_missing_table"
+    report = readiness(_save(world, missing), 1, probe=False)
+    assert "data_tables_unresolved" in _red(report)
+
+    free = _definition(world.collection)
+    free["do"][0]["orders_q"]["input"]["sql"] = "select 1 as one"
+    report = readiness(_save(world, free), 1, probe=False)
+    assert report.ready, _red(report)
+    assert report.pins["tables"]["orders_q"] == []
+
+
+def test_a_table_replaced_while_the_query_reads_fails_the_step_and_returns_no_rows(running, monkeypatch):
+    from src.repositories import table_registry_repo
+
+    run, _ = running
+
+    def replaces_the_table(sql, *, user, max_rows, timeout_s, **kwargs):
+        table_registry_repo().unregister("t_orders")
+        _register("t_orders", "orders")
+        return SimpleNamespace(columns=["id"], rows=[[1]], truncated=False)
+
+    monkeypatch.setattr("app.api.query.run_catalog_query_in_scope", replaces_the_table)
+    ctx = _query_ctx(run)
+    executor = data_reads.AgnesQuery()
+    result = executor.send(ctx, executor.plan(ctx), ATTEMPT)
+    assert result.outcome == "rejected" and not result.output
+    assert "changed" in result.error

@@ -81,7 +81,25 @@ def identities_in_scope(sql: str) -> dict[str, str]:
     except (HTTPException, ValueError) as exc:
         raise ActionRefused(f"the tables of this query cannot be identified: {exc}", code="sql_table_unresolved")
     registry = table_registry_repo()
-    return {table_id: _identity(table_id, registry.get(table_id)) for table_id in ids}
+    rows = {table_id: registry.get(table_id) for table_id in ids}
+    known = {table_id.lower() for table_id in ids}
+    known |= {str(row["name"]).lower() for row in rows.values() if row and row.get("name")}
+    for relation in _base_relations(sql):
+        if not relation.catalog and relation.schema in (None, "", "main") and relation.name.lower() not in known:
+            raise ActionRefused(
+                f"the query reads {relation.name}, which is not a registered table", code="sql_table_unresolved"
+            )
+    return {table_id: _identity(table_id, rows[table_id]) for table_id in ids}
+
+
+def _base_relations(sql: str) -> tuple[Any, ...]:
+    from src.sql_gate import Refusal, parse_sql
+    from src.sql_length import max_inspected_sql_bytes
+
+    parsed = parse_sql(sql, max_bytes=max_inspected_sql_bytes())
+    if isinstance(parsed, Refusal):
+        raise ActionRefused("the query cannot be read to find its tables", code="sql_table_unresolved")
+    return tuple(parsed.relations)
 
 
 def table_identities(sql: str) -> dict[str, str]:
@@ -140,15 +158,22 @@ def owner_can_read_collection(user_id: str, collection_id: str) -> bool:
 
 def run_pinned_query(sql: str, pinned: list[str], user: dict[str, Any]) -> tuple[Any, list[str]]:
     from app.api import query as catalog
+    from src.result_rows import result_bytes_budget
     from src.sql_gate.parse import inspection_scope
     from src.table_registry_read_scope import table_registry_read_scope
 
-    with table_registry_read_scope(), inspection_scope():
+    with table_registry_read_scope(), inspection_scope(), result_bytes_budget(MAX_RESULT_BYTES):
         found = identities_in_scope(sql)
         require_pinned(found, pinned)
         result = catalog.run_catalog_query_in_scope(
             sql, user=user, max_rows=MAX_ROWS, timeout_s=catalog.query_timeout_s()
         )
+    try:
+        after = table_identities(sql)
+    except ActionRefused:
+        after = {}
+    if sorted(after.values()) != sorted(found.values()):
+        raise ActionRefused("a table changed while the query was reading it", code="tables_changed")
     return result, sorted(found)
 
 
@@ -183,7 +208,9 @@ def _plain(value: Any) -> Any:
 
 def shape_query_result(result: Any, table_ids: list[str]) -> dict[str, Any]:
     rows: list[list[Any]] = []
-    size = 0
+    columns = [str(column) for column in result.columns]
+    sources = [f"agnes_table:{table_id}" for table_id in sorted(table_ids)]
+    size = len(json.dumps({"columns": columns, "sources": sources}, separators=(",", ":")).encode("utf-8")) + 128
     truncated = bool(getattr(result, "truncated", False))
     for raw in result.rows:
         if len(rows) >= MAX_ROWS:
@@ -197,11 +224,11 @@ def shape_query_result(result: Any, table_ids: list[str]) -> dict[str, Any]:
         size += cost
         rows.append(row)
     return {
-        "columns": [str(column) for column in result.columns],
+        "columns": columns,
         "rows": rows,
         "row_count": len(rows),
         "truncated": truncated,
-        "sources": [f"agnes_table:{table_id}" for table_id in sorted(table_ids)],
+        "sources": sources,
     }
 
 

@@ -230,3 +230,26 @@ def test_the_result_is_cut_at_two_megabytes_and_says_so():
 def test_the_engines_row_cap_is_carried_into_the_answer():
     out = data_sources.shape_query_result(_result(["a"], [[i] for i in range(10)], truncated=True), [])
     assert out["truncated"] is True and out["row_count"] == 10 and out["sources"] == []
+
+
+def test_a_workflow_byte_budget_narrows_result_collection_and_leaves_other_callers_alone():
+    from src import result_rows
+
+    default = result_rows.max_result_bytes()
+    with result_rows.result_bytes_budget(1000):
+        assert result_rows.max_result_bytes() == 1000
+        rows, truncated = result_rows.iter_rows(
+            ([("x" * 400)] for _ in range(100)), 1000, result_rows.max_result_bytes()
+        )
+        assert truncated and len(rows) < 10
+    with result_rows.result_bytes_budget(default * 2):
+        assert result_rows.max_result_bytes() == default
+    assert result_rows.max_result_bytes() == default
+
+
+def test_the_whole_answer_including_columns_stays_inside_the_budget():
+    import json
+
+    wide = ["c" * 1000 for _ in range(50)]
+    out = data_sources.shape_query_result(_result(wide, [["x" * 5000] for _ in range(1000)]), ["orders"])
+    assert len(json.dumps(out)) <= data_sources.MAX_RESULT_BYTES
