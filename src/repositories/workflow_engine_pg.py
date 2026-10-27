@@ -491,7 +491,7 @@ class WorkflowEnginePgRepository:
             return _rows(
                 conn.execute(
                     sa.text(
-                        "SELECT id, invocation_id FROM workflow_budget_reservations WHERE root_run_id = :root "
+                        "SELECT id, invocation_id, reserved_usd FROM workflow_budget_reservations WHERE root_run_id = :root "
                         "AND kind = 'step' AND state = 'unknown' AND invocation_id IS NOT NULL ORDER BY created_at"
                     ),
                     {"root": root_run_id},

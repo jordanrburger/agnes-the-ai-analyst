@@ -563,12 +563,14 @@ def agent_tool_policy(agent_id: Optional[str]) -> Optional[dict[str, dict[str, A
     return policy or None
 
 
-def authority_policy(authority: "CallerAuthority") -> tuple[Optional[dict[str, dict[str, Any]]], Any]:
+def authority_policy(
+    authority: "CallerAuthority", fresh: bool = False
+) -> tuple[Optional[dict[str, dict[str, Any]]], Any]:
     if authority.action_mode and authority.session_id:
         from src.workflows.agent_claims import StepClaimRevoked, step_policy
 
         try:
-            found = step_policy(authority.session_id)
+            found = step_policy(authority.session_id, fresh=fresh)
         except StepClaimRevoked as exc:
             raise ToolNotInActionPolicy(f"this workflow step can no longer use tools ({exc.code})") from exc
         except Exception as exc:
@@ -613,7 +615,7 @@ def enforce_agent_tool_arguments(tool: Dict[str, Any], authority: CallerAuthorit
         return
     from src.agent_action_policy import argument_violation
 
-    policy, step = authority_policy(authority)
+    policy, step = authority_policy(authority, fresh=True)
     if policy is None:
         if authority.action_mode:
             raise ToolNotInActionPolicy("this agent has no action policy, so it has no tools in action mode")

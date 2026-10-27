@@ -455,8 +455,8 @@ def test_a_finished_job_returns_typed_output_and_settles_the_actual_cost(world):
     world.reservation = {"id": "res1", "state": "reserved", "reserved_usd": Decimal(5)}
     budget = Budget()
     outcome = world.executor().run(_ctx(budget))
-    assert isinstance(outcome, StepDone) and outcome.output == {"problem": True} and outcome.cost_usd == Decimal("0.75")
-    assert budget.settled == [("res1", Decimal("0.75"))]
+    assert isinstance(outcome, StepDone) and outcome.output == {"problem": True} and outcome.cost_usd == Decimal(5)
+    assert budget.settled == [("res1", Decimal(5))]
     assert world.outcomes and world.outcomes[0][1]["provenance"]["sources"] == ["linear_project"]
 
 
@@ -813,8 +813,8 @@ def _finished(world, reserved="5"):
     world.reservation = {"id": "res1", "state": "reserved", "reserved_usd": Decimal(reserved)}
 
 
-def test_settlement_takes_the_larger_of_the_counter_and_the_ledger(world):
-    _finished(world)
+def test_settlement_is_never_below_the_bound_and_takes_the_largest_figure(world, monkeypatch):
+    _finished(world, reserved="2")
     world.costs["sess1"] = 1.0
     world.shared["sess1"] = 3.0
     budget = Budget()
@@ -822,24 +822,21 @@ def test_settlement_takes_the_larger_of_the_counter_and_the_ledger(world):
     assert budget.settled == [("res1", Decimal("3.0"))] and outcome.cost_usd == Decimal("3.0")
     world.costs["sess1"] = 4.0
     world.shared["sess1"] = 0.0
-    again = Budget()
-    world.executor().run(_ctx(again))
-    assert again.settled == [("res1", Decimal("4.0"))]
-
-
-def test_an_unreachable_counter_falls_back_to_the_ledger_and_nothing_readable_stays_unknown(world, monkeypatch):
-    _finished(world)
+    ledger = Budget()
+    world.executor().run(_ctx(ledger))
+    assert ledger.settled == [("res1", Decimal("4.0"))]
+    world.costs["sess1"] = 0.5
+    low = Budget()
+    world.executor().run(_ctx(low))
+    assert low.settled == [("res1", Decimal(2))]
     world.shared.pop("sess1")
-    budget = Budget()
-    world.executor().run(_ctx(budget))
-    assert budget.settled == [("res1", Decimal("0.75"))]
     monkeypatch.setattr(
         "src.repositories.llm_calls_repo",
         lambda: types.SimpleNamespace(session_cost_usd=lambda sid: (_ for _ in ()).throw(RuntimeError("down"))),
     )
     unreadable = Budget()
     world.executor().run(_ctx(unreadable))
-    assert unreadable.settled == [] and unreadable.unknown == ["res1"]
+    assert unreadable.settled == [("res1", Decimal(2))]
 
 
 @pytest.mark.parametrize(
@@ -869,7 +866,7 @@ def test_a_confirmed_cancel_settles_and_a_session_that_never_started_settles_zer
     }
     budget = Budget()
     world.executor().run(_ctx(budget))
-    assert budget.settled == [("res1", Decimal("0.75"))]
+    assert budget.settled == [("res1", Decimal(5))]
     world.run_row = {"status": "failed", "session_id": None}
     never = Budget()
     world.executor().run(_ctx(never))
@@ -902,7 +899,7 @@ def test_a_missing_digest_function_blocks_the_step_and_the_dispatch(world, monke
 
 
 def test_unknown_costs_are_reconciled_only_when_the_session_is_finished(world, monkeypatch):
-    unknown = [{"id": "res1", "invocation_id": "r1:assess:1"}]
+    unknown = [{"id": "res1", "invocation_id": "r1:assess:1", "reserved_usd": Decimal(1)}]
     settled = []
     row = {"status": "running", "session_id": "sess1", "cancel_requested_at": "t"}
     monkeypatch.setattr(
@@ -978,3 +975,15 @@ def test_an_ordinary_ticket_reads_its_session_once_and_gains_no_failure_path(ses
     request = types.SimpleNamespace(headers={"authorization": "Bearer t"})
     assert broker.require_broker_ticket(request)["session_id"] == "plain"
     assert reads == ["plain"]
+
+
+def test_the_enforcement_before_the_tool_call_reads_the_liveness_afresh(sessions, state, monkeypatch):
+    sessions["chat1"] = _session()
+    monkeypatch.setattr(mcp_policy, "agent_tool_policy", lambda agent_id: {"linear_issues": {}})
+    tool = {"tool_id": "linear_issues", "mutating": False}
+    authority = _authority()
+    with agent_claims.request_state("chat1", sessions["chat1"], None):
+        state["run_cancel"] = "t"
+        mcp_policy.enforce_agent_tool_policy(tool, authority)
+        with pytest.raises(mcp_policy.ToolNotInActionPolicy):
+            mcp_policy.enforce_agent_tool_arguments(tool, authority, {})

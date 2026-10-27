@@ -267,12 +267,13 @@ def _agent_policy(agent_id: str) -> dict[str, dict[str, Any]] | None:
         raise StepClaimRevoked(CLAIM_UNAVAILABLE) from exc
 
 
-def step_policy(session_id: str | None) -> tuple[dict[str, dict[str, Any]], StepClaim] | None:
+def step_policy(session_id: str | None, fresh: bool = False) -> tuple[dict[str, dict[str, Any]], StepClaim] | None:
     claim = claim_for_session_id(session_id)
     if claim is None:
         return None
     shared = _shared_state(session_id)
-    refusal = shared["refusal"] if shared is not None and shared["refusal"] is not _UNSET else live_refusal(claim)
+    cached = shared is not None and not fresh and shared["refusal"] is not _UNSET
+    refusal = shared["refusal"] if cached else live_refusal(claim)
     if refusal is not None:
         raise StepClaimRevoked(refusal)
     agent_policy = _agent_policy(claim.agent_id)

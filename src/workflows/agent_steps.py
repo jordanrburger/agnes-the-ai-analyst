@@ -364,8 +364,9 @@ class AgentStepExecutor:
         if status in ("queued", "running"):
             return StepWaiting("agent_run", agent_run_id=run_id)
         result = (job.get("payload_json") or {}).get("result") or {}
-        spend = final_spend(self._run_row(run_id))
-        self._settle(ctx, self._reservation(ctx), spend)
+        reservation = self._reservation(ctx)
+        spend = final_spend(self._run_row(run_id), Decimal(str(reservation["reserved_usd"]))) if reservation else None
+        self._settle(ctx, reservation, spend)
         if status == "done":
             parsed = result.get("parsed")
             if not isinstance(parsed, dict):
@@ -436,7 +437,7 @@ def install_agent_executor() -> None:
 __all__ = ["AgentStepExecutor", "StepClaimRevoked", "install_agent_executor", "step_launch_kwargs"]
 
 
-def final_spend(run: Mapping[str, Any] | None) -> Decimal | None:
+def final_spend(run: Mapping[str, Any] | None, reserved: Decimal) -> Decimal | None:
     if not run or run.get("status") not in TERMINAL_RUN_STATUSES:
         return None
     if run.get("cancel_requested_at") is not None and run.get("cancel_confirmed_at") is None:
@@ -444,7 +445,7 @@ def final_spend(run: Mapping[str, Any] | None) -> Decimal | None:
     session_id = run.get("session_id")
     if not session_id:
         return Decimal(0)
-    figures: list[Decimal] = []
+    figures = [reserved]
     try:
         from app.api.broker_agent_policy import shared_session_spend_usd
 
@@ -459,7 +460,7 @@ def final_spend(run: Mapping[str, Any] | None) -> Decimal | None:
         figures.append(Decimal(str(llm_calls_repo().session_cost_usd(str(session_id)))))
     except Exception:
         logger.warning("workflow step: the ledger of session %s could not be read", session_id, exc_info=True)
-    return max(figures) if figures else None
+    return max(figures)
 
 
 def reconcile_unknown_costs(root_run_id: str, settle: Callable[[str, Decimal], Any]) -> int:
@@ -468,7 +469,7 @@ def reconcile_unknown_costs(root_run_id: str, settle: Callable[[str, Decimal], A
     settled = 0
     for reservation in workflow_engine_repo().unknown_step_reservations(root_run_id):
         run = agent_runs_repo().get(agent_run_id_for(marker_key(root_run_id, reservation["invocation_id"])))
-        spend = final_spend(run)
+        spend = final_spend(run, Decimal(str(reservation["reserved_usd"])))
         if spend is None:
             continue
         settle(reservation["id"], spend)
