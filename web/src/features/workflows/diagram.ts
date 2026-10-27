@@ -217,7 +217,9 @@ export function diagramModel(definition: Definition): DiagramModel {
             glyph: 'agent',
             kindLabel: 'Agent',
             title,
-            detail: clip(describeReferences(str(body.task)), DETAIL_MAX) || resolve(definition, body.agent),
+            detail:
+              clip(describeReferences(str(body.task)), DETAIL_MAX) ||
+              resolve(definition, body.agent),
             parent,
             openable: true,
           },
