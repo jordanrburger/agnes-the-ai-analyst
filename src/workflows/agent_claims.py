@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Any
@@ -25,6 +27,24 @@ CLAIM_SCOPE = "workflow_step_scope_forbidden"
 CLAIM_SWITCH = "workflow_step_switched_off"
 CLAIM_ACTIVATION = "workflow_step_activation_inactive"
 CLAIM_RESTRICTED = "workflow_step_restricted"
+
+
+_UNSET: Any = object()
+_request_state: ContextVar[dict[str, Any] | None] = ContextVar("workflow_step_request", default=None)
+
+
+@contextmanager
+def request_state(session_id: str | None, session: Any, refusal: Any = _UNSET) -> Iterator[None]:
+    token = _request_state.set({"session_id": session_id, "session": session, "refusal": refusal})
+    try:
+        yield
+    finally:
+        _request_state.reset(token)
+
+
+def _shared_state(session_id: str | None) -> dict[str, Any] | None:
+    state = _request_state.get()
+    return state if state is not None and state["session_id"] == session_id else None
 
 
 class StepClaimRevoked(Exception):
@@ -133,6 +153,9 @@ def claim_from_session(session: Any) -> StepClaim | None:
 def session_of(session_id: str | None) -> Any:
     if not session_id:
         return None
+    shared = _shared_state(session_id)
+    if shared is not None:
+        return shared["session"]
     from src.repositories import chat_session_repo
     from src.request_memo import memoized
 
@@ -201,7 +224,9 @@ def ticket_refusal(row: dict[str, Any]) -> str | None:
     assert claim is not None
     if row.get("scope") not in RELAY_SCOPES:
         return CLAIM_SCOPE
-    return live_refusal(claim)
+    refusal = live_refusal(claim)
+    row["_step_refusal"] = refusal
+    return refusal
 
 
 def merge_constraints(
@@ -234,7 +259,8 @@ def step_policy(session_id: str | None) -> tuple[dict[str, dict[str, Any]], Step
     claim = claim_for_session_id(session_id)
     if claim is None:
         return None
-    refusal = live_refusal(claim)
+    shared = _shared_state(session_id)
+    refusal = shared["refusal"] if shared is not None and shared["refusal"] is not _UNSET else live_refusal(claim)
     if refusal is not None:
         raise StepClaimRevoked(refusal)
     agent_policy = _agent_policy(claim.agent_id)
@@ -306,6 +332,7 @@ __all__ = [
     "live_refusal",
     "merge_constraints",
     "narrow_to_current",
+    "request_state",
     "step_budget_usd",
     "step_policy",
     "step_tool_policy",

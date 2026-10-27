@@ -152,7 +152,7 @@ def test_the_broker_dependency_refuses_a_dead_step_and_leaves_chat_alone(session
 
     row = {"session_id": "chat1", "scope": "main"}
     monkeypatch.setattr(broker, "ticket_repo", lambda: types.SimpleNamespace(resolve=lambda token: dict(row)))
-    monkeypatch.setattr("app.auth.run_identity.session_agent_is_paused", lambda sid: False)
+    monkeypatch.setattr("app.auth.run_identity.agent_is_paused", lambda agent_id: False)
     monkeypatch.setattr("app.auth.run_identity.session_run_is_yielded", lambda sid: False)
     monkeypatch.setattr("app.chat.channel_turns.gate_broker_ticket", lambda r: None)
     monkeypatch.setattr(broker, "_replay_actor_user_id", lambda sid: "u1")
@@ -421,7 +421,7 @@ def test_the_first_tick_reserves_budget_and_launches_one_confined_job(world):
     budget = Budget()
     outcome = world.executor().run(_ctx(budget))
     assert isinstance(outcome, StepWaiting) and outcome.reason == "agent_run"
-    assert budget.reserved == [("step", Decimal(5), "r1:assess#1")]
+    assert budget.reserved == [("step", Decimal(5), "r1:assess:1")]
     (created,) = world.created
     claim = StepClaim.from_context(created["payload"]["workflow_step"])
     assert (
@@ -745,17 +745,6 @@ def test_a_cost_above_the_reservation_is_recorded_as_it_was(world):
     assert budget.settled == [("res1", Decimal(9))] and outcome.cost_usd == Decimal(9)
 
 
-def test_a_run_with_no_ledger_row_yet_keeps_the_reservation_uncertain(world):
-    world.executor().run(_ctx())
-    world.costs["sess1"] = 0.0
-    world.shared["sess1"] = 0.0
-    world.jobs[0].update(status="done", payload_json={"result": {"parsed": {"problem": True}, "session_id": "sess1"}})
-    world.reservation = {"id": "res1", "state": "reserved", "reserved_usd": Decimal(5)}
-    budget = Budget()
-    outcome = world.executor().run(_ctx(budget))
-    assert budget.settled == [] and budget.unknown == ["res1"] and outcome.cost_usd is None
-
-
 def test_the_bound_never_exceeds_the_instance_ceiling(world):
     budget = Budget()
     ctx = _ctx(budget, resolved={"task": "t", "input": {}, "limits": {"run_budget_usd": 500}})
@@ -818,22 +807,13 @@ def _finished(world, reserved="5"):
     world.reservation = {"id": "res1", "state": "reserved", "reserved_usd": Decimal(reserved)}
 
 
-def test_a_partly_flushed_ledger_never_settles_low(world):
+def test_settlement_uses_only_the_shared_spend_counter(world):
     _finished(world)
     world.costs["sess1"] = 1.0
     world.shared["sess1"] = 3.0
     budget = Budget()
-    world.executor().run(_ctx(budget))
-    assert budget.settled == [] and budget.unknown == ["res1"]
-
-
-def test_a_ledger_behind_the_counter_settles_at_the_larger_when_it_exceeds_the_bound(world):
-    _finished(world)
-    world.costs["sess1"] = 1.0
-    world.shared["sess1"] = 9.0
-    budget = Budget()
-    world.executor().run(_ctx(budget))
-    assert budget.settled == [("res1", Decimal("9.0"))]
+    outcome = world.executor().run(_ctx(budget))
+    assert budget.settled == [("res1", Decimal("3.0"))] and outcome.cost_usd == Decimal("3.0")
 
 
 def test_an_unreachable_counter_keeps_the_reservation_uncertain(world):
@@ -867,3 +847,66 @@ def test_a_missing_digest_function_blocks_the_step_and_the_dispatch(world, monke
     monkeypatch.setattr("src.repositories.agents_repo", lambda: types.SimpleNamespace(get_by_id=lambda i: {"id": i}))
     with pytest.raises(RuntimeError, match="agent_unchecked"):
         agent_steps.step_launch_kwargs(_claim(agent_digest="sha256:pinned").to_context())
+
+
+def test_an_unreachable_counter_is_reconciled_when_the_run_ends(world, monkeypatch):
+    unknown = [{"id": "res1", "invocation_id": "r1:assess:1"}]
+    settled = []
+    session_ids = {agent_steps.agent_run_id_for("wfstep:r1:r1:assess:1"): "sess1"}
+    monkeypatch.setattr(
+        "src.repositories.workflow_engine_repo",
+        lambda: types.SimpleNamespace(unknown_step_reservations=lambda root: unknown),
+    )
+    monkeypatch.setattr(
+        "src.repositories.agent_runs_repo",
+        lambda: types.SimpleNamespace(get=lambda rid: {"session_id": session_ids.get(rid)}),
+    )
+    world.shared.pop("sess1")
+    assert agent_steps.reconcile_unknown_costs("r1", lambda rid, amount: settled.append((rid, amount))) == 0
+    world.shared["sess1"] = 2.5
+    assert agent_steps.reconcile_unknown_costs("r1", lambda rid, amount: settled.append((rid, amount))) == 1
+    assert settled == [("res1", Decimal("2.5"))]
+
+
+def test_a_step_session_shares_one_session_and_one_liveness_read_per_request(monkeypatch):
+    reads = []
+    session_reads = []
+    step_session = _session()
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    monkeypatch.setattr(
+        "src.repositories.chat_session_repo",
+        lambda: types.SimpleNamespace(get_session=lambda sid: session_reads.append(sid) or step_session),
+    )
+    monkeypatch.setattr(
+        "src.repositories.workflow_engine_repo",
+        lambda: types.SimpleNamespace(step_claim_state=lambda *a: reads.append(a) or dict(LIVE_STATE)),
+    )
+    monkeypatch.setattr(agent_claims, "_switch_on", lambda: True)
+    monkeypatch.setattr(mcp_policy, "agent_tool_policy", lambda agent_id: {"linear_issues": {}})
+    row = {"session_id": "chat1", "scope": "mcp"}
+    assert agent_claims.ticket_refusal(row) is None
+    assert len(reads) == 1
+    assert session_reads == ["chat1"]
+    authority = _authority()
+    tool = {"tool_id": "linear_issues", "mutating": False}
+    with agent_claims.request_state("chat1", row["_session"], row["_step_refusal"]):
+        mcp_policy.enforce_agent_tool_policy(tool, authority)
+        mcp_policy.enforce_agent_tool_arguments(tool, authority, {})
+        assert mcp_policy.filter_by_agent_tool_policy([tool], authority) == [tool]
+    assert len(reads) == 1 and session_reads == ["chat1"]
+
+
+def test_an_ordinary_ticket_reads_its_session_once_and_gains_no_failure_path(sessions, state, monkeypatch):
+    import app.api.broker as broker
+
+    reads = []
+    sessions["plain"] = _session(profile=None, session_id="plain")
+    monkeypatch.setattr(agent_claims, "session_of", lambda sid: reads.append(sid) or sessions[sid])
+    row = {"session_id": "plain", "scope": "main"}
+    monkeypatch.setattr(broker, "ticket_repo", lambda: types.SimpleNamespace(resolve=lambda token: row))
+    monkeypatch.setattr("app.auth.run_identity.agent_is_paused", lambda agent_id: False)
+    monkeypatch.setattr("app.auth.run_identity.session_run_is_yielded", lambda sid: False)
+    monkeypatch.setattr("app.chat.channel_turns.gate_broker_ticket", lambda r: None)
+    request = types.SimpleNamespace(headers={"authorization": "Bearer t"})
+    assert broker.require_broker_ticket(request)["session_id"] == "plain"
+    assert reads == ["plain"]

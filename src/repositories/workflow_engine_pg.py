@@ -486,6 +486,18 @@ class WorkflowEnginePgRepository:
                 .first()
             )
 
+    def unknown_step_reservations(self, root_run_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            return _rows(
+                conn.execute(
+                    sa.text(
+                        "SELECT id, invocation_id FROM workflow_budget_reservations WHERE root_run_id = :root "
+                        "AND kind = 'step' AND state = 'unknown' AND invocation_id IS NOT NULL ORDER BY created_at"
+                    ),
+                    {"root": root_run_id},
+                )
+            )
+
     def find_reservation(self, root_run_id: str, kind: str, invocation_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             return _row(

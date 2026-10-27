@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -29,7 +29,6 @@ RESERVATION_KIND = "step"
 TRIGGER_KIND = "event"
 KEY_PREFIX = "wfstep:"
 DEFAULT_BOUND_USD = Decimal(5)
-COST_TOLERANCE = Decimal("0.000001")
 
 
 @dataclass(frozen=True)
@@ -43,7 +42,11 @@ class Prepared:
 
 
 def attempt_key(ctx: StepContext) -> str:
-    return f"{KEY_PREFIX}{ctx.root_run_id}:{ctx.run_id}:{ctx.invocation_key}:{ctx.attempt}"
+    return f"{KEY_PREFIX}{ctx.root_run_id}:{reservation_marker(ctx)}"
+
+
+def marker_key(root_run_id: str, marker: str) -> str:
+    return f"{KEY_PREFIX}{root_run_id}:{marker}"
 
 
 def agent_run_id_for(key: str) -> str:
@@ -51,7 +54,7 @@ def agent_run_id_for(key: str) -> str:
 
 
 def reservation_marker(ctx: StepContext) -> str:
-    return f"{ctx.run_id}:{ctx.invocation_key}#{ctx.attempt}"
+    return f"{ctx.run_id}:{ctx.invocation_key}:{ctx.attempt}"
 
 
 def _chat_config() -> Any:
@@ -360,44 +363,38 @@ class AgentStepExecutor:
         if status in ("queued", "running"):
             return StepWaiting("agent_run", agent_run_id=run_id)
         result = (job.get("payload_json") or {}).get("result") or {}
-        cost, complete = self._cost(result.get("session_id"))
+        cost = self._spend(result.get("session_id"))
         reservation = self._reservation(ctx)
         if status == "done":
             parsed = result.get("parsed")
             if not isinstance(parsed, dict):
-                self._settle(ctx, reservation, cost, complete)
+                self._settle(ctx, reservation, cost)
                 return StepFailed(error="the agent returned no structured output", retryable=True, agent_run_id=run_id)
-            self._settle(ctx, reservation, cost, complete)
+            self._settle(ctx, reservation, cost)
             self._label(run_id, ctx)
-            return StepDone(output=parsed, cost_usd=cost if cost and cost > 0 else None, agent_run_id=run_id)
-        self._settle(ctx, reservation, cost, complete)
+            return StepDone(output=parsed, cost_usd=cost, agent_run_id=run_id)
+        self._settle(ctx, reservation, cost)
         error = str(job.get("error") or status or "the agent run failed")[:500]
         return StepFailed(error=error, retryable=True, agent_run_id=run_id)
 
     @staticmethod
-    def _cost(session_id: Any) -> tuple[Decimal | None, bool]:
+    def _spend(session_id: Any) -> Decimal | None:
         if not session_id:
-            return None, False
+            return None
         try:
             from app.api.broker_agent_policy import shared_session_spend_usd
-            from src.repositories import llm_calls_repo
 
-            ledger = Decimal(str(llm_calls_repo().session_cost_usd(str(session_id))))
             shared = shared_session_spend_usd(str(session_id))
         except Exception:
-            logger.warning("workflow step: the cost of session %s could not be read", session_id, exc_info=True)
-            return None, False
-        if shared is None:
-            return ledger, False
-        counter = Decimal(str(shared))
-        return max(ledger, counter), abs(ledger - counter) <= COST_TOLERANCE
+            logger.warning("workflow step: the spend of session %s could not be read", session_id, exc_info=True)
+            return None
+        return None if shared is None else Decimal(str(shared))
 
     @staticmethod
-    def _settle(ctx: StepContext, reservation: dict[str, Any] | None, cost: Decimal | None, complete: bool) -> None:
+    def _settle(ctx: StepContext, reservation: dict[str, Any] | None, cost: Decimal | None) -> None:
         if reservation is None or reservation["state"] not in ("reserved", "unknown"):
             return
-        reserved = Decimal(str(reservation["reserved_usd"]))
-        if cost is None or cost <= 0 or (not complete and cost <= reserved):
+        if cost is None:
             if reservation["state"] == "reserved":
                 ctx.budget.mark_unknown(reservation["id"])
             return
@@ -446,3 +443,17 @@ def install_agent_executor() -> None:
 
 
 __all__ = ["AgentStepExecutor", "StepClaimRevoked", "install_agent_executor", "step_launch_kwargs"]
+
+
+def reconcile_unknown_costs(root_run_id: str, settle: Callable[[str, Decimal], Any]) -> int:
+    from src.repositories import agent_runs_repo, workflow_engine_repo
+
+    settled = 0
+    for reservation in workflow_engine_repo().unknown_step_reservations(root_run_id):
+        run = agent_runs_repo().get(agent_run_id_for(marker_key(root_run_id, reservation["invocation_id"])))
+        spend = AgentStepExecutor._spend((run or {}).get("session_id"))
+        if spend is None:
+            continue
+        settle(reservation["id"], spend)
+        settled += 1
+    return settled
