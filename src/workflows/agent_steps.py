@@ -29,6 +29,7 @@ RESERVATION_KIND = "step"
 TRIGGER_KIND = "event"
 KEY_PREFIX = "wfstep:"
 DEFAULT_BOUND_USD = Decimal(5)
+TERMINAL_RUN_STATUSES = frozenset({"succeeded", "failed", "needs_attention", "cancelled", "expired"})
 
 
 @dataclass(frozen=True)
@@ -363,32 +364,22 @@ class AgentStepExecutor:
         if status in ("queued", "running"):
             return StepWaiting("agent_run", agent_run_id=run_id)
         result = (job.get("payload_json") or {}).get("result") or {}
-        cost = self._spend(result.get("session_id"))
-        reservation = self._reservation(ctx)
+        spend = final_spend(self._run_row(run_id))
+        self._settle(ctx, self._reservation(ctx), spend)
         if status == "done":
             parsed = result.get("parsed")
             if not isinstance(parsed, dict):
-                self._settle(ctx, reservation, cost)
                 return StepFailed(error="the agent returned no structured output", retryable=True, agent_run_id=run_id)
-            self._settle(ctx, reservation, cost)
             self._label(run_id, ctx)
-            return StepDone(output=parsed, cost_usd=cost, agent_run_id=run_id)
-        self._settle(ctx, reservation, cost)
+            return StepDone(output=parsed, cost_usd=spend, agent_run_id=run_id)
         error = str(job.get("error") or status or "the agent run failed")[:500]
         return StepFailed(error=error, retryable=True, agent_run_id=run_id)
 
     @staticmethod
-    def _spend(session_id: Any) -> Decimal | None:
-        if not session_id:
-            return None
-        try:
-            from app.api.broker_agent_policy import shared_session_spend_usd
+    def _run_row(run_id: str) -> dict[str, Any] | None:
+        from src.repositories import agent_runs_repo
 
-            shared = shared_session_spend_usd(str(session_id))
-        except Exception:
-            logger.warning("workflow step: the spend of session %s could not be read", session_id, exc_info=True)
-            return None
-        return None if shared is None else Decimal(str(shared))
+        return agent_runs_repo().get(run_id)
 
     @staticmethod
     def _settle(ctx: StepContext, reservation: dict[str, Any] | None, cost: Decimal | None) -> None:
@@ -445,13 +436,39 @@ def install_agent_executor() -> None:
 __all__ = ["AgentStepExecutor", "StepClaimRevoked", "install_agent_executor", "step_launch_kwargs"]
 
 
+def final_spend(run: Mapping[str, Any] | None) -> Decimal | None:
+    if not run or run.get("status") not in TERMINAL_RUN_STATUSES:
+        return None
+    if run.get("cancel_requested_at") is not None and run.get("cancel_confirmed_at") is None:
+        return None
+    session_id = run.get("session_id")
+    if not session_id:
+        return Decimal(0)
+    figures: list[Decimal] = []
+    try:
+        from app.api.broker_agent_policy import shared_session_spend_usd
+
+        counter = shared_session_spend_usd(str(session_id))
+        if counter is not None:
+            figures.append(Decimal(str(counter)))
+    except Exception:
+        logger.warning("workflow step: the spend counter of session %s could not be read", session_id, exc_info=True)
+    try:
+        from src.repositories import llm_calls_repo
+
+        figures.append(Decimal(str(llm_calls_repo().session_cost_usd(str(session_id)))))
+    except Exception:
+        logger.warning("workflow step: the ledger of session %s could not be read", session_id, exc_info=True)
+    return max(figures) if figures else None
+
+
 def reconcile_unknown_costs(root_run_id: str, settle: Callable[[str, Decimal], Any]) -> int:
     from src.repositories import agent_runs_repo, workflow_engine_repo
 
     settled = 0
     for reservation in workflow_engine_repo().unknown_step_reservations(root_run_id):
         run = agent_runs_repo().get(agent_run_id_for(marker_key(root_run_id, reservation["invocation_id"])))
-        spend = AgentStepExecutor._spend((run or {}).get("session_id"))
+        spend = final_spend(run)
         if spend is None:
             continue
         settle(reservation["id"], spend)

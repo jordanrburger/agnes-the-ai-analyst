@@ -229,6 +229,18 @@ def ticket_refusal(row: dict[str, Any]) -> str | None:
     return refusal
 
 
+def refresh_ticket_refusal(row: dict[str, Any]) -> str | None:
+    try:
+        claim = claim_from_session(row.get("_session"))
+    except StepClaimRevoked as exc:
+        return exc.code
+    if claim is None:
+        return None
+    refusal = live_refusal(claim)
+    row["_step_refusal"] = refusal
+    return refusal
+
+
 def merge_constraints(
     agent_rules: Mapping[str, Mapping[str, Any]] | None, step_rules: Mapping[str, Mapping[str, Any]] | None
 ) -> dict[str, dict[str, Any]] | None:
@@ -332,6 +344,7 @@ __all__ = [
     "live_refusal",
     "merge_constraints",
     "narrow_to_current",
+    "refresh_ticket_refusal",
     "request_state",
     "step_budget_usd",
     "step_policy",

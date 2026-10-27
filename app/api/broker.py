@@ -824,8 +824,19 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
     transport = httpx.ASGITransport(app=_BrokerReplayApp(request.app, row["session_id"]))
     import contextlib
 
-    from src.workflows.agent_claims import request_state
+    from src.workflows.agent_claims import refresh_ticket_refusal, request_state
 
+    if "_step_refusal" in row:
+        fresh = await asyncio.to_thread(refresh_ticket_refusal, row)
+        if fresh is not None:
+            log_safe(
+                user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id"), session_row),
+                action="broker_workflow_step_rejected",
+                params={"reason": fresh, "scope": row.get("scope"), "session_id": row.get("session_id")},
+                result="denied",
+                client_kind="broker",
+            )
+            raise HTTPException(status_code=403, detail=fresh)
     shared = {"refusal": row["_step_refusal"]} if "_step_refusal" in row else {}
     scope = (
         request_state(row.get("session_id"), row["_session"], **shared)

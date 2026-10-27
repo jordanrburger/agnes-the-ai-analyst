@@ -350,6 +350,7 @@ class World:
         self.config = types.SimpleNamespace(provider="docker", docker_images={"big": "img"})
         self.costs = {"sess1": 0.75}
         self.shared = {"sess1": 0.75}
+        self.run_row: dict | None = {"status": "succeeded", "session_id": "sess1"}
         self.outcomes: list[tuple] = []
         monkeypatch.setattr(agent_steps, "_switch_on", lambda: True)
         monkeypatch.setattr(agent_claims, "_switch_on", lambda: True)
@@ -392,7 +393,9 @@ class World:
         )
         monkeypatch.setattr(
             "src.repositories.agent_runs_repo",
-            lambda: types.SimpleNamespace(merge_outcome=lambda rid, patch: self.outcomes.append((rid, patch))),
+            lambda: types.SimpleNamespace(
+                merge_outcome=lambda rid, patch: self.outcomes.append((rid, patch)), get=lambda rid: self.run_row
+            ),
         )
         monkeypatch.setattr("app.auth.run_identity.agent_run_block", lambda agent, caller: None)
         monkeypatch.setattr(
@@ -467,6 +470,7 @@ def test_output_that_is_not_structured_is_a_retryable_failed_attempt(world):
 def test_a_failed_agent_run_is_retryable_and_an_uncertain_charge_is_kept(world):
     world.executor().run(_ctx())
     world.jobs[0].update(status="failed", error="boom", payload_json={})
+    world.run_row = {"status": "running", "session_id": "sess1"}
     world.reservation = {"id": "res1", "state": "reserved", "reserved_usd": Decimal(5)}
     budget = Budget()
     outcome = world.executor().run(_ctx(budget))
@@ -807,21 +811,67 @@ def _finished(world, reserved="5"):
     world.reservation = {"id": "res1", "state": "reserved", "reserved_usd": Decimal(reserved)}
 
 
-def test_settlement_uses_only_the_shared_spend_counter(world):
+def test_settlement_takes_the_larger_of_the_counter_and_the_ledger(world):
     _finished(world)
     world.costs["sess1"] = 1.0
     world.shared["sess1"] = 3.0
     budget = Budget()
     outcome = world.executor().run(_ctx(budget))
     assert budget.settled == [("res1", Decimal("3.0"))] and outcome.cost_usd == Decimal("3.0")
+    world.costs["sess1"] = 4.0
+    world.shared["sess1"] = 0.0
+    again = Budget()
+    world.executor().run(_ctx(again))
+    assert again.settled == [("res1", Decimal("4.0"))]
 
 
-def test_an_unreachable_counter_keeps_the_reservation_uncertain(world):
+def test_an_unreachable_counter_falls_back_to_the_ledger_and_nothing_readable_stays_unknown(world, monkeypatch):
     _finished(world)
     world.shared.pop("sess1")
     budget = Budget()
     world.executor().run(_ctx(budget))
+    assert budget.settled == [("res1", Decimal("0.75"))]
+    monkeypatch.setattr(
+        "src.repositories.llm_calls_repo",
+        lambda: types.SimpleNamespace(session_cost_usd=lambda sid: (_ for _ in ()).throw(RuntimeError("down"))),
+    )
+    unreadable = Budget()
+    world.executor().run(_ctx(unreadable))
+    assert unreadable.settled == [] and unreadable.unknown == ["res1"]
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"status": "running", "session_id": "sess1"},
+        {"status": "queued", "session_id": "sess1"},
+        {"status": "cancelled", "session_id": "sess1", "cancel_requested_at": "t"},
+        None,
+    ],
+)
+def test_an_unfinished_session_never_settles(world, row):
+    _finished(world)
+    world.run_row = row
+    budget = Budget()
+    world.executor().run(_ctx(budget))
     assert budget.settled == [] and budget.unknown == ["res1"]
+
+
+def test_a_confirmed_cancel_settles_and_a_session_that_never_started_settles_zero(world):
+    _finished(world)
+    world.run_row = {
+        "status": "cancelled",
+        "session_id": "sess1",
+        "cancel_requested_at": "t",
+        "cancel_confirmed_at": "t2",
+    }
+    budget = Budget()
+    world.executor().run(_ctx(budget))
+    assert budget.settled == [("res1", Decimal("0.75"))]
+    world.run_row = {"status": "failed", "session_id": None}
+    never = Budget()
+    world.executor().run(_ctx(never))
+    assert never.settled == [("res1", Decimal(0))]
 
 
 def test_the_agents_instructions_are_captured_when_the_digest_was_verified(world):
@@ -849,23 +899,39 @@ def test_a_missing_digest_function_blocks_the_step_and_the_dispatch(world, monke
         agent_steps.step_launch_kwargs(_claim(agent_digest="sha256:pinned").to_context())
 
 
-def test_an_unreachable_counter_is_reconciled_when_the_run_ends(world, monkeypatch):
+def test_unknown_costs_are_reconciled_only_when_the_session_is_finished(world, monkeypatch):
     unknown = [{"id": "res1", "invocation_id": "r1:assess:1"}]
     settled = []
-    session_ids = {agent_steps.agent_run_id_for("wfstep:r1:r1:assess:1"): "sess1"}
+    row = {"status": "running", "session_id": "sess1", "cancel_requested_at": "t"}
     monkeypatch.setattr(
         "src.repositories.workflow_engine_repo",
         lambda: types.SimpleNamespace(unknown_step_reservations=lambda root: unknown),
     )
-    monkeypatch.setattr(
-        "src.repositories.agent_runs_repo",
-        lambda: types.SimpleNamespace(get=lambda rid: {"session_id": session_ids.get(rid)}),
-    )
-    world.shared.pop("sess1")
-    assert agent_steps.reconcile_unknown_costs("r1", lambda rid, amount: settled.append((rid, amount))) == 0
+    monkeypatch.setattr("src.repositories.agent_runs_repo", lambda: types.SimpleNamespace(get=lambda rid: row))
     world.shared["sess1"] = 2.5
-    assert agent_steps.reconcile_unknown_costs("r1", lambda rid, amount: settled.append((rid, amount))) == 1
-    assert settled == [("res1", Decimal("2.5"))]
+
+    def reconcile():
+        return agent_steps.reconcile_unknown_costs("r1", lambda rid, amount: settled.append((rid, amount)))
+
+    assert reconcile() == 0
+    row.update(status="cancelled")
+    assert reconcile() == 0
+    row.update(cancel_confirmed_at="t2")
+    assert reconcile() == 1 and settled == [("res1", Decimal("2.5"))]
+
+
+def test_liveness_is_read_again_just_before_the_tool_dispatch(sessions, state):
+    sessions["chat1"] = _session()
+    row = {"session_id": "chat1", "scope": "mcp"}
+    assert agent_claims.ticket_refusal(row) is None
+    assert agent_claims.refresh_ticket_refusal(row) is None
+    state["run_cancel"] = "t"
+    assert agent_claims.refresh_ticket_refusal(row) == agent_claims.CLAIM_CANCELLED
+    assert row["_step_refusal"] == agent_claims.CLAIM_CANCELLED
+    sessions["plain"] = _session(profile=None, session_id="plain")
+    plain = {"session_id": "plain", "scope": "main"}
+    assert agent_claims.ticket_refusal(plain) is None
+    assert agent_claims.refresh_ticket_refusal(plain) is None
 
 
 def test_a_step_session_shares_one_session_and_one_liveness_read_per_request(monkeypatch):
