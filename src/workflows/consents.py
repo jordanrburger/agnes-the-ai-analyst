@@ -204,6 +204,7 @@ def grant_consent(
         scope=scope,
         expires_at=expiry,
         succession_allowed=succession_allowed,
+        expected_owner=workflow["owner_user_id"],
     )
     _notify_owner(
         workflow["owner_user_id"],

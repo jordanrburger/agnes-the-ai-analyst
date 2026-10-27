@@ -130,9 +130,7 @@ class WorkflowDispatchPgRepository:
                 .first()
             )
 
-    def claim_attempt(
-        self, invocation_id: str, *, worker: str, approval_ids: tuple[str, ...] = (), guard: Any = None
-    ) -> dict[str, Any]:
+    def claim_attempt(self, invocation_id: str, *, worker: str, approval_ids: tuple[str, ...] = ()) -> dict[str, Any]:
         attempt_id = new_id("wfp")
         with self._engine.begin() as conn:
             head = (
@@ -202,8 +200,9 @@ class WorkflowDispatchPgRepository:
             )
             if used >= inv["max_attempts"]:
                 raise AttemptsExhausted("no attempts are left for this invocation")
-            if guard is not None:
-                guard(conn)
+            from src.workflows.authority import claim_check
+
+            claim_check(conn, inv)
             approval_link = None
             if inv["approvals_required"]:
                 already = (

@@ -102,7 +102,7 @@ def _plan(run: dict, key: str = "do[3].notify#0", *, payload: str = "h1", retry:
         root_run_id=run["root_run_id"],
         run_id=run["id"],
         invocation_key=key,
-        contract_name="slack.post_message",
+        contract_name="artifact.update",
         effect="write",
         retry=retry,
         payload_hash=payload,

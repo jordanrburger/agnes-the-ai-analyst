@@ -33,16 +33,20 @@ class WorkflowAuthorityPgRepository:
         scope: dict[str, Any],
         expires_at: datetime | None,
         succession_allowed: bool,
+        expected_owner: str | None = None,
     ) -> dict[str, Any]:
         consent_id = new_id("wfc")
         try:
             with self._engine.begin() as conn:
                 lock_workflow(conn, artifact_id)
                 locked = conn.execute(
-                    sa.text("SELECT 1 FROM workflows WHERE artifact_id = :id FOR UPDATE"), {"id": artifact_id}
+                    sa.text("SELECT owner_user_id FROM workflows WHERE artifact_id = :id FOR UPDATE"),
+                    {"id": artifact_id},
                 ).first()
                 if locked is None:
                     raise WorkflowError("no such workflow")
+                if expected_owner is not None and locked[0] != expected_owner:
+                    raise NotEligible("the workflow changed hands while the consent was being given")
                 conn.execute(
                     sa.text(
                         "INSERT INTO workflow_consents (id, artifact_id, person_user_id, connection_ref, scope, "
@@ -358,7 +362,6 @@ class WorkflowAuthorityPgRepository:
     ) -> dict[str, Any]:
         with self._engine.begin() as conn:
             lock_workflow(conn, artifact_id)
-            role = self.actor_role_in(conn, artifact_id, actor_user_id)
             row = (
                 conn.execute(
                     sa.text("SELECT paused_at, paused_reason FROM workflows WHERE artifact_id = :id FOR UPDATE"),
@@ -367,6 +370,7 @@ class WorkflowAuthorityPgRepository:
                 .mappings()
                 .one()
             )
+            role = self.actor_role_in(conn, artifact_id, actor_user_id)
             changed = row["paused_at"] is None
             if changed:
                 conn.execute(
@@ -404,8 +408,6 @@ class WorkflowAuthorityPgRepository:
     ) -> dict[str, Any]:
         with self._engine.begin() as conn:
             lock_workflow(conn, artifact_id)
-            role = self.actor_role_in(conn, artifact_id, actor_user_id)
-            allowed = owner_reasons if role == "owner" else deputy_reasons
             row = (
                 conn.execute(
                     sa.text(
@@ -417,6 +419,8 @@ class WorkflowAuthorityPgRepository:
                 .mappings()
                 .one()
             )
+            role = self.actor_role_in(conn, artifact_id, actor_user_id)
+            allowed = owner_reasons if role == "owner" else deputy_reasons
             if row["status"] == "trashed":
                 raise NotEligible("restore the workflow from the bin first")
             changed = row["paused_at"] is not None

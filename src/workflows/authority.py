@@ -44,7 +44,6 @@ class AuthorityDecision:
     authority_epoch: int | None = None
     limits: dict[str, Any] = field(default_factory=dict)
     denials: tuple[Denial, ...] = ()
-    connection_source_id: str | None = None
 
     def public(self) -> dict[str, Any]:
         return {
@@ -145,7 +144,7 @@ def _authorize(op: Operation, now: datetime) -> AuthorityDecision:
 
     if op.operation not in (None, contract.name):
         gate.refuse("operation_mismatch", f"{contract.name} is the only operation this contract performs")
-    if op.connection not in (None, contract.provider):
+    if op.connection is not None and not _names_connection(op.connection, contract.provider):
         gate.refuse("connection_mismatch", f"{contract.name} runs on the {contract.provider} connection")
     operation = contract.name
     connection = contract.provider
@@ -172,7 +171,7 @@ def _authorize(op: Operation, now: datetime) -> AuthorityDecision:
                 problem = _scope_problem(row, operation, op)
                 if problem:
                     gate.refuse("consent_scope", problem)
-    source_id = _check_subject(gate, subject, contract, connection, op)
+    _check_subject(gate, subject, contract, connection, op)
     _check_destinations(gate, definition, contract, op)
     limits: dict[str, Any] = {}
     if contract.name == "agent.start" or op.agent_slug:
@@ -199,7 +198,6 @@ def _authorize(op: Operation, now: datetime) -> AuthorityDecision:
         activation_id=activation["id"],
         authority_epoch=int(workflow["authority_epoch"]),
         limits=limits,
-        connection_source_id=source_id,
     )
 
 
@@ -300,45 +298,62 @@ def _check_agent(
     return limits
 
 
-def claim_guard(decision: AuthorityDecision):
+def _names_connection(given: str, provider: str) -> bool:
+    if given.lower() == provider.lower():
+        return True
+    source = rights.find_connection(provider)
+    return source is not None and given in (source["id"], source["name"])
+
+
+def claim_check(conn: Any, inv: Any) -> None:
     from sqlalchemy import text
 
     from src.workflows.errors import AuthorityRevoked
 
-    def guard(conn: Any) -> None:
-        if not decision.allowed:
-            raise AuthorityRevoked("the operation was not authorized")
-        subject = decision.credential_subject_user_id
-        if subject is not None:
-            active = conn.execute(text("SELECT active FROM users WHERE id = :u"), {"u": subject}).scalar()
-            if active is False or active is None:
-                raise AuthorityRevoked("the person whose connection this uses is no longer active")
-        if decision.consent_id is not None:
-            live = conn.execute(
-                text(
-                    "SELECT 1 FROM workflow_consents WHERE id = :id AND revoked_at IS NULL "
-                    "AND (expires_at IS NULL OR expires_at > clock_timestamp())"
-                ),
-                {"id": decision.consent_id},
-            ).first()
-            if live is None:
-                raise AuthorityRevoked("the consent was revoked or has expired")
-        if decision.connection_source_id is not None:
-            source = (
-                conn.execute(
-                    text("SELECT enabled, scope FROM mcp_sources WHERE id = :s"), {"s": decision.connection_source_id}
-                )
-                .mappings()
-                .first()
-            )
-            if source is None or source["enabled"] is False:
-                raise AuthorityRevoked("the connection was turned off")
-            if str(source["scope"] or "shared") == "per_user":
-                token = conn.execute(
-                    text("SELECT 1 FROM mcp_user_oauth_tokens WHERE source_id = :s AND user_id = :u"),
-                    {"s": decision.connection_source_id, "u": subject},
-                ).first()
-                if token is None:
-                    raise AuthorityRevoked("the person disconnected their account")
-
-    return guard
+    contract = contract_registry.get_contract(inv["contract_name"])
+    if contract is None:
+        raise AuthorityRevoked(f"{inv['contract_name']} has no action contract")
+    head = (
+        conn.execute(
+            text(
+                "SELECT w.owner_user_id, a.pins FROM workflow_runs r JOIN workflows w ON w.artifact_id = r.artifact_id "
+                "JOIN workflow_activations a ON a.id = r.activation_id WHERE r.id = :run"
+            ),
+            {"run": inv["run_id"]},
+        )
+        .mappings()
+        .first()
+    )
+    if head is None:
+        raise AuthorityRevoked("the run's workflow is gone")
+    subject = inv["credential_subject_user_id"]
+    if subject is None and contract.credential_source == "owner_service":
+        subject = head["owner_user_id"]
+    if subject is None:
+        raise AuthorityRevoked("the invocation names no credential subject")
+    active = conn.execute(text("SELECT active FROM users WHERE id = :u"), {"u": subject}).scalar()
+    if active is False or active is None:
+        raise AuthorityRevoked("the person whose credentials this uses is no longer active")
+    if contract.credential_source == "owner_service":
+        return
+    pinned = [
+        p
+        for p in (head["pins"] or {}).get("consents") or []
+        if p["connection"].lower() == contract.provider.lower()
+        and consent_rules.operation_matches(p["operations"], contract.name)
+    ]
+    if pinned and inv["consent_id"] not in {p["consent_id"] for p in pinned}:
+        raise AuthorityRevoked("this connection is lent under a consent the invocation does not carry")
+    if inv["consent_id"] is not None:
+        live = conn.execute(
+            text(
+                "SELECT 1 FROM workflow_consents WHERE id = :id AND revoked_at IS NULL "
+                "AND (expires_at IS NULL OR expires_at > clock_timestamp())"
+            ),
+            {"id": inv["consent_id"]},
+        ).first()
+        if live is None:
+            raise AuthorityRevoked("the consent was revoked or has expired")
+    access = rights.connection_rights(subject, contract.provider)
+    if not access.ok:
+        raise AuthorityRevoked(access.message)

@@ -15,7 +15,7 @@ from src.workflows import errors as E
 from src.workflows import handover, operators
 from src.workflows import readiness as readiness_mod
 from src.workflows import service as workflows
-from src.workflows.authority import Operation, authorize_operation, claim_guard
+from src.workflows.authority import Operation, authorize_operation
 from src.workflows.canonical import parse_definition_text
 from src.workflows.locks import ROOT_RUN_LOCK_CLASS, WORKFLOW_LOCK_CLASS, lock_workflow
 from src.workflows.readiness import ProbeResult, readiness
@@ -757,15 +757,51 @@ def test_a_consent_that_lapses_after_authorization_stops_the_claim_itself(world)
     )
     _sql(world, "UPDATE workflow_consents SET expires_at = :t", t=datetime.now(UTC) - timedelta(seconds=1))
     with pytest.raises(E.AuthorityRevoked):
-        workflow_dispatch_repo().claim_attempt(invocation["id"], worker="w1", guard=claim_guard(decision))
+        workflow_dispatch_repo().claim_attempt(invocation["id"], worker="w1")
     assert workflow_dispatch_repo().get_invocation(invocation["id"])["state"] == "planned"
 
     _sql(world, "UPDATE workflow_consents SET expires_at = NULL")
     _sql(world, "UPDATE mcp_sources SET enabled = FALSE WHERE id = 'src-slack'")
     with pytest.raises(E.AuthorityRevoked):
-        workflow_dispatch_repo().claim_attempt(invocation["id"], worker="w1", guard=claim_guard(decision))
+        workflow_dispatch_repo().claim_attempt(invocation["id"], worker="w1")
     _sql(world, "UPDATE mcp_sources SET enabled = TRUE WHERE id = 'src-slack'")
-    assert workflow_dispatch_repo().claim_attempt(invocation["id"], worker="w1", guard=claim_guard(decision))
+    assert workflow_dispatch_repo().claim_attempt(invocation["id"], worker="w1")
+
+
+def test_a_claim_with_no_subject_or_revoked_group_access_is_refused(world):
+    from src.repositories import (
+        resource_grants_repo,
+        user_group_members_repo,
+        user_groups_repo,
+        workflow_dispatch_repo,
+    )
+
+    aid = _save(world)
+    run = _run(_activate(aid))
+    dispatch = workflow_dispatch_repo()
+
+    def plan(key, **kwargs):
+        return dispatch.plan_invocation(
+            root_run_id=run["root_run_id"],
+            run_id=run["id"],
+            invocation_key=key,
+            contract_name="slack.post_message",
+            effect="write",
+            retry="once",
+            payload_hash="h",
+            destination_digest="d",
+            **kwargs,
+        )[0]
+
+    with pytest.raises(E.AuthorityRevoked):
+        dispatch.claim_attempt(plan("a")["id"], worker="w1")
+
+    group = user_groups_repo().create("slackers")
+    user_group_members_repo().add_member(STRANGER, group["id"], source="system_seed")
+    resource_grants_repo().create(group["id"], "mcp_source", "src-slack")
+    with pytest.raises(E.AuthorityRevoked):
+        dispatch.claim_attempt(plan("b", credential_subject_user_id=OWNER)["id"], worker="w1")
+    assert dispatch.claim_attempt(plan("c", credential_subject_user_id=STRANGER)["id"], worker="w1")
 
 
 def test_a_deputy_request_that_waits_behind_a_handover_does_not_recreate_the_grant(world, monkeypatch):
@@ -934,3 +970,67 @@ def test_restrict_only_actions_still_work_with_the_switch_off(api, switch):
     assert c.delete(f"{path}/consents/none", headers=owner).status_code == 404
     assert c.delete(f"{path}/consents/none", headers=owner).json()["detail"]["error"] == "consent_not_found"
     assert c.post(f"{path}/resume", headers=owner).json()["detail"]["error"] == "feature_disabled"
+
+
+def test_a_grant_that_waits_behind_a_handover_is_refused(world):
+    from src.repositories import workflow_authority_repo
+
+    aid = _save(world, consent=True)
+    outcome: list[BaseException] = []
+
+    def grant():
+        try:
+            _grant(aid)
+        except BaseException as exc:  # noqa: BLE001
+            outcome.append(exc)
+
+    worker = threading.Thread(target=grant)
+    with world.engine.begin() as holder:
+        lock_workflow(holder, aid)
+        worker.start()
+        _wait_until_waiting_on(world.engine, WORKFLOW_LOCK_CLASS, aid)
+        holder.execute(
+            sa.text("UPDATE workflows SET owner_user_id = :o WHERE artifact_id = :a"), {"o": DEPUTY, "a": aid}
+        )
+    worker.join(15)
+    assert len(outcome) == 1 and isinstance(outcome[0], E.NotEligible)
+    assert not any(row["live"] for row in workflow_authority_repo().list_consents(aid, datetime.now(UTC)))
+
+
+def test_readiness_filters_destinations_by_operation_and_checks_every_borrowed_operation(world, monkeypatch):
+    from src.workflows import rights
+
+    raw = _definition(consent=True)
+    raw["bindings"]["conn"] = {"connection": "slack"}
+    aid = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=raw, artifacts_service=world.svc)[
+        "artifact_id"
+    ]
+    _grant(aid)
+    real = rights.connection_rights
+    monkeypatch.setattr(
+        rights,
+        "connection_rights",
+        lambda user, name: (
+            rights.RightsResult(False, "connection_not_granted", "no")
+            if (user == OWNER and name.lower() == "slack")
+            else real(user, name)
+        ),
+    )
+    report = readiness(aid, 1, acknowledged=_acks(aid, Prober()), prober=Prober())
+    assert report.ready, [c.public() for c in report.checks if c.status != "ok"]
+
+
+def test_a_lent_connection_needs_a_consent_for_every_operation_that_uses_it(world):
+    raw = _definition(consent=True)
+    raw["do"][0]["read"]["tools"] = ["linear.read_comments", "linear.read_issues"]
+    raw["consents"].append(
+        {"person": "$bindings.lender", "connection": "linear", "operations": ["linear.read_comments"]}
+    )
+    aid = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=raw, artifacts_service=world.svc)[
+        "artifact_id"
+    ]
+    _grant(aid)
+    _grant(aid, connection="linear", operations=["linear.read_comments"])
+    report = readiness(aid, 1, acknowledged=_acks(aid, Prober()), prober=Prober())
+    uncovered = [c for c in report.checks if c.code == "consent_operation_uncovered"]
+    assert [c.subject for c in uncovered] == ["linear.read_issues"]

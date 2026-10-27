@@ -79,6 +79,15 @@ def used_contracts(definition: dict[str, Any]) -> set[str]:
     return {n for n in names if contract_registry.get_contract(n) is not None}
 
 
+def used_operations_by_provider(definition: dict[str, Any]) -> dict[str, set[str]]:
+    out: dict[str, set[str]] = {}
+    for name in used_contracts(definition):
+        contract = contract_registry.get_contract(name)
+        if contract is not None and contract.credential_source == "owner_connection":
+            out.setdefault(contract.provider.lower(), set()).add(name)
+    return out
+
+
 def owner_connections(definition: dict[str, Any]) -> set[str]:
     out: set[str] = set()
     for name in used_contracts(definition):
@@ -124,11 +133,17 @@ def step_destinations(definition: dict[str, Any], step: str, contract_name: str)
     return found
 
 
-def destinations_for_connection(definition: dict[str, Any], provider: str) -> set[str]:
+def destinations_for_connection(
+    definition: dict[str, Any], provider: str, operations: tuple[str, ...] | None = None
+) -> set[str]:
+    from fnmatch import fnmatchcase
+
     found: set[str] = set()
     for name, _body in iter_steps(definition.get("do") or []):
         for contract_name in step_contracts(definition, name):
             contract = contract_registry.get_contract(contract_name)
+            if operations is not None and not any(fnmatchcase(contract_name, p) for p in operations):
+                continue
             if contract is not None and contract.provider.lower() == provider.lower():
                 found |= step_destinations(definition, name, contract_name) or set()
     return found

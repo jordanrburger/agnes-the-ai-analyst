@@ -239,7 +239,8 @@ def _evaluate(
     _budget_check(run, definition)
     contracts_used = view.used_contracts(definition)
     report.pins["contracts"] = contract_registry.fingerprints_for(contracts_used)
-    _binding_checks(run, definition, owner)
+    borrowed = _borrowed_connections(definition)
+    _binding_checks(run, definition, owner, borrowed)
     agents = _agent_checks(run, report, definition, owner)
     _sandbox_checks(run, definition)
     connection_sources = _connection_checks(run, definition, owner)
@@ -285,7 +286,13 @@ def _budget_check(run: _Run, definition: dict[str, Any]) -> None:
         run.ok("budget_cap", f"the run is capped at {cap} USD", path="budget")
 
 
-def _binding_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
+def _borrowed_connections(definition: dict[str, Any]) -> set[str]:
+    from src.workflows.consents import required_consents
+
+    return {req.connection.lower() for req in required_consents(definition)}
+
+
+def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed: set[str]) -> None:
     for name, entry in (definition.get("bindings") or {}).items():
         kind = next((k for k in entry if k != "owner"), None)
         value = str(entry.get(kind)) if kind else ""
@@ -302,6 +309,8 @@ def _binding_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
                 run.ok("binding_artifact", "the owner can change the artifact", path=path)
             else:
                 run.red("binding_artifact", result.message, path=path)
+        elif kind == "connection" and value.lower() in borrowed:
+            run.ok("binding_connection", f"connection {value} is lent by a consenter", path=path)
         elif kind == "connection":
             result = rights.connection_rights(owner, value)
             if result.ok:
@@ -453,6 +462,7 @@ def _consent_checks(
     owner: str,
     sources: dict[tuple[str, str], dict[str, Any]],
 ) -> list[dict[str, Any]]:
+    from src.workflows.consents import operation_matches as consent_rules_matches
     from src.workflows.consents import required_consents, row_covers
 
     pins: list[dict[str, Any]] = []
@@ -485,7 +495,7 @@ def _consent_checks(
                 subject=req.person_label,
             )
             continue
-        wanted = view.destinations_for_connection(definition, req.connection)
+        wanted = view.destinations_for_connection(definition, req.connection, req.operations)
         scope_resources = match["scope"].get("resources")
         if scope_resources is not None:
             uncovered = sorted(d for d in wanted if not any(fnmatchcase(d, str(p)) for p in scope_resources))
@@ -514,6 +524,17 @@ def _consent_checks(
                 "consent_id": match["id"],
             }
         )
+    for provider, used in view.used_operations_by_provider(definition).items():
+        provider_pins = [p for p in pins if p["connection"].lower() == provider]
+        if not any(r.connection.lower() == provider for r in required_consents(definition)):
+            continue
+        for operation in sorted(used):
+            if not any(consent_rules_matches(p["operations"], operation) for p in provider_pins):
+                run.red(
+                    "consent_operation_uncovered",
+                    f"{operation} uses a lent connection but no given consent covers it",
+                    subject=operation,
+                )
     return pins
 
 
