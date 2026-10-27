@@ -688,11 +688,11 @@ def _mutate_call(definition, change):
 
 
 def _call_workflow(svc, text):
-    from tests.db_pg.test_workflows_engine_pg import READ_OUT
+    from src.repositories import workflow_engine_repo
 
     saved, activation = _workflow(svc, text)
-    scripted = Scripted(outputs={"read": READ_OUT, "assess": {"problem": False}}, steps={"assess": [StepFailed("x")] * 4})
-    assert _run(activation, scripted)[1] == "failed"
+    root = _root(activation, trigger_key=uuid.uuid4().hex)
+    assert workflow_engine_repo().set_run_state(root, root, ("queued",), "failed", error="boom", fence=None)
     return saved, activation
 
 
@@ -791,3 +791,33 @@ def test_a_run_that_blocks_again_after_recovering_is_reported_again(svc, pg_engi
     _age_items(pg_engine)
     assert watcher.run_watch_job({"owner_user_id": OWNER})["notified"] == 1
     assert len(_inbox(pg_engine, OWNER)) == 2
+
+
+AGENT_ONLY_WITH_CALL_KEY = """
+workflow: context-demo
+goal: "Every problem is judged"
+trigger: {manual: true}
+bindings:
+  reviewer: {agent: reviewer}
+do:
+  - assess:
+      agent: $bindings.reviewer
+      task: "judge"
+      input: {context: {call: "Monday"}}
+      output_schema: {ok: bool}
+"""
+
+
+def test_a_call_key_inside_an_agent_input_is_not_taken_for_a_call_step(svc, pg_engine, model):
+    from src.repositories import workflows_repo
+
+    saved, _ = _call_workflow(svc, AGENT_ONLY_WITH_CALL_KEY)
+    _age_items(pg_engine)
+    head = workflows_repo().latest_version(saved["artifact_id"])["definition"]
+    better = json.loads(json.dumps(head))
+    better["do"][0]["assess"]["input"]["context"]["call"] = "Tuesday"
+    model.replies = [
+        _reply({"explanations": {}, "draft": {"artifact_id": saved["artifact_id"], "note": "n", "definition": better}})
+    ]
+    watcher.run_watch_job({"owner_user_id": OWNER})
+    assert len(workflows_repo().list_versions(saved["artifact_id"])) == 2

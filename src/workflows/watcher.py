@@ -302,17 +302,17 @@ def _parse(response: Any) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
-def _call_steps(node: Any) -> list[str]:
-    found: list[str] = []
-    if isinstance(node, dict):
-        if "call" in node:
-            found.append(json.dumps(node, sort_keys=True, default=str))
-        for value in node.values():
-            found.extend(_call_steps(value))
-    elif isinstance(node, list):
-        for value in node:
-            found.extend(_call_steps(value))
-    return sorted(found)
+def _call_steps(definition: Any) -> list[str]:
+    from src.workflows.validator import iter_steps
+
+    steps = definition.get("do") if isinstance(definition, dict) else None
+    if not isinstance(steps, list):
+        return []
+    return sorted(
+        json.dumps(body, sort_keys=True, default=str)
+        for _name, body in iter_steps(steps)
+        if isinstance(body, dict) and isinstance(body.get("call"), str)
+    )
 
 
 def propose_draft(owner: str, item: dict[str, Any], head: dict[str, Any], draft: dict[str, Any]) -> str | None:
