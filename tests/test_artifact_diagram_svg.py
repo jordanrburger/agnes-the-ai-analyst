@@ -149,3 +149,25 @@ def test_the_output_cap_keeps_a_minimal_drawing_within_the_daily_limit(monkeypat
         assert bound <= Decimal(2)
     assert caps["native"] == diagram.MAX_OUTPUT_TOKENS
     assert diagram.MIN_OUTPUT_TOKENS < caps["auto"] < diagram.MAX_OUTPUT_TOKENS
+
+
+def test_the_output_cap_counts_the_system_rules_and_document_actually_reserved(monkeypatch):
+    from decimal import Decimal
+
+    from src.artifacts import editor_assistant as core
+    from src.artifacts import editor_assistant_diagram as diagram
+    from src.artifacts import editor_assistant_spend as spend
+
+    monkeypatch.setattr(spend, "daily_limit", lambda: Decimal(2))
+    extractor = _AutoMode()
+    system = diagram.SYSTEM_PROMPT + diagram.DOCUMENT_RULES
+    prompt = diagram.build_prompt("Draw a cat", "", "", None, "ž" * 14400)
+    cap = diagram.output_cap(extractor, extractor._model, system, prompt)
+    assert diagram.MIN_OUTPUT_TOKENS <= cap < diagram.MAX_OUTPUT_TOKENS
+    bound = spend.reservation_bound(
+        extractor._model,
+        core.encoded_size(system, diagram.OUTPUT_SCHEMA, prompt),
+        spend.worst_case_output_tokens(extractor, cap, diagram.MAX_ATTEMPTS),
+        spend.max_attempts(extractor, diagram.MAX_ATTEMPTS),
+    )
+    assert bound <= Decimal(2)

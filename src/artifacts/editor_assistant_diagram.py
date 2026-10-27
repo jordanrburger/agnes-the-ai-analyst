@@ -99,9 +99,11 @@ OUTPUT_SCHEMA: dict = {
 }
 
 
-def output_cap(extractor: Any, model: str, document: str = "") -> int:
+def output_cap(extractor: Any, model: str, system: str = SYSTEM_PROMPT, prompt: str | None = None) -> int:
     limit = spend.daily_limit()
-    size = core.encoded_size(SYSTEM_PROMPT, OUTPUT_SCHEMA, build_prompt(PROBE_REQUEST, "", "", None, document))
+    size = core.encoded_size(
+        system, OUTPUT_SCHEMA, prompt if prompt is not None else build_prompt(PROBE_REQUEST, "", "")
+    )
     attempts = spend.max_attempts(extractor, MAX_ATTEMPTS)
     cap = MAX_OUTPUT_TOKENS
     while cap > MIN_OUTPUT_TOKENS:
@@ -198,7 +200,7 @@ def generate(
         system += DOCUMENT_RULES
     if conversation:
         system += chat.CONVERSATION_RULES
-    max_tokens = output_cap(extractor, model, document)
+    max_tokens = output_cap(extractor, model, system, prompt)
 
     def turn(turn_prompt: str) -> tuple[Any, dict]:
         bound = spend.reservation_bound(

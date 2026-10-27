@@ -1508,7 +1508,11 @@ def test_a_fast_drawing_prompt_carries_the_nearby_text_sent_with_the_message_bou
     nearby = "Krok A. Krok B. " + "y" * 2000
     answer = _route(env, "nakresli diagram procesu výše", document="Úvod " + "x" * 2500, nearby_context=nearby[-2000:])
     assert answer.status_code == 200 and extractor.calls == 1
-    assert "y" * 1990 in extractor.prompts[0] and "x" * 100 not in extractor.prompts[0]
+    prompt = extractor.prompts[0]
+    context = prompt[prompt.index("<context>") : prompt.index("</context>")]
+    document = prompt[prompt.index("<document>") : prompt.index("</document>")]
+    assert "y" * 1990 in context and "x" * 100 not in context
+    assert "x" * 100 in document and "y" * 100 not in document
     assert _route(env, "nakresli diagram", nearby_context="z" * 2001).status_code == 422
 
 
