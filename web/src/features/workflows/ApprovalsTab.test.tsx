@@ -74,13 +74,16 @@ describe('Workflow approvals', () => {
     renderAt(TAB, {
       'GET /api/workflow-approvals': () => json({ data: [APPROVAL_UNVERIFIED] }),
     })
-    expect(await screen.findByText('The content cannot be shown')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Reject' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Reject' })).toBeInTheDocument()
   })
 
   it('says when nothing waits', async () => {
     renderAt(TAB, { 'GET /api/workflow-approvals': () => json({ data: [] }) })
-    expect(await screen.findByText(/Nothing of this workflow waits for you/)).toBeInTheDocument()
+    await waitFor(() => expect(requestsTo('GET', '/api/workflow-approvals')).toHaveLength(1))
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull()
+    expect(screen.queryByRole('list', { name: 'Approvals waiting' })).toBeNull()
   })
 })

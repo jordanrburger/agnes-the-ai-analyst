@@ -103834,6 +103834,17 @@
       },
       "WorkflowShow": {
         "properties": {
+          "active_activation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Activation Id"
+          },
           "active_authority_epoch": {
             "anyOf": [
               {
@@ -206050,6 +206061,25 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "A run id: only runs older than it.",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A run id: only runs older than it.",
+              "title": "Before"
             }
           },
           {

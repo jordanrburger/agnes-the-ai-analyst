@@ -270,7 +270,9 @@ export function RunDetail({
   const steps = detail.steps as unknown as RunStep[]
   const invocations = detail.invocations as unknown as RunInvocation[]
   const paths = detail.paths as unknown as RunPaths
-  const canRerun = isOwner && show.active_version != null && isSettled(run)
+  const ownerCanRerun = isOwner && show.active_version != null && isSettled(run)
+  const sameActivation = show.active_activation_id === run.activation_id
+  const canRerun = ownerCanRerun && sameActivation
   const items: CollapsibleListItem[] = steps.map((step) => {
     const mark = stepMark(step)
     return {
@@ -333,6 +335,12 @@ export function RunDetail({
         </SectionCard>
       )}
       <SectionCard id="workflow-run-steps" title="Steps">
+        {ownerCanRerun && !sameActivation && (
+          <Note tone="neutral" heading="Running from a step is not offered here">
+            This run was made before the workflow was activated again. Open a newer run to start
+            from one of its steps.
+          </Note>
+        )}
         {items.length === 0 ? (
           <StateView state="empty" message="No step has started yet." />
         ) : (

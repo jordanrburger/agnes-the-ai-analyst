@@ -1236,6 +1236,23 @@ def test_updates_on_a_run_that_no_longer_exists_return_their_empty_result(svc):
         runs.create_child_run(parent_run_id="wfr_gone", parent_invocation_key="k", activation_id=activation["id"])
 
 
+def test_the_run_list_pages_older_runs_by_a_keyset_cursor(svc):
+    from src.repositories import workflow_runs_repo
+
+    runs = workflow_runs_repo()
+    saved = _save(svc)
+    activation = _activate(saved)
+    made = [_running_run(activation, trigger_key=f"k{i}") for i in range(5)]
+    newest_first = [r["id"] for r in sorted(made, key=lambda r: (r["created_at"], r["id"]), reverse=True)]
+    first = runs.list_for_artifact(saved["artifact_id"], 2)
+    assert [r["id"] for r in first] == newest_first[:2]
+    second = runs.list_for_artifact(saved["artifact_id"], 2, before=first[-1]["id"])
+    assert [r["id"] for r in second] == newest_first[2:4]
+    last = runs.list_for_artifact(saved["artifact_id"], 2, before=second[-1]["id"])
+    assert [r["id"] for r in last] == newest_first[4:]
+    assert runs.list_for_artifact(saved["artifact_id"], 2, before="no-such-run") == []
+
+
 def test_the_approval_list_filters_on_the_workflow_that_owns_the_action_not_the_root(svc):
     from src.repositories import workflow_approvals_repo, workflow_runs_repo
 

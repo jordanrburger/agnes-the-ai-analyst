@@ -17,7 +17,7 @@ import { SectionCard } from '../../patterns/SectionCard'
 import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
 import { workflowError } from './errors'
-import { APPROVALS_KEY, RUNS_KEY } from './keys'
+import { APPROVALS_CAP, APPROVALS_KEY, RUNS_KEY } from './keys'
 import type { WorkflowApproval, WorkflowShow } from './types'
 
 type Choice = { approval: WorkflowApproval; decision: 'approve' | 'reject' }
@@ -144,6 +144,11 @@ export function ApprovalsTab({ api, show }: { api: ApiClient; show: WorkflowShow
       title="Waiting for you"
       description="Actions of this workflow that wait for your answer. Approving sends exactly what is shown."
     >
+      {items.length >= APPROVALS_CAP && (
+        <Note tone="neutral" heading={`Showing the first ${APPROVALS_CAP}`}>
+          More actions wait than fit here. Answer these and the rest appear.
+        </Note>
+      )}
       {items.length === 0 ? (
         <StateView state="empty" message="Nothing of this workflow waits for you." />
       ) : (

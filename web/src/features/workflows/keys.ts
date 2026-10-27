@@ -1,3 +1,5 @@
+export const RUNS_PAGE = 50
+export const APPROVALS_CAP = 200
 export const LIST_KEY = ['workflows', 'list'] as const
 export const ALL_OF = (id: string) => ['workflows', id] as const
 export const SHOW_KEY = (id: string) => ['workflows', id, 'show'] as const

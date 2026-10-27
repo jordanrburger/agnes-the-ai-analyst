@@ -8,7 +8,7 @@ import { SectionCard } from '../../patterns/SectionCard'
 import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
 import { isForbidden, workflowError } from './errors'
-import { RUNS_KEY } from './keys'
+import { RUNS_KEY, RUNS_PAGE } from './keys'
 import { RunDetail } from './RunDetail'
 import { isOpen, modeLabel, runMark, triggerLabel } from './runs'
 import type { WorkflowRun, WorkflowShow } from './types'
@@ -56,6 +56,16 @@ export function RunsTab({
     },
   })
   const [foreign, setForeign] = useState(false)
+  const [older, setOlder] = useState<WorkflowRun[]>([])
+  const [more, setMore] = useState<boolean | null>(null)
+  const loadOlder = useMutation({
+    mutationFn: (before: string) => client.runs(id, before),
+    onSuccess: (page) => {
+      setOlder((rows) => [...rows, ...page])
+      setMore(page.length >= RUNS_PAGE)
+    },
+    onError: (error: unknown) => toast.error(workflowError(error)),
+  })
   const start = useMutation({
     mutationFn: () => client.startTestRun(id),
     onSuccess: async (run) => {
@@ -96,7 +106,12 @@ export function RunsTab({
   if (runs.isError) return <StateView state="failed" message={workflowError(runs.error)} />
 
   const canStart = isOwner && show.active_version != null
-  const items: ActivityItem[] = (runs.data ?? []).map((run: WorkflowRun) => {
+  const newest = runs.data ?? []
+  const known = new Set(newest.map((run) => run.id))
+  const shown = [...newest, ...older.filter((run) => !known.has(run.id))]
+  const hasMore = more ?? newest.length >= RUNS_PAGE
+  const lastShown = shown[shown.length - 1]
+  const items: ActivityItem[] = shown.map((run: WorkflowRun) => {
     const mark = runMark(run)
     return {
       id: run.id,
@@ -144,6 +159,19 @@ export function RunsTab({
         />
       ) : (
         <ActivityList label="Runs" layout="table" columns={COLUMNS} items={items} />
+      )}
+      {items.length > 0 && hasMore && lastShown && (
+        <div>
+          <Button
+            type="button"
+            variant="secondary"
+            size="small"
+            disabled={loadOlder.isPending}
+            onClick={() => loadOlder.mutate(lastShown.id)}
+          >
+            {loadOlder.isPending ? 'Loading…' : 'Load older runs'}
+          </Button>
+        </div>
       )}
     </SectionCard>
   )

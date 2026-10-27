@@ -14195,17 +14195,19 @@ def register_foundation_tools(
         return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/test-runs", json=payload)
 
     @tool(read_only=True, title="List Workflow Runs")
-    async def workflow_runs(artifact_id: str, limit: int = 50) -> dict:
+    async def workflow_runs(artifact_id: str, limit: int = 50, before: str | None = None) -> dict:
         """List a workflow's runs, newest first (Editors).
 
         Args:
             artifact_id: The workflow's artifact id, share id, or reader link.
             limit:       At most this many (1 to 200).
+            before:      A run id: only runs older than it.
 
         Mirrors ``GET /api/workflows/{id}/runs`` and ``agnes workflow runs``.
         """
         artifact_id = await _artifact_id(artifact_id)
-        return await _artifact_call("get", f"/api/workflows/{_path_segment(artifact_id)}/runs?limit={int(limit)}")
+        query = {"limit": int(limit), **({"before": before} if before else {})}
+        return await _artifact_call("get", f"/api/workflows/{_path_segment(artifact_id)}/runs?{urlencode(query)}")
 
     @tool(read_only=True, title="Show A Workflow Run")
     async def workflow_run_show(run_id: str) -> dict:

@@ -1,4 +1,4 @@
-import { runStatus, STATUS_WORDS, type StatusTone } from '../../patterns'
+import { FINISHED_WORD, runStatus, STATUS_WORDS, type StatusTone } from '../../patterns'
 import type { RunInvocation, RunStep, WorkflowRun } from './types'
 
 const OPEN = new Set(['queued', 'running', 'waiting_for_approval', 'blocked', 'outcome_unknown'])
@@ -32,7 +32,7 @@ export function runMark(run: Pick<WorkflowRun, 'state' | 'cancel_requested_at'>)
     case 'rejected':
       return { tone: 'failed', label: STATUS_WORDS.failed }
     case 'succeeded':
-      return runStatus('succeeded', null)
+      return { tone: 'stopped', label: FINISHED_WORD }
     default:
       return runStatus(run.state)
   }
@@ -44,7 +44,7 @@ export function stepMark(step: Pick<RunStep, 'state'>): Mark {
     case 'skipped':
       return { tone: 'stopped', label: STATUS_WORDS.stopped }
     case 'succeeded':
-      return { tone: 'ready', label: STATUS_WORDS.ready }
+      return { tone: 'stopped', label: FINISHED_WORD }
     default:
       return runMark({ state: step.state, cancel_requested_at: null })
   }

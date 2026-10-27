@@ -270,7 +270,9 @@ def workflow_update(
 def workflow_approvals(
     as_json: bool = typer.Option(False, "--json"),
     limit: int = typer.Option(100, "--limit"),
-    workflow: str | None = typer.Option(None, "--workflow", help="Only this workflow's approvals."),
+    workflow: str | None = typer.Option(
+        None, "--workflow", callback=_resolve, help="Only this workflow's approvals: its id, share id, or link."
+    ),
 ):
     """List the workflow actions waiting for your approval.
 

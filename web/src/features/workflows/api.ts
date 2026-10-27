@@ -1,5 +1,6 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
+import { APPROVALS_CAP, RUNS_PAGE } from './keys'
 import type {
   WorkflowActivation,
   WorkflowConsent,
@@ -133,11 +134,14 @@ export function workflowsApi(api: ApiClient) {
           body: { new_owner_user_id: newOwner },
         }),
       ),
-    runs: async (id: string): Promise<WorkflowRun[]> =>
+    runs: async (id: string, before?: string): Promise<WorkflowRun[]> =>
       (
         await unwrap(
           api.GET('/api/workflows/{artifact_id}/runs', {
-            params: { path: { artifact_id: id } as never },
+            params: {
+              path: { artifact_id: id } as never,
+              query: { limit: RUNS_PAGE, ...(before ? { before } : {}) },
+            },
           }),
         )
       ).data,
@@ -161,7 +165,7 @@ export function workflowsApi(api: ApiClient) {
       (
         await unwrap(
           api.GET('/api/workflow-approvals', {
-            params: { query: { limit: 200, artifact_id: id } },
+            params: { query: { limit: APPROVALS_CAP, artifact_id: id } },
           }),
         )
       ).data,
