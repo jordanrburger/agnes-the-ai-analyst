@@ -2697,7 +2697,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="memory_curator_tools",
         purpose="rollout",
-        issue=0,
+        issue=5709,
         introduced="2026-10-27",
         config_keys=("features", "memory_curator_tools"),
         env_var="",
