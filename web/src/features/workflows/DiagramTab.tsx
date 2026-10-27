@@ -83,6 +83,7 @@ export function DiagramTab({ show }: { show: WorkflowShow }) {
           label: step.path,
           value: step.text,
           id: stepAnchor(step.path),
+          title: step.exact || undefined,
         }))}
         layout="properties"
         label="What happens, in order"

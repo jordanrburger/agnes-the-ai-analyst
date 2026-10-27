@@ -13,6 +13,7 @@ import {
   type Obj,
 } from './present'
 import { describeCondition } from './conditions'
+import { describeApproval, describeReferences } from './plain'
 import { stepMark } from './runs'
 import type { Definition, RunStep } from './types'
 
@@ -38,12 +39,6 @@ interface Link {
 const TITLE_MAX = 56
 const DETAIL_MAX = 88
 const WHEN_MAX = 64
-
-function approvers(value: unknown): string[] {
-  return (Array.isArray(value) ? value : value === undefined ? [] : [value])
-    .map(str)
-    .filter((part) => part && part !== 'none')
-}
 
 function serviceOf(call: string): string {
   const head = call.split('.')[0] ?? ''
@@ -201,7 +196,7 @@ export function diagramModel(definition: Definition): DiagramModel {
             tone: 'flow',
             glyph: 'repeat',
             title,
-            detail: `rework up to ${max} times when rejected`,
+            detail: `Repeats up to ${max} times when rejected`,
             parent,
           },
           name,
@@ -222,7 +217,7 @@ export function diagramModel(definition: Definition): DiagramModel {
             glyph: 'agent',
             kindLabel: 'Agent',
             title,
-            detail: clip(str(body.task), DETAIL_MAX) || resolve(definition, body.agent),
+            detail: clip(describeReferences(str(body.task)), DETAIL_MAX) || resolve(definition, body.agent),
             parent,
             openable: true,
           },
@@ -233,17 +228,17 @@ export function diagramModel(definition: Definition): DiagramModel {
       } else if (kind === 'call') {
         const callName = str(body.call) || str(body.action)
         const service = serviceOf(callName)
-        const people = approvers(body.approval)
+        const approval = describeApproval(body.approval)
         let from = current
-        meta.gated = people.length > 0
-        if (people.length > 0) {
+        meta.gated = approval !== null
+        if (approval) {
           const gate = add(
             {
               shape: 'gate',
               tone: 'person',
               glyph: 'approval',
               kindLabel: 'Approval',
-              title: `${people.map(humanize).join(' and ')} approves`,
+              title: `${approval.who} ${approval.verb}`,
               detail: `before ${clip(title, 32)}`,
               parent,
               openable: true,
