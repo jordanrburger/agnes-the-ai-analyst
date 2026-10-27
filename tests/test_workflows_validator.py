@@ -388,3 +388,68 @@ def test_the_shipped_linear_watch_example_validates_and_dedupes_before_the_agent
     assert result.warnings == []
     names = [next(iter(step)) for step in raw["do"]]
     assert names.index("fresh") < names.index("assess")
+
+
+def _mail_definition(*, approval, to=None, cc=None) -> dict:
+    step = {
+        "action": "email.send",
+        "input": {"to": to if to is not None else ["$bindings.partner"], "subject": "Hello", "body": "Hi there"},
+        "approval": approval,
+    }
+    if cc is not None:
+        step["input"]["cc"] = cc
+    return {
+        "workflow": "partner-note",
+        "version": 1,
+        "owner": "owner@example.com",
+        "goal": "Send one note to a partner",
+        "trigger": {"schedule": "every 3h"},
+        "bindings": {
+            "sender_person": {"person": "ann@example.com"},
+            "partner": {"email": "p@example.com"},
+            "other": {"email": "o@example.com"},
+        },
+        "do": [{"note": step}],
+    }
+
+
+@pytest.fixture
+def email_on(monkeypatch):
+    monkeypatch.setattr("app.switches.switch_value", lambda name: name == "workflow_email_send")
+
+
+def test_email_send_is_unknown_while_its_switch_is_off():
+    raw = _mail_definition(approval="person($bindings.sender_person)")
+    assert "unknown_action" in _codes(raw)
+
+
+def test_email_send_validates_with_the_sender_person_approving(email_on):
+    raw = _mail_definition(approval=["agent($bindings.sender_person)", "person($bindings.sender_person)"])
+    assert "approval_person_required" not in _codes(raw)
+    raw = _mail_definition(approval="person($bindings.sender_person)", cc=["$bindings.other"])
+    assert _codes(raw) == []
+
+
+@pytest.mark.parametrize(
+    ("approval", "to", "code"),
+    [
+        ("none", None, "approval_person_required"),
+        ("person($bindings.partner)", None, "invalid_approval"),
+        ("person($bindings.sender_person)", ["a@x.com"] * 6, "recipient_count"),
+        ("person($bindings.sender_person)", [], "recipient_count"),
+        ("person($bindings.sender_person)", ["$step.output.mail"], "destination_from_data"),
+    ],
+)
+def test_email_send_refuses(email_on, approval, to, code):
+    assert code in _codes(_mail_definition(approval=approval, to=to))
+
+
+def test_email_send_needs_a_sender_person_binding(email_on):
+    raw = _mail_definition(approval="person($bindings.sender_person)")
+    del raw["bindings"]["sender_person"]
+    assert "sender_missing" in _codes(raw)
+
+
+def test_an_address_in_to_and_cc_is_refused(email_on):
+    raw = _mail_definition(approval="person($bindings.sender_person)", cc=["p@example.com"])
+    assert "recipient_duplicate" in _codes(raw)
