@@ -3623,6 +3623,17 @@ CATALOG: dict[str, AuditEvent] = {
         "An Editor asked the server-side model to draft decisions for a version (returned to them, not saved; "
         "the model call itself is in the llm_calls ledger).",
     ),
+    "workflow.create": AuditEvent(
+        "workflow.create",
+        "mutation",
+        "A person or their agent saved a new workflow as an Artifact: its definition passed validation; "
+        "nothing was activated.",
+    ),
+    "workflow.version.create": AuditEvent(
+        "workflow.version.create",
+        "mutation",
+        "An Editor saved a new version of a workflow: its definition passed validation; nothing was activated.",
+    ),
     "artifact.action.prepare": AuditEvent(
         "artifact.action.prepare",
         "mutation",

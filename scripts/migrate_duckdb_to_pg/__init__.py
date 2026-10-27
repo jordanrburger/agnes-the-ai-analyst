@@ -108,6 +108,13 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "voice_dtmf_failures": ["call_sid", "kind", "seq"],
     "agent_instruction_artifacts": ["agent_id"],
     "ui_preview_feedback": ["preview_key", "user_id"],
+    "workflows": ["artifact_id"],
+    "workflow_versions": ["artifact_id", "version_number"],
+    "workflow_deputies": ["artifact_id", "deputy_user_id"],
+    "workflow_receipt_events": ["receipt_id", "seq"],
+    "workflow_event_keys": ["artifact_id", "source", "event_key"],
+    "workflow_event_revisions": ["artifact_id", "source", "event_key", "revision"],
+    "workflow_cursors": ["artifact_id", "source", "scope"],
     # 2026-09-23 autonomous coding agents (PG-only; keep the map honest)
     "agent_execution_profiles": ["agent_id"],
     "agent_pauses": ["agent_id"],
