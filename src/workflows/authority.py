@@ -320,13 +320,15 @@ def _check_agent(
     if snapshot is None or step is None or snapshot.get("slug") != op.agent_slug or step.slug != op.agent_slug:
         gate.refuse("agent_not_activated", f"agent {op.agent_slug} was not activated for step {op.step}")
         return {}
-    result, agent = rights.agent_rights(owner, snapshot.get("exec_slug") or op.agent_slug)
+    result, agent = rights.agent_rights(
+        owner, snapshot.get("exec_slug") or op.agent_slug, allow_managed=bool(snapshot.get("exec_slug"))
+    )
     if not result.ok or agent is None:
         gate.refuse(result.code, result.message)
         return {}
     borrowed = snapshot.get("borrowed")
     if borrowed:
-        problem = shared_agents.borrow_problem(borrowed["consent_id"], borrowed["lender_user_id"])
+        problem = shared_agents.borrow_problem(borrowed)
         if problem:
             gate.refuse("agent_loan_ended", problem)
             return {}
@@ -547,7 +549,7 @@ def claim_check(conn: Any, inv: Any) -> None:
                 raise AuthorityRevoked(f"agent {snap.get('slug')} changed, was paused or is gone")
             borrowed = snap.get("borrowed")
             if borrowed:
-                problem = shared_agents.borrow_problem(borrowed["consent_id"], borrowed["lender_user_id"], conn)
+                problem = shared_agents.borrow_problem(borrowed, conn)
                 if problem:
                     raise AuthorityRevoked(problem)
 
@@ -575,6 +577,6 @@ def _borrowed_approvers_check(conn: Any, inv: Any, pins: dict[str, Any]) -> None
         pin = borrowed.get(agent_id)
         if pin is None:
             continue
-        problem = shared_agents.borrow_problem(pin["consent_id"], pin["lender_user_id"], conn)
+        problem = shared_agents.borrow_problem(pin, conn)
         if problem:
             raise AuthorityRevoked(problem)

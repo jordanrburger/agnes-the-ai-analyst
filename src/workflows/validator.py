@@ -11,6 +11,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from app.agent_execution_policy import ExecutionPolicy, ProfileValidationError
+from src.agents_managed import MANAGED_SLUG_PREFIX
 from src.workflows import contracts as contract_registry
 from src.workflows import data_sources
 from src.workflows.canonical import canonical_json, definition_digest
@@ -328,6 +329,8 @@ class _Walk:
                 self.error("invalid_binding", path, f"{value!r} is not an email address")
             if kind == "agent" and not _AGENT_SLUG.match(value):
                 self.error("invalid_binding", path, f"{value!r} is not an agent slug")
+            if kind == "agent" and value.startswith(MANAGED_SLUG_PREFIX):
+                self.error("managed_agent", path, f"{value!r} is a copy made for a workflow and cannot be named")
             if kind == "person" and value.startswith("$"):
                 self.error("invalid_binding", path, "a person binding names a person, not a reference")
             if kind == "collection" and not data_sources.enabled():
@@ -449,6 +452,9 @@ class _Walk:
             return self.binding_values[match.group(1)]
         if not _AGENT_SLUG.match(value):
             self.error("invalid_agent", path, f"{value!r} is not an agent slug")
+            return None
+        if value.startswith(MANAGED_SLUG_PREFIX):
+            self.error("managed_agent", path, f"{value!r} is a copy made for a workflow and cannot be named")
             return None
         return value
 

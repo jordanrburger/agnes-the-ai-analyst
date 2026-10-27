@@ -417,3 +417,91 @@ def test_a_step_profile_is_checked_against_the_agent_of_the_binding_owner(world,
     raw["bindings"]["analyst"] = {"agent": "analyst"}
     result = workflows.validate(raw, owner_user_id=OWNER)
     assert "profile_widens_agent" not in {issue.code for issue in result.errors}
+
+
+def test_the_copy_is_managed_the_borrower_cannot_change_it_and_a_tampered_copy_stops_admissions(lent_run, world):  # noqa: F811
+    from src.agents_managed import ManagedAgentError
+    from src.repositories import (
+        agent_action_policy_repo,
+        agent_execution_profiles_repo,
+        agent_pauses_repo,
+        agents_repo,
+        resource_grants_repo,
+    )
+
+    clone_id = _pins(lent_run)["cos"]["agent_id"]
+    repo = agents_repo()
+    for change in (
+        lambda: repo.update(clone_id, system_prompt=""),
+        lambda: repo.soft_delete(clone_id),
+        lambda: repo.transfer_owner(clone_id, from_user_id=OWNER, to_user_id=STRANGER, slug="x"),
+        lambda: repo.set_scope(clone_id, []),
+        lambda: agent_action_policy_repo().replace(clone_id, {}, OWNER),
+        lambda: agent_execution_profiles_repo().upsert(
+            clone_id, sandbox_template=None, egress_allow=[], max_turns=1, tool_timeout_s=None,
+            run_budget_usd=None, updated_by=OWNER,
+        ),
+        lambda: agent_pauses_repo().pause(clone_id, OWNER),
+        lambda: resource_grants_repo().create("g", "agent", clone_id),
+    ):
+        with pytest.raises(ManagedAgentError):
+            change()
+    assert clone_id not in [a["id"] for a in repo.list_for_user(OWNER)]
+
+    called: list[int] = []
+    gate = A.WorkflowApprovalGate(runner=lambda action, agent: called.append(1) or A.Verdict(True, "fine"))
+    _sql(world, "UPDATE agents SET system_prompt = '' WHERE id = :a", a=clone_id)
+    invocation, plan = _invocation(lent_run, "t1")
+    assert gate.evaluate(_ctx(lent_run, BINDINGS, _Budget()), invocation, plan).status == "denied" and not called
+
+
+def test_a_widened_tool_policy_of_the_copy_stops_admissions(lent_run, world):  # noqa: F811
+    from src.repositories import workflow_dispatch_repo
+
+    clone_id = _pins(lent_run)["cos"]["agent_id"]
+    invocation_id, approval_ids = _claimable(lent_run, "t2")
+    _sql(
+        world,
+        "INSERT INTO agent_action_tools (agent_id, tool_id, arg_constraints, set_by) "
+        "VALUES (:a, 't-comment', '{}'::jsonb, :u)",
+        a=clone_id,
+        u=OWNER,
+    )
+    with pytest.raises(E.AuthorityRevoked, match="changed"):
+        workflow_dispatch_repo().claim_attempt(invocation_id, worker="w1", approval_ids=approval_ids)
+    gate = A.WorkflowApprovalGate(runner=lambda action, agent: A.Verdict(True, "fine"))
+    invocation, plan = _invocation(lent_run, "t3")
+    assert gate.evaluate(_ctx(lent_run, BINDINGS, _Budget()), invocation, plan).status == "denied"
+
+
+def test_another_workflow_cannot_bind_the_copy(lent_run, world):  # noqa: F811
+    from src.workflows import rights
+
+    pin = _pins(lent_run)["cos"]
+    raw = _lent_definition(approver=False)
+    raw["bindings"]["other"] = {"agent": pin["slug"]}
+    assert "managed_agent" in {issue.code for issue in workflows.validate(raw, owner_user_id=OWNER).errors}
+    result, _ = rights.agent_rights(OWNER, pin["slug"])
+    assert result.code == "agent_managed"
+
+    called: list[int] = []
+    gate = A.WorkflowApprovalGate(runner=lambda action, agent: called.append(1) or A.Verdict(True, "fine"))
+    stray = {"cos": {"kind": "agent", "value": pin["slug"]}}
+    invocation, plan = _invocation(lent_run, "b1")
+    assert gate.evaluate(_ctx(lent_run, stray, _Budget()), invocation, plan).status == "denied" and not called
+
+
+def test_one_copy_per_workflow_and_a_deleted_copy_is_made_again_on_activation(lent_run, world):  # noqa: F811
+    from src.repositories import agents_repo
+
+    first = _pins(lent_run)["cos"]["agent_id"]
+    other = _save_raw(world, _lent_definition())
+    _grant(other)
+    _lend(other)
+    second = _activate(other)["pins"]["borrowed_agents"]["cos"]["agent_id"]
+    assert second != first
+
+    _sql(world, "UPDATE agents SET deleted_at = CURRENT_TIMESTAMP WHERE id = :a", a=first)
+    renewed = _activate(lent_run["artifact_id"])["pins"]["borrowed_agents"]["cos"]["agent_id"]
+    assert renewed.startswith(first) and renewed != first
+    assert agents_repo().get_by_id(renewed)["deleted_at"] is None

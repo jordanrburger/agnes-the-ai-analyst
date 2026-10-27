@@ -73,8 +73,7 @@ class StepClaim:
     agent_digest: str | None = None
     tool_constraints: dict[str, dict[str, Any]] = field(default_factory=dict)
     tool_forbidden: dict[str, list[str]] = field(default_factory=dict)
-    loan_consent_id: str | None = None
-    lender_user_id: str | None = None
+    loan: dict[str, Any] | None = None
 
     def to_context(self) -> dict[str, Any]:
         return {
@@ -96,8 +95,7 @@ class StepClaim:
                 "agent_digest": self.agent_digest,
                 "tool_constraints": self.tool_constraints,
                 "tool_forbidden": self.tool_forbidden,
-                "loan_consent_id": self.loan_consent_id,
-                "lender_user_id": self.lender_user_id,
+                "loan": self.loan,
             },
         }
 
@@ -141,8 +139,7 @@ class StepClaim:
                 agent_digest=body.get("agent_digest") if isinstance(body.get("agent_digest"), str) else None,
                 tool_constraints=constraints,
                 tool_forbidden={str(k): [str(x) for x in v] for k, v in forbidden.items()},
-                loan_consent_id=body.get("loan_consent_id") if isinstance(body.get("loan_consent_id"), str) else None,
-                lender_user_id=body.get("lender_user_id") if isinstance(body.get("lender_user_id"), str) else None,
+                loan=body.get("loan") if isinstance(body.get("loan"), dict) else None,
             )
         except (KeyError, TypeError, ValueError):
             return None
@@ -232,11 +229,11 @@ def live_refusal(
         return CLAIM_ENDED
     if state["open_attempt"] is None or int(state["open_attempt"]) != claim.attempt:
         return CLAIM_ENDED
-    if claim.loan_consent_id and claim.lender_user_id:
+    if claim.loan:
         try:
             from src.workflows.shared_agents import borrow_problem
 
-            if borrow_problem(claim.loan_consent_id, claim.lender_user_id):
+            if borrow_problem(claim.loan):
                 return CLAIM_LOAN
         except Exception:
             logger.warning("workflow step claim of run %s: the loan could not be read", claim.run_id, exc_info=True)

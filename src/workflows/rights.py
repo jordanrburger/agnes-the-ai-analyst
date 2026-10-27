@@ -5,6 +5,8 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
+from src.agents_managed import is_managed
+
 PROVIDER_CONNECTIONS = ("linear", "slack", "jira")
 
 
@@ -135,12 +137,16 @@ def artifact_rights(user_id: str, artifact_id: str, required: str = "manage") ->
     return _OK
 
 
-def agent_rights(owner_user_id: str, slug: str) -> tuple[RightsResult, dict[str, Any] | None]:
+def agent_rights(
+    owner_user_id: str, slug: str, *, allow_managed: bool = False
+) -> tuple[RightsResult, dict[str, Any] | None]:
     from src.repositories import agent_pauses_repo, agents_repo
 
     agent = agents_repo().get_by_slug(owner_user_id, slug)
     if agent is None:
         return RightsResult(False, "agent_missing", f"no agent {slug!r} exists for this owner"), None
+    if not allow_managed and is_managed(agent["id"]):
+        return RightsResult(False, "agent_managed", f"agent {slug!r} is a copy made for another workflow"), agent
     if str(agent.get("status") or "draft") != "ready":
         return RightsResult(False, "agent_not_ready", f"agent {slug!r} is a draft"), agent
     if agent_pauses_repo().is_paused(agent["id"]):

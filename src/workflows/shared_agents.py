@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from typing import Any
 
+from src.agents_managed import MANAGED_PREFIX, MANAGED_SLUG_PREFIX, allow_writes
 from src.workflows import definition_view as view
 from src.workflows import rights
 from src.workflows.validator import iter_steps
@@ -99,6 +100,34 @@ class SpecRefused(Exception):
     pass
 
 
+def _num(value: Any) -> float | None:
+    return None if value is None else float(value)
+
+
+def _profile_fields(raw: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not raw:
+        return None
+    return {
+        "sandbox_template": raw.get("sandbox_template"),
+        "egress_allow": list(raw.get("egress_allow") or []),
+        "max_turns": raw.get("max_turns"),
+        "tool_timeout_s": raw.get("tool_timeout_s"),
+        "run_budget_usd": _num(raw.get("run_budget_usd")),
+    }
+
+
+def copy_digest(
+    instructions: str | None, model: str | None, policy: dict[str, Any], profile: dict[str, Any] | None
+) -> str:
+    payload = json.dumps(
+        {"instructions": instructions, "model": model, "policy": policy, "profile": profile},
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return "sha256:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 @dataclass(frozen=True)
 class AgentSpec:
     source_agent_id: str
@@ -110,20 +139,17 @@ class AgentSpec:
     profile: dict[str, Any] | None
     digest: str
 
-    def suffix(self, borrower_user_id: str) -> str:
-        raw = f"{borrower_user_id}|{self.source_agent_id}|{self.digest}"
-        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
+    def base_id(self, borrower_user_id: str, artifact_id: str) -> str:
+        raw = f"{borrower_user_id}|{artifact_id}|{self.source_agent_id}|{self.digest}"
+        return MANAGED_PREFIX + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
 
-    def clone_id(self, borrower_user_id: str) -> str:
-        return f"bw-{self.suffix(borrower_user_id)}"
+    def copy_digest(self) -> str:
+        return copy_digest(self.instructions or None, self.model, self.policy, self.profile)
 
-    def clone_slug(self, borrower_user_id: str) -> str:
-        return f"borrowed-{self.suffix(borrower_user_id)}"
-
-    def clone_digest(self, borrower_user_id: str) -> str:
+    def agent_digest(self, clone_id: str) -> str:
         return rights.agent_digest(
             {
-                "id": self.clone_id(borrower_user_id),
+                "id": clone_id,
                 "system_prompt": self.instructions or None,
                 "model": self.model,
                 "role": "",
@@ -137,11 +163,8 @@ class AgentSpec:
         )
 
 
-def _profile_fields(raw: dict[str, Any] | None) -> dict[str, Any] | None:
-    if not raw:
-        return None
-    keys = ("sandbox_template", "egress_allow", "max_turns", "tool_timeout_s", "run_budget_usd")
-    return {k: raw.get(k) for k in keys}
+def slug_for(clone_id: str) -> str:
+    return MANAGED_SLUG_PREFIX + clone_id[len(MANAGED_PREFIX) :]
 
 
 def build_spec(agent: dict[str, Any], lender_user_id: str) -> AgentSpec:
@@ -161,17 +184,11 @@ def build_spec(agent: dict[str, Any], lender_user_id: str) -> AgentSpec:
         text = ins.resolve_agent_instructions(row).text.strip()
     except ins.InstructionsUnavailable as exc:
         raise SpecRefused(f"the agent's instructions are unavailable ({exc.code})") from exc
-    policy = agent_action_policy_repo().policy_for_agent(str(row["id"]))
+    policy = {k: dict(v) for k, v in agent_action_policy_repo().policy_for_agent(str(row["id"])).items()}
     profile = _profile_fields(agent_execution_profiles_repo().get(str(row["id"])))
     provider = str((_load_ai_config_or_none() or {}).get("provider") or "anthropic").lower()
     payload = json.dumps(
-        {
-            "instructions": text,
-            "model": row.get("model"),
-            "provider": provider,
-            "policy": policy,
-            "profile": profile,
-        },
+        {"instructions": text, "model": row.get("model"), "provider": provider, "policy": policy, "profile": profile},
         sort_keys=True,
         separators=(",", ":"),
         default=str,
@@ -182,45 +199,97 @@ def build_spec(agent: dict[str, Any], lender_user_id: str) -> AgentSpec:
     )
 
 
-def materialize(spec: AgentSpec, borrower_user_id: str) -> str:
+def pick_copy_id(spec: AgentSpec, borrower_user_id: str, artifact_id: str) -> str:
+    from src.repositories import agents_repo
+
+    base = spec.base_id(borrower_user_id, artifact_id)
+    for generation in range(10):
+        candidate = base if generation == 0 else f"{base}-{generation}"
+        row = agents_repo().get_by_id(candidate)
+        if row is None:
+            return candidate
+        if row.get("deleted_at") is None and row["owner_user_id"] == borrower_user_id:
+            return candidate
+    raise SpecRefused("too many deleted copies of this agent exist")
+
+
+def materialize(spec: AgentSpec, borrower_user_id: str, clone_id: str) -> None:
     from sqlalchemy.exc import IntegrityError
 
-    from src.repositories import agent_action_policy_repo, agent_execution_profiles_repo, agents_repo
+    from src.repositories import agent_action_policy_repo, agent_execution_profiles_repo, agents_repo, workflows_repo
 
-    clone_id = spec.clone_id(borrower_user_id)
     repo = agents_repo()
-    if repo.get_by_id(clone_id) is None:
-        try:
-            repo.create(
-                id=clone_id,
-                owner_user_id=borrower_user_id,
-                name=f"{spec.name} (borrowed)",
-                slug=spec.clone_slug(borrower_user_id),
-                description="A copy of a lent agent, made when the workflow was activated.",
-                system_prompt=spec.instructions or None,
-                model=spec.model,
-                status="ready",
-            )
-        except IntegrityError:
-            pass
-        agent_action_policy_repo().replace(clone_id, spec.policy, borrower_user_id)
-        if spec.profile:
-            agent_execution_profiles_repo().upsert(
-                clone_id,
-                sandbox_template=spec.profile["sandbox_template"],
-                egress_allow=list(spec.profile["egress_allow"] or []),
-                max_turns=spec.profile["max_turns"],
-                tool_timeout_s=spec.profile["tool_timeout_s"],
-                run_budget_usd=spec.profile["run_budget_usd"],
-                updated_by=borrower_user_id,
-            )
-    stored = repo.get_by_id(clone_id)
-    if stored is None or rights.agent_digest(stored) != spec.clone_digest(borrower_user_id):
-        raise SpecRefused("the borrowed copy of the agent does not match its specification")
-    return clone_id
+    with allow_writes():
+        if repo.get_by_id(clone_id) is None:
+            try:
+                repo.create(
+                    id=clone_id,
+                    owner_user_id=borrower_user_id,
+                    name=f"{spec.name} (borrowed)",
+                    slug=slug_for(clone_id),
+                    description="A copy of a lent agent, made when the workflow was activated.",
+                    system_prompt=spec.instructions or None,
+                    model=spec.model,
+                    status="ready",
+                )
+            except IntegrityError:
+                pass
+            agent_action_policy_repo().replace(clone_id, spec.policy, borrower_user_id)
+            if spec.profile:
+                agent_execution_profiles_repo().upsert(
+                    clone_id,
+                    sandbox_template=spec.profile["sandbox_template"],
+                    egress_allow=list(spec.profile["egress_allow"]),
+                    max_turns=spec.profile["max_turns"],
+                    tool_timeout_s=spec.profile["tool_timeout_s"],
+                    run_budget_usd=spec.profile["run_budget_usd"],
+                    updated_by=borrower_user_id,
+                )
+    with workflows_repo().engine.connect() as conn:
+        problem = copy_problem(conn, clone_id, spec.copy_digest(), borrower_user_id)
+    if problem:
+        raise SpecRefused(problem)
 
 
-def borrow_problem(consent_id: str, lender_user_id: str, conn: Any = None) -> str | None:
+_PROFILE_COLUMNS = ("sandbox_template", "egress_allow", "max_turns", "tool_timeout_s", "run_budget_usd")
+
+
+def copy_problem(conn: Any, agent_id: str, expected_digest: str, borrower_user_id: str) -> str | None:
+    import sqlalchemy as sa
+
+    row = (
+        conn.execute(
+            sa.text("SELECT system_prompt, model, status, deleted_at, owner_user_id FROM agents WHERE id = :a"),
+            {"a": agent_id},
+        )
+        .mappings()
+        .first()
+    )
+    if row is None or row["deleted_at"] is not None or row["owner_user_id"] != borrower_user_id:
+        return "the borrowed copy of the agent is gone; activate the workflow again"
+    if str(row["status"] or "draft") != "ready":
+        return "the borrowed copy of the agent is not ready"
+    if conn.execute(sa.text("SELECT 1 FROM agent_pauses WHERE agent_id = :a"), {"a": agent_id}).first():
+        return "the borrowed copy of the agent is paused"
+    policy = {
+        tool: (constraints if isinstance(constraints, dict) else {})
+        for tool, constraints in conn.execute(
+            sa.text("SELECT tool_id, arg_constraints FROM agent_action_tools WHERE agent_id = :a"), {"a": agent_id}
+        )
+    }
+    profile_row = conn.execute(
+        sa.text(f"SELECT {', '.join(_PROFILE_COLUMNS)} FROM agent_execution_profiles WHERE agent_id = :a"),
+        {"a": agent_id},
+    ).first()
+    profile = (
+        _profile_fields(dict(zip(_PROFILE_COLUMNS, profile_row, strict=True))) if profile_row is not None else None
+    )
+    if copy_digest(row["system_prompt"] or None, row["model"], policy, profile) != expected_digest:
+        return "the borrowed copy of the agent was changed after the workflow was activated; activate it again"
+    return None
+
+
+def borrow_problem(borrowed: Any, conn: Any = None) -> str | None:
     import sqlalchemy as sa
 
     from src.repositories import workflows_repo
@@ -234,14 +303,16 @@ def borrow_problem(consent_id: str, lender_user_id: str, conn: Any = None) -> st
                 "SELECT 1 FROM workflow_consents WHERE id = :id AND revoked_at IS NULL "
                 "AND (expires_at IS NULL OR expires_at > clock_timestamp())"
             ),
-            {"id": consent_id},
+            {"id": borrowed["consent_id"]},
         ).first()
         if live is None:
             return "the person who lent the agent withdrew the consent or it expired"
-        active = connection.execute(sa.text("SELECT active FROM users WHERE id = :u"), {"u": lender_user_id}).scalar()
+        active = connection.execute(
+            sa.text("SELECT active FROM users WHERE id = :u"), {"u": borrowed["lender_user_id"]}
+        ).scalar()
         if active is not True:
             return "the person who lent the agent is no longer an active account"
-        return None
+        return copy_problem(connection, borrowed["agent_id"], borrowed["copy_digest"], borrowed["borrower_user_id"])
 
     if conn is not None:
         return check(conn)

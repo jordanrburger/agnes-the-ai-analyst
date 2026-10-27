@@ -512,23 +512,26 @@ def _borrowed_checks(
             run.red("agent_not_lendable", str(exc), path=path, subject=req.slug)
             continue
         run.ok("agent_lent", f"{req.person_label} lent agent {req.slug}", path=path)
+        try:
+            clone_id = shared_agents.pick_copy_id(spec, owner, run.artifact_id)
+        except shared_agents.SpecRefused as exc:
+            run.red("agent_not_lendable", str(exc), path=path, subject=req.slug)
+            continue
         borrowed = {
             "consent_id": row["id"],
             "lender_user_id": req.person_user_id,
             "source_agent_id": agent["id"],
             "spec_digest": spec.digest,
+            "agent_id": clone_id,
+            "copy_digest": spec.copy_digest(),
+            "borrower_user_id": owner,
         }
-        pins[req.binding] = {
-            **borrowed,
-            "agent_id": spec.clone_id(owner),
-            "slug": spec.clone_slug(owner),
-            "operations": list(req.operations),
-        }
+        pins[req.binding] = {**borrowed, "slug": shared_agents.slug_for(clone_id), "operations": list(req.operations)}
         found[f"{req.person_user_id}/{req.slug}"] = {
-            "agent_id": spec.clone_id(owner),
-            "digest": spec.clone_digest(owner),
+            "agent_id": clone_id,
+            "digest": spec.agent_digest(clone_id),
             "profile": load_effective_profile(agent["id"]),
-            "exec_slug": spec.clone_slug(owner),
+            "exec_slug": shared_agents.slug_for(clone_id),
             "borrowed": borrowed,
         }
     return pins, found

@@ -8,6 +8,8 @@ Mirrors ``src/repositories/agents.py`` (the DuckDB impl) on the
 
 from __future__ import annotations
 
+from src.agents_managed import assert_unmanaged
+
 import json
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -213,6 +215,7 @@ class AgentsPgRepository:
                     SELECT * FROM agents
                     WHERE owner_user_id = :owner_user_id AND deleted_at IS NULL
                       AND (status IS NULL OR status <> 'scratch')
+                      AND id NOT LIKE 'bw-%'
                     ORDER BY is_default DESC, name
                     """
                     ),
@@ -260,6 +263,7 @@ class AgentsPgRepository:
         return [dict(r) for r in rows]
 
     def update(self, agent_id: str, *, revision: Optional[RevisionMeta] = None, **fields: Any) -> Optional[Dict[str, Any]]:
+        assert_unmanaged(agent_id)
         bad = set(fields) - _UPDATABLE
         if bad:
             raise ValueError(f"cannot update non-whitelisted field(s): {sorted(bad)}")
@@ -288,6 +292,7 @@ class AgentsPgRepository:
         return recorded
 
     def transfer_owner(self, agent_id: str, *, from_user_id: str, to_user_id: str, slug: str) -> bool:
+        assert_unmanaged(agent_id)
         with self._engine.begin() as conn:
             moved = conn.execute(
                 sa.text(
@@ -321,6 +326,7 @@ class AgentsPgRepository:
         return True
 
     def soft_delete(self, agent_id: str) -> None:
+        assert_unmanaged(agent_id)
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text("UPDATE agents SET deleted_at = :deleted_at WHERE id = :id"),
@@ -443,6 +449,7 @@ class AgentsPgRepository:
         items: List[Tuple[str, str]],
         granted_by: Optional[str] = None,
     ) -> None:
+        assert_unmanaged(agent_id)
         """Replace the whole scope set for ``agent_id``.
 
         ``granted_by`` is the writer's user id, recorded on every row this

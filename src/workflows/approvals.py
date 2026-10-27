@@ -11,6 +11,8 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+from src.agents_managed import is_managed
+from src.workflows import shared_agents
 from src.workflows.actions.common import binding_value, digest_of
 from src.workflows.engine.executors import ApprovalState, EffectPlan, StepContext
 from src.workflows.errors import ApprovalClosed, NotEligible, PayloadConflict, WorkflowError
@@ -517,7 +519,7 @@ def _loan_pins(ctx: StepContext) -> dict[str, Any]:
 def _approver_agent_id(ctx: StepContext, binding: str) -> str:
     pin = _loan_pins(ctx).get(binding)
     if pin is not None:
-        problem = _loan_problem(ctx, pin["agent_id"])
+        problem = shared_agents.borrow_problem(pin)
         if problem:
             raise _Refused(problem, notify=True)
         return str(pin["agent_id"])
@@ -533,12 +535,10 @@ def _approver_agent_id(ctx: StepContext, binding: str) -> str:
 
 
 def _loan_problem(ctx: StepContext, agent_id: str) -> str | None:
-    from src.workflows import shared_agents
-
     pin = next((p for p in _loan_pins(ctx).values() if p.get("agent_id") == agent_id), None)
     if pin is None:
         return None
-    return shared_agents.borrow_problem(pin["consent_id"], pin["lender_user_id"])
+    return shared_agents.borrow_problem(pin)
 
 
 def _loan_notice(ctx: StepContext, reason: str) -> None:
@@ -565,7 +565,7 @@ def _agent_id(ctx: StepContext, binding: str) -> str | None:
     if value is None:
         return None
     agent = agents_repo().get_by_slug(ctx.owner_user_id, value)
-    return str(agent["id"]) if agent else None
+    return str(agent["id"]) if agent and not is_managed(agent["id"]) else None
 
 
 def item_view(row: Mapping[str, Any], context: Mapping[str, Any] | None) -> dict[str, Any]:

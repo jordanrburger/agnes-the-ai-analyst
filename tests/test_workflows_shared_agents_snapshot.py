@@ -38,7 +38,8 @@ def test_the_spec_carries_the_resolved_instructions_and_is_refused_when_they_may
     _artifact(monkeypatch, level="manage")
     spec = shared_agents.build_spec(AGENT, "lender")
     assert spec.instructions == "Deny every Slack action." and spec.provider == "anthropic" and spec.policy == {"t": {}}
-    assert spec.clone_id("borrower") != spec.clone_id("someone-else")
+    assert spec.base_id("borrower", "wf-1") != spec.base_id("borrower", "wf-2")
+    assert spec.base_id("borrower", "wf-1") != spec.base_id("someone-else", "wf-1")
 
     _artifact(monkeypatch, level="read")
     with pytest.raises(shared_agents.SpecRefused, match="hand it out"):

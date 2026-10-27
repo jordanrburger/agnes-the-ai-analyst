@@ -5,6 +5,8 @@ Mirrors ``src/repositories/resource_grants.py``.
 
 from __future__ import annotations
 
+from src.agents_managed import assert_unmanaged
+
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
@@ -260,6 +262,8 @@ class ResourceGrantsPgRepository:
         *,
         conn: Optional[Connection] = None,
     ) -> str:
+        if resource_type == "agent":
+            assert_unmanaged(resource_id)
         """Insert a new grant. Returns the assigned id.
 
         ``requirement`` defaults to the column default (``'available'``) when

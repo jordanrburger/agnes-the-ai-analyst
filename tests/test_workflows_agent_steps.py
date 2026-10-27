@@ -445,18 +445,18 @@ def test_a_borrowed_step_runs_the_copy_under_the_borrower_and_stops_when_the_loa
                 "exec_slug": "borrowed-x",
                 "agent_digest": "sha256:pinned",
                 "profile": {"max_turns": 5},
-                "borrowed": {"consent_id": "c1", "lender_user_id": "lender"},
+                "borrowed": {"consent_id": "c1", "lender_user_id": "lender", "agent_id": "ag1"},
             }
         }
     }
     ended = {"value": None}
-    monkeypatch.setattr("src.workflows.shared_agents.borrow_problem", lambda c, l, conn=None: ended["value"])
+    monkeypatch.setattr("src.workflows.shared_agents.borrow_problem", lambda borrowed, conn=None: ended["value"])
     assert isinstance(world.executor().run(_ctx(execution_snapshot=snapshot)), StepWaiting)
     (created,) = world.created
     claim = StepClaim.from_context(created["payload"]["workflow_step"])
     assert created["payload"]["agent_id"] == "ag1" == created["run"]["agent_id"]
     assert created["run"]["owner_user_id"] == "u1" and claim.owner_user_id == "u1"
-    assert claim.loan_consent_id == "c1" and claim.lender_user_id == "lender"
+    assert claim.loan["consent_id"] == "c1" and claim.loan["lender_user_id"] == "lender"
 
     world.created.clear()
     world.jobs.clear()

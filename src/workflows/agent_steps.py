@@ -262,7 +262,7 @@ class AgentStepExecutor:
         if borrowed:
             from src.workflows.shared_agents import borrow_problem
 
-            loan_problem = borrow_problem(borrowed["consent_id"], borrowed["lender_user_id"])
+            loan_problem = borrow_problem(borrowed)
             if loan_problem:
                 return StepBlocked(f"the step's agent cannot run: {loan_problem}")
         pinned_digest = snapshot.get("agent_digest")
@@ -348,8 +348,7 @@ class AgentStepExecutor:
             instructions=instructions,
             tool_constraints=tool_constraints,
             tool_forbidden=tool_forbidden,
-            loan_consent_id=borrowed.get("consent_id"),
-            lender_user_id=borrowed.get("lender_user_id"),
+            loan=dict(borrowed) or None,
         )
         return Prepared(claim, compose_prompt(ctx, response_format), response_format, bound, dict(subject), dict(agent))
 

@@ -120,7 +120,7 @@ def _materialize_borrowed(pins: dict[str, Any], borrower_user_id: str) -> None:
             spec = shared_agents.build_spec(source, pin["lender_user_id"])
             if spec.digest != pin["spec_digest"]:
                 raise WorkflowError("a lent agent changed while the workflow was being activated; try again")
-            shared_agents.materialize(spec, borrower_user_id)
+            shared_agents.materialize(spec, borrower_user_id, pin["agent_id"])
         except shared_agents.SpecRefused as exc:
             raise WorkflowError(str(exc)) from exc
 
