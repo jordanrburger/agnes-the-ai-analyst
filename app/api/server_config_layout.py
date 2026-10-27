@@ -4490,8 +4490,9 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Corporate memory",
         "tier": "advanced",
-        "help": "Removals and conflicts always wait for a person. Automatic approval applies "
-        "nothing yet, because the memory checks it relies on aren't built.",
+        "help": "Automatic approval applies a new or changed item once its memory check verifies it and enough "
+        "people agree, and settles a verified conflict only when its decision owner stated the newer version themselves. "
+        "Removals and every other conflict wait for a person.",
         "option_labels": {
             "review": ["A person reviews each one", ""],
             "auto": ["Automatic when enough people agree", ""],

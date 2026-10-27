@@ -646,7 +646,7 @@ A question the organization has not decided, routed to the Decision Owners who m
 _Avoid_: Escalation, ticket, approval request, open question (alone; an Open Knowledge Question is where many of them start)
 
 **Decision Owner**:
-A person who may record, supersede and retire Company Decisions and answer Decision Requests for one Memory Domain, by belonging to a group that holds Decision Rights on it; admins are Decision Owners everywhere. Curating a domain's knowledge does not make someone its Decision Owner.
+A person granted Decision Rights on a Memory Domain, through a group that holds them, who may record, supersede and retire Company Decisions and answer Decision Requests for it. Admins may do the same in every domain but are not Decision Owners unless they hold Decision Rights, so an admin's own statement never settles a Disputed Memory Item by itself. Curating a domain's knowledge does not make someone its Decision Owner.
 _Avoid_: Approver, steward, decider, Memory Curator (curates knowledge, does not decide)
 
 **Decision Rights**:
