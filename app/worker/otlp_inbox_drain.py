@@ -59,7 +59,7 @@ def _drain_row(repo: Any, row: Any) -> None:
         logger.warning("otlp inbox: row %s cannot be decoded (%s); kept as failed", row.id, exc)
         repo.fail(row, reason="undecodable", error=str(exc), version=version)
         return
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         transient = inbox.is_transient(exc)
         message = describe(exc)
         if row.attempts >= MAX_ATTEMPTS:
