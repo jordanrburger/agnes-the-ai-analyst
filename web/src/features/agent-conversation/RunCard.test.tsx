@@ -44,13 +44,13 @@ describe('RunCard', () => {
   it('shows findings with their files and calls the handlers', async () => {
     const on = handlers()
     render(<RunCard card={card({})} on={on} />)
-    expect(screen.getByText('Found something')).toBeInTheDocument()
+    expect(screen.queryByText('Found something')).toBeNull()
     expect(screen.getByRole('link', { name: /close\.csv/ })).toHaveAttribute(
       'href',
       '/files/close.csv',
     )
     await userEvent.click(screen.getByRole('button', { name: 'Ask about this' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Run details' }))
+    await userEvent.click(screen.getByRole('button', { name: /^Run details: Weekly close/ }))
     expect(on.onAsk).toHaveBeenCalledWith(expect.objectContaining({ run_id: 'r1' }))
     expect(on.onDetails).toHaveBeenCalledWith('r1')
   })
@@ -78,11 +78,10 @@ describe('RunCard', () => {
     expect(screen.queryByRole('button', { name: 'Show full report' })).toBeNull()
   })
 
-  it('calls a run from before reports were recorded Finished, not a finding', () => {
+  it('leads a finished run with its schedule and time, not a status word', () => {
     render(<RunCard card={card({ type: 'finished' })} on={handlers()} />)
-    expect(screen.getByText(FINISHED_WORD)).toBeInTheDocument()
-    expect(screen.queryByText(STATUS_WORDS.found)).toBeNull()
-    expect(screen.getByText('Two accounts moved')).toBeInTheDocument()
+    expect(screen.queryByText(FINISHED_WORD)).toBeNull()
+    expect(screen.getByRole('button', { name: /^Run details: Weekly close/ })).toBeInTheDocument()
   })
 
   it('hides Ask about this in a read-only conversation', () => {

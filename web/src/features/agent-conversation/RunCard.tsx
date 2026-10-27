@@ -1,8 +1,8 @@
-import { Button } from '@keboola/design'
+import { Button, ButtonInline } from '@keboola/design'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ConfirmAction, Note, ResourceChip, StatusMark, type NoteAction } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
-import { FINISHED_WORD, STATUS_WORDS, type StatusTone } from '../../patterns/statusWords'
+import { STATUS_WORDS } from '../../patterns/statusWords'
 import type { ApiClient } from '../../api/client'
 import { useCardFix, type CardFix } from '../agent-fixes/useCardFix'
 import { stopOffText } from '../agents-list/runStop'
@@ -14,7 +14,6 @@ import {
   liveStuck,
   momentOf,
   quietText,
-  sourceText,
   whenText,
   type RunCardData,
   type RunCardFile,
@@ -41,12 +40,27 @@ function Files({ files }: { files: RunCardFile[] | undefined }) {
   )
 }
 
-function Label({ tone, word, rest }: { tone: StatusTone; word?: string; rest: string }) {
+function cardSource(item: RunCardItem, now: number): string {
+  return [
+    item.schedule_name || 'Scheduled run',
+    item.run_now ? 'Run now' : null,
+    whenText(item, now),
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+function Source({ item, now, onOpen }: { item: RunCardItem; now: number; onOpen: () => void }) {
+  const text = cardSource(item, now)
   return (
-    <p className="run-card__label">
-      <StatusMark tone={tone} label={word} />
-      {rest ? `· ${rest}` : null}
-    </p>
+    <ButtonInline
+      variant="link-reverse"
+      className="run-card__source"
+      aria-label={`Run details: ${text}`}
+      onClick={onOpen}
+    >
+      {text}
+    </ButtonInline>
   )
 }
 
@@ -84,12 +98,10 @@ const CLAMP_PX = 240
 function Findings({
   card,
   on,
-  word,
   reveal = false,
 }: {
   card: RunCardData
   on: RunCardHandlers
-  word?: string
   reveal?: boolean
 }) {
   const item = card.items[0]!
@@ -109,7 +121,9 @@ function Findings({
   const clamped = long && !open
   return (
     <section className="run-card" data-kind="findings">
-      <Label tone="found" word={word} rest={sourceText(item, card.now)} />
+      <p className="run-card__label">
+        <Source item={item} now={card.now} onOpen={() => on.onDetails(item.run_id)} />
+      </p>
       <h3 className="run-card__title">{headline}</h3>
       {shown ? (
         <div
@@ -120,27 +134,24 @@ function Findings({
           <ProseBlock source={text} />
         </div>
       ) : null}
+      {long ? (
+        <ButtonInline
+          variant="link-reverse"
+          className="run-card__more"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+        >
+          {open ? 'Show less' : 'Show full report'}
+        </ButtonInline>
+      ) : null}
       <Files files={item.files} />
-      <div className="run-card__actions">
-        {long ? (
-          <Button
-            variant="invisible"
-            size="small"
-            aria-expanded={open}
-            onClick={() => setOpen((o) => !o)}
-          >
-            {open ? 'Show less' : 'Show full report'}
-          </Button>
-        ) : null}
-        {card.live ? (
+      {card.live ? (
+        <div className="run-card__actions">
           <Button variant="secondary" size="small" onClick={() => on.onAsk(item)}>
             Ask about this
           </Button>
-        ) : null}
-        <Button variant="invisible" size="small" onClick={() => on.onDetails(item.run_id)}>
-          Run details
-        </Button>
-      </div>
+        </div>
+      ) : null}
     </section>
   )
 }
@@ -176,7 +187,10 @@ function Question({ card, on, api }: { card: RunCardData; on: RunCardHandlers; a
   return (
     <Note tone="warn" actions={questionActions(item, on, card.live, oneClick)}>
       <div className="run-card__note">
-        <Meta word={STATUS_WORDS['needs-you']} rest={sourceText(item, card.now)} />
+        <p className="run-card__meta">
+          {`${STATUS_WORDS['needs-you']} · `}
+          <Source item={item} now={card.now} onOpen={() => on.onDetails(item.run_id)} />
+        </p>
         <h3 className="run-card__title">
           {item.headline || item.schedule_name || 'A run needs you'}
         </h3>
@@ -196,9 +210,7 @@ function failedActions(card: RunCardData, on: RunCardHandlers, oneClick: CardFix
     actions.push({ label: fix.label, href: fix.href, target: '_top' })
   if (last.schedule_id && card.live && !fix && !card.busy)
     actions.push({ label: 'Run again', onClick: () => on.onRunAgain(last) })
-  if (card.items.length === 1)
-    actions.push({ label: 'Run details', onClick: () => on.onDetails(last.run_id) })
-  else
+  if (card.items.length > 1)
     actions.push({ label: card.expanded ? 'Hide the runs' : 'Show the runs', onClick: on.onToggle })
   return actions
 }
@@ -210,14 +222,17 @@ function Failed({ card, on, api }: { card: RunCardData; on: RunCardHandlers; api
   const name = last.schedule_name || 'Scheduled run'
   const reason = (last.error && last.error.text) || last.headline || last.summary || ''
   const fix = last.error?.fix
-  const rest = multiple ? name : `${name} · ${whenText(last, card.now)}`
   return (
     <Note tone="danger" actions={card.working ? undefined : failedActions(card, on, oneClick)}>
       <div className="run-card__note">
-        <Meta
-          word={multiple ? failedWord(card.items, card.now) : STATUS_WORDS.failed}
-          rest={rest}
-        />
+        {multiple ? (
+          <Meta word={failedWord(card.items, card.now)} rest={name} />
+        ) : (
+          <p className="run-card__meta">
+            {`${STATUS_WORDS.failed} · `}
+            <Source item={last} now={card.now} onOpen={() => on.onDetails(last.run_id)} />
+          </p>
+        )}
         <h3 className="run-card__title">{reason || `${name} did not finish`}</h3>
         {fix && !fix.href ? <p className="run-card__text">{`To fix: ${fix.label}`}</p> : null}
         <FixNote oneClick={oneClick} />
@@ -356,7 +371,7 @@ export function RunCard({
     case 'findings':
       return <Findings card={card} on={on} reveal={reveal} />
     case 'finished':
-      return <Findings card={card} on={on} word={FINISHED_WORD} reveal={reveal} />
+      return <Findings card={card} on={on} reveal={reveal} />
     case 'question':
       return <Question card={card} on={on} api={api} />
     case 'failed':
