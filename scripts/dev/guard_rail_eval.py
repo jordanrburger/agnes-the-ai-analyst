@@ -17,7 +17,8 @@ DESCRIPTION = (
     "through the decision function src/chat_channels/guard_rail_classifier.classify and report the answers "
     "against the expected ones, the ask rate and the time per decision. Uses this instance's instance.yaml: "
     "the configured LLM for the llm engine, chat_channels.guard_rail_classifier_url and the vault row "
-    "guard_rail_classifier_key for the jev engine. Every decision is a real model call."
+    "guard_rail_classifier_key for the jev engine, unless --url and --key point the jev engine at another "
+    "server. Every decision is a real model call."
 )
 
 ANSWERS = ("allow", "refuse", "ask")
@@ -308,7 +309,7 @@ def _preflight(engine: str) -> str | None:
 
     if engine == gc.ENGINE_JEV:
         if gc.jev_endpoint(channel_config.guard_rail_classifier_url()) is None:
-            return "chat_channels.guard_rail_classifier_url is not set to an http(s) URL in instance.yaml"
+            return "chat_channels.guard_rail_classifier_url (or --url) is not an http(s) URL"
         return None
     try:
         gc._extractor()
@@ -421,14 +422,28 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--only", default="", help="comma-separated case ids, for example P1,H2")
     parser.add_argument("--repeat", type=int, default=1, help="run the set N times for a stability number")
     parser.add_argument("--json", action="store_true", help="print the results and summary as JSON")
+    parser.add_argument(
+        "--url",
+        default=None,
+        help="JEV server base URL (or full /v1/systemone URL) instead of chat_channels.guard_rail_classifier_url; "
+        "without --key no key is sent and the vault is not read",
+    )
+    parser.add_argument("--key", default=None, help="bearer key for the JEV server instead of the vault row")
     args = parser.parse_args(argv)
 
     from src.chat_channels import config as channel_config
+    from src.chat_channels import guard_rail_classifier as gc
 
     if args.engine:
         forced = args.engine
         channel_config.guard_rail_classifier_engine = lambda: forced
     engine = channel_config.guard_rail_classifier_engine()
+    if args.url is not None:
+        url = args.url
+        channel_config.guard_rail_classifier_url = lambda: url
+    if args.url is not None or args.key is not None:
+        key = args.key or None
+        gc._jev_key = lambda: key
 
     wanted = {part.strip().upper() for part in args.only.split(",") if part.strip()}
     cases = [case for case in CASES if not wanted or case["id"] in wanted]

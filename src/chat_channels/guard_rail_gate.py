@@ -1,13 +1,14 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
-import re
 from dataclasses import dataclass
 from typing import Any
 
 from src.chat_channels import contributions as cc
 from src.chat_channels.guard_rail_classifier import ClassifierUnavailable, UseRequest, classify
+from src.repositories.collaborative_sessions_pg import QUESTION_REFUSED as QUESTION_REFUSED_STATUS
 from src.request_memo import memoized
 
 logger = logging.getLogger(__name__)
@@ -23,6 +24,8 @@ CODE_PENDING = "contribution_guard_rail_pending"
 CODE_REFUSED = "contribution_guard_rail"
 CODE_UNAVAILABLE = "guard_rail_classifier_unavailable"
 NOTE_QUESTION = "guard_rail_question"
+DECIDED_BY_CLASSIFIER = "classifier"
+MODEL_VALUE_MAX_CHARS = 6000
 
 
 @dataclass(frozen=True)
@@ -80,6 +83,37 @@ def _asking(principal: Any) -> tuple[str, str]:
     return name, memoized(("gate_message", principal.turn_id), message)
 
 
+def _canonical(arguments: dict | None) -> str:
+    try:
+        return json.dumps(arguments or {}, default=str, sort_keys=True)
+    except (TypeError, ValueError):
+        return str(arguments)
+
+
+def arguments_hash(arguments: dict | None) -> str:
+    return hashlib.sha256(_canonical(arguments).encode()).hexdigest()
+
+
+def rails_hash(rails: str) -> str:
+    return hashlib.sha256(" ".join(rails.split()).encode()).hexdigest()
+
+
+def _for_model(value: Any) -> tuple[Any, bool]:
+    if isinstance(value, str):
+        return value[:MODEL_VALUE_MAX_CHARS], len(value) > MODEL_VALUE_MAX_CHARS
+    if isinstance(value, dict):
+        out: dict = {}
+        cut = False
+        for k, v in list(value.items())[:50]:
+            out[str(k)[:100]], c = _for_model(v)
+            cut = cut or c
+        return out, cut
+    if isinstance(value, (list, tuple)):
+        items = [_for_model(v) for v in list(value)[:50]]
+        return [i[0] for i in items], any(i[1] for i in items)
+    return value, False
+
+
 def request_summary(tool: str, arguments: dict | None) -> str:
     try:
         text = json.dumps(cc._cut(arguments or {}), default=str, sort_keys=True)
@@ -92,29 +126,74 @@ def _precedents(channel_id: str, lender_id: str) -> list[dict]:
     from src.repositories.collaborative_sessions_pg import QUESTION_ALLOWED, QUESTION_REFUSED
 
     rows = cc._repo().list_questions(
-        channel_id, lender_user_id=lender_id, statuses=(QUESTION_ALLOWED, QUESTION_REFUSED), limit=PRECEDENTS_MAX
+        channel_id,
+        lender_user_id=lender_id,
+        statuses=(QUESTION_ALLOWED, QUESTION_REFUSED),
+        limit=PRECEDENTS_MAX,
+        include_decided=True,
     )
     out = []
     for row in rows:
         request = row.get("request") or {}
+        decided = request.get("decided_by") == DECIDED_BY_CLASSIFIER
+        who = "the decision function refused" if decided else f"{request.get('asker_name') or 'someone'} asked"
         out.append(
             {
-                "request": f"{request.get('asker_name') or 'someone'} asked: {request_summary(str(request.get('tool') or ''), request.get('arguments'))}",
+                "request": f"{who}: {request_summary(str(request.get('tool') or ''), request.get('arguments'))}",
                 "decision": DECISION_ALLOW if row["status"] == QUESTION_ALLOWED else DECISION_REFUSE,
                 "note": row.get("note"),
                 "tool": request.get("tool"),
-                "arguments": request.get("arguments"),
+                "key": request.get("precedent_key") or request.get("tool"),
+                "arguments_hash": request.get("arguments_hash"),
+                "rails_hash": request.get("rails_hash"),
+                "decided_by": request.get("decided_by"),
+                "asker_user_id": row.get("asker_user_id"),
             }
         )
     return out
 
 
-def _exact_precedent(precedents: list[dict], tool: str, arguments: dict) -> dict | None:
-    wanted = json.dumps(cc._cut(arguments or {}), default=str, sort_keys=True)
+def _exact_precedent(
+    precedents: list[dict], key: str, args_digest: str, rails_digest: str, *, mutating: bool, asker_user_id: str | None
+) -> dict | None:
     for p in precedents:
-        if p.get("tool") == tool and json.dumps(p.get("arguments") or {}, default=str, sort_keys=True) == wanted:
-            return p
+        if p.get("key") != key or p.get("arguments_hash") != args_digest or p.get("rails_hash") != rails_digest:
+            continue
+        if mutating and p["decision"] == DECISION_ALLOW and p.get("asker_user_id") != asker_user_id:
+            continue
+        return p
     return None
+
+
+def _request_record(
+    *,
+    tool: str,
+    arguments: dict | None,
+    args_digest: str,
+    rails_digest: str,
+    description: str,
+    mutating: bool,
+    how: str,
+    asker_name: str,
+    asking_message: str,
+    decided_by: str | None = None,
+    precedent_key: str | None = None,
+) -> dict:
+    record = {
+        "tool": tool,
+        "precedent_key": precedent_key or tool,
+        "arguments": cc._cut(arguments or {}),
+        "arguments_hash": args_digest,
+        "rails_hash": rails_digest,
+        "description": description[:SUMMARY_MAX_CHARS],
+        "mutating": mutating,
+        "how": how,
+        "asker_name": asker_name,
+        "asking_message": asking_message[:SUMMARY_MAX_CHARS],
+    }
+    if decided_by:
+        record["decided_by"] = decided_by
+    return record
 
 
 def _notify_lender(channel: dict, r: cc.Resolved, question: dict, asker_name: str, tool: str) -> None:
@@ -163,6 +242,7 @@ def decide(
     description: str,
     mutating: bool,
     how: str,
+    precedent_key: str | None = None,
 ) -> Verdict | None:
     if not applies(r, channel):
         return None
@@ -170,12 +250,20 @@ def decide(
     asker_name, asking_message = _asking(principal)
     precedents = _precedents(channel["id"], lender_id)
     rails = _rails_document(r)
-    match = _exact_precedent(precedents, tool, arguments or {})
+    args_digest = arguments_hash(arguments)
+    rails_digest = rails_hash(rails)
+    key = precedent_key or tool
+    match = _exact_precedent(
+        precedents, key, args_digest, rails_digest, mutating=mutating, asker_user_id=principal.actor_user_id
+    )
     if match is not None:
+        who = (
+            "The decision function refused"
+            if match.get("decided_by") == DECIDED_BY_CLASSIFIER
+            else f"{r.contributor_name} answered"
+        )
         verdict = Verdict(
-            match["decision"],
-            f"{r.contributor_name} answered this request before: {match['decision']}.",
-            engine="precedent",
+            match["decision"], f"{who} this exact request before: {match['decision']}.", engine="precedent"
         )
         if match["decision"] == DECISION_ALLOW:
             return verdict
@@ -188,6 +276,10 @@ def decide(
             guard_rail_reason=verdict.reason,
             contributed_by=r.contributor_name,
         )
+    model_arguments, truncated = _for_model(arguments or {})
+    shown = description + (
+        " The arguments shown to you were cut; treat what you cannot see as unknown." if truncated else ""
+    )
     request = UseRequest(
         lender_name=r.contributor_name,
         lender_guard_rails=rails,
@@ -196,9 +288,9 @@ def decide(
         asker_name=asker_name,
         asking_message=asking_message,
         tool=tool,
-        tool_description=description,
+        tool_description=shown,
         mutating=mutating,
-        arguments=cc._cut(arguments or {}),
+        arguments=model_arguments,
         precedents=[{"request": p["request"], "decision": p["decision"], "note": p.get("note")} for p in precedents],
         channel_id=channel["id"],
         asker_user_id=principal.actor_user_id,
@@ -215,6 +307,33 @@ def decide(
         return Verdict(DECISION_ALLOW, reason, engine=decision.engine)
     if decision.decision == DECISION_REFUSE:
         verdict = Verdict(DECISION_REFUSE, reason, engine=decision.engine)
+        try:
+            cc._repo().create_question(
+                channel_id=channel["id"],
+                lender_user_id=lender_id,
+                asker_user_id=principal.actor_user_id,
+                contribution_id=r.id,
+                turn_id=principal.turn_id,
+                thread_id=getattr(principal, "thread_id", None),
+                request=_request_record(
+                    tool=tool,
+                    arguments=arguments,
+                    args_digest=args_digest,
+                    rails_digest=rails_digest,
+                    description=description,
+                    mutating=mutating,
+                    how=how,
+                    asker_name=asker_name,
+                    asking_message=asking_message,
+                    decided_by=DECIDED_BY_CLASSIFIER,
+                    precedent_key=key,
+                ),
+                reason=reason,
+                proposal=DECISION_REFUSE,
+                status=QUESTION_REFUSED_STATUS,
+            )
+        except Exception:
+            logger.warning("classifier refusal not recorded for %s", r.id, exc_info=True)
         raise GateRefused(
             403,
             CODE_REFUSED,
@@ -231,15 +350,18 @@ def decide(
         contribution_id=r.id,
         turn_id=principal.turn_id,
         thread_id=getattr(principal, "thread_id", None),
-        request={
-            "tool": tool,
-            "arguments": cc._cut(arguments or {}),
-            "description": description[:SUMMARY_MAX_CHARS],
-            "mutating": mutating,
-            "how": how,
-            "asker_name": asker_name,
-            "asking_message": asking_message[:SUMMARY_MAX_CHARS],
-        },
+        request=_request_record(
+            tool=tool,
+            arguments=arguments,
+            args_digest=args_digest,
+            rails_digest=rails_digest,
+            description=description,
+            mutating=mutating,
+            how=how,
+            asker_name=asker_name,
+            asking_message=asking_message,
+            precedent_key=key,
+        ),
         reason=reason,
         proposal=decision.proposal or DECISION_REFUSE,
     )
@@ -263,21 +385,91 @@ def decide(
     )
 
 
-_TABLE_REF = re.compile(r"[\w.]+")
+SQL_INSPECTION_LIMIT_BYTES = 1 << 20
 
 
-def _referenced_tables(r: cc.Resolved, sql: str) -> set[str]:
-    lowered = sql.lower()
-    out: set[str] = set()
-    for t in r.tables:
-        names = {t.lower(), cc._table_name(t).lower()}
-        if any(re.search(rf"(?<![\w.]){re.escape(n)}(?![\w])", lowered) for n in names if n):
-            out.add(t)
-    return out
+def relation_names(sql: str) -> set[str] | None:
+    from src.sql_gate import Refusal, parse_sql
+
+    parsed = parse_sql(sql, max_bytes=SQL_INSPECTION_LIMIT_BYTES)
+    if isinstance(parsed, Refusal):
+        return None
+    return {r.name.lower() for r in parsed.relations}
 
 
-def lenders_for_query(ctx: cc.ChannelContext, sql: str, asker_user_id: str) -> list[cc.Resolved]:
-    harnesses = [r for r in cc.data_uses(ctx, "query", {"sql": sql}) if r.kind == cc.KIND_HARNESS]
+def lenders_for_item(ctx: cc.ChannelContext, tool: str, arguments: dict, asker_user_id: str) -> list[cc.Resolved]:
+    harnesses = [r for r in cc.data_uses(ctx, tool, arguments) if r.kind == cc.KIND_HARNESS]
+    harnesses.sort(
+        key=lambda r: (
+            str(r.contribution["contributed_by_user_id"]) != asker_user_id,
+            r.contribution.get("created_at") or 0,
+        )
+    )
+    return harnesses[:1]
+
+
+def gate_data_tool(user: Any, tool: str, arguments: dict, *, description: str) -> None:
+    from fastapi import HTTPException
+
+    from app.auth.session_principal import ChannelPrincipal
+    from src.repositories import chat_channel_repo
+
+    if not isinstance(user, ChannelPrincipal):
+        return
+    channel = chat_channel_repo().get_channel(user.channel_id)
+    if channel is None or not cc.is_collaborative(channel):
+        return
+    ctx = cc.effective_context(channel)
+    if tool == "query":
+        lenders = lenders_for_query(ctx, str(arguments.get("sql") or ""), user.actor_user_id)
+        if lenders is None:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": CODE_REFUSED,
+                    "guard_rail_reason": "The statement could not be read, so no lender's guard rails could decide it.",
+                },
+            )
+    elif tool == "collections_search" and not arguments.get("collection_id"):
+        lenders = [r for r in ctx.usable() if r.kind == cc.KIND_HARNESS and r.collections]
+    else:
+        lenders = lenders_for_item(ctx, tool, arguments, user.actor_user_id)
+    for r in lenders:
+        try:
+            decide(
+                r,
+                channel=channel,
+                principal=user,
+                tool=tool,
+                arguments=arguments,
+                description=description,
+                mutating=False,
+                how=f"data:{tool}",
+            )
+        except GateRefused as exc:
+            cc.record_call(
+                r,
+                channel_id=channel["id"],
+                turn_id=user.turn_id,
+                actor_user_id=user.actor_user_id,
+                tool=tool,
+                arguments=arguments,
+                status=call_status(exc),
+                blocked_by=str(exc.detail.get("guard_rail_reason") or exc.detail.get("reason") or exc.code),
+                **record_fields(exc, None),
+            )
+            raise HTTPException(status_code=exc.status, detail={"code": exc.code, **exc.detail}) from exc
+
+
+def _referenced_tables(r: cc.Resolved, names: set[str]) -> set[str]:
+    return {t for t in r.tables if t.lower() in names or cc._table_name(t).lower() in names}
+
+
+def lenders_for_query(ctx: cc.ChannelContext, sql: str, asker_user_id: str) -> list[cc.Resolved] | None:
+    names = relation_names(sql)
+    if names is None:
+        return None
+    harnesses = [r for r in ctx.usable() if r.kind == cc.KIND_HARNESS and _referenced_tables(r, names)]
     harnesses.sort(
         key=lambda r: (
             str(r.contribution["contributed_by_user_id"]) != asker_user_id,
@@ -287,7 +479,7 @@ def lenders_for_query(ctx: cc.ChannelContext, sql: str, asker_user_id: str) -> l
     covered: set[str] = set()
     chosen: list[cc.Resolved] = []
     for r in harnesses:
-        fresh = _referenced_tables(r, sql) - covered
+        fresh = _referenced_tables(r, names) - covered
         if fresh:
             chosen.append(r)
             covered |= fresh

@@ -493,15 +493,41 @@ class ChatChannelContributionsPgRepository:
 
     def close_pending_calls(self, question_id: str, *, status: str, note: str) -> int:
         with self._engine.begin() as conn:
-            result = conn.execute(
-                sa.text(
-                    "UPDATE chat_channel_tool_calls SET status = :s, blocked_by = CASE WHEN :s = 'blocked' THEN :n "
-                    "ELSE blocked_by END, result_summary = CASE WHEN :s = 'blocked' THEN result_summary ELSE :n END "
-                    "WHERE question_id = :q AND status = 'pending'"
-                ),
-                {"s": status, "n": note, "q": question_id},
-            )
+            return self._close_pending_in(conn, question_id, status=status, note=note)
+
+    @staticmethod
+    def _close_pending_in(conn: Any, question_id: str, *, status: str, note: str) -> int:
+        blocked = status == "blocked"
+        result = conn.execute(
+            sa.text(
+                "UPDATE chat_channel_tool_calls SET status = :s, "
+                "blocked_by = CASE WHEN CAST(:blocked AS boolean) THEN CAST(:n AS text) ELSE blocked_by END, "
+                "result_summary = CASE WHEN CAST(:blocked AS boolean) THEN result_summary ELSE CAST(:n AS text) END "
+                "WHERE question_id = :q AND status = 'pending'"
+            ),
+            {"s": status, "n": note, "q": question_id, "blocked": blocked},
+        )
         return int(result.rowcount or 0)
+
+    def answer_question_and_close_calls(
+        self, question_id: str, *, status: str, note: str | None, call_status: str, call_note: str
+    ) -> dict | None:
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "UPDATE chat_channel_guard_rail_questions SET status = :s, note = :n, answered_at = now() "
+                        "WHERE id = :id AND status = 'open' RETURNING *"
+                    ),
+                    {"s": status, "n": note, "id": question_id},
+                )
+                .mappings()
+                .first()
+            )
+            if row is None:
+                return None
+            self._close_pending_in(conn, question_id, status=call_status, note=call_note)
+        return _question(row)
 
     def create_question(
         self,
@@ -515,6 +541,7 @@ class ChatChannelContributionsPgRepository:
         request: dict,
         reason: str | None,
         proposal: str | None,
+        status: str = "open",
     ) -> dict:
         question_id = f"gq_{secrets.token_hex(8)}"
         with self._engine.begin() as conn:
@@ -522,8 +549,9 @@ class ChatChannelContributionsPgRepository:
                 conn.execute(
                     sa.text(
                         "INSERT INTO chat_channel_guard_rail_questions (id, channel_id, lender_user_id, asker_user_id, "
-                        "contribution_id, turn_id, thread_id, request, reason, proposal) VALUES (:id, :c, :l, :a, :cid, "
-                        ":t, :th, CAST(:req AS jsonb), :reason, :proposal) RETURNING *"
+                        "contribution_id, turn_id, thread_id, request, reason, proposal, status, answered_at) VALUES "
+                        "(:id, :c, :l, :a, :cid, :t, :th, CAST(:req AS jsonb), :reason, :proposal, :status, "
+                        "CASE WHEN :status = 'open' THEN NULL ELSE now() END) RETURNING *"
                     ),
                     {
                         "id": question_id,
@@ -536,6 +564,7 @@ class ChatChannelContributionsPgRepository:
                         "req": json.dumps(request, default=str),
                         "reason": reason,
                         "proposal": proposal,
+                        "status": status,
                     },
                 )
                 .mappings()
@@ -561,9 +590,12 @@ class ChatChannelContributionsPgRepository:
         lender_user_id: str | None = None,
         statuses: Iterable[str] | None = None,
         limit: int = 100,
+        include_decided: bool = False,
     ) -> list[dict]:
         sql = "SELECT * FROM chat_channel_guard_rail_questions WHERE channel_id = :c"
         params: dict[str, Any] = {"c": channel_id, "limit": limit}
+        if not include_decided:
+            sql += " AND (request ->> 'decided_by') IS DISTINCT FROM 'classifier'"
         if lender_user_id:
             sql += " AND lender_user_id = :l"
             params["l"] = lender_user_id

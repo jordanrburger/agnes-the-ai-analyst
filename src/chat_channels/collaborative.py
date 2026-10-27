@@ -3,6 +3,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from sqlalchemy.exc import IntegrityError
+
 from app.resource_types import ResourceType
 from src.chat_channels import config as channel_config
 from src.chat_channels import contributions as cc
@@ -218,14 +220,33 @@ def _session_agent(conversation: Any, user: dict) -> tuple[dict, bool]:
     return default, allowed
 
 
+def _own_harness(channel: dict, user: dict) -> dict | None:
+    from src.repositories import chat_channel_contributions_repo
+
+    for row in chat_channel_contributions_repo().list_for_channel(channel["id"]):
+        if row["kind"] == cc.KIND_HARNESS and row["contributed_by_user_id"] == user["id"]:
+            return row
+    return None
+
+
+def _require_room_for_harness(channel: dict, user: dict) -> None:
+    from src.repositories import chat_channel_contributions_repo
+
+    if _own_harness(channel, user) is not None:
+        return
+    live = len(chat_channel_contributions_repo().list_for_channel(channel["id"]))
+    if live >= channel_config.max_contributions():
+        raise CollaborativeError(409, "contribution_limit_reached", limit=channel_config.max_contributions())
+
+
 def lend_harness(channel: dict, user: dict) -> dict:
     from src.repositories import chat_channel_contributions_pg as cpg
     from src.repositories import chat_channel_contributions_repo
 
     repo = chat_channel_contributions_repo()
-    for row in repo.list_for_channel(channel["id"]):
-        if row["kind"] == cc.KIND_HARNESS and row["contributed_by_user_id"] == user["id"]:
-            return row
+    own = _own_harness(channel, user)
+    if own is not None:
+        return own
     try:
         return repo.add(
             channel["id"],
@@ -240,21 +261,38 @@ def lend_harness(channel: dict, user: dict) -> dict:
         )
     except cpg.ContributionLimitReached as exc:
         raise CollaborativeError(409, "contribution_limit_reached", limit=exc.limit) from exc
+    except IntegrityError:
+        own = _own_harness(channel, user)
+        if own is None:
+            raise
+        return own
+
+
+def _own_member_session(channel: dict, user: dict) -> dict | None:
+    for thread in _channels().list_threads(channel["id"], include_closed=True):
+        if thread.get("member_session_user_id") == user["id"]:
+            return thread
+    return None
 
 
 def ensure_member_session(channel: dict, user: dict) -> dict:
-    channels = _channels()
-    for thread in channels.list_threads(channel["id"], include_closed=True):
-        if thread.get("member_session_user_id") == user["id"]:
-            return thread
+    own = _own_member_session(channel, user)
+    if own is not None:
+        return own
     title = channel_config.normalize_title(f"{cc.display_name(user)}'s session") or "Member session"
-    return channels.create_thread(
-        channel["id"],
-        title=title,
-        started_by_user_id=user["id"],
-        max_open=SYSTEM_THREADS_MAX,
-        member_session_user_id=user["id"],
-    )
+    try:
+        return _channels().create_thread(
+            channel["id"],
+            title=title,
+            started_by_user_id=user["id"],
+            max_open=SYSTEM_THREADS_MAX,
+            member_session_user_id=user["id"],
+        )
+    except IntegrityError:
+        own = _own_member_session(channel, user)
+        if own is None:
+            raise
+        return own
 
 
 def session_artifact(channel: dict) -> dict | None:
@@ -300,6 +338,7 @@ def _audit_artifact_access(
 def grant_artifact_access(channel: dict, user: dict) -> bool:
     from app.api.sharing import add_artifact_user_grant
     from app.artifacts.access import at_least, effective_level
+    from src.repositories import artifacts_repo
 
     try:
         artifact = session_artifact(channel)
@@ -307,6 +346,7 @@ def grant_artifact_access(channel: dict, user: dict) -> bool:
             return False
         if at_least(effective_level({"id": user["id"]}, artifact), ARTIFACT_EDITOR_LEVEL):
             return False
+        held = next((g for g in artifacts_repo().user_grants_for(artifact["id"]) if g["user_id"] == user["id"]), None)
         grantor = _artifact_grantor(channel, artifact)
         if grantor is None:
             logger.warning(
@@ -327,6 +367,7 @@ def grant_artifact_access(channel: dict, user: dict) -> bool:
         return False
     if not (diff.added or diff.raised):
         return False
+    _repo().record_artifact_grant(channel["id"], user["id"], artifact["id"], held["level"] if held else None)
     _audit_artifact_access(grantor["id"], artifact["id"], channel["id"], added=user["id"], removed=None)
     return True
 
@@ -347,6 +388,9 @@ def revoke_artifact_access(channel: dict, user_id: str) -> bool:
         artifact = session_artifact(channel)
         if artifact is None or str(artifact.get("owner_user_id")) == str(user_id):
             return False
+        record = _repo().get_artifact_grant(channel["id"], user_id, artifact["id"])
+        if record is None:
+            return False
         grants = artifacts_repo().user_grants_for(artifact["id"])
         held = next((g for g in grants if g["user_id"] == user_id), None)
         if held is None or held["level"] != ARTIFACT_EDITOR_LEVEL:
@@ -358,6 +402,8 @@ def revoke_artifact_access(channel: dict, user_id: str) -> bool:
             )
             return False
         keep = [ShareUser(email=g["email"], level=g["level"]) for g in grants if g["user_id"] != user_id]
+        if record.get("previous_level"):
+            keep.append(ShareUser(email=held["email"], level=record["previous_level"]))
         _result, diff = _locked_validate_and_write_shares(
             "artifact", artifact["id"], SetSharesRequest(users=keep), None, owner, False
         )
@@ -369,8 +415,9 @@ def revoke_artifact_access(channel: dict, user_id: str) -> bool:
             exc_info=True,
         )
         return False
-    if diff is None or not diff.removed:
+    if diff is None or not (diff.removed or diff.lowered):
         return False
+    _repo().take_artifact_grant(channel["id"], user_id, artifact["id"])
     _audit_artifact_access(owner["id"], artifact["id"], channel["id"], added=None, removed=user_id)
     return True
 
@@ -433,13 +480,16 @@ def invite(channel: dict, inviter: dict, people: list[dict], message: str | None
         transcript=transcript,
         channel_id=channel["id"],
     )
-    rows = repo.create_invitations(
-        channel["id"],
-        [p["id"] for p in people],
-        invited_by_user_id=inviter["id"],
-        message=_clean_line(message, INVITE_MESSAGE_MAX_CHARS),
-        drafts=drafts,
-    )
+    try:
+        rows = repo.create_invitations(
+            channel["id"],
+            [p["id"] for p in people],
+            invited_by_user_id=inviter["id"],
+            message=_clean_line(message, INVITE_MESSAGE_MAX_CHARS),
+            drafts=drafts,
+        )
+    except IntegrityError as exc:
+        raise CollaborativeError(409, "already_invited") from exc
     by_user = {row["user_id"]: row for row in rows if row["status"] == INVITATION_PENDING}
     for person in people:
         row = by_user.get(person["id"])
@@ -473,7 +523,7 @@ def promote(
     if source:
         existing = _repo().get_by_conversation(source)
         if existing is not None:
-            raise CollaborativeError(409, "conversation_already_promoted", collaborative_session_id=existing["id"])
+            raise _already_promoted(existing, user)
     rails = clean_guard_rails(guard_rails)
     name = channel_config.normalize_name(title)
     if not name:
@@ -487,37 +537,69 @@ def promote(
 
         if conversation is None or artifact not in chat_artifact_ids(messages, engine=_engine_tools()):
             raise CollaborativeError(422, "artifact_not_in_conversation", artifact_id=artifact)
+        _require_artifact_editable(artifact, user)
     agent, allowed = _session_agent(conversation, user)
     channels = _channels()
-    channel = channels.create_channel(
-        name=name,
-        description=goal_text[: channel_config.DESCRIPTION_MAX_CHARS],
-        agent_id=agent["id"],
-        created_by_user_id=user["id"],
-        scope_items=[],
-        context_mode=MODE_CONTRIBUTED,
-        kind=KIND_COLLABORATIVE,
-        source_conversation_id=source,
-        artifact_id=artifact,
-    )
-    main = channels.create_thread(
-        channel["id"],
-        title=channel_config.normalize_title(name) or "Main session",
-        started_by_user_id=user["id"],
-        max_open=SYSTEM_THREADS_MAX,
-    )
-    channels.set_main_thread(channel["id"], main["id"])
-    imported = channels.import_messages(
-        main["id"], _import_rows(messages, owner_id=user["id"], agent_id=agent["id"]), conversation_id=source or ""
-    )
-    _repo().put_member_guard_rails(channel["id"], user["id"], rails)
-    lend_harness(channel, user)
-    ensure_member_session(channel, user)
+    try:
+        channel = channels.create_channel(
+            name=name,
+            description=goal_text[: channel_config.DESCRIPTION_MAX_CHARS],
+            agent_id=agent["id"],
+            created_by_user_id=user["id"],
+            scope_items=[],
+            context_mode=MODE_CONTRIBUTED,
+            kind=KIND_COLLABORATIVE,
+            source_conversation_id=source,
+            artifact_id=artifact,
+        )
+    except IntegrityError as exc:
+        existing = _repo().get_by_conversation(source) if source else None
+        if existing is None:
+            raise
+        raise _already_promoted(existing, user) from exc
+    try:
+        main = channels.create_thread(
+            channel["id"],
+            title=channel_config.normalize_title(name) or "Main session",
+            started_by_user_id=user["id"],
+            max_open=SYSTEM_THREADS_MAX,
+        )
+        channels.set_main_thread(channel["id"], main["id"])
+        imported = channels.import_messages(
+            main["id"],
+            _import_rows(messages, owner_id=user["id"], agent_id=agent["id"]),
+            conversation_id=source or "",
+        )
+        _repo().put_member_guard_rails(channel["id"], user["id"], rails)
+        lend_harness(channel, user)
+        ensure_member_session(channel, user)
+    except Exception:
+        logger.warning("promotion of %s failed half-way; archiving %s", source, channel["id"], exc_info=True)
+        try:
+            channels.archive_channel(channel["id"])
+        except Exception:
+            logger.warning("could not archive the half-built session %s", channel["id"], exc_info=True)
+        raise
     channel = channels.get_channel(channel["id"]) or channel
     if artifact:
         grant_artifact_access(channel, user)
     invitations = invite(channel, user, people, message)
     return {"channel": channel, "imported": imported, "agent_allowed_in_channels": allowed, "invitations": invitations}
+
+
+def _require_artifact_editable(artifact_id: str, user: dict) -> None:
+    from app.artifacts.access import at_least, effective_level
+    from src.repositories import artifacts_repo
+
+    artifact = artifacts_repo().get(artifact_id)
+    if artifact is None or not at_least(effective_level({"id": user["id"]}, artifact), ARTIFACT_EDITOR_LEVEL):
+        raise CollaborativeError(422, "artifact_not_editable", artifact_id=artifact_id)
+
+
+def _already_promoted(existing: dict, user: dict) -> CollaborativeError:
+    if str(existing.get("created_by_user_id")) == str(user["id"]):
+        return CollaborativeError(409, "conversation_already_promoted", collaborative_session_id=existing["id"])
+    return CollaborativeError(409, "conversation_already_promoted")
 
 
 def _invitation_for(invitation_id: str, user: dict, *, session_id: str) -> tuple[dict, dict]:
@@ -546,6 +628,9 @@ def accept(invitation_id: str, user: dict, *, session_id: str, guard_rails: str 
     rails = clean_guard_rails(guard_rails if guard_rails is not None else draft)
     if not _chat_allowed(user["id"]):
         raise CollaborativeError(422, "member_lacks_chat")
+    _require_room_for_harness(channel, user)
+    if _repo().answer_invitation(invitation_id, status=INVITATION_ACCEPTED) is None:
+        raise CollaborativeError(409, "invitation_not_pending", status=invitation["status"])
     channels = _channels()
     try:
         channels.add_member(
@@ -555,15 +640,15 @@ def accept(invitation_id: str, user: dict, *, session_id: str, guard_rails: str 
             added_by_user_id=invitation["invited_by_user_id"],
             max_members=channel_config.max_members(),
         )
-    except pg.MemberLimitReached as exc:
-        raise CollaborativeError(409, "member_limit_reached", limit=exc.limit) from exc
-    except pg.ChannelArchived as exc:
+    except (pg.MemberLimitReached, pg.ChannelArchived) as exc:
+        _repo().reopen_invitation(invitation_id, from_status=INVITATION_ACCEPTED)
+        if isinstance(exc, pg.MemberLimitReached):
+            raise CollaborativeError(409, "member_limit_reached", limit=exc.limit) from exc
         raise CollaborativeError(409, "channel_archived") from exc
     _repo().put_member_guard_rails(channel["id"], user["id"], rails)
     lend_harness(channel, user)
     ensure_member_session(channel, user)
     grant_artifact_access(channel, user)
-    _repo().answer_invitation(invitation_id, status=INVITATION_ACCEPTED)
     if channel.get("main_thread_id"):
         try:
             channels.post_system_message(channel["main_thread_id"], body=f"{NOTE_MEMBER_JOINED}:{user['id']}")
@@ -839,14 +924,15 @@ def answer_question(channel: dict, user: dict, question_id: str, *, decision: st
         raise CollaborativeError(422, "decision_invalid", allowed=["allow", "refuse"])
     cleaned = _clean_line(note, INVITE_MESSAGE_MAX_CHARS)
     status = QUESTION_ALLOWED if decision == "allow" else QUESTION_REFUSED
-    answered = repo.answer_question(question_id, status=status, note=cleaned)
+    answered = repo.answer_question_and_close_calls(
+        question_id,
+        status=status,
+        note=cleaned,
+        call_status="done" if decision == "allow" else "blocked",
+        call_note=f"{decision}ed by {cc.display_name(user)}" + (f": {cleaned}" if cleaned else ""),
+    )
     if answered is None:
         raise CollaborativeError(409, "question_not_open", status=question["status"])
-    repo.close_pending_calls(
-        question_id,
-        status="done" if decision == "allow" else "blocked",
-        note=f"{decision}ed by {cc.display_name(user)}" + (f": {cleaned}" if cleaned else ""),
-    )
     ids = {answered["lender_user_id"]} | ({answered["asker_user_id"]} if answered.get("asker_user_id") else set())
     info = users_repo().get_info_by_ids(sorted(ids))
     return question_view(answered, info)

@@ -264,3 +264,60 @@ class CollaborativeSessionsPgRepository:
                 .first()
             )
         return _row(row) if row else None
+
+    def record_artifact_grant(
+        self, channel_id: str, user_id: str, artifact_id: str, previous_level: str | None
+    ) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO chat_channel_artifact_grants (channel_id, user_id, artifact_id, previous_level) "
+                    "VALUES (:c, :u, :a, :p) ON CONFLICT (channel_id, user_id, artifact_id) DO NOTHING"
+                ),
+                {"c": channel_id, "u": user_id, "a": artifact_id, "p": previous_level},
+            )
+
+    def get_artifact_grant(self, channel_id: str, user_id: str, artifact_id: str) -> dict | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM chat_channel_artifact_grants WHERE channel_id = :c AND user_id = :u "
+                        "AND artifact_id = :a"
+                    ),
+                    {"c": channel_id, "u": user_id, "a": artifact_id},
+                )
+                .mappings()
+                .first()
+            )
+        return _row(row) if row else None
+
+    def reopen_invitation(self, invitation_id: str, *, from_status: str) -> dict | None:
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "UPDATE chat_channel_invitations SET status = 'pending', answered_at = NULL "
+                        "WHERE id = :id AND status = :s RETURNING *"
+                    ),
+                    {"id": invitation_id, "s": from_status},
+                )
+                .mappings()
+                .first()
+            )
+        return _row(row) if row else None
+
+    def take_artifact_grant(self, channel_id: str, user_id: str, artifact_id: str) -> dict | None:
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "DELETE FROM chat_channel_artifact_grants WHERE channel_id = :c AND user_id = :u "
+                        "AND artifact_id = :a RETURNING *"
+                    ),
+                    {"c": channel_id, "u": user_id, "a": artifact_id},
+                )
+                .mappings()
+                .first()
+            )
+        return _row(row) if row else None

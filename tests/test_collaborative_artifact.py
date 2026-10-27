@@ -110,6 +110,31 @@ class _Service:
         return {"head_summary": "What the CEO needs."}
 
 
+class _SessionGrants:
+    def __init__(self) -> None:
+        self.rows: list[dict] = []
+
+    def record_artifact_grant(
+        self, channel_id: str, user_id: str, artifact_id: str, previous_level: str | None
+    ) -> None:
+        self.rows.append(
+            {"channel_id": channel_id, "user_id": user_id, "artifact_id": artifact_id, "previous_level": previous_level}
+        )
+
+    def get_artifact_grant(self, channel_id: str, user_id: str, artifact_id: str) -> dict | None:
+        for row in self.rows:
+            if (row["channel_id"], row["user_id"], row["artifact_id"]) == (channel_id, user_id, artifact_id):
+                return row
+        return None
+
+    def take_artifact_grant(self, channel_id: str, user_id: str, artifact_id: str) -> dict | None:
+        for row in list(self.rows):
+            if (row["channel_id"], row["user_id"], row["artifact_id"]) == (channel_id, user_id, artifact_id):
+                self.rows.remove(row)
+                return row
+        return None
+
+
 @pytest.fixture
 def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     state = SimpleNamespace(
@@ -118,9 +143,11 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         levels={ARTIFACT["id"]: {OWNER["id"]: "owner", PETR["id"]: "manage", RENAT["id"]: "read"}},
         audits=[],
         grants=[],
+        session_grants=_SessionGrants(),
         svc=_Service(),
     )
     monkeypatch.setattr(cs, "_channels", lambda: state.channels)
+    monkeypatch.setattr(cs, "_repo", lambda: state.session_grants)
     monkeypatch.setattr(repositories, "chat_channel_repo", lambda: state.channels)
     monkeypatch.setattr(repositories, "users_repo", lambda: _Users())
     monkeypatch.setattr(repositories, "artifacts_repo", lambda: state.artifacts)
@@ -190,6 +217,7 @@ def test_revoke_rewrites_the_direct_grants_without_the_member(world, monkeypatch
         {"user_id": PETR["id"], "email": PETR["email"], "level": "manage"},
         {"user_id": RENAT["id"], "email": RENAT["email"], "level": "contribute"},
     ]
+    world.session_grants.record_artifact_grant(CHANNEL["id"], PETR["id"], ARTIFACT["id"], None)
     seen: dict[str, Any] = {}
 
     def _write(resource_type, resource_id, payload, levels, user, admin):
@@ -203,6 +231,31 @@ def test_revoke_rewrites_the_direct_grants_without_the_member(world, monkeypatch
     assert [(u.email, u.level) for u in seen["users"]] == [(RENAT["email"], "contribute")]
     assert (seen["actor"], seen["admin"]) == (OWNER["id"], False)
     assert world.audits[-1]["params"]["removed_user_ids"] == [PETR["id"]]
+    assert world.session_grants.rows == []
+
+
+def test_revoke_restores_the_level_the_member_had_before_the_session(world, monkeypatch):
+    world.artifacts.grants = [{"user_id": PETR["id"], "email": PETR["email"], "level": "manage"}]
+    world.session_grants.record_artifact_grant(CHANNEL["id"], PETR["id"], ARTIFACT["id"], "read")
+    seen: dict[str, Any] = {}
+
+    def _write(resource_type, resource_id, payload, levels, user, admin):
+        seen.update(users=payload.users)
+        return {}, GrantDiff(lowered=[(PETR["id"], "read")])
+
+    monkeypatch.setattr(sharing, "_locked_validate_and_write_shares", _write)
+
+    assert cs.revoke_artifact_access(CHANNEL, PETR["id"]) is True
+    assert [(u.email, u.level) for u in seen["users"]] == [(PETR["email"], "read")]
+
+
+def test_revoke_leaves_an_editor_grant_the_session_did_not_record(world, monkeypatch):
+    world.artifacts.grants = [{"user_id": PETR["id"], "email": PETR["email"], "level": "manage"}]
+    called = []
+    monkeypatch.setattr(sharing, "_locked_validate_and_write_shares", lambda *a, **k: called.append(a))
+
+    assert cs.revoke_artifact_access(CHANNEL, PETR["id"]) is False
+    assert called == []
 
 
 def test_revoke_leaves_a_grant_the_session_did_not_give_and_never_raises(world, monkeypatch):

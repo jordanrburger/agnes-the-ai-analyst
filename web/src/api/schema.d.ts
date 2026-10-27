@@ -29182,7 +29182,7 @@ export interface paths {
         head?: never;
         /**
          * Update Thread
-         * @description Rename, close or reopen a thread (any member). `409 turn_running` while the agent is answering in it, `409 thread_limit_reached` when reopening would pass the open-thread limit.
+         * @description Rename, close or reopen a thread (any member). `409 turn_running` while the agent is answering in it, `409 thread_limit_reached` when reopening would pass the open-thread limit. In a Collaborative Session a member session is changed only by its member and the main session only by an owner or manager: `403 channel_role_required`.
          */
         patch: operations["update_thread_api_v1_chat_channel_threads__thread_id__patch"];
         trace?: never;
@@ -29486,7 +29486,7 @@ export interface paths {
         put?: never;
         /**
          * Create Thread
-         * @description Open a thread in the channel (any member). `409 thread_limit_reached` at the configured number of open threads.
+         * @description Open a thread in the channel (any member). `409 thread_limit_reached` at the configured number of open threads. A Collaborative Session has only its main session and one member session per member: `409 collaborative_session_threads_fixed`.
          */
         post: operations["create_thread_api_v1_chat_channels__channel_id__threads_post"];
         delete?: never;

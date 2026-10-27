@@ -10,6 +10,7 @@ from app.api.chat_channel_contributions import _seat, require_shared_context_ena
 from app.api.chat_channels import require_channels_enabled
 from app.api.collaborative_sessions import require_collaborative_sessions_enabled
 from app.auth.access import require_agent_profiles_enabled
+from src.audit_helpers import log_safe
 from src.chat_channels import contributions as cc
 from src.chat_channels import member_sessions as ms
 from src.chat_channels.collaborative import CollaborativeError
@@ -181,11 +182,18 @@ def seat_member_session_read(
     seat: tuple[Any, dict, dict] = Depends(_collab_seat),
 ) -> dict:
     """For the session's agent only: the newest `limit` messages (default 50, at most 200) of a member's member session, oldest first. Every member reads every member session. `404 member_session_not_found`."""
-    _principal, channel, _thread = seat
+    principal, channel, _thread = seat
     try:
-        return {"source": "server", **ms.member_session_read(channel, user_id, limit)}
+        out = ms.member_session_read(channel, user_id, limit)
     except CollaborativeError as exc:
         raise _from(exc) from exc
+    log_safe(
+        user_id=principal.actor_user_id,
+        action="collaborative_session.member_session_read",
+        resource=f"chat_channel:{channel['id']}",
+        params={"member_user_id": user_id, "turn_id": principal.turn_id},
+    )
+    return {"source": "server", **out}
 
 
 @router.post("/channel-seat/collab/post-to-main", response_model=CrossSessionOut, status_code=201)

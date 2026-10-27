@@ -1258,6 +1258,26 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A lender answered the decision function's question about a use of their harness.",
     ),
+    "collaborative_session.read": AuditEvent(
+        "collaborative_session.read",
+        "read",
+        "A member opened a Collaborative Session: its members, their guard rails and what each lent.",
+    ),
+    "collaborative_session.questions_read": AuditEvent(
+        "collaborative_session.questions_read",
+        "read",
+        "A member read every member's guard rail questions in a Collaborative Session.",
+    ),
+    "collaborative_session.artifact_read": AuditEvent(
+        "collaborative_session.artifact_read",
+        "read",
+        "The session's agent read the Collaborative Session's artifact as the member who asked.",
+    ),
+    "collaborative_session.member_session_read": AuditEvent(
+        "collaborative_session.member_session_read",
+        "read",
+        "The session's agent read another member's member session.",
+    ),
     "collaborative_session.guard_rails_update": AuditEvent(
         "collaborative_session.guard_rails_update",
         "mutation",

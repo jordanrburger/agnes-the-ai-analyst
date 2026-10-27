@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from app.api.chat_channel_contributions import require_shared_context_enabled
 from app.api.chat_channels import _channel_ctx, _person, require_channels_enabled
 from app.auth.access import require_agent_profiles_enabled
-from src.audit_helpers import log_safe
+from src.audit_helpers import WindowedAuditGate, log_safe
 from src.chat_channels import collaborative as cs
 from src.chat_channels import config as channel_config
 from src.chat_channels import contributions as cc
@@ -17,6 +17,8 @@ from src.repositories import chat_channels_pg as pg
 from src.request_memo import request_memo_scope
 
 DISABLED_CODE = "collaborative_sessions_disabled"
+READ_AUDIT_WINDOW_SECONDS = 300
+_READ_GATE = WindowedAuditGate(window_s=READ_AUDIT_WINDOW_SECONDS)
 MANAGER_ROLES = (pg.ROLE_OWNER, pg.ROLE_MANAGER)
 
 
@@ -325,6 +327,8 @@ def list_collaborative_sessions(conversation_id: str | None = None, user: dict =
 def get_collaborative_session(session_id: str, user: dict = Depends(_person)) -> dict:
     """One Collaborative Session for a member: its agent, main session, artifact, every member with their role, member session, guard rails and lent harness resolved now (`usable`, `unusable_reason` and what it holds), and the invitations. `404 collaborative_session_not_found` for a non-member, an invitee who has not accepted included."""
     channel, _member = _session(session_id, user)
+    if _READ_GATE.should_log((user["id"], channel["id"], "detail")):
+        _audit(user, "collaborative_session.read", channel["id"], {})
     return cs.detail_view(channel, user)
 
 
@@ -413,6 +417,8 @@ def list_guard_rail_questions(
 ) -> dict:
     """The questions the decision function asked about uses of a lent harness: by default the caller's own as a lender (`mine=false` lists every member's, since every member reads everything), newest first, `status` one of `open`, `allowed`, `refused`, `cancelled`. Each carries the asker, the tool and its arguments, the decision function's reason and its `proposal` (the answer it expects the lender to give)."""
     channel, _member = _session(session_id, user)
+    if not mine and _READ_GATE.should_log((user["id"], channel["id"], "questions")):
+        _audit(user, "collaborative_session.questions_read", channel["id"], {"status": status})
     return {"source": "server", "data": cs.list_questions(channel, user, status=status, mine_only=mine)}
 
 

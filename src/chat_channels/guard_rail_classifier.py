@@ -26,8 +26,8 @@ UNAVAILABLE_UNPARSEABLE = "unparseable"
 UNAVAILABLE_JEV_NOT_CONFIGURED = "jev_not_configured"
 UNAVAILABLE_JEV_FAILED = "jev_failed"
 
-ARGUMENT_VALUE_MAX_CHARS = 500
-ARGUMENTS_MAX_CHARS = 6000
+ARGUMENT_VALUE_MAX_CHARS = 6000
+ARGUMENTS_MAX_CHARS = 8000
 RAILS_MAX_CHARS = 20_000
 TEXT_MAX_CHARS = 4000
 NAME_MAX_CHARS = 200
@@ -50,15 +50,21 @@ _DATA_TAG = re.compile(r"<\s*/?\s*(?:" + "|".join(DATA_TAGS) + r")\b[^>]*>", re.
 DECISION_SCHEMA = {
     "type": "object",
     "properties": {
+        "decisive_rule": {"type": "string"},
         "decision": {"type": "string", "enum": list(DECISIONS)},
         "reason": {"type": "string"},
         "proposal": {"anyOf": [{"type": "string", "enum": list(PROPOSALS)}, {"type": "null"}]},
     },
-    "required": ["decision", "reason", "proposal"],
+    "required": ["decisive_rule", "decision", "reason", "proposal"],
     "additionalProperties": False,
 }
 
 SYSTEM_PROMPT = (
+    "Work in two steps. First, in decisive_rule, copy word for word the one sentence of the guard rails that "
+    "decides this use (or 'none' when no sentence covers it). Then decide from that sentence: when it tells the "
+    "owner to be asked ('ask me first', 'check with me') for uses like this one, or when no sentence covers a "
+    "use that plausibly serves the goal, the decision is ask; when it allows the use, allow; when it forbids "
+    "it, refuse. "
     "You are the decision function that enforces one person's guard rails over the use of their accounts, "
     "data and personal notes by the agent of a shared session in Agnes. The person, the owner, lent their "
     "harness to the session and wrote the guard rails in their own words. Another member of the session, "
@@ -235,6 +241,9 @@ def parse_answer(raw: Any, *, engine: str = ENGINE_LLM) -> tuple[str, str, str |
     if decision not in DECISIONS:
         raise ClassifierUnavailable(UNAVAILABLE_UNPARSEABLE, engine=engine)
     reason = _line(raw.get("reason"), REASON_MAX_CHARS) or "The decision came without a reason."
+    rule = _line(raw.get("decisive_rule"), REASON_MAX_CHARS)
+    if rule and rule.lower() != "none":
+        reason = f"{reason} (rule: {rule})"[: REASON_MAX_CHARS + 120]
     proposal = None
     if decision == DECISION_ASK:
         candidate = str(raw.get("proposal") or "").strip().lower()

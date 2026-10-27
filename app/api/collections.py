@@ -562,6 +562,17 @@ async def search_collections(
     holding every client's documents, so ``corpus_id`` alone could not
     express "only this engagement's folder".
     """
+    from starlette.concurrency import run_in_threadpool
+
+    from src.chat_channels.guard_rail_gate import gate_data_tool
+
+    await run_in_threadpool(
+        gate_data_tool,
+        user,
+        "collections_search",
+        {"collection_id": corpus_id},
+        description="A search across the collections this member can read.",
+    )
     from src.ingest.retrieval import (
         BROAD_CORPUS_HINT,
         SearchQueryTooBroad,
@@ -735,6 +746,17 @@ async def get_collection(
     whole thing or a preview of it. A caller that needs the rest, or wants to
     search/paginate/filter, uses ``GET /{collection_id}/files``.
     """
+    from starlette.concurrency import run_in_threadpool
+
+    from src.chat_channels.guard_rail_gate import gate_data_tool
+
+    await run_in_threadpool(
+        gate_data_tool,
+        user,
+        "collection_get",
+        {"collection_id": collection_id},
+        description="One collection this member can read: its files and preview.",
+    )
     payload = collection_detail_payload(collection_id, user, None)
     if payload is None:
         raise HTTPException(status_code=404, detail="collection_not_found")
@@ -2158,6 +2180,14 @@ def list_files(
     ``limit``/``offset`` — the number of matches a caller paging through
     ``q`` can trust, not the collection's whole file count.
     """
+    from src.chat_channels.guard_rail_gate import gate_data_tool
+
+    gate_data_tool(
+        user,
+        "collection_files",
+        {"collection_id": collection_id},
+        description="The files of one collection this member can read.",
+    )
     corpus = file_corpora_repo().get(collection_id)
     if not corpus:
         raise HTTPException(status_code=404, detail="collection_not_found")
@@ -2849,6 +2879,17 @@ async def preview_file(
     know which extensions are streamable, which are text and which are only
     previewable once ingestion has run.
     """
+    from starlette.concurrency import run_in_threadpool
+
+    from src.chat_channels.guard_rail_gate import gate_data_tool
+
+    await run_in_threadpool(
+        gate_data_tool,
+        user,
+        "collection_file_preview",
+        {"collection_id": collection_id},
+        description="The content of one file in a collection this member can read.",
+    )
     offset = _clamp_preview_offset(offset)
     limit = _clamp_preview_limit(limit)
     row = _readable_file_or_404(collection_id, file_id, user)

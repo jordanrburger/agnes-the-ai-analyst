@@ -148,6 +148,12 @@ def seat_session_artifact(seat: tuple[Any, dict] = Depends(_collab_seat)) -> dic
         page = read_content(svc, artifact, level, version=None, limit=READ_CHARS, client_key=asker["id"])
     except ArtifactError as exc:
         raise _from_artifact(exc) from exc
+    log_safe(
+        user_id=asker["id"],
+        action="collaborative_session.artifact_read",
+        resource=f"artifact:{artifact['id']}",
+        params={"collaborative_session_id": channel["id"], "turn_id": principal.turn_id},
+    )
     return {
         "source": "server",
         "artifact_id": artifact["id"],

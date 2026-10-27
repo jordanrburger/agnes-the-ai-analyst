@@ -1172,8 +1172,12 @@ def list_threads(channel_id: str, include_closed: bool = False, user: dict = Dep
 
 @router.post("/chat-channels/{channel_id}/threads", response_model=ChatChannelThreadOut, status_code=201)
 def create_thread(channel_id: str, body: ChatChannelCreateThreadBody, user: dict = Depends(_person)) -> dict:
-    """Open a thread in the channel (any member). `409 thread_limit_reached` at the configured number of open threads."""
-    _channel_ctx(channel_id, user, require_readable=True)
+    """Open a thread in the channel (any member). `409 thread_limit_reached` at the configured number of open threads. A Collaborative Session has only its main session and one member session per member: `409 collaborative_session_threads_fixed`."""
+    channel, _member, _items = _channel_ctx(channel_id, user, require_readable=True)
+    from src.chat_channels.contributions import is_collaborative
+
+    if is_collaborative(channel):
+        raise _error(409, "collaborative_session_threads_fixed")
     try:
         thread = chat_channel_repo().create_thread(
             channel_id,
@@ -1202,10 +1206,18 @@ def get_thread(thread_id: str, user: dict = Depends(_person)) -> dict:
 
 @router.patch("/chat-channel-threads/{thread_id}", response_model=ChatChannelThreadOut)
 def update_thread(thread_id: str, body: ChatChannelUpdateThreadBody, user: dict = Depends(_person)) -> dict:
-    """Rename, close or reopen a thread (any member). `409 turn_running` while the agent is answering in it, `409 thread_limit_reached` when reopening would pass the open-thread limit."""
-    thread, _channel, _member, _items = _thread_ctx(thread_id, user)
+    """Rename, close or reopen a thread (any member). `409 turn_running` while the agent is answering in it, `409 thread_limit_reached` when reopening would pass the open-thread limit. In a Collaborative Session a member session is changed only by its member and the main session only by an owner or manager: `403 channel_role_required`."""
+    thread, channel, member, _items = _thread_ctx(thread_id, user)
     if body.title is None and body.closed is None:
         raise _error(422, "nothing_to_update")
+    from src.chat_channels.contributions import is_collaborative
+
+    if is_collaborative(channel):
+        owner = thread.get("member_session_user_id")
+        if owner and owner != user["id"]:
+            raise _error(403, "channel_role_required", required=["member_session_owner"])
+        if not owner and member["role"] not in (pg.ROLE_OWNER, pg.ROLE_MANAGER):
+            raise _error(403, "channel_role_required", required=[pg.ROLE_OWNER, pg.ROLE_MANAGER])
     try:
         updated = chat_channel_repo().update_thread(
             thread_id,

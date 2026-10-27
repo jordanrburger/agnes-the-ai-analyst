@@ -755,6 +755,11 @@ def sample(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
     bq: BqAccess = Depends(get_bq_access),
 ):
+    from src.chat_channels.guard_rail_gate import gate_data_tool
+
+    gate_data_tool(
+        user, "sample", {"table": table_id}, description="A sample of rows from one table this member can read."
+    )
     # Plain ``def`` — opens a `bq.duckdb_session()` and runs sync queries
     # through the BQ extension. See PR #188 Tier 1 entry.
     t0 = time.monotonic()

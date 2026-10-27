@@ -779,14 +779,19 @@ def seat_read(
     }
     verdict = None
     try:
-        if item:
+        if item or r.kind == cc.KIND_HARNESS:
             verdict = gate.decide(
                 r,
                 channel=channel,
                 principal=principal,
                 tool=tool,
-                arguments=arguments,
-                description=f"Read one piece of the member's personal view: {item}.",
+                arguments=arguments or {"item": "index"},
+                description=(
+                    f"Read one piece of the member's personal view: {item}."
+                    if item
+                    else "Read the index of the member's harness: their connections and tools, the titles of their "
+                    "memory notes and skills, and whether they have standing instructions and a Job Description."
+                ),
                 mutating=False,
                 how="read",
             )
@@ -840,6 +845,7 @@ async def seat_call(contribution_id: str, body: SeatCallBody, seat: tuple[Any, d
                 description=str(tool.get("description") or ""),
                 mutating=mutating,
                 how=f"tool:{body.tool}",
+                precedent_key=str(tool.get("tool_id") or body.tool),
             )
         is_error, text = await cc.call_contributed_tool(r, body.tool, body.arguments, channel_id=channel["id"])
     except cc.ContributionError as exc:
