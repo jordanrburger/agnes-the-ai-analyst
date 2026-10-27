@@ -68,10 +68,10 @@ describe('buildElkGraph', () => {
 
 describe('narrow screens', () => {
   const nodes = [card('fan', { shape: 'group', branches: true }), card('left', { parent: 'fan' })]
-  const edges: FlowEdgeSpec[] = [{ from: 'left', to: 'left', label: 'x'.repeat(80) }]
+  const edges: FlowEdgeSpec[] = [{ from: 'fan', to: 'out', label: 'x'.repeat(80) }]
 
   it('chains the branches of a parallel group so they stack, and shortens branch labels', () => {
-    const two = [...nodes, card('right', { parent: 'fan' })]
+    const two = [...nodes, card('right', { parent: 'fan' }), card('out')]
     const narrow = buildElkGraph(two, edges, true, true)
     expect(narrow.edges!.map((e) => [e.sources[0], e.targets[0]])).toContainEqual(['left', 'right'])
     expect(narrow.edges![0]!.labels![0]!.text).toHaveLength(26)
