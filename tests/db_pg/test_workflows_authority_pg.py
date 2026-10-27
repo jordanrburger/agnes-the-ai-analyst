@@ -1160,3 +1160,36 @@ def test_the_claim_rechecks_the_agent_owner_and_the_owner_account_in_its_transac
     assert dispatch.claim_attempt(
         _plan_slack(run, "lent2", credential_subject_user_id=LENDER, consent_id=consent["id"])["id"], worker="w1"
     )
+
+
+def test_a_trashed_artifact_denies_the_claim_even_with_a_manage_grant(world):
+    from src.repositories import user_group_members_repo, user_groups_repo, workflow_dispatch_repo
+
+    target = _save(world)
+    aid = workflows.create_workflow(
+        actor={"id": OWNER}, title=None, raw=_publisher(target), artifacts_service=world.svc
+    )["artifact_id"]
+    run = _run(_activate(aid))
+    dispatch = workflow_dispatch_repo()
+    _sql(world, "UPDATE artifacts SET owner_user_id = :o WHERE id = :a", o=STRANGER, a=target)
+    group = user_groups_repo().create("editors")
+    user_group_members_repo().add_member(OWNER, group["id"], source="system_seed")
+
+    for index, grant in enumerate(
+        (
+            "INSERT INTO artifact_user_grants (artifact_id, user_id, level) VALUES (:a, :u, 'manage')",
+            "INSERT INTO artifact_grants (artifact_id, group_id, level) VALUES (:a, :g, 'manage')",
+        )
+    ):
+        _sql(world, "DELETE FROM artifact_user_grants")
+        _sql(world, "DELETE FROM artifact_grants")
+        _sql(world, "UPDATE artifacts SET status = 'final' WHERE id = :a", a=target)
+        _sql(world, grant, a=target, u=OWNER, g=group["id"])
+        assert dispatch.claim_attempt(
+            _plan_slack(run, f"live{index}", contract_name="artifact.update")["id"], worker="w1"
+        )
+        _sql(world, "UPDATE artifacts SET status = 'trashed' WHERE id = :a", a=target)
+        with pytest.raises(E.AuthorityRevoked):
+            dispatch.claim_attempt(
+                _plan_slack(run, f"trashed{index}", contract_name="artifact.update")["id"], worker="w1"
+            )
