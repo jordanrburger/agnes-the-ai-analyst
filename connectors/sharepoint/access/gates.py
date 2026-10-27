@@ -28,6 +28,6 @@ def all_drives_content_managed(connection: Mapping[str, Any]) -> bool:
 
     scopes = (connection.get("config") or {}).get("scopes") or []
     drive_ids = {feeding_scope(scope).drive_id for scope in scopes}
-    if not drive_ids or None in drive_ids:
+    if not drive_ids:
         return False
     return drive_ids <= content_managed_drives(connection["id"])
