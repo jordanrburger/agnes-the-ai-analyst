@@ -373,7 +373,7 @@ class World:
             ),
         )
         monkeypatch.setattr(
-            "src.repositories.agents_repo", lambda: types.SimpleNamespace(get_by_id=lambda i: self.agent)
+            "src.repositories.agents_repo", lambda: types.SimpleNamespace(get_by_id=lambda i, include_managed=False: self.agent)
         )
         monkeypatch.setattr(
             "src.repositories.users_repo", lambda: types.SimpleNamespace(get_by_id=lambda i: {"id": i, "email": "o@x"})
@@ -809,7 +809,7 @@ def test_dispatch_intersects_the_stored_claim_with_the_current_restrictions(monk
             allowed_templates=(), max_turns_ceiling=50, tool_timeout_s_ceiling=600, run_budget_usd_ceiling=50
         ),
     )
-    monkeypatch.setattr("src.repositories.agents_repo", lambda: types.SimpleNamespace(get_by_id=lambda i: {"id": i}))
+    monkeypatch.setattr("src.repositories.agents_repo", lambda: types.SimpleNamespace(get_by_id=lambda i, include_managed=False: {"id": i}))
     monkeypatch.setattr(agent_steps, "current_agent_digest", lambda agent: "sha256:pinned")
     kwargs = agent_steps.step_launch_kwargs(claim.to_context())
     narrowed = StepClaim.from_context(kwargs["profile_context_json"])
@@ -924,7 +924,7 @@ def test_a_missing_digest_function_blocks_the_step_and_the_dispatch(world, monke
             allowed_templates=(), max_turns_ceiling=50, tool_timeout_s_ceiling=600, run_budget_usd_ceiling=50
         ),
     )
-    monkeypatch.setattr("src.repositories.agents_repo", lambda: types.SimpleNamespace(get_by_id=lambda i: {"id": i}))
+    monkeypatch.setattr("src.repositories.agents_repo", lambda: types.SimpleNamespace(get_by_id=lambda i, include_managed=False: {"id": i}))
     with pytest.raises(RuntimeError, match="agent_unchecked"):
         agent_steps.step_launch_kwargs(_claim(agent_digest="sha256:pinned").to_context())
 

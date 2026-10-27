@@ -39,4 +39,5 @@ def test_no_agent_route_resolves_a_managed_copy(state_backend, seeded_app_both):
             )
             if response.status_code < 300 or (method == "GET" and response.status_code != 404):
                 leaks.append((method, path, response.status_code))
-    assert not leaks, sorted(set(leaks))
+    if leaks:
+        pytest.fail("managed copy reachable:\n" + "\n".join(f"{m} {p} {c}" for m, p, c in sorted(set(leaks))))
