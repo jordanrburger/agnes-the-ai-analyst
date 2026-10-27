@@ -24,6 +24,7 @@ REPOSITORIES = (
 WRITES = {
     "abandon_running_attempts",
     "add_attempt",
+    "add_cosign",
     "add_evidence",
     "add_revision",
     "adopt_for_item",

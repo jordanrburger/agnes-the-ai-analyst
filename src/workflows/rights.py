@@ -5,7 +5,7 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-PROVIDER_CONNECTIONS = ("linear", "slack")
+PROVIDER_CONNECTIONS = ("linear", "slack", "jira")
 
 
 @dataclass(frozen=True)

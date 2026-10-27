@@ -11,7 +11,7 @@ from cli.commands.self_upgrade import APP_BUNDLE_MARKER
 
 APP_EDITION = "app"
 
-OMITTED_PACKAGE_ROOTS = frozenset({"duckdb", "pyarrow", "numpy", "PIL", "anthropic", "openai"})
+OMITTED_PACKAGE_ROOTS = frozenset({"duckdb", "pyarrow", "numpy", "PIL", "anthropic", "openai", "pydantic_ai"})
 
 APP_EDITION_COMMANDS = frozenset(
     {
