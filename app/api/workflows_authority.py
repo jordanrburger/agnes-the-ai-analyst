@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app.api.workflows import require_workflows_enabled
@@ -64,11 +64,6 @@ class WorkflowActivationOut(BaseModel):
     activated_at: datetime
 
 
-class WorkflowDeactivateOut(BaseModel):
-    deactivated: bool
-    activation_id: str | None = None
-
-
 class WorkflowPauseOut(BaseModel):
     paused: bool
     changed: bool
@@ -106,11 +101,6 @@ class WorkflowConsentListOut(BaseModel):
     data: list[WorkflowConsentOut]
 
 
-class WorkflowConsentRevokedOut(BaseModel):
-    revoked: bool
-    consent_id: str
-
-
 class WorkflowDeputyBody(BaseModel):
     ends_at: datetime = Field(description="When the deputy grant ends. Required; at most 366 days ahead.")
 
@@ -137,10 +127,6 @@ class WorkflowDeputyEventOut(BaseModel):
 class WorkflowDeputiesOut(BaseModel):
     deputies: list[WorkflowDeputyOut]
     events: list[WorkflowDeputyEventOut]
-
-
-class WorkflowDeputyRemovedOut(BaseModel):
-    removed: bool
 
 
 class WorkflowHandoverBody(BaseModel):
@@ -208,6 +194,30 @@ def _is_person_credential(request: Request, user: Any) -> bool:
     return True
 
 
+def _can_read(user: Any, artifact_id: str) -> bool:
+    from src.repositories import artifacts_repo
+
+    artifact = artifacts_repo().get(artifact_id)
+    return artifact is not None and effective_level(user, artifact) is not None
+
+
+def _reduced_readiness(report: dict) -> dict:
+    return {
+        "artifact_id": report["artifact_id"],
+        "version_number": report["version_number"],
+        "digest": None,
+        "ready": report["ready"],
+        "authority_epoch": report["authority_epoch"],
+        "checks": [
+            {"code": c["code"], "status": c["status"], "kind": c["kind"], "message": "", "path": "", "subject": None}
+            for c in report["checks"]
+        ],
+        "disclosure": {"acknowledgements_required": [], "blocked": []},
+        "duration_ms": report["duration_ms"],
+        "probed_connections": report["probed_connections"],
+    }
+
+
 @router.get("/{artifact_id}/readiness", response_model=WorkflowReadinessOut)
 def get_readiness(
     request: Request,
@@ -219,18 +229,21 @@ def get_readiness(
     acknowledged: list[str] | None = Query(default=None, max_length=50),
     user: Any = Depends(get_current_user),
 ) -> dict:
-    """Check whether a workflow can be activated: local checks plus bounded live checks of its connections."""
-    _operator(user, artifact_id, "view")
+    """Check whether a workflow can be activated: local checks plus bounded live checks of its connections.
+
+    A deputy who cannot open the workflow as an Artifact gets only the verdict and the check codes."""
+    operator = _operator(user, artifact_id, "view")
+    reduced = operator.acting_as_deputy and not _can_read(user, artifact_id)
     report = activation_rules.check_readiness(
         artifact_id=artifact_id,
         version_number=version,
         acknowledged=acknowledged or (),
-        probe=probe and _is_person_credential(request, user),
-    )
-    return report.public()
+        probe=probe and not reduced and _is_person_credential(request, user),
+    ).public()
+    return _reduced_readiness(report) if reduced else report
 
 
-@router.post("/{artifact_id}/activate", response_model=WorkflowActivationOut)
+@router.post("/{artifact_id}/activation", response_model=WorkflowActivationOut)
 def activate(artifact_id: str, body: WorkflowActivateBody, user: Any = Depends(require_person_credential)) -> dict:
     """Activate a version (owner only). The readiness check has to be green; the owner's acknowledgements are recorded."""
     owner = human_id(user)
@@ -254,8 +267,8 @@ def activate(artifact_id: str, body: WorkflowActivateBody, user: Any = Depends(r
     return activation
 
 
-@safety_router.post("/{artifact_id}/deactivate", response_model=WorkflowDeactivateOut)
-def deactivate(artifact_id: str, user: Any = Depends(require_person_credential)) -> dict:
+@safety_router.delete("/{artifact_id}/activation", status_code=204, response_class=Response)
+def deactivate(artifact_id: str, user: Any = Depends(require_person_credential)) -> Response:
     """Retire the active activation (owner only). A saved version is kept as evidence."""
     owner = human_id(user)
     try:
@@ -263,7 +276,7 @@ def deactivate(artifact_id: str, user: Any = Depends(require_person_credential))
     except E.WorkflowError as exc:
         raise _fail(user, artifact_id, exc) from exc
     log_safe(user_id=owner, action="workflow.deactivate", resource=artifact_id, params=result)
-    return result
+    return Response(status_code=204)
 
 
 @safety_router.post("/{artifact_id}/pause", response_model=WorkflowPauseOut)
@@ -303,7 +316,9 @@ def _fail(user: Any, artifact_id: str, exc: E.WorkflowError) -> HTTPException:
 @router.get("/{artifact_id}/consents", response_model=WorkflowConsentListOut)
 def list_consents(artifact_id: str, user: Any = Depends(get_current_user)) -> dict:
     """Who lends which connection to the workflow, and what each consent allows (owner and deputies)."""
-    _operator(user, artifact_id, "view")
+    operator = _operator(user, artifact_id, "view")
+    if operator.acting_as_deputy and not _can_read(user, artifact_id):
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
     return {"data": consent_rules.list_consents(artifact_id)}
 
 
@@ -338,8 +353,8 @@ def grant_consent(artifact_id: str, body: WorkflowConsentBody, user: Any = Depen
     return row
 
 
-@safety_router.delete("/{artifact_id}/consents/{consent_id}", response_model=WorkflowConsentRevokedOut)
-def revoke_consent(artifact_id: str, consent_id: str, user: Any = Depends(require_person_credential)) -> dict:
+@safety_router.delete("/{artifact_id}/consents/{consent_id}", status_code=204, response_class=Response)
+def revoke_consent(artifact_id: str, consent_id: str, user: Any = Depends(require_person_credential)) -> Response:
     """Withdraw a consent (the person who gave it, or the workflow's owner). A running workflow is paused."""
     person = human_id(user)
     try:
@@ -354,7 +369,7 @@ def revoke_consent(artifact_id: str, consent_id: str, user: Any = Depends(requir
         resource=artifact_id,
         params={"consent_id": consent_id},
     )
-    return {"revoked": True, "consent_id": consent_id}
+    return Response(status_code=204)
 
 
 @router.get("/{artifact_id}/deputies", response_model=WorkflowDeputiesOut)
@@ -385,8 +400,8 @@ def set_deputy(
     return row
 
 
-@router.delete("/{artifact_id}/deputies/{deputy_user_id}", response_model=WorkflowDeputyRemovedOut)
-def remove_deputy(artifact_id: str, deputy_user_id: str, user: Any = Depends(require_person_credential)) -> dict:
+@router.delete("/{artifact_id}/deputies/{deputy_user_id}", status_code=204, response_class=Response)
+def remove_deputy(artifact_id: str, deputy_user_id: str, user: Any = Depends(require_person_credential)) -> Response:
     """End a deputy grant (owner only)."""
     owner = human_id(user)
     try:
@@ -399,7 +414,7 @@ def remove_deputy(artifact_id: str, deputy_user_id: str, user: Any = Depends(req
         resource=artifact_id,
         params={"deputy_user_id": deputy_user_id, "removed": removed},
     )
-    return {"removed": removed}
+    return Response(status_code=204)
 
 
 @router.post("/{artifact_id}/handover", response_model=WorkflowHandoverOut)

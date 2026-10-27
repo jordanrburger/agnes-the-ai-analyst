@@ -102751,24 +102751,6 @@
         "title": "WorkflowConsentOut",
         "type": "object"
       },
-      "WorkflowConsentRevokedOut": {
-        "properties": {
-          "consent_id": {
-            "title": "Consent Id",
-            "type": "string"
-          },
-          "revoked": {
-            "title": "Revoked",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "revoked",
-          "consent_id"
-        ],
-        "title": "WorkflowConsentRevokedOut",
-        "type": "object"
-      },
       "WorkflowCreate": {
         "properties": {
           "definition": {
@@ -102812,30 +102794,6 @@
           }
         },
         "title": "WorkflowCreate",
-        "type": "object"
-      },
-      "WorkflowDeactivateOut": {
-        "properties": {
-          "activation_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Activation Id"
-          },
-          "deactivated": {
-            "title": "Deactivated",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "deactivated"
-        ],
-        "title": "WorkflowDeactivateOut",
         "type": "object"
       },
       "WorkflowDeputiesOut": {
@@ -102979,19 +102937,6 @@
           "ends_at"
         ],
         "title": "WorkflowDeputyOut",
-        "type": "object"
-      },
-      "WorkflowDeputyRemovedOut": {
-        "properties": {
-          "removed": {
-            "title": "Removed",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "removed"
-        ],
-        "title": "WorkflowDeputyRemovedOut",
         "type": "object"
       },
       "WorkflowHandoverBody": {
@@ -204034,10 +203979,66 @@
         ]
       }
     },
-    "/api/workflows/{artifact_id}/activate": {
+    "/api/workflows/{artifact_id}/activation": {
+      "delete": {
+        "description": "Retire the active activation (owner only). A saved version is kept as evidence.",
+        "operationId": "deactivate_api_workflows__artifact_id__activation_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Deactivate",
+        "tags": [
+          "workflows"
+        ]
+      },
       "post": {
         "description": "Activate a version (owner only). The readiness check has to be green; the owner's acknowledgements are recorded.",
-        "operationId": "activate_api_workflows__artifact_id__activate_post",
+        "operationId": "activate_api_workflows__artifact_id__activation_post",
         "parameters": [
           {
             "in": "path",
@@ -204288,14 +204289,7 @@
           }
         ],
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WorkflowConsentRevokedOut"
-                }
-              }
-            },
+          "204": {
             "description": "Successful Response"
           },
           "401": {
@@ -204316,71 +204310,6 @@
           }
         },
         "summary": "Revoke Consent",
-        "tags": [
-          "workflows"
-        ]
-      }
-    },
-    "/api/workflows/{artifact_id}/deactivate": {
-      "post": {
-        "description": "Retire the active activation (owner only). A saved version is kept as evidence.",
-        "operationId": "deactivate_api_workflows__artifact_id__deactivate_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "artifact_id",
-            "required": true,
-            "schema": {
-              "title": "Artifact Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WorkflowDeactivateOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Deactivate",
         "tags": [
           "workflows"
         ]
@@ -204492,14 +204421,7 @@
           }
         ],
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WorkflowDeputyRemovedOut"
-                }
-              }
-            },
+          "204": {
             "description": "Successful Response"
           },
           "401": {
@@ -204749,7 +204671,7 @@
     },
     "/api/workflows/{artifact_id}/readiness": {
       "get": {
-        "description": "Check whether a workflow can be activated: local checks plus bounded live checks of its connections.",
+        "description": "Check whether a workflow can be activated: local checks plus bounded live checks of its connections.\n\nA deputy who cannot open the workflow as an Artifact gets only the verdict and the check codes.",
         "operationId": "get_readiness_api_workflows__artifact_id__readiness_get",
         "parameters": [
           {

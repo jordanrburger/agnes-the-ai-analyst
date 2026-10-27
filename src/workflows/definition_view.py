@@ -133,6 +133,28 @@ def step_destinations(definition: dict[str, Any], step: str, contract_name: str)
     return found
 
 
+def fixed_outputs_for_connection(
+    definition: dict[str, Any], provider: str, operations: tuple[str, ...] | None = None
+) -> dict[str, set[str]]:
+    from fnmatch import fnmatchcase
+
+    found: dict[str, set[str]] = {}
+    for name, _body in iter_steps(definition.get("do") or []):
+        body = step_body(definition, name) or {}
+        for contract_name in step_contracts(definition, name):
+            contract = contract_registry.get_contract(contract_name)
+            if contract is None or contract.provider.lower() != provider.lower():
+                continue
+            if operations is not None and not any(fnmatchcase(contract_name, p) for p in operations):
+                continue
+            for field_ in contract.destinations:
+                for value in _values_at(body.get("input") or {}, field_.path) or []:
+                    resolved = resolve_value(definition, value)
+                    if isinstance(resolved, str):
+                        found.setdefault(field_.path, set()).add(resolved)
+    return found
+
+
 def destinations_for_connection(
     definition: dict[str, Any], provider: str, operations: tuple[str, ...] | None = None
 ) -> set[str]:

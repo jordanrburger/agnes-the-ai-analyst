@@ -14089,23 +14089,23 @@ def register_foundation_tools(
 
         Returns the activation ``{"id", "version_number", "definition_digest", "authority_epoch", "state",
         "acknowledgements"}``; ``422 not_ready`` carries the readiness report. Mirrors
-        ``POST /api/workflows/{id}/activate`` and ``agnes workflow activate``.
+        ``POST /api/workflows/{id}/activation`` and ``agnes workflow activate``.
         """
         artifact_id = await _artifact_id(artifact_id)
         payload: dict[str, Any] = {"acknowledged": acknowledged or []}
         if version is not None:
             payload["version"] = version
-        return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/activate", json=payload)
+        return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/activation", json=payload)
 
     @tool(read_only=False, idempotent=True, title="Deactivate A Workflow")
     async def workflow_deactivate(artifact_id: str) -> dict:
         """Retire a workflow's active activation — owner only. Saved versions are kept as evidence.
 
-        Returns ``{"deactivated", "activation_id"}``. Mirrors ``POST /api/workflows/{id}/deactivate`` and
+        Returns ``{"ok": true}``. Mirrors ``DELETE /api/workflows/{id}/activation`` and
         ``agnes workflow deactivate``.
         """
         artifact_id = await _artifact_id(artifact_id)
-        return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/deactivate", json={})
+        return await _artifact_call("delete", f"/api/workflows/{_path_segment(artifact_id)}/activation")
 
     @tool(read_only=False, idempotent=True, title="Pause A Workflow")
     async def workflow_pause(artifact_id: str) -> dict:
@@ -14184,7 +14184,7 @@ def register_foundation_tools(
     async def workflow_consent_revoke(artifact_id: str, consent_id: str) -> dict:
         """Withdraw a consent — the person who gave it or the workflow's owner. An active workflow is paused.
 
-        Returns ``{"revoked", "consent_id"}``. Mirrors ``DELETE /api/workflows/{id}/consents/{consent_id}``
+        Returns ``{"ok": true}``. Mirrors ``DELETE /api/workflows/{id}/consents/{consent_id}``
         and ``agnes workflow consent revoke``.
         """
         artifact_id = await _artifact_id(artifact_id)
@@ -14227,7 +14227,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, idempotent=True, title="Remove A Workflow Deputy")
     async def workflow_deputy_remove(artifact_id: str, deputy_user_id: str) -> dict:
-        """End a deputy grant — owner only. Returns ``{"removed"}``. Mirrors
+        """End a deputy grant — owner only. Returns ``{"ok": true}``. Mirrors
         ``DELETE /api/workflows/{id}/deputies/{user}`` and ``agnes workflow deputy remove``.
         """
         artifact_id = await _artifact_id(artifact_id)

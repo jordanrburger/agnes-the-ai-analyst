@@ -251,6 +251,13 @@ def _check_subject(
             source_id = access.source_id
             if not access.ok:
                 gate.refuse(access.code, access.message)
+            else:
+                from src.repositories import workflows_repo
+
+                with workflows_repo().engine.connect() as probe:
+                    gap = rights.mutating_tool_gap(probe, pinned, subject, contract)
+                if gap:
+                    gate.refuse("mutating_tool_not_granted", gap)
     if contract.audience_kind == "artifact" and contract.effect == "write":
         for resource in op.resources:
             access = rights.artifact_rights(subject, resource, "manage")
@@ -443,6 +450,9 @@ def claim_check(conn: Any, inv: Any) -> None:
         ).scalar()
         if not visible:
             raise AuthorityRevoked("the connection is no longer granted to this person")
+        gap = rights.mutating_tool_gap(conn, str(source_id), subject, contract)
+        if gap:
+            raise AuthorityRevoked(gap)
     if contract.name == "artifact.update":
         definition = head["definition"]
         for step, name, _input in view.call_steps(definition):

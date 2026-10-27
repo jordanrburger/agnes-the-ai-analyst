@@ -249,6 +249,7 @@ def _evaluate(
     report.pins["connections"] = {
         rights.norm_connection(name): source["id"] for (_who, name), source in connection_sources.items()
     }
+    _mutation_checks(run, definition, owner)
     _nested_checks(run, report, definition, owner, probe, prober, depth, visited | {run.artifact_id})
     _disclosure_checks(run, report, validated.disclosure, acknowledged, definition)
     report.pins["agents"] = {slug: data["agent_id"] for slug, data in agents.items()}
@@ -510,6 +511,23 @@ def _consent_checks(
                     subject=req.person_label,
                 )
                 continue
+        held_outputs = match["scope"].get("outputs")
+        if isinstance(held_outputs, dict):
+            fixed = view.fixed_outputs_for_connection(definition, req.connection, req.operations)
+            clash = sorted(
+                f"{field_name}={value}"
+                for field_name, allowed in held_outputs.items()
+                if allowed is not None
+                for value in fixed.get(field_name, set()) - set(allowed)
+            )
+            if clash:
+                run.red(
+                    "consent_outputs",
+                    f"{req.person_label}'s consent does not allow sending {', '.join(clash)}",
+                    path=path,
+                    subject=req.person_label,
+                )
+                continue
         access = rights.connection_rights(req.person_user_id, req.connection)
         if not access.ok:
             run.red(access.code, f"{req.person_label}: {access.message}", path=path, subject=req.person_label)
@@ -539,6 +557,33 @@ def _consent_checks(
                     subject=operation,
                 )
     return pins
+
+
+def _mutation_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
+    from src.repositories import workflows_repo
+    from src.workflows.consents import operation_matches, required_consents
+
+    requirements = required_consents(definition)
+    for provider, used in view.used_operations_by_provider(definition).items():
+        source = rights.find_connection(provider)
+        if source is None:
+            continue
+        for operation in sorted(used):
+            contract = contract_registry.get_contract(operation)
+            if contract is None or contract.effect != "write":
+                continue
+            lender = next(
+                (
+                    r.person_user_id
+                    for r in requirements
+                    if r.connection == provider and r.person_user_id and operation_matches(r.operations, operation)
+                ),
+                None,
+            )
+            with workflows_repo().engine.connect() as conn:
+                gap = rights.mutating_tool_gap(conn, source["id"], lender or owner, contract)
+            if gap:
+                run.red("mutating_tool_not_granted", gap, subject=operation)
 
 
 def _nested_checks(
