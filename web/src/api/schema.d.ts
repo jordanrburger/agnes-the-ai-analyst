@@ -31752,7 +31752,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/workflows/{artifact_id}/activate": {
+    "/api/workflows/{artifact_id}/activation": {
         parameters: {
             query?: never;
             header?: never;
@@ -31765,8 +31765,12 @@ export interface paths {
          * Activate
          * @description Activate a version (owner only). The readiness check has to be green; the owner's acknowledgements are recorded.
          */
-        post: operations["activate_api_workflows__artifact_id__activate_post"];
-        delete?: never;
+        post: operations["activate_api_workflows__artifact_id__activation_post"];
+        /**
+         * Deactivate
+         * @description Retire the active activation (owner only). A saved version is kept as evidence.
+         */
+        delete: operations["deactivate_api_workflows__artifact_id__activation_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -31781,7 +31785,7 @@ export interface paths {
         };
         /**
          * List Consents
-         * @description Who lends which connection to the workflow, and what each consent allows (owner and deputies).
+         * @description Who lends which connection to the workflow, and what each consent allows (owner and deputies). Anyone else who can open the workflow sees only the consents they gave themselves.
          */
         get: operations["list_consents_api_workflows__artifact_id__consents_get"];
         put?: never;
@@ -31811,26 +31815,6 @@ export interface paths {
          * @description Withdraw a consent (the person who gave it, or the workflow's owner). A running workflow is paused.
          */
         delete: operations["revoke_consent_api_workflows__artifact_id__consents__consent_id__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/workflows/{artifact_id}/deactivate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Deactivate
-         * @description Retire the active activation (owner only). A saved version is kept as evidence.
-         */
-        post: operations["deactivate_api_workflows__artifact_id__deactivate_post"];
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -31930,6 +31914,8 @@ export interface paths {
         /**
          * Get Readiness
          * @description Check whether a workflow can be activated: local checks plus bounded live checks of its connections.
+         *
+         *     A deputy who cannot open the workflow as an Artifact gets only the verdict and the check codes.
          */
         get: operations["get_readiness_api_workflows__artifact_id__readiness_get"];
         put?: never;
@@ -68815,13 +68801,6 @@ export interface components {
             /** Succession Allowed */
             succession_allowed: boolean;
         };
-        /** WorkflowConsentRevokedOut */
-        WorkflowConsentRevokedOut: {
-            /** Consent Id */
-            consent_id: string;
-            /** Revoked */
-            revoked: boolean;
-        };
         /** WorkflowCreate */
         WorkflowCreate: {
             /**
@@ -68841,13 +68820,6 @@ export interface components {
              * @description The workflow as YAML text. Send this or definition.
              */
             yaml?: string | null;
-        };
-        /** WorkflowDeactivateOut */
-        WorkflowDeactivateOut: {
-            /** Activation Id */
-            activation_id?: string | null;
-            /** Deactivated */
-            deactivated: boolean;
         };
         /** WorkflowDeputiesOut */
         WorkflowDeputiesOut: {
@@ -68911,11 +68883,6 @@ export interface components {
             granted_at: string;
             /** Granted By */
             granted_by?: string | null;
-        };
-        /** WorkflowDeputyRemovedOut */
-        WorkflowDeputyRemovedOut: {
-            /** Removed */
-            removed: boolean;
         };
         /** WorkflowHandoverBody */
         WorkflowHandoverBody: {
@@ -69013,6 +68980,8 @@ export interface components {
         };
         /** WorkflowShow */
         WorkflowShow: {
+            /** Active Authority Epoch */
+            active_authority_epoch?: number | null;
             /** Active Version */
             active_version?: number | null;
             /** Artifact Id */
@@ -69021,6 +68990,16 @@ export interface components {
             artifact_status?: string | null;
             /** Authority Epoch */
             authority_epoch: number;
+            /**
+             * Deputy View
+             * @default false
+             */
+            deputy_view: boolean;
+            /**
+             * Needs Reactivation
+             * @default false
+             */
+            needs_reactivation: boolean;
             /** Owner Email */
             owner_email?: string | null;
             /** Owner Name */
@@ -136762,7 +136741,7 @@ export interface operations {
             };
         };
     };
-    activate_api_workflows__artifact_id__activate_post: {
+    activate_api_workflows__artifact_id__activation_post: {
         parameters: {
             query?: never;
             header?: {
@@ -136787,6 +136766,51 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["WorkflowActivationOut"];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deactivate_api_workflows__artifact_id__activation_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {
@@ -136926,60 +136950,11 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkflowConsentRevokedOut"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    deactivate_api_workflows__artifact_id__deactivate_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                artifact_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkflowDeactivateOut"];
-                };
             };
             /** @description Not authenticated */
             401: {
@@ -137120,13 +137095,11 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            200: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["WorkflowDeputyRemovedOut"];
-                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

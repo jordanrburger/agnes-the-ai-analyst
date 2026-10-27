@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from app.api.artifacts import _actor, _service, _translate
@@ -26,6 +26,25 @@ def require_workflows_enabled(user: Any = Depends(get_current_user)) -> None:
 router = APIRouter(prefix="/api/workflows", tags=["workflows"], dependencies=[Depends(require_workflows_enabled)])
 
 _require_read = require_artifact_level("read")
+
+
+def _read_or_deputy(request: Request, user: Any = Depends(get_current_user)):
+    from app.artifacts.access import at_least, effective_level
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from src.repositories import artifacts_repo, workflow_authority_repo
+
+    artifact_id = request.path_params["artifact_id"]
+    artifact = artifacts_repo().get(artifact_id)
+    level = effective_level(user, artifact) if artifact else None
+    if artifact is not None and level is not None and at_least(level, "read"):
+        return user, artifact, level
+    if (
+        artifact is not None
+        and not isinstance(user, PRINCIPAL_TYPES)
+        and workflow_authority_repo().is_active_deputy(artifact_id, human_id(user), datetime.now(UTC))
+    ):
+        return user, artifact, None
+    raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
 _require_manage = require_artifact_level("manage")
 
 
@@ -119,6 +138,9 @@ class WorkflowShow(BaseModel):
     authority_epoch: int
     paused: PausedOut | None = None
     active_version: int | None = None
+    active_authority_epoch: int | None = None
+    needs_reactivation: bool = False
+    deputy_view: bool = False
     versions: list[WorkflowVersionOut]
     versions_next_before: int | None = None
     version: WorkflowVersionOut | None = None
@@ -224,18 +246,31 @@ def show_workflow(
     versions_before: int | None = Query(
         default=None, ge=1, description="Page the version list: only versions below this number."
     ),
-    ctx: Any = Depends(_require_read),
+    ctx: Any = Depends(_read_or_deputy),
 ) -> dict:
     """A workflow with its versions (50 per page, see versions_next_before) and one version's definition."""
-    _user, pub, _level = ctx
+    _user, pub, level = ctx
     try:
         shown = workflows.show_workflow(pub, version, versions_before)
     except workflows.NotAWorkflow as exc:
         raise _not_a_workflow() from exc
     except workflows.VersionNotFound as exc:
         raise HTTPException(status_code=404, detail={"error": "version_not_found"}) from exc
+    from src.repositories import workflow_activations_repo
+
     owner = people_info([shown["owner_user_id"]]).get(shown["owner_user_id"]) or {}
-    return {**shown, "owner_name": owner.get("name"), "owner_email": owner.get("email")}
+    active = workflow_activations_repo().get_active(pub["id"])
+    active_epoch = active["authority_epoch"] if active else None
+    out = {
+        **shown,
+        "owner_name": owner.get("name"),
+        "owner_email": owner.get("email"),
+        "active_authority_epoch": active_epoch,
+        "needs_reactivation": active_epoch is not None and active_epoch != shown["authority_epoch"],
+    }
+    if level is None:
+        out.update(versions=[], versions_next_before=None, version=None, deputy_view=True)
+    return out
 
 
 @router.post("/{artifact_id}/versions", status_code=201, response_model=WorkflowSaved)

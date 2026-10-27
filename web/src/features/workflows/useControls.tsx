@@ -26,6 +26,7 @@ export function disclosuresOf(readiness: WorkflowReadiness | undefined): Disclos
 
 export interface WorkflowControls {
   canActivate: boolean
+  activateLabel: string
   canDeactivate: boolean
   canPause: boolean
   canResume: boolean
@@ -53,9 +54,9 @@ export function useWorkflowControls(
   const latest = show?.versions[0]?.version_number ?? show?.version?.version_number ?? null
 
   const readiness = useQuery({
-    queryKey: READINESS_KEY(id, false),
-    queryFn: () => client.readiness(id, false),
-    enabled: activating && id !== '',
+    queryKey: READINESS_KEY(id, false, latest),
+    queryFn: () => client.readiness(id, false, latest),
+    enabled: activating && id !== '' && latest !== null,
   })
   const required = disclosuresOf(readiness.data)
 
@@ -77,7 +78,7 @@ export function useWorkflowControls(
     onError: (error: unknown) => {
       setProblem(workflowError(error))
       if (isNotReady(error))
-        void queryClient.invalidateQueries({ queryKey: READINESS_KEY(id, false) })
+        void queryClient.invalidateQueries({ queryKey: READINESS_KEY(id, false, latest) })
     },
   })
   const deactivate = useMutation({
@@ -112,7 +113,11 @@ export function useWorkflowControls(
   const isOwner = role === 'owner'
   const paused = state.kind === 'paused'
   const hasVersion = latest !== null
-  const canActivate = isOwner && hasVersion && !paused && show?.active_version !== latest
+  const canActivate =
+    isOwner &&
+    hasVersion &&
+    !paused &&
+    (show?.active_version !== latest || show?.needs_reactivation === true)
   const canDeactivate = isOwner && show?.active_version != null
   const canPause = role !== 'none' && state.kind === 'active'
   const canResumeNow = canResume(state, show?.paused ? show.paused.reason : null, role)
@@ -178,6 +183,10 @@ export function useWorkflowControls(
 
   return {
     canActivate,
+    activateLabel:
+      show?.active_version === latest
+        ? `Activate version ${latest} again`
+        : `Activate version ${latest}`,
     canDeactivate,
     canPause,
     canResume: canResumeNow,

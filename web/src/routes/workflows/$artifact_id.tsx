@@ -34,13 +34,13 @@ function WorkflowRoute() {
   const deputies = useQuery({
     queryKey: DEPUTIES_KEY(id),
     queryFn: () => client.deputies(id),
-    enabled: show !== undefined,
+    enabled: show !== undefined && show.deputy_view !== true,
     retry: false,
   })
   const role: Role =
     show?.owner_user_id && show.owner_user_id === viewer.id
       ? 'owner'
-      : deputies.data?.deputies.some((row) => row.deputy_user_id === viewer.id)
+      : show?.deputy_view || deputies.data?.deputies.some((row) => row.deputy_user_id === viewer.id)
         ? 'deputy'
         : 'none'
   const state = workflowState(show ?? {})
@@ -83,26 +83,42 @@ function WorkflowRoute() {
           },
         ],
         primaryAction: controls.canActivate ? (
-          <IconButton
-            variant="primary"
-            label={`Activate version ${latest}`}
-            onClick={controls.activate}
-          >
-            {`Activate version ${latest}`}
+          <IconButton variant="primary" label={controls.activateLabel} onClick={controls.activate}>
+            {controls.activateLabel}
           </IconButton>
         ) : undefined,
+        menu: [
+          ...(controls.canPause
+            ? [{ label: 'Pause', disabled: controls.busy, onSelect: controls.pause }]
+            : []),
+          ...(controls.canDeactivate
+            ? [{ label: 'Deactivate…', danger: true, onSelect: controls.deactivate }]
+            : []),
+        ],
       })}
       notes={(workflow) => {
         const text = pausedNote(workflow)
-        return text ? (
-          <Note
-            tone="warn"
-            heading="This workflow is paused"
-            action={controls.canResume ? { label: 'Resume', onClick: controls.resume } : undefined}
-          >
-            {text}
-          </Note>
-        ) : null
+        return (
+          <>
+            {text && (
+              <Note
+                tone="warn"
+                heading="This workflow is paused"
+                action={
+                  controls.canResume ? { label: 'Resume', onClick: controls.resume } : undefined
+                }
+              >
+                {text}
+              </Note>
+            )}
+            {workflow.needs_reactivation && !text && (
+              <Note tone="warn" heading="Its authority changed">
+                A consent, a deputy or the owner changed since this version was activated. The owner
+                activates it again before it runs.
+              </Note>
+            )}
+          </>
+        )
       }}
       sections={() => []}
       loading="Loading workflow…"
@@ -119,33 +135,42 @@ function WorkflowRoute() {
           label="Workflow"
           source={{ param: 'tab' }}
           defaultTab="diagram"
-          tabs={[
-            { id: 'diagram', title: 'Diagram', content: <DiagramTab show={show} /> },
-            {
-              id: 'readiness',
-              title: 'Readiness',
-              content: <ReadinessTab api={api} show={show} />,
-            },
-            {
-              id: 'definition',
-              title: 'Definition',
-              content: <DefinitionTab api={api} show={show} />,
-            },
-            {
-              id: 'settings',
-              title: 'Settings',
-              content: (
-                <SettingsTab
-                  api={api}
-                  show={show}
-                  state={state}
-                  role={role}
-                  viewer={viewer}
-                  controls={controls}
-                />
-              ),
-            },
-          ]}
+          tabs={
+            show.deputy_view
+              ? [
+                  {
+                    id: 'readiness',
+                    title: 'Readiness',
+                    content: <ReadinessTab api={api} show={show} reduced />,
+                  },
+                ]
+              : [
+                  { id: 'diagram', title: 'Diagram', content: <DiagramTab show={show} /> },
+                  {
+                    id: 'readiness',
+                    title: 'Readiness',
+                    content: <ReadinessTab api={api} show={show} />,
+                  },
+                  {
+                    id: 'definition',
+                    title: 'Definition',
+                    content: <DefinitionTab api={api} show={show} />,
+                  },
+                  {
+                    id: 'settings',
+                    title: 'Settings',
+                    content: (
+                      <SettingsTab
+                        api={api}
+                        show={show}
+                        state={state}
+                        role={role}
+                        viewer={viewer}
+                      />
+                    ),
+                  },
+                ]
+          }
         />
       )}
       {controls.dialogs}

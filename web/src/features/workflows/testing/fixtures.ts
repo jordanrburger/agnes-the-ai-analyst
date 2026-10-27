@@ -62,6 +62,9 @@ export const SHOW: WorkflowShow = {
   authority_epoch: 1,
   paused: null,
   active_version: 1,
+  active_authority_epoch: 1,
+  needs_reactivation: false,
+  deputy_view: false,
   versions: [
     {
       version_number: 2,

@@ -5,7 +5,7 @@ export const VERSION_KEY = (id: string, version: number | null) =>
   ['workflows', id, 'version', version] as const
 export const OLDER_KEY = (id: string, before: number | null) =>
   ['workflows', id, 'older', before] as const
-export const READINESS_KEY = (id: string, probe: boolean) =>
-  ['workflows', id, 'readiness', probe] as const
+export const READINESS_KEY = (id: string, probe: boolean, version: number | null = null) =>
+  ['workflows', id, 'readiness', probe, version] as const
 export const CONSENTS_KEY = (id: string) => ['workflows', id, 'consents'] as const
 export const DEPUTIES_KEY = (id: string) => ['workflows', id, 'deputies'] as const

@@ -83,6 +83,39 @@ def source_rights(user_id: str, source_id: str, label: str | None = None) -> Rig
     return RightsResult(True, "ok", "", source["id"])
 
 
+def mutating_tool_gap(conn: Any, source_id: str, user_id: str, contract: Any) -> str | None:
+    import sqlalchemy as sa
+
+    if contract.effect != "write" or contract.credential_source == "owner_service":
+        return None
+    if not contract.mcp_tool:
+        return f"{contract.name} names no passthrough tool, so its mutating grant cannot be checked"
+    tools = list(
+        conn.execute(
+            sa.text(
+                "SELECT tool_id FROM tool_registry WHERE source_id = :s AND original_name = :n "
+                "AND enabled AND mode = 'passthrough' ORDER BY tool_id"
+            ),
+            {"s": source_id, "n": contract.mcp_tool},
+        ).scalars()
+    )
+    if not tools:
+        return f"tool {contract.mcp_tool} is not an enabled passthrough tool on that connection"
+    if len(tools) > 1:
+        return f"tool {contract.mcp_tool} is registered more than once on that connection"
+    tool_id = tools[0]
+    granted = conn.execute(
+        sa.text(
+            "SELECT 1 FROM tool_grants g JOIN user_group_members m ON m.group_id = g.group_id "
+            "WHERE g.tool_id = :t AND m.user_id = :u AND COALESCE(g.allow_mutating, FALSE)"
+        ),
+        {"t": tool_id, "u": user_id},
+    ).first()
+    if granted is None:
+        return f"tool {contract.mcp_tool} changes things outside and needs a mutating grant for this person"
+    return None
+
+
 def artifact_rights(user_id: str, artifact_id: str, required: str = "manage") -> RightsResult:
     from app.artifacts.access import at_least, effective_level
     from src.repositories import artifacts_repo

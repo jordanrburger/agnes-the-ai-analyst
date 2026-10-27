@@ -83,4 +83,3 @@ describe('canResume', () => {
     expect(canResume(workflowState({ active_version: 1 }), null, 'owner')).toBe(false)
   })
 })
-

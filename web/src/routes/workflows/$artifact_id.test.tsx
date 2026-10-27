@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { LENDER_ID, WF_ID } from '../../features/workflows/testing/fixtures'
+import { CONSENT, LENDER_ID, SHOW, WF_ID } from '../../features/workflows/testing/fixtures'
 import {
   bodyOf,
   json,
@@ -46,7 +46,7 @@ describe('Workflow detail', () => {
 
   it('activates the latest version only after every disclosure is acknowledged', async () => {
     renderAt(PAGE, {
-      [`POST /api/workflows/${WF_ID}/activate`]: () =>
+      [`POST /api/workflows/${WF_ID}/activation`]: () =>
         json({
           id: 'a-1',
           artifact_id: WF_ID,
@@ -67,11 +67,13 @@ describe('Workflow detail', () => {
     expect(confirm).toBeDisabled()
     fireEvent.click(within(dialog).getByRole('checkbox'))
     await waitFor(() => expect(confirm).toBeEnabled())
+    const asked = requestsTo('GET', `/api/workflows/${WF_ID}/readiness`).map((r) => new URL(r.url))
+    expect(asked.some((url) => url.searchParams.get('version') === '2')).toBe(true)
     fireEvent.click(confirm)
     await waitFor(() =>
-      expect(requestsTo('POST', `/api/workflows/${WF_ID}/activate`)).toHaveLength(1),
+      expect(requestsTo('POST', `/api/workflows/${WF_ID}/activation`)).toHaveLength(1),
     )
-    expect(await bodyOf('POST', `/api/workflows/${WF_ID}/activate`)).toEqual({
+    expect(await bodyOf('POST', `/api/workflows/${WF_ID}/activation`)).toEqual({
       version: 2,
       acknowledged: ['pair-1'],
     })
@@ -91,13 +93,18 @@ describe('Workflow detail', () => {
     expect(screen.queryByRole('button', { name: /Activate version/ })).toBeNull()
   })
 
-  it('lets the person a workflow asks lend their connection, even when they cannot see the rest', async () => {
+  it('lets the person a workflow asks lend their connection and then withdraw it', async () => {
+    let lent = false
+    const own = { ...CONSENT, person_user_id: LENDER_ID, connection_ref: 'slack' }
     renderAt(
       `${PAGE}?tab=settings`,
       {
         [`GET /api/workflows/${WF_ID}/deputies`]: FORBIDDEN,
-        [`GET /api/workflows/${WF_ID}/consents`]: FORBIDDEN,
-        [`POST /api/workflows/${WF_ID}/consents`]: () => json({ id: 'c-2' }, 201),
+        [`GET /api/workflows/${WF_ID}/consents`]: () => json({ data: lent ? [own] : [] }),
+        [`POST /api/workflows/${WF_ID}/consents`]: () => {
+          lent = true
+          return json(own, 201)
+        },
       },
       { id: LENDER_ID, email: 'lender@example.com' },
     )
@@ -112,6 +119,75 @@ describe('Workflow detail', () => {
       operations: ['slack.post_message'],
       succession_allowed: false,
     })
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Lend it…' })).toBeNull())
+    expect(
+      await screen.findByRole('button', { name: /Withdraw the consent of You/ }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Lend it…' })).toBeNull()
+  })
+
+  it('offers activation again when the authority changed under the active version', async () => {
+    renderAt(PAGE, {
+      [`GET /api/workflows/${WF_ID}`]: () =>
+        json({
+          ...SHOW,
+          active_version: 2,
+          active_authority_epoch: 1,
+          authority_epoch: 2,
+          needs_reactivation: true,
+        }),
+    })
+    expect(
+      await screen.findByRole('button', { name: 'Activate version 2 again' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Its authority changed')).toBeInTheDocument()
+  })
+
+  it('shows a deputy only the status, the reduced readiness and the pause controls', async () => {
+    renderAt(
+      PAGE,
+      {
+        [`GET /api/workflows/${WF_ID}`]: () =>
+          json({
+            ...SHOW,
+            deputy_view: true,
+            versions: [],
+            version: null,
+            paused: { at: '2026-10-20T09:00:00Z', reason: 'owner_request' },
+          }),
+        [`GET /api/workflows/${WF_ID}/readiness`]: () =>
+          json({
+            artifact_id: WF_ID,
+            version_number: 1,
+            digest: null,
+            ready: false,
+            authority_epoch: 1,
+            checks: [
+              {
+                code: 'agent_missing',
+                status: 'red',
+                kind: 'local',
+                message: '',
+                path: '',
+                subject: null,
+              },
+            ],
+            disclosure: { acknowledgements_required: [], blocked: [] },
+            duration_ms: 3,
+            probed_connections: 0,
+          }),
+        [`GET /api/workflows/${WF_ID}/deputies`]: () => json({ detail: 'x' }, 404),
+        [`POST /api/workflows/${WF_ID}/resume`]: () =>
+          json({ paused: false, changed: true, by: 'deputy' }),
+      },
+      { id: 'u-dep', email: 'dana@example.com' },
+    )
+    expect(await screen.findByText('Agent missing')).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Definition' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Check connections' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Activate version/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+    await waitFor(() =>
+      expect(requestsTo('POST', `/api/workflows/${WF_ID}/resume`)).toHaveLength(1),
+    )
   })
 })

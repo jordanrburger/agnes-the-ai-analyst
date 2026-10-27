@@ -779,13 +779,17 @@ def _data_app_denied(slug: str, user: dict[str, Any]) -> str | None:
 
 
 def _workflow_readable(artifact_id: str, user: dict[str, Any]) -> bool:
+    from datetime import UTC, datetime
+
     from app.artifacts.access import effective_level
-    from src.repositories import artifacts_repo, workflows_repo
+    from src.repositories import artifacts_repo, workflow_authority_repo, workflows_repo
 
     artifact = artifacts_repo().get(artifact_id)
-    if artifact is None or effective_level(user, artifact) is None:
+    if artifact is None or workflows_repo().get(artifact_id) is None:
         return False
-    return workflows_repo().get(artifact_id) is not None
+    if effective_level(user, artifact) is not None:
+        return True
+    return workflow_authority_repo().is_active_deputy(artifact_id, str(user["id"]), datetime.now(UTC))
 
 
 def _chat_channel_member(channel_id: str, user: dict[str, Any]) -> bool:

@@ -48,7 +48,7 @@ export function workflowColumns(viewer: Viewer): Column<WorkflowListItem>[] {
       ),
     },
     { id: 'owner', header: 'Owner', cell: (row) => ownerOf(row, viewer) },
-    { id: 'state', header: 'State', cell: (row) => <StatusMark {...workflowState(row)} /> },
+    { id: 'state', header: 'State', cell: (row) => <StatusMark {...workflowState(row)} quiet /> },
     { id: 'version', header: 'Version', cell: (row) => versionText(row) },
     { id: 'updated', header: 'Last changed', cell: (row) => <Timestamp value={row.updated_at} /> },
   ]

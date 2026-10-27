@@ -155,10 +155,10 @@ export function ConsentsSection({
         ))}
         {!hidden && (
           <IndexBody
-          columns={columns}
-          rows={consents.data}
-          rowKey={(row) => row.id}
-          state={
+            columns={columns}
+            rows={consents.data}
+            rowKey={(row) => row.id}
+            state={
               consents.isPending
                 ? 'loading'
                 : consents.isError
@@ -167,12 +167,12 @@ export function ConsentsSection({
                     ? 'empty'
                     : 'ready'
             }
-          messages={{
-            loading: 'Loading consents…',
-            empty: 'Nobody lends a connection to this workflow.',
-            failed: consents.error ? workflowError(consents.error) : undefined,
-          }}
-        />
+            messages={{
+              loading: 'Loading consents…',
+              empty: 'Nobody lends a connection to this workflow.',
+              failed: consents.error ? workflowError(consents.error) : undefined,
+            }}
+          />
         )}
       </div>
       <ConfirmAction

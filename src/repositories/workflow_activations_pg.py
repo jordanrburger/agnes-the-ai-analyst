@@ -65,6 +65,16 @@ class WorkflowActivationsPgRepository:
                 raise NotEligible("only the workflow's owner activates it")
             if int(workflow["authority_epoch"]) != expected_epoch:
                 raise EpochMismatch("the authority epoch moved since the readiness check")
+            for pinned in (pins or {}).get("consents") or []:
+                still = conn.execute(
+                    sa.text(
+                        "SELECT 1 FROM workflow_consents WHERE id = :id AND revoked_at IS NULL "
+                        "AND (expires_at IS NULL OR expires_at > clock_timestamp())"
+                    ),
+                    {"id": pinned["consent_id"]},
+                ).first()
+                if still is None:
+                    raise ActivationConflict("a consent this activation depends on has ended")
             version = (
                 conn.execute(
                     sa.text("SELECT digest FROM workflow_versions WHERE artifact_id = :id AND version_number = :n"),

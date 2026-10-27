@@ -167,7 +167,13 @@ repositories already enforce.
    again. `workflow_cursors` keeps a monotonic observation cursor per
    `(workflow, source, scope)`.
 9. **Action contracts** as above, fingerprinted per saved version.
-10. **Disclosure.** The validator reports which source and destination
+10. **Reduced view.** A deputy who cannot open the workflow as an Artifact gets only the verdict and the check codes from the readiness check, and no consent list.
+
+**Mutating tools.** For a write contract, readiness, `authorize_operation` and the claim require that the credential subject holds the mutating grant of the passthrough tool the contract maps to (the registry tool whose name matches the contract); a tool not in the registry is not checked.
+
+**Pinned consents.** Activation re-checks, under the workflow lock, that every consent it pins is still live (`clock_timestamp()`). Readiness compares a consent's output restriction with the definition's fixed destination values.
+
+**Disclosure.** The validator reports which source and destination
     pairs a definition connects. The one supported pair is a Linear project to a
     Slack channel, which needs the owner's acknowledgement recorded at
     activation; any other pair is reported as blocked. Provenance labels through
@@ -200,8 +206,8 @@ An operation that needs both takes the workflow lock first and the root-run lock
 | Surface | What it does |
 |---|---|
 | `GET /api/workflows/{id}/readiness`, `agnes workflow readiness`, `workflow_readiness` | The readiness check (owner, deputies; an agent only inside its intersection and without live probes) |
-| `POST .../activate`, `agnes workflow activate`, `workflow_activate` | Activates a version (the owner, as a person with their own session or token; never a chat or agent credential) |
-| `POST .../deactivate`, `POST .../pause`, `POST .../resume` | Retire the activation; pause; resume (owner, or a deputy for pauses the owner or a failure limit set) |
+| `POST .../activation`, `agnes workflow activate`, `workflow_activate` | Activates a version (the owner, as a person with their own session or token; never a chat or agent credential) |
+| `DELETE .../activation`, `POST .../pause`, `POST .../resume` | Retire the activation; pause; resume (owner, or a deputy for pauses the owner or a failure limit set) |
 | `GET`/`POST .../consents`, `DELETE .../consents/{id}` | List, lend your own connection, withdraw |
 | `GET .../deputies`, `PUT`/`DELETE .../deputies/{user}` | Name a deputy until an end date, end the grant, read what deputies did |
 | `POST .../handover` | The owner hands the workflow to another person |

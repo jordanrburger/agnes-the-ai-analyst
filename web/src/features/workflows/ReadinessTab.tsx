@@ -10,7 +10,7 @@ import { READINESS_KEY } from './keys'
 import { checkStats, checkStatus, checkTitle, plural } from './present'
 import type { WorkflowCheck, WorkflowShow } from './types'
 
-const COLUMNS: Column<WorkflowCheck>[] = [
+const ALL_COLUMNS: Column<WorkflowCheck>[] = [
   { id: 'check', header: 'Check', cell: (check) => checkTitle(check) },
   {
     id: 'status',
@@ -25,7 +25,17 @@ const COLUMNS: Column<WorkflowCheck>[] = [
   },
 ]
 
-export function ReadinessTab({ api, show }: { api: ApiClient; show: WorkflowShow }) {
+const REDUCED_COLUMNS = ALL_COLUMNS.filter((column) => column.id !== 'detail')
+
+export function ReadinessTab({
+  api,
+  show,
+  reduced = false,
+}: {
+  api: ApiClient
+  show: WorkflowShow
+  reduced?: boolean
+}) {
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
   const id = show.artifact_id
@@ -86,15 +96,17 @@ export function ReadinessTab({ api, show }: { api: ApiClient; show: WorkflowShow
         }
         actions={
           <>
-            <Button
-              type="button"
-              variant="secondary"
-              size="small"
-              disabled={probed.isFetching}
-              onClick={() => (live ? void probed.refetch() : setLive(true))}
-            >
-              {probed.isFetching ? 'Asking the connections…' : 'Check connections'}
-            </Button>
+            {!reduced && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                disabled={probed.isFetching}
+                onClick={() => (live ? void probed.refetch() : setLive(true))}
+              >
+                {probed.isFetching ? 'Asking the connections…' : 'Check connections'}
+              </Button>
+            )}
             <Button type="button" variant="invisible" size="small" onClick={recheck}>
               Check again
             </Button>
@@ -102,7 +114,7 @@ export function ReadinessTab({ api, show }: { api: ApiClient; show: WorkflowShow
         }
       >
         <IndexBody
-          columns={COLUMNS}
+          columns={reduced ? REDUCED_COLUMNS : ALL_COLUMNS}
           rows={report ? checks : undefined}
           rowKey={(check) => `${check.code}:${check.subject ?? ''}:${check.path}`}
           state={pending ? 'loading' : error ? 'failed' : checks.length === 0 ? 'empty' : 'ready'}

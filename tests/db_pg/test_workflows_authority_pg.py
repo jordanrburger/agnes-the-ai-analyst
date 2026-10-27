@@ -63,6 +63,27 @@ def _seed_world() -> None:
     agents_repo().create(id="wfa-agent", owner_user_id=OWNER, name="Reviewer", slug="linear-reviewer", status="ready")
     for source_id, name in (("src-linear", "Linear"), ("src-slack", "Slack")):
         mcp_sources_repo().upsert(id=source_id, name=name, transport="http", url=f"https://{source_id}.example.com/mcp")
+    from src.repositories import workflows_repo
+
+    with workflows_repo().engine.begin() as conn:
+        for tool_id, source_id, tool_name in (
+            ("t-slack", "src-slack", "slack_send_message"),
+            ("t-comment", "src-linear", "save_comment"),
+        ):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO tool_registry (tool_id, source_id, original_name, exposed_name, mode, mutating) "
+                    "VALUES (:t, :s, :n, :n, 'passthrough', TRUE)"
+                ),
+                {"t": tool_id, "s": source_id, "n": tool_name},
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO tool_grants (tool_id, group_id, allow_mutating) "
+                    "SELECT :t, id, TRUE FROM user_groups WHERE name = :n"
+                ),
+                {"t": tool_id, "n": SYSTEM_EVERYONE_GROUP},
+            )
 
 
 @pytest.fixture
@@ -75,12 +96,13 @@ def world(state_backend, pg_engine, switch):
 
 
 class Prober:
-    def __init__(self, hook=None, delay: float = 0.0):
+    def __init__(self, hook=None, delay: float = 0.0, yields: bool = False):
         self.calls: list[tuple[str, str]] = []
         self.running = 0
         self.peak = 0
         self.hook = hook
         self.delay = delay
+        self.yields = yields
 
     async def __call__(self, source, user_id):
         self.calls.append((source["name"], user_id))
@@ -89,8 +111,8 @@ class Prober:
         try:
             if self.hook:
                 self.hook()
-            if self.delay:
-                await asyncio.sleep(self.delay)
+            if self.yields:
+                await asyncio.sleep(0)
             return ProbeResult("ok")
         finally:
             self.running -= 1
@@ -244,7 +266,7 @@ def test_step_profiles_that_cannot_be_enforced_are_rejected(monkeypatch):
 
 def test_probes_are_bounded_and_an_unknown_answer_blocks_activation(world, monkeypatch):
     aid = _save(world)
-    slow = Prober(delay=0.05)
+    slow = Prober(delay=0.0, yields=True)
     monkeypatch.setattr(readiness_mod, "PROBE_CONCURRENCY", 1)
     readiness(aid, 1, prober=slow)
     assert slow.peak == 1 and len(slow.calls) == 2
@@ -257,7 +279,7 @@ def test_probes_are_bounded_and_an_unknown_answer_blocks_activation(world, monke
     assert [name for name, _ in fresh.calls] == ["Slack"]
 
     async def hangs(source, user_id):
-        await asyncio.sleep(30)
+        await asyncio.Event().wait()
 
     monkeypatch.setattr(readiness_mod, "PROBE_TIMEOUT_S", 0.1)
     report = readiness(aid, 1, acknowledged=_acks(aid, fresh), prober=hangs)
@@ -595,7 +617,7 @@ def test_every_authority_route_answers_404_while_the_switch_is_off(api, switch):
     switch["on"] = False
     for method, path, body in (
         ("get", "/api/workflows/x/readiness", None),
-        ("post", "/api/workflows/x/activate", {}),
+        ("post", "/api/workflows/x/activation", {}),
         ("post", "/api/workflows/x/resume", {}),
         ("get", "/api/workflows/x/consents", None),
         ("post", "/api/workflows/x/consents", {"connection": "c", "operations": ["o"]}),
@@ -619,11 +641,11 @@ def test_the_owner_activates_over_http_and_everyone_else_is_refused(api, switch,
     report = c.get(f"{path}/readiness", headers=owner).json()
     assert report["ready"] is False
     pair = report["disclosure"]["acknowledgements_required"][0]["pair_id"]
-    blocked = c.post(f"{path}/activate", json={}, headers=owner)
+    blocked = c.post(f"{path}/activation", json={}, headers=owner)
     assert (blocked.status_code, blocked.json()["detail"]["error"]) == (422, "not_ready")
 
-    assert c.post(f"{path}/activate", json={}, headers=api.tokens[STRANGER]).status_code == 404
-    done = c.post(f"{path}/activate", json={"acknowledged": [pair]}, headers=owner)
+    assert c.post(f"{path}/activation", json={}, headers=api.tokens[STRANGER]).status_code == 404
+    done = c.post(f"{path}/activation", json={"acknowledged": [pair]}, headers=owner)
     assert done.status_code == 200 and done.json()["state"] == "active", done.text
 
     until = (datetime.now(UTC) + timedelta(days=2)).isoformat()
@@ -634,10 +656,10 @@ def test_the_owner_activates_over_http_and_everyone_else_is_refused(api, switch,
     )
     paused = c.post(f"{path}/pause", headers=api.tokens[DEPUTY])
     assert paused.status_code == 200 and paused.json()["by"] == "deputy"
-    assert c.post(f"{path}/activate", json={}, headers=api.tokens[DEPUTY]).status_code in (403, 404)
+    assert c.post(f"{path}/activation", json={}, headers=api.tokens[DEPUTY]).status_code in (403, 404)
     seen = c.get(f"{path}/deputies", headers=owner).json()
     assert [e["action"] for e in seen["events"]] == ["pause"]
-    assert c.delete(f"{path}/deputies/{DEPUTY}", headers=owner).json() == {"removed": True}
+    assert c.delete(f"{path}/deputies/{DEPUTY}", headers=owner).status_code == 204
     assert c.post(f"{path}/resume", headers=api.tokens[DEPUTY]).status_code in (403, 404)
     assert c.post(f"{path}/resume", headers=owner).json()["changed"] is True
 
@@ -683,7 +705,7 @@ def test_a_chat_scope_credential_cannot_activate_or_consent(api, switch):
     path = f"/api/workflows/{made.json()['artifact_id']}"
     sandbox = _auth(create_access_token(OWNER, f"{OWNER}@example.com", extra_claims={"scope": "chat"}))
     for method, suffix, body in (
-        ("post", "/activate", {}),
+        ("post", "/activation", {}),
         ("post", "/consents", {"connection": "slack", "operations": ["slack.post_message"]}),
         ("post", "/handover", {"new_owner_user_id": LENDER}),
         ("put", f"/deputies/{DEPUTY}", {"ends_at": "2030-01-01T00:00:00Z"}),
@@ -930,15 +952,12 @@ def test_a_deputy_request_that_waits_behind_a_handover_does_not_recreate_the_gra
 
 
 def test_a_deputy_whose_grant_ends_while_their_pause_waits_cannot_pause(world):
-    import time
-
     from src.repositories import workflows_repo
 
     aid = _save(world)
     operators.set_deputy(
         owner_user_id=OWNER, artifact_id=aid, deputy_user_id=DEPUTY, ends_at=datetime.now(UTC) + timedelta(days=1)
     )
-    _sql(world, "UPDATE workflow_deputies SET ends_at = CURRENT_TIMESTAMP + interval '2 seconds'")
     outcome: list[BaseException] = []
 
     def pause():
@@ -952,7 +971,7 @@ def test_a_deputy_whose_grant_ends_while_their_pause_waits_cannot_pause(world):
         lock_workflow(holder, aid)
         worker.start()
         _wait_until_waiting_on(world.engine, WORKFLOW_LOCK_CLASS, aid)
-        time.sleep(2.3)
+        holder.execute(sa.text("UPDATE workflow_deputies SET ends_at = clock_timestamp() - interval '1 second'"))
     worker.join(15)
     assert len(outcome) == 1 and isinstance(outcome[0], E.NotEligible)
     assert workflows_repo().get(aid)["paused_at"] is None
@@ -1068,7 +1087,7 @@ def test_restrict_only_actions_still_work_with_the_switch_off(api, switch):
     switch["on"] = False
     path = f"/api/workflows/{aid}"
     assert c.post(f"{path}/pause", headers=owner).status_code == 200
-    assert c.post(f"{path}/deactivate", headers=owner).status_code == 200
+    assert c.delete(f"{path}/activation", headers=owner).status_code == 204
     assert c.delete(f"{path}/consents/none", headers=owner).status_code == 404
     assert c.delete(f"{path}/consents/none", headers=owner).json()["detail"]["error"] == "consent_not_found"
     assert c.post(f"{path}/resume", headers=owner).json()["detail"]["error"] == "feature_disabled"
@@ -1193,3 +1212,163 @@ def test_a_trashed_artifact_denies_the_claim_even_with_a_manage_grant(world):
             dispatch.claim_attempt(
                 _plan_slack(run, f"trashed{index}", contract_name="artifact.update")["id"], worker="w1"
             )
+
+
+def test_a_consent_that_expires_during_the_check_stops_the_activation(world):
+    aid = _save(world, consent=True)
+    _grant(aid)
+    acks = _acks(aid, Prober())
+    expiring = Prober(
+        hook=lambda: _sql(
+            world, "UPDATE workflow_consents SET expires_at = :t", t=datetime.now(UTC) - timedelta(seconds=1)
+        )
+    )
+    with pytest.raises(E.ActivationConflict):
+        act.activate(user_id=OWNER, artifact_id=aid, version_number=1, acknowledged=acks, prober=expiring)
+
+
+def test_a_narrow_consent_must_cover_the_fixed_destination_even_when_the_definition_lists_no_outputs(world):
+    raw = _definition(consent=True)
+    del raw["consents"][0]["outputs"]
+    aid = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=raw, artifacts_service=world.svc)[
+        "artifact_id"
+    ]
+    _grant(aid, outputs={"channel": ["#alerts"]})
+    codes = {
+        c.code
+        for c in readiness(aid, 1, acknowledged=_acks(aid, Prober()), prober=Prober()).checks
+        if c.status == "red"
+    }
+    assert codes == {"consent_outputs"}
+
+
+def test_readiness_with_json_exits_nonzero_when_not_ready(monkeypatch):
+    import click
+    import typer
+
+    from cli.commands import workflow_authority as cli
+
+    body = {
+        "ready": False,
+        "version_number": 1,
+        "digest": "d",
+        "duration_ms": 1,
+        "checks": [],
+        "disclosure": {"acknowledgements_required": [], "blocked": []},
+    }
+    monkeypatch.setattr(cli, "api_get", lambda *a, **k: SimpleNamespace(status_code=200, json=lambda: body))
+    with pytest.raises((typer.Exit, click.exceptions.Exit)) as stopped:
+        cli.workflow_readiness(artifact_id="x", version=None, no_probe=True, acknowledge=[], as_json=True)
+    assert stopped.value.exit_code == 1
+
+
+def test_a_deputy_who_cannot_open_the_workflow_sees_only_the_verdict(api, switch, monkeypatch):
+    monkeypatch.setattr(readiness_mod, "default_prober", Prober())
+    c, owner, deputy = api.client, api.tokens[OWNER], api.tokens[DEPUTY]
+    aid = c.post("/api/workflows", json={"definition": _definition()}, headers=owner).json()["artifact_id"]
+    until = (datetime.now(UTC) + timedelta(days=2)).isoformat()
+    assert c.put(f"/api/workflows/{aid}/deputies/{DEPUTY}", json={"ends_at": until}, headers=owner).status_code == 200
+    seen = c.get(f"/api/workflows/{aid}/readiness", headers=deputy)
+    assert seen.status_code == 200
+    body = seen.json()
+    assert body["digest"] is None and body["disclosure"] == {"acknowledgements_required": [], "blocked": []}
+    assert all(check["message"] == "" and check["path"] == "" for check in body["checks"])
+    assert c.get(f"/api/workflows/{aid}/consents", headers=deputy).status_code == 404
+    assert c.get(f"/api/workflows/{aid}/readiness", headers=owner).json()["digest"]
+
+
+def test_a_write_needs_the_mutating_tool_grant_in_readiness_authorize_and_claim(world):
+    from src.repositories import workflow_dispatch_repo
+
+    _sql(world, "UPDATE tool_grants SET allow_mutating = FALSE WHERE tool_id = 't-slack'")
+    aid = _save(world)
+    prober = Prober()
+    report = readiness(aid, 1, acknowledged=_acks(aid, prober), prober=prober)
+    assert "mutating_tool_not_granted" in {c.code for c in report.checks if c.status == "red"}
+
+    _sql(world, "UPDATE tool_grants SET allow_mutating = TRUE WHERE tool_id = 't-slack'")
+    run = _run(_activate(aid))
+    op = Operation(run["id"], **SLACK_OP)
+    assert authorize_operation(op).allowed
+    invocation = _plan_slack(run, "post", credential_subject_user_id=OWNER)
+    _sql(world, "UPDATE tool_grants SET allow_mutating = FALSE WHERE tool_id = 't-slack'")
+    assert authorize_operation(op).code == "mutating_tool_not_granted"
+    with pytest.raises(E.AuthorityRevoked):
+        workflow_dispatch_repo().claim_attempt(invocation["id"], worker="w1")
+    _sql(world, "UPDATE tool_grants SET allow_mutating = TRUE WHERE tool_id = 't-slack'")
+    assert workflow_dispatch_repo().claim_attempt(invocation["id"], worker="w1")
+
+    _sql(world, "DELETE FROM tool_grants WHERE tool_id = 't-slack'")
+    _sql(world, "DELETE FROM tool_registry WHERE tool_id = 't-slack'")
+    assert authorize_operation(op).code == "mutating_tool_not_granted"
+
+
+def test_the_mutating_tool_must_be_one_enabled_passthrough_row_found_by_its_original_name(world):
+    aid = _save(world)
+    prober = Prober()
+
+    def red() -> set[str]:
+        report = readiness(aid, 1, acknowledged=_acks(aid, prober), prober=prober)
+        return {c.code for c in report.checks if c.status == "red"}
+
+    assert red() == set()
+    _sql(world, "UPDATE tool_registry SET enabled = FALSE WHERE tool_id = 't-slack'")
+    assert red() == {"mutating_tool_not_granted"}
+    _sql(world, "UPDATE tool_registry SET enabled = TRUE, mode = 'materialize' WHERE tool_id = 't-slack'")
+    assert red() == {"mutating_tool_not_granted"}
+    _sql(world, "UPDATE tool_registry SET mode = 'passthrough' WHERE tool_id = 't-slack'")
+    assert red() == set()
+
+    _sql(
+        world,
+        "UPDATE tool_registry SET original_name = 'other', exposed_name = 'slack_send_message' WHERE tool_id = 't-slack'",
+    )
+    assert red() == {"mutating_tool_not_granted"}
+    _sql(world, "UPDATE tool_registry SET original_name = 'slack_send_message' WHERE tool_id = 't-slack'")
+    _sql(
+        world,
+        "INSERT INTO tool_registry (tool_id, source_id, original_name, exposed_name, mode, mutating) "
+        "VALUES ('t-twin', 'src-slack', 'slack_send_message', 'twin', 'passthrough', TRUE)",
+    )
+    assert red() == {"mutating_tool_not_granted"}
+
+
+def test_a_deputy_sees_the_workflow_reduced_and_a_lender_only_their_own_consent(api, switch, monkeypatch):
+    monkeypatch.setattr(readiness_mod, "default_prober", Prober())
+    c, owner = api.client, api.tokens[OWNER]
+    aid = c.post("/api/workflows", json={"definition": _definition(consent=True)}, headers=owner).json()["artifact_id"]
+    path = f"/api/workflows/{aid}"
+    until = (datetime.now(UTC) + timedelta(days=2)).isoformat()
+    assert c.put(f"{path}/deputies/{DEPUTY}", json={"ends_at": until}, headers=owner).status_code == 200
+
+    deputy = api.tokens[DEPUTY]
+    assert [row["artifact_id"] for row in c.get("/api/workflows", headers=deputy).json()["data"]] == [aid]
+    assert c.get("/api/workflows", headers=api.tokens[STRANGER]).json()["data"] == []
+    seen = c.get(path, headers=deputy).json()
+    assert seen["deputy_view"] is True and seen["version"] is None and seen["versions"] == []
+    assert c.get(path, headers=api.tokens[STRANGER]).status_code == 404
+
+    c.patch(f"/api/artifacts/{aid}", json={"instance_audience": "everyone"}, headers=owner)
+    _grant(aid)
+    mine = c.get(f"{path}/consents", headers=api.tokens[LENDER])
+    assert mine.status_code == 200 and [row["person_user_id"] for row in mine.json()["data"]] == [LENDER]
+    assert c.get(f"{path}/consents", headers=api.tokens[STRANGER]).json()["data"] == []
+    assert len(c.get(f"{path}/consents", headers=owner).json()["data"]) == 1
+
+
+def test_a_changed_authority_epoch_asks_for_a_new_activation(api, switch, monkeypatch):
+    monkeypatch.setattr(readiness_mod, "default_prober", Prober())
+    c, owner = api.client, api.tokens[OWNER]
+    aid = c.post("/api/workflows", json={"definition": _definition()}, headers=owner).json()["artifact_id"]
+    path = f"/api/workflows/{aid}"
+    pair = c.get(f"{path}/readiness", headers=owner).json()["disclosure"]["acknowledgements_required"][0]["pair_id"]
+    assert c.post(f"{path}/activation", json={"acknowledged": [pair]}, headers=owner).status_code == 200
+    first = c.get(path, headers=owner).json()
+    assert first["needs_reactivation"] is False and first["active_authority_epoch"] == first["authority_epoch"]
+    from src.repositories import workflows_repo
+
+    with workflows_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE workflows SET authority_epoch = authority_epoch + 1 WHERE artifact_id = :a"), {"a": aid}
+        )
+    assert c.get(path, headers=owner).json()["needs_reactivation"] is True

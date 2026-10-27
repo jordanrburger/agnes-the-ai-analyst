@@ -311,9 +311,14 @@ def show_workflow(
 
 
 def list_workflows(user: Any, limit: int = 200) -> list[dict[str, Any]]:
-    from app.artifacts.access import effective_level
-    from src.repositories import artifacts_repo, workflows_repo
+    from datetime import UTC, datetime
 
+    from app.artifacts.access import effective_level, human_id
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from src.repositories import artifacts_repo, workflow_authority_repo, workflows_repo
+
+    person = None if isinstance(user, PRINCIPAL_TYPES) else human_id(user)
+    deputy_of = workflow_authority_repo().deputy_artifact_ids(person, datetime.now(UTC)) if person else set()
     out: list[dict[str, Any]] = []
     page = 200
     offset = 0
@@ -323,7 +328,7 @@ def list_workflows(user: Any, limit: int = 200) -> list[dict[str, Any]]:
             break
         for row in rows:
             artifact = artifacts_repo().get(row["artifact_id"])
-            if artifact is None or effective_level(user, artifact) is None:
+            if artifact is None or (effective_level(user, artifact) is None and row["artifact_id"] not in deputy_of):
                 continue
             out.append(
                 {

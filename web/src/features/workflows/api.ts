@@ -39,26 +39,31 @@ export function workflowsApi(api: ApiClient) {
     readiness: (
       id: string,
       probe: boolean,
+      version: number | null = null,
       acknowledged: string[] = [],
     ): Promise<WorkflowReadiness> =>
       unwrap(
         api.GET('/api/workflows/{artifact_id}/readiness', {
           params: {
             path: { artifact_id: id },
-            query: { probe, ...(acknowledged.length > 0 ? { acknowledged } : {}) },
+            query: {
+              probe,
+              ...(version ? { version } : {}),
+              ...(acknowledged.length > 0 ? { acknowledged } : {}),
+            },
           },
         }),
       ),
     activate: (id: string, version: number, acknowledged: string[]): Promise<WorkflowActivation> =>
       unwrap(
-        api.POST('/api/workflows/{artifact_id}/activate', {
+        api.POST('/api/workflows/{artifact_id}/activation', {
           params: { path: { artifact_id: id } },
           body: { version, acknowledged },
         }),
       ),
     deactivate: (id: string) =>
       unwrap(
-        api.POST('/api/workflows/{artifact_id}/deactivate', {
+        api.DELETE('/api/workflows/{artifact_id}/activation', {
           params: { path: { artifact_id: id } },
         }),
       ),
