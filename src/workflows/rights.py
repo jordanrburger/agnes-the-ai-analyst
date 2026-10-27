@@ -42,7 +42,12 @@ def resolve_connection(value: str) -> dict[str, Any] | None:
     from src.repositories import mcp_sources_repo
 
     repo = mcp_sources_repo()
-    return repo.get(value) or repo.get_by_name(value)
+    found = repo.get(value) or repo.get_by_name(value)
+    if found is not None:
+        return found
+    wanted = norm_connection(value)
+    folded = [row for row in repo.list_all() if norm_connection(row.get("name") or "") == wanted]
+    return folded[0] if len(folded) == 1 else None
 
 
 def find_connection(name: str) -> dict[str, Any] | None:

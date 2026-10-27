@@ -34,6 +34,7 @@ def test_a_connection_value_is_an_id_first_then_an_exact_name(sources):
     assert rights.find_connection("slack")["id"] == "s-ok"
     assert rights.find_connection("Slack")["id"] == "s-broken"
     assert rights.find_connection("SLACK") is None
+    assert rights.find_connection("LINEAR")["id"] == "lin-1"
 
 
 def test_readiness_and_the_executor_resolve_a_binding_to_the_same_source(sources):

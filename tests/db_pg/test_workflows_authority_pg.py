@@ -61,7 +61,7 @@ def _seed_world() -> None:
         users_repo().create(id=uid, email=f"{uid}@example.com", name=uid)
         user_group_members_repo().add_member(uid, everyone["id"], source="system_seed")
     agents_repo().create(id="wfa-agent", owner_user_id=OWNER, name="Reviewer", slug="linear-reviewer", status="ready")
-    for source_id, name in (("src-linear", "linear"), ("src-slack", "slack")):
+    for source_id, name in (("src-linear", "Linear"), ("src-slack", "Slack")):
         mcp_sources_repo().upsert(id=source_id, name=name, transport="http", url=f"https://{source_id}.example.com/mcp")
     from src.repositories import workflows_repo
 

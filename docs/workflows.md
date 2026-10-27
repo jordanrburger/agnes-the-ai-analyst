@@ -54,7 +54,7 @@ Serverless Workflow 1.0 so import and export can follow.
 | `workflow`, `goal` | The name and the one sentence the workflow always heads for |
 | `trigger` | `manual`, or `schedule: every <N>m\|h` (at least 15 minutes) or `cron <5 fields>` |
 | `bindings` | Named links to an `agent`, `person`, `slack_channel`, `linear_project`, `linear_issue`, `email`, `phone`, `artifact` or `connection` |
-| `bindings` of kind `connection` | A binding named after the provider (`linear`, `slack`) holds a connection's id or its exact, case-sensitive name; the id wins. Readiness and the executor resolve it the same way |
+| `bindings` of kind `connection` | A binding named after the provider (`linear`, `slack`) holds a connection's id or its name; the id wins, then an exact name, then a name that differs only by case when exactly one source matches. Readiness and the executor resolve it the same way |
 | `consents` | Permissions other people give the workflow to use their own connection |
 | `budget` | `usd`, `tokens`, `minutes` for the whole run, nested runs included |
 | `do` | An ordered list of `{name: body}` steps; names are unique and become references |
