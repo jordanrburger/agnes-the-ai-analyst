@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import json
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
 from src.chat_channels import contributions as cc
 from src.chat_channels.guard_rail_classifier import ClassifierUnavailable, UseRequest, classify
+from src.repositories.collaborative_sessions_pg import QUESTION_ALLOWED as QUESTION_ALLOWED_STATUS
 from src.repositories.collaborative_sessions_pg import QUESTION_REFUSED as QUESTION_REFUSED_STATUS
 from src.request_memo import memoized
 
@@ -25,6 +28,10 @@ CODE_REFUSED = "contribution_guard_rail"
 CODE_UNAVAILABLE = "guard_rail_classifier_unavailable"
 NOTE_QUESTION = "guard_rail_question"
 DECIDED_BY_CLASSIFIER = "classifier"
+DECIDED_BY_STORED_ALLOW = "classifier_allow"
+STORED_ALLOWS_MAX = 50
+LENDER_WORKERS_MAX = 8
+ENGINE_STORED_ALLOW = "stored_allow"
 MODEL_VALUE_MAX_CHARS = 6000
 
 
@@ -125,6 +132,31 @@ def request_summary(tool: str, arguments: dict | None) -> str:
     return f"{tool} {text}"[:SUMMARY_MAX_CHARS]
 
 
+def _stored_allows(channel_id: str, lender_id: str) -> list[dict]:
+    from src.repositories.collaborative_sessions_pg import QUESTION_ALLOWED
+
+    rows = cc._repo().list_questions(
+        channel_id,
+        lender_user_id=lender_id,
+        statuses=(QUESTION_ALLOWED,),
+        limit=STORED_ALLOWS_MAX,
+        include_decided=True,
+        stored_allows=True,
+    )
+    return [
+        {
+            "decision": DECISION_ALLOW,
+            "key": (row.get("request") or {}).get("precedent_key") or (row.get("request") or {}).get("tool"),
+            "arguments_hash": (row.get("request") or {}).get("arguments_hash"),
+            "rails_hash": (row.get("request") or {}).get("rails_hash"),
+            "decided_by": DECIDED_BY_STORED_ALLOW,
+            "asking_message": (row.get("request") or {}).get("asking_message"),
+            "asker_user_id": row.get("asker_user_id"),
+        }
+        for row in rows
+    ]
+
+
 def _precedents(channel_id: str, lender_id: str) -> list[dict]:
     from src.repositories.collaborative_sessions_pg import QUESTION_ALLOWED, QUESTION_REFUSED
 
@@ -172,8 +204,11 @@ def _exact_precedent(
             continue
         if mutating and p["decision"] == DECISION_ALLOW and p.get("asker_user_id") != asker_user_id:
             continue
+        decided_by = p.get("decided_by")
+        if decided_by == DECIDED_BY_STORED_ALLOW and p.get("asker_user_id") != asker_user_id:
+            continue
         if (
-            p.get("decided_by") == DECIDED_BY_CLASSIFIER
+            decided_by in (DECIDED_BY_CLASSIFIER, DECIDED_BY_STORED_ALLOW)
             and (p.get("asking_message") or "") != asking_message[:SUMMARY_MAX_CHARS]
         ):
             continue
@@ -283,7 +318,7 @@ def decide(
     rails_digest = rails_hash(rails)
     key = precedent_key or tool
     match = _exact_precedent(
-        precedents,
+        precedents + _stored_allows(channel["id"], lender_id),
         key,
         args_digest,
         rails_digest,
@@ -292,13 +327,19 @@ def decide(
         asking_message=asking_message,
     )
     if match is not None:
-        who = (
-            "The decision function refused"
-            if match.get("decided_by") == DECIDED_BY_CLASSIFIER
-            else f"{r.contributor_name} answered"
-        )
+        stored = match.get("decided_by") == DECIDED_BY_STORED_ALLOW
+        if stored:
+            who = "The decision function allowed"
+        elif match.get("decided_by") == DECIDED_BY_CLASSIFIER:
+            who = "The decision function refused"
+        else:
+            who = f"{r.contributor_name} answered"
         verdict = Verdict(
-            match["decision"], f"{who} this exact request before: {match['decision']}.", engine="precedent"
+            match["decision"],
+            f"{who} this exact request before in this session: {match['decision']}."
+            if stored
+            else f"{who} this exact request before: {match['decision']}.",
+            engine=ENGINE_STORED_ALLOW if stored else "precedent",
         )
         if match["decision"] == DECISION_ALLOW:
             return verdict
@@ -339,6 +380,33 @@ def decide(
         ) from exc
     reason = cc._clean(decision.reason)[:REASON_MAX_CHARS]
     if decision.decision == DECISION_ALLOW:
+        try:
+            cc._repo().create_question(
+                channel_id=channel["id"],
+                lender_user_id=lender_id,
+                asker_user_id=principal.actor_user_id,
+                contribution_id=r.id,
+                turn_id=principal.turn_id,
+                thread_id=getattr(principal, "thread_id", None),
+                request=_request_record(
+                    tool=tool,
+                    arguments=arguments,
+                    args_digest=args_digest,
+                    rails_digest=rails_digest,
+                    description=description,
+                    mutating=mutating,
+                    how=how,
+                    asker_name=asker_name,
+                    asking_message=asking_message,
+                    decided_by=DECIDED_BY_STORED_ALLOW,
+                    precedent_key=key,
+                ),
+                reason=reason,
+                proposal=DECISION_ALLOW,
+                status=QUESTION_ALLOWED_STATUS,
+            )
+        except Exception:
+            logger.warning("classifier allow not stored for %s", r.id, exc_info=True)
         return Verdict(DECISION_ALLOW, reason, engine=decision.engine)
     if decision.decision == DECISION_REFUSE:
         question_id = None
@@ -472,7 +540,8 @@ def gate_data_tool(user: Any, tool: str, arguments: dict, *, description: str) -
         lenders = [r for r in ctx.usable() if r.kind == cc.KIND_HARNESS and r.collections]
     else:
         lenders = lenders_for_item(ctx, tool, arguments, user.actor_user_id)
-    for r in lenders:
+
+    def run(r: cc.Resolved) -> GateRefused | None:
         try:
             decide(
                 r,
@@ -485,18 +554,30 @@ def gate_data_tool(user: Any, tool: str, arguments: dict, *, description: str) -
                 how=f"data:{tool}",
             )
         except GateRefused as exc:
-            cc.record_call(
-                r,
-                channel_id=channel["id"],
-                turn_id=user.turn_id,
-                actor_user_id=user.actor_user_id,
-                tool=tool,
-                arguments=arguments,
-                status=call_status(exc),
-                blocked_by=str(exc.detail.get("guard_rail_reason") or exc.detail.get("reason") or exc.code),
-                **record_fields(exc, None),
-            )
-            raise HTTPException(status_code=exc.status, detail={"code": exc.code, **exc.detail}) from exc
+            return exc
+        return None
+
+    if len(lenders) > 1:
+        with ThreadPoolExecutor(max_workers=min(len(lenders), LENDER_WORKERS_MAX)) as pool:
+            futures = [pool.submit(contextvars.copy_context().run, run, r) for r in lenders]
+            outcomes = [f.result() for f in futures]
+    else:
+        outcomes = [run(r) for r in lenders]
+    for r, exc in zip(lenders, outcomes):
+        if exc is None:
+            continue
+        cc.record_call(
+            r,
+            channel_id=channel["id"],
+            turn_id=user.turn_id,
+            actor_user_id=user.actor_user_id,
+            tool=tool,
+            arguments=arguments,
+            status=call_status(exc),
+            blocked_by=str(exc.detail.get("guard_rail_reason") or exc.detail.get("reason") or exc.code),
+            **record_fields(exc, None),
+        )
+        raise HTTPException(status_code=exc.status, detail={"code": exc.code, **exc.detail}) from exc
 
 
 def _referenced_tables(r: cc.Resolved, names: set[str]) -> set[str]:

@@ -35,7 +35,7 @@ DESCRIPTION_MAX_CHARS = 1000
 PRECEDENTS_MAX = 20
 PRECEDENT_TEXT_MAX_CHARS = 600
 REASON_MAX_CHARS = 300
-LLM_MAX_OUTPUT_TOKENS = 400
+LLM_MAX_OUTPUT_TOKENS = 1000
 LLM_TIMEOUT_S = 30.0
 JEV_TIMEOUT_S = 30.0
 JEV_PATH = "/v1/systemone"
@@ -289,6 +289,7 @@ def _classify_llm(request: UseRequest) -> tuple[str, str, str | None]:
                 schema_name="guard_rail_decision",
                 system=SYSTEM_PROMPT,
                 timeout_s=LLM_TIMEOUT_S,
+                disable_thinking=True,
             )
     except LLMError as exc:
         logger.warning("guard rail classifier llm call failed: %s", type(exc).__name__)

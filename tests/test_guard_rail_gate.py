@@ -132,3 +132,65 @@ def test_exact_precedent_keys_on_tool_id_arguments_and_rails_and_binds_mutating_
         )
         is None
     )
+
+
+def test_classifier_allow_is_stored_and_reused_for_the_same_asker_and_message_only(monkeypatch):
+    import src.repositories as repos
+    from src.chat_channels.guard_rail_classifier import Decision
+
+    stored: list[dict] = []
+    calls: list[object] = []
+
+    class Repo:
+        def list_questions(self, channel_id, *, stored_allows=False, **kwargs):
+            return [
+                q for q in stored if stored_allows == (q["request"].get("decided_by") == gate.DECIDED_BY_STORED_ALLOW)
+            ]
+
+        def create_question(self, **kwargs):
+            row = {"id": f"gq_{len(stored)}", "status": kwargs["status"], "asker_user_id": kwargs["asker_user_id"]}
+            stored.append({**row, "request": kwargs["request"]})
+            return row
+
+    def classify(request):
+        calls.append(request)
+        return Decision(decision="allow", reason="fits the goal", proposal=None, engine="llm", duration_ms=1)
+
+    asking = {"message": "list the repos"}
+    monkeypatch.setattr(gate.cc, "_repo", lambda: Repo())
+    monkeypatch.setattr(gate, "classify", classify)
+    monkeypatch.setattr(gate, "applies", lambda r, channel: True)
+    monkeypatch.setattr(gate, "own_member_session", lambda principal, lender_id: False)
+    monkeypatch.setattr(gate, "_asking", lambda principal: ("Petr", asking["message"]))
+    r = SimpleNamespace(
+        id="c1",
+        contribution={"id": "c1", "contributed_by_user_id": "u-ana"},
+        guard_rails=[],
+        contributor_name="Ana",
+    )
+    monkeypatch.setattr(gate.cc, "rails_text", lambda r: "My GitHub for this report.")
+    monkeypatch.setattr(repos, "chat_channel_repo", lambda: SimpleNamespace())
+    petr = SimpleNamespace(actor_user_id="u-petr", thread_id=None, turn_id="t1")
+
+    def decide(principal):
+        return gate.decide(
+            r,
+            channel={"id": "ch1", "name": "Report"},
+            principal=principal,
+            tool="search_repositories",
+            arguments={"q": "x"},
+            description="",
+            mutating=False,
+            how="tool",
+        )
+
+    first = decide(petr)
+    second = decide(petr)
+
+    assert first.engine == "llm" and second.engine == gate.ENGINE_STORED_ALLOW and len(calls) == 1
+    assert "before in this session" in second.reason
+    assert len(stored) == 1 and stored[0]["request"]["decided_by"] == gate.DECIDED_BY_STORED_ALLOW
+    decide(SimpleNamespace(actor_user_id="u-radek", thread_id=None, turn_id="t2"))
+    asking["message"] = "something else"
+    decide(petr)
+    assert len(calls) == 3

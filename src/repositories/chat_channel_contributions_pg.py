@@ -608,9 +608,14 @@ class ChatChannelContributionsPgRepository:
         statuses: Iterable[str] | None = None,
         limit: int = 100,
         include_decided: bool = False,
+        stored_allows: bool = False,
     ) -> list[dict]:
         sql = "SELECT * FROM chat_channel_guard_rail_questions WHERE channel_id = :c"
         params: dict[str, Any] = {"c": channel_id, "limit": limit}
+        if stored_allows:
+            sql += " AND (request ->> 'decided_by') = 'classifier_allow'"
+        else:
+            sql += " AND (request ->> 'decided_by') IS DISTINCT FROM 'classifier_allow'"
         if not include_decided:
             sql += " AND (request ->> 'decided_by') IS DISTINCT FROM 'classifier'"
         if lender_user_id:
