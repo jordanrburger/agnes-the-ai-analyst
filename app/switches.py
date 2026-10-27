@@ -2706,6 +2706,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="telemetry_health",
+        purpose="rollout",
+        issue=5705,
+        introduced="2026-10-27",
+        config_keys=("features", "telemetry_health"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Session telemetry health: the Telemetry health admin page, `GET /api/admin/telemetry/health`, "
+            "`agnes admin telemetry health` and the MCP tool `admin_telemetry_health` show whether the OTLP "
+            "receiver refused requests in a period, how close its slots are to the limit, how far the usage "
+            "reports are behind what was received, and who is covered (required people, new senders, sessions "
+            "without an account, tokens the server refuses). The receiver counts every answer whatever this "
+            "switch says, so the history exists when it is turned on. Off: the route answers 404 and the page, "
+            "the command and the tool are hidden. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
         name="agent_instruction_history",
         purpose="rollout",
         issue=4330,
