@@ -717,6 +717,8 @@ def _email_checks(
                 run.red("replies_template_invalid", problem)
             else:
                 run.ok("replies_template_set", "every email carries a reply address that the reply mailbox can search")
+    if si.REPLIES_CONTRACT in used:
+        _reply_mailbox_checks(run, probe)
     disclosure = getattr(validated, "disclosure", None) or {"acknowledgements_required": [], "blocked": []}
     email = si.sender_email(definition)
     user = rights.user_by_email(email) if email else None
@@ -745,8 +747,6 @@ def _email_checks(
         else:
             run.ok("sender_consent_given", f"{email} agreed to send to {recipients}", subject=email)
             report.pins["sender_identity"] = si.pin_for(req, row)
-    if si.REPLIES_CONTRACT in used:
-        _reply_mailbox_checks(run, probe)
 
 
 def _reply_mailbox_checks(run: _Run, probe: bool) -> None:
