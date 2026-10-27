@@ -12,3 +12,11 @@ def install(registry: Any) -> None:
         registry.register_action(name, executor)
     registry.register_action("artifact.update", ArtifactUpdate())
     registry.set_gate(WorkflowApprovalGate())
+
+
+def install_action_executors() -> None:
+    from src.workflows.engine.executors import registry
+
+    current = registry()
+    if current.action_executor("slack.post_message") is None:
+        install(current)
