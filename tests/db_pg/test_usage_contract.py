@@ -3200,6 +3200,7 @@ def test_a_reconciled_mixed_model_session_is_priced_per_model(usage_repo):
             "output_tokens": 20,
             "cache_read_tokens": 0,
             "cache_creation_tokens": 8,
+            "long_prompt": {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_creation_tokens": 0},
         }
         assert counts["per_model_sessions"] == 1
     else:

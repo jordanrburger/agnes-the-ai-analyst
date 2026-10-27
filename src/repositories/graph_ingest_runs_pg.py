@@ -456,7 +456,7 @@ class GraphIngestRunsPgRepository:
         de-duplicated total and its per-row ``cost_shared``/
         ``cost_shared_with`` markers.
 
-        Priced through :mod:`src.llm_pricing` (``cost_usd`` — the SAME
+        Priced through :mod:`src.llm_pricing` (the SAME
         model-aware, cache-aware price table ``GET /api/admin/telemetry/
         chat-cost`` uses), NOT the sampled rate card :func:`_price_run_usd`
         above uses for the instance-wide rollup: a cache read/write here is
@@ -496,7 +496,7 @@ class GraphIngestRunsPgRepository:
         if not all_ids:
             return out
 
-        from src.llm_pricing import cost_usd
+        from src.llm_pricing import aggregate_cost_usd
 
         with self._engine.connect() as conn:
             rows = conn.execute(
@@ -529,7 +529,7 @@ class GraphIngestRunsPgRepository:
             models = usage.get("models") or []
             run_cost: Optional[float] = None
             if len(models) == 1:
-                run_cost = cost_usd(
+                run_cost = aggregate_cost_usd(
                     model=models[0],
                     input_tokens=usage.get("input_tokens") or 0,
                     output_tokens=usage.get("output_tokens") or 0,

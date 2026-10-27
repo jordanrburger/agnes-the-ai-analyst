@@ -446,9 +446,7 @@ def test_a_turn_row_keeps_its_agent(repo):
     assert agents == {"t1": "general-purpose", "t2": None}
 
 
-def test_replace_for_session_file_in_removes_rows_the_new_set_lacks_whatever_their_version(
-    repo, pg_engine_with_schema
-):
+def test_replace_for_session_file_in_removes_rows_the_new_set_lacks_whatever_their_version(repo, pg_engine_with_schema):
     repo.insert_batch([_turn(turn_uuid="t1", processor_version=99), _turn(turn_uuid="t2", processor_version=99)])
     with pg_engine_with_schema.begin() as conn:
         written = repo.replace_for_session_file_in(
@@ -649,3 +647,81 @@ def test_activity_reads_the_same_whether_or_not_a_session_is_rolled_up(repo, pg_
     assert reads() == rolled_up
     board, strips, _, _ = rolled_up
     assert [next(r for r in board if r["user_id"] == u) for u in ("u1", "u2")] == [s[0] for s in strips]
+
+
+def test_the_haiku_long_prompt_tier_lands_only_on_a_call_that_crossed_it(repo, pg_engine_with_schema, monkeypatch):
+    from app.services import usage_stats
+    from src.llm_pricing import aggregate_cost_usd
+
+    usage = UsagePgRepository(pg_engine_with_schema)
+    monkeypatch.setattr(usage_stats, "usage_repo", lambda: usage)
+    now = datetime.now(UTC) - timedelta(minutes=5)
+    model = "claude-haiku-5-5"
+
+    def session(
+        session_file: str, session_id: str, user_id: str, turn_file: str, prompts: list[int], surface: str
+    ) -> None:
+        usage.upsert_summary(
+            {
+                "session_file": session_file,
+                "session_id": session_id,
+                "username": user_id,
+                "user_id": user_id,
+                "started_at": now - timedelta(minutes=1),
+                "ended_at": now,
+                "primary_model": model,
+                "input_tokens": sum(prompts),
+            },
+            processor_version=13,
+        )
+        repo.insert_batch(
+            [
+                _turn(
+                    session_file=turn_file,
+                    session_id=session_id,
+                    user_id=user_id,
+                    surface=surface,
+                    turn_uuid=f"{session_id}-{i}",
+                    model=model,
+                    input_tokens=prompt,
+                    output_tokens=0,
+                    cache_read_tokens=0,
+                    cache_creation_tokens=0,
+                    occurred_at=now,
+                )
+                for i, prompt in enumerate(prompts)
+            ]
+        )
+
+    session("u1/small.jsonl", "small", "u1", "u1/small.jsonl", [60_000, 60_000], "claude_code")
+    session("u2/large.jsonl", "large", "u2", "u2/large.jsonl", [150_000], "claude_code")
+    session("u3/chat-c.jsonl", "c", "u3", "chat-c.jsonl", [150_000], "web")
+    session("u4/codex.jsonl", "codex", "u4", "u4/codex.jsonl", [150_000], "codex")
+    expected = {
+        "u1": aggregate_cost_usd(model=model, input_tokens=120_000),
+        "u2": aggregate_cost_usd(model=model, input_tokens=150_000, long_prompt_input_tokens=150_000),
+        "u3": aggregate_cost_usd(model=model, input_tokens=150_000),
+        "u4": aggregate_cost_usd(model=model, input_tokens=150_000),
+    }
+
+    def costs() -> dict:
+        return {user: usage_stats.token_totals(user, 1)["cost_usd"] for user in expected}
+
+    assert costs() == pytest.approx(expected)
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(sa.text("DELETE FROM usage_turn_days"))
+    assert costs() == pytest.approx(expected)
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(sa.text("UPDATE usage_turns SET long_prompt = FALSE"))
+    assert repo.rebuild_turn_days() == 4
+    assert costs() == pytest.approx(expected)
+
+    priced = usage.sessions_priced_token_groups({"since": now - timedelta(days=1)})
+    assert sum(g["long_prompt"]["input_tokens"] for g in priced) == 150_000
+    split = usage.sessions_model_split(["u1/small.jsonl", "u2/large.jsonl", "u3/chat-c.jsonl", "u4/codex.jsonl"])
+    assert {f: [p["long_prompt"]["input_tokens"] for p in parts] for f, parts in split.items()} == {
+        "u1/small.jsonl": [0],
+        "u2/large.jsonl": [150_000],
+        "u3/chat-c.jsonl": [0],
+        "u4/codex.jsonl": [0],
+    }

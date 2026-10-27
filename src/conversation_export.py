@@ -65,7 +65,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.corporate_memory.scope import MemoryReader
-from src.llm_pricing import cost_usd
+from src.llm_pricing import aggregate_cost_usd
 
 #: What ``content_mode`` may be on a built record — "off" never reaches this
 #: module (the route refuses the request before calling in).
@@ -443,7 +443,7 @@ def _totals(calls: Mapping[str, Any] | None, messages: Sequence[Mapping[str, Any
 
     total_cost = round(
         sum(
-            cost_usd(
+            aggregate_cost_usd(
                 model=m.get("model"),
                 input_tokens=int(m.get("tokens_in") or 0),
                 output_tokens=int(m.get("tokens_out") or 0),

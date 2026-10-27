@@ -181,10 +181,10 @@ def approver_system(agent: Mapping[str, Any], escalation: bool = False) -> str:
 
 
 def approver_bound_usd(system: str, prompt: str, model: str) -> Decimal:
-    from src.llm_pricing import cost_usd
+    from src.llm_pricing import call_cost_usd
 
     tokens = len((system + prompt).encode("utf-8")) + APPROVER_FRAMING_TOKENS
-    return Decimal(str(cost_usd(model=model, input_tokens=tokens, output_tokens=APPROVER_MAX_TOKENS)))
+    return Decimal(str(call_cost_usd(model=model, input_tokens=tokens, output_tokens=APPROVER_MAX_TOKENS)))
 
 
 def priced_model(model: str) -> bool:
@@ -194,11 +194,11 @@ def priced_model(model: str) -> bool:
 
 
 def actual_cost_usd(model: str, usage: Mapping[str, int]) -> Decimal:
-    from src.llm_pricing import cost_usd
+    from src.llm_pricing import call_cost_usd
 
     return Decimal(
         str(
-            cost_usd(
+            call_cost_usd(
                 model=model,
                 input_tokens=int(usage.get("input_tokens", 0)),
                 output_tokens=int(usage.get("output_tokens", 0)),
