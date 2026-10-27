@@ -75,6 +75,14 @@ class ReasonRequired(WorkflowError):
     code = "reason_required"
 
 
+class TaskClosed(WorkflowError):
+    code = "task_closed"
+
+
+class InvalidAnswer(WorkflowError):
+    code = "invalid_answer"
+
+
 class ConsentExists(WorkflowError):
     code = "consent_exists"
 

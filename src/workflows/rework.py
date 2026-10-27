@@ -16,12 +16,8 @@ CODE_UNAVAILABLE = "approver_unavailable"
 CODE_ESCALATED = "escalated"
 CODE_NO_PERSON = "escalated_without_person"
 NON_REPEATING_CODES = frozenset({CODE_UNAVAILABLE, CODE_NO_PERSON})
-PLACEHOLDER = "(see the untrusted feedback block)"
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
-
-
-FEEDBACK_REFERENCE = "rework.feedback"
 
 
 def rework_enabled() -> bool:
@@ -64,14 +60,6 @@ def feedback_variable(feedback: dict[str, Any] | None, iteration: int, max_repea
             "payload": feedback.get("payload"),
         },
     }
-
-
-def feedback_block(variable: dict[str, Any] | None) -> str | None:
-    feedback = (variable or {}).get("feedback")
-    if not feedback:
-        return None
-    body = json.dumps(feedback, sort_keys=True, ensure_ascii=True, default=str)
-    return body.replace("<", "\\u003c").replace(">", "\\u003e")
 
 
 def bounded_payload(payload: Any) -> Any:

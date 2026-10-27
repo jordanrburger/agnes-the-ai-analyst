@@ -918,9 +918,7 @@ export interface paths {
          *
          *     ``cost_usd`` prices the window's tokens through the shared read model
          *     (``app.services.usage_stats``), so the figure here is the same one
-         *     /me/activity shows its owner. It is ``null`` — not zero — when it cannot be
-         *     computed: an instance-wide per-model split needs the Postgres-only
-         *     ``usage_turns`` table, and a DuckDB-backed instance has no equivalent.
+         *     /me/activity shows its owner.
          */
         get: operations["adoption_kpis_api_admin_adoption_kpis_get"];
         put?: never;
@@ -984,23 +982,6 @@ export interface paths {
          *     path that could disagree with the card above the table. It is `None` when
          *     the cost cannot be computed — which the UI must render as "unknown", never
          *     as zero.
-         *
-         *     The whole page is priced in ONE read per grain
-         *     (`usage_stats.costs_for_users`). It used to call `cost_usd_for_user` per
-         *     row, and each of those did three reads — one a Python fold over that
-         *     user's entire session list — so a `limit=100` page issued hundreds of
-         *     sequential queries.
-         *
-         *     The bulk path keeps the drill-down's GRAIN as well as its arithmetic: a
-         *     user whose `usage_turns` rows account for exactly the tokens the
-         *     summaries report is priced from the finer turn split, and only a user
-         *     whose ledger does not reconcile falls back to the summaries' single
-         *     `primary_model` per session. Without that the two surfaces would disagree
-         *     for any session spanning two models, which is what the cross-check test
-         *     beside this endpoint exists to catch. The reconciliation is the
-         *     drill-down's, warts and all — it compares aggregates windowed on
-         *     different columns — because making this side stricter on its own is what
-         *     would put the two figures back out of step.
          */
         get: operations["adoption_top_users_api_admin_adoption_top_users_get"];
         put?: never;
@@ -11828,9 +11809,11 @@ export interface paths {
          * @description Force-publish a previously-blocked submission.
          *
          *     Flips the submission to ``status='overridden'`` and the linked
-         *     store_entities row to ``visibility_status='approved'``. Audit row
-         *     captures who, why, and the verdict that was overridden so the next
-         *     time this submission shows up, the trail is intact.
+         *     store_entities row to ``visibility_status='approved'``, except a
+         *     ``hidden`` row, which is Private and stays Private: the override clears
+         *     the verdict, it does not choose the audience. Audit row captures who,
+         *     why, and the verdict that was overridden so the next time this
+         *     submission shows up, the trail is intact.
          */
         post: operations["admin_override_store_submission_api_admin_store_submissions__submission_id__override_post"];
         delete?: never;
@@ -11860,9 +11843,12 @@ export interface paths {
          *
          *     Effects:
          *       * inline checks run sync; verdict written to ``inline_checks``
-         *       * on inline fail → ``status='blocked_inline'``, entity hidden
+         *       * on inline fail → ``status='blocked_inline'``, entity held at
+         *         ``pending`` (a ``hidden`` Private entity stays ``hidden``)
          *       * on inline pass → ``status='pending_llm'``, LLM call scheduled,
          *         entity visibility flipped to ``pending`` until verdict lands
+         *         (a ``hidden`` Private entity stays ``hidden``; the runner still
+         *         promotes the version when it passes)
          *       * audit_log entry recorded for both outcomes — admin sees the
          *         rescan in the detail-page activity timeline
          *       * audit row recorded
@@ -11870,6 +11856,11 @@ export interface paths {
          *     Requires the bundle to still be on disk. Inline-blocked submissions
          *     whose bundle was rolled back (no ``entity_id``) cannot be rescanned —
          *     nothing to scan.
+         *
+         *     Refused with 409 ``review_would_serve_blocked_bundle`` when the verdict
+         *     is what keeps a Private item's live bundle quarantined: the rescan would
+         *     reopen it to its owner and groups while the review runs. Override the
+         *     verdict, or have the owner upload a fixed version.
          */
         post: operations["admin_rescan_store_submission_api_admin_store_submissions__submission_id__rescan_post"];
         delete?: never;
@@ -11910,6 +11901,9 @@ export interface paths {
          *
          *     Only valid when the original submission's plugin tree is still on
          *     disk — for inline-blocked rows the bundle was deleted at POST time.
+         *
+         *     Refused with 409 ``review_would_serve_blocked_bundle`` when the verdict
+         *     is what keeps a Private item's live bundle quarantined, as for rescan.
          */
         post: operations["admin_retry_store_submission_api_admin_store_submissions__submission_id__retry_post"];
         delete?: never;
@@ -12202,6 +12196,26 @@ export interface paths {
          *     Postgres-backed instances only (typed 501 otherwise).
          */
         get: operations["feedback_api_admin_telemetry_feedback_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/telemetry/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Telemetry Health
+         * @description Session telemetry health for one period: whether the OTLP receiver refused requests, how close its slots are to the limit, how far the usage reports are behind what was received, and who is covered. Every figure covers the same minutes (`period`) except `freshness`, which is the state now. `verdict.loss_measured` is false until event completeness is measured, so `ok` never means nothing was lost. Answers 404 while the telemetry health switch is off.
+         */
+        get: operations["telemetry_health_api_admin_telemetry_health_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -23367,6 +23381,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/curated-questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Curated Open Questions
+         * @description The open knowledge questions in the domains you curate, for reading: an admin who may read conversation
+         *     transcripts sees every question that has a domain, any other caller only the domains their curation grants name
+         *     (curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is
+         *     empty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question
+         *     with no domain is not listed. Needs curator review tools on (`404 not_found` otherwise) and a curation grant
+         *     (`403 not_a_curator`).
+         */
+        get: operations["list_curated_open_questions_api_memory_curated_questions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/memory/domains": {
         parameters: {
             query?: never;
@@ -23829,6 +23868,36 @@ export interface paths {
          *     proposal whose item is already retired closes as applied without changing it.
          */
         patch: operations["decide_memory_proposal_api_memory_proposals__proposal_id__patch"];
+        trace?: never;
+    };
+    "/api/memory/proposals/{proposal_id}/cosign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Cosign Memory Proposal
+         * @description Co-sign a memory proposal for one of its domains: "Looks right for Sales". Domain curators only.
+         *
+         *     For a proposal that names several domains when no one curates all of them, so an admin decides it. A curator
+         *     of one of those domains records that it looks right for that domain; the proposal lists it in `cosigns`
+         *     (one per domain, a later co-sign for the same domain replaces the earlier one) and the admin still approves
+         *     or rejects. Needs curator review tools on (`404 not_found`). `403 not_a_curator` for a domain the caller
+         *     does not curate or the proposal does not name, `409 proposal_not_open` once it is decided, and
+         *     `409 curator_decides` when the caller may decide it themselves, and `409 proposal_changed` when its statement or
+         *     domains changed meanwhile; an admin decides instead of co-signing (`409 admin_decides`). A co-sign is tied to
+         *     the statement it approved: once the statement is edited or merged, or the domain is dropped, it is no longer
+         *     listed.
+         */
+        put: operations["cosign_memory_proposal_api_memory_proposals__proposal_id__cosign_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/memory/proposals/{proposal_id}/evaluations": {
@@ -31793,6 +31862,86 @@ export interface paths {
          * @description Stop a run and every run nested in it. An attempt in flight becomes outcome-unknown and is never retried.
          */
         post: operations["cancel_run_api_workflow_runs__run_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reconcile Invocation
+         * @description Say whether an action whose outcome is unknown was sent. The owner, an active deputy or the person whose connection made the send. The run then carries on; sending the same answer again is harmless.
+         */
+        post: operations["reconcile_invocation_api_workflow_runs__run_id__invocations__invocation_id__reconcile_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflow-tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List My Tasks
+         * @description Workflow steps waiting for your answer: the tasks given to you by name.
+         */
+        get: operations["list_my_tasks_api_workflow_tasks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflow-tasks/{task_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show Task
+         * @description One workflow task, for the person it was given to. It needs no access to the workflow itself.
+         */
+        get: operations["show_task_api_workflow_tasks__task_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflow-tasks/{task_id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer Task
+         * @description Answer one workflow task. Only the named person in an interactive session may; tokens and agents are refused.
+         */
+        post: operations["answer_task_api_workflow_tasks__task_id__answer_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -39820,6 +39969,13 @@ export interface components {
         BindResult: {
             /** Ok */
             ok: boolean;
+        };
+        /** BlindSpot */
+        BlindSpot: {
+            /** Text */
+            text: string;
+            /** Title */
+            title: string;
         };
         /** Body_chat_upload_api_chat_uploads_post */
         Body_chat_upload_api_chat_uploads_post: {
@@ -49024,6 +49180,11 @@ export interface components {
             /** Until Epoch */
             until_epoch?: number | null;
         };
+        /** FreshnessThresholds */
+        FreshnessThresholds: {
+            /** Overdue Seconds */
+            overdue_seconds: number;
+        };
         /** FullPermissionRefresh */
         FullPermissionRefresh: {
             /** Ancestor Folders */
@@ -49209,6 +49370,11 @@ export interface components {
             group_name: string;
             /** Id */
             id: string;
+            /**
+             * Reaches Nobody
+             * @description On a memory-domain curation grant just created: true when the domain is shared with no group, so its curators review knowledge nobody receives yet. Null everywhere else.
+             */
+            reaches_nobody?: boolean | null;
             /**
              * Requirement
              * @default available
@@ -49584,6 +49750,160 @@ export interface components {
             mode: "latest" | "pinned";
             /** Number */
             number?: number | null;
+        };
+        /** HeadroomThresholds */
+        HeadroomThresholds: {
+            /** Minutes */
+            minutes: number;
+            /** Utilisation */
+            utilisation: number;
+            /** Wait Ms */
+            wait_ms: number;
+        };
+        /** HeadroomTiming */
+        HeadroomTiming: {
+            /** Max Ms */
+            max_ms: number | null;
+            /** Mean Ms */
+            mean_ms: number | null;
+            /** Measured */
+            measured: number;
+            /** P95 Ms */
+            p95_ms: number | null;
+            /** P95 Over */
+            p95_over: boolean;
+        };
+        /** HeadroomWeek */
+        HeadroomWeek: {
+            /** Ingest Ms Max */
+            ingest_ms_max: number;
+            /** Requests Per Minute Peak */
+            requests_per_minute_peak: number;
+            /** Utilisation Peak */
+            utilisation_peak: number;
+            /** Wait Ms Max */
+            wait_ms_max: number;
+        };
+        /** HealthCoverage */
+        HealthCoverage: {
+            rejected: components["schemas"]["RejectedTokens"];
+            required: components["schemas"]["RequiredCoverage"];
+            senders: components["schemas"]["SenderCounts"];
+            sessions_without_account: components["schemas"]["SessionsWithoutAccount"];
+        };
+        /** HealthFreshness */
+        HealthFreshness: {
+            /** Behind */
+            behind: boolean;
+            /** Failed Jobs In Period */
+            failed_jobs_in_period: number;
+            /** Lag Seconds */
+            lag_seconds: number;
+            /** Oldest Behind Received At */
+            oldest_behind_received_at: string | null;
+            /** Overdue Seconds */
+            overdue_seconds: number;
+            /** Queued Jobs */
+            queued_jobs: number;
+            /**
+             * Reports Current Until
+             * Format: date-time
+             */
+            reports_current_until: string;
+            /** Running Jobs */
+            running_jobs: number;
+            /** Sessions Behind */
+            sessions_behind: number;
+            thresholds: components["schemas"]["FreshnessThresholds"];
+        };
+        /** HealthHeadroom */
+        HealthHeadroom: {
+            /** Busy Share */
+            busy_share: number;
+            /** Hot Minutes */
+            hot_minutes: number;
+            ingest: components["schemas"]["HeadroomTiming"];
+            lock_waits: components["schemas"]["LockWaits"];
+            requests_per_minute: components["schemas"]["RequestRate"];
+            /** Slots Per Process */
+            slots_per_process: number;
+            thresholds: components["schemas"]["HeadroomThresholds"];
+            utilisation: components["schemas"]["SlotUtilisation"];
+            wait: components["schemas"]["HeadroomTiming"];
+            /** Wait Limit Ms */
+            wait_limit_ms: number;
+            week: components["schemas"]["HeadroomWeek"];
+        };
+        /** HealthLedger */
+        HealthLedger: {
+            /** Counting Since */
+            counting_since: string | null;
+            /** Covers Period */
+            covers_period: boolean;
+            /** Flush Interval Seconds */
+            flush_interval_seconds: number;
+            /** Retention Days */
+            retention_days: number;
+        };
+        /** HealthPeriod */
+        HealthPeriod: {
+            /** Minutes */
+            minutes: number;
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            /**
+             * Until
+             * Format: date-time
+             */
+            until: string;
+        };
+        /** HealthPoint */
+        HealthPoint: {
+            /**
+             * Bucket
+             * Format: date-time
+             */
+            bucket: string;
+            /** Lock Waiters */
+            lock_waiters: number;
+            /** Outcomes */
+            outcomes: {
+                [key: string]: number;
+            };
+            /** Utilisation */
+            utilisation: number;
+            /** Wait Ms Max */
+            wait_ms_max: number;
+        };
+        /** HealthRequests */
+        HealthRequests: {
+            /** By Outcome */
+            by_outcome: components["schemas"]["OutcomeCount"][];
+            /** By Signal */
+            by_signal: components["schemas"]["SignalCount"][];
+            /** Refused */
+            refused: number;
+            /** Total */
+            total: number;
+        };
+        /** HealthVerdict */
+        HealthVerdict: {
+            /** Detail */
+            detail: string;
+            /** Evidence */
+            evidence: components["schemas"]["VerdictEvidence"][];
+            /** Headline */
+            headline: string;
+            /** Loss Measured */
+            loss_measured: boolean;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "refusing" | "missing_events" | "near_limit" | "ok";
         };
         /**
          * HistoryChange
@@ -52174,6 +52494,17 @@ export interface components {
             /** Removed From Head */
             removed_from_head: string[];
         };
+        /** LockWaits */
+        LockWaits: {
+            /** Longest Ms */
+            longest_ms: number;
+            /** Minutes */
+            minutes: number;
+            /** Peak At */
+            peak_at: string | null;
+            /** Peak Waiters */
+            peak_waiters: number;
+        };
         /** LockedGroupOut */
         LockedGroupOut: {
             /** Group Id */
@@ -53705,6 +54036,22 @@ export interface components {
              */
             runs_at: string | null;
         };
+        /** MemoryCosignIn */
+        MemoryCosignIn: {
+            /** Domain Id */
+            domain_id: string;
+        };
+        /** MemoryCosignOut */
+        MemoryCosignOut: {
+            /** At */
+            at?: string | null;
+            /** Domain Id */
+            domain_id: string;
+            /** Name */
+            name?: string | null;
+            /** User Id */
+            user_id: string;
+        };
         /** MemoryCreateRequest */
         MemoryCreateRequest: {
             /** Content */
@@ -54274,6 +54621,11 @@ export interface components {
              * @description For a `resolve_conflict` proposal, the items involved: its target first, then the items it retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other action, and while the `improvement_five_tabs` switch is off.
              */
             conflict_items?: components["schemas"]["ConflictItemOut"][];
+            /**
+             * Cosigns
+             * @description Curators who co-signed this proposal for one of its domains ("Looks right for Sales"), one per domain, while curator review tools are on. Only co-signs of the current statement and domains are listed. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.
+             */
+            cosigns?: components["schemas"]["MemoryCosignOut"][];
             /** Created At */
             created_at: string | null;
             /** Decided At */
@@ -54426,6 +54778,11 @@ export interface components {
              * @description For a `resolve_conflict` proposal, the items involved: its target first, then the items it retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other action, and while the `improvement_five_tabs` switch is off.
              */
             conflict_items?: components["schemas"]["ConflictItemOut"][];
+            /**
+             * Cosigns
+             * @description Curators who co-signed this proposal for one of its domains ("Looks right for Sales"), one per domain, while curator review tools are on. Only co-signs of the current statement and domains are listed. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.
+             */
+            cosigns?: components["schemas"]["MemoryCosignOut"][];
             /** Created At */
             created_at: string | null;
             /** Decided At */
@@ -56477,6 +56834,11 @@ export interface components {
         };
         /** OpenQuestionDomainOut */
         OpenQuestionDomainOut: {
+            /**
+             * Curators
+             * @description The domain's memory curators, listed while curator review tools are on. They review the domain's knowledge but hold no decision rights unless also listed in `owners`.
+             */
+            curators?: components["schemas"]["OpenQuestionOwnerOut"][];
             /** Domain Id */
             domain_id: string;
             /** Name */
@@ -56750,6 +57112,15 @@ export interface components {
             ok: boolean;
             /** Status Code */
             status_code: number | null;
+        };
+        /** OutcomeCount */
+        OutcomeCount: {
+            /** Outcome */
+            outcome: string;
+            /** Requests */
+            requests: number;
+            /** Share */
+            share: number;
         };
         /** OverviewDelivery */
         OverviewDelivery: {
@@ -57744,6 +58115,8 @@ export interface components {
             error?: string | null;
             /** Group */
             group: string;
+            /** Row Verdict */
+            row_verdict?: ("all_rows" | "no_rows" | "some_rows") | null;
             /** Rows Visible */
             rows_visible?: number | null;
         };
@@ -57751,19 +58124,38 @@ export interface components {
         PolicyNativeExecution: {
             /** Bytes Billed */
             bytes_billed: number;
+            /** Count Filter Column */
+            count_filter_column?: string | null;
             /** Dialect */
             dialect: string;
+            /**
+             * Estimate Source
+             * @default dry_run
+             * @enum {string}
+             */
+            estimate_source: "dry_run" | "unknown";
             /** Estimated Bytes */
-            estimated_bytes: number;
+            estimated_bytes: number | null;
             /**
              * Job Ids
              * @default []
              */
             job_ids: string[];
+            /** Object Type */
+            object_type?: string | null;
+            /** Sample Column */
+            sample_column?: string | null;
+            /**
+             * Sample Days
+             * @default []
+             */
+            sample_days: string[];
             /** Sample Method */
-            sample_method?: string | null;
+            sample_method?: ("tablesample" | "limit" | "partition_days") | null;
             /** Sample Percent */
             sample_percent?: number | null;
+            /** Sample Skipped Reason */
+            sample_skipped_reason?: ("identity_only_policy" | "sampling_unsupported" | "no_partitioned_window" | "window_too_expensive" | "window_price_unknown" | "window_failed") | null;
         };
         /** PolicyPreviewColumn */
         PolicyPreviewColumn: {
@@ -57859,6 +58251,8 @@ export interface components {
             /** Mapping Warning */
             mapping_warning?: string | null;
             native_execution?: components["schemas"]["PolicyNativeExecution"] | null;
+            /** Row Verdict */
+            row_verdict?: ("all_rows" | "no_rows" | "some_rows") | null;
             /** Rows Total */
             rows_total?: number | null;
             /** Rows Visible */
@@ -59147,6 +59541,33 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** ReconcileBody */
+        ReconcileBody: {
+            /**
+             * Note
+             * @description What you checked, kept with the receipt.
+             */
+            note?: string | null;
+            /**
+             * Outcome
+             * @description accepted: the outside service did take it. not_sent: nothing was sent.
+             * @enum {string}
+             */
+            outcome: "accepted" | "not_sent";
+        };
+        /** ReconcileOut */
+        ReconcileOut: {
+            /** Already Decided */
+            already_decided: boolean;
+            /** Invocation Id */
+            invocation_id: string;
+            /** Receipt State */
+            receipt_state: string;
+            /** Run Id */
+            run_id: string;
+            /** State */
+            state: string;
+        };
         /** ReconciliationBridge */
         ReconciliationBridge: {
             /** Reserved Before Settled In Usd */
@@ -59550,6 +59971,42 @@ export interface components {
             /** Ws Url */
             ws_url: string;
         };
+        /** RejectedToken */
+        RejectedToken: {
+            /**
+             * First Seen At
+             * Format: date-time
+             */
+            first_seen_at: string;
+            /**
+             * Last Seen At
+             * Format: date-time
+             */
+            last_seen_at: string;
+            /** Reason */
+            reason: string;
+            /** Reason Text */
+            reason_text: string;
+            /** Requests */
+            requests: number;
+            /** Token Id */
+            token_id: string | null;
+            /** Token Name */
+            token_name: string | null;
+            /** User Email */
+            user_email: string | null;
+            /** User Id */
+            user_id: string | null;
+        };
+        /** RejectedTokens */
+        RejectedTokens: {
+            /** Anonymous Requests */
+            anonymous_requests: number;
+            /** Identified Requests */
+            identified_requests: number;
+            /** Tokens */
+            tokens: components["schemas"]["RejectedToken"][];
+        };
         /** RejectionDoc */
         RejectionDoc: {
             /** Collection */
@@ -59834,6 +60291,43 @@ export interface components {
              */
             size_bytes: number;
         };
+        /** RequestRate */
+        RequestRate: {
+            /** Mean */
+            mean: number;
+            /** Peak */
+            peak: number;
+        };
+        /** RequiredCoverage */
+        RequiredCoverage: {
+            /** Configured */
+            configured: boolean;
+            /** Groups */
+            groups: components["schemas"]["RequiredGroup"][];
+            /** Never Sent */
+            never_sent: number;
+            /** Never Sent People */
+            never_sent_people: components["schemas"]["RequiredPerson"][];
+            /** People */
+            people: number;
+            /** Quiet */
+            quiet: number;
+            /** Quiet People */
+            quiet_people: components["schemas"]["RequiredPerson"][];
+            /** Sent */
+            sent: number;
+            /** Setting */
+            setting: string;
+        };
+        /** RequiredGroup */
+        RequiredGroup: {
+            /** Found */
+            found: boolean;
+            /** Members */
+            members: number;
+            /** Name */
+            name: string;
+        };
         /** RequiredGroupRow */
         RequiredGroupRow: {
             /** Found */
@@ -59857,6 +60351,17 @@ export interface components {
             stale: boolean;
             /** Telemetry Token */
             telemetry_token: boolean;
+            /** User Id */
+            user_id: string;
+        };
+        /** RequiredPerson */
+        RequiredPerson: {
+            /** Email */
+            email: string;
+            /** Last Telemetry At */
+            last_telemetry_at?: string | null;
+            /** Name */
+            name?: string | null;
             /** User Id */
             user_id: string;
         };
@@ -60301,6 +60806,12 @@ export interface components {
             paths: {
                 [key: string]: unknown;
             };
+            /**
+             * Reduced
+             * @description True when you may only settle actions of unknown outcome: nothing else of the run is shown.
+             * @default false
+             */
+            reduced: boolean;
             run: components["schemas"]["RunOut"];
             /** Runs */
             runs: {
@@ -62141,6 +62652,13 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /** SenderCounts */
+        SenderCounts: {
+            /** New Senders */
+            new_senders: number;
+            /** Sent */
+            sent: number;
+        };
         /** SentimentRow */
         SentimentRow: {
             /** Total */
@@ -62915,6 +63433,17 @@ export interface components {
              */
             tool_errors: number;
         };
+        /** SessionsWithoutAccount */
+        SessionsWithoutAccount: {
+            /** Identities */
+            identities: components["schemas"]["UnassignedIdentity"][];
+            /** Sessions In Period */
+            sessions_in_period: number;
+            /** Sessions In Period Without Identity */
+            sessions_in_period_without_identity: number;
+            /** Sessions Total */
+            sessions_total: number;
+        };
         /** SetCollaboratorsRequest */
         SetCollaboratorsRequest: {
             /**
@@ -63642,6 +64171,13 @@ export interface components {
              */
             truncated: boolean;
         };
+        /** SignalCount */
+        SignalCount: {
+            /** Requests */
+            requests: number;
+            /** Signal */
+            signal: string;
+        };
         /** SignalVolumeOut */
         SignalVolumeOut: {
             /** By Kind */
@@ -63824,6 +64360,13 @@ export interface components {
             slides: number;
             /** Turn Id */
             turn_id: string;
+        };
+        /** SlotUtilisation */
+        SlotUtilisation: {
+            /** Peak */
+            peak: number;
+            /** Peak At */
+            peak_at: string | null;
         };
         /** SourceCertificate */
         SourceCertificate: {
@@ -66076,6 +66619,30 @@ export interface components {
             /** Has Value */
             has_value: boolean;
         };
+        /** TelemetryHealthResponse */
+        TelemetryHealthResponse: {
+            /** Blind Spots */
+            blind_spots: components["schemas"]["BlindSpot"][];
+            coverage: components["schemas"]["HealthCoverage"];
+            freshness: components["schemas"]["HealthFreshness"];
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            headroom: components["schemas"]["HealthHeadroom"];
+            ledger: components["schemas"]["HealthLedger"];
+            period: components["schemas"]["HealthPeriod"];
+            requests: components["schemas"]["HealthRequests"];
+            /** Series */
+            series: components["schemas"]["HealthPoint"][];
+            verdict: components["schemas"]["HealthVerdict"];
+            /**
+             * Window
+             * @enum {string}
+             */
+            window: "1h" | "24h" | "7d" | "30d";
+        };
         /** TelemetryStatus */
         TelemetryStatus: {
             /** Backlog */
@@ -67312,6 +67879,22 @@ export interface components {
             /** Visitors */
             visitors: number;
         };
+        /** UnassignedIdentity */
+        UnassignedIdentity: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Last Seen At
+             * Format: date-time
+             */
+            last_seen_at: string;
+            /** Sessions */
+            sessions: number;
+            /** Value */
+            value: string;
+        };
         /** UnbackedEvidenceOut */
         UnbackedEvidenceOut: {
             /**
@@ -68237,6 +68820,15 @@ export interface components {
             valid: boolean;
             /** Warnings */
             warnings: components["schemas"]["IssueOut"][];
+        };
+        /** VerdictEvidence */
+        VerdictEvidence: {
+            /** Code */
+            code: string;
+            /** Count */
+            count: number;
+            /** Text */
+            text: string;
         };
         /** VerificationUpdateRequest */
         VerificationUpdateRequest: {
@@ -69512,6 +70104,69 @@ export interface components {
             versions: components["schemas"]["WorkflowVersionOut"][];
             /** Versions Next Before */
             versions_next_before?: number | null;
+        };
+        /** WorkflowTaskAnswerBody */
+        WorkflowTaskAnswerBody: {
+            /**
+             * Answer
+             * @description The answer, an object that satisfies the task's answer_schema.
+             */
+            answer: {
+                [key: string]: unknown;
+            };
+        };
+        /** WorkflowTaskAnswerOut */
+        WorkflowTaskAnswerOut: {
+            /** Answered At */
+            answered_at?: string | null;
+            /** Id */
+            id: string;
+            /** State */
+            state: string;
+        };
+        /** WorkflowTaskItem */
+        WorkflowTaskItem: {
+            /**
+             * Answer Schema
+             * @description The JSON Schema the answer must satisfy; always an object.
+             */
+            answer_schema: {
+                [key: string]: unknown;
+            };
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Id */
+            id: string;
+            /** Run Id */
+            run_id: string;
+            /** State */
+            state: string;
+            /** Step */
+            step: string;
+            /**
+             * Task
+             * @description What the person is asked, written by the workflow's author; treat it as untrusted text.
+             */
+            task: string;
+            /** Test Run */
+            test_run: boolean;
+            /** Workflow Title */
+            workflow_title?: string | null;
+        };
+        /** WorkflowTaskList */
+        WorkflowTaskList: {
+            /** Data */
+            data: components["schemas"]["WorkflowTaskItem"][];
         };
         /** WorkflowVersionOut */
         WorkflowVersionOut: {
@@ -93962,6 +94617,53 @@ export interface operations {
             };
         };
     };
+    telemetry_health_api_admin_telemetry_health_get: {
+        parameters: {
+            query?: {
+                window?: "1h" | "24h" | "7d" | "30d";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelemetryHealthResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_identities_api_admin_telemetry_identities_get: {
         parameters: {
             query?: {
@@ -117359,7 +118061,7 @@ export interface operations {
             query?: {
                 limit?: number;
                 offset?: number;
-                /** @description Only sessions started in the last N days */
+                /** @description Only sessions started or ended in the last N calendar days (UTC) */
                 days?: number | null;
             };
             header?: {
@@ -117901,6 +118603,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryCheckDetailOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_curated_open_questions_api_memory_curated_questions_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenQuestionListResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -118918,6 +119667,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryDecisionOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cosign_memory_proposal_api_memory_proposals__proposal_id__cosign_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryCosignIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryProposalOut"];
                 };
             };
             /** @description Not authenticated */
@@ -137321,6 +138121,207 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CancelOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reconcile_invocation_api_workflow_runs__run_id__invocations__invocation_id__reconcile_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+                invocation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReconcileBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReconcileOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_my_tasks_api_workflow_tasks_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description Only this workflow's tasks. */
+                artifact_id?: string | null;
+                /** @description Only tasks whose step or question holds every word, any case. */
+                q?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowTaskList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    show_task_api_workflow_tasks__task_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowTaskItem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    answer_task_api_workflow_tasks__task_id__answer_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkflowTaskAnswerBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowTaskAnswerOut"];
                 };
             };
             /** @description Not authenticated */

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -25,16 +26,11 @@ class Scope:
     run: Mapping[str, Any] = field(default_factory=dict)
     steps: dict[str, Any] = field(default_factory=dict)
     variables: dict[str, Any] = field(default_factory=dict)
-    masked: tuple[str, ...] = ()
-    mask_text: str = ""
 
     def child(self) -> Scope:
-        return Scope(self.bindings, self.run, dict(self.steps), dict(self.variables), self.masked, self.mask_text)
+        return Scope(self.bindings, self.run, dict(self.steps), dict(self.variables))
 
     def lookup(self, ref: Reference) -> Any:
-        dotted = ".".join((ref.root, *ref.path))
-        if any(dotted == prefix or dotted.startswith(prefix + ".") for prefix in self.masked):
-            return self.mask_text
         if ref.root == "bindings":
             if not ref.path:
                 return None
@@ -71,6 +67,37 @@ def stringify(value: Any) -> str:
     if isinstance(value, str):
         return value
     return json.dumps(value, sort_keys=True, ensure_ascii=False, default=str)
+
+
+TRUSTED_ROOTS = frozenset({"bindings", "run"})
+
+
+def resolve_untrusted(value: Any, scope: Scope) -> tuple[Any, list[str]]:
+    values: list[str] = []
+
+    def place(match: re.Match[str]) -> str:
+        reference = parse_reference(match.group(0))
+        found = stringify(scope.lookup(reference))
+        if reference.root in TRUSTED_ROOTS:
+            return found
+        values.append(found)
+        return f"[value {len(values)}]"
+
+    def walk(item: Any) -> Any:
+        if isinstance(item, str):
+            return REFERENCE_PATTERN.sub(place, item)
+        if isinstance(item, dict):
+            return {key: walk(inner) for key, inner in item.items()}
+        if isinstance(item, list):
+            return [walk(inner) for inner in item]
+        return item
+
+    return walk(value), values
+
+
+def resolve_template(text: str, scope: Scope) -> tuple[str, list[str]]:
+    resolved, values = resolve_untrusted(text, scope)
+    return resolved, values
 
 
 def resolve(value: Any, scope: Scope) -> Any:

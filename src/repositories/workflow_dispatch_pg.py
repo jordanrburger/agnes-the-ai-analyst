@@ -406,8 +406,39 @@ class WorkflowDispatchPgRepository:
                 in_txn(conn, dict(receipt))
         return dict(receipt)
 
+    def unknown_receipt_id(self, invocation_id: str) -> str | None:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "SELECT id FROM workflow_receipts WHERE invocation_id = :id AND state = 'unknown' "
+                    "ORDER BY recorded_at DESC, id DESC LIMIT 1"
+                ),
+                {"id": invocation_id},
+            ).scalar()
+
+    def latest_receipt(self, invocation_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            return _row(
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM workflow_receipts WHERE invocation_id = :id "
+                        "ORDER BY recorded_at DESC, id DESC LIMIT 1"
+                    ),
+                    {"id": invocation_id},
+                )
+                .mappings()
+                .first()
+            )
+
     def reconcile(
-        self, receipt_id: str, to_state: str, *, actor_user_id: str | None, note: str | None
+        self,
+        receipt_id: str,
+        to_state: str,
+        *,
+        actor_user_id: str | None,
+        note: str | None,
+        in_txn: Callable[[Any, dict[str, Any]], None] | None = None,
+        terminal: bool = False,
     ) -> dict[str, Any] | None:
         if to_state not in _RECONCILED_STATES:
             raise WorkflowError(f"cannot reconcile to {to_state!r}")
@@ -454,6 +485,16 @@ class WorkflowDispatchPgRepository:
                 ),
                 {"id": receipt["invocation_id"], "state": _RECONCILED_STATES[to_state]},
             )
+            if terminal:
+                conn.execute(
+                    sa.text(
+                        "UPDATE workflow_invocations SET max_attempts = GREATEST(1, "
+                        "(SELECT count(*) FROM workflow_attempts WHERE invocation_id = :id)) WHERE id = :id"
+                    ),
+                    {"id": receipt["invocation_id"]},
+                )
+            if in_txn is not None:
+                in_txn(conn, dict(updated))
         return dict(updated)
 
     def receipt_history(self, receipt_id: str) -> list[dict[str, Any]]:

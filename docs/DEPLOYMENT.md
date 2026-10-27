@@ -588,6 +588,12 @@ Run these after the first `up -d` with `CADDY_TLS` set:
 
 ##### Custom domain: when someone else holds the DNS zone
 
+The admin-facing walkthrough of the same move (what the DNS owner adds, what
+users notice, the sign-in redirect addresses) is the user documentation page
+[`admin-custom-domain`](../app/user_docs/admin-custom-domain.md), served on
+every instance at `/documentation/admin-custom-domain`; send that to the
+customer's IT.
+
 A hostname on a domain the operator does not run — the customer's own domain,
 say — needs nothing from its registrar and no zone credential. ACME proves
 **control of the hostname**, not ownership of the domain: HTTP-01 and

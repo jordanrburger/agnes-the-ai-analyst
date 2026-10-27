@@ -367,7 +367,7 @@ class WorkflowApprovalGate:
         agent_id: str | None = None
         if spec.policy == "person":
             if spec.approver_binding:
-                assignee = _person_id(ctx, spec.approver_binding)
+                assignee = person_user_id(ctx, spec.approver_binding)
                 if assignee is None:
                     raise _Refused(f"the approver binding {spec.approver_binding!r} names nobody Agnes knows")
             else:
@@ -610,7 +610,7 @@ def persisted_verdict(run: Mapping[str, Any] | None) -> Verdict | None:
     )
 
 
-def _person_id(ctx: StepContext, binding: str) -> str | None:
+def person_user_id(ctx: StepContext, binding: str) -> str | None:
     from src.repositories import users_repo
 
     value = binding_value(ctx.bindings, binding, ("person",))
