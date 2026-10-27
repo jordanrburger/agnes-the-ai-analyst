@@ -1,5 +1,6 @@
 export const RUNS_PAGE = 50
 export const APPROVALS_CAP = 200
+export const TASKS_CAP = 200
 export const LIST_KEY = ['workflows', 'list'] as const
 export const ALL_OF = (id: string) => ['workflows', id] as const
 export const SHOW_KEY = (id: string) => ['workflows', id, 'show'] as const
@@ -14,3 +15,5 @@ export const DEPUTIES_KEY = (id: string) => ['workflows', id, 'deputies'] as con
 export const RUNS_KEY = (id: string) => ['workflows', id, 'runs'] as const
 export const RUN_KEY = (id: string, runId: string) => ['workflows', id, 'run', runId] as const
 export const APPROVALS_KEY = (id: string) => ['workflows', id, 'approvals'] as const
+export const TASKS_KEY = (id: string) => ['workflows', id, 'tasks'] as const
+export const TASK_KEY = (taskId: string) => ['workflow-tasks', taskId] as const

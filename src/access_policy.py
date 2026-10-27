@@ -659,6 +659,75 @@ def _policy_variable_usage(policy_sql: str, *, table_id: str) -> tuple[set[str],
     return referenced, variables_in_pattern_position(statement)
 
 
+_IDENTITY_ONLY_FILTER_NODES = (
+    exp.Placeholder,
+    exp.Literal,
+    exp.Boolean,
+    exp.Null,
+    exp.Not,
+    exp.And,
+    exp.Or,
+    exp.Paren,
+    exp.EQ,
+    exp.NEQ,
+    exp.GT,
+    exp.GTE,
+    exp.LT,
+    exp.LTE,
+    exp.In,
+    exp.Is,
+    exp.ArrayContains,
+    exp.ArrayOverlaps,
+    exp.Array,
+    exp.Tuple,
+    exp.Lower,
+    exp.Upper,
+    exp.Coalesce,
+)
+
+_IDENTITY_ONLY_REJECTED_CLAUSES = (
+    "joins",
+    "laterals",
+    "group",
+    "having",
+    "qualify",
+    "order",
+    "limit",
+    "offset",
+    "distinct",
+    "with",
+    "with_",
+)
+
+
+def policy_filters_by_identity_only(policy_sql: str) -> bool:
+    try:
+        statement = sqlglot.parse_one(policy_sql, read="duckdb")
+    except sqlglot.errors.SqlglotError:
+        return False
+    if not isinstance(statement, exp.Select):
+        return False
+    if any(statement.args.get(clause) for clause in _IDENTITY_ONLY_REJECTED_CLAUSES):
+        return False
+    source = statement.args.get("from") or statement.args.get("from_")
+    if not isinstance(source, exp.From) or not isinstance(source.this, exp.Table):
+        return False
+    for projection in statement.expressions:
+        if isinstance(projection, exp.Star):
+            if any(projection.args.get(arg) for arg in ("replace", "rename")):
+                return False
+        elif not isinstance(projection, exp.Column) or isinstance(projection.this, exp.Star):
+            return False
+    from src.access_policy_schema import masked_output_columns
+
+    if masked_output_columns(policy_sql):
+        return False
+    where = statement.args.get("where")
+    if where is None:
+        return True
+    return all(isinstance(node, _IDENTITY_ONLY_FILTER_NODES) for node in where.this.walk())
+
+
 # ---------------------------------------------------------------------------
 # Task 6 -- AST substitution for SQL read surfaces (§5.2). The other
 # consumer of `policied_relation` (Task 8's `table_id`-shaped FROM builder)

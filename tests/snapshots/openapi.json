@@ -17313,6 +17313,24 @@
         "title": "BindResult",
         "type": "object"
       },
+      "BlindSpot": {
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "text"
+        ],
+        "title": "BlindSpot",
+        "type": "object"
+      },
       "Body_chat_upload_api_chat_uploads_post": {
         "properties": {
           "chat_id": {
@@ -44683,6 +44701,19 @@
         "title": "FreezeStatus",
         "type": "object"
       },
+      "FreshnessThresholds": {
+        "properties": {
+          "overdue_seconds": {
+            "title": "Overdue Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "overdue_seconds"
+        ],
+        "title": "FreshnessThresholds",
+        "type": "object"
+      },
       "FullPermissionRefresh": {
         "properties": {
           "ancestor_folders": {
@@ -45132,6 +45163,18 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "reaches_nobody": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On a memory-domain curation grant just created: true when the domain is shared with no group, so its curators review knowledge nobody receives yet. Null everywhere else.",
+            "title": "Reaches Nobody"
           },
           "requirement": {
             "default": "available",
@@ -45923,6 +45966,431 @@
           "mode"
         ],
         "title": "HeadUpdate",
+        "type": "object"
+      },
+      "HeadroomThresholds": {
+        "properties": {
+          "minutes": {
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "utilisation": {
+            "title": "Utilisation",
+            "type": "number"
+          },
+          "wait_ms": {
+            "title": "Wait Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "utilisation",
+          "wait_ms",
+          "minutes"
+        ],
+        "title": "HeadroomThresholds",
+        "type": "object"
+      },
+      "HeadroomTiming": {
+        "properties": {
+          "max_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Ms"
+          },
+          "mean_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Ms"
+          },
+          "measured": {
+            "title": "Measured",
+            "type": "integer"
+          },
+          "p95_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 Ms"
+          },
+          "p95_over": {
+            "title": "P95 Over",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "measured",
+          "mean_ms",
+          "p95_ms",
+          "p95_over",
+          "max_ms"
+        ],
+        "title": "HeadroomTiming",
+        "type": "object"
+      },
+      "HeadroomWeek": {
+        "properties": {
+          "ingest_ms_max": {
+            "title": "Ingest Ms Max",
+            "type": "integer"
+          },
+          "requests_per_minute_peak": {
+            "title": "Requests Per Minute Peak",
+            "type": "integer"
+          },
+          "utilisation_peak": {
+            "title": "Utilisation Peak",
+            "type": "number"
+          },
+          "wait_ms_max": {
+            "title": "Wait Ms Max",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "utilisation_peak",
+          "wait_ms_max",
+          "ingest_ms_max",
+          "requests_per_minute_peak"
+        ],
+        "title": "HeadroomWeek",
+        "type": "object"
+      },
+      "HealthCoverage": {
+        "properties": {
+          "rejected": {
+            "$ref": "#/components/schemas/RejectedTokens"
+          },
+          "required": {
+            "$ref": "#/components/schemas/RequiredCoverage"
+          },
+          "senders": {
+            "$ref": "#/components/schemas/SenderCounts"
+          },
+          "sessions_without_account": {
+            "$ref": "#/components/schemas/SessionsWithoutAccount"
+          }
+        },
+        "required": [
+          "required",
+          "senders",
+          "sessions_without_account",
+          "rejected"
+        ],
+        "title": "HealthCoverage",
+        "type": "object"
+      },
+      "HealthFreshness": {
+        "properties": {
+          "behind": {
+            "title": "Behind",
+            "type": "boolean"
+          },
+          "failed_jobs_in_period": {
+            "title": "Failed Jobs In Period",
+            "type": "integer"
+          },
+          "lag_seconds": {
+            "title": "Lag Seconds",
+            "type": "integer"
+          },
+          "oldest_behind_received_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Behind Received At"
+          },
+          "overdue_seconds": {
+            "title": "Overdue Seconds",
+            "type": "integer"
+          },
+          "queued_jobs": {
+            "title": "Queued Jobs",
+            "type": "integer"
+          },
+          "reports_current_until": {
+            "format": "date-time",
+            "title": "Reports Current Until",
+            "type": "string"
+          },
+          "running_jobs": {
+            "title": "Running Jobs",
+            "type": "integer"
+          },
+          "sessions_behind": {
+            "title": "Sessions Behind",
+            "type": "integer"
+          },
+          "thresholds": {
+            "$ref": "#/components/schemas/FreshnessThresholds"
+          }
+        },
+        "required": [
+          "sessions_behind",
+          "oldest_behind_received_at",
+          "reports_current_until",
+          "lag_seconds",
+          "queued_jobs",
+          "running_jobs",
+          "overdue_seconds",
+          "failed_jobs_in_period",
+          "thresholds",
+          "behind"
+        ],
+        "title": "HealthFreshness",
+        "type": "object"
+      },
+      "HealthHeadroom": {
+        "properties": {
+          "busy_share": {
+            "title": "Busy Share",
+            "type": "number"
+          },
+          "hot_minutes": {
+            "title": "Hot Minutes",
+            "type": "integer"
+          },
+          "ingest": {
+            "$ref": "#/components/schemas/HeadroomTiming"
+          },
+          "lock_waits": {
+            "$ref": "#/components/schemas/LockWaits"
+          },
+          "requests_per_minute": {
+            "$ref": "#/components/schemas/RequestRate"
+          },
+          "slots_per_process": {
+            "title": "Slots Per Process",
+            "type": "integer"
+          },
+          "thresholds": {
+            "$ref": "#/components/schemas/HeadroomThresholds"
+          },
+          "utilisation": {
+            "$ref": "#/components/schemas/SlotUtilisation"
+          },
+          "wait": {
+            "$ref": "#/components/schemas/HeadroomTiming"
+          },
+          "wait_limit_ms": {
+            "title": "Wait Limit Ms",
+            "type": "integer"
+          },
+          "week": {
+            "$ref": "#/components/schemas/HeadroomWeek"
+          }
+        },
+        "required": [
+          "slots_per_process",
+          "wait_limit_ms",
+          "thresholds",
+          "requests_per_minute",
+          "utilisation",
+          "hot_minutes",
+          "busy_share",
+          "lock_waits",
+          "wait",
+          "ingest",
+          "week"
+        ],
+        "title": "HealthHeadroom",
+        "type": "object"
+      },
+      "HealthLedger": {
+        "properties": {
+          "counting_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counting Since"
+          },
+          "covers_period": {
+            "title": "Covers Period",
+            "type": "boolean"
+          },
+          "flush_interval_seconds": {
+            "title": "Flush Interval Seconds",
+            "type": "integer"
+          },
+          "retention_days": {
+            "title": "Retention Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "counting_since",
+          "covers_period",
+          "flush_interval_seconds",
+          "retention_days"
+        ],
+        "title": "HealthLedger",
+        "type": "object"
+      },
+      "HealthPeriod": {
+        "properties": {
+          "minutes": {
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "until": {
+            "format": "date-time",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since",
+          "until",
+          "minutes"
+        ],
+        "title": "HealthPeriod",
+        "type": "object"
+      },
+      "HealthPoint": {
+        "properties": {
+          "bucket": {
+            "format": "date-time",
+            "title": "Bucket",
+            "type": "string"
+          },
+          "lock_waiters": {
+            "title": "Lock Waiters",
+            "type": "integer"
+          },
+          "outcomes": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Outcomes",
+            "type": "object"
+          },
+          "utilisation": {
+            "title": "Utilisation",
+            "type": "number"
+          },
+          "wait_ms_max": {
+            "title": "Wait Ms Max",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "bucket",
+          "outcomes",
+          "utilisation",
+          "wait_ms_max",
+          "lock_waiters"
+        ],
+        "title": "HealthPoint",
+        "type": "object"
+      },
+      "HealthRequests": {
+        "properties": {
+          "by_outcome": {
+            "items": {
+              "$ref": "#/components/schemas/OutcomeCount"
+            },
+            "title": "By Outcome",
+            "type": "array"
+          },
+          "by_signal": {
+            "items": {
+              "$ref": "#/components/schemas/SignalCount"
+            },
+            "title": "By Signal",
+            "type": "array"
+          },
+          "refused": {
+            "title": "Refused",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "refused",
+          "by_outcome",
+          "by_signal"
+        ],
+        "title": "HealthRequests",
+        "type": "object"
+      },
+      "HealthVerdict": {
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/VerdictEvidence"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "headline": {
+            "title": "Headline",
+            "type": "string"
+          },
+          "loss_measured": {
+            "title": "Loss Measured",
+            "type": "boolean"
+          },
+          "state": {
+            "enum": [
+              "refusing",
+              "missing_events",
+              "near_limit",
+              "ok"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "loss_measured",
+          "headline",
+          "detail",
+          "evidence"
+        ],
+        "title": "HealthVerdict",
         "type": "object"
       },
       "HistoryChange": {
@@ -52295,6 +52763,42 @@
         "title": "LocalOnlyPathsResponse",
         "type": "object"
       },
+      "LockWaits": {
+        "properties": {
+          "longest_ms": {
+            "title": "Longest Ms",
+            "type": "integer"
+          },
+          "minutes": {
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "peak_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peak At"
+          },
+          "peak_waiters": {
+            "title": "Peak Waiters",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "peak_waiters",
+          "longest_ms",
+          "minutes",
+          "peak_at"
+        ],
+        "title": "LockWaits",
+        "type": "object"
+      },
       "LockedGroupOut": {
         "properties": {
           "group_id": {
@@ -56551,6 +57055,62 @@
         "title": "MemoryCheckWaitOut",
         "type": "object"
       },
+      "MemoryCosignIn": {
+        "additionalProperties": false,
+        "properties": {
+          "domain_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Domain Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "domain_id"
+        ],
+        "title": "MemoryCosignIn",
+        "type": "object"
+      },
+      "MemoryCosignOut": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "domain_id": {
+            "title": "Domain Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "domain_id",
+          "user_id"
+        ],
+        "title": "MemoryCosignOut",
+        "type": "object"
+      },
       "MemoryCreateRequest": {
         "properties": {
           "content": {
@@ -58237,6 +58797,14 @@
             "title": "Conflict Items",
             "type": "array"
           },
+          "cosigns": {
+            "description": "Curators who co-signed this proposal for one of its domains (\"Looks right for Sales\"), one per domain, while curator review tools are on. Only co-signs of the current statement and domains are listed. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.",
+            "items": {
+              "$ref": "#/components/schemas/MemoryCosignOut"
+            },
+            "title": "Cosigns",
+            "type": "array"
+          },
           "created_at": {
             "anyOf": [
               {
@@ -58661,6 +59229,14 @@
               "$ref": "#/components/schemas/ConflictItemOut"
             },
             "title": "Conflict Items",
+            "type": "array"
+          },
+          "cosigns": {
+            "description": "Curators who co-signed this proposal for one of its domains (\"Looks right for Sales\"), one per domain, while curator review tools are on. Only co-signs of the current statement and domains are listed. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.",
+            "items": {
+              "$ref": "#/components/schemas/MemoryCosignOut"
+            },
+            "title": "Cosigns",
             "type": "array"
           },
           "created_at": {
@@ -64782,6 +65358,14 @@
       },
       "OpenQuestionDomainOut": {
         "properties": {
+          "curators": {
+            "description": "The domain's memory curators, listed while curator review tools are on. They review the domain's knowledge but hold no decision rights unless also listed in `owners`.",
+            "items": {
+              "$ref": "#/components/schemas/OpenQuestionOwnerOut"
+            },
+            "title": "Curators",
+            "type": "array"
+          },
           "domain_id": {
             "title": "Domain Id",
             "type": "string"
@@ -65751,6 +66335,29 @@
           "endpoint_host"
         ],
         "title": "OtlpTestResult",
+        "type": "object"
+      },
+      "OutcomeCount": {
+        "properties": {
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "share": {
+            "title": "Share",
+            "type": "number"
+          }
+        },
+        "required": [
+          "outcome",
+          "requests",
+          "share"
+        ],
+        "title": "OutcomeCount",
         "type": "object"
       },
       "OverviewDelivery": {
@@ -68398,6 +69005,22 @@
             "title": "Group",
             "type": "string"
           },
+          "row_verdict": {
+            "anyOf": [
+              {
+                "enum": [
+                  "all_rows",
+                  "no_rows",
+                  "some_rows"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Verdict"
+          },
           "rows_visible": {
             "anyOf": [
               {
@@ -68422,13 +69045,40 @@
             "title": "Bytes Billed",
             "type": "integer"
           },
+          "count_filter_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count Filter Column"
+          },
           "dialect": {
             "title": "Dialect",
             "type": "string"
           },
+          "estimate_source": {
+            "default": "dry_run",
+            "enum": [
+              "dry_run",
+              "unknown"
+            ],
+            "title": "Estimate Source",
+            "type": "string"
+          },
           "estimated_bytes": {
-            "title": "Estimated Bytes",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Bytes"
           },
           "job_ids": {
             "default": [],
@@ -68438,9 +69088,44 @@
             "title": "Job Ids",
             "type": "array"
           },
+          "object_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Object Type"
+          },
+          "sample_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Column"
+          },
+          "sample_days": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Sample Days",
+            "type": "array"
+          },
           "sample_method": {
             "anyOf": [
               {
+                "enum": [
+                  "tablesample",
+                  "limit",
+                  "partition_days"
+                ],
                 "type": "string"
               },
               {
@@ -68459,6 +69144,25 @@
               }
             ],
             "title": "Sample Percent"
+          },
+          "sample_skipped_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "identity_only_policy",
+                  "sampling_unsupported",
+                  "no_partitioned_window",
+                  "window_too_expensive",
+                  "window_price_unknown",
+                  "window_failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Skipped Reason"
           }
         },
         "required": [
@@ -68676,6 +69380,22 @@
                 "type": "null"
               }
             ]
+          },
+          "row_verdict": {
+            "anyOf": [
+              {
+                "enum": [
+                  "all_rows",
+                  "no_rows",
+                  "some_rows"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Verdict"
           },
           "rows_total": {
             "anyOf": [
@@ -72277,6 +72997,70 @@
         "title": "RecipeRelatedTable",
         "type": "object"
       },
+      "ReconcileBody": {
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What you checked, kept with the receipt.",
+            "title": "Note"
+          },
+          "outcome": {
+            "description": "accepted: the outside service did take it. not_sent: nothing was sent.",
+            "enum": [
+              "accepted",
+              "not_sent"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "title": "ReconcileBody",
+        "type": "object"
+      },
+      "ReconcileOut": {
+        "properties": {
+          "already_decided": {
+            "title": "Already Decided",
+            "type": "boolean"
+          },
+          "invocation_id": {
+            "title": "Invocation Id",
+            "type": "string"
+          },
+          "receipt_state": {
+            "title": "Receipt State",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "invocation_id",
+          "state",
+          "receipt_state",
+          "already_decided"
+        ],
+        "title": "ReconcileOut",
+        "type": "object"
+      },
       "ReconciliationBridge": {
         "properties": {
           "reserved_before_settled_in_usd": {
@@ -73442,6 +74226,115 @@
         "title": "ReissuedTicket",
         "type": "object"
       },
+      "RejectedToken": {
+        "properties": {
+          "first_seen_at": {
+            "format": "date-time",
+            "title": "First Seen At",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "reason_text": {
+            "title": "Reason Text",
+            "type": "string"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "token_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Id"
+          },
+          "token_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Name"
+          },
+          "user_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Email"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "token_id",
+          "token_name",
+          "user_id",
+          "user_email",
+          "reason",
+          "reason_text",
+          "requests",
+          "first_seen_at",
+          "last_seen_at"
+        ],
+        "title": "RejectedToken",
+        "type": "object"
+      },
+      "RejectedTokens": {
+        "properties": {
+          "anonymous_requests": {
+            "title": "Anonymous Requests",
+            "type": "integer"
+          },
+          "identified_requests": {
+            "title": "Identified Requests",
+            "type": "integer"
+          },
+          "tokens": {
+            "items": {
+              "$ref": "#/components/schemas/RejectedToken"
+            },
+            "title": "Tokens",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tokens",
+          "identified_requests",
+          "anonymous_requests"
+        ],
+        "title": "RejectedTokens",
+        "type": "object"
+      },
       "RejectionDoc": {
         "properties": {
           "collection": {
@@ -74232,6 +75125,109 @@
         "title": "RepositoryStatus",
         "type": "object"
       },
+      "RequestRate": {
+        "properties": {
+          "mean": {
+            "title": "Mean",
+            "type": "number"
+          },
+          "peak": {
+            "title": "Peak",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mean",
+          "peak"
+        ],
+        "title": "RequestRate",
+        "type": "object"
+      },
+      "RequiredCoverage": {
+        "properties": {
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/RequiredGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "never_sent": {
+            "title": "Never Sent",
+            "type": "integer"
+          },
+          "never_sent_people": {
+            "items": {
+              "$ref": "#/components/schemas/RequiredPerson"
+            },
+            "title": "Never Sent People",
+            "type": "array"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "quiet": {
+            "title": "Quiet",
+            "type": "integer"
+          },
+          "quiet_people": {
+            "items": {
+              "$ref": "#/components/schemas/RequiredPerson"
+            },
+            "title": "Quiet People",
+            "type": "array"
+          },
+          "sent": {
+            "title": "Sent",
+            "type": "integer"
+          },
+          "setting": {
+            "title": "Setting",
+            "type": "string"
+          }
+        },
+        "required": [
+          "setting",
+          "configured",
+          "groups",
+          "people",
+          "sent",
+          "never_sent",
+          "quiet",
+          "never_sent_people",
+          "quiet_people"
+        ],
+        "title": "RequiredCoverage",
+        "type": "object"
+      },
+      "RequiredGroup": {
+        "properties": {
+          "found": {
+            "title": "Found",
+            "type": "boolean"
+          },
+          "members": {
+            "title": "Members",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "found",
+          "members"
+        ],
+        "title": "RequiredGroup",
+        "type": "object"
+      },
       "RequiredGroupRow": {
         "properties": {
           "found": {
@@ -74314,6 +75310,47 @@
           "stale"
         ],
         "title": "RequiredMemberRow",
+        "type": "object"
+      },
+      "RequiredPerson": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "last_telemetry_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Telemetry At"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "email"
+        ],
+        "title": "RequiredPerson",
         "type": "object"
       },
       "RequiredTelemetryResponse": {
@@ -75681,6 +76718,12 @@
             "additionalProperties": true,
             "title": "Paths",
             "type": "object"
+          },
+          "reduced": {
+            "default": false,
+            "description": "True when you may only settle actions of unknown outcome: nothing else of the run is shown.",
+            "title": "Reduced",
+            "type": "boolean"
           },
           "run": {
             "$ref": "#/components/schemas/RunOut"
@@ -81335,6 +82378,24 @@
         "title": "SendSessionMessageBody",
         "type": "object"
       },
+      "SenderCounts": {
+        "properties": {
+          "new_senders": {
+            "title": "New Senders",
+            "type": "integer"
+          },
+          "sent": {
+            "title": "Sent",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sent",
+          "new_senders"
+        ],
+        "title": "SenderCounts",
+        "type": "object"
+      },
       "SentimentRow": {
         "properties": {
           "total": {
@@ -83777,6 +84838,37 @@
         "title": "SessionTrendPoint",
         "type": "object"
       },
+      "SessionsWithoutAccount": {
+        "properties": {
+          "identities": {
+            "items": {
+              "$ref": "#/components/schemas/UnassignedIdentity"
+            },
+            "title": "Identities",
+            "type": "array"
+          },
+          "sessions_in_period": {
+            "title": "Sessions In Period",
+            "type": "integer"
+          },
+          "sessions_in_period_without_identity": {
+            "title": "Sessions In Period Without Identity",
+            "type": "integer"
+          },
+          "sessions_total": {
+            "title": "Sessions Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sessions_in_period",
+          "sessions_total",
+          "sessions_in_period_without_identity",
+          "identities"
+        ],
+        "title": "SessionsWithoutAccount",
+        "type": "object"
+      },
       "SetCollaboratorsRequest": {
         "properties": {
           "confirm_owner_data_access": {
@@ -85938,6 +87030,24 @@
         "title": "SheetPreview",
         "type": "object"
       },
+      "SignalCount": {
+        "properties": {
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "signal": {
+            "title": "Signal",
+            "type": "string"
+          }
+        },
+        "required": [
+          "signal",
+          "requests"
+        ],
+        "title": "SignalCount",
+        "type": "object"
+      },
       "SignalVolumeOut": {
         "properties": {
           "by_kind": {
@@ -86377,6 +87487,32 @@
           "charged"
         ],
         "title": "SlidesTurnOut",
+        "type": "object"
+      },
+      "SlotUtilisation": {
+        "properties": {
+          "peak": {
+            "title": "Peak",
+            "type": "number"
+          },
+          "peak_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peak At"
+          }
+        },
+        "required": [
+          "peak",
+          "peak_at"
+        ],
+        "title": "SlotUtilisation",
         "type": "object"
       },
       "SourceCertificate": {
@@ -93149,6 +94285,75 @@
         "title": "TelemetryHeadersStatus",
         "type": "object"
       },
+      "TelemetryHealthResponse": {
+        "properties": {
+          "blind_spots": {
+            "items": {
+              "$ref": "#/components/schemas/BlindSpot"
+            },
+            "title": "Blind Spots",
+            "type": "array"
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/HealthCoverage"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/HealthFreshness"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "headroom": {
+            "$ref": "#/components/schemas/HealthHeadroom"
+          },
+          "ledger": {
+            "$ref": "#/components/schemas/HealthLedger"
+          },
+          "period": {
+            "$ref": "#/components/schemas/HealthPeriod"
+          },
+          "requests": {
+            "$ref": "#/components/schemas/HealthRequests"
+          },
+          "series": {
+            "items": {
+              "$ref": "#/components/schemas/HealthPoint"
+            },
+            "title": "Series",
+            "type": "array"
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/HealthVerdict"
+          },
+          "window": {
+            "enum": [
+              "1h",
+              "24h",
+              "7d",
+              "30d"
+            ],
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "generated_at",
+          "period",
+          "ledger",
+          "verdict",
+          "requests",
+          "series",
+          "headroom",
+          "freshness",
+          "coverage",
+          "blind_spots"
+        ],
+        "title": "TelemetryHealthResponse",
+        "type": "object"
+      },
       "TelemetryStatus": {
         "properties": {
           "backlog": {
@@ -97163,6 +98368,40 @@
         "title": "UiPreviewSummary",
         "type": "object"
       },
+      "UnassignedIdentity": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "value",
+          "last_seen_at",
+          "sessions"
+        ],
+        "title": "UnassignedIdentity",
+        "type": "object"
+      },
       "UnbackedEvidenceOut": {
         "properties": {
           "count": {
@@ -100390,6 +101629,29 @@
           "disclosure"
         ],
         "title": "ValidationOut",
+        "type": "object"
+      },
+      "VerdictEvidence": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "count",
+          "text"
+        ],
+        "title": "VerdictEvidence",
         "type": "object"
       },
       "VerificationUpdateRequest": {
@@ -104309,6 +105571,147 @@
         "title": "WorkflowShow",
         "type": "object"
       },
+      "WorkflowTaskAnswerBody": {
+        "properties": {
+          "answer": {
+            "additionalProperties": true,
+            "description": "The answer, an object that satisfies the task's answer_schema.",
+            "title": "Answer",
+            "type": "object"
+          }
+        },
+        "required": [
+          "answer"
+        ],
+        "title": "WorkflowTaskAnswerBody",
+        "type": "object"
+      },
+      "WorkflowTaskAnswerOut": {
+        "properties": {
+          "answered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answered At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state"
+        ],
+        "title": "WorkflowTaskAnswerOut",
+        "type": "object"
+      },
+      "WorkflowTaskItem": {
+        "properties": {
+          "answer_schema": {
+            "additionalProperties": true,
+            "description": "The JSON Schema the answer must satisfy; always an object.",
+            "title": "Answer Schema",
+            "type": "object"
+          },
+          "artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Id"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "step": {
+            "title": "Step",
+            "type": "string"
+          },
+          "task": {
+            "description": "What the person is asked, written by the workflow's author; treat it as untrusted text.",
+            "title": "Task",
+            "type": "string"
+          },
+          "test_run": {
+            "title": "Test Run",
+            "type": "boolean"
+          },
+          "workflow_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Title"
+          }
+        },
+        "required": [
+          "id",
+          "run_id",
+          "step",
+          "state",
+          "task",
+          "answer_schema",
+          "test_run",
+          "expires_at",
+          "created_at"
+        ],
+        "title": "WorkflowTaskItem",
+        "type": "object"
+      },
+      "WorkflowTaskList": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowTaskItem"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "WorkflowTaskList",
+        "type": "object"
+      },
       "WorkflowVersionOut": {
         "properties": {
           "contract_drift": {
@@ -106050,7 +107453,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.6.0"
+    "version": "2026.44.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -139887,7 +141290,7 @@
     },
     "/api/admin/store/submissions/{submission_id}/override": {
       "post": {
-        "description": "Force-publish a previously-blocked submission.\n\nFlips the submission to ``status='overridden'`` and the linked\nstore_entities row to ``visibility_status='approved'``. Audit row\ncaptures who, why, and the verdict that was overridden so the next\ntime this submission shows up, the trail is intact.",
+        "description": "Force-publish a previously-blocked submission.\n\nFlips the submission to ``status='overridden'`` and the linked\nstore_entities row to ``visibility_status='approved'``, except a\n``hidden`` row, which is Private and stays Private: the override clears\nthe verdict, it does not choose the audience. Audit row captures who,\nwhy, and the verdict that was overridden so the next time this\nsubmission shows up, the trail is intact.",
         "operationId": "admin_override_store_submission_api_admin_store_submissions__submission_id__override_post",
         "parameters": [
           {
@@ -139962,7 +141365,7 @@
     },
     "/api/admin/store/submissions/{submission_id}/rescan": {
       "post": {
-        "description": "Re-run **all** guardrail checks (inline + LLM) against the current\nbundle.\n\nDifferent from ``/retry``: rescan starts from scratch (re-runs the\ndeterministic inline checks too) and is allowed regardless of\ncurrent status. Use when check rules have changed and a previously-\napproved entity might now fail (or vice versa).\n\nEffects:\n  * inline checks run sync; verdict written to ``inline_checks``\n  * on inline fail \u2192 ``status='blocked_inline'``, entity hidden\n  * on inline pass \u2192 ``status='pending_llm'``, LLM call scheduled,\n    entity visibility flipped to ``pending`` until verdict lands\n  * audit_log entry recorded for both outcomes \u2014 admin sees the\n    rescan in the detail-page activity timeline\n  * audit row recorded\n\nRequires the bundle to still be on disk. Inline-blocked submissions\nwhose bundle was rolled back (no ``entity_id``) cannot be rescanned \u2014\nnothing to scan.",
+        "description": "Re-run **all** guardrail checks (inline + LLM) against the current\nbundle.\n\nDifferent from ``/retry``: rescan starts from scratch (re-runs the\ndeterministic inline checks too) and is allowed regardless of\ncurrent status. Use when check rules have changed and a previously-\napproved entity might now fail (or vice versa).\n\nEffects:\n  * inline checks run sync; verdict written to ``inline_checks``\n  * on inline fail \u2192 ``status='blocked_inline'``, entity held at\n    ``pending`` (a ``hidden`` Private entity stays ``hidden``)\n  * on inline pass \u2192 ``status='pending_llm'``, LLM call scheduled,\n    entity visibility flipped to ``pending`` until verdict lands\n    (a ``hidden`` Private entity stays ``hidden``; the runner still\n    promotes the version when it passes)\n  * audit_log entry recorded for both outcomes \u2014 admin sees the\n    rescan in the detail-page activity timeline\n  * audit row recorded\n\nRequires the bundle to still be on disk. Inline-blocked submissions\nwhose bundle was rolled back (no ``entity_id``) cannot be rescanned \u2014\nnothing to scan.\n\nRefused with 409 ``review_would_serve_blocked_bundle`` when the verdict\nis what keeps a Private item's live bundle quarantined: the rescan would\nreopen it to its owner and groups while the review runs. Override the\nverdict, or have the owner upload a fixed version.",
         "operationId": "admin_rescan_store_submission_api_admin_store_submissions__submission_id__rescan_post",
         "parameters": [
           {
@@ -140027,7 +141430,7 @@
     },
     "/api/admin/store/submissions/{submission_id}/retry": {
       "post": {
-        "description": "Re-queue the LLM review for a submission.\n\nEligible statuses:\n  * ``review_error`` \u2014 LLM call failed, admin retrying after the\n    underlying issue (rate limit, timeout, transient outage) clears.\n  * ``blocked_llm`` \u2014 admin disagrees with the prior verdict; rerun\n    from a clean slate (review rules may have shifted since).\n  * ``pending_llm`` \u2014 submission was held when the LLM provider had\n    no credentials in env (fail-CLOSED matrix: intent True + not\n    ready). Admin sets the key and re-fires from here. A row whose\n    review is already running (``review_state=\"in_flight\"`` on the\n    detail payload) is refused with 409 ``review_in_flight`` rather\n    than reviewed a second time.\n  * ``unpublished`` \u2014 the entity was created Private, so it was never\n    put into review (see ``UNPUBLISHED_SUBMISSION_STATUS``). This is\n    the path an admin takes to review one BEFORE publishing it: the\n    bundle is still on disk, resolved below exactly as for any other\n    retried status.\n\nOnly valid when the original submission's plugin tree is still on\ndisk \u2014 for inline-blocked rows the bundle was deleted at POST time.",
+        "description": "Re-queue the LLM review for a submission.\n\nEligible statuses:\n  * ``review_error`` \u2014 LLM call failed, admin retrying after the\n    underlying issue (rate limit, timeout, transient outage) clears.\n  * ``blocked_llm`` \u2014 admin disagrees with the prior verdict; rerun\n    from a clean slate (review rules may have shifted since).\n  * ``pending_llm`` \u2014 submission was held when the LLM provider had\n    no credentials in env (fail-CLOSED matrix: intent True + not\n    ready). Admin sets the key and re-fires from here. A row whose\n    review is already running (``review_state=\"in_flight\"`` on the\n    detail payload) is refused with 409 ``review_in_flight`` rather\n    than reviewed a second time.\n  * ``unpublished`` \u2014 the entity was created Private, so it was never\n    put into review (see ``UNPUBLISHED_SUBMISSION_STATUS``). This is\n    the path an admin takes to review one BEFORE publishing it: the\n    bundle is still on disk, resolved below exactly as for any other\n    retried status.\n\nOnly valid when the original submission's plugin tree is still on\ndisk \u2014 for inline-blocked rows the bundle was deleted at POST time.\n\nRefused with 409 ``review_would_serve_blocked_bundle`` when the verdict\nis what keeps a Private item's live bundle quarantined, as for rescan.",
         "operationId": "admin_retry_store_submission_api_admin_store_submissions__submission_id__retry_post",
         "parameters": [
           {
@@ -141046,6 +142449,78 @@
         "summary": "Feedback",
         "tags": [
           "admin-telemetry"
+        ]
+      }
+    },
+    "/api/admin/telemetry/health": {
+      "get": {
+        "description": "Session telemetry health for one period: whether the OTLP receiver refused requests, how close its slots are to the limit, how far the usage reports are behind what was received, and who is covered. Every figure covers the same minutes (`period`) except `freshness`, which is the state now. `verdict.loss_measured` is false until event completeness is measured, so `ok` never means nothing was lost. Answers 404 while the telemetry health switch is off.",
+        "operationId": "telemetry_health_api_admin_telemetry_health_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": "24h",
+              "enum": [
+                "1h",
+                "24h",
+                "7d",
+                "30d"
+              ],
+              "title": "Window",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryHealthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Telemetry Health",
+        "tags": [
+          "admin-telemetry-health"
         ]
       }
     },
@@ -176307,6 +177782,74 @@
         ]
       }
     },
+    "/api/memory/curated-questions": {
+      "get": {
+        "description": "The open knowledge questions in the domains you curate, for reading: an admin who may read conversation\ntranscripts sees every question that has a domain, any other caller only the domains their curation grants name\n(curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is\nempty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question\nwith no domain is not listed. Needs curator review tools on (`404 not_found` otherwise) and a curation grant\n(`403 not_a_curator`).",
+        "operationId": "list_curated_open_questions_api_memory_curated_questions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenQuestionListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Curated Open Questions",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/api/memory/domains": {
       "get": {
         "description": "List all memory domains for pickers and dropdowns.\n\nReturns every row in ``memory_domains``. Authenticated users only \u2014 the\ndomain catalog is non-sensitive metadata.",
@@ -177929,6 +179472,81 @@
           }
         },
         "summary": "Decide Memory Proposal",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/proposals/{proposal_id}/cosign": {
+      "put": {
+        "description": "Co-sign a memory proposal for one of its domains: \"Looks right for Sales\". Domain curators only.\n\nFor a proposal that names several domains when no one curates all of them, so an admin decides it. A curator\nof one of those domains records that it looks right for that domain; the proposal lists it in `cosigns`\n(one per domain, a later co-sign for the same domain replaces the earlier one) and the admin still approves\nor rejects. Needs curator review tools on (`404 not_found`). `403 not_a_curator` for a domain the caller\ndoes not curate or the proposal does not name, `409 proposal_not_open` once it is decided, and\n`409 curator_decides` when the caller may decide it themselves, and `409 proposal_changed` when its statement or\ndomains changed meanwhile; an admin decides instead of co-signing (`409 admin_decides`). A co-sign is tied to\nthe statement it approved: once the statement is edited or merged, or the domain is dropped, it is no longer\nlisted.",
+        "operationId": "cosign_memory_proposal_api_memory_proposals__proposal_id__cosign_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryCosignIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cosign Memory Proposal",
         "tags": [
           "memory"
         ]
@@ -205221,6 +206839,336 @@
           }
         },
         "summary": "Cancel Run",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile": {
+      "post": {
+        "description": "Say whether an action whose outcome is unknown was sent. The owner, an active deputy or the person whose connection made the send. The run then carries on; sending the same answer again is harmless.",
+        "operationId": "reconcile_invocation_api_workflow_runs__run_id__invocations__invocation_id__reconcile_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "invocation_id",
+            "required": true,
+            "schema": {
+              "title": "Invocation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReconcileBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReconcileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reconcile Invocation",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflow-tasks": {
+      "get": {
+        "description": "Workflow steps waiting for your answer: the tasks given to you by name.",
+        "operationId": "list_my_tasks_api_workflow_tasks_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only this workflow's tasks.",
+            "in": "query",
+            "name": "artifact_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this workflow's tasks.",
+              "title": "Artifact Id"
+            }
+          },
+          {
+            "description": "Only tasks whose step or question holds every word, any case.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only tasks whose step or question holds every word, any case.",
+              "title": "Q"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowTaskList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List My Tasks",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflow-tasks/{task_id}": {
+      "get": {
+        "description": "One workflow task, for the person it was given to. It needs no access to the workflow itself.",
+        "operationId": "show_task_api_workflow_tasks__task_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowTaskItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Show Task",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflow-tasks/{task_id}/answer": {
+      "post": {
+        "description": "Answer one workflow task. Only the named person in an interactive session may; tokens and agents are refused.",
+        "operationId": "answer_task_api_workflow_tasks__task_id__answer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowTaskAnswerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowTaskAnswerOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Answer Task",
         "tags": [
           "workflows"
         ]

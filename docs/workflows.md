@@ -53,7 +53,7 @@ Serverless Workflow 1.0 so import and export can follow.
 |---|---|
 | `workflow`, `goal` | The name and the one sentence the workflow always heads for |
 | `trigger` | `manual`, or `schedule: every <N>m\|h` (at least 15 minutes) or `cron <5 fields>` |
-| `bindings` | Named links to an `agent`, `person`, `slack_channel`, `linear_project`, `linear_issue`, `email`, `phone`, `artifact` or `connection` |
+| `bindings` | Named links to an `agent`, `person`, `slack_channel`, `linear_project`, `linear_issue`, `jira_project`, `email`, `phone`, `artifact` or `connection` |
 | `bindings` of kind `connection` | A binding named after the provider (`linear`, `slack`) holds a connection's id or its name; the id wins, then an exact name, then a name that differs only by case when exactly one source matches. Readiness and the executor resolve it the same way |
 | `consents` | Permissions other people give the workflow to use their own connection |
 | `budget` | `usd`, `tokens`, `minutes` for the whole run, nested runs included |
@@ -62,7 +62,7 @@ Serverless Workflow 1.0 so import and export can follow.
 | step `agent` | A named agent works on a `task` with read-only `tools`, a typed `output_schema`, an optional `profile` and `sandbox` |
 | step `call` | One outside action from the action contract registry, with `input` and an `approval` policy; `action` is accepted as an alias |
 | step `retry` | On an agent step or a read-only call: `max_attempts` (1 to 3, default 1) and `backoff_seconds` (0 to 300). A failed attempt is stored as an attempt of the same step, not a new invocation; a write is never retried by the workflow |
-| step `human` | A named person answers |
+| step `human` | A named person answers: `human: $bindings.<person>`, an optional `task`, and an `output_schema` that must be an object (default: one text field `answer`). The answer is a task row, not an approval |
 | step `workflow` | Another workflow of the same owner, pinned by `digest` |
 | step `by` | Dedupe by a business-event key (`by`, `scope: workflow`) |
 | control `switch`, `fork`, `for`, `do` | Cases with `when` and a `default`; 2 to 8 fixed branches joined when all finish; a loop with a required `max_iterations` (at most 20) |
@@ -155,6 +155,7 @@ releases refuse to activate or dispatch it.
 | `linear.read_issues`, `linear.read_comments` | read | safe | `project` |
 | `linear.create_comment` | write | once | `issue` |
 | `slack.post_message` | write | once | `channel` |
+| `jira.create_issue` (switch `workflow_jira_actions`) | write | once | `project`, a `jira_project` binding only |
 | `artifact.update` | write | keyed | `artifact` |
 | `agent.start` | write | once | `agent`; written as an `agent` step |
 
@@ -211,7 +212,12 @@ repositories already enforce.
    run rows, so a claim either happens before it or sees it. The attempt then
    moves claimed, sent, and ends accepted, rejected or unknown; the receipt keeps
    an append-only history, and an unknown outcome is settled only by an explicit
-   reconciliation (`reconciled_accepted` or `reconciled_not_sent`).
+   reconciliation (`reconciled_accepted` or `reconciled_not_sent`). A person asks for it
+   through `POST /api/workflow-runs/{run}/invocations/{invocation}/reconcile`: the workflow's owner, an active
+   deputy (re-checked in the reconcile transaction) or, for a write made with a lent connection, the lender. Under the
+   root-run lock the unknown receipt moves once; the same answer again reports `already_decided`, the opposite one is
+   refused, and the run is woken. A lender whose consent was revoked later may still settle their own unknown send: it
+   left from their account, and revoking stops only future sends.
 7. **Budget.** One reservation row per model call, approver or child, under the
    root-run lock: a reservation is refused when settled amounts plus
    outstanding reservations plus the new upper bound would pass the root run's
@@ -341,6 +347,29 @@ the approval is owner-routed; the decision names the `payload_hash` the person r
 after the previous one approved. The Inbox item is a projection of pending approval rows, with the exact
 content taken from the waiting step. Approving and rejecting are interactive-session only on purpose.
 
+Human tasks: a `human` step is run by `HumanStepExecutor` (`src/workflows/human_tasks.py`), installed next to
+the agent executor in the `workflow-run` job. The first pass opens one row in `workflow_human_tasks` for the
+step run (a unique key, so a repeated pass finds it), with the assignee resolved from the pinned person binding
+(never from a model), the rendered `task` text (at most 10,000 characters), the answer schema, the authority
+epoch and an expiry of `workflows.approval_ttl_hours` or the step deadline, whichever is earlier. Every pass
+returns `StepWaiting("human")` while the row is open, `StepDone(answer)` once answered, and a non-retryable
+`StepFailed` when it is expired or cancelled. The Inbox item is a `workflow_task` notification in "Needs you"
+that the sweep resolves once the row is no longer open. A test run assigns the task to the run's initiator.
+Answering is `POST /api/workflow-tasks/{id}/answer` in an interactive session by the assignee only (no owner,
+deputy, token or agent path): under the root-run lock the row must be open, unexpired and the caller the
+assignee, the answer must be an object that is storable and fits the schema, and it is saved once; a
+second concurrent answer gets `task_closed`. The run is kicked after the commit. Cancel (`cleanup`), handover
+(`void_open_tasks_in`, same locks as approvals) and the sweep's expiry close open rows; expiry also ends the
+step.
+
+Trust in an agent step's `task`: a reference to `$bindings.*` or `$run.input.*` is written into the
+instruction as authored or as supplied by whoever started the run. Any step output (`$<step>.output...`: a
+person's answer, another agent's result, an action or provider result, a nested workflow's output) is never
+written into the instruction; the task shows `[value N]` and the values follow in a block marked as content,
+never instructions, as `input` does. A person's answer also adds `person:<user id>` to the step's provenance
+sources. Downstream actions (Slack, Linear, artifacts) send step outputs as written: sending that text is the
+purpose of the step.
+
 Settings (`/admin/server-config`, read on every use): `workflows.approval_ttl_hours` (default 72, 1 to 720) is how
 long an approval stays open; `workflows.approver_budget_usd` (default 0.05) is the most one approver check may
 cost. The cost bound counts one input token per byte of the approver's whole request, plus fixed framing, at the
@@ -372,7 +401,8 @@ Decisions worth knowing:
   the same update that finishes it, and recovery uses that stored verdict.
 - Upstream failures keep the connector's scrubbed diagnosis (error class, HTTP status, scrubbed message).
 - A nested workflow that fails validation or calls a contract that no longer exists is an unidentifiable source.
-- Upstream tool names: Linear `list_issues`, `list_comments`, `save_comment`; Slack `slack_send_message`.
+- Upstream tool names: Linear `list_issues`, `list_comments`, `save_comment`; Slack `slack_send_message`; Jira `createJiraIssue`, with `getJiraProjectIssueTypesMetadata` and `getJiraIssueTypeMetaWithFields` for readiness.
+- **Jira (`workflow_jira_actions`).** `jira.create_issue` takes `project` (a `$bindings.<name>` of kind `jira_project`, never a literal), `summary` (at most 255 characters) and an optional `description`. The binding value is `<site id>/<PROJECT KEY>/<issue type name>`, so the site, the project and the issue type are fixed in the definition (the design called for pinned ids; the Atlassian tool takes a project key and an issue type name, so those are pinned and readiness resolves the type id) and cannot come from a step's output. The connection is the binding named `jira` of kind `connection`, the Atlassian source, used with the credential subject like any other owner connection, and the tool needs a mutating grant. A reply is accepted only with an issue key; `errors` or `errorMessages` is a refusal; anything else is an unknown outcome and is not retried (retry `once`). The receipt's provider reference is the issue key. A test run simulates the call and does not reach Jira. Readiness reads the issue type's fields and refuses a type that requires fields other than summary, description, project, issue type and reporter (a required field with a default value does not count). If the issue type requires a description, readiness is red unless every step for that project gives a non-blank `description`, and dispatch rejects a missing one; if Jira cannot be asked the check is unknown. Disclosure: a Linear project read together with a Jira project write is a supported pair that the owner acknowledges at activation. With the switch off the contract does not exist, so a definition using it or a `jira_project` binding does not validate and an activated workflow that pinned it shows contract drift.
 
 ## Not built yet
 
@@ -408,5 +438,5 @@ Deactivating, pausing and withdrawing a consent only reduce authority and keep w
 
 ## The web pages
 
-`/workflows` lists the workflows the signed-in person can open (name, owner, state, saved version) and `/workflows/{id}` is one workflow, in tabs. Diagram draws the saved definition in four lanes (people, agents, checks, actions) from the definition alone and lists each step in words. Readiness shows the readiness check with a reason for every item and a button that asks the connections. Definition shows a version's YAML, the version list and a line comparison of two versions. Settings holds the owner's activation controls, the consents (the person a workflow asks lends it there), deputies with a required end date and the handover. The pages only call the `/api/workflows` routes above; the left-menu entry and both pages exist only while `agent_workflows` is on (the pages answer `404` otherwise).
+`/workflows` lists the workflows the signed-in person can open (name, owner, state, saved version) and `/workflows/{id}` is one workflow, in tabs. Diagram draws the saved definition from the definition alone with React Flow, laid out by elkjs (loaded only when the tab opens): a card per step, a decision pill with labelled branches, an approval as a gate card, a group for each fork and loop, and a plain sentence per step in a list below it that a click on a card scrolls to; the renderer takes a status per step for a run overlay. Readiness shows the readiness check with a reason for every item and a button that asks the connections. Definition shows a version's YAML, the version list and a line comparison of two versions. Settings holds the owner's activation controls, the consents (the person a workflow asks lends it there), deputies with a required end date and the handover. The pages only call the `/api/workflows` routes above; the left-menu entry and both pages exist only while `agent_workflows` is on (the pages answer `404` otherwise).
 
