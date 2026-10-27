@@ -342,7 +342,7 @@ def workflow_session_blocked(session: Any, user: dict[str, Any]) -> bool:
 def agent_owner_blocked_for_job(payload: dict[str, Any] | None) -> bool:
     from src.workflows.agent_claims import StepClaim
 
-    claim = StepClaim.from_context(payload)
+    claim = StepClaim.from_context((payload or {}).get("workflow_step"))
     if claim is None or not claim.agent_owner_user_id or claim.agent_owner_user_id == claim.owner_user_id:
         return False
     return _claim_unreadable_by(claim, {"id": claim.agent_owner_user_id})
