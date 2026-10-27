@@ -1010,6 +1010,24 @@ class TestMergingAnOutcome:
     def test_an_unknown_run_is_a_no_op(self, repo):
         assert repo.merge_outcome("run_nope", {"external_outcome": {}}) is False
 
+    def test_the_first_step_refusal_wins_and_survives_the_close(self, repo):
+        _open(repo, "run_1")
+        assert repo.latch_step_refusal("run_1", {"code": "a", "tool": "t1"}) is True
+        assert repo.latch_step_refusal("run_1", {"code": "b", "tool": "t2"}) is False
+        repo.merge_outcome("run_1", {"external_outcome": {"kind": "pr_merged"}})
+        assert repo.close_run("run_1", "succeeded", outcome={"pr": 1}) is True
+        assert repo.get("run_1")["outcome_json"] == {
+            "pr": 1,
+            "external_outcome": {"kind": "pr_merged"},
+            "step_refusal": {"code": "a", "tool": "t1"},
+        }
+
+    def test_a_refusal_latched_before_a_non_object_close_is_kept(self, repo):
+        _open(repo, "run_1")
+        repo.latch_step_refusal("run_1", {"code": "a", "tool": "t1"})
+        repo.close_run("run_1", "succeeded", outcome=["x"])  # type: ignore[arg-type]
+        assert repo.get("run_1")["outcome_json"] == {"value": ["x"], "step_refusal": {"code": "a", "tool": "t1"}}
+
 
 class TestRunReport:
     def test_close_stores_the_report(self, repo):
