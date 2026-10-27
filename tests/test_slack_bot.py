@@ -991,6 +991,52 @@ def test_mention_happy_path_creates_thread_and_sends(monkeypatch):
     assert sink._web_base == "https://example.com"
 
 
+@pytest.mark.parametrize("bot_user_id", [None, "U07BOT"], ids=["unresolved", "resolved"])
+@pytest.mark.parametrize("suffix", ["", " \ufeff\n"], ids=["bare", "bom"])
+def test_mention_without_question_never_creates_a_session(monkeypatch, slack_vault, bot_user_id, suffix):
+    import asyncio
+    import json
+    from types import SimpleNamespace
+
+    import httpx
+
+    from app.chat.persistence import ChatRepository
+    from services.slack_bot.events import _handle_mention
+
+    conn = get_system_db()
+    _seed_bound_chat_user(conn)
+    _allow_channel(conn)
+    slack_vault(SLACK_BOT_TOKEN="xoxb-test-only")
+    repo = ChatRepository(conn)
+    app = SimpleNamespace(state=SimpleNamespace(chat_repo=repo, chat_manager=None, slack_bot_user_id=bot_user_id))
+    requests = []
+
+    def slack_response(request):
+        requests.append((str(request.url), json.loads(request.content)))
+        return httpx.Response(200, json={"ok": True})
+
+    async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kw: async_client(transport=httpx.MockTransport(slack_response), **kw)
+    )
+    asyncio.run(_handle_mention(app, {"channel": "C_OK", "ts": "9.1", "user": "U_OK", "text": f"<@U07BOT>{suffix}"}))
+    assert requests == [
+        (
+            "https://slack.com/api/chat.postEphemeral",
+            {
+                "channel": "C_OK",
+                "user": "U_OK",
+                "text": (
+                    "Agnes is still connecting to Slack — please resend in a few seconds."
+                    if bot_user_id is None
+                    else "Type a message for Agnes to answer."
+                ),
+            },
+        )
+    ]
+    assert repo.get_slack_thread_session("C_OK", "9.1") is None
+
+
 def test_mention_ownership_reject_ephemeral(monkeypatch):
     import asyncio
 

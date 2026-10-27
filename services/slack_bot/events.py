@@ -694,6 +694,11 @@ async def _handle_mention(app, event: dict) -> None:
 
     from app.chat.manager import is_blank_message
 
+    if not bot_user_id:
+        await send_ephemeral_to_user(
+            channel, slack_user_id, "Agnes is still connecting to Slack — please resend in a few seconds."
+        )
+        return
     if is_blank_message(_strip_bot_mention(text, bot_user_id)):
         await send_ephemeral_to_user(channel, slack_user_id, _SENDER_LIMIT_MESSAGES["message_empty"])
         return
