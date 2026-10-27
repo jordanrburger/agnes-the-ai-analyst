@@ -205,7 +205,9 @@ def record_prompt(turn: ToolTurn) -> None:
         action="chat.user_message",
         details={"session_id": turn.session_id, "chars": chars},
     )
-    _record_message_sent(turn.session_id, Surface.API, turn.caller_email, getattr(message, "id", None), chars)
+    _record_message_sent(
+        turn.session_id, Surface.API, turn.caller_email, getattr(message, "id", None), chars, turn.turn_id
+    )
     emit_chat_message_event(chat_id=turn.session_id, surface=Surface.API.value, sender=turn.caller_email)
 
 

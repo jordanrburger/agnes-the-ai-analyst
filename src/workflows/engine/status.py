@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 POLL_AGENT_SECONDS = 15
 POLL_HUMAN_SECONDS = 60
@@ -27,6 +28,7 @@ class Status:
     kind: str
     reason: str | None = None
     wake: datetime | None = None
+    feedback: Any = None
 
     @property
     def finished(self) -> bool:
@@ -42,8 +44,8 @@ def failed(reason: str) -> Status:
     return Status("failed", reason)
 
 
-def rejected(reason: str) -> Status:
-    return Status("rejected", reason)
+def rejected(reason: str, feedback: Any = None) -> Status:
+    return Status("rejected", reason, feedback=feedback)
 
 
 def blocked(reason: str, wake: datetime | None = None) -> Status:

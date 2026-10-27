@@ -1335,6 +1335,10 @@ _Avoid_: Job, execution, instance
 One unit of a Workflow: an agent step, a call, a human step, a nested workflow or a dedupe, arranged by do, switch, fork and for. Distinct from a Report action.
 _Avoid_: Task, node, stage
 
+**Rework Block**:
+A part of a Workflow that starts again from its first step when an approval inside it is rejected, with the rejection reason handed to its steps, up to a declared number of repeats. Writes it already sent are not sent again. Distinct from a loop, which repeats by its own rule rather than by a rejection.
+_Avoid_: Retry, redo, feedback loop
+
 **Action Contract**:
 The reviewed description of one outside action a call step may use: whether it reads or writes, whose credentials it uses, which fields choose its destination, what it accepts and returns, and how it may be retried. A call to anything without a contract is refused, and a changed contract is reported as drift.
 _Avoid_: Connector, integration, tool schema

@@ -8,7 +8,8 @@
     "0413_workflow_human_tasks",
     "0414_agents_runtime",
     "0415_artifact_working_copy_chat",
-    "0416_memory_item_source"
+    "0416_memory_item_source",
+    "0417_workflow_approval_decisions"
   ],
-  "stamp": "0417_otlp_inbox"
+  "stamp": "0418_otlp_inbox"
 }

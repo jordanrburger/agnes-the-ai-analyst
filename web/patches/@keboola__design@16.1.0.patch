@@ -1,8 +1,8 @@
 diff --git a/dist/charts.d.ts b/dist/charts.d.ts
-index 78ba6e1fe7963b018958f39b7964be2bccf2a68a..a8293c8b46436455610ea095daa3e15821b8c42d 100644
+index a69bb5e8d5eb60209cac5f62f40b3d79800249d6..83fac29b09bbafd90c58e66e76775572d1ff5561 100644
 --- a/dist/charts.d.ts
 +++ b/dist/charts.d.ts
-@@ -84,6 +84,9 @@ type ChartAxisUpperBound = number | 'auto' | 'dataMax' | `dataMax + ${number}`;
+@@ -77,6 +77,9 @@ type ChartAxisUpperBound = number | 'auto' | 'dataMax' | `dataMax + ${number}`;
  type ChartAxisDomain = readonly [ChartAxisLowerBound, ChartAxisUpperBound];
  /** Props shared by the cartesian charts (line / bar / area). */
  type CartesianChartProps = {
@@ -13,10 +13,10 @@ index 78ba6e1fe7963b018958f39b7964be2bccf2a68a..a8293c8b46436455610ea095daa3e158
    data: ChartDatum[];
    /** Key into each datum for the category (x) axis. */
 diff --git a/dist/charts.js b/dist/charts.js
-index 8283dd8dc0b2e62878fe1237b858e6626a7a08e5..f0fe64950812706b2989e6bfb9bda89c60cf453c 100644
+index 1fedebb5e4aa8547d88fc5ee631d43aea9901a3d..fa9fe9b604c3e28f4200961be98004b9aab75357 100644
 --- a/dist/charts.js
 +++ b/dist/charts.js
-@@ -132,11 +132,14 @@ const resolveSeriesColor = (index, token) => chartTokenColor(token ? token - 1 :
+@@ -127,11 +127,14 @@ const resolveSeriesColor = (index, token) => chartTokenColor(token ? token - 1 :
  * - Series colors come from the `--chart-*` palette (by order, or `series[].color`).
  * - Mounts its own {@link ChartContainer}.
  */
@@ -32,7 +32,7 @@ index 8283dd8dc0b2e62878fe1237b858e6626a7a08e5..f0fe64950812706b2989e6bfb9bda89c
  		data,
  		margin: {
  			top: 8,
-@@ -177,11 +180,14 @@ const LineChart = ({ data, xKey, series, height, width, className, ...chrome })
+@@ -171,11 +174,14 @@ const LineChart = ({ data, xKey, series, height, width, className, ...chrome })
  * @example
  * <BarChart data={data} xKey="month" series={[{ dataKey: 'revenue' }]} />
  */
@@ -48,7 +48,7 @@ index 8283dd8dc0b2e62878fe1237b858e6626a7a08e5..f0fe64950812706b2989e6bfb9bda89c
  		data,
  		margin: {
  			top: 8,
-@@ -218,11 +224,14 @@ const BarChart = ({ data, xKey, series, height, width, className, stacked = fals
+@@ -211,11 +217,14 @@ const BarChart = ({ data, xKey, series, height, width, className, stacked = fals
  * @example
  * <AreaChart data={data} xKey="month" series={[{ dataKey: 'revenue' }]} />
  */
