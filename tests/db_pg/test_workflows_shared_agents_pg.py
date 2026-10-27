@@ -870,3 +870,44 @@ def test_the_webhook_delivery_rechecks_workflow_access_when_it_is_sent(lent_run,
     monkeypatch.setattr("src.repositories.jobs_repo", lambda: SimpleNamespace(get=lambda i: step_job))
     delivery = {"destination_id": "hook", "payload_json": {"job_id": "j-step"}}
     assert deliveries.deliver_webhook(delivery) == deliveries.PERMANENT and not sent
+
+
+def test_the_legacy_completion_path_neither_enqueues_nor_sends_a_webhook_for_a_workflow_step(  # noqa: F811
+    lent_run, world, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from app.chat import webhook_delivery
+    from app.worker import kinds
+    from src import repositories
+
+    _lender_agent(slug="analyst", agent_id="wfa-analyst")
+    real = repositories.jobs_repo()
+    context = _step_session(lent_run, f"{OWNER}@example.com").profile_context
+    step = real.enqueue("agent_response", {"agent_id": "wfa-analyst", "workflow_step": context})
+    plain = real.enqueue("agent_response", {"agent_id": "wfa-analyst"})
+    queued: list[str] = []
+
+    class Jobs:
+        def get(self, job_id):
+            return real.get(job_id)
+
+        def enqueue(self, kind, payload, **kw):
+            queued.append(payload["notification"]["job_id"])
+
+    monkeypatch.setattr(repositories, "jobs_repo", lambda: Jobs())
+    hooks = SimpleNamespace(
+        list_active_for_event=lambda agent_id, event: [{"id": "hook"}],
+        get=lambda hook_id: {"id": hook_id, "active": True},
+    )
+    monkeypatch.setattr(repositories, "agent_webhooks_repo", lambda: hooks)
+    sent: list[str] = []
+    monkeypatch.setattr(webhook_delivery, "deliver", lambda hook, notification: sent.append(notification["job_id"]) or True)
+
+    webhook_delivery.enqueue_job_event_webhooks(agent_id="wfa-analyst", job_id=step["id"], status="completed")
+    webhook_delivery.enqueue_job_event_webhooks(agent_id="wfa-analyst", job_id=plain["id"], status="completed")
+    assert queued == [plain["id"]]
+
+    kinds._run_webhook_deliver({"webhook_id": "hook", "notification": {"job_id": step["id"]}})
+    kinds._run_webhook_deliver({"webhook_id": "hook", "notification": {"job_id": plain["id"]}})
+    assert sent == [plain["id"]]
