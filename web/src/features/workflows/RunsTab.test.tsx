@@ -178,6 +178,25 @@ describe('Workflow runs', () => {
     expect(screen.queryByRole('button', { name: 'Load older runs' })).toBeNull()
   })
 
+  it('drops loaded older pages when the newest page changes, so no run goes missing', async () => {
+    let newest = manyRuns(100, 50).reverse()
+    renderAt(RUNS, {
+      [`GET ${RUNS_PATH}`]: (req) =>
+        new URL(req.url).searchParams.get('before')
+          ? json({ data: manyRuns(1, 50).reverse() })
+          : json({ data: newest }),
+    })
+    const list = await runList()
+    fireEvent.click(await screen.findByRole('button', { name: 'Load older runs' }))
+    await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(100))
+    newest = [{ ...RUN_TEST, id: 'run-150' }, ...newest.slice(0, 49)]
+    fireEvent.click(within(list).getAllByRole('button', { name: /Test run/ })[0]!)
+    fireEvent.click(await screen.findByRole('button', { name: 'All runs' }))
+    const refreshed = await runList()
+    await waitFor(() => expect(within(refreshed).getAllByRole('listitem')).toHaveLength(50))
+    expect(screen.getByRole('button', { name: 'Load older runs' })).toBeInTheDocument()
+  })
+
   describe('while a run is open', () => {
     afterEach(() => vi.useRealTimers())
 

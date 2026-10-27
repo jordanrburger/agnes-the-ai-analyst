@@ -56,13 +56,19 @@ export function RunsTab({
     },
   })
   const [foreign, setForeign] = useState(false)
-  const [older, setOlder] = useState<WorkflowRun[]>([])
-  const [more, setMore] = useState<boolean | null>(null)
+  const newestKey = (runs.data ?? []).map((run) => run.id).join(',')
+  const [loaded, setLoaded] = useState<{ key: string; rows: WorkflowRun[]; more: boolean } | null>(
+    null,
+  )
+  const older = loaded && loaded.key === newestKey ? loaded : null
   const loadOlder = useMutation({
-    mutationFn: (before: string) => client.runs(id, before),
-    onSuccess: (page) => {
-      setOlder((rows) => [...rows, ...page])
-      setMore(page.length >= RUNS_PAGE)
+    mutationFn: ({ before }: { before: string; key: string }) => client.runs(id, before),
+    onSuccess: (page, { key }) => {
+      setLoaded((current) => ({
+        key,
+        rows: [...(current && current.key === key ? current.rows : []), ...page],
+        more: page.length >= RUNS_PAGE,
+      }))
     },
     onError: (error: unknown) => toast.error(workflowError(error)),
   })
@@ -108,8 +114,8 @@ export function RunsTab({
   const canStart = isOwner && show.active_version != null
   const newest = runs.data ?? []
   const known = new Set(newest.map((run) => run.id))
-  const shown = [...newest, ...older.filter((run) => !known.has(run.id))]
-  const hasMore = more ?? newest.length >= RUNS_PAGE
+  const shown = [...newest, ...(older?.rows ?? []).filter((run) => !known.has(run.id))]
+  const hasMore = older?.more ?? newest.length >= RUNS_PAGE
   const lastShown = shown[shown.length - 1]
   const items: ActivityItem[] = shown.map((run: WorkflowRun) => {
     const mark = runMark(run)
@@ -167,7 +173,7 @@ export function RunsTab({
             variant="secondary"
             size="small"
             disabled={loadOlder.isPending}
-            onClick={() => loadOlder.mutate(lastShown.id)}
+            onClick={() => loadOlder.mutate({ before: lastShown.id, key: newestKey })}
           >
             {loadOlder.isPending ? 'Loading…' : 'Load older runs'}
           </Button>
