@@ -386,6 +386,7 @@ describe('the block outline and edits to any part of the document', () => {
       '> | x |\n> | - |\n> | [quoted](https://example.com/q) |'
     expect(edit(editor, [{ kind: 'replace', block: 0, markdown }])).toBe('applied')
     const json = JSON.stringify(editor.getJSON())
-    for (const href of ['h', 'c', 'q']) expect(json).toContain(`"href":"https://example.com/${href}"`)
+    for (const href of ['h', 'c', 'q'])
+      expect(json).toContain(`"href":"https://example.com/${href}"`)
   })
 })

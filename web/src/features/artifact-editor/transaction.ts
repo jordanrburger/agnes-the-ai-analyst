@@ -143,7 +143,10 @@ export function summaryPosition(doc: PmNode, mode: EditorMode = 'document'): num
   return position
 }
 
-function writtenDestinations(manager: NonNullable<Editor['markdown']>, source: string): Set<string> {
+function writtenDestinations(
+  manager: NonNullable<Editor['markdown']>,
+  source: string,
+): Set<string> {
   const found = new Set<string>()
   const walk = (value: unknown) => {
     if (Array.isArray(value)) {
