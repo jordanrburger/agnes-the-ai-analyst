@@ -1250,8 +1250,14 @@ def test_listing_tools_never_latches_a_refusal(sessions, state, monkeypatch, not
     state["workflow_paused"] = True
     rows = [{"tool_id": "linear_issues"}]
     assert mcp_policy.filter_by_agent_tool_policy(rows, authority) == []
+
+    def refused(tool, authority, include_mutating=True):
+        mcp_policy.note_denial(authority, tool, "inner")
+        raise mcp_policy.GrantDenied("no")
+
+    monkeypatch.setattr(mcp_policy, "_run_access_gates", refused)
     verdict = mcp_policy.passthrough_access_verdict({"tool_id": "unrelated", "mutating": False}, authority)
-    assert verdict is not None
+    assert verdict is not None and verdict.code == "no_grant"
     assert noted == []
 
 
