@@ -62,6 +62,7 @@ from src.audit_helpers import log_safe
 from src.corporate_memory.explicit_capture import organization_capture_available, prepare_statement
 from src.corporate_memory.notebook import notebook_reader, notebook_scope
 from src.corporate_memory.scope import MemoryReader
+from src.corporate_memory.scope_moves import ORGANISATION_CAPTURE, ScopeMoveRefused, refuse_leaving
 from src.memory_note_flags import CONTACT_DETAILS, note_flags
 from src.repositories import RequiresPostgresBackend, memory_notes_repo, memory_signals_repo, use_pg
 
@@ -245,6 +246,24 @@ def record_note_dependencies(memory_id: str, session_id: str | None) -> None:
         record(SubjectKind.AGENT_MEMORY, memory_id, files.files)
 
 
+def _refuse_leaving(
+    user_id: str,
+    source_kind: str | None,
+    private_source: bool,
+    target: str,
+    refuse: Callable[..., MemoryWriteRefused],
+) -> None:
+    origin = {
+        "scope": f"user:{user_id}",
+        "source_kind": source_kind,
+        "private_source_at": datetime.now(UTC) if private_source else None,
+    }
+    try:
+        refuse_leaving(origin, target)
+    except ScopeMoveRefused as exc:
+        raise refuse(exc.status, exc.code) from exc
+
+
 def write_memory(
     *,
     user_id: str,
@@ -264,6 +283,9 @@ def write_memory(
     always_pending: bool = False,
     captured_signal_id: str | None = None,
     apply_check: Callable[[], bool] | None = None,
+    source_kind: str | None = None,
+    source_ref: dict[str, Any] | None = None,
+    private_source: bool = False,
 ) -> dict[str, Any]:
     audit_session_id = session_id or ""
     provenance: dict[str, Any] = {"client": client, "client_session_id": client_session_id} if client else {}
@@ -317,6 +339,7 @@ def write_memory(
             "for everyone",
         )
     if scope == ORGANIZATION_SCOPE:
+        _refuse_leaving(user_id, source_kind, private_source, ORGANISATION_CAPTURE, refuse)
         if not organization_capture_available():
             raise refuse(
                 501,
@@ -351,6 +374,10 @@ def write_memory(
             or not may_replace(target, agent, user_id)
         ):
             raise refuse(404, "replaced_memory_not_found")
+        source_kind = source_kind or target.get("source_kind")
+        source_ref = source_ref or target.get("source_ref")
+        private_source = private_source or target.get("private_source_at") is not None
+    _refuse_leaving(user_id, source_kind, private_source, notebook_scope(agent, user_id), refuse)
 
     since = datetime.now(UTC) - timedelta(hours=1)
     if repo.count_recent(reader=reader, since=since) >= cfg.agent_memory_writes_per_hour:
@@ -383,6 +410,9 @@ def write_memory(
         client_session_id=client_session_id,
         captured_signal_id=captured_signal_id,
         auto_applied_at=write_started_at if captured_signal_id and status == "active" else None,
+        source_kind=source_kind,
+        source_ref=source_ref,
+        private_source=private_source,
     )
     record_note_dependencies(memory_id, session_id)
     flags = note_flags(content)

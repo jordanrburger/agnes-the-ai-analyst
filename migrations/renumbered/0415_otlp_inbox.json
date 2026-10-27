@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0415_artifact_working_copy_chat"
+    "0415_artifact_working_copy_chat",
+    "0416_memory_item_source"
   ],
-  "stamp": "0416_otlp_inbox"
+  "stamp": "0417_otlp_inbox"
 }
