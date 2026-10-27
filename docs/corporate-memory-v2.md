@@ -774,7 +774,11 @@ thread id the item id, subject the item's title, statement the note alone, so
 an owner who writes the corrected statement can settle a contradiction on the
 owner path. The item stays referenced through the thread id: the decision
 prompt names it as the item the signal reports, and the run adds it to the
-candidates the model sees when retrieval did not find it. Two people
+candidates the model sees when retrieval did not find it. Because the note
+alone can match a note filed against another item, a report joins an open
+proposal by statement only when that proposal targets the reported item, and a
+fallback proposal written from a report carries the item's statement after the
+note. Two people
 filing the same note are two pieces of evidence: an item report's evidence key
 includes the reporter. The daily cap is counted and enforced in the insert's
 transaction, under a per-person advisory lock. A direct improvement run is

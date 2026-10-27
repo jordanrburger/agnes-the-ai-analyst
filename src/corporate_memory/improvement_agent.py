@@ -23,6 +23,7 @@ from src.corporate_memory.improvement_decision import (
     Decision,
     decide_signal,
     fallback_decision,
+    within_ceiling,
 )
 from src.corporate_memory.improvement_prompt import STATEMENT_FINDING, STATEMENT_RULE, collapse
 from src.corporate_memory.personal_capture import route_pending_personal
@@ -172,6 +173,16 @@ def _with_reported_item(
     return [(item, 1.0), *ranked]
 
 
+def _report_fallback(decision: Decision, signal: dict, index: CandidateIndex) -> Decision:
+    if not decision.fallback or signal.get("source") != ITEM_REPORT_SOURCE or not signal.get("thread_id"):
+        return decision
+    item = index.get("item", str(signal["thread_id"]))
+    if item is None:
+        return decision
+    context = f'{decision.statement} (a reported problem with the item "{collapse(item.statement)}")'
+    return replace(decision, statement=within_ceiling(context))
+
+
 def _subject_id(signal: dict) -> str:
     return f"{signal.get('source')}/{signal.get('thread_id')}#{signal.get('signal_ordinal')}"
 
@@ -251,6 +262,7 @@ class _Run:
         return True
 
     def _write(self, decision: Decision, signal: dict, reopen: dict[str, str] | None = None) -> None:
+        decision = _report_fallback(decision, signal, self.index)
         domain_ids = _domain_ids(decision, signal)
         payload = {
             "title": decision.title,
@@ -316,6 +328,12 @@ class _Run:
         else:
             self.stats["held_findings"] += 1
 
+    def _about_the_reported_item(self, proposal_id: str, signal: dict) -> bool:
+        if signal.get("source") != ITEM_REPORT_SOURCE:
+            return True
+        proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
+        return bool(proposal.get("target_id")) and str(proposal.get("target_id")) == str(signal.get("thread_id"))
+
     def _is_fix_gap(self, proposal_id: str) -> bool:
         proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
         payload = proposal.get("payload") or {}
@@ -366,6 +384,8 @@ class _Run:
             and signal.get("signal_kind") == SOURCE_GAP
             and not (self._states_a_rule(existing) or self._is_fix_gap(existing))
         ):
+            existing = None
+        if existing is not None and not self._about_the_reported_item(existing, signal):
             existing = None
         if existing is not None and self._attach(existing, signal):
             handled.add(key)

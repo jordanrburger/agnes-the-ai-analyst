@@ -47,7 +47,7 @@ Dismissed items stay on the page under **Dismissed**. Restore one there, and it 
 
 ## Reporting a problem with an item
 
-If an item is wrong or out of date, choose **Report a problem** on [Items you receive](/memory/items) and say what is wrong. Writing the statement as it should read helps: if you hold decision rights on the item's domain, your own words can then settle a contradiction, as described below. Your report goes to a reviewer as a correction, the same way a correction in a chat does. The item stays as it is until a reviewer approves a change, so a report never edits it directly. You can send up to five reports a day.
+If an item is wrong or out of date, choose **Report a problem** on [Items you receive](/memory/items) and say what is wrong. Writing the statement as it should read helps: if you are a decision owner for the item, your own words can then count as the decision, as described below. Your report goes to a reviewer as a correction, the same way a correction in a chat does. The item stays as it is until a reviewer approves a change, so a report never edits it directly. You can send up to five reports a day.
 
 A plain chat doesn't carry personal notes from one conversation to the next. If a rule should always apply, it belongs in shared knowledge or in the definitions, not in a chat you hope the agent remembers.
 

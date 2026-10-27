@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from src.corporate_memory.scope import MemoryReader
 
+import re
 import time
 
 import pytest
@@ -150,6 +151,40 @@ def test_an_owner_report_is_their_own_words_and_a_same_correction_joins_its_prop
     ]
     full = improvement_proposals_repo().get(proposals[0]["id"], reader=MemoryReader.organisation())
     assert statement_author(full) == "fin1"
+
+
+class _UpdateWhicheverItemIsReported:
+    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
+        item_id = re.search(r"existing memory item \[item ([^\]]+)\]", prompt).group(1)
+        return {
+            "action": "update",
+            "target_id": item_id,
+            "conflict_item_ids": [],
+            "title": "outdated",
+            "statement": "This is outdated.",
+            "statement_kind": "rule",
+            "domain_ids": ["md_company"],
+            "reason": "a person reported it",
+        }
+
+
+def test_the_same_note_on_two_items_never_joins_one_items_proposal(world):
+    from src.corporate_memory.improvement_agent import run_improvement
+    from src.repositories import improvement_proposals_repo
+
+    first = world.approve("The returns window is thirty days.", domains=["md_company"], title="returns window")
+    second = world.approve("Invoices are due in sixty days.", domains=["md_company"], title="invoice terms")
+    for person, item_id in (("fin1", first), ("sales1", second)):
+        response = world.client.post(
+            f"/api/memory/received/{item_id}/reports", json={"note": "This is outdated."}, headers=world.headers(person)
+        )
+        assert response.status_code == 202, response.text
+
+    run_improvement(_UpdateWhicheverItemIsReported(), deadline=time.monotonic() + 60, direct_only=True)
+    proposals = [
+        p for p in improvement_proposals_repo().list(limit=10, reader=MemoryReader.organisation()) if p["status"] != "applied"
+    ]
+    assert sorted((p["target_id"], p["support_distinct_users"]) for p in proposals) == sorted([(first, 1), (second, 1)])
 
 
 def test_only_conversations_count_as_teaching_an_item(world):
