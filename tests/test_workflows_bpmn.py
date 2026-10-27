@@ -390,6 +390,17 @@ def test_a_parallel_branch_that_can_end_the_process_before_the_join_is_refused()
         convert_bpmn(_process(body))
 
 
+def test_a_guarded_branch_whose_condition_can_end_the_path_before_the_join_is_refused():
+    body = (
+        '<bpmn:startEvent id="S"/><bpmn:parallelGateway id="P"/><bpmn:task id="A" name="A"/><bpmn:task id="X" name="X"/>'
+        '<bpmn:task id="B" name="B"/><bpmn:parallelGateway id="J"/><bpmn:task id="Pay" name="Pay"/><bpmn:endEvent id="E"/>'
+        '<bpmn:sequenceFlow id="ax" name="approved" sourceRef="A" targetRef="X"><bpmn:conditionExpression>ok</bpmn:conditionExpression></bpmn:sequenceFlow>'
+        + _flows(("S", "P"), ("P", "A"), ("P", "B"), ("X", "J"), ("B", "J"), ("J", "Pay"), ("Pay", "E"))
+    )
+    with pytest.raises(BpmnImportError, match="ends the process while the other branches join"):
+        convert_bpmn(_process(body))
+
+
 def test_a_gateway_whose_paths_all_end_directly_is_reported_approximated_without_an_unused_binding():
     imported = _convert(
         '<bpmn:startEvent id="S"/><bpmn:task id="T" name="Check"/><bpmn:exclusiveGateway id="G" name="Approved?"/>'

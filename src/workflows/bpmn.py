@@ -671,6 +671,7 @@ class _Converter:
         if inner:
             case["do"] = inner
             cases: list[dict[str, Any]] = [case]
+            self.end_count += 1
         else:
             pad = self.unique(f"pass_{label}"[:32])
             self.binding_info[binding]["used_by"].append(pad)
