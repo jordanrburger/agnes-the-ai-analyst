@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import sqlalchemy as sa
@@ -26,6 +27,7 @@ from src.workflows.errors import (
     WorkflowPaused,
     new_id,
 )
+from src.workflows.fence import Fence, assert_fence
 
 _RESULT_STATES = {"accepted": "succeeded", "rejected": "failed", "unknown": "outcome_unknown"}
 _RECONCILED_STATES = {"reconciled_accepted": "succeeded", "reconciled_not_sent": "failed"}
@@ -130,7 +132,9 @@ class WorkflowDispatchPgRepository:
                 .first()
             )
 
-    def claim_attempt(self, invocation_id: str, *, worker: str, approval_ids: tuple[str, ...] = ()) -> dict[str, Any]:
+    def claim_attempt(
+        self, invocation_id: str, *, worker: str, approval_ids: tuple[str, ...] = (), fence: Fence | None = None
+    ) -> dict[str, Any]:
         attempt_id = new_id("wfp")
         with self._engine.begin() as conn:
             head = (
@@ -144,6 +148,7 @@ class WorkflowDispatchPgRepository:
             if head is None:
                 raise WorkflowError("no such invocation")
             lock_root(conn, head["root_run_id"])
+            assert_fence(conn, fence)
             chain_ids = run_chain_ids(conn, head["run_id"])
             share_chain_workflows(conn, chain_ids)
             inv = (
@@ -264,7 +269,7 @@ class WorkflowDispatchPgRepository:
                 .first()
             )
 
-    def mark_sent(self, attempt_id: str) -> bool:
+    def mark_sent(self, attempt_id: str, *, fence: Fence | None = None) -> bool:
         with self._engine.begin() as conn:
             invocation_id = conn.execute(
                 sa.text("SELECT invocation_id FROM workflow_attempts WHERE id = :id"), {"id": attempt_id}
@@ -272,6 +277,7 @@ class WorkflowDispatchPgRepository:
             if invocation_id is None:
                 return False
             _lock_invocation_path(conn, invocation_id)
+            assert_fence(conn, fence)
             row = conn.execute(
                 sa.text(
                     "UPDATE workflow_attempts SET state = 'sent', sent_at = CURRENT_TIMESTAMP "
@@ -297,6 +303,8 @@ class WorkflowDispatchPgRepository:
         provider_ref: str | None = None,
         response_digest: str | None = None,
         error: str | None = None,
+        fence: Fence | None = None,
+        in_txn: Callable[[Any, dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
         if outcome not in _RESULT_STATES:
             raise WorkflowError(f"unknown outcome {outcome!r}")
@@ -307,6 +315,7 @@ class WorkflowDispatchPgRepository:
             if owner_invocation is None:
                 raise WorkflowError("no such attempt")
             _lock_invocation_path(conn, owner_invocation)
+            assert_fence(conn, fence)
             attempt = (
                 conn.execute(sa.text("SELECT * FROM workflow_attempts WHERE id = :id FOR UPDATE"), {"id": attempt_id})
                 .mappings()
@@ -362,6 +371,8 @@ class WorkflowDispatchPgRepository:
                 ),
                 {"id": attempt["invocation_id"], "state": _RESULT_STATES[outcome]},
             )
+            if in_txn is not None:
+                in_txn(conn, dict(receipt))
         return dict(receipt)
 
     def reconcile(
