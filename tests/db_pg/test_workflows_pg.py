@@ -15,6 +15,7 @@ from src.repositories.workflow_approvals_pg import consume_in
 from src.workflows import errors as E
 from src.workflows import service as workflows
 from src.workflows.canonical import parse_definition_text
+from src.workflows.contracts import fingerprints_for
 from tests.artifacts.fakes import FakeObjectStore
 from tests.db_pg.test_artifacts_api_pg import _skip_unless_pg
 
@@ -74,7 +75,7 @@ def _activate(
         activated_by=by,
         expected_epoch=epoch,
         expect_current=expect_current,
-        pins={},
+        pins={"contracts": fingerprints_for({"artifact.update"})},
         execution_snapshot={},
         acknowledgements=[],
     )
@@ -102,7 +103,7 @@ def _plan(run: dict, key: str = "do[3].notify#0", *, payload: str = "h1", retry:
         root_run_id=run["root_run_id"],
         run_id=run["id"],
         invocation_key=key,
-        contract_name="slack.post_message",
+        contract_name="artifact.update",
         effect="write",
         retry=retry,
         payload_hash=payload,
@@ -266,6 +267,7 @@ def test_a_dispatch_claim_refuses_when_authority_changed_before_it(svc, breaker,
             scope={},
             expires_at=None,
             succession_allowed=False,
+            expected_owner=OWNER,
         )
     with pytest.raises(error):
         workflow_dispatch_repo().claim_attempt(invocation["id"], worker="w1")
@@ -501,7 +503,7 @@ def test_a_step_retries_as_attempts_a_deputy_event_notifies_the_owner_and_a_run_
         workflows.read_seed_outputs(user={"id": THIRD}, run_id=seeded["id"])
     assert workflows.read_seed_outputs(user={"id": OWNER}, run_id=source["id"]) == {}
 
-    with patch("app.notifications.publish_notification") as publish:
+    with patch("src.workflows.notify.deliver", return_value=True) as publish:
         event = record_deputy_operation(artifact_id=saved["artifact_id"], deputy_user_id=OTHER, action="pause")
     assert publish.call_args.args[0] == OWNER
     assert workflow_authority_repo().deputy_events(saved["artifact_id"])[0]["id"] == event
@@ -585,6 +587,7 @@ def test_a_child_claim_is_fenced_by_its_parents_authority_and_its_own_activation
             scope={},
             expires_at=None,
             succession_allowed=False,
+            expected_owner=OWNER,
         )
         expected = E.ActivationInactive
     else:
@@ -1021,6 +1024,7 @@ def test_workflow_level_writes_queue_on_the_workflow_lock_and_the_root_lock_come
         scope={},
         expires_at=None,
         succession_allowed=False,
+        expected_owner=OWNER,
     )
 
     def grant():
@@ -1031,6 +1035,7 @@ def test_workflow_level_writes_queue_on_the_workflow_lock_and_the_root_lock_come
             scope={},
             expires_at=None,
             succession_allowed=False,
+            expected_owner=OWNER,
         )
 
     def handover():

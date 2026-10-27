@@ -169,6 +169,7 @@ _CONTRACTS: tuple[ActionContract, ...] = (
         inputs=(InputField("issue", destination=True), InputField("body")),
         output_schema=_ACK,
         audience_kind="linear_issue",
+        mcp_tool="save_comment",
     ),
     ActionContract(
         name="slack.post_message",
@@ -181,6 +182,7 @@ _CONTRACTS: tuple[ActionContract, ...] = (
         inputs=(InputField("channel", destination=True), InputField("text")),
         output_schema=_ACK,
         audience_kind="slack_channel",
+        mcp_tool="slack_send_message",
     ),
     ActionContract(
         name="artifact.update",
