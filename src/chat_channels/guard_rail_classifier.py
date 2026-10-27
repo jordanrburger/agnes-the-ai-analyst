@@ -226,6 +226,19 @@ def build_prompt(request: UseRequest) -> str:
     return build_state(request) + "\n\nDecide this one use of the owner's harness."
 
 
+def _gate_model() -> str | None:
+    from connectors.llm.factory import resolve_model_tier
+    from src.chat_channels import config as channel_config
+
+    chosen = channel_config.guard_rail_classifier_model()
+    if not chosen:
+        return None
+    try:
+        return resolve_model_tier(chosen)
+    except ValueError:
+        return chosen
+
+
 def _extractor() -> Any:
     from app.instance_config import load_instance_config
     from connectors.llm import create_extractor_from_env_or_config
@@ -234,7 +247,7 @@ def _extractor() -> Any:
         ai_config = (load_instance_config() or {}).get("ai")
     except (ValueError, FileNotFoundError):
         ai_config = None
-    return create_extractor_from_env_or_config(ai_config)
+    return create_extractor_from_env_or_config(ai_config, model=_gate_model())
 
 
 def parse_answer(raw: Any, *, engine: str = ENGINE_LLM) -> tuple[str, str, str | None]:

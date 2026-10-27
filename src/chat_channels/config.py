@@ -129,3 +129,11 @@ def guard_rail_classifier_url() -> str | None:
     raw = get_value("chat_channels", "guard_rail_classifier_url", default=None)
     url = raw.strip() if isinstance(raw, str) else ""
     return url or None
+
+
+def guard_rail_classifier_model() -> str | None:
+    from app.instance_config import get_value
+
+    raw = get_value("chat_channels", "guard_rail_classifier_model", default=None)
+    model = raw.strip() if isinstance(raw, str) else ""
+    return model or None

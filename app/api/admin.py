@@ -4732,6 +4732,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "guard_rail_classifier_key. Read on every call."
             ),
         },
+        "guard_rail_classifier_model": {
+            "kind": "string",
+            "default": None,
+            "hint": (
+                "The model the llm decision function calls, on the instance's configured provider: a tier "
+                "(haiku, sonnet, opus) or a model id. Empty means the instance's configured model. A smaller "
+                "model answers faster and cheaper; measure it with scripts/dev/guard_rail_eval.py first. "
+                "Read on every call."
+            ),
+        },
     },
     "standing_instructions": {
         "max_count": {

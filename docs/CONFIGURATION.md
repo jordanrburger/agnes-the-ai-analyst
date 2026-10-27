@@ -878,6 +878,7 @@ the next use without a restart. User guide: `app/user_docs/collaborative-session
 |------|----------------------|---------|----------|
 | What decides: `llm` (the instance's configured model) or `jev` (a decision model at the URL below); any other value means `llm` | `chat_channels.guard_rail_classifier` | `llm` | `src.chat_channels.config.guard_rail_classifier_engine()` |
 | Base URL of the decision model used with `jev`, `http://` or `https://`; Agnes posts to `<url>/v1/systemone` (a URL that already ends in `/v1/systemone` is used as it is) | `chat_channels.guard_rail_classifier_url` | unset | `src.chat_channels.config.guard_rail_classifier_url()` |
+| The model the `llm` decision function calls on the instance's provider: a tier (`haiku`, `sonnet`, `opus`) or a model id; unset means the instance's configured model | `chat_channels.guard_rail_classifier_model` | unset | `src.chat_channels.config.guard_rail_classifier_model()` |
 
 The check fails closed. With `llm` and no model configured, with `jev` and no
 usable URL, or when the model errors, times out (30 seconds) or gives an
