@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import types
 from decimal import Decimal
 
 import pytest
@@ -162,3 +163,114 @@ do:
             {"a": activation["artifact_id"]},
         )
     assert agent_claims.live_refusal(claim) == agent_claims.CLAIM_PAUSED
+
+
+AGENT_ONLY = """
+workflow: agent-only-demo
+goal: "g"
+trigger: {manual: true}
+bindings:
+  reviewer: {agent: reviewer}
+  project: {linear_project: "Desk"}
+do:
+  - assess:
+      agent: $bindings.reviewer
+      task: "judge"
+      tools: [linear.read_issues]
+      input: {project: $bindings.project}
+      output_schema: {problem: bool}
+"""
+
+
+def test_an_agent_step_run_through_the_job_entry_point_sees_engine_shaped_bindings(svc, monkeypatch):
+    from app.worker.kinds import _run_workflow_run
+    from app.worker.registry import ClaimContext
+    from src.workflows import agent_steps
+    from src.workflows.engine.executors import AuthorityVerdict, StepBlocked, registry, use_registry
+
+    seen: dict = {}
+
+    def capture(self, ctx):
+        seen["bindings"] = dict(ctx.bindings)
+        seen["input"] = dict(ctx.resolved.get("input") or {})
+        seen["limits"] = ctx.resolved.get("limits")
+        seen["subject"] = ctx.credential_subject_user_id
+        return StepBlocked("captured")
+
+    monkeypatch.setattr(agent_steps, "_switch_on", lambda: True)
+    monkeypatch.setattr(agent_steps.AgentStepExecutor, "run", capture)
+    monkeypatch.setattr(
+        agent_steps.AgentStepExecutor,
+        "authorize",
+        lambda self, ctx: AuthorityVerdict(True, "", ctx.owner_user_id, None, {"max_turns": 3}),
+    )
+    _, activation = _save(svc, AGENT_ONLY)
+    root = _root(activation)
+    fence = base._fence()
+    with use_registry(type(registry())()):
+        _run_workflow_run({"root_run_id": root}, ClaimContext(job_id=fence.job_id, lease_token=fence.lease_token))
+    assert seen["bindings"]["project"] == {"kind": "linear_project", "value": "Desk"}
+    assert seen["bindings"]["reviewer"]["kind"] == "agent"
+    assert seen["input"] == {"project": "Desk"}
+    assert seen["limits"] == {"max_turns": 3} and seen["subject"] == base.OWNER
+
+    monkeypatch.setattr(agent_steps, "pinned_connections", lambda activation_id: {"linear": "s_linear"})
+    monkeypatch.setattr(
+        "src.repositories.mcp_sources_repo", lambda: types.SimpleNamespace(get=lambda i: {"id": i, "enabled": True})
+    )
+    monkeypatch.setattr("app.api.mcp_policy.uses_personal_login", lambda source: True)
+    monkeypatch.setattr(
+        "src.repositories.tool_registry_repo",
+        lambda: types.SimpleNamespace(
+            list_by_mode=lambda mode, enabled_only=True: [
+                {
+                    "tool_id": "t1",
+                    "source_id": "s_linear",
+                    "original_name": "list_issues",
+                    "mutating": False,
+                    "read_only_hint": True,
+                }
+            ]
+        ),
+    )
+    _ids, constraints, _, problem = agent_steps.resolve_tools(
+        ["linear.read_issues"], {"linear": "s_linear"}, seen["input"]
+    )
+    assert problem is None and constraints == {"t1": {"project": {"fixed": "Desk"}}}
+
+
+def test_a_cancelled_intermediate_ancestor_revokes_the_claim(svc, pg_engine):
+    from src.repositories import workflows_repo
+
+    child_text = """
+workflow: child-cancel
+goal: "g"
+trigger: {manual: true}
+bindings:
+  reviewer: {agent: reviewer}
+do:
+  - inner: {agent: $bindings.reviewer, task: "i", output_schema: {n: int}}
+"""
+    child, _ = _save(svc, child_text)
+    digest = workflows_repo().get_version(child["artifact_id"], 1)["digest"]
+    parent_text = f"""
+workflow: parent-cancel
+goal: "g"
+trigger: {{manual: true}}
+bindings:
+  reviewer: {{agent: reviewer}}
+do:
+  - sub: {{workflow: "{child["artifact_id"]}", digest: "{digest}", output_schema: {{inner: {{n: int}}}}}}
+"""
+    _, activation = _save(svc, parent_text)
+    root = _root(activation)
+    probe = Probe()
+    assert not _tick(root, probe).done
+    claim = probe.claim
+    assert claim is not None and claim.run_id != claim.root_run_id
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE workflow_runs SET cancel_requested_at = CURRENT_TIMESTAMP WHERE id = :r"),
+            {"r": root},
+        )
+    assert agent_claims.live_refusal(claim) == agent_claims.CLAIM_CANCELLED

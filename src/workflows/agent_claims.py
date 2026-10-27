@@ -198,6 +198,8 @@ def live_refusal(
         return CLAIM_ENDED
     if state["run_cancel"] is not None or state["root_cancel"] is not None:
         return CLAIM_CANCELLED
+    if state.get("chain_cancelled"):
+        return CLAIM_CANCELLED
     if state["run_state"] not in LIVE_RUN_STATES or state["root_state"] not in LIVE_RUN_STATES:
         return CLAIM_ENDED
     if state["workflow_paused"]:
