@@ -1107,7 +1107,10 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         SESSION_ANALYSIS_TAXONOMY_INT_BOUNDS,
     )
 
+    from app.api.cli_auth import MAX_RESCOPE_ANCESTORS_CEILING
+
     rules: dict[tuple[str, ...], tuple[type, float, float | None]] = {}
+    rules[("auth", "max_rescope_ancestors")] = (int, 0, MAX_RESCOPE_ANCESTORS_CEILING)
     for key, (_default, lo, hi) in COMPANY_DECISIONS_BOUNDS.items():
         rules[("company_decisions", key)] = (int, lo, hi)
     for key in ("max_open_topics_per_agent", "max_posts_per_run"):
