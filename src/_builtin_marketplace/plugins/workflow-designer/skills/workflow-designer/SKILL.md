@@ -125,20 +125,21 @@ as an Artifact and returns `artifact_id` and `version_number`. To change a saved
 one use `workflow_update` with the `base_version` you read from `workflow_show`;
 a `409` means someone saved a newer version, so read it and merge.
 
-Saving never runs anything. You do not activate a workflow and you do not call
-the activation endpoint: turning a version on (`agnes workflow activate`, or the
-web UI) is the owner's own decision, made after the readiness check, where they
-confirm what it may do. Say this plainly when you hand it over.
+Saving never runs anything. You never call `workflow_activate`: activation is
+the owner's own act, as a person (`agnes workflow activate`, or the web UI),
+where they confirm what the workflow may do and acknowledge any disclosure. Say
+this plainly when you hand it over.
 
 ## What readiness means
 
-Before a workflow can run, the owner must have the access it needs: the agents
-exist and are active, the connections (Linear, Slack) belong to the owner, and
-the actions it uses still match their reviewed contracts. `workflow_show` reports
-a saved version whose contract has since changed or disappeared as drift. The
-readiness check is part of activation, which only the owner starts. Tell the user what they will need to have in place
-(the named agent, access to the project, a Slack connection) from the bindings you
-wrote.
+Before a version can be activated, the readiness check must be green: the agents
+exist and are active, the connections (Linear, Slack) belong to the owner and
+answer, and the actions it uses still match their reviewed contracts
+(`workflow_show` reports a version whose contract changed as drift). When the
+user is the owner, offer to run `workflow_readiness` on the saved draft, read
+each red or unknown check aloud and help fix it; it costs no model tokens and
+changes nothing. Otherwise tell the user what they will need in place (the named
+agent, access to the project, a Slack connection) from the bindings you wrote.
 
 ## Do not
 

@@ -43,6 +43,7 @@ class ActionContract:
     via: Literal["call", "agent_step"] = "call"
     source_label: str | None = None
     audience_kind: str | None = None
+    mcp_tool: str | None = None
 
     def definition(self) -> dict[str, Any]:
         return {
@@ -130,6 +131,7 @@ _CONTRACTS: tuple[ActionContract, ...] = (
         inputs=(InputField("project", destination=True), InputField("since", required=False)),
         output_schema=_LINEAR_ISSUES,
         source_label="linear_project",
+        mcp_tool="list_issues",
     ),
     ActionContract(
         name="linear.read_comments",
@@ -142,6 +144,7 @@ _CONTRACTS: tuple[ActionContract, ...] = (
         inputs=(InputField("project", destination=True), InputField("since", required=False)),
         output_schema=_LINEAR_COMMENTS,
         source_label="linear_project",
+        mcp_tool="list_comments",
     ),
     ActionContract(
         name="linear.create_comment",
@@ -154,6 +157,7 @@ _CONTRACTS: tuple[ActionContract, ...] = (
         inputs=(InputField("issue", destination=True), InputField("body")),
         output_schema=_ACK,
         audience_kind="linear_issue",
+        mcp_tool="save_comment",
     ),
     ActionContract(
         name="slack.post_message",
@@ -166,6 +170,7 @@ _CONTRACTS: tuple[ActionContract, ...] = (
         inputs=(InputField("channel", destination=True), InputField("text")),
         output_schema=_ACK,
         audience_kind="slack_channel",
+        mcp_tool="slack_send_message",
     ),
     ActionContract(
         name="artifact.update",
