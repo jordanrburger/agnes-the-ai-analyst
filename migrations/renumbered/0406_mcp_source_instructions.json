@@ -6,7 +6,8 @@
     "0409_usage_turn_days_model",
     "0410_otlp_outcome_ledger",
     "0411_client_session_projections",
-    "0412_projection_dirty_trigger"
+    "0412_projection_dirty_trigger",
+    "0413_workflow_human_tasks"
   ],
-  "stamp": "0413_mcp_source_instructions"
+  "stamp": "0414_mcp_source_instructions"
 }
