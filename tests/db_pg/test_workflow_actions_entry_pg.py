@@ -97,7 +97,9 @@ def test_a_real_authority_denial_blocks_the_step_with_no_provider_call_and_no_ap
     from src.repositories import workflow_engine_repo, workflow_runs_repo
 
     assert calls == []
-    assert workflow_runs_repo().get(root)["state"] == "blocked"
+    blocked = workflow_runs_repo().get(root)
+    assert blocked["state"] == "blocked"
+    assert "not authorized" in (blocked["error"] or "")
     assert workflow_engine_repo().invocations_for_root(root) == []
     with world.engine.connect() as conn:
         assert conn.execute(sa.text("SELECT count(*) FROM workflow_approvals")).scalar() == 0
