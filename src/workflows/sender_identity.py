@@ -159,12 +159,22 @@ def candidate_requirements(artifact_id: str, owner_user_id: str) -> list[tuple[i
         if pinned is not None and all(pinned["version_number"] != r["version_number"] for r in rows):
             rows.append(pinned)
     found: list[tuple[int, dict[str, Any], SenderRequirement]] = []
+    invalid: list[int] = []
     for row in rows:
         definition = row["definition"]
-        result = service.validate(definition, owner_user_id=owner_user_id, artifact_id=artifact_id)
+        result = service.validate(
+            definition, owner_user_id=owner_user_id, artifact_id=artifact_id, actor={"id": owner_user_id}
+        )
+        if not result.valid:
+            invalid.append(int(row["version_number"]))
+            continue
         req = requirement(definition, result.disclosure)
         if req is not None:
             found.append((int(row["version_number"]), definition, req))
+    if invalid and len(invalid) == len(rows):
+        from src.workflows import consents as consent_rules
+
+        raise consent_rules.ConsentInvalid("the workflow does not validate, so what it sends cannot be confirmed")
     return found
 
 
@@ -258,7 +268,11 @@ def step_uses_send(definition: dict[str, Any]) -> bool:
 def requirement_from_head(definition: dict[str, Any], owner_user_id: str, artifact_id: str) -> SenderRequirement | None:
     from src.workflows import service
 
-    result = service.validate(definition, owner_user_id=owner_user_id, artifact_id=artifact_id)
+    result = service.validate(
+        definition, owner_user_id=owner_user_id, artifact_id=artifact_id, actor={"id": owner_user_id}
+    )
+    if not result.valid:
+        raise WorkflowError("the activated definition no longer validates")
     return requirement(definition, result.disclosure)
 
 
@@ -269,7 +283,10 @@ def authorize_problem(
     live_rows: list[dict[str, Any]],
     resources: tuple[str, ...],
 ) -> tuple[str, str] | None:
-    req = requirement_from_head(definition, owner_user_id, activation["artifact_id"])
+    try:
+        req = requirement_from_head(definition, owner_user_id, activation["artifact_id"])
+    except WorkflowError as exc:
+        return "sender_unknown", str(exc)
     if req is None:
         return "sender_unknown", "the activated workflow names no sender"
     if req.sender_user_id is None or not rights.user_is_active(req.sender_user_id):
