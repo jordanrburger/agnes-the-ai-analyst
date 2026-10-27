@@ -11,7 +11,6 @@ import { AgentAvatar } from './AgentAvatar'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import './ChatThread.css'
 
-/** The chat thread's reading column: text, notices and the composer share it. */
 export const chatColumn: CSSProperties = { maxWidth: 752 }
 
 export function ChatAnswerFoot({ row, children }: { row: ReactNode; children?: ReactNode }) {

@@ -14,11 +14,7 @@ CalVer image tags (`stable-YYYY.MM.N`, `dev-YYYY.MM.N`) are produced for every C
 
 ### Changed
 
-- The staged React chat gets the new-look layout: one process line above each answer, a quiet Sources · Assumptions row, actions and time on hover, follow-ups under the latest answer only, a 720px reading column, a one-line composer, failed turns as one inline line with Retry, pending approvals and questions docked above the composer, and file cards. The page still renders from Jinja.
-
 ### Fixed
-
-- The staged React chat opened in an agent's pane now runs as that agent (the SPA shell bootstrap carries a chat-only `framed` flag) instead of the default assistant.
 
 ### Removed
 

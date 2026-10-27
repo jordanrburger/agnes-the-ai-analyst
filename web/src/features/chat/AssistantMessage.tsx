@@ -5,6 +5,7 @@ import { notesOf } from './userNotes'
 import { UserNoteLine } from './UserNoteLine'
 import { AnswerFooter, type SendFeedback } from './AnswerFooter'
 import { AnswerProvenance } from './AnswerProvenance'
+import { answerShows } from './answerShows'
 import type { Citations } from './citation'
 import { DataAppNotes } from './DataAppNotes'
 import { linkArtifactIds } from './sources'
@@ -76,16 +77,7 @@ export const AssistantMessage = ({
       !segment.parts.some((part) => part.state === 'output-error') ||
       segments.slice(index + 1).some((later) => later.kind === 'text'),
   )
-  const shows =
-    live ||
-    steps.length > 0 ||
-    segments.some(
-      (segment) =>
-        segment.kind === 'text' ||
-        (segment.kind === 'decision' && decisions[segment.requestId]?.decision != null),
-    ) ||
-    (message.files?.length ?? 0) > 0 ||
-    message.agentQuestion !== undefined
+  const shows = answerShows(message, segments, decisions)
   const actions = suggest ? nextActionsOf(messageText(message.parts)) : []
   const chipFiles =
     fileChips && !live ? chipFilesOf(message.files, fileChips.delivered[message.id]) : []

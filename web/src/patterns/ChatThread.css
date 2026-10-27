@@ -142,8 +142,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* AIKit InlineStepGroup / InlineStepLabel spacing, scoped to the chat's process line
-   until the design system offers a compact density for it. */
 .chat-process [class~='tw:pt-4'][class~='tw:gap-4'] {
   gap: 6px;
   padding-top: 8px;

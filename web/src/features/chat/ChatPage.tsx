@@ -585,7 +585,9 @@ export const ChatPage = ({
     if (body && chatId) client.acceptNextAction(chatId, body).catch(() => undefined)
   }
 
-  const landingAgent = chatId ? pickerAgent : agents.data?.find((a) => a.id === agentPick.id)
+  const landingAgent = chatId
+    ? pickerAgent
+    : (agents.data?.find((a) => a.id === agentPick.id) ?? embeddedProfile)
   const landing = useLanding({
     api,
     brand,
@@ -645,6 +647,9 @@ export const ChatPage = ({
   const embeddedGreeting = chatId === null ? (embeddedProfile?.greeting?.trim() ?? '') : ''
   const greetedFor = useRef<string | null>(null)
   const localReply = session.localReply
+  useEffect(() => {
+    if (chatId !== null) greetedFor.current = null
+  }, [chatId])
   useEffect(() => {
     if (!embeddedGreeting || !embeddedAgent || greetedFor.current === embeddedAgent) return
     greetedFor.current = embeddedAgent
