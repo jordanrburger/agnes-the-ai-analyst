@@ -102,7 +102,7 @@ def plan_presets(presets: dict[str, Any], owner_user_id: str) -> dict[str, Any]:
 
 
 def apply_presets(agent_id: str, owner_user_id: str, plan: dict[str, Any], presets: dict[str, Any]) -> dict[str, Any]:
-    from src.agent_tasks.when import schedule_to_utc, user_timezone, zone_of
+    from src.agent_tasks.when import ScheduleNotConvertible, schedule_to_utc, user_timezone, zone_of
     from src.scheduler import is_valid_schedule
 
     applied = list(plan.get("applied") or [])
@@ -114,13 +114,17 @@ def apply_presets(agent_id: str, owner_user_id: str, plan: dict[str, Any], prese
         now = datetime.now(UTC)
         repo = agent_schedules_repo()
         for item in schedules:
-            schedule = schedule_to_utc(item["schedule_local"], zone, now)
             entry: dict[str, Any] = {
                 "kind": "schedule",
                 "name": item["name"],
                 "schedule_local": item["schedule_local"],
                 "timezone": timezone,
             }
+            try:
+                schedule = schedule_to_utc(item["schedule_local"], zone, now)
+            except ScheduleNotConvertible:
+                skipped.append({**entry, "reason": "invalid_schedule"})
+                continue
             if not is_valid_schedule(schedule):
                 skipped.append({**entry, "reason": "invalid_schedule"})
                 continue

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from src.agent_tasks.commands import TaskRefusal
@@ -119,11 +119,115 @@ _DAILY = re.compile(r"^daily\s+([\d:,\s]+)$", re.IGNORECASE)
 _CRON = re.compile(r"^cron\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)$", re.IGNORECASE)
 
 
+class ScheduleNotConvertible(ValueError):
+    pass
+
+
+_LEAP_AND_COMMON_YEARS = (2024, 2025)
+
+
 def _shift_clock(hour: int, minute: int, source: ZoneInfo, target: ZoneInfo, today: datetime) -> tuple[int, int] | None:
     if hour > 23 or minute > 59:
         return None
     moment = datetime.combine(today.date(), time(hour, minute), tzinfo=source).astimezone(target)
     return moment.hour, moment.minute
+
+
+def _day_shift(hour: int, minute: int, source: ZoneInfo, target: ZoneInfo, today: datetime) -> int:
+    moment = datetime.combine(today.date(), time(hour, minute), tzinfo=source).astimezone(target)
+    return (moment.date() - today.date()).days
+
+
+def _render_field(values: set[int], lo: int, hi: int) -> str:
+    if values == set(range(lo, hi + 1)):
+        return "*"
+    ordered = sorted(values)
+    runs: list[list[int]] = [[ordered[0], ordered[0]]]
+    for value in ordered[1:]:
+        if value == runs[-1][1] + 1:
+            runs[-1][1] = value
+        else:
+            runs.append([value, value])
+    parts: list[str] = []
+    for start, end in runs:
+        if end - start >= 2:
+            parts.append(f"{start}-{end}")
+        else:
+            parts.extend(str(v) for v in range(start, end + 1))
+    return ",".join(parts)
+
+
+def _render_weekdays(values: set[int]) -> str:
+    if values == set(range(7)):
+        return "*"
+    if values == set(range(1, 6)):
+        return "1-5"
+    return ",".join(str(v) for v in sorted(values))
+
+
+def _shift_weekdays(spec: str, delta: int) -> str:
+    from src.scheduler import _parse_cron_field
+
+    if spec == "*":
+        return spec
+    values = _parse_cron_field(spec, 0, 7)
+    if values is None:
+        return spec
+    return _render_weekdays({(v % 7 + delta) % 7 for v in values})
+
+
+def _valid_date(year: int, month: int, day: int) -> date | None:
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
+
+
+def _shift_month_days(dom: str, month: str, delta: int, why: str) -> tuple[str, str]:
+    from src.scheduler import _parse_cron_field
+
+    if dom == "*" and month == "*":
+        return dom, month
+    days = _parse_cron_field(dom, 1, 31)
+    months = _parse_cron_field(month, 1, 12)
+    if days is None or months is None:
+        return dom, month
+    targets: dict[int, set[tuple[int, int]]] = {}
+    for year in _LEAP_AND_COMMON_YEARS:
+        fired = [day for day in (_valid_date(year, m, d) for m in months for d in days) if day is not None]
+        moved = [day + timedelta(days=delta) for day in fired]
+        targets[year] = {(day.month, day.day) for day in moved}
+    new_days = {d for pairs in targets.values() for _, d in pairs}
+    new_months = {m for pairs in targets.values() for m, _ in pairs}
+    if not new_days:
+        return dom, month
+    for year, pairs in targets.items():
+        expressed = {(m, d) for m in new_months for d in new_days if _valid_date(year, m, d)}
+        if expressed != pairs:
+            raise ScheduleNotConvertible(why)
+    empty_months = {
+        m for m in range(1, 13) if not any(_valid_date(y, m, d) for y in _LEAP_AND_COMMON_YEARS for d in new_days)
+    }
+    return _render_field(new_days, 1, 31), _render_field(new_months | empty_months, 1, 12)
+
+
+def _convert_cron(cron: re.Match[str], raw: str, source: ZoneInfo, target: ZoneInfo, today: datetime) -> str:
+    minute, hour, dom, month, dow = (cron.group(i) for i in range(1, 6))
+    shifted = _shift_clock(int(hour), int(minute), source, target, today)
+    if shifted is None:
+        return raw
+    delta = _day_shift(int(hour), int(minute), source, target, today)
+    if delta:
+        side = "the day before" if delta < 0 else "the day after"
+        why = (
+            f"'{raw}' runs at {int(hour):02d}:{int(minute):02d} {source.key}, which is {side} in {target.key}, "
+            f"and the dates it runs on cannot be written as one {target.key} cron because months differ in length; "
+            f"choose a time that stays on the same date in {target.key}, or a day of the month from 2 to 27 "
+            "with every month"
+        )
+        dom, month = _shift_month_days(dom, month, delta, why)
+        dow = _shift_weekdays(dow, delta)
+    return f"cron {shifted[1]} {shifted[0]} {dom} {month} {dow}"
 
 
 def _convert_schedule(schedule: str, source: ZoneInfo, target: ZoneInfo, now: datetime) -> str:
@@ -143,10 +247,7 @@ def _convert_schedule(schedule: str, source: ZoneInfo, target: ZoneInfo, now: da
         return "daily " + ",".join(times)
     cron = _CRON.match(raw)
     if cron and cron.group(1).isdigit() and cron.group(2).isdigit():
-        shifted = _shift_clock(int(cron.group(2)), int(cron.group(1)), source, target, today)
-        if shifted is None:
-            return raw
-        return f"cron {shifted[1]} {shifted[0]} {cron.group(3)} {cron.group(4)} {cron.group(5)}"
+        return _convert_cron(cron, raw, source, target, today)
     return raw
 
 
@@ -155,7 +256,18 @@ def schedule_to_utc(schedule: str, zone: ZoneInfo, now: datetime) -> str:
 
 
 def schedule_to_local(schedule: str, zone: ZoneInfo, now: datetime) -> str:
-    return _convert_schedule(schedule, ZoneInfo("UTC"), zone, now)
+    try:
+        return _convert_schedule(schedule, ZoneInfo("UTC"), zone, now)
+    except ScheduleNotConvertible:
+        return " ".join(str(schedule or "").split())
 
 
-__all__ = ["parse_until", "schedule_to_local", "schedule_to_utc", "user_timezone", "wait_max_days", "zone_of"]
+__all__ = [
+    "ScheduleNotConvertible",
+    "parse_until",
+    "schedule_to_local",
+    "schedule_to_utc",
+    "user_timezone",
+    "wait_max_days",
+    "zone_of",
+]

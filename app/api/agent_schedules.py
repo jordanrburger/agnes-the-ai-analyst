@@ -813,13 +813,16 @@ async def set_own_schedule(
     name: str, payload: OwnScheduleBody, principal: tuple[str, str, str] = Depends(require_posting_session)
 ):
     """Create or replace one schedule of the agent the calling session belongs to, by name. Clock times in `schedule` (`daily HH:MM`, a numeric cron hour) are read in the owner's time zone, or in `timezone`, and stored in UTC; `every Nm` / `every Nh` need no conversion. `400 invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`)."""
-    from src.agent_tasks.when import schedule_to_utc
+    from src.agent_tasks.when import ScheduleNotConvertible, schedule_to_utc
 
     agent, owner_id = _own_agent(principal)
     zone_name, zone = _own_zone(owner_id, payload.timezone)
     now = datetime.now(UTC)
     name = _validate_name(name)
-    schedule = _validate_schedule(schedule_to_utc(payload.schedule, zone, now))
+    try:
+        schedule = _validate_schedule(schedule_to_utc(payload.schedule, zone, now))
+    except ScheduleNotConvertible as exc:
+        raise _err(400, "invalid_schedule", str(exc))
     prompt = _validate_prompt(payload.prompt)
     repo = agent_schedules_repo()
     existing = repo.get_by_name(agent["id"], name)

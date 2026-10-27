@@ -208,7 +208,7 @@ def _text_field(value: str | None, *, name: str, limit: int, required: bool) -> 
 
 
 def _validated_schedules(payload: OwnSettingsPatch, owner_id: str, now: datetime) -> list[dict[str, Any]] | None:
-    from src.agent_tasks.when import schedule_to_utc
+    from src.agent_tasks.when import ScheduleNotConvertible, schedule_to_utc
 
     if payload.schedules is None:
         return None
@@ -222,10 +222,14 @@ def _validated_schedules(payload: OwnSettingsPatch, owner_id: str, now: datetime
         if name in seen:
             raise _err(400, "invalid_name", f"schedule name '{name}' is given twice")
         seen.add(name)
+        try:
+            schedule = _validate_schedule(schedule_to_utc(item.schedule_local, zone, now))
+        except ScheduleNotConvertible as exc:
+            raise _err(400, "invalid_schedule", f"schedule '{name}': {exc}")
         items.append(
             {
                 "name": name,
-                "schedule": _validate_schedule(schedule_to_utc(item.schedule_local, zone, now)),
+                "schedule": schedule,
                 "prompt": _validate_prompt(item.prompt),
                 "enabled": item.enabled,
             }
