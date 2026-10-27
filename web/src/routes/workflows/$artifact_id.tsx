@@ -137,6 +137,7 @@ function WorkflowRoute() {
           label="Workflow"
           source={{ param: 'tab' }}
           defaultTab="diagram"
+          resetParams={['run']}
           tabs={
             show.deputy_view
               ? [

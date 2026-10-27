@@ -354,5 +354,4 @@ export const APPROVAL = {
   },
 }
 
-export const APPROVAL_OTHER = { ...APPROVAL, id: 'ap-2', artifact_id: 'wf-other' }
 export const APPROVAL_UNVERIFIED = { ...APPROVAL, id: 'ap-3', content: null }

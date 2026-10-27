@@ -136902,6 +136902,8 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                /** @description Only this workflow's approvals. */
+                artifact_id?: string | null;
             };
             header?: {
                 authorization?: string | null;

@@ -1,4 +1,4 @@
-import { Button } from '@keboola/design'
+import { Button, FormGroup, Label, Textarea } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -6,10 +6,10 @@ import {
   CodeBlock,
   CollapsibleList,
   ConfirmAction,
-  dateTime,
   FactList,
   Note,
   StateView,
+  Timestamp,
   type CollapsibleListItem,
   type Fact,
 } from '../../patterns'
@@ -36,8 +36,8 @@ function ApprovalDetail({
   const content = approval.content
   const facts: Fact[] = [
     { label: 'Action', value: approval.contract ?? '—' },
-    { label: 'Waits since', value: dateTime(approval.created_at) },
-    { label: 'Expires', value: dateTime(approval.expires_at) },
+    { label: 'Waits since', value: <Timestamp value={approval.created_at} /> },
+    { label: 'Expires', value: <Timestamp value={approval.expires_at} /> },
     ...(approval.owner_routed ? [{ label: 'Asked of', value: 'The owner' }] : []),
     ...(content
       ? [
@@ -91,33 +91,40 @@ export function ApprovalsTab({ api, show }: { api: ApiClient; show: WorkflowShow
   const id = show.artifact_id
   const [choice, setChoice] = useState<Choice | null>(null)
   const [problem, setProblem] = useState<string | undefined>()
+  const [reason, setReason] = useState('')
   const query = useQuery({
-    queryKey: APPROVALS_KEY,
-    queryFn: () => client.approvals(),
+    queryKey: APPROVALS_KEY(id),
+    queryFn: () => client.approvals(id),
     retry: false,
   })
   const decide = useMutation({
     mutationFn: (picked: Choice) =>
-      client.decideApproval(picked.approval.id, picked.decision, picked.approval.payload_hash),
+      client.decideApproval(
+        picked.approval.id,
+        picked.decision,
+        picked.approval.payload_hash,
+        picked.decision === 'reject' ? reason.trim() : undefined,
+      ),
     onSuccess: async (_result, picked) => {
       setChoice(null)
       setProblem(undefined)
+      setReason('')
       toast.success(picked.decision === 'approve' ? 'Approved' : 'Rejected')
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: APPROVALS_KEY }),
+        queryClient.invalidateQueries({ queryKey: APPROVALS_KEY(id) }),
         queryClient.invalidateQueries({ queryKey: RUNS_KEY(id) }),
       ])
     },
     onError: async (error: unknown) => {
       setProblem(workflowError(error))
-      await queryClient.invalidateQueries({ queryKey: APPROVALS_KEY })
+      await queryClient.invalidateQueries({ queryKey: APPROVALS_KEY(id) })
     },
   })
 
   if (query.isPending) return <StateView state="loading" message="Loading approvals…" />
   if (query.isError) return <StateView state="failed" message={workflowError(query.error)} />
 
-  const mine = query.data.filter((approval) => approval.artifact_id === id)
+  const mine = query.data
   const items: CollapsibleListItem[] = mine.map((approval) => ({
     id: approval.id,
     summary: (
@@ -158,9 +165,23 @@ export function ApprovalsTab({ api, show }: { api: ApiClient; show: WorkflowShow
         onCancel={() => {
           setChoice(null)
           setProblem(undefined)
+          setReason('')
         }}
         onConfirm={() => choice && decide.mutate(choice)}
-      />
+      >
+        {!approving && (
+          <FormGroup>
+            <Label htmlFor="workflow-approval-reason">Why? (optional)</Label>
+            <Textarea
+              id="workflow-approval-reason"
+              value={reason}
+              onValueChange={setReason}
+              maxLength={500}
+              disabled={decide.isPending}
+            />
+          </FormGroup>
+        )}
+      </ConfirmAction>
     </SectionCard>
   )
 }

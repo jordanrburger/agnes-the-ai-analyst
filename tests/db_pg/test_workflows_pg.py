@@ -396,6 +396,8 @@ def test_an_owner_routed_approval_is_decided_by_the_owner_or_an_active_deputy(sv
         approvals.decide(first["id"], approve=True, decided_by_user_id=OTHER, via="person", now=now)
     authority.set_deputy(saved["artifact_id"], OTHER, OWNER, now + timedelta(days=3))
     assert [a["id"] for a in approvals.pending_for_user(OTHER, now)] == [first["id"]]
+    assert [a["id"] for a in approvals.pending_for_user(OTHER, now, artifact_id=saved["artifact_id"])] == [first["id"]]
+    assert approvals.pending_for_user(OTHER, now, artifact_id="another-workflow") == []
     decided = approvals.decide(first["id"], approve=True, decided_by_user_id=OTHER, via="person", now=now)
     assert decided["decided_by_user_id"] == OTHER and decided["assignee_user_id"] is None
     second = request("b")

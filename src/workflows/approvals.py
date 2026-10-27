@@ -531,11 +531,11 @@ def item_view(row: Mapping[str, Any], context: Mapping[str, Any] | None) -> dict
     }
 
 
-def list_pending(user_id: str, limit: int = 100) -> list[dict[str, Any]]:
+def list_pending(user_id: str, limit: int = 100, artifact_id: str | None = None) -> list[dict[str, Any]]:
     from src.repositories import workflow_approvals_repo
 
     repo = workflow_approvals_repo()
-    rows = repo.pending_for_user(user_id, _now(), limit)
+    rows = repo.pending_for_user(user_id, _now(), limit, artifact_id)
     contexts = repo.context_for([r["id"] for r in rows])
     return [item_view(r, contexts.get(r["id"])) for r in rows]
 

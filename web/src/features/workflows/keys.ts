@@ -11,4 +11,4 @@ export const CONSENTS_KEY = (id: string) => ['workflows', id, 'consents'] as con
 export const DEPUTIES_KEY = (id: string) => ['workflows', id, 'deputies'] as const
 export const RUNS_KEY = (id: string) => ['workflows', id, 'runs'] as const
 export const RUN_KEY = (id: string, runId: string) => ['workflows', id, 'run', runId] as const
-export const APPROVALS_KEY = ['workflows', 'approvals'] as const
+export const APPROVALS_KEY = (id: string) => ['workflows', id, 'approvals'] as const

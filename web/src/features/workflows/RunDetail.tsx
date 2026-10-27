@@ -1,6 +1,6 @@
 import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   CodeBlock,
@@ -31,6 +31,7 @@ import {
   previewOf,
   receiptWord,
   runMark,
+  runNote,
   simulatedReceipt,
   stepMark,
   stepName,
@@ -144,6 +145,7 @@ function runFacts(run: WorkflowRun, onOpen: (id: string) => void): Fact[] {
   const mark = runMark(run)
   return [
     { label: 'Result', value: <StatusMark {...mark} /> },
+    ...(runNote(run) ? [{ label: 'What is happening', value: runNote(run) }] : []),
     { label: 'Started by', value: triggerLabel(run.trigger_kind) },
     { label: 'Started', value: <Timestamp value={run.started_at ?? run.created_at} /> },
     { label: 'Finished', value: run.finished_at ? <Timestamp value={run.finished_at} /> : '—' },
@@ -191,10 +193,16 @@ export function RunDetail({
     queryFn: () => client.run(runId),
     retry: false,
     refetchInterval: (state) => {
+      if (state.state.status === 'error') return false
       const data = state.state.data as WorkflowRunDetail | undefined
       return data && isOpen(data.run) ? POLL_MS : false
     },
   })
+  const seenState = query.data?.run.state
+
+  useEffect(() => {
+    if (seenState) void queryClient.invalidateQueries({ queryKey: RUNS_KEY(id) })
+  }, [seenState, id, queryClient])
 
   const refresh = () =>
     Promise.all([
@@ -260,7 +268,7 @@ export function RunDetail({
       id: step.id,
       summary: (
         <>
-          <span>{stepName(step)}</span> <StatusMark {...mark} />
+          <span>{stepName(step)}</span> <StatusMark {...mark} quiet />
           {step.attempts > 0 && ` · Attempt ${step.attempts} of ${step.max_attempts}`}
         </>
       ),
@@ -325,7 +333,7 @@ export function RunDetail({
       <ConfirmAction
         open={cancelling}
         title="Cancel this run?"
-        body="Steps that have not started will not start. A step already sending is marked outcome unknown and never retried."
+        body="Steps that have not started will not start. A step already sending may end up as not sure it was sent, and is never sent again."
         confirmLabel="Yes, cancel the run"
         busyLabel="Cancelling…"
         busy={cancel.isPending}

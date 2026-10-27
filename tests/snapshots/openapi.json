@@ -204476,6 +204476,25 @@
             }
           },
           {
+            "description": "Only this workflow's approvals.",
+            "in": "query",
+            "name": "artifact_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this workflow's approvals.",
+              "title": "Artifact Id"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,

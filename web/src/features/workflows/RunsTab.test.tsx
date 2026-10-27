@@ -46,6 +46,17 @@ describe('Workflow runs', () => {
     await waitFor(() => expect(cancelled).toBe(true))
   })
 
+  it('reopens the run named in the address and refreshes the list when going back', async () => {
+    renderAt(`${RUNS}&run=${RUN_TEST.id}`)
+    expect(await screen.findByText('Did not run')).toBeInTheDocument()
+    const before = requestsTo('GET', `/api/workflows/${WF_ID}/runs`).length
+    fireEvent.click(screen.getByRole('button', { name: 'All runs' }))
+    expect(await screen.findByText('Live run')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(requestsTo('GET', `/api/workflows/${WF_ID}/runs`).length).toBeGreaterThan(before),
+    )
+  })
+
   it('offers no Cancel for a run that has finished', async () => {
     renderAt(RUNS)
     fireEvent.click(await screen.findByRole('button', { name: /Test run/ }))

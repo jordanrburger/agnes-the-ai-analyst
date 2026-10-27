@@ -157,18 +157,24 @@ export function workflowsApi(api: ApiClient) {
           body: from ? { from_step: from.fromStep, seed_run_id: from.seedRunId } : {},
         }),
       ),
-    approvals: async (): Promise<WorkflowApproval[]> =>
-      (await unwrap(api.GET('/api/workflow-approvals', { params: { query: { limit: 200 } } })))
-        .data,
+    approvals: async (id: string): Promise<WorkflowApproval[]> =>
+      (
+        await unwrap(
+          api.GET('/api/workflow-approvals', {
+            params: { query: { limit: 200, artifact_id: id } },
+          }),
+        )
+      ).data,
     decideApproval: (
       approvalId: string,
       decision: 'approve' | 'reject',
       payloadHash: string,
+      reason?: string,
     ): Promise<WorkflowApprovalDecision> =>
       unwrap(
         api.POST('/api/workflow-approvals/{approval_id}/decision', {
           params: { path: { approval_id: approvalId } },
-          body: { decision, payload_hash: payloadHash },
+          body: { decision, payload_hash: payloadHash, ...(reason ? { reason } : {}) },
         }),
       ),
     people: async (term: string): Promise<PersonMatch[]> =>

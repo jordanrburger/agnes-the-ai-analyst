@@ -1,6 +1,7 @@
 import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useRouter, useRouterState } from '@tanstack/react-router'
+import { useMemo } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ActivityList, dateTime, StateView, type ActivityItem } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
@@ -26,7 +27,23 @@ export function RunsTab({
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
   const id = show.artifact_id
-  const [selected, setSelected] = useState<string | null>(null)
+  const router = useRouter()
+  const raw = useRouterState({ select: (state) => state.location.search }) as Record<
+    string,
+    unknown
+  >
+  const selected = typeof raw.run === 'string' && raw.run !== '' ? raw.run : null
+  const setSelected = (runId: string | null) => {
+    const { pathname, searchStr, hash } = router.state.location
+    const params = new URLSearchParams(searchStr)
+    if (runId) params.set('run', runId)
+    else params.delete('run')
+    const query = params.toString()
+    void router.navigate({
+      href: `${pathname}${query ? `?${query}` : ''}${hash ? `#${hash}` : ''}`,
+      resetScroll: false,
+    })
+  }
   const runs = useQuery({
     queryKey: RUNS_KEY(id),
     queryFn: () => client.runs(id),
@@ -49,7 +66,10 @@ export function RunsTab({
         show={show}
         runId={selected}
         isOwner={isOwner}
-        onBack={() => setSelected(null)}
+        onBack={() => {
+          void queryClient.invalidateQueries({ queryKey: RUNS_KEY(id) })
+          setSelected(null)
+        }}
         onOpen={setSelected}
       />
     )

@@ -13,11 +13,13 @@ const TAB = `/workflows/${WF_ID}?tab=approvals`
 const DECISION = 'POST /api/workflow-approvals/ap-1/decision'
 
 describe('Workflow approvals', () => {
-  it('shows only this workflow’s approvals with the exact content', async () => {
+  it('asks the server for this workflow’s approvals and shows the exact content', async () => {
     renderAt(TAB)
     expect(await screen.findByText(/Two customers cannot log in/)).toBeInTheDocument()
     expect(screen.getByText(/#support-alerts/)).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'Approve' })).toHaveLength(1)
+    const asked = requestsTo('GET', '/api/workflow-approvals').map((r) => new URL(r.url))
+    expect(asked.every((url) => url.searchParams.get('artifact_id') === WF_ID)).toBe(true)
   })
 
   it('approves only after confirming, sending the hash of what was shown', async () => {
@@ -45,6 +47,7 @@ describe('Workflow approvals', () => {
     })
     fireEvent.click(await screen.findByRole('button', { name: 'Reject' }))
     const dialog = await screen.findByRole('dialog')
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Wrong channel' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Reject' }))
     await waitFor(() =>
       expect(requestsTo('POST', '/api/workflow-approvals/ap-1/decision')).toHaveLength(1),
@@ -52,6 +55,7 @@ describe('Workflow approvals', () => {
     expect(await bodyOf('POST', '/api/workflow-approvals/ap-1/decision')).toEqual({
       decision: 'reject',
       payload_hash: APPROVAL.payload_hash,
+      reason: 'Wrong channel',
     })
   })
 

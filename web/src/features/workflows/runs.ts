@@ -1,4 +1,4 @@
-import { runStatus, type StatusTone } from '../../patterns'
+import { runStatus, STATUS_WORDS, type StatusTone } from '../../patterns'
 import type { RunInvocation, RunStep, WorkflowRun } from './types'
 
 const OPEN = new Set(['queued', 'running', 'waiting_for_approval', 'blocked', 'outcome_unknown'])
@@ -26,13 +26,11 @@ export function runMark(run: Pick<WorkflowRun, 'state' | 'cancel_requested_at'>)
   if (isOpen(run) && run.cancel_requested_at) return { tone: 'running', label: 'Stopping' }
   switch (run.state) {
     case 'waiting_for_approval':
-      return { tone: 'needs-you', label: 'Waiting for approval' }
     case 'blocked':
-      return { tone: 'needs-you', label: 'Blocked' }
     case 'outcome_unknown':
-      return { tone: 'needs-you', label: 'Outcome unknown' }
+      return { tone: 'needs-you', label: STATUS_WORDS['needs-you'] }
     case 'rejected':
-      return { tone: 'failed', label: 'Rejected' }
+      return { tone: 'failed', label: STATUS_WORDS.failed }
     case 'succeeded':
       return runStatus('succeeded', null)
     default:
@@ -43,11 +41,27 @@ export function runMark(run: Pick<WorkflowRun, 'state' | 'cancel_requested_at'>)
 export function stepMark(step: Pick<RunStep, 'state'>): Mark {
   switch (step.state) {
     case 'pending':
-      return { tone: 'stopped', label: 'Not started' }
     case 'skipped':
-      return { tone: 'stopped', label: 'Skipped' }
+      return { tone: 'stopped', label: STATUS_WORDS.stopped }
+    case 'succeeded':
+      return { tone: 'ready', label: STATUS_WORDS.ready }
     default:
       return runMark({ state: step.state, cancel_requested_at: null })
+  }
+}
+
+export function runNote(run: Pick<WorkflowRun, 'state'>): string | null {
+  switch (run.state) {
+    case 'waiting_for_approval':
+      return 'Waiting for someone to approve an action.'
+    case 'blocked':
+      return 'Stopped until something it needs is fixed.'
+    case 'outcome_unknown':
+      return 'Not sure the last action was sent. It is never sent again by itself.'
+    case 'rejected':
+      return 'An approval was refused or ran out.'
+    default:
+      return null
   }
 }
 
@@ -108,7 +122,7 @@ const INVOCATION_WORDS: Record<string, string> = {
   sent: 'Sent',
   succeeded: 'Done',
   failed: 'Failed',
-  outcome_unknown: 'Outcome unknown',
+  outcome_unknown: 'Not sure it was sent',
   cancelled: 'Stopped',
 }
 
@@ -117,14 +131,14 @@ const ATTEMPT_WORDS: Record<string, string> = {
   sent: 'Sent',
   accepted: 'Accepted',
   rejected: 'Rejected',
-  unknown: 'Outcome unknown',
+  unknown: 'Not sure it was sent',
 }
 
 const RECEIPT_WORDS: Record<string, string> = {
   sent: 'Sent',
   accepted: 'Accepted',
   rejected: 'Rejected',
-  unknown: 'Outcome unknown',
+  unknown: 'Not sure it was sent',
   reconciled_accepted: 'Accepted after checking',
   reconciled_not_sent: 'Confirmed not sent',
 }
