@@ -969,3 +969,92 @@ def test_a_pending_human_task_of_a_retired_round_is_cancelled_and_leaves_the_inb
     assert second["id"] != first["id"] and second["state"] == "open"
     old_round = _step_rows(root, "ask")[0]
     assert (old_round["iteration"], old_round["state"]) == (0, "failed")
+
+
+CONDITIONAL = (
+    HEAD
+    + """
+do:
+  - post:
+      call: slack.post_message
+      input: {channel: $bindings.channel, text: "x"}
+      approval: agent($bindings.reviewer) or person($bindings.boss)
+"""
+)
+
+
+def test_a_switch_turned_off_inside_the_claim_stops_an_allowed_conditional_approval_outside_a_block(svc, monkeypatch):
+    from decimal import Decimal
+
+    from src.repositories import agents_repo
+    from src.repositories.workflow_dispatch_pg import WorkflowDispatchPgRepository
+
+    agents_repo().create(id="ag-reviewer", owner_user_id=OWNER, name="Reviewer", slug="reviewer")
+    _, activation = _save(svc, CONDITIONAL)
+    root = _root(activation)
+    scripted = Recording()
+    monkeypatch.setattr(
+        A.WorkflowApprovalGate,
+        "_precheck",
+        lambda self, ctx, row, action, agent, ai: (None, "model", Decimal(0), "res"),
+    )
+    gate = A.WorkflowApprovalGate(runner=lambda action, agent: A.Verdict(True, "fine"))
+    original = WorkflowDispatchPgRepository.claim_attempt
+
+    def flip_then_claim(self, *args, **kwargs):
+        monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: False)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(WorkflowDispatchPgRepository, "claim_attempt", flip_then_claim)
+    result = _tick(root, scripted, gate=gate)
+    assert result.state == "blocked" and scripted.delivered == []
+    assert [i["state"] for i in _invocations(root)] == ["planned"]
+    assert [a["state"] for a in _approval_rows(root)] == ["approved"]
+    monkeypatch.setattr(WorkflowDispatchPgRepository, "claim_attempt", original)
+    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
+    assert _tick(root, scripted, gate=gate).state == "succeeded"
+    assert [name for name, _ in scripted.delivered] == ["post"]
+
+
+def test_a_failed_human_cancellation_keeps_the_retirement_pending_until_the_task_is_closed(svc, monkeypatch):
+    from src.repositories import workflow_human_tasks_repo
+    from src.workflows import human_tasks
+    from src.workflows.engine.coordinator import Coordinator
+    from src.workflows.engine.deterministic import scripted_registry
+
+    _, activation = _save(svc, HUMAN_FORK)
+    root = _root(activation)
+    scripted = Recording()
+    gate = A.WorkflowApprovalGate()
+
+    def tick():
+        registry = scripted_registry(scripted, gate)
+        registry.register_step("human", human_tasks.HumanStepExecutor())
+        return Coordinator(fence=engine_tests._fence(), executors=registry, switch=lambda: True).tick(root)
+
+    tick()
+    tasks = workflow_human_tasks_repo()
+    (first,) = tasks.pending_for_user(OTHER, datetime.now(UTC))
+    _decide(_pending(root)[0], False, "wrong people")
+    real_cancel = human_tasks.HumanStepExecutor.cancel
+    mode = {"value": "raise"}
+
+    def flaky_cancel(self, ctx):
+        if mode["value"] == "raise":
+            raise RuntimeError("the task store is down")
+        if mode["value"] == "ignore":
+            return
+        real_cancel(self, ctx)
+
+    monkeypatch.setattr(human_tasks.HumanStepExecutor, "cancel", flaky_cancel)
+    for failing in ("raise", "ignore"):
+        mode["value"] = failing
+        assert not tick().done
+        assert tasks.get(first["id"])["state"] == "open"
+        assert _step_rows(root, "ask")[0]["finished_at"] is None
+        assert len(_step_rows(root, "ask")) == 1
+
+    mode["value"] = "work"
+    tick()
+    assert tasks.get(first["id"])["state"] == "cancelled"
+    assert len(_step_rows(root, "ask")) == 2
