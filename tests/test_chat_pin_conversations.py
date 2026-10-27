@@ -46,18 +46,6 @@ def _read(p: Path) -> str:
 # --- Rename / Delete flows ---------------------------------------------
 
 
-def test_archive_is_confirmed_in_both_renderers():
-    """Neither renderer has an Undo for Archive (/chats does, as a toast), so a
-    slip would send the user to another page to recover the conversation — it
-    is confirmed. It is reversible, so the confirmation is NOT styled
-    destructive (`confirmModal` defaults to destructive, hence the explicit
-    opt-out). The copy itself is pinned to its route in
-    tests/test_web_chats_page.py."""
-    for path in _RENDERERS:
-        js = _read(path)
-        assert "confirmModal" in js, f"{path} must confirm before archiving"
-        assert "danger: false" in js, f"{path}'s archive confirmation must not be styled destructive"
-        assert "danger: true" not in js, f"{path} has no destructive row action any more"
 
 
 # --- CSS / loading contract -------------------------------------------

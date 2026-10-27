@@ -32,6 +32,8 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `anthropic` Anthropic API — Sends prompts through the broker and server-side components
   - → `vertex` Google Vertex AI — Sends prompts, keyless
   - → `openaiCompat` OpenAI-compatible endpoint — Sends prompts to a configured base URL
+  - → `geminiApi` Google Gemini API — Sends prompts with the AI key
+  - → `openaiApi` OpenAI API — Sends prompts with the AI key
   - → `llmDispatcher` LLM dispatcher — Optionally forwards model calls
   - → `geminiLive` Gemini Live API — Realtime voice sessions
   - → `huggingFaceHub` Hugging Face Hub — Downloads model weights not baked into the image
@@ -1844,14 +1846,13 @@ Every server-rendered page (base_ds and base_page templates with page-model help
 
 ##### Chat browser client — `apiChatClient`
 
-*Component · JavaScript*
+*Component · TypeScript (React)*
 
-chat.js and its satellites render the chat page, history, onboarding, citations, session transcripts and voice calls in the browser. One chat WebSocket per open conversation resumes with ?last_seq, so the gateway replays exactly the missing frames. Markdown is rendered only through AgnesMarkdown.render.
+The React chat page (web/src/features/chat) renders the chat page, history, onboarding, citations, session transcripts and voice calls in the browser. One chat WebSocket per open conversation resumes with ?last_seq, so the gateway replays exactly the missing frames.
 
 - Uses:
   - → `gwChatApi` Chat API — Chat WebSocket with last_seq; chat REST; per-user status stream [WebSocket, HTTPS]
   - → `gwVoice` Voice call endpoints — Voice call WebSocket [WebSocket]
-  - → `apiWebAssets` Web UI static assets — Sanitizes markdown through markdown_safe.js [in-process]
   - → `apiUsage` Usage and sessions admin API — Posts web-chat journey timings; loads admin session transcripts [HTTPS]
   - → `apiAgentsApi` Agent profiles API — Runnable agents and agent memories [HTTPS]
   - → `apiArtifacts` Artifacts API — Artifact picker and comment folds [HTTPS]
@@ -1866,8 +1867,6 @@ Static assets served from /static with no CDN: design-system tokens and componen
 
 - Uses:
   - → `apiInstanceAdmin` Instance admin and operations — Page scripts call the JSON API with the session cookie [HTTPS]
-- Used by:
-  - ← `apiChatClient` Chat browser client — Sanitizes markdown through markdown_safe.js [in-process]
 
 ### role: gateway — `gateway`
 
@@ -3639,7 +3638,9 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Google Workspace** — `googleWorkspace`: OIDC sign-in, Admin SDK group sync at sign-in and on a 15-minute staleness check, per-user OAuth for BigQuery passthrough. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiSourceAccess`, `apiSourceConnections`.
 - **OIDC identity provider** — `oidcIdp`: Okta or another OIDC provider configured at runtime for sign-in; the Okta Management API for group sync. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiIdentityApi`.
 - **Anthropic API** — `anthropic`: Claude models, reached through the broker or by server-side components. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkPersonalAgent`, `wkWorkflowWatcher`.
-- **Google Vertex AI** — `vertex`: Claude models on Vertex with workload identity. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkPersonalAgent`, `wkWorkflowWatcher`.
+- **Google Vertex AI** — `vertex`: Claude models on Vertex with workload identity, and Gemini models for the in-process LLM runtime. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkPersonalAgent`, `wkWorkflowWatcher`.
+- **Google Gemini API** — `geminiApi`: Gemini models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`.
+- **OpenAI API** — `openaiApi`: OpenAI models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`.
 - **OpenAI-compatible endpoint** — `openaiCompat`: LiteLLM, OpenRouter, vLLM or a self-hosted detector: any endpoint the LLM client or anonymization reaches by base URL. Linked to: `agnes`, `wkAnonymize`, `wkLlmClient`.
 - **LLM dispatcher** — `llmDispatcher`: Optional proxy the broker forwards /v1/messages to instead of Anthropic. Linked to: `agnes`, `apiBroker`.
 - **Gemini Live API** — `geminiLive`: Realtime voice model for phone and browser calls. Linked to: `agnes`, `apiVoice`.
