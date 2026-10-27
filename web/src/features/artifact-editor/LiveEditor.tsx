@@ -10,7 +10,7 @@ import { toast } from '../../patterns/toast'
 import { KEYS, readableError, type Draft, type EditorApi, type WorkingCopy } from './api'
 import { Autosaver, digest, type SaveStatus } from './autosave'
 import { currentTarget } from './assistant/proposal'
-import { AssistantBubbleAction, useAssistantTab } from './assistantSlot'
+import { AssistantBubbleAction, refreshAssistantChat, useAssistantTab } from './assistantSlot'
 import { BubbleToolbar } from './BubbleToolbar'
 import { CommentsList } from './CommentsPanel'
 import { captureCover } from './coverCapture'
@@ -873,6 +873,7 @@ export function LiveEditor({
             setArtifactId(result.artifact_id)
             setBaseVersion(result.version)
             void queryClient.invalidateQueries({ queryKey: KEYS.mine })
+            if (assistantTab) refreshAssistantChat(slotContext)
           }}
           onKeepEditing={() => setDialog(null)}
           onBehind={(deleted) => void openRebase('publish', deleted)}

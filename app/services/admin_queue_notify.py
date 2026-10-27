@@ -134,7 +134,7 @@ ROLLED_UP_QUEUES: dict[str, RolledUpQueue] = {
         count=_memory_review_count,
         title=lambda count: f"Memory review: {count} waiting",
         url="/admin/improvement",
-        name="Memory review",
+        name="Proposals to review",
         body=lambda count: f"{count} waiting",
     ),
     "membership_change_tracking": RolledUpQueue(

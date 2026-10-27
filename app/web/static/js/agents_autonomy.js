@@ -439,11 +439,11 @@
 
   var DEFS = {
     triggers: { title: 'Triggers', note: 'when something happens',
-      sub: 'Signed webhooks from another system — GitHub, Linear, a script — that start one unattended run each.' },
+      sub: 'Signed webhooks from another system — GitHub, Linear, a script — that start one unattended run each. Changes here apply right away.' },
     approvals: { title: 'Unattended approvals', note: 'what it may do alone',
       sub: 'A run nobody is watching cannot answer an approval card, so it is denied. Pre-approve the tools it may use without asking.' },
     credentials: { title: 'Git access', note: 'which repositories it may clone and push',
-      sub: 'A GitHub token the agent clones and pushes with, limited to the repositories you list. Without one it has no git access at all.' },
+      sub: 'A GitHub token the agent clones and pushes with, limited to the repositories you list. Without one it has no git access at all. A token is stored the moment you add it.' },
     execution: { title: 'Execution', note: CONFIG.tools_runtime ? 'where its runs execute and how they are bounded' : 'how its runs are bounded',
       sub: (CONFIG.tools_runtime ? 'Runtime, sandbox' : 'Sandbox') + ' image, extra network egress and per-run limits — always inside the bounds your admin sets.' },
     runs: { title: 'Runs', note: 'what it did',
@@ -493,7 +493,8 @@
     if (key === 'approvals') {
       if (!S.appr.data) return '…';
       var n = (S.appr.working || []).length;
-      return n ? n + ' approved' : 'Always asks';
+      var label = n ? n + ' approved' : 'Always asks';
+      return approvalsPending() ? label + ' · not saved' : label;
     }
     if (key === 'credentials') {
       if (S.cred.rows === null) return '…';
@@ -502,8 +503,10 @@
     }
     if (key === 'execution') {
       if (!S.exec.data) return '…';
-      if (CONFIG.tools_runtime && S.exec.runtime === 'tools') return 'Tools only';
-      return S.exec.data.profile ? 'Customized' : 'Defaults';
+      var shown = CONFIG.tools_runtime && S.exec.runtime === 'tools'
+        ? 'Tools only'
+        : S.exec.data.profile ? 'Customized' : 'Defaults';
+      return execPending() ? shown + ' · not saved' : shown;
     }
     if (S.runs.rows === null) return '…';
     if (!S.runs.rows.length) return 'None yet';
@@ -933,7 +936,7 @@
           '</strong> can now run without asking in unattended runs. The flagged run stays on the ' +
           '<a href="/agents/schedules?show=attention">Schedules tab</a> until you dismiss it or a later run succeeds.</p>';
       } else if (fi) focusNote = '<p class="ag-hint aa-appr-focusnote">A scheduled run was refused <strong>' + esc(fi.label) +
-        '</strong> because nobody was there to approve it. Switch it to <em>Without asking</em> below, then save.</p>';
+        '</strong> because nobody was there to approve it. Switch it to <em>Without asking</em> below, then press Save at the top.</p>';
     } else if (p.focusMissing) {
       focusNote = '<p class="ag-hint aa-appr-focusnote">This agent can’t use <strong>' + esc(p.focusMissing) +
         '</strong>: none of its connections offers it, or an admin hasn’t allowed it yet, so it isn’t in this list. Ask an admin to add or allow it.</p>';
@@ -944,17 +947,17 @@
         apprApprovedBlock(groups, has) +
         apprAgnesToolsHtml(agnesGroup, has);
 
-    return focusNote + body +
+    return (dirty
+        ? '<div class="ag-sch-foot"><span class="ag-hint">Not saved yet. Use Save at the top.</span>' +
+          '<button type="button" class="cc-btn" data-aa-appr-revert' + (p.busy ? ' disabled' : '') + '>Revert</button></div>'
+        : '') +
+      focusNote + body +
       (stale.length
         ? '<p class="ag-hint aa-stale">' + stale.length + ' earlier approval' + (stale.length === 1 ? ' is' : 's are') +
           ' for tools this agent can no longer reach. They stay inert and are kept unless you clear them. ' +
           '<button type="button" class="aa-link" data-aa-appr-clear-stale>Clear them</button></p>'
         : '') +
       '<div class="ag-sch-err" data-aa-err="approvals"' + (p.msg ? '' : ' hidden') + '>' + esc(p.msg) + '</div>' +
-      '<div class="ag-sch-foot">' +
-        '<button type="button" class="cc-btn cc-btn--primary" data-aa-appr-save' + (dirty && !p.busy ? '' : ' disabled') + '>' + (p.busy ? 'Saving…' : 'Save approvals') + '</button>' +
-        (dirty ? '<button type="button" class="cc-btn" data-aa-appr-revert>Revert</button>' : '') +
-      '</div>' +
       '<div class="ag-note">Approving never widens what the agent can reach — only whether an unattended run may use it without a card. ' +
         'A <strong>mutating</strong> MCP tool also needs an admin’s <code>allow_mutating</code> grant for this agent; without it the call is still refused.</div>';
   }
@@ -1040,7 +1043,7 @@
           '<span class="ag-hint">Changing the repositories needs the token again — the stored one is never read back.</span>'
         : '') +
       '<div class="ag-sch-err" data-aa-err="credrep"' + (rep.err ? '' : ' hidden') + '>' + esc(rep.err) + '</div>' +
-      '<div class="ag-sch-foot"><button type="button" class="cc-btn cc-btn--primary aa-sm" data-aa-rep-save' + (rep.busy ? ' disabled' : '') + '>' + (rep.busy ? 'Saving…' : 'Save') + '</button></div>' +
+      '<div class="ag-sch-foot"><button type="button" class="cc-btn cc-btn--primary aa-sm" data-aa-rep-save' + (rep.busy ? ' disabled' : '') + '>' + (rep.busy ? 'Replacing…' : 'Replace token') + '</button></div>' +
     '</div>';
   }
 
@@ -1119,10 +1122,48 @@
         'Per session: a scheduled or triggered run is one session; a chat shares it across its messages.') +
       effectiveHtml() +
       '<div class="ag-sch-err" data-aa-err="execution"' + (e.msg ? '' : ' hidden') + '>' + esc(e.msg) + '</div>' +
-      '<div class="ag-sch-foot">' +
-        '<button type="button" class="cc-btn cc-btn--primary" data-aa-exec-save' + (e.busy ? ' disabled' : '') + '>' + (e.busy ? 'Saving…' : 'Save execution') + '</button>' +
-        (e.data.profile || e.runtime === 'tools' ? '<button type="button" class="cc-btn" data-aa-exec-clear' + (e.busy ? ' disabled' : '') + '>Reset to defaults</button>' : '') +
-      '</div>';
+      '<div data-aa-exec-foot>' + execFootHtml() + '</div>';
+  }
+
+  function syncExecFoot() {
+    var foot = document.querySelector('[data-aa-exec-foot]');
+    if (foot) foot.innerHTML = execFootHtml();
+    var sum = document.querySelector('[data-sec="execution"] .ag-sec-sum');
+    if (sum) sum.textContent = summaryOf('execution');
+  }
+
+  function execFootHtml() {
+    var e = S.exec;
+    var changed = execPending();
+    var canReset = (!!e.data.profile && !execIsBlank(e.form)) || (e.form.runtime || e.runtime) === 'tools';
+    if (!changed && !canReset) return '';
+    return '<div class="ag-sch-foot">' +
+      (changed ? '<span class="ag-hint">Not saved yet. Use Save at the top.</span>' : '') +
+      (canReset ? '<button type="button" class="cc-btn" data-aa-exec-clear' + (e.busy ? ' disabled' : '') + '>Reset to defaults</button>' : '') +
+      (changed ? '<button type="button" class="cc-btn" data-aa-exec-revert' + (e.busy ? ' disabled' : '') + '>Revert</button>' : '') +
+    '</div>';
+  }
+
+  function execIsBlank(f) {
+    return !f.template && !f.hosts.length && !(f.hostsDraft || '').trim() && !f.maxTurns.trim() && !f.toolTimeout.trim() && !f.budget.trim();
+  }
+
+  function execPending() {
+    var e = S && S.exec;
+    if (!e || !e.data || !e.form || e.err) return false;
+    var saved = execFormFrom(e.data.profile, e.runtime);
+    var f = e.form;
+    if ((f.hostsDraft || '').trim()) return true;
+    if ((f.runtime || e.runtime) !== e.runtime) return true;
+    return f.template !== saved.template || f.maxTurns.trim() !== saved.maxTurns ||
+      f.toolTimeout.trim() !== saved.toolTimeout || f.budget.trim() !== saved.budget ||
+      JSON.stringify(f.hosts) !== JSON.stringify(saved.hosts);
+  }
+
+  function approvalsPending() {
+    var p = S && S.appr;
+    if (!p || !p.data || !p.working || p.err) return false;
+    return JSON.stringify(p.working.slice().sort()) !== JSON.stringify((p.data.approvals || []).slice().sort());
   }
 
   /* A ceiling lowered (or a template withdrawn) since the save quietly
@@ -1430,14 +1471,15 @@
   function saveApprovals() {
     var p = S.appr, g = gen;
     p.busy = true; p.msg = ''; refresh('approvals');
-    api(idUrl(S.agent, '/tool-approvals'), { method: 'PUT', body: { approvals: p.working.slice() } }).then(function (d) {
-      if (!live(g)) return;
+    return api(idUrl(S.agent, '/tool-approvals'), { method: 'PUT', body: { approvals: p.working.slice() } }).then(function (d) {
+      if (!live(g)) return false;
       p.data = d; p.working = (d.approvals || []).slice(); p.busy = false;
       refresh('approvals');
-      toast('success', 'Approvals saved');
+      return true;
     }).catch(function (e) {
-      if (!live(g)) return;
+      if (!live(g)) return false;
       p.busy = false; p.msg = errMsg(e, 'Could not save the approvals — try again.'); refresh('approvals');
+      return false;
     });
   }
 
@@ -1538,41 +1580,67 @@
     return { value: n };
   }
 
-  function saveExecution(clear) {
+  function saveExecution() {
     var e = S.exec, f = e.form, g = gen;
-    var runtime = clear ? 'sandbox' : (f.runtime || e.runtime);
+    var runtime = f.runtime || e.runtime;
     var body = {};
-    if (!clear) {
-      if (f.hostsDraft && f.hostsDraft.trim()) addChipSilently('exec.hosts');
+    if (f.hostsDraft && f.hostsDraft.trim()) addChipSilently('exec.hosts');
+    if (!execIsBlank(f)) {
       var mt = parseOptionalNumber(f.maxTurns, true, 'Max turns');
       var tt = parseOptionalNumber(f.toolTimeout, true, 'Tool timeout');
       var rb = parseOptionalNumber(f.budget, false, 'Run budget');
       var bad = mt.error || tt.error || rb.error;
-      if (bad) { e.msg = bad; refresh('execution'); return; }
+      if (bad) { e.msg = bad; refresh('execution'); return Promise.resolve(false); }
       body = {
         sandbox_template: f.template || null, egress_allow: f.hosts.slice(),
         max_turns: mt.value, tool_timeout_s: tt.value, run_budget_usd: rb.value
       };
     }
     e.busy = true; e.msg = ''; refresh('execution');
-    api(idUrl(S.agent, '/execution-profile'), { method: 'PUT', body: body }).then(function (d) {
-      if (!live(g)) return;
+    return api(idUrl(S.agent, '/execution-profile'), { method: 'PUT', body: body }).then(function (d) {
+      if (!live(g)) return false;
       e.data = d;
       return saveRuntime(runtime).then(function () {
-        if (!live(g)) return;
+        if (!live(g)) return false;
         e.form = execFormFrom(d.profile, e.runtime); e.busy = false;
         refresh('execution');
-        toast('success', clear ? 'Execution reset to defaults' : 'Execution settings saved');
+        return true;
       }, function (err) {
-        if (!live(g)) return;
+        if (!live(g)) return false;
         e.form.runtime = e.runtime; e.busy = false;
         e.msg = errMsg(err, 'The limits were saved, but the runtime could not be changed — try again.');
         refresh('execution');
+        return false;
       });
     }).catch(function (err) {
-      if (!live(g)) return;
+      if (!live(g)) return false;
       e.busy = false; e.msg = errMsg(err, 'Could not save the execution settings — try again.'); refresh('execution');
+      return false;
     });
+  }
+
+  function pending() {
+    if (!S) return [];
+    var out = [];
+    if (approvalsPending()) out.push({ key: 'approvals', title: DEFS.approvals.title });
+    if (execPending()) out.push({ key: 'execution', title: DEFS.execution.title });
+    return out;
+  }
+
+  function commit() {
+    if (!S) return Promise.resolve([]);
+    var failed = [];
+    var g = gen;
+    var step = function (key, run) {
+      return function () {
+        if (!live(g)) return null;
+        return run().then(function (ok) { if (!ok && live(g)) failed.push(key); });
+      };
+    };
+    var chain = Promise.resolve();
+    if (approvalsPending()) chain = chain.then(step('approvals', saveApprovals));
+    if (execPending()) chain = chain.then(step('execution', saveExecution));
+    return chain.then(function () { return failed; });
   }
 
   function saveRuntime(runtime) {
@@ -1603,10 +1671,10 @@
 
   var CLICK_SEL = '[data-aa-trig-create],[data-aa-trig-toggle],[data-aa-trig-del],[data-aa-trig-rotate],' +
     '[data-aa-trig-deliv],[data-aa-copy-url],[data-aa-copy-secret],[data-aa-reveal-done],[data-aa-chip-add],' +
-    '[data-aa-chip-rm],[data-aa-appr],[data-aa-appr-save],[data-aa-appr-revert],[data-aa-appr-clear-stale],' +
+    '[data-aa-chip-rm],[data-aa-appr],[data-aa-appr-revert],[data-aa-appr-clear-stale],' +
     '[data-aa-appr-area],[data-aa-appr-more],' +
     '[data-aa-cred-save],[data-aa-cred-replace],[data-aa-cred-del],[data-aa-rep-save],' +
-    '[data-aa-exec-save],[data-aa-exec-clear],[data-aa-runs-refresh],[data-aa-runs-more],[data-aa-run-detail],[data-aa-run-dismiss],[data-aa-run-cancel]';
+    '[data-aa-exec-revert],[data-aa-exec-clear],[data-aa-runs-refresh],[data-aa-runs-more],[data-aa-run-detail],[data-aa-run-dismiss],[data-aa-run-cancel]';
 
   document.addEventListener('click', function (ev) {
     if (!S || !ev.target.closest) return;
@@ -1627,7 +1695,6 @@
       if (ct && ct.holder[ct.prop]) { ct.holder[ct.prop].splice(parseInt(at('data-aa-idx'), 10), 1); refresh(panelOf(at('data-aa-chip-rm'))); }
     }
     else if (t.hasAttribute('data-aa-appr')) toggleApproval(at('data-aa-appr'));
-    else if (t.hasAttribute('data-aa-appr-save')) saveApprovals();
     else if (t.hasAttribute('data-aa-appr-revert')) { S.appr.working = (S.appr.data.approvals || []).slice(); S.appr.msg = ''; refresh('approvals'); }
     else if (t.hasAttribute('data-aa-appr-clear-stale')) {
       var known = {};
@@ -1642,8 +1709,8 @@
     else if (t.hasAttribute('data-aa-cred-replace')) toggleReplace(at('data-aa-cred-replace'));
     else if (t.hasAttribute('data-aa-cred-del')) removeCredential(at('data-aa-cred-del'));
     else if (t.hasAttribute('data-aa-rep-save')) saveReplace();
-    else if (t.hasAttribute('data-aa-exec-save')) saveExecution(false);
-    else if (t.hasAttribute('data-aa-exec-clear')) saveExecution(true);
+    else if (t.hasAttribute('data-aa-exec-revert')) { S.exec.form = execFormFrom(S.exec.data.profile, S.exec.runtime); S.exec.msg = ''; refresh('execution'); }
+    else if (t.hasAttribute('data-aa-exec-clear')) { S.exec.form = execFormFrom(null, 'sandbox'); S.exec.msg = ''; refresh('execution'); }
     else if (t.hasAttribute('data-aa-runs-refresh')) { S.runs.rows = null; S.runs.cursor = null; S.runs.moreErr = null; S.runs.detail = {}; S.runs.cancel = {}; refresh('runs'); loadRuns(gen); }
     else if (t.hasAttribute('data-aa-runs-more')) { if (!S.runs.loadingMore) loadRuns(gen, true); }
     else if (t.hasAttribute('data-aa-run-detail')) toggleRunDetail(at('data-aa-run-detail'));
@@ -1658,11 +1725,12 @@
     if ((v = el.getAttribute('data-aa-trig-field'))) { S.trig.form[v] = el.value; return; }
     if ((v = el.getAttribute('data-aa-cred-field'))) { if (v !== 'host') S.cred.form[v] = el.value; return; }
     if ((v = el.getAttribute('data-aa-rep-field'))) { if (S.cred.replace) S.cred.replace[v] = el.value; return; }
-    if ((v = el.getAttribute('data-aa-exec-field'))) { if (S.exec.form) S.exec.form[v] = el.value; return; }
+    if ((v = el.getAttribute('data-aa-exec-field'))) { if (S.exec.form) { S.exec.form[v] = el.value; syncExecFoot(); } return; }
     if (el.hasAttribute('data-aa-appr-query')) { S.appr.query = el.value; refreshApprovalsSearch(); return; }
     if ((v = el.getAttribute('data-aa-chip-in'))) {
       var ct = chipTarget(v);
       if (ct) ct.holder[ct.draft] = el.value;
+      if (v.indexOf('exec.') === 0) syncExecFoot();
     }
   });
 
@@ -1678,7 +1746,7 @@
     } else if (el.getAttribute('data-aa-cred-field') === 'source') {
       S.cred.form.source = el.value;
     } else if (el.getAttribute('data-aa-exec-field') === 'template') {
-      if (S.exec.form) S.exec.form.template = el.value;
+      if (S.exec.form) { S.exec.form.template = el.value; syncExecFoot(); }
     } else if (el.getAttribute('data-aa-exec-field') === 'runtime') {
       if (S.exec.form) { S.exec.form.runtime = el.value; refresh('execution'); }
     }
@@ -1709,6 +1777,8 @@
     appliesTo: appliesTo,
     sectionsHtml: sectionsHtml,
     customized: customized,
+    pending: pending,
+    commit: commit,
     // Exposed for the node-level render test only — not part of the host contract.
     _test: {
       state: function () { return S; },

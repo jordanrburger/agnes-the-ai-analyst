@@ -290,11 +290,11 @@
       '<span class="ag-hint">Callers set their PIN on their profile page. Browser calls do not ask for it.</span>' +
       phoneLineHtml(S.voice) +
       usageHtml(S.voice) +
-      '<div class="ag-sch-foot">' +
-        '<button type="button" class="cc-btn cc-btn--primary" data-vv-save' + (S.voiceBusy ? ' disabled' : '') + '>' +
-          (S.voiceBusy ? 'Saving…' : 'Save call settings') + '</button>' +
-        '<span class="ag-hint" data-vv-msg' + (S.voiceMsg ? '' : ' hidden') + '>' + esc(S.voiceMsg) + '</span>' +
+      '<div class="ag-sch-foot" data-vv-foot' + (voicePending() ? '' : ' hidden') + '>' +
+        '<span class="ag-hint">Not saved yet. Use Save at the top.</span>' +
+        '<button type="button" class="cc-btn" data-vv-revert' + (S.voiceBusy ? ' disabled' : '') + '>Revert</button>' +
       '</div>' +
+      '<span class="ag-hint" data-vv-msg' + (S.voiceMsg ? '' : ' hidden') + '>' + esc(S.voiceMsg) + '</span>' +
       '<div class="ag-sch-err"' + (S.voiceErr ? '' : ' hidden') + '>' + esc(S.voiceErr) + '</div>';
   }
 
@@ -414,31 +414,50 @@
     });
   }
 
-  function saveVoice() {
-    var f = S.form;
-    var body = {
+  function voiceBodyOf(f) {
+    return {
       enabled: !!f.enabled,
       voice_name: f.voice_name.trim() || null,
       language_hint: f.language_hint,
       twilio_number: f.twilio_number.replace(/[\s()-]/g, '') || null,
       require_pin: !!f.require_pin
     };
+  }
+
+  function voicePending() {
+    if (!S || !S.voice || !S.form) return false;
+    return JSON.stringify(voiceBodyOf(S.form)) !== JSON.stringify(voiceBodyOf(voiceForm(S.voice)));
+  }
+
+  function pending() {
+    return voicePending() ? [{ key: 'voice', title: 'Calls' }] : [];
+  }
+
+  function commit() {
+    if (!voicePending()) return Promise.resolve([]);
+    return saveVoice().then(function (ok) { return ok ? [] : ['voice']; });
+  }
+
+  function saveVoice() {
+    var body = voiceBodyOf(S.form);
     var g = gen;
     S.voiceBusy = true; S.voiceErr = ''; S.voiceMsg = ''; refresh('voice');
-    api(agentUrl('/voice-settings'), { method: 'PUT', body: body }).then(function (res) {
-      if (g !== gen || !S) return;
-      S.voiceBusy = false; S.voice = res; S.form = voiceForm(res); S.voiceMsg = 'Saved.';
+    return api(agentUrl('/voice-settings'), { method: 'PUT', body: body }).then(function (res) {
+      if (g !== gen || !S) return false;
+      S.voiceBusy = false; S.voice = res; S.form = voiceForm(res);
       S.agent.voice_enabled = !!res.enabled;
       refresh('voice');
+      return true;
     }).catch(function (e) {
-      if (g !== gen || !S) return;
+      if (g !== gen || !S) return false;
       S.voiceBusy = false; S.voiceErr = errMsg(e, 'invalid_voice_settings'); refresh('voice');
+      return false;
     });
   }
 
   document.addEventListener('click', function (ev) {
     if (!S || !ev.target.closest) return;
-    var t = ev.target.closest('[data-vi-pick],[data-vi-change],[data-vi-cancel],[data-vi-unbind],[data-vv-save],[data-vv-copy],[data-vv-vcard]');
+    var t = ev.target.closest('[data-vi-pick],[data-vi-change],[data-vi-cancel],[data-vi-unbind],[data-vv-revert],[data-vv-copy],[data-vv-vcard]');
     if (!t || t.disabled) return;
     if (t.hasAttribute('data-vv-copy')) copyDial();
     else if (t.hasAttribute('data-vv-vcard')) downloadVcard();
@@ -446,7 +465,7 @@
     else if (t.hasAttribute('data-vi-change')) openPicker();
     else if (t.hasAttribute('data-vi-cancel')) { S.picker = blankPicker(); S.instrErr = ''; refresh('instructions'); }
     else if (t.hasAttribute('data-vi-unbind')) unbind();
-    else saveVoice();
+    else if (t.hasAttribute('data-vv-revert')) { S.form = voiceForm(S.voice); S.voiceErr = ''; refresh('voice'); }
   });
 
   function onField(ev) {
@@ -466,6 +485,8 @@
       var msg = document.querySelector('[data-vv-msg]');
       if (msg) msg.hidden = true;
     }
+    var foot = document.querySelector('[data-vv-foot]');
+    if (foot) foot.hidden = !voicePending();
   }
   document.addEventListener('input', onField);
   document.addEventListener('change', onField);
@@ -474,6 +495,8 @@
     KEYS: KEYS,
     open: open,
     close: close,
-    sectionsHtml: sectionsHtml
+    sectionsHtml: sectionsHtml,
+    pending: pending,
+    commit: commit
   };
 })(window, document);

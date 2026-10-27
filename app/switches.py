@@ -2878,9 +2878,9 @@ SWITCHES: tuple[Switch, ...] = (
             "sends its Target, Action, Check and Domain filters to `GET /api/memory/proposals`, which filters "
             "and counts every matching proposal (with a No domain option and semantic-layer edits filtered as "
             "Edit), and one waiting count (memory proposals plus semantic-layer edits) is shown on the Review "
-            "tab, the admin Overview, the Memory review Inbox item and the Improvement badge, whose label names "
+            "tab, the admin Overview, the Proposals to review Inbox item and the Improvement badge, whose label names "
             "each part. Inbox items for the Improvement queues and metric owners are titled by name with the "
-            "count on the second line, and the Memory review item opens a short list of what waits instead of "
+            "count on the second line, and the Proposals to review item (formerly Memory review) opens a short list of what waits instead of "
             "the whole page. Off: filters narrow only the loaded page and each surface counts as before. "
             "Postgres only. Live, read on every request."
         ),

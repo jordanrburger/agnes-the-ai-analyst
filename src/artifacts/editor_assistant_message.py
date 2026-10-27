@@ -6,6 +6,7 @@ import unicodedata
 from typing import Any
 
 from src.artifacts import editor_assistant as core
+from src.artifacts import editor_assistant_chat as chat
 from src.artifacts import editor_assistant_diagram as diagram
 from src.artifacts import editor_assistant_firewall as firewall
 from src.artifacts import editor_assistant_spend as spend
@@ -121,6 +122,7 @@ def system_prompt(
     summarising: bool = False,
     inline: bool = False,
     slides: bool = False,
+    conversing: bool = False,
 ) -> str:
     left_out = ", ".join(item.replace("_", " ") for item in excluded) or "nothing"
     text = SYSTEM_PROMPT.replace("{excluded}", left_out).replace("{chars}", str(MAX_INSERT_CHARS))
@@ -128,6 +130,8 @@ def system_prompt(
         text += REWRITE_HISTORY_RULES
     if summarising:
         text += SUMMARY_HISTORY_RULES
+    if conversing:
+        text += chat.CONVERSATION_RULES
     if inline:
         text += INLINE_RULES
     if slides:
@@ -151,12 +155,15 @@ def build_prompt(
     anchor_kind: str,
     selection_context: str = "",
     history: list[dict] | None = None,
+    conversation: list[dict[str, str]] | None = None,
 ) -> str:
     parts = [f"<document>\n{core._fence(document)}\n</document>"]
     if selection is not None:
         parts.append(f"<selection>\n{core._fence(selection)}\n</selection>")
         if selection_context.strip():
             parts.append(f"<context>\n{core._fence(selection_context)}\n</context>")
+    if conversation:
+        parts.append(chat.conversation_block(conversation))
     if history:
         parts.append(core._history_block(history))
     parts.append(f"<placement>{placement_line(anchor_kind, selection is not None)}</placement>")
@@ -232,6 +239,7 @@ def route(
     history: list[dict] | None = None,
     summary_history: list[dict] | None = None,
     nearby_context: str = "",
+    conversation_generation: int | None = None,
 ) -> dict:
     row = core._authorize(svc, user_id, working_copy_id)
     if int(row["revision"]) != int(base_revision):
@@ -264,6 +272,7 @@ def route(
     if rewrite_turns and selection_markdown is None:
         raise InvalidContent("a proposal history needs the selection it was made for")
     followup = bool(rewrite_turns or summary_turns)
+    earlier = chat.conversation(svc, user_id, working_copy_id, conversation_generation, rewrite_turns or summary_turns)
     if not followup and is_drawing_request(request):
         return _fast_diagram(
             svc,
@@ -273,13 +282,17 @@ def route(
             instruction=request,
             selection_markdown=selection_markdown,
             context_markdown=nearby_context[-diagram.MAX_CONTEXT_CHARS :],
+            conversation=earlier,
+            document=document_markdown,
         )
     stored = str(svc.owned(user_id, working_copy_id, body=True).get("markdown") or "")
     from src.artifacts.builder import slides_mode
 
     known = firewall.existing_destinations(stored)
     slides = slides_mode(stored)
-    person = core.person_text(request, rewrite_turns or summary_turns)
+    person = "\n".join(
+        [core.person_text(request, rewrite_turns or summary_turns), *(turn["asked"] for turn in earlier)]
+    )
     extractor, model = core._model_client()
     system = system_prompt(
         list(excluded),
@@ -287,6 +300,7 @@ def route(
         bool(summary_turns),
         selection_markdown is not None and firewall.is_inline_selection(selection_markdown),
         slides,
+        bool(earlier),
     )
     prompt = build_prompt(
         request=request,
@@ -295,6 +309,7 @@ def route(
         anchor_kind=anchor_kind,
         selection_context=selection_context,
         history=rewrite_turns or summary_turns,
+        conversation=earlier,
     )
     bound = spend.reservation_bound(
         model,
@@ -426,6 +441,8 @@ def _diagram(
         "operation": None,
         "insertion": None,
         "figure_html": child["figure_html"] or None,
+        "caption": child["caption"],
+        "brief": brief,
         "routing_turn_id": router["turn_id"],
     }
 
@@ -439,6 +456,8 @@ def _fast_diagram(
     instruction: str,
     selection_markdown: str | None,
     context_markdown: str,
+    conversation: list[dict[str, str]] | None = None,
+    document: str = "",
 ) -> dict:
     try:
         child = diagram.generate(
@@ -449,6 +468,8 @@ def _fast_diagram(
             instruction=instruction,
             selection_markdown=selection_markdown,
             context_markdown=context_markdown,
+            conversation=conversation,
+            document=document,
             routed="fast",
         )
     except ArtifactError as exc:
@@ -464,6 +485,8 @@ def _fast_diagram(
         "operation": None,
         "insertion": None,
         "figure_html": child["figure_html"] or None,
+        "caption": child["caption"],
+        "brief": instruction,
         "summary": None,
         "routing_turn_id": None,
     }
