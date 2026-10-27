@@ -201,7 +201,10 @@ def workflow_update(
 
 @workflow_app.command("approvals")
 def workflow_approvals(as_json: bool = typer.Option(False, "--json"), limit: int = typer.Option(100, "--limit")):
-    """List the workflow actions waiting for your approval. Approve or reject them in the web app."""
+    """List the workflow actions waiting for your approval.
+
+    Approving or rejecting is done in the web app, never here.
+    """
     resp = api_get(f"/api/workflow-approvals?limit={limit}")
     if resp.status_code != 200:
         _fail(resp)
