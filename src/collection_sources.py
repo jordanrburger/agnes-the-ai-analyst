@@ -217,7 +217,7 @@ def _connection_display(names: list[str]) -> str:
 def _describe(
     collection_id: str,
     members: list[tuple[dict[str, Any], dict[str, Any]]],
-    hidden: frozenset[tuple[str, str]] = frozenset(),
+    hidden: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     connections: list[dict[str, Any]] = []
     seen: set[Any] = set()
@@ -228,7 +228,7 @@ def _describe(
             seen.add(key)
             connections.append(connection)
         path = (scope.get("display_path") or "").strip().strip("/")
-        if path and (collection_id, str(scope.get("source_scope_id") or "")) not in hidden:
+        if path and str(scope.get("source_scope_id") or "") not in hidden:
             paths.add(path)
 
     first = connections[0]
@@ -277,9 +277,7 @@ def _describe(
     }
 
 
-def collection_sources_from_connections(
-    connections: Iterable[Any], hidden: frozenset[tuple[str, str]] = frozenset()
-) -> dict[str, dict[str, Any]]:
+def collection_sources_from_connections(connections: Iterable[Any]) -> dict[str, dict[str, Any]]:
     """``collection_id -> source descriptor`` for every collection some
     connection's scope references. Pure: takes the connection rows, so a
     caller that already holds them (or a test) never touches a repository.
@@ -291,20 +289,27 @@ def collection_sources_from_connections(
     reports. Runs on read paths that must never fail because of an odd
     configuration: clashes are logged, never raised.
     """
-    return {cid: _describe(cid, members, hidden) for cid, members in scope_index(connections).items()}
+    return {cid: _describe(cid, members) for cid, members in scope_index(connections).items()}
+
+
+def _hidden_scope_ids(
+    reader: ReadScope | None, collection_id: str, members: list[tuple[dict[str, Any], dict[str, Any]]]
+) -> frozenset[str]:
+    if reader is None or not reader.sp_active:
+        return frozenset()
+    from src.sharepoint_access.source_scopes import hidden_scope_ids
+
+    return hidden_scope_ids(reader, collection_id, members)
 
 
 def collection_sources(reader: ReadScope | None) -> dict[str, dict[str, Any]]:
     """Every sourced collection on this instance, one repository read;
     ``{}`` when the connections table cannot be read (DISPLAY read — a
     missing label, never a broken page; see :func:`_read_connections`)."""
-    connections = _read_connections(fail_soft=True)
-    hidden: frozenset[tuple[str, str]] = frozenset()
-    if reader is not None and reader.sp_active:
-        from src.sharepoint_access.source_scopes import hidden_scope_keys
-
-        hidden = hidden_scope_keys(reader, scope_index(connections))
-    return collection_sources_from_connections(connections, hidden)
+    return {
+        cid: _describe(cid, members, _hidden_scope_ids(reader, cid, members))
+        for cid, members in scope_index(_read_connections(fail_soft=True)).items()
+    }
 
 
 def collection_source(collection_id: str, reader: ReadScope | None) -> dict[str, Any] | None:
@@ -314,9 +319,4 @@ def collection_source(collection_id: str, reader: ReadScope | None) -> dict[str,
     members = scope_index(_read_connections(fail_soft=True)).get(collection_id)
     if not members:
         return None
-    hidden: frozenset[tuple[str, str]] = frozenset()
-    if reader is not None and reader.sp_active:
-        from src.sharepoint_access.source_scopes import hidden_scope_keys
-
-        hidden = hidden_scope_keys(reader, {collection_id: members})
-    return _describe(collection_id, members, hidden)
+    return _describe(collection_id, members, _hidden_scope_ids(reader, collection_id, members))

@@ -579,8 +579,9 @@ person's right to read a SharePoint document is based on. It has two values.
     narrower group restricts it further, on top of SharePoint.
 
   A collection in which a person can read no document is not listed for
-  them at all, and every file count they see counts only documents they can
-  read. Documents of a library with no completed walk, or whose permission
+  them at all, every file count they see counts only documents they can
+  read, and the SharePoint folders a collection's source names are only
+  those that hold a document they can read. Documents of a library with no completed walk, or whose permission
   data is older than the limit, are hidden from everyone; the connection's
   *Document permissions* panel shows such a library as *not ready*. Search
   snippets of a collection with audience classes follow the same rule as its

@@ -711,7 +711,7 @@ def collection_detail_payload(collection_id: str, user: dict, conn) -> dict | No
 
 
 @router.get("/{collection_id}")
-async def get_collection(
+def get_collection(
     collection_id: str,
     user=Depends(require_collection_read("{collection_id}")),
 ):
@@ -953,7 +953,7 @@ def _purge_derived_tabular_row_for_file(corpus_id: str, file_id: str) -> None:
 
 
 @router.patch("/{collection_id}")
-async def update_collection(
+def update_collection(
     collection_id: str,
     payload: UpdateCollectionRequest,
     user: dict = Depends(get_current_user),

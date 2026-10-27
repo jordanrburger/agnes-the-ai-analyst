@@ -183,10 +183,8 @@ def collection_has_bound_file_sql(corpus_id_col: str, sets: ReadableSets) -> tup
 
 
 _SCOPE_PROBE = """
-SELECT w.idx
-FROM unnest(
-    CAST(:idx AS int[]), CAST(:drive AS text[]), CAST(:pattern AS text[])
-) AS w(idx, drive_id, pattern)
+SELECT w.drive_id, w.pattern
+FROM unnest(CAST(:drive AS text[]), CAST(:pattern AS text[])) AS w(drive_id, pattern)
 WHERE EXISTS (
     SELECT 1
     FROM {files} JOIN sp_file_bindings b ON b.corpus_file_id = f.id
