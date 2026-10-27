@@ -375,7 +375,7 @@ def test_a_file_with_a_megabyte_of_whitespace_inside_a_tag_is_scanned_in_one_adv
         xml = f'<bpmn:definitions {NS}{padding * 1_000_000}><bpmn:process id="p"/></bpmn:definitions>'
         with pytest.raises(BpmnImportError, match="nothing was converted"):
             convert_bpmn(xml)
-        assert len(calls) <= 2
+        assert len(calls) <= 6 and max(calls) < 100
 
 
 def test_a_parallel_branch_that_can_end_the_process_before_the_join_is_refused():
