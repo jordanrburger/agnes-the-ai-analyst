@@ -529,6 +529,6 @@ def test_a_lent_approver_transferred_to_the_owner_after_the_approval_still_fails
     from src.repositories import workflow_dispatch_repo
 
     invocation_id, approval_ids = _claimable(lent_run, "n3")
-    _sql(world, "UPDATE agents SET owner_user_id = :o WHERE id = 'wfa-chief'", o=OWNER)
+    _sql(world, "UPDATE agents SET owner_user_id = :o, slug = 'chief-moved' WHERE id = 'wfa-chief'", o=OWNER)
     with pytest.raises(E.AuthorityRevoked, match="lent"):
         workflow_dispatch_repo().claim_attempt(invocation_id, worker="w1", approval_ids=approval_ids)
