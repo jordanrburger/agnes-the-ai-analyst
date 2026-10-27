@@ -89,9 +89,10 @@ def _pages(
     found: Any = None,
 ) -> tuple[list[Any], bool]:
     items: list[Any] = []
-    for page in range(MAX_PAGES):
+    start = 0
+    for _ in range(MAX_PAGES):
         reply = call_connected_tool(
-            source, tool, {**arguments, "startAt": page * page_size, "maxResults": page_size}, subject_user_id=subject
+            source, tool, {**arguments, "startAt": start, "maxResults": page_size}, subject_user_id=subject
         )
         if reply.is_error:
             raise RuntimeError(_reply_error(reply))
@@ -101,8 +102,14 @@ def _pages(
         items.extend(batch)
         if found is not None and found(batch):
             return items, True
-        if len(batch) < page_size:
+        effective = page_size
+        if isinstance(reply.data, dict):
+            echoed = reply.data.get("maxResults")
+            if isinstance(echoed, int) and not isinstance(echoed, bool) and echoed > 0:
+                effective = echoed
+        if not batch or len(batch) < effective:
             return items, True
+        start += len(batch)
     return items, False
 
 

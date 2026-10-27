@@ -305,7 +305,8 @@ def _fetch(monkeypatch, fields_reply):
 def test_the_real_issue_type_reply_resolves_a_name_to_its_id(monkeypatch):
     result, calls = _fetch(monkeypatch, _fields_reply())
     assert result == ([], False)
-    assert calls[1][1]["issueTypeId"] == "10131" and calls[1][1]["projectIdOrKey"] == "SUP"
+    assert calls[0][1]["cloudId"] == SITE and calls[0][1]["projectIdOrKey"] == "SUP"
+    assert calls[1][1]["cloudId"] == SITE and calls[1][1]["issueTypeId"] == "10131"
 
 
 def test_the_real_field_reply_with_only_the_basics_is_ready_even_when_total_is_larger(jira_on, monkeypatch):
@@ -371,3 +372,24 @@ def test_hitting_the_page_bound_is_unknown_never_green(jira_on, monkeypatch):
     types_result, types_calls = _paged(monkeypatch, [endless], [_fields_reply()])
     assert types_result is None and len(types_calls) == 10
     assert _readiness_run(monkeypatch, result) == [("jira_issue_type_unchecked", "unknown")]
+
+
+def test_a_server_that_caps_the_page_size_is_followed_to_the_next_page(monkeypatch):
+    from src.workflows.actions import jira
+
+    items = [{"id": str(i), "name": f"Type {i}"} for i in range(59)] + [{"id": "900", "name": "Bug"}]
+    calls = []
+
+    def call(source, tool, arguments, *, subject_user_id):
+        calls.append((tool, dict(arguments)))
+        if tool == jira.JIRA_ISSUE_TYPES:
+            start = arguments["startAt"]
+            return _reply({"startAt": start, "maxResults": 50, "total": 60, "issueTypes": items[start : start + 50]})
+        return _reply(_fields_reply())
+
+    monkeypatch.setattr(jira, "call_connected_tool", call)
+    result = jira.fetch_required_fields({"id": "jira"}, "owner", SITE, "SUP", "Bug")
+    assert result == ([], False)
+    listing = [c[1] for c in calls if c[0] == jira.JIRA_ISSUE_TYPES]
+    assert [c["startAt"] for c in listing] == [0, 50] and listing[0]["maxResults"] == 200
+    assert calls[-1][1]["issueTypeId"] == "900"
