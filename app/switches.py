@@ -2376,6 +2376,7 @@ SWITCHES: tuple[Switch, ...] = (
             "`rework` block or an `or person` approval is refused when saved, and a run that already holds one "
             "waits until the switch is turned on. Read on every request."
         ),
+    ),
     Switch(
         name="workflow_data_reads",
         purpose="rollout",
