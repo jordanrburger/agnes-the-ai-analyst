@@ -83,7 +83,7 @@ def test_history_seeding_dedupes_consecutive_identical_prompts():
 def test_submit_user_message_appends_sent_prompt_to_history():
     js = _chat_js()
     start = js.index("async function submitUserMessage")
-    end = js.index("/** Resize the composer textarea")
+    end = js.index("const _COMPOSER_MEASURE_PROPS")
     body = js[start:end]
     assert "lastUserText = text;" in body
     # `rawText` is the message as TYPED. Since a turn can carry pasted
