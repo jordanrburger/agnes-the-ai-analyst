@@ -773,3 +773,81 @@ def test_acknowledge_outcome_and_recent_give_the_agents_owner_no_workflow_conten
     bob_view = asyncio.run(agent_runtime.list_recent_agent_runs(since=since, limit=50, user={"id": OWNER}))
     own = [r for r in bob_view["data"] if r["id"] == "wfa-r-own"]
     assert own and own[0]["summary"] == "confidential workflow summary"
+
+
+def _step_session(lent_run: dict, owner_email: str):
+    from types import SimpleNamespace
+
+    from src.agent_action_policy import WORKFLOW_STEP_PROFILE
+    from src.workflows.agent_claims import StepClaim
+
+    claim = StepClaim(
+        agent_id="wfa-analyst",
+        run_id=lent_run["id"],
+        root_run_id=lent_run["root_run_id"],
+        step_run_id="s",
+        step_name="assess",
+        attempt=1,
+        mode="live",
+        owner_user_id=OWNER,
+        authority_epoch=1,
+        tools=(),
+        tool_ids=(),
+        profile=None,
+        bound_usd=None,
+        agent_owner_user_id=LENDER,
+    )
+    return SimpleNamespace(
+        id="wfa-sess",
+        agent_id="wfa-analyst",
+        channel_thread_id=None,
+        is_co_session=False,
+        user_email=owner_email,
+        private_since=None,
+        knowledge_repository_touched_at=None,
+        profile=WORKFLOW_STEP_PROFILE,
+        profile_context=claim.to_context(),
+    )
+
+
+def test_the_agents_owner_cannot_open_the_session_of_a_workflow_step(lent_run, world, monkeypatch):  # noqa: F811
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from app.api import agent_sessions
+
+    _lender_agent(slug="analyst", agent_id="wfa-analyst")
+    session = _step_session(lent_run, f"{OWNER}@example.com")
+    monkeypatch.setattr(agent_sessions, "chat_session_repo", lambda: SimpleNamespace(get_session=lambda i: session))
+    monkeypatch.setattr(agent_sessions, "is_agent_thread", lambda s: False)
+    monkeypatch.setattr(agent_sessions, "agent_id_from_request", lambda r: None)
+    monkeypatch.setattr(agent_sessions, "can_access", lambda *a, **k: True)
+
+    def open_as(user_id: str):
+        return agent_sessions.require_session_principal(
+            "wfa-sess", SimpleNamespace(), {"id": user_id, "email": f"{user_id}@example.com"}, None
+        )
+
+    with pytest.raises(HTTPException) as refused:
+        open_as(LENDER)
+    assert refused.value.status_code == 404
+    assert open_as(OWNER).session is session
+
+
+def test_a_webhook_of_the_agents_owner_gets_no_event_of_a_workflow_step(lent_run, world, monkeypatch):  # noqa: F811
+    from app.chat import agent_jobs
+
+    _lender_agent(slug="analyst", agent_id="wfa-analyst")
+    calls: list[str] = []
+    monkeypatch.setattr(
+        "app.chat.webhook_delivery.job_event_deliveries",
+        lambda **kw: calls.append(kw["job_id"]) or [{"hook": 1}],
+    )
+    monkeypatch.setattr("app.artifacts.watch_delivery.relay_destination", lambda job, status: None)
+    context = _step_session(lent_run, f"{OWNER}@example.com").profile_context
+    step_job = {"id": "j-step", "payload_json": {"agent_id": "wfa-analyst", **context}}
+    plain_job = {"id": "j-plain", "payload_json": {"agent_id": "wfa-analyst"}}
+    assert agent_jobs.deliveries_for(step_job, "done") == []
+    assert agent_jobs.deliveries_for(plain_job, "done") == [{"hook": 1}]
+    assert calls == ["j-plain"]
