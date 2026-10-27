@@ -33,10 +33,29 @@ def _artifacts_env(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _claim_authority_is_not_under_test(request, monkeypatch):
-    if request.node.name.startswith("test_real_claim_authority"):
-        return
     monkeypatch.setattr("src.workflows.authority.claim_precheck", lambda inv: None)
-    monkeypatch.setattr("src.workflows.authority.claim_check", lambda conn, inv: None)
+    if "real_claim_check" not in request.fixturenames:
+        monkeypatch.setattr("src.workflows.authority.claim_check", lambda conn, inv: None)
+
+
+REAL = False
+
+
+@pytest.fixture
+def real_claim_check(monkeypatch):
+    import src.workflows.authority as authority
+
+    original = authority.claim_check
+    calls: list[tuple[str, str]] = []
+
+    def spy(conn, inv):
+        calls.append((inv["contract_name"], inv["id"]))
+        if REAL:
+            return original(conn, inv)
+        return None
+
+    monkeypatch.setattr(authority, "claim_check", spy)
+    return calls
 
 
 @pytest.fixture
@@ -1201,7 +1220,7 @@ def test_a_child_run_cannot_be_created_under_a_paused_parent(svc):
         )
 
 
-def test_real_claim_authority_blocks_a_step_whose_source_was_never_pinned(svc):
+def test_the_engine_runs_the_real_claim_check_inside_the_claim_transaction(svc, real_claim_check):
     _, activation = _save(svc, BASIC)
     root = _root(activation)
     scripted = _scripted()
@@ -1209,6 +1228,7 @@ def test_real_claim_authority_blocks_a_step_whose_source_was_never_pinned(svc):
     assert _state(root) == "blocked" and "not authorized" in _run_error(root)
     assert scripted.delivered == []
     assert _steps(root)["read"]["attempts"] == 0
+    assert real_claim_check and real_claim_check[0][0] == "linear.read_comments"
     from src.repositories import workflow_engine_repo
 
     invocation = workflow_engine_repo().invocations_for_root(root)[0]
