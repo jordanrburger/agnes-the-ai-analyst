@@ -43,10 +43,9 @@ _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct",
 _INTERNALDATE = re.compile(r'INTERNALDATE "\s*(\d{1,2})-([A-Za-z]{3})-(\d{4}) (\d{2}):(\d{2}):(\d{2}) ([+-]\d{4})"')
 _FOLDER = re.compile(r"^[A-Za-z0-9 ._/\-]{1,100}$")
 _SEARCH_VALUE = re.compile(r"^[A-Za-z0-9._%+\-@]+$")
-_QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
-_COMMENT = re.compile(r"\([^()]*\)")
 _RESULT = re.compile(r"^([A-Za-z0-9._\-]+)(?:/\d+)?\s*=\s*([A-Za-z]+)(?:\s|$)")
 _MSG_ID = re.compile(r"<[^<>\s]+>")
+_LITERAL_MARK = re.compile(r"\{\d+\+?\}\s*$")
 _AUTOMATIC_PRECEDENCE = {"bulk", "auto_reply", "junk"}
 _AUTOMATIC_SENDERS = {"mailer-daemon", "postmaster"}
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -267,16 +266,19 @@ class ImapMailbox:
         typ, data = self.connection.uid("FETCH", str(uid), "(BODYSTRUCTURE)")
         if typ != "OK":
             raise MailboxError("the mailbox fetch failed")
+        received = sum(len(i[0]) + len(i[1]) if isinstance(i, tuple) else len(i or b"") for i in data)
+        if received > MAX_STRUCTURE_BYTES:
+            raise MailboxError("the message structure is too large to read")
         chunks: list[str] = []
         for item in data:
             if isinstance(item, tuple):
                 literal = item[1].decode("latin-1").replace("\\", "\\\\").replace('"', '\\"')
-                chunks.append(item[0].decode("latin-1") + f'"{literal}"')
+                chunks.append(_LITERAL_MARK.sub("", item[0].decode("latin-1")) + f'"{literal}"')
             elif isinstance(item, bytes):
                 chunks.append(item.decode("latin-1"))
         joined = "".join(chunks)
         marker = joined.find("BODYSTRUCTURE")
-        if marker < 0 or len(joined) > MAX_STRUCTURE_BYTES:
+        if marker < 0:
             raise MailboxError("the message structure could not be read")
         return parse_structure(joined[marker + len("BODYSTRUCTURE") :])
 
@@ -389,6 +391,10 @@ def pick_text_part(structure: list[Any]) -> TextChoice:
             return
         if node and isinstance(node[0], list):
             children = list(itertools.takewhile(lambda child: isinstance(child, list), node))
+            tail = node[len(children) :]
+            disposition = tail[2] if len(tail) > 2 else None
+            if isinstance(disposition, list) and disposition and str(disposition[0] or "").lower() == "attachment":
+                return
             for number, child in enumerate(children, start=1):
                 visit(child, f"{section}.{number}" if section else str(number), depth + 1)
             return
@@ -467,12 +473,34 @@ def _is_automatic(message: Any) -> bool:
 
 
 def _strip_noise(text: str) -> str:
-    cleaned = _QUOTED.sub('""', text)
-    while True:
-        stripped = _COMMENT.sub(" ", cleaned)
-        if stripped == cleaned:
-            return cleaned
-        cleaned = stripped
+    out: list[str] = []
+    depth = 0
+    index = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if depth:
+            if char == "\\":
+                index += 1
+            elif char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+                if not depth:
+                    out.append(" ")
+        elif char == "(":
+            depth = 1
+        elif char == '"':
+            index += 1
+            while index < length and text[index] != '"':
+                if text[index] == "\\":
+                    index += 1
+                index += 1
+            out.append('""')
+        else:
+            out.append(char)
+        index += 1
+    return "".join(out)
 
 
 def _dmarc_results(header: str, trusted: str) -> list[str] | None:

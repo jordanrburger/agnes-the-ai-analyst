@@ -110,25 +110,19 @@ def instance_label() -> str:
 
 def persist_send_record(ctx: StepContext, record: dict[str, Any]) -> None:
     from src.repositories import workflow_engine_repo
+    from src.workflows.fence import LeaseLost
 
-    repo = workflow_engine_repo()
     try:
-        current = repo.get_step(ctx.step_run_id)
-        saved = (
-            repo.update_step(
-                ctx.root_run_id,
-                ctx.step_run_id,
-                fence=None,
-                decision={**((current or {}).get("decision") or {}), "send_record": record},
-            )
-            if current is not None
-            else None
+        saved = workflow_engine_repo().merge_step_decision(
+            ctx.root_run_id, ctx.step_run_id, {"send_record": record}, fence=ctx.fence
         )
+    except LeaseLost:
+        raise
     except Exception as exc:
         raise ActionBlocked(
             f"the send record could not be saved ({type(exc).__name__}), so nothing was sent", code="record_failed"
         ) from exc
-    if saved is None:
+    if not saved:
         raise ActionBlocked("the send record could not be saved, so nothing was sent", code="record_failed")
 
 

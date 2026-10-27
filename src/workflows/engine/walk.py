@@ -301,6 +301,7 @@ class Walk:
             budget=self.co.budget_port(run),
             agent_run_id=sr["agent_run_id"],
             deadline_at=sr["deadline_at"],
+            fence=self.co.fence,
         )
 
     def do_by(self, name: str, body: dict[str, Any], sr: dict[str, Any], scope: Scope) -> Status:

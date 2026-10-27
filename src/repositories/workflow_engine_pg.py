@@ -798,7 +798,10 @@ class WorkflowEnginePgRepository:
                 conn.execute(
                     sa.text(
                         "UPDATE workflow_step_runs SET state = COALESCE(CAST(:state AS VARCHAR), state), "
-                        "decision = CASE WHEN CAST(:keep AS BOOLEAN) THEN decision ELSE CAST(:decision AS jsonb) END, "
+                        "decision = CASE WHEN CAST(:keep AS BOOLEAN) THEN decision "
+                        "WHEN jsonb_exists(decision, 'send_record') THEN COALESCE(CAST(:decision AS jsonb), '{}'::jsonb) "
+                        "|| jsonb_build_object('send_record', decision -> 'send_record') "
+                        "ELSE CAST(:decision AS jsonb) END, "
                         "agent_run_id = COALESCE(CAST(:agent AS VARCHAR), agent_run_id), "
                         "deadline_at = CASE WHEN CAST(:set_deadline AS BOOLEAN) THEN CAST(:deadline AS TIMESTAMPTZ) "
                         "ELSE deadline_at END, attempts = attempts + :delta, "
@@ -821,6 +824,21 @@ class WorkflowEnginePgRepository:
                 .first()
             )
         return _row(row)
+
+    def merge_step_decision(
+        self, root_run_id: str, step_run_id: str, patch: dict[str, Any], *, fence: Fence | None
+    ) -> bool:
+        with self._engine.begin() as conn:
+            lock_root(conn, root_run_id)
+            assert_fence(conn, fence)
+            row = conn.execute(
+                sa.text(
+                    "UPDATE workflow_step_runs SET decision = COALESCE(decision, '{}'::jsonb) || CAST(:patch AS jsonb) "
+                    "WHERE id = :id AND finished_at IS NULL RETURNING id"
+                ),
+                {"id": step_run_id, "patch": json.dumps(patch)},
+            ).first()
+        return row is not None
 
     def finish_step(
         self,
