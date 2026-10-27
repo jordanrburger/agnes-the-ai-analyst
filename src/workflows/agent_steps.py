@@ -398,6 +398,13 @@ class AgentStepExecutor:
         spend = final_spend(self._run_row(run_id), Decimal(str(reservation["reserved_usd"]))) if reservation else None
         self._settle(ctx, reservation, spend)
         if status == "done":
+            refusal = step_refusal(self._run_row(run_id))
+            if refusal is not None:
+                return StepFailed(
+                    error=f"the step's agent tried a tool this workflow does not allow ({refusal})",
+                    retryable=True,
+                    agent_run_id=run_id,
+                )
             parsed = result.get("parsed")
             if not isinstance(parsed, dict):
                 return StepFailed(error="the agent returned no structured output", retryable=True, agent_run_id=run_id)
@@ -465,6 +472,19 @@ def install_agent_executor() -> None:
 
 
 __all__ = ["AgentStepExecutor", "StepClaimRevoked", "install_agent_executor", "step_launch_kwargs"]
+
+
+def step_refusal(run: Mapping[str, Any] | None) -> str | None:
+    outcome = (run or {}).get("outcome_json")
+    if isinstance(outcome, str):
+        try:
+            outcome = json.loads(outcome)
+        except ValueError:
+            return None
+    refusal = outcome.get("_agnes_step_refusal") if isinstance(outcome, dict) else None
+    if not isinstance(refusal, dict):
+        return None
+    return str(refusal.get("tool") or refusal.get("code") or "unknown tool")
 
 
 def final_spend(run: Mapping[str, Any] | None, reserved: Decimal) -> Decimal | None:

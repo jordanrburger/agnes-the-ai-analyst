@@ -1,7 +1,7 @@
 """workflow human tasks: a person step waits for an answer from the named person
 
-Revision ID: 0409_workflow_human_tasks
-Revises: 0408_session_events_ref_idx
+Revision ID: 0410_workflow_human_tasks
+Revises: 0409_usage_turn_days_model
 Create Date: 2026-10-27
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0409_workflow_human_tasks"
-down_revision: str | Sequence[str] | None = "0408_session_events_ref_idx"
+revision: str = "0410_workflow_human_tasks"
+down_revision: str | Sequence[str] | None = "0409_usage_turn_days_model"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

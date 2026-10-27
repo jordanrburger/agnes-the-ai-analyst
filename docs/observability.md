@@ -211,19 +211,35 @@ session file is no longer on disk are not reprocessed and keep their old
 values.
 
 **Turns per day.** `usage_turn_days` holds one row per `(session_file,
-user_id, UTC day)` with the session's turn count, how many of those turns
+user_id, UTC day, model)` with the session's turn count, how many of those turns
 carry a timestamp, and the four token sums. Every write to `usage_turns`
 recomputes the rows of the session files it touched, in the same transaction
 and under a per-file advisory lock: the five `UsageTurnsPgRepository` writers,
 and the client-session prune, owner purge, file retract and key adoption that
 delete projected rows. The Activity center's strip, daily chart and
-leaderboard read their turn days from it. A session file that has turns but
+leaderboard read their turn days from it, and so do the Tokens view, every
+cost figure (`app/services/usage_stats.py`) and the tokens and cost on the
+Adoption dashboard: one read, `activity_token_groups`, returns a row per
+`(user, session, day, model)`. A session whose turns account for its summary
+contributes a row per day and model it has turns on; any other session (turns
+not recorded yet, partly recorded, a turn key two people share, and every
+session on DuckDB) contributes its whole summary on its start day at its
+`primary_model`, when it started in the period. Cost is priced per row and
+summed. A model's long-prompt tier is decided on the row's prompt tokens, one
+session's day (or one whole session on the summary basis), not per request:
+the rollup does not keep single requests. Prompts, sessions and hours on the Adoption dashboard, and
+the digest, still count by session start. A session file that has turns but
 no rollup rows is read from `usage_turns` directly, with the same result, so
-the numbers never depend on how far the rollup has been filled. Migration
-`0393_usage_turn_days` fills it during the upgrade when `usage_turns` has at
-most 5,000,000 rows; above that it logs a warning, and
+the numbers never depend on how far the rollup has been filled. Migrations
+`0393_usage_turn_days` and `0409_usage_turn_days_model` fill it during the
+upgrade when `usage_turns` has at most 5,000,000 rows; above that it logs a warning, and
 `python scripts/backfill_usage_turn_days.py` fills it in batches (idempotent,
-safe to re-run while sessions are processed). The leaderboard's per-person
+safe to re-run while sessions are processed). A turn without a model is
+rolled up with an empty `model`, so a NULL `model` only comes from a writer
+older than `0409` (a worker still on the previous release during the
+upgrade); every rollup write also recomputes up to 100 such files, found
+through the partial index `ix_usage_turn_days_unmodelled`, so they get their
+models back without the backfill. The leaderboard's per-person
 rows are cached per period in the coordination store (shared by every app
 process when `coordination.backend` is `redis`, per process otherwise) and kept
 for 26 hours. A view of rows older than 10 minutes, or computed for an earlier
