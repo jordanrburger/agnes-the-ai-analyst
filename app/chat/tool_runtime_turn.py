@@ -31,6 +31,7 @@ MCP_PATH = "/api/mcp/http/"
 MAX_OUTPUT_TOKENS = 16_000
 DEFAULT_MODEL = "claude-sonnet-5-5"
 TOOL_NAME_SERVER = "host"
+TOOL_PREFIX = f"mcp__{TOOL_NAME_SERVER}__"
 DEFER_TOOLS_ABOVE = 24
 CORE_TOOLS = frozenset({"catalog", "schema", "describe", "query", "metrics_list", "metric_get", "knowledge_search"})
 _ARGS_VALIDATOR = SchemaValidator(core_schema.dict_schema(core_schema.str_schema(), core_schema.any_schema()))
@@ -93,7 +94,16 @@ class TurnStopped(Exception):
 
 
 def tool_label(name: str) -> str:
-    return f"mcp__{TOOL_NAME_SERVER}__{name}"
+    return f"{TOOL_PREFIX}{name}"
+
+
+def unattended_denials(parts: list[dict] | None) -> tuple[int, str | None]:
+    denied = [
+        str(part.get("tool") or "")
+        for part in parts or ()
+        if part.get("type") == "tool" and part.get("approval") == "unattended"
+    ]
+    return len(denied), (denied[0].removeprefix(TOOL_PREFIX) if denied else None)
 
 
 def turn_limits(agent: dict[str, Any], *, timeout_s: float | None = None) -> TurnLimits:
@@ -293,8 +303,6 @@ class TurnState:
     )
     model_response: str | None = None
     stop_reason: str | None = None
-    unattended_denials: int = 0
-    unattended_denied_tool: str | None = None
 
     @property
     def agent_id(self) -> str:
@@ -371,8 +379,6 @@ class UnattendedGate(WrapperToolset[None]):
             decision = await asyncio.to_thread(state.approval, name)
             state.transcript.approval(call_id, decision)
             if decision == "unattended":
-                state.unattended_denials += 1
-                state.unattended_denied_tool = name
                 message = (
                     f"{name} needs approval and nobody is present to give it, so it was not run. "
                     "The agent's owner can approve it for unattended runs in the agent's settings."
@@ -421,9 +427,7 @@ class RunGuard(AbstractCapability[None]):
         if block:
             return TurnStopped(block, "The agent can no longer run: it was paused or its owner left.")
         if time.monotonic() >= state.deadline:
-            return TurnStopped(
-                "turn_timeout", "The run took longer than it is allowed to and was stopped.", keeps_answer=True
-            )
+            return TurnStopped("turn_timeout", "The run took longer than it is allowed to and was stopped.")
         if state.llm_calls >= state.limits.max_requests:
             return TurnStopped(
                 "max_turns",
@@ -533,6 +537,7 @@ def _outcome(state: TurnState, model: str, **extra: Any) -> TurnOutcome:
     from app.chat.message_parts import parts_to_content
 
     parts = state.transcript.parts()
+    denials, denied_tool = unattended_denials(parts)
     return TurnOutcome(
         answer=parts_to_content(parts),
         parts=parts,
@@ -540,8 +545,8 @@ def _outcome(state: TurnState, model: str, **extra: Any) -> TurnOutcome:
         tokens=dict(state.tokens),
         llm_calls=state.llm_calls,
         llm_duration_ms=state.llm_duration_ms,
-        unattended_denials=state.unattended_denials,
-        unattended_denied_tool=state.unattended_denied_tool,
+        unattended_denials=denials,
+        unattended_denied_tool=denied_tool,
         **extra,
     )
 

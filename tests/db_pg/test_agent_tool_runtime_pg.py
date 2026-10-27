@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -143,6 +144,29 @@ def test_a_write_tool_nobody_approved_is_refused_and_the_run_needs_its_owner(env
     run = _run(env, agent)
     assert run["status"] == "needs_attention"
     assert "artifact_create" in (run.get("attention_reason") or "")
+
+
+def test_a_refused_write_still_needs_its_owner_when_the_answer_comes_after_the_wait(env, monkeypatch):
+    from app.chat import tool_runtime
+    from src.repositories import agents_repo
+
+    install_runtime_client(
+        monkeypatch,
+        [reply(tool("artifact_create", "t1", title="Report", visibility="instance")), reply(text("I could not."))],
+    )
+    agent = agents_repo().get_by_id(_agent(env)["id"])
+
+    async def wait_then_follow_up() -> tuple[dict, dict]:
+        waited = await tool_runtime.run_one_shot(
+            user_email="analyst@test.com", agent=agent, prompt="Make a page.", timeout_s=0.001
+        )
+        followed = await tool_runtime.await_result(chat_id=waited["chat_id"], turn_id=waited["turn_id"], timeout_s=30)
+        return waited, followed
+
+    waited, followed = asyncio.run(wait_then_follow_up())
+
+    assert waited["timed_out"] is True
+    assert (followed["unattended_denials"], followed["unattended_denied_tool"]) == (1, "artifact_create")
 
 
 def test_an_exhausted_monthly_budget_stops_the_run_before_any_model_call(env, monkeypatch):

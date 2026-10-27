@@ -21,8 +21,8 @@ BINDING_RENEW_S = 60.0
 RUN_THREADS = 32
 
 _runs = ThreadPoolExecutor(max_workers=RUN_THREADS, thread_name_prefix="agent-tools")
-_inflight_lock = threading.Lock()
-_inflight: dict[str, int] = {}
+_running_lock = threading.Lock()
+_running: dict[str, set[str]] = {}
 
 
 def tools_runtime_available() -> bool:
@@ -95,30 +95,50 @@ def chat_config() -> Any:
     return load_chat_config(_state_dir() / "instance.yaml")
 
 
-def take_slot(user_email: str, config: Any) -> Callable[[], None]:
+def running_session_ids(user_email: str) -> set[str]:
+    with _running_lock:
+        return set(_running.get(user_email, ()))
+
+
+def _chat_session_ids(user_email: str) -> set[str]:
+    from app.chat.manager import foreign_lease_session_ids, get_current_chat_manager
+    from app.chat.persistence import ChatRepository
+    from app.chat.session_status import session_counts_toward_cap
+
+    try:
+        manager = get_current_chat_manager()
+        if manager is not None:
+            return set(manager.cap_counted_session_ids(user_email))
+        ids = foreign_lease_session_ids(ChatRepository(None), user_email)
+        return {chat_id for chat_id in ids if session_counts_toward_cap(chat_id, None)}
+    except Exception:
+        logger.warning("tool runtime: the running chats of %s could not be counted", user_email, exc_info=True)
+        return set()
+
+
+def take_slot(user_email: str, session_id: str, config: Any) -> Callable[[], None]:
     from app.chat.config import concurrency_cap_for
     from app.chat.manager import ConcurrencyCapHit
 
     cap = concurrency_cap_for(config, user_email)
-    with _inflight_lock:
-        active = _inflight.get(user_email, 0)
-        if active >= cap:
+    chats = _chat_session_ids(user_email)
+    with _running_lock:
+        active = chats | _running.get(user_email, set())
+        if len(active) >= cap:
             raise ConcurrencyCapHit(
-                f"user {user_email} has {active} active tools runs; cap = {cap}", active=active, cap=cap
+                f"user {user_email} has {len(active)} active sessions; cap = {cap}",
+                active=len(active),
+                cap=cap,
+                session_ids=tuple(sorted(active)),
             )
-        _inflight[user_email] = active + 1
-    released = threading.Event()
+        _running.setdefault(user_email, set()).add(session_id)
 
     def release() -> None:
-        if released.is_set():
-            return
-        released.set()
-        with _inflight_lock:
-            left = _inflight.get(user_email, 1) - 1
-            if left > 0:
-                _inflight[user_email] = left
-            else:
-                _inflight.pop(user_email, None)
+        with _running_lock:
+            running = _running.get(user_email, set())
+            running.discard(session_id)
+            if not running:
+                _running.pop(user_email, None)
 
     return release
 
@@ -131,7 +151,7 @@ def admit(user_email: str, chat_id: str, prompt: str) -> Callable[[], None]:
     config = chat_config()
     repo = ChatRepository(None)
     run_coroutine(lambda: enforce_sender_limits(repo, config, user_email, chat_id, text=prompt))
-    return take_slot(user_email, config)
+    return take_slot(user_email, chat_id, config)
 
 
 def tool_turn(
@@ -369,6 +389,7 @@ async def run_one_shot(
 
 def _turn_result(chat_id: str, turn_id: str) -> dict[str, Any] | None:
     from app.chat.manager import TURN_FAILED_REASON
+    from app.chat.tool_runtime_turn import unattended_denials
     from src.repositories import chat_message_repo
 
     message = chat_message_repo().assistant_message_for_turn(chat_id, turn_id)
@@ -382,11 +403,14 @@ def _turn_result(chat_id: str, turn_id: str) -> dict[str, Any] | None:
         ),
         None,
     )
+    denials, denied_tool = unattended_denials(getattr(message, "parts", None))
+    denied = {"unattended_denials": denials, "unattended_denied_tool": denied_tool} if denials else {}
     content = getattr(message, "content", None) or ""
     if marker is not None and not content.strip():
         kind = str(marker.get("error_kind") or "turn_failed")
-        return {"answer": None, "error": {"kind": kind, "message": str(marker.get("error_message") or kind)}}
-    return {"answer": content, "error": None}
+        error = {"kind": kind, "message": str(marker.get("error_message") or kind)}
+        return {"answer": None, "error": error, **denied}
+    return {"answer": content, "error": None, **denied}
 
 
 async def await_result(*, chat_id: str, turn_id: str | None, timeout_s: float) -> dict[str, Any]:

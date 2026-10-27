@@ -1086,7 +1086,7 @@ async def create_agent(
     action_policy = _validated_action_policy(payload.action_policy)
     graph_mode = payload.graph_mode or "all"
     _validate_mode_values({"graph_mode": graph_mode})
-    runtime = payload.runtime or RUNTIME_SANDBOX
+    runtime = RUNTIME_SANDBOX if payload.runtime is None else payload.runtime
     _validate_runtime(runtime, None)
 
     from app.agent_avatar import new_agent_id

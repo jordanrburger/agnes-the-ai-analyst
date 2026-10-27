@@ -3487,13 +3487,15 @@ class ChatManager:
         so it is included here while a local PAUSED one is not — both uses err
         toward safety for sessions we cannot see the state of.
         """
+        from app.chat.tool_runtime import running_session_ids
+
         live = dict(self._live)
         open_ids = {
             chat_id
             for chat_id, s in live.items()
             if s.state in (SessionState.NEW, SessionState.ACTIVE, SessionState.IDLE)
             and (s.user_email == user_email or user_email in getattr(s, "participant_emails", []))
-        }
+        } | running_session_ids(user_email)
         try:
             open_ids |= foreign_lease_session_ids(self._repo, user_email, skip_chat_ids=live)
         except Exception:

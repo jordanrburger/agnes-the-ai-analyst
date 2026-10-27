@@ -147,16 +147,22 @@ A tools run (`app/chat/tool_runtime.py`, `app/chat/tool_runtime_turn.py`):
   here too, as they do in a sandboxed agent API run.
 - **Limits.** The prompt passes the sender's chat limits first, as a sandboxed
   run's message does: the message length, the daily spend cap and the hourly
-  message rate, and `chat.concurrency_per_user` counts the sender's tools runs
-  in progress in this process (a run over it is refused with the sandbox's
-  `concurrency_cap`). Every model call adds to the sender's daily spend. Then
-  the execution profile's max turns (else the tool-call budget plus one), tool
-  timeout and run budget, `chat.tool_calls_per_turn_budget`, and a deadline of
-  the tool timeout × the tool-call budget. Before every model request a guard
-  checks cancel and pause, the deadline, the turn count, the monthly token
-  budget (`budget_exhausted`) and the run budget (`run_budget_exhausted`);
-  cancel is also checked before every tool call. Runs execute on a dedicated
-  thread pool, never on the API's event loop executor.
+  message rate. `chat.concurrency_per_user` counts the sender's running
+  conversations, sandboxed ones included, together with the tools runs in
+  progress in this process, and a run over it is refused with the sandbox's
+  `concurrency_cap`; a sandboxed conversation counts the tools runs of its own
+  process, not those of another one. Every model call adds to the sender's
+  daily spend. Then the execution profile's max turns (else the tool-call
+  budget plus one), tool timeout and run budget,
+  `chat.tool_calls_per_turn_budget`, and a deadline of the tool timeout × the
+  tool-call budget. Before every model request a guard checks cancel and pause,
+  the deadline, the turn count, the monthly token budget (`budget_exhausted`)
+  and the run budget (`run_budget_exhausted`); cancel is also checked before
+  every tool call. A run that reaches its turn limit answers with the text it
+  wrote and ends `max_turns`, as a sandboxed run does; one stopped at the
+  deadline records `turn_timeout`, which fails a scheduled or triggered run.
+  Runs execute on a dedicated thread pool, never on the API's event loop
+  executor.
 - **Records.** Every model call lands in `llm_calls` (workload `agent_api`)
   and `llm_usage`, so usage, cost and both budgets read it as before. The
   prompt and the answer (with its tool calls as `parts`) are the run session's
