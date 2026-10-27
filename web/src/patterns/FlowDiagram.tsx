@@ -94,7 +94,6 @@ function Mark({ spec }: { spec: FlowNodeSpec }) {
 function Badge({ status }: { status: FlowStatus }) {
   return (
     <span className="flow-diagram__badge" data-tone={status.tone} data-skipped={status.skipped}>
-      {status.finished ? <CheckIcon size={12} aria-hidden /> : null}
       <StatusMark tone={status.tone} label={status.label} />
     </span>
   )
@@ -148,7 +147,6 @@ function CardNode({ data }: NodeProps<FlowCard>) {
   const common = {
     className: classes.join(' '),
     'data-tone': spec.tone,
-    'data-status': status?.tone,
     'data-unreached': unreached || undefined,
     'data-skipped': status?.skipped || undefined,
     'data-selected': selected || undefined,
@@ -182,7 +180,6 @@ function GroupNode({ data }: NodeProps<FlowGroup>) {
     <div
       className="flow-diagram__group"
       data-tone={spec.tone}
-      data-status={status?.tone}
       data-unreached={unreached || undefined}
       role="group"
       aria-label={describe(spec, status)}

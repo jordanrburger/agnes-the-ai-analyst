@@ -6,7 +6,7 @@
 .flow-diagram__canvas {
   position: relative;
   overflow: hidden;
-  border-radius: var(--ds-radius-xl);
+  border-radius: var(--ds-radius-lg);
   background: var(--ds-surface-sunken);
   --xy-background-color: transparent;
   --xy-edge-stroke: var(--ds-text-muted);
@@ -61,15 +61,12 @@
   gap: 11px;
   padding: 10px 12px;
   border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-xl);
+  border-radius: var(--ds-radius-lg);
   background: var(--ds-surface);
   box-shadow: var(--ds-shadow-sm);
   color: var(--ds-text-primary);
   font: inherit;
   text-align: left;
-  transition:
-    box-shadow 0.15s,
-    transform 0.15s;
 }
 
 button.flow-diagram__node {
@@ -77,8 +74,7 @@ button.flow-diagram__node {
 }
 
 button.flow-diagram__node:hover {
-  transform: translateY(-1px);
-  box-shadow: var(--ds-shadow-md);
+  background: var(--ds-state-hover-solid);
 }
 
 button.flow-diagram__node:focus-visible {
@@ -87,8 +83,8 @@ button.flow-diagram__node:focus-visible {
 }
 
 .flow-diagram__node[data-selected] {
-  outline: 2px solid var(--ds-primary);
-  outline-offset: 2px;
+  border-color: var(--ds-state-selected-line);
+  background: var(--ds-state-selected-bg);
 }
 
 [data-tone='agent'] {
@@ -112,8 +108,8 @@ button.flow-diagram__node:focus-visible {
 }
 
 .flow-diagram__node--gate {
-  border-left: 3px solid var(--tone);
-  background: linear-gradient(90deg, var(--tone-soft), var(--ds-surface) 70%);
+  border-color: transparent;
+  background: var(--tone-soft);
 }
 
 .flow-diagram__node--stack {
@@ -149,7 +145,7 @@ button.flow-diagram__node:focus-visible {
   height: 32px;
   flex: none;
   place-items: center;
-  border-radius: 10px;
+  border-radius: var(--ds-radius-md);
   background: var(--tone-soft);
   color: var(--tone);
 }
@@ -158,7 +154,7 @@ button.flow-diagram__node:focus-visible {
 .flow-diagram__node--end .flow-diagram__mark {
   width: 24px;
   height: 24px;
-  border-radius: 8px;
+  border-radius: var(--ds-radius-sm);
   background: transparent;
   color: var(--ds-text-secondary);
 }
@@ -208,7 +204,7 @@ button.flow-diagram__node:focus-visible {
   height: 100%;
   box-sizing: border-box;
   border: 1px dashed var(--ds-border-strong);
-  border-radius: var(--ds-radius-xl);
+  border-radius: var(--ds-radius-lg);
   background: color-mix(in srgb, var(--ds-surface-dim) 55%, transparent);
 }
 
@@ -260,29 +256,6 @@ button.flow-diagram__node:focus-visible {
   pointer-events: none;
 }
 
-.flow-diagram__badge > svg {
-  color: var(--ds-accent-success-ink);
-}
-
-.flow-diagram__node[data-status='failed'],
-.flow-diagram__group[data-status='failed'] {
-  border-color: var(--ds-accent-danger-line);
-  box-shadow: 0 0 0 3px var(--ds-accent-danger-bg);
-}
-
-.flow-diagram__node[data-status='needs-you'],
-.flow-diagram__group[data-status='needs-you'] {
-  border-color: var(--ds-accent-warn-line);
-  box-shadow: 0 0 0 4px var(--ds-accent-warn-bg);
-  animation: flow-diagram-wait 2.4s ease-in-out infinite;
-}
-
-.flow-diagram__node[data-status='running'],
-.flow-diagram__group[data-status='running'] {
-  border-color: var(--ds-accent-info-line);
-  box-shadow: 0 0 0 3px var(--ds-accent-info-bg);
-}
-
 .flow-diagram__node[data-skipped] {
   border-style: dashed;
   box-shadow: none;
@@ -297,23 +270,6 @@ button.flow-diagram__node:focus-visible {
 
 .flow-diagram__node[data-unreached] .flow-diagram__mark {
   filter: saturate(0.35);
-}
-
-@keyframes flow-diagram-wait {
-  50% {
-    box-shadow: 0 0 0 7px var(--ds-accent-warn-bg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .flow-diagram__node[data-status='needs-you'],
-  .flow-diagram__group[data-status='needs-you'] {
-    animation: none;
-  }
-
-  .flow-diagram__node {
-    transition: none;
-  }
 }
 
 .flow-diagram__edge-label {
