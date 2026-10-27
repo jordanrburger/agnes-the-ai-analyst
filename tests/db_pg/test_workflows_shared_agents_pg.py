@@ -356,7 +356,10 @@ def test_an_approved_lent_verdict_is_revalidated_when_it_is_reused(lent_run, wor
     assert gate.evaluate(ctx, invocation, plan).status == "denied"
     shared["on"] = True
 
-    _sql(world, "UPDATE workflow_consents SET expires_at = CURRENT_TIMESTAMP - interval '1 minute' WHERE connection_ref = 'agent:chief'")
+    _sql(
+        world,
+        "UPDATE workflow_consents SET expires_at = CURRENT_TIMESTAMP - interval '1 minute' WHERE connection_ref = 'agent:chief'",
+    )
     assert gate.evaluate(ctx, invocation, plan).status == "denied"
 
 
@@ -496,7 +499,9 @@ def _claimable(run: dict, key: str):
 
 
 def test_the_claim_transaction_does_no_snapshot_work_and_sees_a_consent_that_lapsed_meanwhile(
-    lent_run, world, monkeypatch  # noqa: F811
+    lent_run,
+    world,
+    monkeypatch,
 ):
     from src.repositories import workflow_dispatch_repo
     from src.workflows import authority, shared_agents
@@ -664,7 +669,7 @@ def test_the_content_of_a_workflow_run_of_a_shared_agent_is_not_readable_by_the_
         "workflow",
         "assess",
         status="running",
-        trigger_ref=f"workflow:{lent_run['root_run_id']}",
+        trigger_ref=f"workflow:{lent_run['root_run_id']}:{lent_run['id']}",
         triggered_by_user_id=OWNER,
     )
     row = agent_runs_repo().get("wfa-run-1")
@@ -700,19 +705,25 @@ def test_the_content_of_a_nested_step_needs_access_to_the_workflow_that_owns_it(
     )
     _sql(
         world,
-        "INSERT INTO workflow_step_runs (id, run_id, step_path, invocation_key, agent_run_id) "
-        "VALUES ('wfa-step', 'wfa-child', 'assess', 'k', 'wfa-run-3')",
+        "INSERT INTO workflow_runs (id, root_run_id, depth, artifact_id, activation_id, owner_user_id, "
+        "initiator_user_id, mode, trigger_kind, state, authority_epoch) "
+        "SELECT 'wfa-foreign', 'wfa-foreign', 0, :child, activation_id, owner_user_id, initiator_user_id, "
+        "mode, 'manual', 'running', authority_epoch FROM workflow_runs WHERE id = :root",
+        child=child,
+        root=lent_run["id"],
     )
     _lender_agent(slug="analyst", agent_id="wfa-analyst")
-    agent_runs_repo().open_run(
-        "wfa-run-3",
-        "wfa-analyst",
-        LENDER,
-        "workflow",
-        "assess",
-        status="running",
-        trigger_ref=f"workflow:{lent_run['root_run_id']}",
-        triggered_by_user_id=OWNER,
-    )
-    row = agent_runs_repo().get("wfa-run-3")
-    assert agent_runtime._workflow_content_blocked(row, {"id": OWNER}) is True
+    root = lent_run["root_run_id"]
+    for run_id, ref in (("wfa-run-3", f"workflow:{root}:wfa-child"), ("wfa-run-5", f"workflow:{root}:wfa-foreign")):
+        agent_runs_repo().open_run(
+            run_id,
+            "wfa-analyst",
+            LENDER,
+            "workflow",
+            "assess",
+            status="running",
+            trigger_ref=ref,
+            triggered_by_user_id=OWNER,
+        )
+        row = agent_runs_repo().get(run_id)
+        assert agent_runtime._workflow_content_blocked(row, {"id": OWNER}) is True
