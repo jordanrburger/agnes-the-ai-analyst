@@ -155,7 +155,7 @@ def merge_parquet(
     decimal_targets = {
         f.name: f.type
         for f in (pyarrow_schema or [])
-        if pa.types.is_decimal(f.type) and f.name in existing_df.columns and f.name in delta_df.columns
+        if pa.types.is_decimal(f.type) and f.name in delta_df.columns
     }
     if decimal_targets:
         delta_df = _reread_decimal_columns(new_csv, delta_df, list(decimal_targets))
@@ -169,9 +169,10 @@ def merge_parquet(
                 )
             if delta_invalid:
                 warn_invalid_decimals(col, target, delta_invalid)
-            existing_values, _ = normalise_decimal_values(existing_df[col].tolist(), target)
             delta_df[col] = pd.Series(delta_values, index=delta_df.index, dtype=object)
-            existing_df[col] = pd.Series(existing_values, index=existing_df.index, dtype=object)
+            if col in existing_df.columns:
+                existing_values, _ = normalise_decimal_values(existing_df[col].tolist(), target)
+                existing_df[col] = pd.Series(existing_values, index=existing_df.index, dtype=object)
 
     combined = pd.concat([existing_df, delta_df], ignore_index=True)
 
@@ -224,12 +225,13 @@ def _reread_decimal_columns(new_csv: Path, delta_df: pd.DataFrame, columns: List
     return delta_df
 
 
-def _publish_empty(parquet_path: Path, schema: pa.Schema, table_id: str) -> None:
+def _publish_empty(parquet_path: Path, schema: pa.Schema, table_id: str) -> int:
     empty = schema.empty_table().replace_schema_metadata({b"table_id": table_id.encode()})
     with atomic_publish(parquet_path) as tmp_path:
         pq.write_table(empty, tmp_path, compression="snappy")
         if pq.read_metadata(tmp_path).num_rows != 0:
             raise RuntimeError(f"incremental: empty rebuild of {table_id} did not produce an empty parquet")
+    return 0
 
 
 def extract_incremental(
@@ -335,18 +337,18 @@ def extract_incremental(
             full_rows = export_info.get("exported_rows", 0)
             if full_rows == 0:
                 assert pyarrow_schema is not None
-                _publish_empty(parquet_path, pyarrow_schema, table_id)
+                rebuilt_rows = _publish_empty(parquet_path, pyarrow_schema, table_id)
             else:
-                csv_to_parquet(
+                rebuilt_rows = csv_to_parquet(
                     csv_path=csv_path,
                     parquet_path=parquet_path,
                     dtypes=dtypes,
                     date_columns=date_columns,
                     pyarrow_schema=pyarrow_schema,
                     table_id=table_id,
-                )
+                )["rows"]
             return {
-                "rows": pq.read_metadata(parquet_path).num_rows,
+                "rows": rebuilt_rows,
                 "delta_rows": full_rows,
                 "changed_since_used": None,
             }

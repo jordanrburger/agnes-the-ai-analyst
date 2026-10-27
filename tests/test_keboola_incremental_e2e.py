@@ -343,3 +343,28 @@ def test_decimal_primary_key_with_unstorable_text_fails_the_merge(tmp_path, monk
     with pytest.raises(RuntimeError, match="PK column 'id'"):
         _run(pq_path, True)
     assert pq_path.read_bytes() == before
+
+
+def test_decimal_column_added_upstream_is_normalised_as_primary_key(tmp_path, monkeypatch):
+    schema = pa.schema([pa.field("id", pa.decimal128(19, 2)), pa.field("v", pa.int64())])
+    pq_path = tmp_path / "data" / "company.parquet"
+    pq_path.parent.mkdir(parents=True)
+    pq.write_table(pa.table({"v": pa.array([1], pa.int64())}), pq_path)
+    from connectors.keboola.incremental import merge_parquet
+
+    csv_path = tmp_path / "delta.csv"
+    csv_path.write_text("id,v\n1.5,2\n1.50,3\n")
+    merge_parquet(
+        existing_parquet=pq_path, new_csv=csv_path, primary_key=["id"],
+        dtypes={"id": "object", "v": "Int64"}, date_columns=[], pyarrow_schema=schema,
+    )
+    rows = pq.read_table(pq_path).to_pylist()
+    rows = [r for r in rows if r["id"] is not None]
+    assert [(r["id"], r["v"]) for r in rows] == [(Decimal("1.50"), 3)]
+
+    csv_path.write_text("id,v\nNaN,2\n")
+    with pytest.raises(RuntimeError, match="PK column 'id'"):
+        merge_parquet(
+            existing_parquet=pq_path, new_csv=csv_path, primary_key=["id"],
+            dtypes={"id": "object", "v": "Int64"}, date_columns=[], pyarrow_schema=schema,
+        )
