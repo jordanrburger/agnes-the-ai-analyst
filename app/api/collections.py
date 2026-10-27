@@ -1663,6 +1663,32 @@ def _preflight_source_anchored_batch(
             seen_targets[target] = idx
 
 
+def _refuse_unreadable_upload_targets(
+    collection_id: str,
+    *,
+    n_files: int,
+    paths: list[str] | None,
+    source_stable_ids: list[str] | None,
+    sources_repo: Any,
+    cf_repo: Any,
+    scope: ReadScope,
+) -> None:
+    if not scope.sp_active:
+        return
+    for idx in range(n_files):
+        stable_id = _nth_field(source_stable_ids, idx)
+        path = _nth_field(paths, idx)
+        candidates = []
+        if stable_id and sources_repo is not None:
+            candidates.append(sources_repo.resolve(collection_id, stable_id))
+        if path:
+            holder = cf_repo.get_by_path(collection_id, path)
+            candidates.append(holder["id"] if holder else None)
+        for file_id in candidates:
+            if file_id is not None and not scope.sp_allows_file(file_id):
+                raise HTTPException(status_code=404, detail="file_not_found")
+
+
 def source_managing_connection(collection_id: str, *, fail_soft: bool = False) -> dict | None:
     """The source connection whose confirmed scope feeds ``collection_id``,
     or ``None`` for an ordinary collection.
@@ -1922,6 +1948,15 @@ async def upload_files(
 
     cf_repo = corpus_files_repo()
     upload_scope = read_scope_for_request(user)
+    _refuse_unreadable_upload_targets(
+        collection_id,
+        n_files=len(files),
+        paths=paths,
+        source_stable_ids=source_stable_ids,
+        sources_repo=sources_repo,
+        cf_repo=cf_repo,
+        scope=upload_scope,
+    )
     if sources_repo is not None:
         _preflight_source_anchored_batch(
             collection_id,

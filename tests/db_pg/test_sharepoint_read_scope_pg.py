@@ -394,6 +394,19 @@ def test_document_mode_file_actions_refuse_an_unreadable_file(world, reader):
     assert _call(world, reader, "DELETE", unreadable)[0] == 404
     assert _collection_summary(world, "session_admin")[0] == 5
 
+    from src.repositories import corpus_files_repo
+
+    corpus_files_repo().update_path(world.files.sp1, path="Docs/spcanary-report.md", filename="spcanary-report.md")
+    sha_before = corpus_files_repo().get(world.files.sp1)["sha256"]
+    upload = world.client.post(
+        f"/api/collections/{world.col_sp}/files",
+        files=[("files", ("spcanary-report.md", b"overwritten", "text/markdown"))],
+        data={"paths": ["Docs/spcanary-report.md"]},
+        headers={"Authorization": f"Bearer {world.tokens[reader]}"},
+    )
+    assert upload.status_code == 404
+    assert corpus_files_repo().get(world.files.sp1)["sha256"] == sha_before
+
     readable = f"/api/collections/{world.col_sp}/files/{world.files.up_in}"
     assert _call(world, reader, "DELETE", readable)[0] == 204
 
