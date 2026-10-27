@@ -89,6 +89,7 @@ from src.repositories.improvement_proposals_pg import (
     STATUS_UNVERIFIED,
     STATUS_VERIFIED,
     TARGET_KIND_SOURCE_GAP,
+    statement_fingerprint,
 )
 from src.repositories.memory_items_pg import ItemFilter
 from src.semantic.annotation_review import TARGET_KIND as SEMANTIC_TARGET_KIND
@@ -298,8 +299,8 @@ class MemoryProposalSummaryOut(BaseModel):
     cosigns: list[MemoryCosignOut] = Field(
         default_factory=list,
         description="Curators who co-signed this proposal for one of its domains (\"Looks right for Sales\"), one "
-        "per domain, while curator review tools are on. A co-sign is a note for the admin who decides: it neither "
-        "approves nor rejects anything.",
+        "per domain, while curator review tools are on. Only co-signs of the current statement and domains are "
+        "listed. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.",
     )
     can_merge: bool = Field(
         False,
@@ -832,6 +833,8 @@ def _cosigns(payload: Mapping[str, Any], names: Mapping[str, str | None]) -> lis
     if not curator_tools_on():
         return []
     entries = payload.get("cosigns") or {}
+    named = {str(d) for d in payload.get("domain_ids") or []}
+    current = statement_fingerprint(payload.get("statement"))
     return [
         {
             "domain_id": str(domain_id),
@@ -840,7 +843,7 @@ def _cosigns(payload: Mapping[str, Any], names: Mapping[str, str | None]) -> lis
             "at": entry.get("at"),
         }
         for domain_id, entry in sorted(entries.items())
-        if isinstance(entry, Mapping)
+        if isinstance(entry, Mapping) and str(domain_id) in named and entry.get("statement") == current
     ]
 
 
@@ -1512,8 +1515,10 @@ def cosign_memory_proposal(
     (one per domain, a later co-sign for the same domain replaces the earlier one) and the admin still approves
     or rejects. Needs curator review tools on (`404 not_found`). `403 not_a_curator` for a domain the caller
     does not curate or the proposal does not name, `409 proposal_not_open` once it is decided, and
-    `409 curator_decides` when the caller may decide it themselves; an admin decides instead of co-signing
-    (`409 admin_decides`).
+    `409 curator_decides` when the caller may decide it themselves, and `409 proposal_changed` when its statement or
+    domains changed meanwhile; an admin decides instead of co-signing (`409 admin_decides`). A co-sign is tied to
+    the statement it approved: once the statement is edited or merged, or the domain is dropped, it is no longer
+    listed.
     """
     if not curator_tools_on():
         raise HTTPException(status_code=404, detail={"error": "not_found"})
@@ -1529,9 +1534,14 @@ def cosign_memory_proposal(
         raise _forbidden()
     if reviewer.may_decide(row):
         raise HTTPException(status_code=409, detail={"error": "curator_decides"})
-    entry = {"user_id": reviewer.id, "at": datetime.now(UTC).isoformat()}
-    if not improvement_proposals_repo().add_cosign(proposal_id, body.domain_id, entry):
-        raise HTTPException(status_code=409, detail={"error": "proposal_not_open"})
+    statement = str((row.get("payload") or {}).get("statement") or "")
+    entry = {
+        "user_id": reviewer.id,
+        "at": datetime.now(UTC).isoformat(),
+        "statement": statement_fingerprint(statement),
+    }
+    if not improvement_proposals_repo().add_cosign(proposal_id, body.domain_id, entry, statement=statement):
+        raise HTTPException(status_code=409, detail={"error": "proposal_changed"})
     log_safe(
         user_id=reviewer.id,
         action="memory.proposal_cosign",
