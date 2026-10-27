@@ -145,6 +145,20 @@ class StepClaim:
             return None
 
 
+class ManagedSessionRefused(Exception):
+    pass
+
+
+def assert_managed_session_allowed(agent_id: Any, context: Any) -> None:
+    from src.agents_managed import is_managed
+
+    if not is_managed(agent_id):
+        return
+    claim = StepClaim.from_context(context)
+    if claim is None or claim.agent_id != agent_id:
+        raise ManagedSessionRefused("a managed copy of an agent runs only inside the workflow step it was made for")
+
+
 def claim_from_session(session: Any) -> StepClaim | None:
     if session is None or not is_workflow_step_session(session):
         return None

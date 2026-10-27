@@ -1194,6 +1194,10 @@ def _run_agent_response(payload: dict) -> dict:
     """
     import asyncio
 
+    from src.workflows.agent_claims import assert_managed_session_allowed
+
+    assert_managed_session_allowed(payload.get("agent_id"), payload.get("workflow_step"))
+
     from app.chat.manager import ConcurrencyCapHit, get_current_chat_loop, get_current_chat_manager
 
     manager = get_current_chat_manager()

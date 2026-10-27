@@ -3101,6 +3101,9 @@ class ChatManager:
             await asyncio.to_thread(assert_email_may_use, user_email, agent_id)
         if not self._config.enabled:
             raise RuntimeError("chat.enabled is false")
+        from src.workflows.agent_claims import assert_managed_session_allowed
+
+        assert_managed_session_allowed(agent_id, profile_context_json)
         self._refuse_if_shutting_down("create a session")
         # intentional: no await between SELECT and INSERT — Slack uniqueness without DB partial unique index
         if surface == Surface.SLACK_DM and slack_channel_id:
