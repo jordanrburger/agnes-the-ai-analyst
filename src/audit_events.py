@@ -3654,6 +3654,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An Editor saved a new version of a workflow: its definition passed validation; nothing was activated.",
     ),
+    "workflow.approval.decide": AuditEvent(
+        "workflow.approval.decide",
+        "mutation",
+        "A person approved or rejected one proposed outside action of a workflow run, as the named approver, "
+        "the owner or an active deputy; the content is identified by its hash, never recorded.",
+    ),
     "workflow.activate": AuditEvent(
         "workflow.activate",
         "mutation",
@@ -3664,7 +3670,7 @@ CATALOG: dict[str, AuditEvent] = {
         "workflow.deactivate", "mutation", "A workflow's owner retired its active activation."
     ),
     "workflow.pause": AuditEvent(
-        "workflow.pause", "mutation", "A workflow was paused by its owner or by an active deputy."
+        "workflow.pause", "mutation", "A workflow was paused by its owner, by an active deputy, or by the workflow watcher after repeated failed runs."
     ),
     "workflow.resume": AuditEvent(
         "workflow.resume", "mutation", "A paused workflow was resumed by its owner or by an active deputy."

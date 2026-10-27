@@ -3,11 +3,13 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import { DEPUTIES_KEY, SHOW_KEY } from '../../features/workflows/keys'
 import { workflowsApi } from '../../features/workflows/api'
+import { ApprovalsTab } from '../../features/workflows/ApprovalsTab'
 import { DefinitionTab } from '../../features/workflows/DefinitionTab'
 import { DiagramTab } from '../../features/workflows/DiagramTab'
 import { ownerOf } from '../../features/workflows/columns'
 import { workflowState } from '../../features/workflows/present'
 import { ReadinessTab } from '../../features/workflows/ReadinessTab'
+import { RunsTab } from '../../features/workflows/RunsTab'
 import { SettingsTab } from '../../features/workflows/SettingsTab'
 import type { Viewer, WorkflowListItem, WorkflowShow } from '../../features/workflows/types'
 import { pausedNote, useWorkflowControls, type Role } from '../../features/workflows/useControls'
@@ -135,6 +137,7 @@ function WorkflowRoute() {
           label="Workflow"
           source={{ param: 'tab' }}
           defaultTab="diagram"
+          resetParams={['run']}
           tabs={
             show.deputy_view
               ? [
@@ -150,6 +153,16 @@ function WorkflowRoute() {
                     id: 'readiness',
                     title: 'Readiness',
                     content: <ReadinessTab api={api} show={show} />,
+                  },
+                  {
+                    id: 'runs',
+                    title: 'Runs',
+                    content: <RunsTab api={api} show={show} isOwner={role === 'owner'} />,
+                  },
+                  {
+                    id: 'approvals',
+                    title: 'Approvals',
+                    content: <ApprovalsTab api={api} show={show} />,
                   },
                   {
                     id: 'definition',

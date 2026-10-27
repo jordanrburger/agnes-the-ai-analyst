@@ -95,6 +95,12 @@ The same actions are in the `workflow_*` tools of the MCP server and in the
 
 `agnes workflow runs WORKFLOW` lists runs, `agnes workflow run-show RUN` shows every step, attempt and receipt and which paths ran, and `agnes workflow cancel RUN` stops a run and everything nested in it. A restart of Agnes in the middle of a run loses and repeats nothing. If the outcome of a send is unknown, the run stops and says so; it never sends again by itself.
 
+## When a run fails
+
+{{ brand }} keeps an eye on the workflows you own. When a run fails, is blocked or stops with an unknown outcome, you get a notice in your inbox for the batch of problems (at most two workflows in each notice, so none is cut off) (the people named as deputies on the workflow get it too). If your personal agent is on, the notice says in plain words what went wrong and what to check; if you have paused it, the notice carries the recorded error only. The agent may also save a draft fix as a new version. A draft is never turned on: you read it, test it and activate it yourself, and it cannot change who the workflow acts for, where it sends, its schedule or budget, or add a new kind of action.
+
+After several failed runs in a row a workflow pauses itself. Three is the default; set your own with `watch: {max_failures: 5}` in the definition. A successful run starts the count again. The owner or an active deputy can resume a workflow paused this way.
+
 ## Start from a BPMN diagram
 
 If your process is already drawn in a BPMN 2.0 tool, import the file instead of writing it again:
@@ -140,6 +146,8 @@ Pausing, deactivating and withdrawing a consent keep working even when Workflows
 
 - **Diagram**: the steps drawn in lanes for people, agents, checks and actions, and a plain sentence for each step.
 - **Readiness**: the readiness check with the reason for every item. **Check connections** asks each connection whether it still answers.
+- **Runs**: every run of the workflow, labelled live or test, with its result and when it started. Open a run to see each step with its attempts, receipts and output, and, for a test run, which steps ran and which did not. A receipt from a test run says it is simulated: nothing was sent. An Editor or the person who started a run can cancel it while it is open. The owner can start a test run, and from a finished run can start another one from any step, which reuses the earlier steps' saved results.
+- **Approvals**: the actions of this workflow that wait for your answer, each with where it goes and exactly what is sent. Approve or reject after a confirmation; approving covers only what is shown. If the content cannot be checked, you can only reject.
 - **Definition**: the saved text of a version, the list of versions, and a comparison of two versions line by line.
 - **Settings**: the owner activates, deactivates, pauses and resumes the workflow; a person the workflow asks lends their own connection here and can withdraw it; the owner names deputies, always with an end date, and can hand the workflow over.
 
@@ -152,3 +160,20 @@ bin, it is paused; restoring it from the bin does not turn it back on.
 
 An admin turns Workflows on in the server settings. Until then these commands
 and tools say workflows are not turned on.
+
+## Approvals
+
+A step that writes outside {{ brand }} says how it is approved. `none` asks nobody; the checks on the
+destination and the content still run. `agent($bindings.reviewer)` has the named agent read the exact action
+and answer allow or deny with a reason; the agent has no tools and treats the message text as untrusted. A
+denial stops that action and tells the workflow's owner. `person` waits for a person: the named one, or the
+owner or an active deputy.
+
+```bash
+agnes workflow approvals
+```
+
+lists what is waiting for you. Approving or rejecting is done in the web app, by you in your own signed-in
+session; the command line, your agent and tokens can only list. You approve exactly the content you were shown:
+if it changes, the approval no longer matches and you are asked again. An approval that is not answered in
+72 hours expires and never approves.

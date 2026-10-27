@@ -55,10 +55,13 @@ def workflow_test_run(
 def workflow_runs(
     artifact_id: str = _WORKFLOW,
     limit: int = typer.Option(50, "--limit", min=1, max=200),
+    before: str | None = typer.Option(None, "--before", help="A run id: only runs older than it."),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """List a workflow's runs, newest first."""
-    resp = api_get(f"/api/workflows/{artifact_id}/runs", params={"limit": limit})
+    resp = api_get(
+        f"/api/workflows/{artifact_id}/runs", params={"limit": limit, **({"before": before} if before else {})}
+    )
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()

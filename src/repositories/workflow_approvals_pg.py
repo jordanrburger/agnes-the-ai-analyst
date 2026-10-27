@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
@@ -171,6 +172,7 @@ class WorkflowApprovalsPgRepository:
         via: str,
         now: datetime,
         agent_run_id: str | None = None,
+        in_txn: Callable[[Connection, dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
         with self._engine.begin() as conn:
             root = conn.execute(
@@ -197,8 +199,12 @@ class WorkflowApprovalsPgRepository:
                 raise ApprovalClosed("the approval is no longer open")
             if via != row["policy"]:
                 raise NotEligible(f"a {row['policy']} approval is decided by {row['policy']}, not {via}")
-            if via == "agent" and not self._agent_run_belongs(conn, agent_run_id, row["approver_agent_id"]):
-                raise NotEligible("the decision does not come from a run of the named approver agent")
+            if via == "agent" and (
+                agent_run_id is None
+                or row["approver_agent_run_id"] != agent_run_id
+                or not self._agent_run_belongs(conn, agent_run_id, row["approver_agent_id"])
+            ):
+                raise NotEligible("the decision does not come from the run started for this approval")
             if via == "person" and (
                 decided_by_user_id is None or not self._eligible(conn, row, decided_by_user_id, now)
             ):
@@ -221,7 +227,52 @@ class WorkflowApprovalsPgRepository:
                 .mappings()
                 .one()
             )
+            if in_txn is not None:
+                in_txn(conn, dict(updated))
         return dict(updated)
+
+    def bind_agent_run(self, approval_id: str, agent_run_id: str) -> bool:
+        with self._engine.begin() as conn:
+            root = conn.execute(
+                sa.text("SELECT root_run_id FROM workflow_approvals WHERE id = :id"), {"id": approval_id}
+            ).scalar()
+            if root is None:
+                return False
+            lock_root(conn, root)
+            row = conn.execute(
+                sa.text(
+                    "UPDATE workflow_approvals SET approver_agent_run_id = :run WHERE id = :id AND state = 'pending' "
+                    "AND policy = 'agent' AND approver_agent_run_id IS NULL AND EXISTS (SELECT 1 FROM agent_runs r "
+                    "WHERE r.id = :run AND r.agent_id = workflow_approvals.approver_agent_id) RETURNING id"
+                ),
+                {"id": approval_id, "run": agent_run_id},
+            ).first()
+        return row is not None
+
+    def for_invocation(self, invocation_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT * FROM workflow_approvals WHERE invocation_id = :id ORDER BY stage, created_at DESC"),
+                {"id": invocation_id},
+            ).mappings()
+            return [dict(r) for r in rows]
+
+    def context_for(self, approval_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not approval_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT a.id, i.contract_name, i.invocation_key, i.run_id, r.artifact_id, "
+                    "s.step_path, s.decision FROM workflow_approvals a "
+                    "JOIN workflow_invocations i ON i.id = a.invocation_id "
+                    "JOIN workflow_runs r ON r.id = i.run_id "
+                    "LEFT JOIN workflow_step_runs s ON s.id = i.step_run_id "
+                    "WHERE a.id = ANY(CAST(:ids AS VARCHAR[]))"
+                ),
+                {"ids": list(approval_ids)},
+            ).mappings()
+            return {r["id"]: dict(r) for r in rows}
 
     @staticmethod
     def _agent_run_belongs(conn: Connection, agent_run_id: str | None, approver_agent_id: str | None) -> bool:
@@ -299,7 +350,9 @@ class WorkflowApprovalsPgRepository:
             )
         return int(result.rowcount or 0)
 
-    def pending_for_user(self, user_id: str, now: datetime, limit: int = 100) -> list[dict[str, Any]]:
+    def pending_for_user(
+        self, user_id: str, now: datetime, limit: int = 100, artifact_id: str | None = None
+    ) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
@@ -308,8 +361,11 @@ class WorkflowApprovalsPgRepository:
                     "AND a.policy = 'person' AND a.expires_at > :now AND (a.assignee_user_id = :user OR "
                     "(a.owner_routed AND (w.owner_user_id = :user OR EXISTS (SELECT 1 FROM workflow_deputies d "
                     "WHERE d.artifact_id = w.artifact_id AND d.deputy_user_id = :user "
-                    "AND d.ends_at > :now)))) ORDER BY a.created_at LIMIT :limit"
+                    "AND d.ends_at > :now)))) AND (CAST(:artifact AS VARCHAR) IS NULL OR EXISTS (SELECT 1 FROM "
+                    "workflow_invocations i JOIN workflow_runs ir ON ir.id = i.run_id WHERE i.id = a.invocation_id "
+                    "AND ir.artifact_id = :artifact)) "
+                    "ORDER BY a.created_at LIMIT :limit"
                 ),
-                {"user": user_id, "now": now, "limit": limit},
+                {"user": user_id, "now": now, "limit": limit, "artifact": artifact_id},
             ).mappings()
             return [dict(r) for r in rows]

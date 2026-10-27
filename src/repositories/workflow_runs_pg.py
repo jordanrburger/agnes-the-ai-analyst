@@ -280,14 +280,16 @@ class WorkflowRunsPgRepository:
                 .first()
             )
 
-    def list_for_artifact(self, artifact_id: str, limit: int = 50) -> list[dict[str, Any]]:
+    def list_for_artifact(self, artifact_id: str, limit: int = 50, before: str | None = None) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
                     "SELECT * FROM workflow_runs WHERE artifact_id = :id AND parent_run_id IS NULL "
-                    "ORDER BY created_at DESC LIMIT :limit"
+                    "AND (CAST(:before AS VARCHAR) IS NULL OR (created_at, id) < "
+                    "(SELECT created_at, id FROM workflow_runs WHERE id = :before AND artifact_id = :id)) "
+                    "ORDER BY created_at DESC, id DESC LIMIT :limit"
                 ),
-                {"id": artifact_id, "limit": limit},
+                {"id": artifact_id, "limit": limit, "before": before},
             ).mappings()
             return [dict(r) for r in rows]
 
