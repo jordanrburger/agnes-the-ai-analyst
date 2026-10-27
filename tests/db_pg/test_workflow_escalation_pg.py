@@ -1,0 +1,199 @@
+# ruff: noqa: F811
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import pytest
+
+from src.workflows import approvals as A
+from src.workflows.actions.common import digest_of
+from src.workflows.engine.executors import ApprovalSpec
+from src.workflows.errors import ReasonRequired
+from tests.db_pg.test_workflow_actions_pg import (  # noqa: F401
+    CONTRACT,
+    THIRD,
+    FakeBudget,
+    _agent,
+    _artifacts_env,
+    _bindings,
+    _ctx,
+    _invocation,
+    _plan,
+    running,
+    svc,
+    switch_on,
+)
+
+pytestmark = pytest.mark.pg_only
+
+PAYLOAD = {"contract": CONTRACT, "input": {"channel": "#alerts", "text": "hello"}}
+
+
+@pytest.fixture(autouse=True)
+def _rework_on(monkeypatch):
+    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
+
+
+def _spec(escalate: bool = True) -> ApprovalSpec:
+    return ApprovalSpec("agent", "reviewer", escalate_person=escalate, escalate_binding="checker" if escalate else None)
+
+
+def _rows(invocation: dict) -> list[dict]:
+    from src.repositories import workflow_approvals_repo
+
+    return workflow_approvals_repo().for_invocation(invocation["id"])
+
+
+def test_an_unsure_approver_hands_the_stage_to_a_person_and_a_restart_neither_denies_nor_asks_again(running, switch_on):
+    from src.repositories import workflow_approvals_repo
+
+    _agent()
+    invocation = _invocation(running, 1, PAYLOAD)
+    asked: list[dict] = []
+
+    def unsure(action, agent):
+        asked.append(action)
+        return A.Verdict(False, "cannot tell", escalate=True)
+
+    ctx = _ctx(running, bindings=_bindings())
+    plan = _plan(PAYLOAD, (_spec(),))
+    state = A.WorkflowApprovalGate(runner=unsure).evaluate(ctx, invocation, plan)
+    assert state.status == "pending" and state.detail["policy"] == "person" and state.detail["stage"] == 1
+    assert asked[0]["escalation_allowed"] is True
+    escalated, person = sorted(_rows(invocation), key=lambda r: r["created_at"])
+    assert escalated["state"] == "escalated" and escalated["decision_code"] == "escalated"
+    assert escalated["decision_reason"] == "cannot tell"
+    assert person["state"] == "pending" and person["policy"] == "person" and person["escalated_from"] == escalated["id"]
+    assert person["assignee_user_id"] == THIRD
+
+    restarted = A.WorkflowApprovalGate(runner=unsure)
+    again = restarted.evaluate(ctx, invocation, plan)
+    assert again.status == "pending" and len(asked) == 1 and len(_rows(invocation)) == 2
+
+    workflow_approvals_repo().decide(
+        person["id"], approve=True, decided_by_user_id=THIRD, via="person", now=datetime.now(UTC)
+    )
+    ready = restarted.evaluate(ctx, invocation, plan)
+    assert ready.status == "ready" and ready.approval_ids == (person["id"],)
+    assert len(asked) == 1
+
+
+def test_an_approver_that_allows_leaves_the_person_out(running, switch_on):
+    _agent()
+    invocation = _invocation(running, 1, PAYLOAD)
+    gate = A.WorkflowApprovalGate(runner=lambda action, agent: A.Verdict(True, "fine"))
+    state = gate.evaluate(_ctx(running, bindings=_bindings()), invocation, _plan(PAYLOAD, (_spec(),)))
+    assert state.status == "ready" and len(state.approval_ids) == 1
+    (only,) = _rows(invocation)
+    assert only["policy"] == "agent" and only["state"] == "approved" and only["decided_via"] == "agent"
+
+
+def test_a_denial_keeps_the_approvers_reason_and_drives_a_repeat_while_a_failure_is_typed(running, switch_on):
+    _agent()
+    invocation = _invocation(running, 1, PAYLOAD)
+    gate = A.WorkflowApprovalGate(runner=lambda action, agent: A.Verdict(False, "off topic"))
+    state = gate.evaluate(_ctx(running, bindings=_bindings()), invocation, _plan(PAYLOAD, (_spec(),)))
+    assert state.status == "denied"
+    assert state.detail["reason"] == "off topic" and state.detail["code"] is None and state.detail["approval_id"]
+
+
+def test_an_answer_that_fails_is_a_typed_unavailable_denial_not_model_text(running, switch_on):
+    _agent()
+    invocation = _invocation(running, 1, PAYLOAD)
+
+    def broken(action, agent):
+        raise RuntimeError("model down")
+
+    state = A.WorkflowApprovalGate(runner=broken).evaluate(
+        _ctx(running, bindings=_bindings(), budget=FakeBudget()), invocation, _plan(PAYLOAD, (_spec(),))
+    )
+    assert state.status == "denied" and state.detail["code"] == "approver_unavailable"
+
+
+def test_a_malformed_answer_is_unavailable(running, switch_on):
+    _agent()
+    invocation = _invocation(running, 1, PAYLOAD)
+    gate = A.WorkflowApprovalGate(runner=lambda action, agent: A.Verdict(False, "garbled", unavailable=True))
+    state = gate.evaluate(_ctx(running, bindings=_bindings()), invocation, _plan(PAYLOAD, (_spec(),)))
+    assert state.status == "denied" and state.detail["code"] == "approver_unavailable"
+
+
+def test_not_sure_with_nobody_to_ask_is_a_typed_denial_and_never_a_repeat(running, switch_on):
+    _agent()
+    invocation = _invocation(running, 1, PAYLOAD)
+    seen: list[dict] = []
+
+    def unsure(action, agent):
+        seen.append(action)
+        return A.Verdict(False, "cannot tell", escalate=True)
+
+    state = A.WorkflowApprovalGate(runner=unsure).evaluate(
+        _ctx(running, bindings=_bindings()), invocation, _plan(PAYLOAD, (_spec(False),))
+    )
+    assert "escalation_allowed" not in seen[0]
+    assert state.status == "denied" and state.detail["code"] == "approver_unavailable"
+    assert [r["policy"] for r in _rows(invocation)] == ["agent"]
+
+
+def test_the_switch_off_holds_an_or_person_stage(running, switch_on, monkeypatch):
+    _agent()
+    invocation = _invocation(running, 1, PAYLOAD)
+    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: False)
+    called: list[int] = []
+    gate = A.WorkflowApprovalGate(runner=lambda action, agent: called.append(1) or A.Verdict(True, "ok"))
+    state = gate.evaluate(_ctx(running, bindings=_bindings()), invocation, _plan(PAYLOAD, (_spec(),)))
+    assert state.status == "pending" and not called and _rows(invocation) == []
+
+
+def _step_invocation(run: dict, branch: str) -> dict:
+    from src.repositories import workflow_dispatch_repo, workflow_engine_repo
+
+    step = workflow_engine_repo().ensure_step(run["root_run_id"], run["id"], "announce", branch, 0, 1, fence=None)
+    row, _ = workflow_dispatch_repo().plan_invocation(
+        root_run_id=run["root_run_id"],
+        run_id=run["id"],
+        invocation_key=f"announce#{branch}#0",
+        contract_name=CONTRACT,
+        effect="write",
+        retry="once",
+        payload_hash=digest_of(PAYLOAD),
+        destination_digest="d",
+        approvals_required=1,
+        evidence_digest=digest_of({"e": 1}),
+        policy_digest=digest_of({"p": 1}),
+        step_run_id=step["id"],
+    )
+    return row
+
+
+def test_a_person_must_say_why_when_rejecting_inside_a_rework_block(running, switch_on):
+    invocation = _step_invocation(running, "round~0/")
+    A.WorkflowApprovalGate().evaluate(
+        _ctx(running, bindings=_bindings()), invocation, _plan(PAYLOAD, (ApprovalSpec("person", "checker"),))
+    )
+    (row,) = _rows(invocation)
+    shown = A.list_pending(THIRD)
+    assert shown[0]["reason_required"] is True
+    for reason in (None, "", "  \x00 "):
+        with pytest.raises(ReasonRequired):
+            A.decide_by_person(
+                approval_id=row["id"], user_id=THIRD, approve=False, payload_hash=row["payload_hash"], reason=reason
+            )
+    assert _rows(invocation)[0]["state"] == "pending"
+    decided = A.decide_by_person(
+        approval_id=row["id"], user_id=THIRD, approve=False, payload_hash=row["payload_hash"], reason="wrong\x00 tone"
+    )
+    assert decided["state"] == "denied" and decided["decision_reason"] == "wrong tone"
+
+
+def test_outside_a_block_a_rejection_needs_no_reason_and_an_approval_never_does(running, switch_on):
+    invocation = _step_invocation(running, "")
+    A.WorkflowApprovalGate().evaluate(
+        _ctx(running, bindings=_bindings()), invocation, _plan(PAYLOAD, (ApprovalSpec("person", "checker"),))
+    )
+    (row,) = _rows(invocation)
+    assert A.list_pending(THIRD)[0]["reason_required"] is False
+    decided = A.decide_by_person(
+        approval_id=row["id"], user_id=THIRD, approve=False, payload_hash=row["payload_hash"], reason=None
+    )
+    assert decided["state"] == "denied" and decided["decision_reason"] is None
