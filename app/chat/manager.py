@@ -2387,6 +2387,17 @@ class ChatManager:
         self._cancel_evidence_tasks.add(task)
         task.add_done_callback(self._cancel_evidence_tasks.discard)
 
+    def _follow_up_mergeable(self, live: LiveSession, turn_id: str | None) -> bool:
+        if live.surface != Surface.WEB.value or not turn_id or turn_id in live.run_for_turn:
+            return False
+        from app.switches import switch_value
+
+        try:
+            return bool(switch_value("chat_merge_follow_ups"))
+        except Exception:
+            logger.warning("chat_merge_follow_ups could not be resolved; treating it as off", exc_info=True)
+            return False
+
     def expect_run(self, chat_id: str, turn_id: str, run_id: str) -> None:
         live = self._live.get(chat_id)
         if live is not None and turn_id and run_id:
@@ -7045,6 +7056,8 @@ class ChatManager:
                 # the runner; handled here too so a runner that announces its
                 # own cancellation is labelled the same way.
                 self._note_turn_outcome(live, "cancelled")
+            elif ftype == "turn_merged":
+                self._note_turn_outcome(live, "cancelled")
             if ftype in ("approval_request", "question_request", "confirmation_required"):
                 # `attended` is stamped BEFORE the fan-out (the frame_seq
                 # contract wants one envelope for every sink), but _broadcast
@@ -8353,7 +8366,7 @@ class ChatManager:
                 )
                 if standing_note:
                     wire_text = f"{standing_note}\n{wire_text}"
-                frame = {
+                frame: dict[str, Any] = {
                     "type": "user_msg",
                     "text": wire_text,
                     "turn_id": live.turn_id,
@@ -8362,6 +8375,8 @@ class ChatManager:
                     frame["model"] = await asyncio.to_thread(runner_model, live.agent_id)
                 if response_format is not None:
                     frame["response_format"] = response_format
+                elif self._follow_up_mergeable(live, live.turn_id):
+                    frame["mergeable"] = True
                 payload = json.dumps(frame) + "\n"
                 # Queued BEFORE the write, still under the lock (so the queue
                 # order is the stdin order): `drain()` can yield under write

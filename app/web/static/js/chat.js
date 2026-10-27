@@ -12400,6 +12400,9 @@ function handleFrame(frame) {
       _collapseFinishedToolCalls();
       break;
     }
+    case "turn_merged":
+      _dropUnfinishedAnswer();
+      break;
     case "done":
       // A turn that stopped without ever finalizing (interrupt surfaced as
       // an exception — no trailing assistant_message) must not leave the
@@ -14855,6 +14858,21 @@ function _resetStreamingState() {
   attachMessageActions(article, stripNextActionsFence(text));
   _markLatestAssistant(article);
   maybeMakeCollapsible(article);
+}
+
+function _dropUnfinishedAnswer() {
+  if (_streamRenderTimer) {
+    clearTimeout(_streamRenderTimer);
+    _streamRenderTimer = null;
+  }
+  _sealBody = null;
+  if (currentAssistantArticle) currentAssistantArticle.remove();
+  for (const article of _turnSealedArticles) article.remove();
+  currentAssistantArticle = null;
+  currentAssistantBody = null;
+  currentAssistantText = "";
+  _turnSealedText = "";
+  _turnSealedArticles = [];
 }
 
 /** Seal the streaming bubble at an inline block boundary (tool card,

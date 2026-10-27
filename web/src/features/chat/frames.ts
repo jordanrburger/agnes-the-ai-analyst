@@ -21,6 +21,7 @@ const SERVER_FRAME_TYPES = {
   assistant_message: true,
   done: true,
   cancelled: true,
+  turn_merged: true,
   cancel_result: true,
   confirmation_required: true,
   approval_request: true,

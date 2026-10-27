@@ -898,6 +898,154 @@ def test_real_agent_loop_buffers_user_msg_arriving_mid_turn(monkeypatch):
     assert [f for f in emitted if f == {"type": "done"}] == [{"type": "done"}] * 2
 
 
+def _install_merge_client(monkeypatch, mod, first_turn):
+    interrupted = asyncio.Event()
+    orig_init = mod.ClaudeSDKClient.__init__
+
+    def _init(self, options):
+        orig_init(self, options)
+        self.turn = 0
+
+        async def _interrupt():
+            self.calls.append(("interrupt", None))
+            interrupted.set()
+
+        self.interrupt = _interrupt
+
+        def _receive():
+            self.turn += 1
+            if self.turn == 1:
+                return first_turn(self, interrupted)
+
+            async def _gen_answer():
+                yield mod.AssistantMessage(content=[mod.TextBlock(text="both answered")])
+                yield mod.ResultMessage(usage={"input_tokens": 5, "output_tokens": 7})
+
+            return _gen_answer()
+
+        self.receive_response = _receive
+
+    monkeypatch.setattr(mod.ClaudeSDKClient, "__init__", _init)
+
+
+def _run_frames(runner, frames, *, later=None):
+    async def _run():
+        queue: asyncio.Queue = asyncio.Queue()
+        for frame in frames:
+            queue.put_nowait(frame)
+        if later is not None:
+            later["queue"] = queue
+        else:
+            queue.put_nowait({"type": "_eof"})
+        await asyncio.wait_for(runner._real_agent_loop(queue, Path("/tmp")), timeout=5)
+
+    asyncio.run(_run())
+
+
+def test_real_agent_loop_merges_a_follow_up_into_one_answer(monkeypatch):
+    from app.chat import runner
+
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    emitted: list = []
+    monkeypatch.setattr(runner, "_emit", emitted.append)
+
+    def _first(client, interrupted):
+        async def _gen():
+            yield mod.StreamEvent(
+                uuid="u1",
+                session_id="s1",
+                event={"type": "content_block_delta", "delta": {"type": "text_delta", "text": "half an answer"}},
+            )
+            await interrupted.wait()
+            yield mod.ResultMessage(usage={"input_tokens": 3, "output_tokens": 2})
+
+        return _gen()
+
+    _install_merge_client(monkeypatch, mod, _first)
+    _run_frames(
+        runner,
+        [
+            {"type": "user_msg", "text": "can you watch my chat?", "turn_id": "a", "mergeable": True},
+            {"type": "user_msg", "text": "with a hook?", "turn_id": "b", "mergeable": True},
+        ],
+    )
+
+    client = mod.ClaudeSDKClient.instances[-1]
+    queries = [c[1] for c in client.calls if c[0] == "query"]
+    assert queries == [
+        "can you watch my chat?",
+        f"{runner.FOLLOW_UP_CUT_SHORT_NOTE}\n\nwith a hook?",
+    ]
+    answers = [f for f in emitted if f["type"] == "assistant_message"]
+    assert [a["content"] for a in answers] == ["both answered"]
+    assert answers[0]["tokens_in"] == 8 and answers[0]["tokens_out"] == 9
+    ends = [f["type"] for f in emitted if f["type"] in ("turn_merged", "done")]
+    assert ends == ["turn_merged", "done", "done"]
+    run_ends = [f for f in emitted if f["type"] == "run_end"]
+    assert run_ends[0]["facts"]["local_cause"] == "follow_up_merged"
+
+
+def test_real_agent_loop_lets_a_running_tool_finish_before_merging(monkeypatch):
+    from app.chat import runner
+
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    emitted: list = []
+    monkeypatch.setattr(runner, "_emit", emitted.append)
+
+    later: dict = {}
+
+    def _first(client, interrupted):
+        async def _gen():
+            yield mod.AssistantMessage(content=[mod.ToolUseBlock(id="t1", name="Bash", input={})])
+            later["queue"].put_nowait({"type": "user_msg", "text": "two", "turn_id": "b", "mergeable": True})
+            later["queue"].put_nowait({"type": "_eof"})
+            await asyncio.sleep(0.05)
+            client.calls.append(("tool_result_sent", None))
+            yield mod.UserMessage(content=[mod.ToolResultBlock(tool_use_id="t1", content="ok")])
+            await interrupted.wait()
+            yield mod.ResultMessage()
+
+        return _gen()
+
+    _install_merge_client(monkeypatch, mod, _first)
+    _run_frames(runner, [{"type": "user_msg", "text": "one", "turn_id": "a", "mergeable": True}], later=later)
+
+    calls = [c[0] for c in mod.ClaudeSDKClient.instances[-1].calls]
+    assert calls.index("tool_result_sent") < calls.index("interrupt")
+    assert [f["content"] for f in emitted if f["type"] == "assistant_message"] == ["both answered"]
+
+
+def test_real_agent_loop_answers_queued_follow_ups_together(monkeypatch):
+    from app.chat import runner
+
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    emitted: list = []
+    monkeypatch.setattr(runner, "_emit", emitted.append)
+
+    def _first(client, interrupted):
+        async def _gen():
+            await interrupted.wait()
+            yield mod.ResultMessage()
+
+        return _gen()
+
+    _install_merge_client(monkeypatch, mod, _first)
+    _run_frames(
+        runner,
+        [
+            {"type": "user_msg", "text": "one", "turn_id": "a", "mergeable": True},
+            {"type": "user_msg", "text": "two", "turn_id": "b", "mergeable": True},
+            {"type": "user_msg", "text": "three", "turn_id": "c", "mergeable": True},
+        ],
+    )
+
+    queries = [c[1] for c in mod.ClaudeSDKClient.instances[-1].calls if c[0] == "query"]
+    assert queries == ["one", f"{runner.FOLLOW_UP_CUT_SHORT_NOTE}\n\ntwo\n\nthree"]
+    assert [f["content"] for f in emitted if f["type"] == "assistant_message"] == ["both answered"]
+    ends = [f["type"] for f in emitted if f["type"] in ("turn_merged", "done")]
+    assert ends == ["turn_merged", "done", "done", "turn_merged", "done"]
+
+
 def test_real_agent_loop_survives_interrupt_induced_turn_exception(monkeypatch):
     """Some SDK/CLI builds surface a user interrupt as an exception out of
     receive_response(). That is the outcome the user asked for — it must not

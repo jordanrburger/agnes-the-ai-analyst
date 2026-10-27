@@ -1948,6 +1948,7 @@
             "token": "#/components/schemas/TokenFrame",
             "tool_call": "#/components/schemas/ToolCallFrame",
             "tool_result": "#/components/schemas/ToolResultFrame",
+            "turn_merged": "#/components/schemas/TurnMergedFrame",
             "turn_state": "#/components/schemas/TurnStateFrame",
             "user_message_ack": "#/components/schemas/UserMessageAckFrame",
             "user_message_nack": "#/components/schemas/UserMessageNackFrame",
@@ -2009,6 +2010,9 @@
           },
           {
             "$ref": "#/components/schemas/CancelledFrame"
+          },
+          {
+            "$ref": "#/components/schemas/TurnMergedFrame"
           },
           {
             "$ref": "#/components/schemas/CancelResultFrame"
@@ -2933,6 +2937,58 @@
           "type"
         ],
         "title": "ToolResultFrame",
+        "type": "object"
+      },
+      "TurnMergedFrame": {
+        "additionalProperties": false,
+        "description": "The answer in progress was stopped so a message sent meanwhile is answered with it; drop its text.",
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Seq"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Turn Id"
+          },
+          "type": {
+            "const": "turn_merged",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "TurnMergedFrame",
         "type": "object"
       },
       "TurnStateFrame": {

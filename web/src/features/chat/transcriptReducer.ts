@@ -242,6 +242,12 @@ const mapMessages = (
     return next ? [messageItem(next)] : []
   })
 
+const dropOpenAssistant = (items: readonly TranscriptItem[]): TranscriptItem[] =>
+  items.filter(
+    (i) =>
+      !(i.kind === 'message' && i.message.role === 'assistant' && i.message.streaming === true),
+  )
+
 const closeOpenAssistant = (items: readonly TranscriptItem[]): TranscriptItem[] =>
   mapMessages(
     items,
@@ -742,6 +748,8 @@ const onFrame = (
         ],
       }
     }
+    case 'turn_merged':
+      return { ...state, activity: null, items: dropOpenAssistant(state.items) }
     case 'cancelled':
       return endTurn(
         cancelOpenDecisions(state),
