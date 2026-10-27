@@ -94,7 +94,7 @@ export function RunsIndex({
       selectedId={selectedId}
       onActivate={onSelect}
       clamp={1}
-      grouped={!recent}
+      grouped
       limit={recent ? RECENT : undefined}
     />
   )

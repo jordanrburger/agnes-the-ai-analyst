@@ -94,6 +94,14 @@ export function RunsTab({
     initialData: () => runs.find((r) => r.id === detailId),
     retry: false,
   })
+  const factsId = !recipient && !detailId ? selectedId : null
+  const factsRun = useQuery({
+    queryKey: ['conversation-run', slug, factsId],
+    queryFn: () => client.run(slug, factsId!),
+    enabled: Boolean(slug) && Boolean(factsId),
+    initialData: () => runs.find((r) => r.id === factsId),
+    retry: false,
+  })
   const runNow = useMutation({
     mutationFn: (s: ScheduleRow) => scheduleClient.runNow(slug, s.id),
     onSuccess: (_, s) => {
@@ -310,6 +318,21 @@ export function RunsTab({
             />
           )}
         </section>
+        {factsId && factsRun.data ? (
+          <section aria-label="Selected run">
+            <RunDetail
+              run={factsRun.data}
+              schedule={scheduleOf(factsRun.data)}
+              owner={owner}
+              slug={slug}
+              client={client}
+              onBack={() => onDetail(null)}
+              onRunAgain={(s) => runNow.mutate(s)}
+              onStop={runStop.enabled ? setStopping : null}
+              facts
+            />
+          </section>
+        ) : null}
         <section aria-label="Recent runs">
           <SectionHead label="Recent runs" />
           {historyIndex}

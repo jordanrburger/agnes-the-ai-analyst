@@ -1228,6 +1228,9 @@
   flex-direction: column;
   gap: 12px;
 }
+.agent-panel-run[data-variant='facts'] {
+  align-items: flex-start;
+}
 .agent-panel-run__bar {
   display: flex;
   align-items: center;
@@ -1391,6 +1394,27 @@
 .run-card__body {
   align-self: stretch;
   min-width: 0;
+}
+
+.run-card__body--clamped {
+  max-height: 240px;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, black 160px, transparent 100%);
+}
+
+.run-card-slot {
+  border-radius: var(--ds-radius-card);
+  transition: box-shadow var(--ds-motion-med) var(--ds-ease-standard);
+}
+
+.run-card-slot[data-pulsing] {
+  box-shadow: 0 0 0 2px var(--ds-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .run-card-slot {
+    transition: none;
+  }
 }
 
 .run-card__files {

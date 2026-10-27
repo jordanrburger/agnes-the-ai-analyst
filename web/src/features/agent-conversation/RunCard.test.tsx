@@ -55,6 +55,29 @@ describe('RunCard', () => {
     expect(on.onDetails).toHaveBeenCalledWith('r1')
   })
 
+  it('collapses a long report until it is opened', async () => {
+    const long = 'Revenue grew. '.repeat(60)
+    render(<RunCard card={card({ items: [item({ body: long })] })} on={handlers()} />)
+    const toggle = screen.getByRole('button', { name: 'Show full report' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(toggle)
+    expect(screen.getByRole('button', { name: 'Show less' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    )
+  })
+
+  it('opens a long report that the reader jumped to', () => {
+    const long = 'Revenue grew. '.repeat(60)
+    render(<RunCard card={card({ items: [item({ body: long })] })} on={handlers()} reveal />)
+    expect(screen.getByRole('button', { name: 'Show less' })).toBeInTheDocument()
+  })
+
+  it('shows a short report whole, with nothing to open', () => {
+    render(<RunCard card={card({})} on={handlers()} />)
+    expect(screen.queryByRole('button', { name: 'Show full report' })).toBeNull()
+  })
+
   it('calls a run from before reports were recorded Finished, not a finding', () => {
     render(<RunCard card={card({ type: 'finished' })} on={handlers()} />)
     expect(screen.getByText(FINISHED_WORD)).toBeInTheDocument()

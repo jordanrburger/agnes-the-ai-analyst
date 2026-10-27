@@ -1,6 +1,6 @@
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { ChevronLeftIcon, Maximize2Icon, Minimize2Icon } from '@keboola/design/icons'
 import { AppLink, dateTime, Note, relativeAgo, STATUS_WORDS } from '../../patterns'
 import { useAsideWidth } from '../../patterns/AsideWidth'
@@ -41,6 +41,7 @@ export function RunDetail({
   onBack,
   onRunAgain,
   onStop = null,
+  facts = false,
 }: {
   run: AgentRun
   schedule: ScheduleRow | undefined
@@ -50,7 +51,9 @@ export function RunDetail({
   onBack: () => void
   onRunAgain: ((s: ScheduleRow) => void) | null
   onStop?: ((runId: string) => void) | null
+  facts?: boolean
 }) {
+  const [transcriptOpen, setTranscriptOpen] = useState(false)
   const width = useAsideWidth()
   const collapse = width?.collapse
   useEffect(() => () => collapse?.(), [collapse])
@@ -64,38 +67,45 @@ export function RunDetail({
   const card = useQuery({
     queryKey: ['conversation-run-card', slug, run.id, run.status],
     queryFn: () => conversationApi.run(slug, run.id),
-    enabled: run.trigger_kind === 'schedule' && !run.content_withheld,
+    enabled: !facts && run.trigger_kind === 'schedule' && !run.content_withheld,
     retry: false,
   })
   const headline = card.data?.headline ?? reported.headline
   const findings = card.data?.body ?? card.data?.summary ?? null
   const files = card.data?.files ?? []
   return (
-    <div className="agent-panel-run">
-      <div className="agent-panel-run__bar">
-        <Button variant="invisible" size="small" onClick={onBack} className="agent-panel-run__back">
-          <ChevronLeftIcon aria-hidden size={16} />
-          Runs
-        </Button>
-        {width ? (
+    <div className="agent-panel-run" data-variant={facts ? 'facts' : undefined}>
+      {facts ? null : (
+        <div className="agent-panel-run__bar">
           <Button
             variant="invisible"
             size="small"
-            onClick={width.toggle}
-            aria-label={width.wide ? 'Collapse panel' : 'Expand panel'}
-            aria-pressed={width.wide}
+            onClick={onBack}
+            className="agent-panel-run__back"
           >
-            {width.wide ? (
-              <Minimize2Icon aria-hidden size={16} />
-            ) : (
-              <Maximize2Icon aria-hidden size={16} />
-            )}
+            <ChevronLeftIcon aria-hidden size={16} />
+            Runs
           </Button>
-        ) : null}
-      </div>
+          {width ? (
+            <Button
+              variant="invisible"
+              size="small"
+              onClick={width.toggle}
+              aria-label={width.wide ? 'Collapse panel' : 'Expand panel'}
+              aria-pressed={width.wide}
+            >
+              {width.wide ? (
+                <Minimize2Icon aria-hidden size={16} />
+              ) : (
+                <Maximize2Icon aria-hidden size={16} />
+              )}
+            </Button>
+          ) : null}
+        </div>
+      )}
       <h3 className="agent-panel-run__title">{runTitle(run, schedule, owner)}</h3>
       {headline ? <p className="agent-panel-run__headline">{headline}</p> : null}
-      {findings && findings.trim() !== (headline ?? '').trim() ? (
+      {!facts && findings && findings.trim() !== (headline ?? '').trim() ? (
         <div className="agent-panel-run__findings">
           <ProseBlock source={findings} />
         </div>
@@ -160,8 +170,19 @@ export function RunDetail({
           {run.attention_reason}
         </Note>
       ) : null}
-      <h4 className="agent-panel-run__heading">Transcript</h4>
-      {run.content_withheld ? (
+      {facts ? (
+        <Button
+          variant="invisible"
+          size="small"
+          aria-expanded={transcriptOpen}
+          onClick={() => setTranscriptOpen((o) => !o)}
+        >
+          {transcriptOpen ? 'Hide transcript' : 'Show transcript'}
+        </Button>
+      ) : (
+        <h4 className="agent-panel-run__heading">Transcript</h4>
+      )}
+      {facts && !transcriptOpen ? null : run.content_withheld ? (
         <p className="run-transcript__notice">Its conversation is private to whoever ran it.</p>
       ) : (
         <Transcript

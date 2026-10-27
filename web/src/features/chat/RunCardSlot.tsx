@@ -5,8 +5,9 @@ export const RunCardSlot = ({ view }: { view: RunCardView }) => (
   <div
     data-run-ids={view.entry.runIds.join(' ')}
     data-run-card={view.entry.type}
-    style={view.pulsing ? { outline: '2px solid currentColor', outlineOffset: 4 } : undefined}
+    data-pulsing={view.pulsing || undefined}
+    className="run-card-slot"
   >
-    <RunCard card={view.card} on={view.handlers} />
+    <RunCard card={view.card} on={view.handlers} reveal={view.pulsing} />
   </div>
 )

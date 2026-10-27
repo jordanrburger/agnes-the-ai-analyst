@@ -115,3 +115,28 @@ describe('RunDetail · panel width', () => {
     expect(screen.queryByRole('button', { name: 'Expand panel' })).toBeNull()
   })
 })
+
+describe('RunDetail · facts beside the chat', () => {
+  it('leaves the report to the chat and keeps the transcript folded', async () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <RunDetail
+          run={failed({})}
+          schedule={SCHEDULE}
+          owner="Dana"
+          slug="pipeline-digest"
+          client={{} as AgentsListApi}
+          onBack={vi.fn()}
+          onRunAgain={vi.fn()}
+          facts
+        />
+      </QueryClientProvider>,
+    )
+    expect(screen.queryByRole('button', { name: /Runs/ })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Transcript' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Show transcript' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    )
+  })
+})

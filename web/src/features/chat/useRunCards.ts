@@ -65,6 +65,7 @@ export const useRunCards = ({
   admin,
   onAsk,
   onDetails,
+  onMissing,
   onOpenConversation,
 }: {
   client: ReturnType<typeof chatApi>
@@ -74,6 +75,7 @@ export const useRunCards = ({
   admin: boolean
   onAsk: (item: RunCardItem) => void
   onDetails: (runId: string) => void
+  onMissing: (runId: string) => void
   onOpenConversation: (sessionId: string) => void
 }): RunCards => {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
@@ -197,23 +199,23 @@ export const useRunCards = ({
     (runId: string) => {
       if (!runId) return
       if (!agentRef) {
-        onDetails(runId)
+        onMissing(runId)
         return
       }
       looked.current = null
       setPendingRun(runId)
     },
-    [agentRef, onDetails],
+    [agentRef, onMissing],
   )
 
   useEffect(() => {
     if (!pendingRun) return
     const timer = window.setTimeout(() => {
       setPendingRun(null)
-      onDetails(pendingRun)
+      onMissing(pendingRun)
     }, RUN_PENDING_GIVE_UP_MS)
     return () => window.clearTimeout(timer)
-  }, [pendingRun, onDetails])
+  }, [pendingRun, onMissing])
 
   useEffect(() => {
     if (!pendingRun || !agentRef || !query.isSuccess || query.isFetching) return
@@ -245,7 +247,7 @@ export const useRunCards = ({
     const missing = pendingRun
     if (looked.current === key) {
       setPendingRun(null)
-      onDetails(missing)
+      onMissing(missing)
       return
     }
     looked.current = key
@@ -256,7 +258,7 @@ export const useRunCards = ({
       },
       () => {
         setPendingRun(null)
-        onDetails(missing)
+        onMissing(missing)
       },
     )
   }, [
@@ -268,7 +270,7 @@ export const useRunCards = ({
     sessionId,
     client,
     onOpenConversation,
-    onDetails,
+    onMissing,
     refetch,
   ])
 

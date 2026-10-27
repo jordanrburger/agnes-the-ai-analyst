@@ -77,7 +77,7 @@ export function ConversationPane({
   onPanel: (open: boolean | 'toggle') => void
   onClose: () => void
   show?: { id: string; n: number } | null
-  onRunDetails?: (runId: string) => void
+  onRunDetails?: (runId: string, inChat: boolean) => void
   onSession?: (sessionId: string | null, pinned: boolean) => void
   onSaveTemplate?: () => void
   onChangeLook?: () => void
@@ -234,7 +234,8 @@ export function ConversationPane({
       } else if (message.type === HEADER_SHOWN_MESSAGE) {
         setHeaderShown(true)
       } else if (message.type === RUN_DETAILS_MESSAGE) {
-        if (typeof message.runId === 'string' && message.runId) onRunDetails?.(message.runId)
+        if (typeof message.runId === 'string' && message.runId)
+          onRunDetails?.(message.runId, message.inChat === true)
       } else if (message.type === SESSION_MESSAGE) {
         if (message.agentId === agentId) {
           const reported = typeof message.sessionId === 'string' ? message.sessionId : null

@@ -683,9 +683,15 @@ function AgentsRoute() {
     setSearch({ run: run.id })
     if (!agentPanel.docked) agentPanel.set(false)
   }
-  const openRunDetails = (runId: string) => {
+  const openRunDetails = (runId: string, inChat = false) => {
     if (!openAgent) return
-    setDetail({ agentId: openAgent.id, runId })
+    if (inChat && !isRecipient(openAgent)) {
+      setDetail(null)
+      setShownRun((current) => ({ id: runId, n: current?.n ?? 0 }))
+      setSearch({ run: runId })
+    } else {
+      setDetail({ agentId: openAgent.id, runId })
+    }
     agentPanel.set(true)
   }
   useRailHold(openAgent !== null && !nextLook)

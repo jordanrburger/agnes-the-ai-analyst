@@ -399,10 +399,13 @@ export const ChatPage = ({
   const conversation = useAgentConversation(client, conversationAgent, chatId, true)
   const earlier = conversation.readOnly
   const openRunDetails = useCallback(
-    (runId: string) => {
-      window.dispatchEvent(new CustomEvent(RUN_DETAILS_MESSAGE, { detail: { runId } }))
+    (runId: string, inChat = false) => {
+      window.dispatchEvent(new CustomEvent(RUN_DETAILS_MESSAGE, { detail: { runId, inChat } }))
       if (window.parent !== window) {
-        window.parent.postMessage({ type: RUN_DETAILS_MESSAGE, runId }, window.location.origin)
+        window.parent.postMessage(
+          { type: RUN_DETAILS_MESSAGE, runId, inChat },
+          window.location.origin,
+        )
       } else if (panelAgent) {
         window.location.assign(`/agents?open=${encodeURIComponent(panelAgent)}`)
       }
@@ -419,7 +422,8 @@ export const ChatPage = ({
       composerContext.setRun({ runId: item.run_id, headline: replyHeadline(item) })
       textareaRef.current?.focus()
     },
-    onDetails: openRunDetails,
+    onDetails: (runId) => openRunDetails(runId, true),
+    onMissing: openRunDetails,
     onOpenConversation: onCreated,
   })
   const showRunHere = useCallback(

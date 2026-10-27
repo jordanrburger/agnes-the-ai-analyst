@@ -1,5 +1,5 @@
 import { Button } from '@keboola/design'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { ConfirmAction, Note, ResourceChip, StatusMark, type NoteAction } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
 import { FINISHED_WORD, STATUS_WORDS, type StatusTone } from '../../patterns/statusWords'
@@ -78,21 +78,50 @@ function Runs({
   )
 }
 
-function Findings({ card, on, word }: { card: RunCardData; on: RunCardHandlers; word?: string }) {
+export const LONG_REPORT_CHARS = 600
+
+function Findings({
+  card,
+  on,
+  word,
+  reveal = false,
+}: {
+  card: RunCardData
+  on: RunCardHandlers
+  word?: string
+  reveal?: boolean
+}) {
   const item = card.items[0]!
   const text = (item.body || item.summary || '').trim()
   const headline = item.headline || item.schedule_name || 'Run finished'
+  const shown = text && text !== (item.headline || '').trim()
+  const long = shown && text.length > LONG_REPORT_CHARS
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    if (reveal) setOpen(true)
+  }, [reveal])
+  const clamped = long && !open
   return (
     <section className="run-card" data-kind="findings">
       <Label tone="found" word={word} rest={sourceText(item, card.now)} />
       <h3 className="run-card__title">{headline}</h3>
-      {text && text !== (item.headline || '').trim() ? (
-        <div className="run-card__body">
+      {shown ? (
+        <div className={clamped ? 'run-card__body run-card__body--clamped' : 'run-card__body'}>
           <ProseBlock source={text} />
         </div>
       ) : null}
       <Files files={item.files} />
       <div className="run-card__actions">
+        {long ? (
+          <Button
+            variant="invisible"
+            size="small"
+            aria-expanded={open}
+            onClick={() => setOpen((o) => !o)}
+          >
+            {open ? 'Show less' : 'Show full report'}
+          </Button>
+        ) : null}
         {card.live ? (
           <Button variant="secondary" size="small" onClick={() => on.onAsk(item)}>
             Ask about this
@@ -305,17 +334,19 @@ export function RunCard({
   card,
   on,
   api,
+  reveal = false,
 }: {
   card: RunCardData
   on: RunCardHandlers
   api?: ApiClient
+  reveal?: boolean
 }) {
   if (card.items.length === 0) return null
   switch (card.type) {
     case 'findings':
-      return <Findings card={card} on={on} />
+      return <Findings card={card} on={on} reveal={reveal} />
     case 'finished':
-      return <Findings card={card} on={on} word={FINISHED_WORD} />
+      return <Findings card={card} on={on} word={FINISHED_WORD} reveal={reveal} />
     case 'question':
       return <Question card={card} on={on} api={api} />
     case 'failed':
