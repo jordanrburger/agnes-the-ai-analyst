@@ -83,7 +83,12 @@ function WorkflowRoute() {
           },
         ],
         primaryAction: controls.canActivate ? (
-          <IconButton variant="primary" label={controls.activateLabel} onClick={controls.activate}>
+          <IconButton
+            variant="primary"
+            label={controls.activateBlockedReason ?? controls.activateLabel}
+            disabled={controls.activateBlockedReason !== undefined}
+            onClick={controls.activate}
+          >
             {controls.activateLabel}
           </IconButton>
         ) : undefined,

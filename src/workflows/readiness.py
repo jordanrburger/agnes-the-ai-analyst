@@ -87,6 +87,17 @@ class ProbeResult:
 Prober = Callable[[dict[str, Any], str], Awaitable[ProbeResult]]
 
 
+def probe_failure_reason(exc: BaseException) -> str:
+    from src.redaction import scrub
+
+    leaf = exc
+    while isinstance(leaf, BaseExceptionGroup) and leaf.exceptions:
+        leaf = leaf.exceptions[0]
+    text = scrub(str(leaf), limit=160)
+    name = type(leaf).__name__
+    return f"{name}: {text}" if text else name
+
+
 async def default_prober(source: dict[str, Any], user_id: str) -> ProbeResult:
     from src.mcp_source_health import is_auth_failure
 
@@ -99,7 +110,7 @@ async def default_prober(source: dict[str, Any], user_id: str) -> ProbeResult:
     except Exception as exc:  # noqa: BLE001
         if is_auth_failure(exc):
             return ProbeResult("red", "rejected the credentials")
-        return ProbeResult("red", f"could not be reached ({type(exc).__name__})")
+        return ProbeResult("red", f"could not be reached ({probe_failure_reason(exc)})")
     return ProbeResult("ok")
 
 
@@ -434,18 +445,18 @@ def _connection_checks(run: _Run, definition: dict[str, Any], owner: str) -> dic
 
     borrowed = {req.connection.lower() for req in required_consents(definition)}
     sources: dict[tuple[str, str], dict[str, Any]] = {}
-    for connection in sorted(view.owner_connections(definition)):
-        if rights.norm_connection(connection) in borrowed:
-            run.ok("connection_borrowed", f"connection {connection} is lent by a consenter", subject=connection)
+    for key, ref in sorted(view.owner_connections(definition).items()):
+        if rights.norm_connection(key) in borrowed:
+            run.ok("connection_borrowed", f"connection {key} is lent by a consenter", subject=key)
             continue
-        result = rights.connection_rights(owner, connection)
+        result = rights.connection_rights(owner, ref)
         if result.ok:
-            run.ok("connection_available", f"connection {connection} is available to the owner", subject=connection)
-            source = rights.find_connection(connection)
+            run.ok("connection_available", f"connection {ref} is available to the owner", subject=key)
+            source = rights.find_connection(ref)
             if source is not None:
-                sources[(owner, connection)] = source
+                sources[(owner, key)] = source
         else:
-            run.red(result.code, result.message, subject=connection)
+            run.red(result.code, result.message, subject=key)
     return sources
 
 
@@ -565,7 +576,7 @@ def _mutation_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
 
     requirements = required_consents(definition)
     for provider, used in view.used_operations_by_provider(definition).items():
-        source = rights.find_connection(provider)
+        source = rights.find_connection(view.connection_ref(definition, provider))
         if source is None:
             continue
         for operation in sorted(used):
@@ -748,7 +759,7 @@ async def _run_probes(
             except TimeoutError:
                 return key, ProbeResult("unknown", f"did not answer within {int(PROBE_TIMEOUT_S)} seconds")
             except Exception as exc:  # noqa: BLE001
-                return key, ProbeResult("red", f"could not be checked ({type(exc).__name__})")
+                return key, ProbeResult("red", f"could not be checked ({probe_failure_reason(exc)})")
 
     tasks = [asyncio.ensure_future(one(key, source)) for key, source in live]
     done, pending = await asyncio.wait(tasks, timeout=PROBE_BUDGET_S)

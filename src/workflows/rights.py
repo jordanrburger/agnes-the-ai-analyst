@@ -38,14 +38,15 @@ def norm_connection(name: str) -> str:
     return str(name).strip().casefold()
 
 
-def find_connection(name: str) -> dict[str, Any] | None:
+def resolve_connection(value: str) -> dict[str, Any] | None:
     from src.repositories import mcp_sources_repo
 
-    wanted = norm_connection(name)
-    for row in mcp_sources_repo().list_all():
-        if norm_connection(row.get("name") or "") == wanted:
-            return row
-    return None
+    repo = mcp_sources_repo()
+    return repo.get(value) or repo.get_by_name(value)
+
+
+def find_connection(name: str) -> dict[str, Any] | None:
+    return resolve_connection(name)
 
 
 def connection_rights(user_id: str, connection: str) -> RightsResult:

@@ -121,19 +121,14 @@ def verify_destinations(
 
 
 def find_connection(ctx: StepContext, provider: str) -> dict[str, Any]:
-    from src.repositories import mcp_sources_repo
+    from src.workflows.rights import resolve_connection
 
     value = binding_value(ctx.bindings, provider, ("connection",))
     if value is None:
         raise ActionBlocked(
             f"the workflow needs a binding named {provider!r} of kind connection", code="connection_missing"
         )
-    repo = mcp_sources_repo()
-    by_id = repo.get(value)
-    by_name = repo.get_by_name(value)
-    if by_id is not None and by_name is not None and by_id["id"] != by_name["id"]:
-        raise ActionBlocked(f"{value!r} names two different connections", code="connection_ambiguous")
-    source = by_id or by_name
+    source = resolve_connection(value)
     if source is None:
         raise ActionBlocked(f"the {provider} connection {value!r} does not exist", code="connection_missing")
     if not source.get("enabled", True):
