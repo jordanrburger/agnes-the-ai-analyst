@@ -31752,6 +31752,214 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflows/{artifact_id}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Activate
+         * @description Activate a version (owner only). The readiness check has to be green; the owner's acknowledgements are recorded.
+         */
+        post: operations["activate_api_workflows__artifact_id__activate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/consents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Consents
+         * @description Who lends which connection to the workflow, and what each consent allows (owner and deputies).
+         */
+        get: operations["list_consents_api_workflows__artifact_id__consents_get"];
+        put?: never;
+        /**
+         * Grant Consent
+         * @description Lend your own connection to a workflow that asks for it. The consent is yours; a narrower scope is allowed, a wider one is not.
+         */
+        post: operations["grant_consent_api_workflows__artifact_id__consents_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/consents/{consent_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke Consent
+         * @description Withdraw a consent (the person who gave it, or the workflow's owner). A running workflow is paused.
+         */
+        delete: operations["revoke_consent_api_workflows__artifact_id__consents__consent_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/deactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Deactivate
+         * @description Retire the active activation (owner only). A saved version is kept as evidence.
+         */
+        post: operations["deactivate_api_workflows__artifact_id__deactivate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/deputies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Deputies
+         * @description The active deputies and everything they did (owner and deputies).
+         */
+        get: operations["list_deputies_api_workflows__artifact_id__deputies_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/deputies/{deputy_user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Deputy
+         * @description Name a deputy until an end date (owner only). A deputy can pause, resume, rerun failures, settle an unknown outcome and answer approvals routed to the owner; nothing else.
+         */
+        put: operations["set_deputy_api_workflows__artifact_id__deputies__deputy_user_id__put"];
+        post?: never;
+        /**
+         * Remove Deputy
+         * @description End a deputy grant (owner only).
+         */
+        delete: operations["remove_deputy_api_workflows__artifact_id__deputies__deputy_user_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/handover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Handover
+         * @description Hand the workflow to another person (owner only). It is paused, authority moves on, pending approvals are void and consents that do not allow succession lapse.
+         */
+        post: operations["handover_api_workflows__artifact_id__handover_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pause
+         * @description Pause a workflow (the owner or an active deputy). Nothing is dispatched while it is paused.
+         */
+        post: operations["pause_api_workflows__artifact_id__pause_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/readiness": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Readiness
+         * @description Check whether a workflow can be activated: local checks plus bounded live checks of its connections.
+         */
+        get: operations["get_readiness_api_workflows__artifact_id__readiness_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume
+         * @description Resume a paused workflow (the owner; a deputy only after a pause the owner or a failure limit set).
+         */
+        post: operations["resume_api_workflows__artifact_id__resume_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflows/{artifact_id}/versions": {
         parameters: {
             query?: never;
@@ -34867,6 +35075,47 @@ export interface components {
             actions: components["schemas"]["ActionDeclaration"][];
             /** Version */
             version?: number | null;
+        };
+        /** ActivateBody */
+        ActivateBody: {
+            /**
+             * Acknowledged
+             * @description pair_id of every disclosure the owner acknowledges, as listed by the readiness check.
+             */
+            acknowledged?: string[];
+            /**
+             * Version
+             * @description The version to activate; the latest when omitted.
+             */
+            version?: number | null;
+        };
+        /** ActivationOut */
+        ActivationOut: {
+            /** Acknowledgements */
+            acknowledgements: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Activated At
+             * Format: date-time
+             */
+            activated_at: string;
+            /** Activated By */
+            activated_by: string;
+            /** Artifact Id */
+            artifact_id: string;
+            /** Authority Epoch */
+            authority_epoch: number;
+            /** Definition Digest */
+            definition_digest: string;
+            /** Id */
+            id: string;
+            /** Owner User Id */
+            owner_user_id: string;
+            /** State */
+            state: string;
+            /** Version Number */
+            version_number: number;
         };
         /** ActivityCount */
         ActivityCount: {
@@ -41630,6 +41879,24 @@ export interface components {
             /** Words */
             words?: number | null;
         };
+        /** CheckOut */
+        CheckOut: {
+            /** Code */
+            code: string;
+            /** Kind */
+            kind: string;
+            /** Message */
+            message: string;
+            /**
+             * Path
+             * @default
+             */
+            path: string;
+            /** Status */
+            status: string;
+            /** Subject */
+            subject?: string | null;
+        };
         /** CheckRequest */
         CheckRequest: {
             /**
@@ -42679,6 +42946,24 @@ export interface components {
              */
             schema_version: number;
         };
+        /** ConsentBody */
+        ConsentBody: {
+            /** Connection */
+            connection: string;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Operations */
+            operations: string[];
+            /** Outputs */
+            outputs?: string[] | null;
+            /** Resources */
+            resources?: string[] | null;
+            /**
+             * Succession Allowed
+             * @default false
+             */
+            succession_allowed: boolean;
+        };
         /** ConsentCheckReport */
         ConsentCheckReport: {
             /** Checks */
@@ -42698,6 +42983,50 @@ export interface components {
             ok: boolean | null;
             /** Status */
             status: number | null;
+        };
+        /** ConsentListOut */
+        ConsentListOut: {
+            /** Data */
+            data: components["schemas"]["ConsentOut"][];
+        };
+        /** ConsentOut */
+        ConsentOut: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Connection Ref */
+            connection_ref: string;
+            /** Expires At */
+            expires_at?: string | null;
+            /**
+             * Granted At
+             * Format: date-time
+             */
+            granted_at: string;
+            /** Id */
+            id: string;
+            /** Live */
+            live?: boolean | null;
+            /** Person User Id */
+            person_user_id: string;
+            /** Reactivation Required */
+            reactivation_required?: boolean | null;
+            /** Revoked At */
+            revoked_at?: string | null;
+            /** Revoked By */
+            revoked_by?: string | null;
+            /** Scope */
+            scope: {
+                [key: string]: unknown;
+            };
+            /** Succession Allowed */
+            succession_allowed: boolean;
+        };
+        /** ConsentRevokedOut */
+        ConsentRevokedOut: {
+            /** Consent Id */
+            consent_id: string;
+            /** Revoked */
+            revoked: boolean;
         };
         /**
          * ConsolidateCollectionsBody
@@ -45209,6 +45538,13 @@ export interface components {
             /** Url Redacted */
             url_redacted?: string | null;
         };
+        /** DeactivateOut */
+        DeactivateOut: {
+            /** Activation Id */
+            activation_id?: string | null;
+            /** Deactivated */
+            deactivated: boolean;
+        };
         /** DecisionCreate */
         DecisionCreate: {
             /**
@@ -45720,6 +46056,70 @@ export interface components {
         DeploymentNoteRequest: {
             /** Note */
             note: string;
+        };
+        /** DeputiesOut */
+        DeputiesOut: {
+            /** Deputies */
+            deputies: components["schemas"]["DeputyOut"][];
+            /** Events */
+            events: components["schemas"]["DeputyEventOut"][];
+        };
+        /** DeputyBody */
+        DeputyBody: {
+            /**
+             * Ends At
+             * Format: date-time
+             * @description When the deputy grant ends. Required; at most 366 days ahead.
+             */
+            ends_at: string;
+        };
+        /** DeputyEventOut */
+        DeputyEventOut: {
+            /** Action */
+            action: string;
+            /** Artifact Id */
+            artifact_id: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Deputy User Id */
+            deputy_user_id: string;
+            /** Detail */
+            detail: {
+                [key: string]: unknown;
+            };
+            /** Id */
+            id: string;
+            /** Owner Notified At */
+            owner_notified_at?: string | null;
+            /** Run Id */
+            run_id?: string | null;
+        };
+        /** DeputyOut */
+        DeputyOut: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Deputy User Id */
+            deputy_user_id: string;
+            /**
+             * Ends At
+             * Format: date-time
+             */
+            ends_at: string;
+            /**
+             * Granted At
+             * Format: date-time
+             */
+            granted_at: string;
+            /** Granted By */
+            granted_by?: string | null;
+        };
+        /** DeputyRemovedOut */
+        DeputyRemovedOut: {
+            /** Removed */
+            removed: boolean;
         };
         /** DesignSystemCreate */
         DesignSystemCreate: {
@@ -49083,6 +49483,26 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** HandoverBody */
+        HandoverBody: {
+            /** New Owner User Id */
+            new_owner_user_id: string;
+        };
+        /** HandoverOut */
+        HandoverOut: {
+            /** Approvals Voided */
+            approvals_voided?: number | null;
+            /** Artifact Id */
+            artifact_id: string;
+            /** Consents Lapsed */
+            consents_lapsed?: number | null;
+            /** Deputies Removed */
+            deputies_removed?: number | null;
+            /** New Owner User Id */
+            new_owner_user_id: string;
+            /** Paused Reason */
+            paused_reason: string;
         };
         /** HasSecretResponse */
         HasSecretResponse: {
@@ -56549,6 +56969,17 @@ export interface components {
             /** Stopped Turns */
             stopped_turns: number;
         };
+        /** PauseOut */
+        PauseOut: {
+            /** By */
+            by: string;
+            /** Changed */
+            changed: boolean;
+            /** Paused */
+            paused: boolean;
+            /** Paused Reason */
+            paused_reason?: string | null;
+        };
         /** PausedOut */
         PausedOut: {
             /**
@@ -58433,6 +58864,29 @@ export interface components {
             state?: ("expired" | "not_connected") | null;
             /** Type */
             type: string;
+        };
+        /** ReadinessOut */
+        ReadinessOut: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Authority Epoch */
+            authority_epoch?: number | null;
+            /** Checks */
+            checks: components["schemas"]["CheckOut"][];
+            /** Digest */
+            digest?: string | null;
+            /** Disclosure */
+            disclosure: {
+                [key: string]: unknown;
+            };
+            /** Duration Ms */
+            duration_ms: number;
+            /** Probed Connections */
+            probed_connections: number;
+            /** Ready */
+            ready: boolean;
+            /** Version Number */
+            version_number?: number | null;
         };
         /** ReasonBody */
         ReasonBody: {
@@ -136260,6 +136714,595 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkflowShow"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    activate_api_workflows__artifact_id__activate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActivateBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivationOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_consents_api_workflows__artifact_id__consents_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsentListOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    grant_consent_api_workflows__artifact_id__consents_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsentBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsentOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_consent_api_workflows__artifact_id__consents__consent_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+                consent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsentRevokedOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deactivate_api_workflows__artifact_id__deactivate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeactivateOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_deputies_api_workflows__artifact_id__deputies_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeputiesOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_deputy_api_workflows__artifact_id__deputies__deputy_user_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+                deputy_user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeputyBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeputyOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_deputy_api_workflows__artifact_id__deputies__deputy_user_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+                deputy_user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeputyRemovedOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    handover_api_workflows__artifact_id__handover_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HandoverBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandoverOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pause_api_workflows__artifact_id__pause_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PauseOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_readiness_api_workflows__artifact_id__readiness_get: {
+        parameters: {
+            query?: {
+                /** @description The version to check; the active one, else the latest. */
+                version?: number | null;
+                /** @description Also check the connections live. */
+                probe?: boolean;
+                acknowledged?: string[] | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadinessOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resume_api_workflows__artifact_id__resume_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PauseOut"];
                 };
             };
             /** @description Not authenticated */

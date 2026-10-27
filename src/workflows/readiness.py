@@ -479,7 +479,7 @@ def _consent_checks(
                 "person_user_id": req.person_user_id,
                 "connection": req.connection,
                 "operations": list(req.operations),
-                "outputs": list(req.outputs) if req.outputs is not None else None,
+                "outputs": {k: list(v) for k, v in req.outputs.items()} if req.outputs is not None else None,
                 "consent_id": match["id"],
             }
         )

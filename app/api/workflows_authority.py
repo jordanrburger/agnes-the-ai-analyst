@@ -21,7 +21,7 @@ from src.workflows.operators import Operator
 router = APIRouter(prefix="/api/workflows", tags=["workflows"], dependencies=[Depends(require_workflows_enabled)])
 
 
-class CheckOut(BaseModel):
+class WorkflowCheckOut(BaseModel):
     code: str
     status: str
     kind: str
@@ -30,19 +30,19 @@ class CheckOut(BaseModel):
     subject: str | None = None
 
 
-class ReadinessOut(BaseModel):
+class WorkflowReadinessOut(BaseModel):
     artifact_id: str
     version_number: int | None = None
     digest: str | None = None
     ready: bool
     authority_epoch: int | None = None
-    checks: list[CheckOut]
+    checks: list[WorkflowCheckOut]
     disclosure: dict[str, Any]
     duration_ms: int
     probed_connections: int
 
 
-class ActivateBody(BaseModel):
+class WorkflowActivateBody(BaseModel):
     version: int | None = Field(default=None, ge=1, description="The version to activate; the latest when omitted.")
     acknowledged: list[str] = Field(
         default_factory=list,
@@ -51,7 +51,7 @@ class ActivateBody(BaseModel):
     )
 
 
-class ActivationOut(BaseModel):
+class WorkflowActivationOut(BaseModel):
     id: str
     artifact_id: str
     version_number: int
@@ -64,28 +64,30 @@ class ActivationOut(BaseModel):
     activated_at: datetime
 
 
-class DeactivateOut(BaseModel):
+class WorkflowDeactivateOut(BaseModel):
     deactivated: bool
     activation_id: str | None = None
 
 
-class PauseOut(BaseModel):
+class WorkflowPauseOut(BaseModel):
     paused: bool
     changed: bool
     by: str
     paused_reason: str | None = None
 
 
-class ConsentBody(BaseModel):
+class WorkflowConsentBody(BaseModel):
     connection: str = Field(min_length=1, max_length=100)
     operations: list[str] = Field(min_length=1, max_length=20)
     resources: list[str] | None = Field(default=None, max_length=50)
-    outputs: list[str] | None = Field(default=None, max_length=50)
+    outputs: dict[str, list[str]] | None = Field(
+        default=None, description="Per field, the only values that may be sent in it."
+    )
     expires_at: datetime | None = None
     succession_allowed: bool = False
 
 
-class ConsentOut(BaseModel):
+class WorkflowConsentOut(BaseModel):
     id: str
     artifact_id: str
     person_user_id: str
@@ -100,20 +102,20 @@ class ConsentOut(BaseModel):
     reactivation_required: bool | None = None
 
 
-class ConsentListOut(BaseModel):
-    data: list[ConsentOut]
+class WorkflowConsentListOut(BaseModel):
+    data: list[WorkflowConsentOut]
 
 
-class ConsentRevokedOut(BaseModel):
+class WorkflowConsentRevokedOut(BaseModel):
     revoked: bool
     consent_id: str
 
 
-class DeputyBody(BaseModel):
+class WorkflowDeputyBody(BaseModel):
     ends_at: datetime = Field(description="When the deputy grant ends. Required; at most 366 days ahead.")
 
 
-class DeputyOut(BaseModel):
+class WorkflowDeputyOut(BaseModel):
     artifact_id: str
     deputy_user_id: str
     granted_by: str | None = None
@@ -121,7 +123,7 @@ class DeputyOut(BaseModel):
     ends_at: datetime
 
 
-class DeputyEventOut(BaseModel):
+class WorkflowDeputyEventOut(BaseModel):
     id: str
     artifact_id: str
     deputy_user_id: str
@@ -132,20 +134,20 @@ class DeputyEventOut(BaseModel):
     at: datetime
 
 
-class DeputiesOut(BaseModel):
-    deputies: list[DeputyOut]
-    events: list[DeputyEventOut]
+class WorkflowDeputiesOut(BaseModel):
+    deputies: list[WorkflowDeputyOut]
+    events: list[WorkflowDeputyEventOut]
 
 
-class DeputyRemovedOut(BaseModel):
+class WorkflowDeputyRemovedOut(BaseModel):
     removed: bool
 
 
-class HandoverBody(BaseModel):
+class WorkflowHandoverBody(BaseModel):
     new_owner_user_id: str = Field(min_length=1, max_length=200)
 
 
-class HandoverOut(BaseModel):
+class WorkflowHandoverOut(BaseModel):
     artifact_id: str
     new_owner_user_id: str
     paused_reason: str
@@ -199,7 +201,7 @@ def _operator(user: Any, artifact_id: str, operation: str) -> Operator:
         raise HTTPException(status_code=404, detail={"error": "not_a_workflow"}) from exc
 
 
-@router.get("/{artifact_id}/readiness", response_model=ReadinessOut)
+@router.get("/{artifact_id}/readiness", response_model=WorkflowReadinessOut)
 def get_readiness(
     artifact_id: str,
     version: int | None = Query(
@@ -217,8 +219,8 @@ def get_readiness(
     return report.public()
 
 
-@router.post("/{artifact_id}/activate", response_model=ActivationOut)
-def activate(artifact_id: str, body: ActivateBody, user: Any = Depends(get_current_user)) -> dict:
+@router.post("/{artifact_id}/activate", response_model=WorkflowActivationOut)
+def activate(artifact_id: str, body: WorkflowActivateBody, user: Any = Depends(get_current_user)) -> dict:
     """Activate a version (owner only). The readiness check has to be green; the owner's acknowledgements are recorded."""
     owner = _person(user)
     try:
@@ -241,7 +243,7 @@ def activate(artifact_id: str, body: ActivateBody, user: Any = Depends(get_curre
     return activation
 
 
-@router.post("/{artifact_id}/deactivate", response_model=DeactivateOut)
+@router.post("/{artifact_id}/deactivate", response_model=WorkflowDeactivateOut)
 def deactivate(artifact_id: str, user: Any = Depends(get_current_user)) -> dict:
     """Retire the active activation (owner only). A saved version is kept as evidence."""
     owner = _person(user)
@@ -253,7 +255,7 @@ def deactivate(artifact_id: str, user: Any = Depends(get_current_user)) -> dict:
     return result
 
 
-@router.post("/{artifact_id}/pause", response_model=PauseOut)
+@router.post("/{artifact_id}/pause", response_model=WorkflowPauseOut)
 def pause(artifact_id: str, user: Any = Depends(get_current_user)) -> dict:
     """Pause a workflow (the owner or an active deputy). Nothing is dispatched while it is paused."""
     person = _person(user)
@@ -265,7 +267,7 @@ def pause(artifact_id: str, user: Any = Depends(get_current_user)) -> dict:
     return result
 
 
-@router.post("/{artifact_id}/resume", response_model=PauseOut)
+@router.post("/{artifact_id}/resume", response_model=WorkflowPauseOut)
 def resume(artifact_id: str, user: Any = Depends(get_current_user)) -> dict:
     """Resume a paused workflow (the owner; a deputy only after a pause the owner or a failure limit set)."""
     person = _person(user)
@@ -287,15 +289,15 @@ def _fail(user: Any, artifact_id: str, exc: E.WorkflowError) -> HTTPException:
     return _http(exc)
 
 
-@router.get("/{artifact_id}/consents", response_model=ConsentListOut)
+@router.get("/{artifact_id}/consents", response_model=WorkflowConsentListOut)
 def list_consents(artifact_id: str, user: Any = Depends(get_current_user)) -> dict:
     """Who lends which connection to the workflow, and what each consent allows (owner and deputies)."""
     _operator(user, artifact_id, "view")
     return {"data": consent_rules.list_consents(artifact_id)}
 
 
-@router.post("/{artifact_id}/consents", status_code=201, response_model=ConsentOut)
-def grant_consent(artifact_id: str, body: ConsentBody, user: Any = Depends(get_current_user)) -> dict:
+@router.post("/{artifact_id}/consents", status_code=201, response_model=WorkflowConsentOut)
+def grant_consent(artifact_id: str, body: WorkflowConsentBody, user: Any = Depends(get_current_user)) -> dict:
     """Lend your own connection to a workflow that asks for it. The consent is yours; a narrower scope is allowed, a wider one is not."""
     person = _person(user)
     try:
@@ -325,7 +327,7 @@ def grant_consent(artifact_id: str, body: ConsentBody, user: Any = Depends(get_c
     return row
 
 
-@router.delete("/{artifact_id}/consents/{consent_id}", response_model=ConsentRevokedOut)
+@router.delete("/{artifact_id}/consents/{consent_id}", response_model=WorkflowConsentRevokedOut)
 def revoke_consent(artifact_id: str, consent_id: str, user: Any = Depends(get_current_user)) -> dict:
     """Withdraw a consent (the person who gave it, or the workflow's owner). A running workflow is paused."""
     person = _person(user)
@@ -344,15 +346,17 @@ def revoke_consent(artifact_id: str, consent_id: str, user: Any = Depends(get_cu
     return {"revoked": True, "consent_id": consent_id}
 
 
-@router.get("/{artifact_id}/deputies", response_model=DeputiesOut)
+@router.get("/{artifact_id}/deputies", response_model=WorkflowDeputiesOut)
 def list_deputies(artifact_id: str, user: Any = Depends(get_current_user)) -> dict:
     """The active deputies and everything they did (owner and deputies)."""
     _operator(user, artifact_id, "view")
     return operators.list_deputies(user_id=human_id(user), artifact_id=artifact_id)
 
 
-@router.put("/{artifact_id}/deputies/{deputy_user_id}", response_model=DeputyOut)
-def set_deputy(artifact_id: str, deputy_user_id: str, body: DeputyBody, user: Any = Depends(get_current_user)) -> dict:
+@router.put("/{artifact_id}/deputies/{deputy_user_id}", response_model=WorkflowDeputyOut)
+def set_deputy(
+    artifact_id: str, deputy_user_id: str, body: WorkflowDeputyBody, user: Any = Depends(get_current_user)
+) -> dict:
     """Name a deputy until an end date (owner only). A deputy can pause, resume, rerun failures, settle an unknown outcome and answer approvals routed to the owner; nothing else."""
     owner = _person(user)
     try:
@@ -370,7 +374,7 @@ def set_deputy(artifact_id: str, deputy_user_id: str, body: DeputyBody, user: An
     return row
 
 
-@router.delete("/{artifact_id}/deputies/{deputy_user_id}", response_model=DeputyRemovedOut)
+@router.delete("/{artifact_id}/deputies/{deputy_user_id}", response_model=WorkflowDeputyRemovedOut)
 def remove_deputy(artifact_id: str, deputy_user_id: str, user: Any = Depends(get_current_user)) -> dict:
     """End a deputy grant (owner only)."""
     owner = _person(user)
@@ -387,8 +391,8 @@ def remove_deputy(artifact_id: str, deputy_user_id: str, user: Any = Depends(get
     return {"removed": removed}
 
 
-@router.post("/{artifact_id}/handover", response_model=HandoverOut)
-def handover(artifact_id: str, body: HandoverBody, user: Any = Depends(get_current_user)) -> dict:
+@router.post("/{artifact_id}/handover", response_model=WorkflowHandoverOut)
+def handover(artifact_id: str, body: WorkflowHandoverBody, user: Any = Depends(get_current_user)) -> dict:
     """Hand the workflow to another person (owner only). It is paused, authority moves on, pending approvals are void and consents that do not allow succession lapse."""
     owner = _person(user)
     try:

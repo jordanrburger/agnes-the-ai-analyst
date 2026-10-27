@@ -22,7 +22,7 @@ class Operation:
     operation: str | None = None
     connection: str | None = None
     resources: tuple[str, ...] = ()
-    outputs: tuple[str, ...] | None = None
+    outputs: dict[str, tuple[str, ...]] | None = None
     agent_slug: str | None = None
     step: str | None = None
 
@@ -233,10 +233,7 @@ def _check_contract(gate: _Gate, contract: Any, activation: dict[str, Any]) -> N
 
 
 def _scope_problem(row: dict[str, Any], operation: str, op: Operation) -> str | None:
-    scope = row.get("scope") or {}
-    if scope.get("outputs") is not None and op.outputs is None:
-        return "the consent limits what may be sent and the fields were not stated"
-    return consent_rules.scope_allows(scope, operation, op.resources, op.outputs)
+    return consent_rules.scope_allows(row.get("scope") or {}, operation, op.resources, op.outputs)
 
 
 def _check_subject(gate: _Gate, subject: str, contract: Any, connection: str, op: Operation) -> None:

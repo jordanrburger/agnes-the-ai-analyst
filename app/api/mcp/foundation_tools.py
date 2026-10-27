@@ -14147,7 +14147,7 @@ def register_foundation_tools(
         connection: str,
         operations: list[str],
         resources: list[str] | None = None,
-        outputs: list[str] | None = None,
+        outputs: dict[str, list[str]] | None = None,
         expires_at: str | None = None,
         succession_allowed: bool = False,
     ) -> dict:
@@ -14162,7 +14162,8 @@ def register_foundation_tools(
             connection:         The connection's name, as the workflow lists it.
             operations:         The operations you allow, such as ``slack.post_message``.
             resources:          Optional: only these destinations. Omitted means the workflow's own.
-            outputs:            Optional: only these fields may be sent. Omitted means the workflow's own.
+            outputs:            Optional: per field, the only values that may be sent in it, such as
+                                ``{"channel": ["#alerts"]}``. Omitted means the workflow's own.
             expires_at:         Optional ISO timestamp when the consent ends.
             succession_allowed: Keep the consent when the workflow is handed to a new owner.
 

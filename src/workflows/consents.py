@@ -33,7 +33,7 @@ class ConsentRequirement:
     person_user_id: str | None
     connection: str
     operations: tuple[str, ...]
-    outputs: tuple[str, ...] | None
+    outputs: dict[str, tuple[str, ...]] | None
     expires_at: datetime | None
 
 
@@ -54,16 +54,28 @@ def required_consents(definition: dict[str, Any]) -> list[ConsentRequirement]:
         label = view.resolve_value(definition, person) if person.startswith("$") else person
         label = label if isinstance(label, str) else str(person)
         user = rights.user_by_email(label) if "@" in label else None
-        outputs = entry.get("outputs")
+        outputs = _resolve_outputs(definition, entry.get("outputs"))
         out.append(
             ConsentRequirement(
                 person_label=label,
                 person_user_id=user["id"] if user else None,
                 connection=entry["connection"],
                 operations=tuple(entry["operations"]),
-                outputs=tuple(sorted(outputs)) if isinstance(outputs, dict) else None,
+                outputs=outputs,
                 expires_at=_expiry(entry.get("expires")),
             )
+        )
+    return out
+
+
+def _resolve_outputs(definition: dict[str, Any], raw: Any) -> dict[str, tuple[str, ...]] | None:
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, tuple[str, ...]] = {}
+    for field_name, values in raw.items():
+        items = values if isinstance(values, list) else [values]
+        out[str(field_name)] = tuple(
+            sorted({str(view.resolve_value(definition, item)) for item in items if item is not None})
         )
     return out
 
@@ -75,23 +87,37 @@ def operation_matches(patterns: Any, operation: str) -> bool:
 def row_covers(row: dict[str, Any], req: ConsentRequirement) -> bool:
     scope = row.get("scope") or {}
     granted = scope.get("operations") or []
-    return all(operation_matches(granted, op) for op in req.operations)
+    if not all(operation_matches(granted, op) for op in req.operations):
+        return False
+    held = scope.get("outputs")
+    if isinstance(held, dict):
+        for field_name, wanted in (req.outputs or {}).items():
+            allowed = held.get(field_name)
+            if allowed is not None and not set(wanted) <= set(allowed):
+                return False
+    return True
 
 
 def scope_allows(
-    scope: dict[str, Any], operation: str, resources: tuple[str, ...], outputs: tuple[str, ...] | None
+    scope: dict[str, Any],
+    operation: str,
+    resources: tuple[str, ...],
+    outputs: dict[str, tuple[str, ...]] | None,
 ) -> str | None:
     if not operation_matches(scope.get("operations"), operation):
         return f"the consent does not cover {operation}"
-    if "resources" in scope and scope["resources"] is not None:
-        allowed = scope["resources"]
+    if scope.get("resources") is not None:
         for resource in resources:
-            if not any(fnmatchcase(resource, str(p)) for p in allowed):
+            if not any(fnmatchcase(resource, str(p)) for p in scope["resources"]):
                 return f"the consent does not cover {resource}"
-    if "outputs" in scope and scope["outputs"] is not None and outputs is not None:
-        extra = sorted(set(outputs) - set(scope["outputs"]))
-        if extra:
-            return f"the consent does not allow sending {', '.join(extra)}"
+    restricted = scope.get("outputs")
+    if isinstance(restricted, dict) and restricted:
+        if outputs is None:
+            return "the consent limits what may be sent and the values were not stated"
+        for field_name, allowed in restricted.items():
+            extra = sorted(set(outputs.get(field_name, ())) - set(allowed))
+            if extra:
+                return f"the consent does not allow sending {', '.join(extra)} as {field_name}"
     return None
 
 
@@ -118,7 +144,7 @@ def grant_consent(
     connection: str,
     operations: list[str],
     resources: list[str] | None,
-    outputs: list[str] | None,
+    outputs: dict[str, list[str]] | None,
     expires_at: datetime | None,
     succession_allowed: bool,
     now: datetime | None = None,
@@ -146,13 +172,16 @@ def grant_consent(
     for op in operations:
         if not operation_matches(match.operations, op):
             raise ConsentInvalid(f"the workflow does not ask for {op}")
-    if outputs is not None and match.outputs is not None:
-        extra = sorted(set(outputs) - set(match.outputs))
-        if extra:
-            raise ConsentInvalid(f"the workflow does not send {', '.join(extra)}")
-    effective_outputs: list[str] | None = (
-        outputs if outputs is not None else (list(match.outputs) if match.outputs is not None else None)
+    effective_outputs: dict[str, list[str]] | None = (
+        {k: list(v) for k, v in match.outputs.items()} if match.outputs is not None else None
     )
+    if outputs is not None:
+        effective_outputs = dict(effective_outputs or {})
+        for field_name, values in outputs.items():
+            held = effective_outputs.get(field_name)
+            if held is not None and not set(values) <= set(held):
+                raise ConsentInvalid(f"the workflow does not send {field_name} to more than {', '.join(held)}")
+            effective_outputs[field_name] = list(values)
     expiry = expires_at
     if match.expires_at is not None and (expiry is None or expiry > match.expires_at):
         expiry = match.expires_at
@@ -167,7 +196,7 @@ def grant_consent(
     if resources is not None:
         scope["resources"] = list(resources)
     if effective_outputs is not None:
-        scope["outputs"] = list(effective_outputs)
+        scope["outputs"] = effective_outputs
     row = workflow_authority_repo().grant_consent(
         artifact_id=artifact_id,
         person_user_id=person_user_id,

@@ -182,7 +182,7 @@ def consent_grant(
         [], "--resource", help="Only this destination; repeatable. Omitted: the workflow's own."
     ),
     output: list[str] = typer.Option(
-        [], "--output", help="Only this field may be sent; repeatable. Omitted: the workflow's own."
+        [], "--output", help="FIELD=VALUE: the only value that may be sent in that field; repeatable."
     ),
     expires_at: str | None = typer.Option(None, "--expires-at", help="ISO timestamp when the consent ends."),
     succession: bool = typer.Option(False, "--succession", help="Keep the consent when the workflow is handed over."),
@@ -197,7 +197,14 @@ def consent_grant(
     if resource:
         payload["resources"] = list(resource)
     if output:
-        payload["outputs"] = list(output)
+        outputs: dict[str, list[str]] = {}
+        for item in output:
+            field_name, _, value = item.partition("=")
+            if not field_name or not value:
+                typer.echo(f"--output wants FIELD=VALUE, got {item!r}", err=True)
+                raise typer.Exit(2)
+            outputs.setdefault(field_name, []).append(value)
+        payload["outputs"] = outputs
     if expires_at:
         payload["expires_at"] = expires_at
     resp = api_post(f"/api/workflows/{artifact_id}/consents", json=payload)
