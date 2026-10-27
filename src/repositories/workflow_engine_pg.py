@@ -10,6 +10,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.workflows.engine import telemetry
 from src.workflows.errors import SWITCH_OFF_ERROR, WorkflowError, new_id
 from src.workflows.fence import Fence, assert_fence
 from src.workflows.locks import chain_gates, chain_problem, lock_root, run_chain_ids
@@ -500,7 +501,9 @@ class WorkflowEnginePgRepository:
                 )
                 (fresh if inserted is not None else unchanged).append(key)
             output = {"keys": sorted(set(keys)), "new": fresh, "unchanged": unchanged}
-            finish_step_in(conn, step_run_id, "succeeded", {"observed": len(keys)}, output)
+            finished = finish_step_in(conn, step_run_id, "succeeded", {"observed": len(keys)}, output)
+        if finished:
+            telemetry.steps_finished(self._engine, [step_run_id])
         return output
 
     def schedule_candidates(self) -> list[dict[str, Any]]:
@@ -821,6 +824,8 @@ class WorkflowEnginePgRepository:
                     ),
                     {"id": run_id, "outcome": to_state},
                 )
+        if result.rowcount and to_state in TERMINAL:
+            telemetry.runs_finished(self._engine, [run_id])
         return bool(result.rowcount)
 
     def ensure_step(
@@ -952,6 +957,8 @@ class WorkflowEnginePgRepository:
             done = finish_step_in(conn, step_run_id, state, decision, output)
             if done and in_txn is not None:
                 in_txn(conn)
+        if done:
+            telemetry.steps_finished(self._engine, [step_run_id])
         return done
 
     def retire_iteration(
@@ -1054,14 +1061,19 @@ class WorkflowEnginePgRepository:
                 .scalars()
                 .all()
             )
-            conn.execute(
-                sa.text(
-                    "UPDATE workflow_step_runs s SET state = CASE WHEN s.started_at IS NULL THEN 'skipped' "
-                    "ELSE 'failed' END, decision = COALESCE(s.decision, CAST('{}' AS jsonb)) || "
-                    "CAST('{\"cancelled\": true}' AS jsonb), finished_at = CURRENT_TIMESTAMP "
-                    "FROM workflow_runs r WHERE r.id = s.run_id AND r.root_run_id = :root AND s.finished_at IS NULL"
-                ),
-                {"root": root_run_id},
+            step_ids = list(
+                conn.execute(
+                    sa.text(
+                        "UPDATE workflow_step_runs s SET state = CASE WHEN s.started_at IS NULL THEN 'skipped' "
+                        "ELSE 'failed' END, decision = COALESCE(s.decision, CAST('{}' AS jsonb)) || "
+                        "CAST('{\"cancelled\": true}' AS jsonb), finished_at = CURRENT_TIMESTAMP "
+                        "FROM workflow_runs r WHERE r.id = s.run_id AND r.root_run_id = :root "
+                        "AND s.finished_at IS NULL RETURNING s.id"
+                    ),
+                    {"root": root_run_id},
+                )
+                .scalars()
+                .all()
             )
             conn.execute(
                 sa.text(
@@ -1070,4 +1082,6 @@ class WorkflowEnginePgRepository:
                 ),
                 {"root": root_run_id},
             )
+        telemetry.steps_finished(self._engine, step_ids)
+        telemetry.runs_finished(self._engine, ids)
         return ids
