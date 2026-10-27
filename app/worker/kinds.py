@@ -1522,8 +1522,10 @@ def _run_agent_notify_sweep(payload: dict) -> dict:
 
 
 def _run_workflow_run(payload: dict, claim: ClaimContext) -> dict:
+    from src.workflows.actions import install_action_executors
     from src.workflows.engine.jobs import run_workflow_job
 
+    install_action_executors()
     return run_workflow_job(payload, claim)
 
 
