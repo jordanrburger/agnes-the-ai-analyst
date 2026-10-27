@@ -10405,9 +10405,10 @@ Postgres app-state backend (`501 requires_postgres_backend` on DuckDB). With
 the switch on but no Gemini key in the vault (or, for phone calls, no Twilio
 credentials), calls are refused with `503 voice_not_configured`. With the
 switch off, `GET`/`PUT /api/v1/agents/{agent_id}/voice-settings`,
-`GET /api/v1/agents/{agent_id}/instruction-artifact` and
-`GET /api/v1/voice/calls/current` answer `404 {"kind": "voice_calls_disabled"}`
-and no Agent Extension is allocated. A call and
+and `GET /api/v1/agents/{agent_id}/instruction-artifact` answer
+`404 {"kind": "voice_calls_disabled"}` and no Agent Extension is allocated. A
+call already in progress when the switch goes off keeps running, and
+`GET /api/v1/voice/calls/current` still returns it to the caller. A call and
 its transcript are private to the caller; after it ends the caller gets a chat
 session with the transcript (its id, a UUID derived from the call id, is the
 call's `chat_session_id`) and, from the `voice-call-post`

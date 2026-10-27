@@ -102,12 +102,8 @@ def _settings_response(agent_id: str) -> VoiceSettingsResponse:
     )
 
 
-@router.get(
-    "/api/v1/voice/calls/current",
-    response_model=CurrentCallResponse | None,
-    dependencies=[Depends(require_voice_calls_enabled)],
-)
-def get_current_call(
+@router.get("/api/v1/voice/calls/current", response_model=CurrentCallResponse | None)
+async def get_current_call(
     user: Annotated[dict, Depends(require_session_or_user_pat())],
 ) -> CurrentCallResponse | None:
     """The caller's own active call, so a reloaded page can show it again; null when there is none."""
