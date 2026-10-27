@@ -2377,27 +2377,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="keboola_exact_decimals",
-        purpose="rollout",
-        issue=5723,
-        introduced="2026-10-27",
-        config_keys=("features", "keboola_exact_decimals"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Exact Keboola decimals: a Keboola NUMBER, NUMERIC or DECIMAL column whose Storage metadata "
-            "declares a precision and scale is stored as an exact decimal instead of a floating-point "
-            "number, so 19-digit keys keep every digit. Applies to tables that are fully re-extracted on "
-            "each sync; incremental and partitioned tables keep the floating-point behavior. Off by "
-            "default. Off: every table is stored exactly as before. Turning it on or off re-extracts "
-            "each Keboola table on its next scheduled sync. Read on every extraction."
-        ),
-    ),
-    Switch(
         name="desktop_app_download",
         purpose="rollout",
         introduced="2026-10-18",
