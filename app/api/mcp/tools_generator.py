@@ -931,6 +931,8 @@ def _record_tool_called(
         from app.api.mcp_streamable import _current_chat_turn_id
         from src.product_events import emit as product_events
 
+        if not product_events.enabled():
+            return
         ok = result_marker == "success"
         product_events.record(
             "tool.called",
