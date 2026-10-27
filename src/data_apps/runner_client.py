@@ -108,6 +108,9 @@ class RunnerClient:
     def stop(self, slug: str, mode: str = "recreate") -> dict:
         return self._request("POST", f"/apps/{slug}/stop", json={"mode": mode})
 
+    def remove(self, slug: str) -> dict:
+        return self._request("POST", f"/apps/{slug}/remove")
+
     def resume(self, slug: str) -> dict:
         return self._request("POST", f"/apps/{slug}/resume")
 

@@ -1273,6 +1273,14 @@ def _rmtree_config_dir(slug: str) -> None:
         logger.warning("failed to remove config dir %s (continuing)", config_dir)
 
 
+def _remove_runtime(slug: str) -> dict[str, Any] | None:
+    try:
+        return _runner().remove(slug)
+    except (RunnerUnavailable, RunnerError):
+        logger.warning("data apps: runner could not remove the container and cache volume of %s", slug)
+        return None
+
+
 def _drop_slug_grants(slug: str) -> None:
     from src.repositories import resource_grants_repo
 
@@ -2965,6 +2973,7 @@ async def create_data_app(
         except Exception:
             repo.delete(app_id)
             raise
+        await run_in_threadpool(_remove_runtime, payload.slug)
 
         if requested_size is not None:
             repo.set_size(payload.slug, requested_size)
@@ -3503,6 +3512,7 @@ async def create_draft(
     except Exception:
         repo.delete(draft_id)
         raise
+    await run_in_threadpool(_remove_runtime, draft_slug)
 
     if use_pg():
         repo.set_data_identity(draft_slug, data_identity_of(parent))
@@ -3579,6 +3589,7 @@ async def _teardown_draft(repo, parent_slug: str, draft: dict, conn: duckdb.Duck
             await run_in_threadpool(_runner().stop, draft_slug, "recreate")
         except (RunnerUnavailable, RunnerError):
             logger.warning("_teardown_draft: runner stop failed for %s (continuing)", draft_slug)
+        await run_in_threadpool(_remove_runtime, draft_slug)
 
         _revoke_service_token(current)
 
@@ -3765,6 +3776,7 @@ async def delete_data_app(
             await run_in_threadpool(_runner().stop, slug, "recreate")
         except (RunnerUnavailable, RunnerError):
             logger.warning("delete_data_app: runner stop failed for %s (continuing)", slug)
+        removed = await run_in_threadpool(_remove_runtime, slug)
 
         _revoke_service_token(current)
         tables_deleted = await run_in_threadpool(_purge_app_tables, row, user["id"]) if delete_tables else []
@@ -3786,6 +3798,7 @@ async def delete_data_app(
                 "files_deleted": files_outcome["deleted"],
                 "files_left_for_sweep": files_outcome["failed"],
                 "repo_dir_left_on_disk": not repo_removed,
+                "cache_volume": (removed or {}).get("volume", "unknown"),
                 "tables_deleted": tables_deleted,
                 "tables_left_in_catalog": _tables_left_in_catalog(row["id"]),
             },
@@ -4009,7 +4022,9 @@ async def get_data_app_readiness(slug: str, request: Request, response: Response
 # Actions apps-runner may report through `record_runner_event` below — a
 # server-side whitelist so a compromised/buggy sidecar can't write an
 # arbitrary action string, no matter what its token can authenticate.
-RUNNER_REPORTED_ACTIONS = frozenset({"data_app.container_up", "data_app.container_stop", "data_app.container_resume"})
+RUNNER_REPORTED_ACTIONS = frozenset(
+    {"data_app.container_up", "data_app.container_stop", "data_app.container_remove", "data_app.container_resume"}
+)
 
 
 class RunnerEventPayload(BaseModel):

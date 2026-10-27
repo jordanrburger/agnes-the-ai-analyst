@@ -1103,9 +1103,7 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.conversation.ensure": AuditEvent(
         "agent.conversation.ensure", "mutation", "A person opened or created their main conversation with an agent."
     ),
-    "agent.topic.create": AuditEvent(
-        "agent.topic.create", "mutation", "A person opened a topic with an agent."
-    ),
+    "agent.topic.create": AuditEvent("agent.topic.create", "mutation", "A person opened a topic with an agent."),
     "agent.topic.update": AuditEvent(
         "agent.topic.update", "mutation", "A person renamed, closed or reopened a topic with an agent."
     ),
@@ -1126,9 +1124,7 @@ CATALOG: dict[str, AuditEvent] = {
     "chat_channel.delete": AuditEvent(
         "chat_channel.delete", "mutation", "A channel owner erased a channel with all of its threads and messages."
     ),
-    "chat_channel.member_add": AuditEvent(
-        "chat_channel.member_add", "mutation", "A person was added to a channel."
-    ),
+    "chat_channel.member_add": AuditEvent("chat_channel.member_add", "mutation", "A person was added to a channel."),
     "chat_channel.member_role": AuditEvent(
         "chat_channel.member_role", "mutation", "A channel owner changed a member's role."
     ),
@@ -1164,9 +1160,7 @@ CATALOG: dict[str, AuditEvent] = {
     "chat_channel.admin_list": AuditEvent(
         "chat_channel.admin_list", "read", "An admin listed every channel on the instance."
     ),
-    "chat_channel.admin_archive": AuditEvent(
-        "chat_channel.admin_archive", "mutation", "An admin archived a channel."
-    ),
+    "chat_channel.admin_archive": AuditEvent("chat_channel.admin_archive", "mutation", "An admin archived a channel."),
     "chat_channel.admin_delete": AuditEvent(
         "chat_channel.admin_delete", "mutation", "An admin erased a channel with all of its threads and messages."
     ),
@@ -1183,7 +1177,9 @@ CATALOG: dict[str, AuditEvent] = {
         "standing_instruction.remove", "mutation", "A person removed one of their standing instructions."
     ),
     "standing_instruction.undo": AuditEvent(
-        "standing_instruction.undo", "mutation", "A person undid the latest change to one of their standing instructions."
+        "standing_instruction.undo",
+        "mutation",
+        "A person undid the latest change to one of their standing instructions.",
     ),
     "standing_instruction.share": AuditEvent(
         "standing_instruction.share",
@@ -1191,7 +1187,9 @@ CATALOG: dict[str, AuditEvent] = {
         "An agent's owner shared one of their own standing instructions with everyone who uses the agent.",
     ),
     "standing_instruction.unshare": AuditEvent(
-        "standing_instruction.unshare", "mutation", "An agent's owner stopped sharing one of their standing instructions."
+        "standing_instruction.unshare",
+        "mutation",
+        "An agent's owner stopped sharing one of their standing instructions.",
     ),
     "standing_instruction.capture": AuditEvent(
         "standing_instruction.capture",
@@ -1785,7 +1783,9 @@ CATALOG: dict[str, AuditEvent] = {
         "the model call itself is in the llm_calls ledger).",
     ),
     "home.layout.save": AuditEvent("home.layout.save", "mutation", "A person saved how their Home is arranged."),
-    "home.layout.reset": AuditEvent("home.layout.reset", "mutation", "A person reset their Home to the default arrangement."),
+    "home.layout.reset": AuditEvent(
+        "home.layout.reset", "mutation", "A person reset their Home to the default arrangement."
+    ),
     "home.pin.add": AuditEvent("home.pin.add", "mutation", "A person pinned a live-data query to their Home."),
     "home.pin.remove": AuditEvent("home.pin.remove", "mutation", "A person removed a pin from their Home."),
     "home.pin.reorder": AuditEvent("home.pin.reorder", "mutation", "A person changed the order of their Home pins."),
@@ -2428,9 +2428,7 @@ CATALOG: dict[str, AuditEvent] = {
     "memory.user_summary_read": AuditEvent(
         "memory.user_summary_read", "read", "An admin read the counts of one person's personal memory."
     ),
-    "memory.user_erase": AuditEvent(
-        "memory.user_erase", "mutation", "An admin erased one person's personal memory."
-    ),
+    "memory.user_erase": AuditEvent("memory.user_erase", "mutation", "An admin erased one person's personal memory."),
     "knowledge_repository.created": AuditEvent(
         "knowledge_repository.created",
         "mutation",
@@ -2690,6 +2688,12 @@ CATALOG: dict[str, AuditEvent] = {
         "data_app.container_stop",
         "mutation",
         "apps-runner stopped (paused or removed) a data app's container. Reported best-effort by the runner sidecar.",
+    ),
+    "data_app.container_remove": AuditEvent(
+        "data_app.container_remove",
+        "mutation",
+        "apps-runner removed a data app's container and its cache volume, because the app or draft was "
+        "deleted or its slug was claimed by a new app. Reported best-effort by the runner sidecar.",
     ),
     "data_app.container_resume": AuditEvent(
         "data_app.container_resume",
@@ -3665,7 +3669,9 @@ CATALOG: dict[str, AuditEvent] = {
         "workflow.deactivate", "mutation", "A workflow's owner retired its active activation."
     ),
     "workflow.pause": AuditEvent(
-        "workflow.pause", "mutation", "A workflow was paused by its owner, by an active deputy, or by the workflow watcher after repeated failed runs."
+        "workflow.pause",
+        "mutation",
+        "A workflow was paused by its owner, by an active deputy, or by the workflow watcher after repeated failed runs.",
     ),
     "workflow.resume": AuditEvent(
         "workflow.resume", "mutation", "A paused workflow was resumed by its owner or by an active deputy."
@@ -3921,7 +3927,9 @@ CATALOG: dict[str, AuditEvent] = {
         "directory.import", "mutation", "An admin replaced what one source knows about where people sit."
     ),
     "directory.sources_read": AuditEvent("directory.sources_read", "read", "An admin read the directory's sources."),
-    "directory.person_read": AuditEvent("directory.person_read", "read", "Someone read a person's place in the directory."),
+    "directory.person_read": AuditEvent(
+        "directory.person_read", "read", "Someone read a person's place in the directory."
+    ),
     "directory.unit_read": AuditEvent("directory.unit_read", "read", "Someone read a unit of the directory."),
     "group_source.config_update": AuditEvent(
         "group_source.config_update", "mutation", "A group source's settings were changed."

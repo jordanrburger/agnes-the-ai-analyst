@@ -349,6 +349,25 @@ def stop(slug: str, payload: dict = Body(...), x_runner_token: str | None = Head
     return {"status": "removed"}
 
 
+@app.post("/apps/{slug}/remove")
+@_docker_errors
+def remove(slug: str, x_runner_token: str | None = Header(default=None)):
+    import docker.errors
+
+    _check_token(x_runner_token)
+    c = _container(f"agnes-dataapp-{slug}")
+    if c is not None:
+        c.remove(force=True)
+    try:
+        _docker().volumes.get(f"agnes-dataapp-cache-{slug}").remove(force=True)
+        volume = "removed"
+    except docker.errors.NotFound:
+        volume = "absent"
+    container = "removed" if c is not None else "absent"
+    _safe_report("data_app.container_remove", {"slug": slug, "container": container, "volume": volume})
+    return {"status": container, "volume": volume}
+
+
 @app.post("/apps/{slug}/resume")
 @_docker_errors
 def resume(slug: str, x_runner_token: str | None = Header(default=None)):
