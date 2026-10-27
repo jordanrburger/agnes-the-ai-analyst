@@ -54,7 +54,13 @@ Your member session is where you work in the Collaborative Session. You talk wit
 
 ## Leaving
 
-You can leave at any time. **Your harness stops at once**: the agent can no longer use anything of yours. What was already said in the session stays, including for people who join later. Your harness is what you can use right now: sign out of a connection or lose access to a table, and it drops out of your harness until you have it again.
+You can leave at any time. On the [Sessions](/sessions) page, open the session's **People** panel, open your own row and choose **Leave session**. **Your harness stops at once**: the agent can no longer use anything of yours, and an answer it is writing for you ends. What was already said in the session stays, including for people who join later, but you can no longer read the session. The main session notes that you left. Your harness is what you can use right now: sign out of a connection or lose access to a table, and it drops out of your harness until you have it again.
+
+The last owner of a session cannot leave it.
+
+## Removing someone
+
+The owner, and a manager, can remove a person from the session: open their row in the **People** panel and choose **Remove from session**. Only an owner can remove another owner. As when someone leaves, their harness stops at once, an answer the agent is writing for them ends, and what they already said stays. The main session notes that they were removed.
 
 ## What you agree to
 

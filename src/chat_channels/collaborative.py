@@ -19,6 +19,9 @@ IMPORTED_MESSAGE_MAX_CHARS = 20_000
 IMPORTED_MESSAGES_MAX = 2000
 SESSION_TOOLS = ("claude_code", "codex")
 NOTE_MEMBER_JOINED = "member_joined"
+NOTE_MEMBER_LEFT = "member_left"
+NOTE_MEMBER_REMOVED = "member_removed"
+MEMBER_NOTES = (NOTE_MEMBER_JOINED, NOTE_MEMBER_LEFT, NOTE_MEMBER_REMOVED)
 SYSTEM_THREADS_MAX = 2**31 - 1
 PAGE = 500
 ARTIFACT_EDITOR_LEVEL = "manage"
@@ -655,6 +658,21 @@ def accept(invitation_id: str, user: dict, *, session_id: str, guard_rails: str 
         except Exception:
             logger.warning("member joined note failed for %s", channel["id"], exc_info=True)
     return channels.get_channel(channel["id"]) or channel
+
+
+def note_member_gone(channel: dict, user_id: str, *, left: bool) -> None:
+    if not channel.get("main_thread_id"):
+        return
+    kind = NOTE_MEMBER_LEFT if left else NOTE_MEMBER_REMOVED
+    try:
+        _channels().post_system_message(channel["main_thread_id"], body=f"{kind}:{user_id}")
+    except Exception:
+        logger.warning("member gone note failed for %s", channel["id"], exc_info=True)
+
+
+def member_note_subject(body: str) -> str | None:
+    kind, sep, subject = str(body).partition(":")
+    return subject if sep and kind in MEMBER_NOTES and subject else None
 
 
 def decline(invitation_id: str, user: dict, *, session_id: str) -> dict:

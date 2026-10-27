@@ -24,6 +24,7 @@ from src.chat_channels import config as channel_config
 from src.chat_channels import mentions as person_mentions
 from src.chat_channels import rules
 from src.chat_channels.capabilities import CHANNEL_ENGINE_PROVIDERS
+from src.chat_channels.collaborative import member_note_subject
 from src.repositories import agents_repo, chat_channel_repo, users_repo
 from src.repositories import chat_channels_pg as pg
 from src.request_memo import request_memo_scope
@@ -331,7 +332,10 @@ class ChatChannelMessageOut(BaseModel):
     author_kind: str
     author_user_id: str | None = None
     author_name: str | None = None
+    agent_id: str | None = None
+    agent_name: str | None = None
     body: str
+    subject_name: str | None = None
     mentions_agent: bool
     turn_id: str | None = None
     created_at: datetime
@@ -551,7 +555,9 @@ def _read_seqs(user_id: str, thread_ids: list[str]) -> dict[str, int]:
     return {r["thread_id"]: r["read_seq"] for r in chat_channel_repo().read_state(user_id, thread_ids=thread_ids)}
 
 
-def _message_view(message: dict, names: dict[str, str | None]) -> dict:
+def _message_view(message: dict, names: dict[str, str | None], agent_names: dict[str, str] | None = None) -> dict:
+    agent_id = message.get("agent_id")
+    subject = member_note_subject(message["body"]) if message["author_kind"] == "system" else None
     return {
         "id": message["id"],
         "thread_id": message["thread_id"],
@@ -559,7 +565,10 @@ def _message_view(message: dict, names: dict[str, str | None]) -> dict:
         "author_kind": message["author_kind"],
         "author_user_id": message["author_user_id"],
         "author_name": names.get(message["author_user_id"]) if message["author_user_id"] else None,
+        "agent_id": agent_id,
+        "agent_name": (agent_names or {}).get(agent_id) if agent_id else None,
         "body": message["body"],
+        "subject_name": names.get(subject) if subject else None,
         "mentions_agent": bool(message["mentions_agent"]),
         "turn_id": message["turn_id"],
         "created_at": message["created_at"],
@@ -568,6 +577,19 @@ def _message_view(message: dict, names: dict[str, str | None]) -> dict:
         "on_behalf_of_user_id": message.get("on_behalf_of_user_id"),
         "reply_to_message_id": message.get("reply_to_message_id"),
     }
+
+
+def _agent_names(agent_ids: set[str]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for agent_id in agent_ids:
+        agent = agents_repo().get_by_id(agent_id)
+        if agent is None:
+            continue
+        owner = users_repo().get_by_id(str(agent.get("owner_user_id") or "")) or {}
+        owner_name = owner.get("name") or (owner.get("email") or "").split("@", 1)[0]
+        name = str(agent.get("name") or agent.get("slug") or "Agent")
+        out[agent_id] = f"{name} ({owner_name})" if owner_name else name
+    return out
 
 
 def _names(user_ids: set[str]) -> dict[str, str | None]:
@@ -940,8 +962,8 @@ def set_member_role(
 
 @router.delete("/chat-channels/{channel_id}/members/{member_user_id}", status_code=204)
 def remove_member(channel_id: str, member_user_id: str, user: dict = Depends(_person)) -> Response:
-    """Remove a member, or leave the channel yourself. Owners and managers remove others (only owners remove owners); access ends at once, past messages stay attributed and a running turn started by the removed person is cancelled. In a Collaborative Session their editor access to the session's artifact ends too. `409 last_owner` when the last owner would go."""
-    from src.chat_channels.collaborative import revoke_artifact_access
+    """Remove a member, or leave the channel yourself. Owners and managers remove others (only owners remove owners); access ends at once, past messages stay attributed and a running turn started by the removed person is cancelled. In a Collaborative Session their editor access to the session's artifact ends too and the main session gets a `member_left:<user_id>` or `member_removed:<user_id>` note. `409 last_owner` when the last owner would go."""
+    from src.chat_channels.collaborative import note_member_gone, revoke_artifact_access
     from src.chat_channels.contributions import is_collaborative
 
     _channel, member, _items = _channel_ctx(channel_id, user, require_readable=False)
@@ -959,7 +981,10 @@ def remove_member(channel_id: str, member_user_id: str, user: dict = Depends(_pe
         raise _error(409, "last_owner") from exc
     channel_turns.schedule_revocation(cancelled)
     ended = _end_contributions_of(_channel, member_user_id, user)
-    revoked = revoke_artifact_access(_channel, member_user_id) if is_collaborative(_channel) else False
+    revoked = False
+    if is_collaborative(_channel):
+        revoked = revoke_artifact_access(_channel, member_user_id)
+        note_member_gone(_channel, member_user_id, left=leaving)
     _audit(
         user,
         "chat_channel.member_remove",
@@ -1247,7 +1272,7 @@ def update_thread(thread_id: str, body: ChatChannelUpdateThreadBody, user: dict 
 
 @router.get("/chat-channel-threads/{thread_id}/messages", response_model=ChatChannelMessageListOut)
 def list_messages(thread_id: str, after_seq: int = 0, limit: int = 100, user: dict = Depends(_person)) -> dict:
-    """One page of the thread's messages in order, after `after_seq`. The agent's answers are the messages whose `author_kind` is `agent`; `system` messages are typed notes (`turn_failed:<code>`, `answer_withheld:<code>`, `member_joined:<user_id>`) that carry no content. A message imported from the conversation a Collaborative Session was promoted from carries `imported_from_conversation_id`. `limit` is 1 to 200."""
+    """One page of the thread's messages in order, after `after_seq`. The agent's answers are the messages whose `author_kind` is `agent`; `system` messages are typed notes (`turn_failed:<code>`, `answer_withheld:<code>`, `member_joined:<user_id>`, `member_left:<user_id>`, `member_removed:<user_id>`) that carry no content; a member note's `subject_name` names the person it is about. A message imported from the conversation a Collaborative Session was promoted from carries `imported_from_conversation_id`. `limit` is 1 to 200."""
     check_limit(limit, channel_config.MAX_PAGE_SIZE)
     if limit < 1 or after_seq < 0:
         raise HTTPException(
@@ -1261,11 +1286,15 @@ def list_messages(thread_id: str, after_seq: int = 0, limit: int = 100, user: di
     rows = repo.list_messages(thread_id, after_seq=after_seq, limit=limit + 1)
     more = len(rows) > limit
     page = rows[:limit]
-    names = _names({m["author_user_id"] for m in page if m["author_user_id"]})
+    names = _names(
+        {m["author_user_id"] for m in page if m["author_user_id"]}
+        | {s for m in page if m["author_kind"] == "system" and (s := member_note_subject(m["body"]))}
+    )
+    agent_names = _agent_names({m["agent_id"] for m in page if m.get("agent_id")})
     last_seq = max(int(thread["message_seq"]), int(page[-1]["seq"]) if page else 0)
     used = _used_contributions(channel, page)
     calls = _tool_calls(channel, page)
-    views = [_message_view(m, names) for m in page]
+    views = [_message_view(m, names, agent_names) for m in page]
     for view in views:
         if view["author_kind"] == "agent" and view["turn_id"] in used:
             view["contributions_used"] = used[view["turn_id"]]
