@@ -582,3 +582,38 @@ def test_a_trashed_instruction_artifact_refuses_the_claim(world, shared, monkeyp
     monkeypatch.setattr(authority, "claim_check", trash_then_check)
     with pytest.raises(E.AuthorityRevoked, match="lent"):
         workflow_dispatch_repo().claim_attempt(invocation_id, worker="w1", approval_ids=approval_ids)
+
+
+def test_a_rebinding_of_the_instructions_during_precheck_is_not_accepted(world, shared, monkeypatch):  # noqa: F811
+    from types import SimpleNamespace
+
+    from src.repositories import agent_prompt_bindings_repo, agents_repo, workflow_dispatch_repo
+    from src.voice import instructions
+    from src.workflows import shared_agents
+
+    monkeypatch.setattr(instructions, "bound_artifact_id", lambda agent: "art")
+    monkeypatch.setattr(
+        instructions,
+        "resolve_agent_instructions",
+        lambda agent: SimpleNamespace(text="Be strict.", artifact_id="art", version=1, sha256="h"),
+    )
+    agents_repo().create(id="wfa-own-chief", owner_user_id=OWNER, name="chief", slug="chief", status="ready")
+    _lender_agent()
+    aid = _save_raw(world, _lent_definition())
+    slack = _grant(aid)
+    _lend(aid)
+    run = _run(_activate(aid))
+    run["slack_consent_id"] = slack["id"]
+    invocation_id, approval_ids = _claimable(run, "p3")
+    bindings = agent_prompt_bindings_repo()
+    bindings.bind_artifact("wfa-chief", artifact_id=aid, updated_by=LENDER)
+    real = shared_agents.approver_snapshot
+
+    def snapshot(agent):
+        built = real(agent)
+        bindings.bind_artifact("wfa-chief", artifact_id=aid, updated_by=LENDER)
+        return built
+
+    monkeypatch.setattr(shared_agents, "approver_snapshot", snapshot)
+    with pytest.raises(E.AuthorityRevoked, match="lent"):
+        workflow_dispatch_repo().claim_attempt(invocation_id, worker="w1", approval_ids=approval_ids)
