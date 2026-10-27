@@ -5,7 +5,7 @@ SUFFIX_MAX_BYTES = 63
 
 
 def truncate_utf8(text: str, max_bytes: int) -> str:
-    return text.encode("utf-8")[:max_bytes].decode("utf-8", "ignore")
+    return text.encode("utf-8")[: max(max_bytes, 0)].decode("utf-8", "ignore")
 
 
 def bounded_suffix(name: str) -> str:
