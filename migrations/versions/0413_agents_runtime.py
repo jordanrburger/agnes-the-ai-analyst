@@ -1,7 +1,7 @@
 """agents.runtime: where an agent's unattended runs execute, sandbox or tools
 
-Revision ID: 0411_agents_runtime
-Revises: 0410_otlp_outcome_ledger
+Revision ID: 0413_agents_runtime
+Revises: 0412_projection_dirty_trigger
 Create Date: 2026-10-26
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0411_agents_runtime"
-down_revision: str | Sequence[str] | None = "0410_otlp_outcome_ledger"
+revision: str = "0413_agents_runtime"
+down_revision: str | Sequence[str] | None = "0412_projection_dirty_trigger"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

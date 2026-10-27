@@ -94,6 +94,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "chat_owner": ["chat_id"],
     "chat_turns": ["chat_id", "turn_id"],
     "client_session_events": ["part", "session_id", "event_key"],
+    "client_session_projections": ["session_id"],
     "telemetry_batches": ["received_on", "id"],
     "otlp_outcome_minutes": ["minute", "replica", "signal", "outcome"],
     "otlp_rejected_token_minutes": ["minute", "replica", "token_id", "user_id", "reason"],
