@@ -5,7 +5,7 @@ _TOKENS = {"input": 1_000_000, "output": 1_000_000, "cache_read": 0, "cache_crea
 
 
 def _row(model):
-    return {"model": model, **_TOKENS, "sessions": 1, "turns": None, "grain": "session"}
+    return {"user_id": "u1", "session": model, "day": "2026-10-01", "model": model, "basis": "session", **_TOKENS}
 
 
 def test_known_model():
@@ -16,12 +16,7 @@ def test_known_model():
 
 
 def test_codex_model_cost_is_unknown_not_a_guess():
-    out = usage_stats._assemble(
-        [_row("claude-sonnet-5"), _row("gpt-5.5")],
-        {"input": 2_000_000, "output": 2_000_000, "cache_read": 0, "cache_creation": 0},
-        sessions=2,
-        source="summaries",
-    )
+    out = usage_stats._fold([_row("claude-sonnet-5"), _row("gpt-5.5")])
     by = {r["model"]: r for r in out["by_model"]}
     assert by["gpt-5.5"]["cost_usd"] is None
     assert by["gpt-5.5"]["cost_label"] == "unknown (no price table)"

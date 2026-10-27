@@ -128,6 +128,26 @@ def _recipients(artifact_id: str, owner: str, now: datetime) -> list[str]:
     return people
 
 
+def _lenders(item: dict[str, Any], already: set[str]) -> list[str]:
+    from src.repositories import workflow_engine_repo
+
+    if item["outcome"] != "outcome_unknown":
+        return []
+    found: list[str] = []
+    for invocation in workflow_engine_repo().invocations_for_root(str(item["run_id"])):
+        person = invocation.get("credential_subject_user_id")
+        if (
+            invocation["state"] == "outcome_unknown"
+            and invocation.get("consent_id")
+            and person
+            and person not in already
+            and person not in found
+            and _active_user(person)
+        ):
+            found.append(str(person))
+    return found
+
+
 def _actionable(item: dict[str, Any]) -> bool:
     from src.workflows.errors import SWITCH_OFF_ERROR
 
@@ -331,9 +351,7 @@ def _strip_body(body: Any) -> Any:
         cases = []
         for case in out["switch"]:
             if isinstance(case, dict):
-                case = {
-                    key: _strip_steps(value) if key in ("do", "default") else value for key, value in case.items()
-                }
+                case = {key: _strip_steps(value) if key in ("do", "default") else value for key, value in case.items()}
             cases.append(case)
         out["switch"] = cases
     if isinstance(out.get("fork"), dict):
@@ -389,7 +407,9 @@ def propose_draft(
 
 def _line(item: dict[str, Any], explanation: str | None, budget: int) -> str:
     head = f"{_clip(item['title'], 60)} {OUTCOME_WORDS[item['outcome']]}."
-    tail = " Paused after repeated failures; resume it when ready." if item["paused_reason"] == "failure_threshold" else ""
+    tail = (
+        " Paused after repeated failures; resume it when ready." if item["paused_reason"] == "failure_threshold" else ""
+    )
     why = explanation or _clip(item["error"], ERROR_CHARS)
     room = budget - len(head) - len(tail) - 1
     if why and room > 0:
@@ -398,7 +418,7 @@ def _line(item: dict[str, Any], explanation: str | None, budget: int) -> str:
     return f"{head}{tail}"[:budget]
 
 
-def _send(person: str, key: str, title: str, body: str, artifact_id: str) -> bool:
+def _send(person: str, key: str, title: str, body: str, artifact_id: str, url: str | None = None) -> bool:
     from src.workflows.notify import deliver
 
     return deliver(
@@ -408,7 +428,7 @@ def _send(person: str, key: str, title: str, body: str, artifact_id: str) -> boo
             "title": title,
             "body": body,
             "event_key": key,
-            "url": f"/artifacts/{artifact_id}",
+            "url": url or f"/artifacts/{artifact_id}",
             "target_type": "artifact",
             "target_id": artifact_id,
         },
@@ -431,6 +451,16 @@ def _deliver(
             by_person.setdefault(person, []).append(item)
     budget = (INBOX_BODY_MAX - (PER_NOTICE - 1)) // PER_NOTICE
     sent = 0
+    for item in live:
+        for lender in _lenders(item, set(_recipients(str(item["artifact_id"]), owner, now))):
+            link = f"/workflow-runs/{item['run_id']}/settle"
+            key = f"workflow-watch:{batch_key}:{lender}:lender:{item['run_id']}:{item['generation']}"
+            body = f"{_clip(item['title'], 60)} sent something through your connection and its result is not known. Check it, then say whether it was sent."
+            if not _send(
+                lender, key, "An action needs your answer", body[:INBOX_BODY_MAX], str(item["artifact_id"]), link
+            ):
+                return None
+            sent += 1
     for person, mine in by_person.items():
         for index in range(0, len(mine), PER_NOTICE):
             chunk = mine[index : index + PER_NOTICE]
@@ -438,7 +468,10 @@ def _deliver(
             title = "A workflow needs a look" if len(chunk) == 1 else f"{len(chunk)} workflows need a look"
             ids = ",".join(sorted(f"{i['run_id']}:{i['generation']}" for i in chunk))
             key = f"workflow-watch:{batch_key}:{person}:{hashlib.sha256(ids.encode()).hexdigest()[:20]}"
-            if not _send(person, key, title, body, str(chunk[0]["artifact_id"])):
+            link = (
+                f"/workflows/{chunk[0]['artifact_id']}?tab=runs&run={chunk[0]['run_id']}" if len(chunk) == 1 else None
+            )
+            if not _send(person, key, title, body, str(chunk[0]["artifact_id"]), link):
                 return None
             sent += 1
         if person == owner:
