@@ -351,9 +351,18 @@ describe('the block outline and edits to any part of the document', () => {
     expect(candidate.rows).toHaveLength(1)
     expect(candidate.rows[0]).toMatchObject({
       kind: 'replace',
-      title: 'Change the paragraph “We must not ship.”',
+      title: 'Change the paragraph “We must not ship.”: remove “not”',
       before: 'We must not ship.',
       added: 'We must ship.',
     })
+  })
+
+  it('keeps a reference link and an angle-bracket address in a replacement', () => {
+    const editor = open('One\n\nTwo\n')
+    const markdown = 'See [the site][r] and <https://example.com/a>.\n\n[r]: https://example.com/x'
+    expect(edit(editor, [{ kind: 'replace', block: 0, markdown }])).toBe('applied')
+    const hrefs = JSON.stringify(editor.getJSON())
+    expect(hrefs).toContain('"href":"https://example.com/x"')
+    expect(hrefs).toContain('"href":"https://example.com/a"')
   })
 })

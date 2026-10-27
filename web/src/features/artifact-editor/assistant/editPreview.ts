@@ -18,7 +18,7 @@ export const editPreviewKey = new PluginKey<PreviewState | null>('artifactAssist
 const MARK_STYLE: Record<EditMark['kind'], string> = {
   replace: 'background:var(--ds-primary-tint)',
   delete: 'background:var(--ds-accent-danger-bg);text-decoration:line-through',
-  move: 'background:var(--ds-state-selected-bg);opacity:var(--ds-disabled-opacity)',
+  move: 'background:var(--ds-surface-sunken);opacity:var(--ds-disabled-opacity)',
 }
 
 const FOCUS_STYLE = 'outline:2px solid var(--ds-primary);outline-offset:2px'
@@ -131,6 +131,9 @@ export function focusEditBlock(editor: Editor, index: number): void {
   if (!range) return
   const dom = editor.view.nodeDOM(range.from)
   if (dom instanceof HTMLElement && typeof dom.scrollIntoView === 'function') {
-    dom.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    const calm =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    dom.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' })
   }
 }

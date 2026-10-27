@@ -41,4 +41,5 @@ export interface EditorSlotContext {
   insertDiagram: (position: number, figureHtml: string) => ApplyResult
   insertMarkdown: (position: number, markdown: string) => ApplyResult
   applyEdit: (operations: EditOperation[], expected: PmNode) => ApplyResult
+  editHolds: (candidate: PmNode) => boolean
 }

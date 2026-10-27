@@ -12204,6 +12204,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/telemetry/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Telemetry Health
+         * @description Session telemetry health for one period: whether the OTLP receiver refused requests, how close its slots are to the limit, how far the usage reports are behind what was received, and who is covered. Every figure covers the same minutes (`period`) except `freshness`, which is the state now. `verdict.loss_measured` is false until event completeness is measured, so `ok` never means nothing was lost. Answers 404 while the telemetry health switch is off.
+         */
+        get: operations["telemetry_health_api_admin_telemetry_health_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/telemetry/identities": {
         parameters: {
             query?: never;
@@ -13781,10 +13801,10 @@ export interface paths {
         post?: never;
         /**
          * Clear Assist Chat
-         * @description Start a new conversation: erase the saved turns and raise the generation.
+         * @description Start a new conversation: erase the saved turns, raise the generation and return it.
          *
-         *     Read the new generation with GET. A turn that was still being answered
-         *     when this ran is not saved and is not offered for acceptance.
+         *     A turn that was still being answered when this ran is not saved and is
+         *     not offered for acceptance.
          */
         delete: operations["clear_assist_chat_api_artifacts_working_copies__working_copy_id__assist_chat_delete"];
         options?: never;
@@ -39607,6 +39627,11 @@ export interface components {
              * @description What the assistant said in that turn.
              */
             reply: string;
+            /**
+             * Turn Id
+             * @description The turn id the assistant returned for this turn, so a saved conversation does not repeat it.
+             */
+            turn_id?: string | null;
         };
         /** AssistOperation */
         AssistOperation: {
@@ -39699,6 +39724,12 @@ export interface components {
              * @description Plain text. Never rendered as Markdown or HTML.
              */
             reply: string;
+            /**
+             * Save Failed
+             * @description True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.
+             * @default false
+             */
+            save_failed: boolean;
             /**
              * Saved
              * @description True when the turn was added to the saved conversation; false when it was not saved.
@@ -40020,6 +40051,13 @@ export interface components {
         BindResult: {
             /** Ok */
             ok: boolean;
+        };
+        /** BlindSpot */
+        BlindSpot: {
+            /** Text */
+            text: string;
+            /** Title */
+            title: string;
         };
         /** Body_chat_upload_api_chat_uploads_post */
         Body_chat_upload_api_chat_uploads_post: {
@@ -41955,6 +41993,14 @@ export interface components {
             label: string;
             /** N */
             n: number;
+        };
+        /** ChatGenerationOut */
+        ChatGenerationOut: {
+            /**
+             * Generation
+             * @description The generation of the new, empty conversation.
+             */
+            generation: number;
         };
         /**
          * ChatLanding
@@ -46688,6 +46734,12 @@ export interface components {
              */
             reply: string;
             /**
+             * Save Failed
+             * @description True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.
+             * @default false
+             */
+            save_failed: boolean;
+            /**
              * Saved
              * @description True when the turn was added to the saved conversation; false when it was not saved.
              * @default false
@@ -49304,6 +49356,11 @@ export interface components {
             /** Until Epoch */
             until_epoch?: number | null;
         };
+        /** FreshnessThresholds */
+        FreshnessThresholds: {
+            /** Overdue Seconds */
+            overdue_seconds: number;
+        };
         /** FullPermissionRefresh */
         FullPermissionRefresh: {
             /** Ancestor Folders */
@@ -49869,6 +49926,160 @@ export interface components {
             mode: "latest" | "pinned";
             /** Number */
             number?: number | null;
+        };
+        /** HeadroomThresholds */
+        HeadroomThresholds: {
+            /** Minutes */
+            minutes: number;
+            /** Utilisation */
+            utilisation: number;
+            /** Wait Ms */
+            wait_ms: number;
+        };
+        /** HeadroomTiming */
+        HeadroomTiming: {
+            /** Max Ms */
+            max_ms: number | null;
+            /** Mean Ms */
+            mean_ms: number | null;
+            /** Measured */
+            measured: number;
+            /** P95 Ms */
+            p95_ms: number | null;
+            /** P95 Over */
+            p95_over: boolean;
+        };
+        /** HeadroomWeek */
+        HeadroomWeek: {
+            /** Ingest Ms Max */
+            ingest_ms_max: number;
+            /** Requests Per Minute Peak */
+            requests_per_minute_peak: number;
+            /** Utilisation Peak */
+            utilisation_peak: number;
+            /** Wait Ms Max */
+            wait_ms_max: number;
+        };
+        /** HealthCoverage */
+        HealthCoverage: {
+            rejected: components["schemas"]["RejectedTokens"];
+            required: components["schemas"]["RequiredCoverage"];
+            senders: components["schemas"]["SenderCounts"];
+            sessions_without_account: components["schemas"]["SessionsWithoutAccount"];
+        };
+        /** HealthFreshness */
+        HealthFreshness: {
+            /** Behind */
+            behind: boolean;
+            /** Failed Jobs In Period */
+            failed_jobs_in_period: number;
+            /** Lag Seconds */
+            lag_seconds: number;
+            /** Oldest Behind Received At */
+            oldest_behind_received_at: string | null;
+            /** Overdue Seconds */
+            overdue_seconds: number;
+            /** Queued Jobs */
+            queued_jobs: number;
+            /**
+             * Reports Current Until
+             * Format: date-time
+             */
+            reports_current_until: string;
+            /** Running Jobs */
+            running_jobs: number;
+            /** Sessions Behind */
+            sessions_behind: number;
+            thresholds: components["schemas"]["FreshnessThresholds"];
+        };
+        /** HealthHeadroom */
+        HealthHeadroom: {
+            /** Busy Share */
+            busy_share: number;
+            /** Hot Minutes */
+            hot_minutes: number;
+            ingest: components["schemas"]["HeadroomTiming"];
+            lock_waits: components["schemas"]["LockWaits"];
+            requests_per_minute: components["schemas"]["RequestRate"];
+            /** Slots Per Process */
+            slots_per_process: number;
+            thresholds: components["schemas"]["HeadroomThresholds"];
+            utilisation: components["schemas"]["SlotUtilisation"];
+            wait: components["schemas"]["HeadroomTiming"];
+            /** Wait Limit Ms */
+            wait_limit_ms: number;
+            week: components["schemas"]["HeadroomWeek"];
+        };
+        /** HealthLedger */
+        HealthLedger: {
+            /** Counting Since */
+            counting_since: string | null;
+            /** Covers Period */
+            covers_period: boolean;
+            /** Flush Interval Seconds */
+            flush_interval_seconds: number;
+            /** Retention Days */
+            retention_days: number;
+        };
+        /** HealthPeriod */
+        HealthPeriod: {
+            /** Minutes */
+            minutes: number;
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            /**
+             * Until
+             * Format: date-time
+             */
+            until: string;
+        };
+        /** HealthPoint */
+        HealthPoint: {
+            /**
+             * Bucket
+             * Format: date-time
+             */
+            bucket: string;
+            /** Lock Waiters */
+            lock_waiters: number;
+            /** Outcomes */
+            outcomes: {
+                [key: string]: number;
+            };
+            /** Utilisation */
+            utilisation: number;
+            /** Wait Ms Max */
+            wait_ms_max: number;
+        };
+        /** HealthRequests */
+        HealthRequests: {
+            /** By Outcome */
+            by_outcome: components["schemas"]["OutcomeCount"][];
+            /** By Signal */
+            by_signal: components["schemas"]["SignalCount"][];
+            /** Refused */
+            refused: number;
+            /** Total */
+            total: number;
+        };
+        /** HealthVerdict */
+        HealthVerdict: {
+            /** Detail */
+            detail: string;
+            /** Evidence */
+            evidence: components["schemas"]["VerdictEvidence"][];
+            /** Headline */
+            headline: string;
+            /** Loss Measured */
+            loss_measured: boolean;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "refusing" | "missing_events" | "near_limit" | "ok";
         };
         /**
          * HistoryChange
@@ -52458,6 +52669,17 @@ export interface components {
             local_only_paths: string[];
             /** Removed From Head */
             removed_from_head: string[];
+        };
+        /** LockWaits */
+        LockWaits: {
+            /** Longest Ms */
+            longest_ms: number;
+            /** Minutes */
+            minutes: number;
+            /** Peak At */
+            peak_at: string | null;
+            /** Peak Waiters */
+            peak_waiters: number;
         };
         /** LockedGroupOut */
         LockedGroupOut: {
@@ -55501,6 +55723,12 @@ export interface components {
              */
             routing_turn_id?: string | null;
             /**
+             * Save Failed
+             * @description True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.
+             * @default false
+             */
+            save_failed: boolean;
+            /**
              * Saved
              * @description True when the turn was added to the saved conversation; false when it was not saved.
              * @default false
@@ -57129,6 +57357,15 @@ export interface components {
             ok: boolean;
             /** Status Code */
             status_code: number | null;
+        };
+        /** OutcomeCount */
+        OutcomeCount: {
+            /** Outcome */
+            outcome: string;
+            /** Requests */
+            requests: number;
+            /** Share */
+            share: number;
         };
         /** OutlineBlock */
         OutlineBlock: {
@@ -60002,6 +60239,42 @@ export interface components {
             /** Ws Url */
             ws_url: string;
         };
+        /** RejectedToken */
+        RejectedToken: {
+            /**
+             * First Seen At
+             * Format: date-time
+             */
+            first_seen_at: string;
+            /**
+             * Last Seen At
+             * Format: date-time
+             */
+            last_seen_at: string;
+            /** Reason */
+            reason: string;
+            /** Reason Text */
+            reason_text: string;
+            /** Requests */
+            requests: number;
+            /** Token Id */
+            token_id: string | null;
+            /** Token Name */
+            token_name: string | null;
+            /** User Email */
+            user_email: string | null;
+            /** User Id */
+            user_id: string | null;
+        };
+        /** RejectedTokens */
+        RejectedTokens: {
+            /** Anonymous Requests */
+            anonymous_requests: number;
+            /** Identified Requests */
+            identified_requests: number;
+            /** Tokens */
+            tokens: components["schemas"]["RejectedToken"][];
+        };
         /** RejectionDoc */
         RejectionDoc: {
             /** Collection */
@@ -60310,6 +60583,43 @@ export interface components {
              */
             size_bytes: number;
         };
+        /** RequestRate */
+        RequestRate: {
+            /** Mean */
+            mean: number;
+            /** Peak */
+            peak: number;
+        };
+        /** RequiredCoverage */
+        RequiredCoverage: {
+            /** Configured */
+            configured: boolean;
+            /** Groups */
+            groups: components["schemas"]["RequiredGroup"][];
+            /** Never Sent */
+            never_sent: number;
+            /** Never Sent People */
+            never_sent_people: components["schemas"]["RequiredPerson"][];
+            /** People */
+            people: number;
+            /** Quiet */
+            quiet: number;
+            /** Quiet People */
+            quiet_people: components["schemas"]["RequiredPerson"][];
+            /** Sent */
+            sent: number;
+            /** Setting */
+            setting: string;
+        };
+        /** RequiredGroup */
+        RequiredGroup: {
+            /** Found */
+            found: boolean;
+            /** Members */
+            members: number;
+            /** Name */
+            name: string;
+        };
         /** RequiredGroupRow */
         RequiredGroupRow: {
             /** Found */
@@ -60333,6 +60643,17 @@ export interface components {
             stale: boolean;
             /** Telemetry Token */
             telemetry_token: boolean;
+            /** User Id */
+            user_id: string;
+        };
+        /** RequiredPerson */
+        RequiredPerson: {
+            /** Email */
+            email: string;
+            /** Last Telemetry At */
+            last_telemetry_at?: string | null;
+            /** Name */
+            name?: string | null;
             /** User Id */
             user_id: string;
         };
@@ -62623,6 +62944,13 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /** SenderCounts */
+        SenderCounts: {
+            /** New Senders */
+            new_senders: number;
+            /** Sent */
+            sent: number;
+        };
         /** SentimentRow */
         SentimentRow: {
             /** Total */
@@ -63397,6 +63725,17 @@ export interface components {
              */
             tool_errors: number;
         };
+        /** SessionsWithoutAccount */
+        SessionsWithoutAccount: {
+            /** Identities */
+            identities: components["schemas"]["UnassignedIdentity"][];
+            /** Sessions In Period */
+            sessions_in_period: number;
+            /** Sessions In Period Without Identity */
+            sessions_in_period_without_identity: number;
+            /** Sessions Total */
+            sessions_total: number;
+        };
         /** SetCollaboratorsRequest */
         SetCollaboratorsRequest: {
             /**
@@ -64124,6 +64463,13 @@ export interface components {
              */
             truncated: boolean;
         };
+        /** SignalCount */
+        SignalCount: {
+            /** Requests */
+            requests: number;
+            /** Signal */
+            signal: string;
+        };
         /** SignalVolumeOut */
         SignalVolumeOut: {
             /** By Kind */
@@ -64305,6 +64651,12 @@ export interface components {
              */
             reply: string;
             /**
+             * Save Failed
+             * @description True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.
+             * @default false
+             */
+            save_failed: boolean;
+            /**
              * Saved
              * @description True when the turn was added to the saved conversation; false when it was not saved.
              * @default false
@@ -64317,6 +64669,13 @@ export interface components {
             slides: number;
             /** Turn Id */
             turn_id: string;
+        };
+        /** SlotUtilisation */
+        SlotUtilisation: {
+            /** Peak */
+            peak: number;
+            /** Peak At */
+            peak_at: string | null;
         };
         /** SourceCertificate */
         SourceCertificate: {
@@ -65721,6 +66080,12 @@ export interface components {
              */
             reply: string;
             /**
+             * Save Failed
+             * @description True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.
+             * @default false
+             */
+            save_failed: boolean;
+            /**
              * Saved
              * @description True when the turn was added to the saved conversation; false when it was not saved.
              * @default false
@@ -66579,6 +66944,30 @@ export interface components {
         TelemetryHeadersStatus: {
             /** Has Value */
             has_value: boolean;
+        };
+        /** TelemetryHealthResponse */
+        TelemetryHealthResponse: {
+            /** Blind Spots */
+            blind_spots: components["schemas"]["BlindSpot"][];
+            coverage: components["schemas"]["HealthCoverage"];
+            freshness: components["schemas"]["HealthFreshness"];
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            headroom: components["schemas"]["HealthHeadroom"];
+            ledger: components["schemas"]["HealthLedger"];
+            period: components["schemas"]["HealthPeriod"];
+            requests: components["schemas"]["HealthRequests"];
+            /** Series */
+            series: components["schemas"]["HealthPoint"][];
+            verdict: components["schemas"]["HealthVerdict"];
+            /**
+             * Window
+             * @enum {string}
+             */
+            window: "1h" | "24h" | "7d" | "30d";
         };
         /** TelemetryStatus */
         TelemetryStatus: {
@@ -67816,6 +68205,22 @@ export interface components {
             /** Visitors */
             visitors: number;
         };
+        /** UnassignedIdentity */
+        UnassignedIdentity: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Last Seen At
+             * Format: date-time
+             */
+            last_seen_at: string;
+            /** Sessions */
+            sessions: number;
+            /** Value */
+            value: string;
+        };
         /** UnbackedEvidenceOut */
         UnbackedEvidenceOut: {
             /**
@@ -68743,6 +69148,15 @@ export interface components {
             valid: boolean;
             /** Warnings */
             warnings: components["schemas"]["IssueOut"][];
+        };
+        /** VerdictEvidence */
+        VerdictEvidence: {
+            /** Code */
+            code: string;
+            /** Count */
+            count: number;
+            /** Text */
+            text: string;
         };
         /** VerificationUpdateRequest */
         VerificationUpdateRequest: {
@@ -94546,6 +94960,53 @@ export interface operations {
             };
         };
     };
+    telemetry_health_api_admin_telemetry_health_get: {
+        parameters: {
+            query?: {
+                window?: "1h" | "24h" | "7d" | "30d";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelemetryHealthResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_identities_api_admin_telemetry_identities_get: {
         parameters: {
             query?: {
@@ -98349,11 +98810,13 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ChatGenerationOut"];
+                };
             };
             /** @description Not authenticated */
             401: {

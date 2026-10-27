@@ -7,9 +7,16 @@ import { ApiError } from '../../../api/errors'
 import { serializeBody } from '../document'
 import { editorExtensions } from '../extensions'
 import type { EditorSlotContext } from '../slots'
-import { applyRange, insertDiagram, insertMarkdown, type RangeChange } from '../transaction'
-import { applyEdit } from './applyEdit'
-import type { EditOperation } from './blockEdit'
+import {
+  applyRange,
+  candidateHolds,
+  insertDiagram,
+  insertMarkdown,
+  type RangeChange,
+} from '../transaction'
+import { focusEditBlock } from './editPreview'
+import { applyEdit, blockParser } from './applyEdit'
+import { buildCandidate, type EditOperation } from './blockEdit'
 import { storeFor } from './store'
 import { documentSnapshot } from './summary'
 import { AssistantPanel } from './AssistantPanel'
@@ -88,6 +95,7 @@ function mount(
     getMode: () => 'document',
     applyEdit: (operations: EditOperation[], expected: PmNode) =>
       applyEdit(editor, operations, expected, editorExtensions),
+    editHolds: (candidate: PmNode) => candidateHolds(candidate, editorExtensions),
     ...extra,
     applyRange: (change: RangeChange) => applyRange(editor, change, editorExtensions),
     insertDiagram: (position: number, figure: string) =>
@@ -590,6 +598,7 @@ function storeCtx(
     getMode: () => 'document',
     applyEdit: (operations: EditOperation[], expected: PmNode) =>
       applyEdit(editor, operations, expected, editorExtensions),
+    editHolds: (candidate: PmNode) => candidateHolds(candidate, editorExtensions),
     applyRange: (change: RangeChange) => applyRange(editor, change, editorExtensions),
     insertMarkdown: (position: number, markdown: string) =>
       insertMarkdown(editor, position, markdown, editorExtensions),
@@ -894,15 +903,13 @@ describe('edits to any part of the document', () => {
     expect(body.blocks).toHaveLength(16)
     const list = screen.getByTestId('assistant-edit-changes')
     const row = within(list).getByRole('button', {
-      name: /Change the paragraph “We must not ship\.”/,
+      name: /Change the paragraph “We must not ship\.”: remove “not”/,
     })
     expect(screen.queryByText('Fixed the spelling.')).toBeInTheDocument()
     await userEvent.click(row)
     const diff = within(list).getByTestId('assistant-edit-diff')
-    expect(diff).toHaveTextContent('We must (removed) not ship.')
-    expect(within(diff).getByText(/^\s*\(removed\)\s*$/).parentElement).toHaveStyle({
-      textDecoration: 'line-through',
-    })
+    expect(diff.querySelector('del')).toHaveTextContent('not')
+    expect(diff.querySelector('ins')).toBeNull()
     await userEvent.click(accept)
     expect(serializeBody(editor)).toContain('We must ship.')
     expect(serializeBody(editor)).not.toContain('We must not ship.')
@@ -1016,5 +1023,91 @@ describe('edits to any part of the document', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
     expect(JSON.stringify(editor.getJSON())).toBe(original)
     expect(assistOutcome).toHaveBeenCalledWith('wc', 't-edit', 'rejected', 0)
+  })
+})
+
+describe('block edit fixes', () => {
+  it('releases an open proposal only for a usable edit and reports the edit the editor refused', async () => {
+    const editor = open(paragraphs(3))
+    const assistOutcome = vi.fn(async () => undefined)
+    const assistMessage = vi
+      .fn()
+      .mockImplementationOnce(async () =>
+        turn('insert', {
+          turn_id: 't-insert',
+          insertion: { markdown: 'Extra.', anchor_kind: 'end' },
+        }),
+      )
+      .mockImplementationOnce(async () => editTurn([{ kind: 'delete', block: 9 }], 't-bad'))
+      .mockImplementation(async () => editTurn([{ kind: 'delete', block: 1 }], 't-good'))
+    const { ctx, store } = storeCtx(editor, { assistMessage, assistOutcome })
+    store.sendRouted(ctx, { message: 'add a line' })
+    await vi.waitFor(() => expect(store.get().phase).toBe('insert'))
+    store.sendRouted(ctx, { message: 'tidy everything' })
+    await vi.waitFor(() => expect(assistOutcome).toHaveBeenCalledWith('wc', 't-bad', 'rejected', 0))
+    await vi.waitFor(() => expect(store.get().phase).toBe('insert'))
+    expect(store.get().turnId).toBe('t-insert')
+    expect(assistOutcome).not.toHaveBeenCalledWith('wc', 't-insert', expect.anything(), 0)
+    store.sendRouted(ctx, { message: 'delete the middle one' })
+    await vi.waitFor(() => expect(store.get().phase).toBe('edit'))
+    await vi.waitFor(() =>
+      expect(assistOutcome).toHaveBeenCalledWith('wc', 't-insert', expect.anything(), 0),
+    )
+  })
+
+  it('refuses a whole-document request over the outline cap before any model call, though the plain snapshot is small', async () => {
+    const editor = open(`# Plan\n\n\`\`\`\n${'x'.repeat(16001)}\n\`\`\`\n\nShort.\n`)
+    const assistMessage = vi.fn()
+    mount(editor, { assistMessage })
+    await send('fix the typos everywhere')
+    expect(assistMessage).not.toHaveBeenCalled()
+    expect(await screen.findByText(/too long for Agnes to read in one go/)).toBeInTheDocument()
+  })
+
+  it('describes a move after a replaced anchor by the replacement and from the nearest kept block', () => {
+    const editor = open('Alpha\n\nBravo\n\nCharlie\n')
+    const candidate = buildCandidate(
+      editor.state.doc,
+      [
+        { kind: 'replace', block: 0, markdown: 'Alpha two' },
+        { kind: 'move', block: 2, after: 0 },
+        { kind: 'delete', block: 1 },
+      ],
+      { parse: blockParser(editor) },
+    )
+    expect(candidate.ok).toBe(true)
+    if (!candidate.ok) return
+    const move = candidate.rows[1]
+    expect(move?.to).toBe('after the paragraph “Alpha two”')
+    expect(move?.from).toBe('after the paragraph “Alpha two”')
+    expect(candidate.rows[0]?.added).toBe('Alpha two')
+  })
+
+  it('does not offer changes whose result the editor cannot keep, and reports them dismissed', async () => {
+    const editor = open('- a\n- b\n\nBetween.\n\n- c\n- d\n')
+    const original = JSON.stringify(editor.getJSON())
+    const assistOutcome = vi.fn(async () => undefined)
+    const assistMessage = vi.fn(async () => editTurn([{ kind: 'delete', block: 1 }]))
+    mount(editor, { assistMessage, assistOutcome })
+    await send('delete the paragraph between the lists')
+    expect(await screen.findByText(/Nothing was changed/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Accept/ })).not.toBeInTheDocument()
+    expect(JSON.stringify(editor.getJSON())).toBe(original)
+    await waitFor(() => expect(assistOutcome).toHaveBeenCalledWith('wc', 't-edit', 'rejected', 0))
+  })
+
+  it('scrolls a change into view without animation when the person prefers reduced motion', async () => {
+    const editor = open(paragraphs(3))
+    const scroll = vi.fn()
+    HTMLElement.prototype.scrollIntoView = scroll
+    window.matchMedia = vi
+      .fn()
+      .mockReturnValue({ matches: true }) as unknown as typeof window.matchMedia
+    const assistMessage = vi.fn(async () => editTurn([{ kind: 'delete', block: 1 }]))
+    const { ctx, store } = storeCtx(editor, { assistMessage })
+    store.sendRouted(ctx, { message: 'delete the middle one' })
+    await vi.waitFor(() => expect(store.get().phase).toBe('edit'))
+    focusEditBlock(editor, 1)
+    expect(scroll).toHaveBeenCalledWith({ block: 'center', behavior: 'auto' })
   })
 })

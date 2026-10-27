@@ -16,11 +16,12 @@ import {
   readableError,
 } from '../api'
 import { parseFigure } from '../diagramSvg'
+import { serializeContent } from '../document'
 import { withMode, type EditorMode } from '../frontMatter'
 import type { EditorSlotContext } from '../slots'
 import { summaryPosition } from '../transaction'
 import { blockParser } from './applyEdit'
-import { buildCandidate, type EditOperation, type EditRow } from './blockEdit'
+import { buildCandidate, type Candidate, type EditOperation, type EditRow } from './blockEdit'
 import {
   anchorBlock,
   anchorTouched,
@@ -783,6 +784,48 @@ function create(): AssistantStore {
     void startLoad(ctx, true).catch(() => undefined)
   }
 
+  interface BuiltEdit {
+    turnId: string
+    candidate: Candidate | null
+    usable: boolean
+    reason: string
+    operations: EditOperation[]
+  }
+
+  let editBuilt: BuiltEdit | null = null
+
+  const buildEdit = (
+    ctx: EditorSlotContext,
+    data: PendingDiagram,
+    turn: MessageTurn,
+  ): BuiltEdit => {
+    if (editBuilt && editBuilt.turnId === turn.turn_id) return editBuilt
+    const context = data.edit
+    const operations: EditOperation[] = turn.edit?.operations ?? []
+    const candidate = context
+      ? buildCandidate(context.outline.doc, operations, {
+          parse: blockParser(ctx.editor),
+          markdown: (index) => context.outline.blocks[index]?.markdown ?? '',
+          serialize: (nodes) =>
+            serializeContent(ctx.editor, {
+              type: 'doc',
+              content: nodes.map((node) => node.toJSON()),
+            }).replace(/\n+$/, ''),
+        })
+      : null
+    let reason = ''
+    if (!candidate) reason = 'The document was not sent.'
+    else if (!candidate.ok) reason = candidate.reason
+    else if (!ctx.editHolds(candidate.doc)) {
+      reason =
+        'The editor cannot keep these changes exactly as written, so none of them can be applied.'
+    }
+    const usable = reason === ''
+    if (!usable) report(ctx, turn.turn_id, 'rejected')
+    editBuilt = { turnId: turn.turn_id, candidate, usable, reason, operations }
+    return editBuilt
+  }
+
   const holdPrevious = (keep: AssistantState | null) => {
     held = keep
     heldDiagram = keep ? pendingDiagram : null
@@ -803,7 +846,10 @@ function create(): AssistantStore {
     turn: DiagramTurn | MessageTurn,
   ): boolean => {
     if (!held) return false
-    if (isReplacement(turn)) {
+    if (
+      isReplacement(turn) ||
+      ('kind' in turn && turn.kind === 'edit' && buildEdit(ctx, data, turn).usable)
+    ) {
       clearAll(ctx.editor)
       pendingDiagram = data
       return false
@@ -1021,21 +1067,14 @@ function create(): AssistantStore {
     asked: string,
     turn: MessageTurn,
   ) => {
+    const built = buildEdit(ctx, data, turn)
     const context = data.edit
-    const operations: EditOperation[] = turn.edit?.operations ?? []
     clearAll(ctx.editor)
-    const candidate = context
-      ? buildCandidate(context.outline.doc, operations, {
-          parse: blockParser(ctx.editor),
-          markdown: (index) => context.outline.blocks[index]?.markdown ?? '',
-        })
-      : null
-    if (!context || !candidate || !candidate.ok) {
-      const reason = candidate && !candidate.ok ? candidate.reason : 'The document was not sent.'
+    const candidate = built.candidate
+    if (!built.usable || !context || !candidate || !candidate.ok) {
       record(asked, turn.reply, null, turn.turn_id, { kind: 'edit' })
-      report(ctx, turn.turn_id, 'rejected')
       fail({
-        message: `${reason} Nothing was changed. The request still counts against your daily limit.`,
+        message: `${built.reason} Nothing was changed. The request still counts against your daily limit.`,
         tone: 'danger',
       })
       return
@@ -1046,7 +1085,7 @@ function create(): AssistantStore {
     record(asked, turn.reply, titles, turn.turn_id, { kind: 'edit' })
     if (fresh) {
       showEdit(ctx.editor, candidate.marks, candidate.places)
-      pendingEdit = { ...context, operations, generation: data.generation }
+      pendingEdit = { ...context, operations: built.operations, generation: data.generation }
     }
     set({
       ...IDLE,
@@ -1304,15 +1343,14 @@ function create(): AssistantStore {
     const outline = buildBlocks(editor)
     let snapshot: DocumentSnapshot | null = null
     if (outline === null) {
+      if (!reading && !following && !summaryData) {
+        lastAsked = message
+        set({ ...state, failure: { message: ROUTED_TOO_LONG, tone: 'warn' } })
+        return
+      }
       snapshot = documentSnapshot(editor)
       if (Array.from(snapshot.text).length > maxDocumentChars()) {
-        if (reading || following) {
-          snapshot = { text: '', excluded: ['rest_of_document'] }
-        } else {
-          lastAsked = message
-          set({ ...state, failure: { message: ROUTED_TOO_LONG, tone: 'warn' } })
-          return
-        }
+        snapshot = { text: '', excluded: ['rest_of_document'] }
       }
     }
     lastRouted = message
@@ -1436,7 +1474,7 @@ function create(): AssistantStore {
           (turn.kind === 'insert' ||
             turn.kind === 'diagram' ||
             turn.kind === 'rewrite' ||
-            turn.kind === 'edit')
+            (turn.kind === 'edit' && buildEdit(ctx, pendingDiagram, turn).usable))
         ) {
           const anchored = pendingDiagram
           if (previous) report(ctx, previous.turnId, 'superseded')
@@ -1652,7 +1690,8 @@ function create(): AssistantStore {
           pendingDiagram &&
           'kind' in turn &&
           turn.kind !== 'rewrite' &&
-          turn.kind !== 'reply'
+          turn.kind !== 'reply' &&
+          (turn.kind !== 'edit' || buildEdit(ctx, pendingDiagram, turn).usable)
         ) {
           const data = pendingDiagram
           if (previous) report(ctx, previous.turnId, 'superseded')

@@ -11,7 +11,13 @@ import {
   type ReactNode,
 } from 'react'
 import { parseEmphasis } from './emphasis'
-import { wordDiff, type EditRow } from './blockEdit'
+import {
+  DIFF_ADDED_STYLE as ADDED_STYLE,
+  DIFF_REMOVED_STYLE as REMOVED_STYLE,
+  wordDiff,
+  type DiffLine,
+} from '../../../patterns/lineDiff'
+import type { EditRow } from './blockEdit'
 import { editShown, focusEditBlock } from './editPreview'
 import {
   CollapsibleList,
@@ -253,38 +259,47 @@ const OUTCOME_TEXT: Record<string, string> = {
   superseded: 'Replaced by a newer proposal',
 }
 
-const REMOVED_STYLE = {
-  background: 'var(--ds-accent-danger-bg)',
-  color: 'var(--ds-accent-danger-ink)',
-  textDecoration: 'line-through',
-} as const
-
-const ADDED_STYLE = {
-  background: 'var(--ds-accent-success-bg)',
-  color: 'var(--ds-accent-success-ink)',
-} as const
-
 const BODY_STYLE = {
   fontSize: 13,
   whiteSpace: 'pre-wrap',
   overflowWrap: 'anywhere',
 } as const
 
-function DiffText({ before, after }: { before: string; after: string }) {
+function Marked({ parts, side }: { parts: DiffLine[]; side: 'added' | 'removed' }) {
   return (
-    <div data-testid="assistant-edit-diff" style={BODY_STYLE}>
-      {wordDiff(before, after).map((piece, index) =>
-        piece.kind === 'same' ? (
-          <Fragment key={index}>{piece.text}</Fragment>
+    <>
+      {parts.map((part, index) => {
+        if (part.kind === 'same') return <Fragment key={index}>{part.text}</Fragment>
+        if (part.kind !== side) return null
+        return side === 'added' ? (
+          <ins key={index} style={ADDED_STYLE}>
+            {part.text}
+          </ins>
         ) : (
-          <span key={index} style={piece.kind === 'removed' ? REMOVED_STYLE : ADDED_STYLE}>
-            <span className="tw:sr-only">
-              {piece.kind === 'removed' ? ' (removed) ' : ' (added) '}
-            </span>
-            {piece.text}
-          </span>
-        ),
-      )}
+          <del key={index} style={REMOVED_STYLE}>
+            {part.text}
+          </del>
+        )
+      })}
+    </>
+  )
+}
+
+function DiffText({ before, after }: { before: string; after: string }) {
+  const parts = wordDiff(before, after)
+  return (
+    <div
+      data-testid="assistant-edit-diff"
+      style={{ ...BODY_STYLE, display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}
+    >
+      <div>
+        <Label>Before</Label>
+        <div>{parts ? <Marked parts={parts} side="removed" /> : before}</div>
+      </div>
+      <div>
+        <Label>After</Label>
+        <div>{parts ? <Marked parts={parts} side="added" /> : after}</div>
+      </div>
     </div>
   )
 }

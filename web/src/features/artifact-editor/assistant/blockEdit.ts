@@ -1,4 +1,5 @@
 import { Fragment, type Node as PmNode } from '@tiptap/pm/model'
+import { wordDiff } from '../../../patterns/lineDiff'
 import { blockLabel, clip, figureOf, isReplaceable, plainOf } from './outline'
 
 export const MAX_EDIT_OPERATIONS = 200
@@ -43,6 +44,40 @@ export type Candidate =
 export interface CandidateSource {
   parse: (markdown: string) => PmNode[] | null
   markdown?: (index: number) => string
+  serialize?: (nodes: PmNode[]) => string
+}
+
+const CHANGE_CHARS = 30
+const CHANGE_RUNS = 3
+
+export function changeSummary(before: string, after: string): string {
+  const parts = wordDiff(before, after)
+  if (!parts) return ''
+  const quote = (text: string) => `“${clip(text, CHANGE_CHARS)}”`
+  const runs: string[] = []
+  let removed = ''
+  let added = ''
+  const flush = () => {
+    const gone = removed.trim()
+    const come = added.trim()
+    removed = ''
+    added = ''
+    if (gone && come) runs.push(`${quote(gone)} → ${quote(come)}`)
+    else if (gone) runs.push(`remove ${quote(gone)}`)
+    else if (come) runs.push(`add ${quote(come)}`)
+  }
+  for (const part of parts) {
+    if (part.kind === 'removed') removed += part.text
+    else if (part.kind === 'added') added += part.text
+    else if (part.text.trim() !== '') flush()
+    else if (removed || added) {
+      removed += part.text
+      added += part.text
+    }
+  }
+  flush()
+  const shown = runs.slice(0, CHANGE_RUNS).join('; ')
+  return runs.length > CHANGE_RUNS ? `${shown}; …` : shown
 }
 
 const NOUN: Record<string, string> = {
@@ -84,10 +119,6 @@ function whole(value: unknown, low: number, high: number): number | null {
 
 function failure(reason: string): Candidate {
   return { ok: false, reason }
-}
-
-function position(doc: PmNode, after: number): string {
-  return after < 0 ? 'the top' : `after ${describeBlock(doc.child(after))}`
 }
 
 export function buildCandidate(
@@ -157,25 +188,41 @@ export function buildCandidate(
       return failure('The editor could not read the text Agnes wrote.')
     }
     parsed.set(index, nodes)
+    if (item.kind === 'replace' && item.block !== null) replaced.set(item.block, nodes)
   }
 
-  for (const [index, operation] of operations.entries()) {
+  const place = (index: number): string => {
+    if (index < 0) return 'the top'
+    const last = replaced.get(index)?.at(-1)
+    return `after ${describeBlock(last ?? original.child(index))}`
+  }
+  const serialize = source.serialize ?? ((nodes: PmNode[]) => nodes.map(plainOf).join('\n'))
+
+  const previousKept = (block: number): number => {
+    let index = block - 1
+    while (index >= 0 && gone.has(index)) index -= 1
+    return index
+  }
+
+  for (const [index] of operations.entries()) {
     const item = staged[index]
     if (!item) continue
     const id = `change-${index}`
     const nodes = parsed.get(index) ?? []
     if (item.kind === 'replace' && item.block !== null) {
       const node = original.child(item.block)
-      replaced.set(item.block, nodes)
+      const before = markdownOf(item.block)
+      const after = serialize(nodes)
+      const change = changeSummary(before, after)
       marks.push({ kind: 'replace', index: item.block })
       rows.push({
         id,
         kind: 'replace',
-        title: `Change ${describeBlock(node)}`,
+        title: `Change ${describeBlock(node)}${change ? `: ${change}` : ''}`,
         index: item.block,
         removed: null,
-        before: markdownOf(item.block),
-        added: String(operation.markdown ?? ''),
+        before,
+        added: after,
         from: null,
         to: null,
       })
@@ -208,8 +255,8 @@ export function buildCandidate(
         removed: null,
         before: null,
         added: null,
-        from: position(original, item.block - 1),
-        to: position(original, item.after),
+        from: place(previousKept(item.block)),
+        to: place(item.after),
       })
     } else if (item.kind === 'insert' && item.after !== null) {
       const bucket = buckets.get(item.after) ?? []
@@ -218,16 +265,16 @@ export function buildCandidate(
       places.push({
         after: item.after,
         label: 'New text',
-        text: String(operation.markdown ?? ''),
+        text: serialize(nodes),
       })
       rows.push({
         id,
         kind: 'insert',
-        title: `Add text ${position(original, item.after)}`,
+        title: `Add text ${place(item.after)}`,
         index: item.after < 0 ? null : item.after,
         removed: null,
         before: null,
-        added: String(operation.markdown ?? ''),
+        added: serialize(nodes),
         from: null,
         to: null,
       })
@@ -253,61 +300,4 @@ export function buildCandidate(
   }
   if (doc.eq(original)) return failure('The changes would leave the document as it is.')
   return { ok: true, doc, rows, marks, places }
-}
-
-export interface DiffPiece {
-  text: string
-  kind: 'same' | 'removed' | 'added'
-}
-
-const MAX_DIFF_WORDS = 400
-
-export function wordDiff(before: string, after: string): DiffPiece[] {
-  const a = before.match(/\s+|\S+/g) ?? []
-  const b = after.match(/\s+|\S+/g) ?? []
-  if (a.length > MAX_DIFF_WORDS || b.length > MAX_DIFF_WORDS) {
-    const whole: DiffPiece[] = [
-      { text: before, kind: 'removed' },
-      { text: after, kind: 'added' },
-    ]
-    return whole.filter((piece) => piece.text !== '')
-  }
-  const table: number[][] = Array.from({ length: a.length + 1 }, () =>
-    new Array<number>(b.length + 1).fill(0),
-  )
-  for (let i = a.length - 1; i >= 0; i -= 1) {
-    for (let j = b.length - 1; j >= 0; j -= 1) {
-      const row = table[i] as number[]
-      row[j] =
-        a[i] === b[j]
-          ? ((table[i + 1] as number[])[j + 1] as number) + 1
-          : Math.max((table[i + 1] as number[])[j] as number, row[j + 1] as number)
-    }
-  }
-  const pieces: DiffPiece[] = []
-  const push = (text: string, kind: DiffPiece['kind']) => {
-    const last = pieces[pieces.length - 1]
-    if (last && last.kind === kind) last.text += text
-    else pieces.push({ text, kind })
-  }
-  let i = 0
-  let j = 0
-  while (i < a.length && j < b.length) {
-    if (a[i] === b[j]) {
-      push(a[i] as string, 'same')
-      i += 1
-      j += 1
-    } else if (
-      ((table[i + 1] as number[])[j] as number) >= ((table[i] as number[])[j + 1] as number)
-    ) {
-      push(a[i] as string, 'removed')
-      i += 1
-    } else {
-      push(b[j] as string, 'added')
-      j += 1
-    }
-  }
-  while (i < a.length) push(a[i++] as string, 'removed')
-  while (j < b.length) push(b[j++] as string, 'added')
-  return pieces
 }

@@ -12,11 +12,10 @@ import { KEYS, readableError, type Draft, type EditorApi, type WorkingCopy } fro
 import { Autosaver, digest, type SaveStatus } from './autosave'
 import { applyEdit } from './assistant/applyEdit'
 import type { EditOperation } from './assistant/blockEdit'
-import { currentTarget } from './assistant/proposal'
 import { AssistantBubbleAction, refreshAssistantChat, useAssistantTab } from './assistantSlot'
 import { BubbleToolbar } from './BubbleToolbar'
 import { CommentsList } from './CommentsPanel'
-import { captureCover } from './coverCapture'
+import { captureCover, coverBlocked } from './coverCapture'
 import {
   composeMarkdown,
   contentKey,
@@ -29,7 +28,6 @@ import { downloadMarkdown } from './download'
 import { EditorSidePanel } from './EditorSidePanel'
 import { ImageDialog, LinkDialog } from './EditorDialogs'
 import { editorExtensions } from './extensions'
-import { quoteHighlightKey } from './highlight'
 import { detectMode, splitFrontMatter, withMode, type EditorMode } from './frontMatter'
 import { isImageType, prepareImage } from './images'
 import { clearLocal, readLocal, recordKey, writeLocal, type LocalRecord } from './localStore'
@@ -44,6 +42,7 @@ import { Toolbar } from './Toolbar'
 import { TopBar } from './TopBar'
 import {
   applyRange,
+  candidateHolds,
   insertDiagram,
   insertMarkdown,
   insertSlideBreaks,
@@ -403,7 +402,7 @@ export function LiveEditor({
     const saver = saverRef.current
     const root = coverRootRef.current
     if (!editor || !saver || !root) return null
-    if (currentTarget(editor) || quoteHighlightKey.getState(editor.state)) return null
+    if (coverBlocked(editor)) return null
     const unchanged = () =>
       saverRef.current === saver &&
       saver.revision === expectedRevision &&
@@ -678,6 +677,7 @@ export function LiveEditor({
         insertMarkdown(editor, position, markdown, () => editorExtensions()),
       applyEdit: (operations: EditOperation[], expected: PmNode) =>
         applyEdit(editor, operations, expected, () => editorExtensions()),
+      editHolds: (candidate: PmNode) => candidateHolds(candidate, () => editorExtensions()),
     }
   }, [editor, api, copy.id, artifactId, readiness, generation, frontMatter])
 
