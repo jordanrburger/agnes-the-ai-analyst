@@ -92,7 +92,13 @@ def test_write_validate_save_list_and_read_a_workflow(state_backend, seeded_app_
     assert [row["artifact_id"] for row in listed] == [wf["artifact_id"]]
     assert listed[0]["active_version"] is None and listed[0]["latest_version"] == 1
     assert listed[0]["owner_email"]
-    assert c.get("/api/workflows?offset=1", headers=tok).json()["data"] == []
+    assert c.get("/api/workflows", headers=tok).json()["truncated"] is False
+    second = c.post("/api/workflows", json={"yaml": _yaml()}, headers=tok)
+    assert second.status_code == 201, second.text
+    capped = c.get("/api/workflows?limit=1", headers=tok).json()
+    assert capped["truncated"] is True and len(capped["data"]) == 1
+    full = c.get("/api/workflows?limit=2", headers=tok).json()
+    assert full["truncated"] is False and len(full["data"]) == 2
 
     shown = c.get(f"/api/workflows/{wf['artifact_id']}", headers=tok).json()
     assert shown["version"]["digest"] == wf["digest"] and "linear-watch" in shown["version"]["yaml"]

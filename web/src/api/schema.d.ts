@@ -31677,7 +31677,7 @@ export interface paths {
         };
         /**
          * List Workflows
-         * @description The workflows you can open, newest change first.
+         * @description The workflows you can open, newest change first; `truncated` is true when more than `limit` exist.
          */
         get: operations["list_workflows_api_workflows_get"];
         put?: never;
@@ -69030,6 +69030,11 @@ export interface components {
         WorkflowListResponse: {
             /** Data */
             data: components["schemas"]["WorkflowListItem"][];
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
         };
         /** WorkflowPauseOut */
         WorkflowPauseOut: {
@@ -136603,8 +136608,6 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
-                /** @description Skip this many of the workflows you can open. */
-                offset?: number;
             };
             header?: {
                 authorization?: string | null;

@@ -7,7 +7,7 @@ import { ORDERINGS, ownerOf, searchText, workflowColumns } from '../../features/
 import { LIST_KEY } from '../../features/workflows/keys'
 import { workflowState } from '../../features/workflows/present'
 import type { WorkflowListItem } from '../../features/workflows/types'
-import { IndexPage, type FacetSelection } from '../../patterns'
+import { IndexPage, Note, type FacetSelection } from '../../patterns'
 
 interface WorkflowsSearch {
   q?: string
@@ -107,8 +107,16 @@ function WorkflowsRoute() {
           onChange: (next) => update({ sort: next === 'updated' ? undefined : next }),
         },
       }}
+      notice={
+        workflows.data?.truncated ? (
+          <Note tone="warn">
+            Only the most recently changed workflows are shown. Narrow the list with the search or
+            ask an admin if you cannot find one.
+          </Note>
+        ) : undefined
+      }
       query={{
-        data: workflows.data,
+        data: workflows.data?.rows,
         isPending: workflows.isPending,
         isError: workflows.isError,
         error: workflows.error,

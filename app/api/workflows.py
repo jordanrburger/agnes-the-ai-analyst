@@ -107,6 +107,7 @@ class WorkflowListItem(BaseModel):
 
 class WorkflowListResponse(BaseModel):
     data: list[WorkflowListItem]
+    truncated: bool = False
 
 
 class DriftOut(BaseModel):
@@ -203,14 +204,14 @@ def validate_workflow(body: DefinitionBody, user: Any = Depends(get_current_user
 
 @router.get("", response_model=WorkflowListResponse)
 def list_workflows(
-    limit: int = Query(default=100, ge=1, le=200),
-    offset: int = Query(default=0, ge=0, description="Skip this many of the workflows you can open."),
+    limit: int = Query(default=workflows.WORKFLOW_LIST_CAP, ge=1, le=workflows.WORKFLOW_LIST_CAP),
     user: Any = Depends(get_current_user),
 ) -> dict:
-    """The workflows you can open, newest change first."""
-    rows = workflows.list_workflows(user, limit, offset)
+    """The workflows you can open, newest change first; `truncated` is true when more than `limit` exist."""
+    rows, truncated = workflows.list_visible_workflows(user, limit)
     people = people_info([row["owner_user_id"] for row in rows])
     return {
+        "truncated": truncated,
         "data": [
             {
                 **row,
@@ -218,7 +219,7 @@ def list_workflows(
                 "owner_email": (people.get(row["owner_user_id"]) or {}).get("email"),
             }
             for row in rows
-        ]
+        ],
     }
 
 

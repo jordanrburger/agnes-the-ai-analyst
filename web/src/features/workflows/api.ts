@@ -12,8 +12,10 @@ import type {
   WorkflowShow,
 } from './types'
 
-export const LIST_LIMIT = 200
-const MAX_PAGES = 50
+export interface WorkflowList {
+  rows: WorkflowListItem[]
+  truncated: boolean
+}
 
 export interface PersonMatch {
   user_id: string
@@ -23,20 +25,9 @@ export interface PersonMatch {
 
 export function workflowsApi(api: ApiClient) {
   return {
-    list: async (): Promise<WorkflowListItem[]> => {
-      const all: WorkflowListItem[] = []
-      for (let page = 0; page < MAX_PAGES; page++) {
-        const rows = (
-          await unwrap(
-            api.GET('/api/workflows', {
-              params: { query: { limit: LIST_LIMIT, offset: page * LIST_LIMIT } },
-            }),
-          )
-        ).data
-        all.push(...rows)
-        if (rows.length < LIST_LIMIT) break
-      }
-      return all
+    list: async (): Promise<WorkflowList> => {
+      const { data, truncated } = await unwrap(api.GET('/api/workflows'))
+      return { rows: data, truncated: truncated === true }
     },
     show: (id: string, version?: number | null, before?: number | null): Promise<WorkflowShow> =>
       unwrap(

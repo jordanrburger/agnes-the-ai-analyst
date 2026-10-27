@@ -103387,6 +103387,11 @@
             },
             "title": "Data",
             "type": "array"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
           }
         },
         "required": [
@@ -203971,7 +203976,7 @@
     },
     "/api/workflows": {
       "get": {
-        "description": "The workflows you can open, newest change first.",
+        "description": "The workflows you can open, newest change first; `truncated` is true when more than `limit` exist.",
         "operationId": "list_workflows_api_workflows_get",
         "parameters": [
           {
@@ -203979,23 +203984,10 @@
             "name": "limit",
             "required": false,
             "schema": {
-              "default": 100,
-              "maximum": 200,
+              "default": 10000,
+              "maximum": 10000,
               "minimum": 1,
               "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "description": "Skip this many of the workflows you can open.",
-            "in": "query",
-            "name": "offset",
-            "required": false,
-            "schema": {
-              "default": 0,
-              "description": "Skip this many of the workflows you can open.",
-              "minimum": 0,
-              "title": "Offset",
               "type": "integer"
             }
           },
