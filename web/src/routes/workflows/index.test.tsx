@@ -30,11 +30,11 @@ describe('Workflows list', () => {
       'GET /api/workflows': () => json({ data: LIST, truncated: true }),
     })
     await screen.findByText('Weekly digest')
-    expect(document.getElementById('workflows-incomplete')).not.toBeNull()
+    expect(screen.getByRole('status')).toBeInTheDocument()
     expect(requestsTo('GET', '/api/workflows')).toHaveLength(1)
     cut.unmount()
     renderAt('/workflows', { 'GET /api/workflows': () => json({ data: LIST, truncated: false }) })
     await screen.findByText('Weekly digest')
-    expect(document.getElementById('workflows-incomplete')).toBeNull()
+    expect(screen.queryByRole('status')).toBeNull()
   })
 })
