@@ -2697,7 +2697,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="improvement_five_tabs",
         purpose="rollout",
-        issue=956,
+        issue=5714,
         introduced="2026-10-27",
         config_keys=("features", "improvement_five_tabs"),
         env_var="",
