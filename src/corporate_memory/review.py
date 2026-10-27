@@ -123,8 +123,10 @@ def _apply(
     actor_id: str | None,
     curated: set[str] | None,
     may_add_new: bool,
+    note: str | None = None,
 ) -> dict | None:
     items = memory_items_repo()
+    retirement = {"by": actor_id, "proposal_id": proposal["id"]}
     action = proposal["action"]
     target: str = proposal.get("target_id") or ""
     fields = {
@@ -145,14 +147,14 @@ def _apply(
         if action == "retire":
             statuses = _lock_targets(conn, target, [], curated)
             if statuses[target] == ITEM_ACTIVE:
-                items.retire(target, conn=conn)
+                items.retire(target, note=note or payload.get("reason"), conn=conn, **retirement)
             return items.get(target, conn=conn, reader=MemoryReader.organisation())
         if action == "resolve_conflict":
             losers = list(dict.fromkeys(i for i in payload["conflict_item_ids"] if i != target))
             statuses = _lock_targets(conn, target, losers, curated)
             item = _revise_or_add(conn, statuses, target, fields, may_add_new=may_add_new)
             for loser in losers:
-                items.retire(loser, conn=conn)
+                items.retire(loser, conn=conn, **retirement)
             return item
     except LookupError as exc:
         raise ReviewError("target_not_active", 409) from exc
@@ -305,7 +307,7 @@ def decide(
                 widened_from = widened_scope({**proposal, "payload": payload}, _target_scope(proposal, conn))
                 if widened_from is not None and not admin:
                     raise ReviewError("widening_needs_admin", 403)
-                item = _apply(conn, proposal, payload, actor_id, curated, may_add_new=as_new_item)
+                item = _apply(conn, proposal, payload, actor_id, curated, may_add_new=as_new_item, note=note)
                 if item is not None and proposal["action"] in REVISING_ACTIONS:
                     _record_revision_files(conn, item, rechecked)
                     verification = _verification_after_approval(proposal_id, payload)
@@ -711,14 +713,16 @@ def _audit_owner_resolution(proposal_id: str, result: dict, owner: str) -> None:
     )
 
 
-def retire_item(item_id: str, *, curated: set[str] | None = None) -> dict:
+def retire_item(
+    item_id: str, *, curated: set[str] | None = None, actor_id: str | None = None, note: str | None = None
+) -> dict:
     items = memory_items_repo()
     with items.transaction() as conn:
         statuses = items.lock_items([item_id], conn=conn)
         if item_id not in statuses:
             raise ReviewError("item_not_found", 404)
         _require_curated(curated, items.domain_ids_for([item_id], conn=conn, reader=MemoryReader.organisation()).get(item_id, []))
-        if not items.retire(item_id, conn=conn):
+        if not items.retire(item_id, by=actor_id, note=note, conn=conn):
             raise ReviewError("target_not_active", 409)
         return items.get(item_id, conn=conn, reader=MemoryReader.organisation())
 

@@ -21,6 +21,7 @@ import { ITEM_VERIFICATION_LABELS, label } from './format'
 import { disputingProposal } from './item-open-proposals'
 import { PersonName } from './PersonName'
 import { ReachCell } from './ReachCell'
+import { RetiredBy } from './RetiredBy'
 import { StatementBody } from './StatementBody'
 import { CONFLICTS_PATH, ITEMS_PATH, proposalPath } from './paths'
 import type { Domain, ItemDetail, Revision, Usage, UsageResponse } from './types'
@@ -41,6 +42,15 @@ export function itemNotes(item: ItemDetail) {
   )
 }
 
+function retirementFacts(item: ItemDetail) {
+  const retirement = item.retirement
+  if (!retirement) return []
+  return [
+    { label: 'Retired by', value: <RetiredBy retirement={retirement} /> },
+    ...(retirement.note ? [{ label: 'Why', value: retirement.note }] : []),
+  ]
+}
+
 export function itemHeader(item: ItemDetail, onRetire: () => void): DetailHeader {
   const menu: OverflowMenuItem[] =
     item.status === 'active' ? [{ label: 'Retire', danger: true, onSelect: onRetire }] : []
@@ -56,6 +66,7 @@ export function itemHeader(item: ItemDetail, onRetire: () => void): DetailHeader
       { label: 'Revision', value: String(item.revision) },
       { label: 'Verification', value: label(ITEM_VERIFICATION_LABELS, item.verification) },
       { label: 'Updated', value: <Timestamp value={item.updated_at} /> },
+      ...retirementFacts(item),
     ],
     menu: menu.length ? menu : undefined,
   }
