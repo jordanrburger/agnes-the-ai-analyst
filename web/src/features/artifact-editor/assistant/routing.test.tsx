@@ -429,6 +429,27 @@ describe('a request lives on after the selection moves', () => {
     expect(serializeBody(editor)).toContain('A quick fox.')
   })
 
+  it('reports the real outcome of an open proposal after a replacement request failed and it was restored', async () => {
+    const editor = open()
+    const assistOutcome = vi.fn(async () => undefined)
+    const assistMessage = vi
+      .fn()
+      .mockImplementationOnce(async () =>
+        turn('insert', { insertion: { markdown: 'First.', anchor_kind: 'end' } }),
+      )
+      .mockImplementationOnce(async () => {
+        throw new Error('boom')
+      })
+    mount(editor, { assistMessage, assistOutcome })
+    await send('add a first line')
+    await screen.findByRole('button', { name: 'Accept' })
+    await send('and one more')
+    await vi.waitFor(() => expect(assistMessage).toHaveBeenCalledTimes(2))
+    await userEvent.click(await screen.findByRole('button', { name: 'Accept' }))
+    expect(assistOutcome).toHaveBeenCalledTimes(1)
+    expect(assistOutcome).toHaveBeenCalledWith('wc', 't-insert', 'accepted', 0)
+  })
+
   it('keeps an open proposal actionable and reports nothing when a new message only gets a reply', async () => {
     const editor = open()
     const assistOutcome = vi.fn(async () => undefined)

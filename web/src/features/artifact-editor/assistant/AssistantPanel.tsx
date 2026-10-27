@@ -341,6 +341,7 @@ export function AssistantPanel({
   })
   const [message, setMessage] = useState('')
   const [confirmNew, setConfirmNew] = useState(false)
+  const [historyHint, setHistoryHint] = useState(false)
   const [clearing, setClearing] = useState(false)
   const composer = useRef<ComposerHandle | null>(null)
   const root = useRef<HTMLDivElement | null>(null)
@@ -424,6 +425,7 @@ export function AssistantPanel({
     if (!canAsk || !text.trim()) return
     stuck.current = true
     setMessage('')
+    setHistoryHint(false)
     store.sendRouted(context, {
       message: text,
       onRefused: () => setMessage((current) => (current.trim() === '' ? text : current)),
@@ -536,6 +538,9 @@ export function AssistantPanel({
               </Button>
             </div>
           )}
+          {historyHint && (
+            <Note tone="neutral">Select the text this was for, then send the request again.</Note>
+          )}
           {state.saveNotice && (
             <Note tone="warn">
               This answer could not be saved to the conversation. It will be missing after you
@@ -556,7 +561,12 @@ export function AssistantPanel({
               entry={entry}
               live={index === state.liveEntry}
               editor={context.editor}
-              onAskAgain={() => store.askFromHistory(context, index)}
+              onAskAgain={() => {
+                if (store.askFromHistory(context, index) !== 'needs-selection') return
+                setMessage(entry.instruction)
+                setHistoryHint(true)
+                focusInput()
+              }}
             />
           ))}
 

@@ -259,7 +259,7 @@ export interface AssistantStore {
   loadChat: (ctx: EditorSlotContext) => void
   afterPublish: (ctx: EditorSlotContext) => void
   newConversation: (ctx: EditorSlotContext) => Promise<boolean>
-  askFromHistory: (ctx: EditorSlotContext, index: number) => void
+  askFromHistory: (ctx: EditorSlotContext, index: number) => 'sent' | 'needs-selection' | 'none'
   rewriteStatus: (editor: Editor) => 'live' | 'edited' | 'deleted' | 'none'
   askRewriteAgain: (ctx: EditorSlotContext) => void
   insertInstead: (ctx: EditorSlotContext) => void
@@ -551,7 +551,7 @@ function create(): AssistantStore {
     }
     if (next.phase === 'pending') {
       saveNotice = false
-    } else if (displaced && displaced.turnId !== next.turnId) {
+    } else if (displaced && !held && displaced.turnId !== next.turnId) {
       settleDisplaced(OPEN_PHASES.has(next.phase) ? 'superseded' : 'rejected')
     }
     const active = next.proposal !== null || next.phase === 'slides' ? next.turnId : null
@@ -1746,16 +1746,24 @@ function create(): AssistantStore {
     },
     askFromHistory: (ctx, index) => {
       const entry = log[index]
-      if (!entry || entry.stored !== true || state.phase === 'pending') return
+      if (!entry || entry.stored !== true || state.phase === 'pending') return 'none'
       if (entry.kind === 'slides') {
         self.sendSlides(ctx)
-        return
+        return 'sent'
       }
       if (entry.kind === 'summary' && entry.instruction === SUMMARY_LABEL) {
         self.sendSummary(ctx)
-        return
+        return 'sent'
+      }
+      if (entry.kind === 'rewrite') {
+        if (!readSelection(ctx.editor).ok) return 'needs-selection'
+        const action = QUICK_ACTIONS.find((item) => item.label === entry.instruction)?.value
+        if (action) self.send(ctx, { action })
+        else self.send(ctx, { message: entry.instruction })
+        return 'sent'
       }
       self.sendRouted(ctx, { message: entry.instruction })
+      return 'sent'
     },
     rewriteStatus,
     askRewriteAgain,

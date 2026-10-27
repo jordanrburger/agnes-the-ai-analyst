@@ -840,7 +840,9 @@ def record_assist_outcome(
 
     try:
         if body.outcome == "superseded":
-            editor_assistant._authorize(svc, user_id, working_copy_id)
+            editor_assistant.require_proposal_turn(
+                svc, user_id=user_id, working_copy_id=working_copy_id, turn_id=turn_id
+            )
             recorded, winning = True, "superseded"
         else:
             recorded, winning = editor_assistant.record_outcome(

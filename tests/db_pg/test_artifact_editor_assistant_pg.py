@@ -2205,19 +2205,42 @@ def test_earlier_turns_reach_the_router_built_on_the_server_with_the_proposal_an
         assert "<conversation>" not in quiet.prompts[0]
 
 
-def test_a_drawing_request_after_earlier_turns_goes_through_the_router_so_it_sees_the_conversation(env):
+def test_a_contextual_drawing_request_is_one_call_that_sees_the_conversation(env):
     _seed(env, "draw a locomotive", "Drew it.", "Diagram: Locomotive\nBrief: draw a locomotive", kind="diagram")
-    extractor = Sequence(_router("diagram", reply="Drawing it.", drawing_brief="The same locomotive, in blue."), DRAWN)
+    extractor = FakeExtractor(DRAWN)
     env["holder"]["extractor"] = extractor
     answer = _route(env, "draw the same in blue", conversation_generation=0)
     assert answer.status_code == 200, answer.text
-    assert extractor.calls == 2 and answer.json()["kind"] == "diagram" and answer.json()["routing_turn_id"]
+    body = answer.json()
+    assert extractor.calls == 1 and body["kind"] == "diagram" and body["routing_turn_id"] is None
     assert "<conversation>" in extractor.prompts[0] and "draw a locomotive" in extractor.prompts[0]
+    assert "<conversation>" in extractor.system_seen[0]
 
-    fast = FakeExtractor(DRAWN)
-    env["holder"]["extractor"] = fast
-    assert _route(env, "draw the same in blue", conversation_generation=99).json()["routing_turn_id"] is None
-    assert fast.calls == 1
+
+def test_a_standalone_drawing_after_an_unrelated_turn_is_still_one_call(env):
+    _seed(env, "what is this document about?", "A plan.", "", kind="reply")
+    extractor = FakeExtractor(DRAWN)
+    env["holder"]["extractor"] = extractor
+    answer = _route(env, "draw a diagram of a steam engine", conversation_generation=0)
+    assert answer.status_code == 200, answer.text
+    assert extractor.calls == 1 and answer.json()["routing_turn_id"] is None
+
+    plain = FakeExtractor(DRAWN)
+    env["holder"]["extractor"] = plain
+    assert _route(env, "draw a diagram of a steam engine", conversation_generation=99).status_code == 200
+    assert "<conversation>" not in plain.prompts[0]
+
+
+def test_superseded_for_an_unknown_or_reply_only_turn_is_refused_like_the_other_outcomes(env):
+    env["holder"]["extractor"] = FakeExtractor(_router("reply"))
+    reply = _route(env, "what is this?", conversation_generation=0).json()["turn_id"]
+    assert _outcome_in(env, "no-such-turn", "superseded", 0).status_code == 404
+    assert _outcome_in(env, reply, "superseded", 0).status_code == 404
+    proposal = _ask(env, conversation_generation=0).json()["turn_id"]
+    assert _outcome_in(env, proposal, "superseded", 0).status_code == 204
+    from src.repositories import artifact_editor_assist_spend_repo
+
+    assert artifact_editor_assist_spend_repo().get(proposal)["outcome"] is None
 
 
 def test_a_link_the_person_typed_earlier_counts_but_one_from_an_answer_or_proposal_does_not(env):

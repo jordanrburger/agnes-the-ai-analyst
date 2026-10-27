@@ -498,6 +498,16 @@ def record_proposal(
         log.warning("editor assistant: could not record the proposal of %s", turn_id, exc_info=True)
 
 
+def require_proposal_turn(svc: Any, *, user_id: str, working_copy_id: str, turn_id: str) -> None:
+    from src.repositories import artifact_editor_assist_spend_repo
+
+    _authorize(svc, user_id, working_copy_id)
+    repo = artifact_editor_assist_spend_repo()
+    with repo.engine.begin() as conn:
+        if repo.proposal_of(conn, turn_id, user_id, working_copy_id) is None:
+            raise NotFound("no such assistant turn")
+
+
 def record_outcome(svc: Any, *, user_id: str, working_copy_id: str, turn_id: str, outcome: str) -> tuple[bool, str]:
     from src.repositories import artifact_editor_assist_spend_repo
 

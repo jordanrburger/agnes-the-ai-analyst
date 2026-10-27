@@ -708,9 +708,12 @@ describe('the saved conversation', () => {
     expect(h.store.get().transcript[1]?.outcome).toBe('open')
   })
 
-  it('asks again for a stored proposal by sending its question as a new request', async () => {
+  it('asks again for a stored non-selection proposal by sending its question as a new request', async () => {
     const editor = open(DOCUMENT)
-    const h = harness(editor, chatApi())
+    const h = harness(
+      editor,
+      chatApi(3, [{ ...STORED, kind: 'insert' as never, asked: 'add an intro' }]),
+    )
     await loaded(h)
     const message = vi.fn(async () => ({
       kind: 'reply' as const,
@@ -726,12 +729,27 @@ describe('the saved conversation', () => {
       saved: true,
     }))
     h.ctx.api.assistMessage = message as unknown as typeof h.ctx.api.assistMessage
-    h.store.askFromHistory(h.ctx, 0)
+    expect(h.store.askFromHistory(h.ctx, 0)).toBe('sent')
     await vi.waitFor(() => expect(message).toHaveBeenCalledTimes(1))
     expect((message.mock.calls[0] as unknown[])[1]).toMatchObject({
-      message: 'Shorten',
+      message: 'add an intro',
       conversation_generation: 3,
     })
+  })
+
+  it('does not send a stored selection-based request without a selection, and sends the original action against one', async () => {
+    const editor = open(DOCUMENT)
+    const h = harness(editor, chatApi())
+    await loaded(h)
+    expect(h.store.askFromHistory(h.ctx, 0)).toBe('needs-selection')
+    expect(h.assist).not.toHaveBeenCalled()
+    expect(h.store.get().phase).toBe('idle')
+
+    select(editor, 'quick brown fox jumps')
+    h.answer({ markdown: 'swift fox leaps' })
+    expect(h.store.askFromHistory(h.ctx, 0)).toBe('sent')
+    await vi.waitFor(() => expect(h.store.get().phase).toBe('proposal'))
+    expect(bodyOf(h.assist, 0)).toMatchObject({ action: 'shorten' })
   })
 
   it('waits for a reload in progress before sending and keeps an answer that could not be saved', async () => {

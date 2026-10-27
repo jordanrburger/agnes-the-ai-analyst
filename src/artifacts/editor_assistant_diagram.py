@@ -4,6 +4,7 @@ from typing import Any
 
 from src.artifacts import diagram_svg
 from src.artifacts import editor_assistant as core
+from src.artifacts import editor_assistant_chat as chat
 from src.artifacts import editor_assistant_spend as spend
 from src.artifacts.errors import AssistDailyLimit, InvalidContent, ProposalRejected, StaleRevision
 
@@ -107,8 +108,15 @@ def output_cap(extractor: Any, model: str) -> int:
     return max(cap, MIN_OUTPUT_TOKENS)
 
 
-def build_prompt(instruction: str, selection_markdown: str, context: str) -> str:
+def build_prompt(
+    instruction: str,
+    selection_markdown: str,
+    context: str,
+    conversation: list[dict[str, str]] | None = None,
+) -> str:
     parts = []
+    if conversation:
+        parts.append(chat.conversation_block(conversation))
     if selection_markdown.strip():
         parts.append(f"<selection>\n{core._fence(selection_markdown)}\n</selection>")
     if context.strip():
@@ -150,6 +158,7 @@ def generate(
     check_revision: bool = True,
     routing_turn_id: str | None = None,
     routed: str | None = None,
+    conversation: list[dict[str, str]] | None = None,
 ) -> dict:
     row = core._authorize(svc, user_id, working_copy_id)
     if check_revision and int(row["revision"]) != int(base_revision):
@@ -173,13 +182,14 @@ def generate(
             raise InvalidContent("describe the diagram, or select the text to turn into one")
         request = SELECTION_REQUEST
     extractor, model = core._model_client()
-    prompt = build_prompt(request, selection, context_markdown)
+    prompt = build_prompt(request, selection, context_markdown, conversation)
+    system = SYSTEM_PROMPT + chat.CONVERSATION_RULES if conversation else SYSTEM_PROMPT
     max_tokens = output_cap(extractor, model)
 
     def turn(turn_prompt: str) -> tuple[Any, dict]:
         bound = spend.reservation_bound(
             model,
-            core.encoded_size(SYSTEM_PROMPT, OUTPUT_SCHEMA, turn_prompt),
+            core.encoded_size(system, OUTPUT_SCHEMA, turn_prompt),
             spend.worst_case_output_tokens(extractor, max_tokens, MAX_ATTEMPTS),
             spend.max_attempts(extractor, MAX_ATTEMPTS),
         )
@@ -190,7 +200,7 @@ def generate(
             extractor=extractor,
             model=model,
             bound=bound,
-            system=SYSTEM_PROMPT,
+            system=system,
             prompt=turn_prompt,
             schema=OUTPUT_SCHEMA,
             schema_name="editor_assistant_diagram",
