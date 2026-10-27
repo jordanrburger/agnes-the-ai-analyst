@@ -109,7 +109,7 @@ def claim_events_in(conn: Connection, artifact_id: str, source: str, keys: list[
             ),
             params,
         ).first()
-        holder = owner
+        holder: str | None = owner
         if inserted is None:
             holder = conn.execute(
                 sa.text(
