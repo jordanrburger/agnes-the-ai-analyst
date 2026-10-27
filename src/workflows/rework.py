@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import html
+import json
 import re
 from typing import Any
 
@@ -8,16 +10,15 @@ from src.workflows import contracts as contract_registry
 REPEATABLE_CONTRACTS = frozenset({"artifact.update"})
 NO_ESCALATION_CONTRACTS = frozenset({"email.send"})
 BRANCH_MARK = "~"
-FEEDBACK_OPEN = "<untrusted_feedback>"
-FEEDBACK_CLOSE = "</untrusted_feedback>"
 MAX_REASON_CHARS = 2000
 MAX_FEEDBACK_PAYLOAD_CHARS = 8000
 CODE_UNAVAILABLE = "approver_unavailable"
 CODE_ESCALATED = "escalated"
 CODE_NO_PERSON = "escalated_without_person"
+NON_REPEATING_CODES = frozenset({CODE_UNAVAILABLE, CODE_NO_PERSON})
+PLACEHOLDER = "(see the untrusted feedback block)"
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
-_TAGS = re.compile(r"</?\s*untrusted_feedback\s*>", re.IGNORECASE)
 
 
 def rework_enabled() -> bool:
@@ -44,8 +45,8 @@ def clean_reason(value: Any) -> str:
     return text[:MAX_REASON_CHARS]
 
 
-def frame_feedback(text: str) -> str:
-    return f"{FEEDBACK_OPEN}{_TAGS.sub('', text)}{FEEDBACK_CLOSE}"
+def escape_markup(text: str) -> str:
+    return html.escape(text, quote=False)
 
 
 def feedback_variable(feedback: dict[str, Any] | None, iteration: int, max_repeats: int) -> dict[str, Any]:
@@ -56,10 +57,24 @@ def feedback_variable(feedback: dict[str, Any] | None, iteration: int, max_repea
         "max_repeats": max_repeats,
         "feedback": {
             "step": feedback.get("step"),
-            "reason": frame_feedback(clean_reason(feedback.get("reason"))),
+            "reason": escape_markup(clean_reason(feedback.get("reason"))),
             "payload": feedback.get("payload"),
         },
     }
+
+
+def masked_variable(variable: dict[str, Any]) -> dict[str, Any]:
+    if not variable.get("feedback"):
+        return variable
+    return {**variable, "feedback": {"step": PLACEHOLDER, "reason": PLACEHOLDER, "payload": PLACEHOLDER}}
+
+
+def feedback_block(variable: dict[str, Any] | None) -> str | None:
+    feedback = (variable or {}).get("feedback")
+    if not feedback:
+        return None
+    body = json.dumps(feedback, sort_keys=True, ensure_ascii=True, default=str)
+    return body.replace("<", "\\u003c").replace(">", "\\u003e")
 
 
 def bounded_payload(payload: Any) -> Any:

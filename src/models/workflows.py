@@ -523,6 +523,12 @@ class WorkflowApproval(Base):
             unique=True,
             postgresql_where=text("state IN ('pending', 'approved', 'consumed')"),
         ),
+        Index(
+            "uq_workflow_approvals_escalated_from",
+            "escalated_from",
+            unique=True,
+            postgresql_where=text("escalated_from IS NOT NULL"),
+        ),
         Index("ix_workflow_approvals_assignee", "assignee_user_id", "state"),
         Index("ix_workflow_approvals_expiry", "expires_at", postgresql_where=text("state = 'pending'")),
     )

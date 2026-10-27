@@ -558,6 +558,34 @@ class Coordinator:
             logger.warning("workflow step %s: the executor could not cancel it", step["step_path"], exc_info=True)
             return False
 
+    def open_step_stopped(self, step: dict[str, Any]) -> bool:
+        try:
+            info = self.load_for_cancel(step)
+            body = info.step_bodies.get(step["step_path"]) if info else None
+            kind = _kind_of(body or {})
+            if info is None or body is None or kind not in ("agent", "human"):
+                return True
+            executor = self.registry.step_executor(kind)
+            confirm = getattr(executor, "confirm_stopped", None)
+            if confirm is None:
+                return True
+            context = Walk(self, info).context(
+                step["step_path"], body, kind, Ctx(step["branch"], step["iteration"]), step, {}
+            )
+            return bool(confirm(context))
+        except Exception:
+            logger.warning("workflow step %s: the stop could not be confirmed", step["step_path"], exc_info=True)
+            return False
+
+    def seed_block_iteration(self, run: dict[str, Any], name: str, branch: str) -> int:
+        source = self.engine.get_run(run["seeded_from_run_id"])
+        if source is None:
+            return 0
+        for step in self.engine.steps_for_root(source["root_run_id"]):
+            if step["run_id"] == source["id"] and step["step_path"] == name and step["branch"] == branch:
+                return int((step["decision"] or {}).get("iteration", 0))
+        return 0
+
     def load_for_cancel(self, step: dict[str, Any]) -> RunInfo | None:
         row = self.engine.definition_for(step["activation_id"])
         if row is None:

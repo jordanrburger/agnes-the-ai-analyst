@@ -50,6 +50,7 @@ from src.workflows.errors import (
     AttemptsExhausted,
     AuthorityRevoked,
     DryRunWrite,
+    IterationRetired,
     OutcomeUnknown,
     PayloadConflict,
     RunCancelled,
@@ -371,10 +372,19 @@ class Walk:
                 return self.fail_step(sr, decision.get("last_error") or "no attempts are left")
             sr = updated
             decision = dict(sr["decision"] or {})
+        rework_variable = scope.variables.get("rework")
+        framed = None
+        feedback_scope = scope
+        if kind == "agent" and isinstance(rework_variable, dict) and rework_variable.get("feedback"):
+            feedback_scope = scope.child()
+            feedback_scope.variables["rework"] = rework_rules.masked_variable(rework_variable)
+            framed = rework_rules.feedback_block(rework_variable)
         resolved = {
-            "task": resolve(body.get("task"), scope),
-            "input": resolve(body.get("input") or {}, scope),
+            "task": resolve(body.get("task"), feedback_scope),
+            "input": resolve(body.get("input") or {}, feedback_scope),
         }
+        if framed:
+            resolved["untrusted_feedback"] = framed
         sctx = self.context(name, body, kind, ctx, sr, resolved)
         budget = sctx.budget
         if kind == "agent":
@@ -386,6 +396,8 @@ class Walk:
             stopped = self.guard()
             if stopped is not None:
                 return stopped
+        if rework_rules.in_rework_branch(ctx.branch) and not rework_rules.rework_enabled():
+            return S.blocked("workflow rework loops are switched off", self.co.after(S.SWITCH_OFF_RECHECK_SECONDS))
         try:
             outcome = executor.run(sctx)
         except LeaseLost:
@@ -562,7 +574,7 @@ class Walk:
             return self.fail_step(sr, problem)
         plan = replace(
             plan,
-            approvals=approval_specs(body.get("approval")),
+            approvals=approval_specs(body.get("approval"), rework_rules.in_rework_branch(ctx.branch)),
             business_event_key=plan.business_event_key or (",".join(sorted(keys)) if keys else None),
         )
         if contract.effect == "write" and self.run["mode"] == "test":
@@ -725,6 +737,8 @@ class Walk:
             stopped = self.guard()
             if stopped is not None:
                 return stopped
+            if self.rework_off(sctx, plan):
+                return S.blocked("workflow rework loops are switched off", self.co.after(S.SWITCH_OFF_RECHECK_SECONDS))
             again = self.verdict(getattr(executor, "authorize", None), plan, sctx)
             if isinstance(again, Status):
                 return again
@@ -742,11 +756,18 @@ class Walk:
         return S.waiting("dispatch in progress", self.co.after(S.CLAIM_CONTENTION_SECONDS))
 
     @staticmethod
+    def rework_off(sctx: StepContext, plan: EffectPlan) -> bool:
+        uses = rework_rules.in_rework_branch(sctx.branch) or any(
+            spec.escalate_person or spec.offer_escalation for spec in plan.approvals
+        )
+        return uses and not rework_rules.rework_enabled()
+
+    @staticmethod
     def denial_feedback(name: str, sctx: StepContext, gate: Any, plan: EffectPlan) -> dict[str, Any] | None:
         detail = dict(gate.detail or {})
         if not rework_rules.in_rework_branch(sctx.branch):
             return None
-        if not detail.get("approval_id") or detail.get("code") == rework_rules.CODE_UNAVAILABLE:
+        if not detail.get("approval_id") or detail.get("code") in rework_rules.NON_REPEATING_CODES:
             return None
         return {
             "step": name,
@@ -839,6 +860,8 @@ class Walk:
             return self.fail_step(sr, f"{exc.message}; the rest of this payload was not sent", {"keys": keys})
         except RunCancelled:
             return S.CANCEL
+        except IterationRetired:
+            return S.waiting("the round is being retired", self.co.after(S.CLAIM_CONTENTION_SECONDS))
         except WorkflowPaused:
             return S.blocked("the workflow is paused", self.co.after(S.BLOCKED_RECHECK_SECONDS))
         except ActivationInactive as exc:
@@ -1041,20 +1064,22 @@ class Walk:
         return S.ENDED if ended else S.DONE
 
     def control_rework(self, name: str, body: dict[str, Any], ctx: Ctx, scope: Scope) -> Status:
-        if not rework_rules.rework_enabled():
-            return S.blocked("workflow rework loops are switched off", self.co.after(S.SWITCH_OFF_RECHECK_SECONDS))
         block = body["rework"]
         limit = int(block["max_repeats"])
         sr = self.ensure(name, ctx)
         decision = dict(sr["decision"] or {})
+        if self.seeded_before_start() and "iteration" not in decision:
+            decision = {"iteration": self.co.seed_block_iteration(self.run, name, ctx.branch), "phase": "running"}
         while True:
+            if not rework_rules.rework_enabled():
+                return S.blocked("workflow rework loops are switched off", self.co.after(S.SWITCH_OFF_RECHECK_SECONDS))
             iteration = int(decision.get("iteration", 0))
             if decision.get("phase") == "retiring":
                 waiting = self.drain_iteration(name, ctx, iteration)
                 if waiting is not None:
                     return waiting
                 decision = {"iteration": iteration + 1, "phase": "running", "feedback": decision.get("feedback")}
-                self.repo.update_step(self.root_id, sr["id"], fence=self.co.fence, state="running", decision=decision)
+                self.repo.advance_iteration(self.root_id, sr["id"], decision, fence=self.co.fence)
                 continue
             ref = ReworkRef(name, sr["id"], f"{ctx.branch}{name}{rework_rules.BRANCH_MARK}")
             inner = scope.child()
@@ -1068,7 +1093,14 @@ class Walk:
                 if stopped is not None:
                     return stopped
                 decision = {"iteration": iteration, "phase": "retiring", "feedback": result.feedback}
-                self.repo.update_step(self.root_id, sr["id"], fence=self.co.fence, state="running", decision=decision)
+                self.repo.start_retirement(
+                    self.root_id,
+                    self.run["id"],
+                    sr["id"],
+                    decision,
+                    rework_rules.iteration_branch(ctx.branch, name, iteration),
+                    fence=self.co.fence,
+                )
                 continue
             if result.finished:
                 scope.steps.update(inner.steps)
@@ -1080,27 +1112,46 @@ class Walk:
             return stopped
         prefix = rework_rules.iteration_branch(ctx.branch, name, iteration)
         found = self.repo.retire_iteration(self.root_id, self.run["id"], prefix, fence=self.co.fence)
+        agents = [step for step in found["open_steps"] if "agent" in self.co_body(step)]
+        for step in agents:
+            self.co.cancel_open_step(step)
+        if [step for step in agents if not self.co.open_step_stopped(step)]:
+            return S.waiting(
+                f"round {iteration + 1} of {name} is still stopping", self.co.after(S.BLOCKED_RECHECK_SECONDS)
+            )
         if found["unknown"]:
             return S.unknown(f"a send of round {iteration + 1} of {name} has an unknown outcome; settle it first")
         if found["inflight"]:
             return S.waiting(
                 f"round {iteration + 1} of {name} is still finishing", self.co.after(S.CLAIM_CONTENTION_SECONDS)
             )
-        unconfirmed = [step for step in found["open_steps"] if not self.co.cancel_open_step(step)]
-        if unconfirmed:
-            return S.waiting(
-                f"round {iteration + 1} of {name} is still stopping", self.co.after(S.BLOCKED_RECHECK_SECONDS)
-            )
         for step in found["open_steps"]:
-            self.repo.finish_step(
-                self.root_id,
-                step["id"],
-                "failed",
-                {"retired": True, "iteration": iteration},
-                None,
-                fence=self.co.fence,
-            )
+            if step.get("accepted_invocation_id"):
+                recovered = {"ref": step["accepted_ref"]} if step.get("accepted_ref") else {}
+                recovered.update(dict((step["decision"] or {}).get("unknown_output") or {}))
+                self.repo.finish_step(
+                    self.root_id,
+                    step["id"],
+                    "succeeded",
+                    {"recovered": True, "invocation_id": step["accepted_invocation_id"]},
+                    recovered,
+                    fence=self.co.fence,
+                    during_retirement=True,
+                )
+            else:
+                self.repo.finish_step(
+                    self.root_id,
+                    step["id"],
+                    "failed",
+                    {"retired": True, "iteration": iteration},
+                    None,
+                    fence=self.co.fence,
+                    during_retirement=True,
+                )
         return self.guard()
+
+    def co_body(self, step: dict[str, Any]) -> dict[str, Any]:
+        return self.info.step_bodies.get(step["step_path"]) or {}
 
     def control_for(self, name: str, body: dict[str, Any], ctx: Ctx, scope: Scope) -> Status:
         loop = body["for"]
@@ -1184,15 +1235,22 @@ def event_keys(value: Any) -> list[str]:
     return sorted(set(keys))
 
 
-def approval_specs(raw: Any) -> tuple[ApprovalSpec, ...]:
+def approval_specs(raw: Any, in_rework: bool = False) -> tuple[ApprovalSpec, ...]:
     if raw is None:
         return ()
-    return tuple(
-        ApprovalSpec(
-            policy=stage.mode,  # type: ignore[arg-type]
-            approver_binding=stage.binding,
-            escalate_person=stage.or_person,
-            escalate_binding=stage.or_binding,
+    stages = parse_policy(raw)
+    specs: list[ApprovalSpec] = []
+    for index, stage in enumerate(stages):
+        later = next((s for s in stages[index + 1 :] if s.mode == "person"), None)
+        escalating = stage.mode == "agent" and (stage.or_person or in_rework)
+        hands_over = stage.or_person or (in_rework and stage.mode == "agent" and later is not None)
+        specs.append(
+            ApprovalSpec(
+                policy=stage.mode,  # type: ignore[arg-type]
+                approver_binding=stage.binding,
+                escalate_person=hands_over,
+                escalate_binding=stage.or_binding if stage.or_person else (later.binding if later else None),
+                offer_escalation=escalating,
+            )
         )
-        for stage in parse_policy(raw)
-    )
+    return tuple(specs)

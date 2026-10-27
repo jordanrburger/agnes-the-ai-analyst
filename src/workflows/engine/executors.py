@@ -123,6 +123,7 @@ class ApprovalSpec:
     approver_binding: str | None = None
     escalate_person: bool = False
     escalate_binding: str | None = None
+    offer_escalation: bool = False
 
 
 @dataclass(frozen=True)

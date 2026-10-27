@@ -92,3 +92,7 @@ class AuthorityRevoked(WorkflowError):
 
 
 SWITCH_OFF_ERROR = "workflows are switched off"
+
+
+class IterationRetired(WorkflowError):
+    code = "iteration_retired"

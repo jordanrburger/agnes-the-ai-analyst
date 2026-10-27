@@ -7,7 +7,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.repositories.workflow_approvals_pg import consume_in
-from src.repositories.workflow_engine_pg import settle_pending_in
+from src.repositories.workflow_engine_pg import iteration_retiring_in, settle_pending_in
 from src.workflows.errors import (
     ActivationInactive,
     AlreadyCompleted,
@@ -15,6 +15,7 @@ from src.workflows.errors import (
     ApprovalNotValid,
     AttemptsExhausted,
     DryRunWrite,
+    IterationRetired,
     OutcomeUnknown,
     PayloadConflict,
     RunCancelled,
@@ -188,6 +189,8 @@ class WorkflowDispatchPgRepository:
                 raise ActivationInactive("the run's authority epoch is no longer current")
             if inv["effect"] == "write" and gate["mode"] == "test":
                 raise DryRunWrite("a test run sends nothing")
+            if inv["step_run_id"] is not None and iteration_retiring_in(conn, inv["step_run_id"]):
+                raise IterationRetired("the round of this invocation is being retired")
             if inv["state"] in ("claimed", "sent"):
                 raise AlreadyInFlight("an attempt of this invocation is already in flight")
             if inv["state"] == "succeeded":

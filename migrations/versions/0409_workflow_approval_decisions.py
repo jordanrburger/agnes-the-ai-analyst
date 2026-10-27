@@ -27,9 +27,17 @@ def upgrade() -> None:
     op.add_column("workflow_approvals", sa.Column("escalated_from", sa.String(), nullable=True))
     op.drop_constraint("ck_workflow_approvals_state", "workflow_approvals", type_="check")
     op.create_check_constraint("ck_workflow_approvals_state", "workflow_approvals", f"state IN ({_STATES_NEW})")
+    op.create_index(
+        "uq_workflow_approvals_escalated_from",
+        "workflow_approvals",
+        ["escalated_from"],
+        unique=True,
+        postgresql_where=sa.text("escalated_from IS NOT NULL"),
+    )
 
 
 def downgrade() -> None:
+    op.drop_index("uq_workflow_approvals_escalated_from", table_name="workflow_approvals")
     op.execute("UPDATE workflow_approvals SET state = 'cancelled' WHERE state = 'escalated'")
     op.drop_constraint("ck_workflow_approvals_state", "workflow_approvals", type_="check")
     op.create_check_constraint("ck_workflow_approvals_state", "workflow_approvals", f"state IN ({_STATES_OLD})")

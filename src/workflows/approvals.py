@@ -79,7 +79,7 @@ class UnsupportedApprover(Exception):
 Runner = Callable[[dict[str, Any], dict[str, Any]], Verdict]
 
 
-def approval_policy_descriptor(raw: Any) -> dict[str, Any]:
+def approval_policy_descriptor(raw: Any, in_rework: bool = False) -> dict[str, Any]:
     stages: list[dict[str, Any]] = []
     for stage in parse_policy(raw):
         entry: dict[str, Any] = {"policy": stage.mode, "approver": stage.binding}
@@ -87,7 +87,8 @@ def approval_policy_descriptor(raw: Any) -> dict[str, Any]:
             entry["or_person"] = True
             entry["or_approver"] = stage.or_binding
         stages.append(entry)
-    version = APPROVER_POLICY_VERSION_ESCALATING if uses_escalation(raw) else APPROVER_POLICY_VERSION
+    escalating = uses_escalation(raw) or (in_rework and any(s.mode == "agent" for s in parse_policy(raw)))
+    version = APPROVER_POLICY_VERSION_ESCALATING if escalating else APPROVER_POLICY_VERSION
     return {"version": version, "stages": stages}
 
 
@@ -295,9 +296,13 @@ class WorkflowApprovalGate:
             return ApprovalState("not_required")
         if not get_agent_workflows_enabled():
             return ApprovalState("pending", detail={"reason": "workflows are switched off"})
-        if any(spec.escalate_person for spec in plan.approvals) and not rework_rules.rework_enabled():
+        escalating = any(spec.escalate_person or spec.offer_escalation for spec in plan.approvals)
+        if escalating and not rework_rules.rework_enabled():
             return ApprovalState("pending", detail={"reason": "workflow rework loops are switched off"})
         repo = workflow_approvals_repo()
+        drift = self._approver_drift(ctx, invocation, plan, repo)
+        if drift:
+            return ApprovalState("pending", detail={"reason": drift})
         now = self._clock()
         action = canonical_action(ctx, invocation, plan)
         ids: list[str] = []
@@ -308,7 +313,12 @@ class WorkflowApprovalGate:
                 if row is None:
                     row = self._open(ctx, invocation, spec, stage, now)
                 if row["state"] == "pending" and row["policy"] == "agent" and row["expires_at"] > now:
-                    row = self._ask_agent(ctx, row, action, now, spec.escalate_person)
+                    row = self._ask_agent(ctx, row, action, now, spec)
+                    if escalating and not rework_rules.rework_enabled():
+                        return ApprovalState("pending", detail={"reason": "workflow rework loops are switched off"})
+                    drift = self._approver_drift(ctx, invocation, plan, repo)
+                    if drift:
+                        return ApprovalState("pending", detail={"reason": drift})
                 if row["state"] == "escalated":
                     row = self._open_escalated(ctx, invocation, spec, stage, row, now)
             except _Refused as exc:
@@ -388,6 +398,22 @@ class WorkflowApprovalGate:
             raise _Refused(exc.message) from exc
         return row
 
+    @staticmethod
+    def _approver_drift(ctx: StepContext, invocation: Mapping[str, Any], plan: EffectPlan, repo: Any) -> str | None:
+        from src.repositories import agents_repo
+        from src.workflows.rights import agent_digest
+
+        pinned = ctx.execution_snapshot.get("approvers") or {}
+        for spec in plan.approvals:
+            pin = pinned.get(spec.approver_binding) if spec.policy == "agent" and spec.approver_binding else None
+            if not isinstance(pin, Mapping):
+                continue
+            agent = agents_repo().get_by_id(str(pin.get("agent_id")))
+            if agent is None or agent.get("deleted_at") is not None or agent_digest(dict(agent)) != pin.get("digest"):
+                repo.cancel_agent_rows(invocation["id"])
+                return "the approver agent changed since the workflow was activated; reactivate the workflow"
+        return None
+
     def _open_escalated(
         self,
         ctx: StepContext,
@@ -403,7 +429,7 @@ class WorkflowApprovalGate:
         return self._open(ctx, invocation, person, stage, now, escalated_from=agent_row["id"])
 
     def _ask_agent(
-        self, ctx: StepContext, row: dict[str, Any], action: dict[str, Any], now: datetime, escalation: bool = False
+        self, ctx: StepContext, row: dict[str, Any], action: dict[str, Any], now: datetime, spec: ApprovalSpec
     ) -> dict:
         from connectors.llm.factory import _load_ai_config_or_none
         from src.repositories import agent_runs_repo, agents_repo, workflow_approvals_repo
@@ -414,8 +440,8 @@ class WorkflowApprovalGate:
         if agent is None:
             raise _Refused("the approver agent no longer exists")
         if row.get("approver_agent_run_id"):
-            return self._resume(ctx, repo, runs, row, now, escalation)
-        asked = {**action, "escalation_allowed": True} if escalation else action
+            return self._resume(ctx, repo, runs, row, now, spec)
+        asked = {**action, "escalation_allowed": True} if spec.offer_escalation or spec.escalate_person else action
         run_id = uuid.uuid4().hex
         runs.open_run(
             run_id,
@@ -449,7 +475,7 @@ class WorkflowApprovalGate:
                 else:
                     ctx.budget.mark_unknown(reservation)
                     self._close(runs, run_id, "succeeded", verdict, usage_unknown=True)
-        return self._decide(ctx, repo, row, verdict, run_id, escalation)
+        return self._decide(ctx, repo, row, verdict, run_id, spec)
 
     def _precheck(
         self, ctx: StepContext, row: dict[str, Any], action: dict[str, Any], agent: dict[str, Any], ai_config: Any
@@ -503,7 +529,7 @@ class WorkflowApprovalGate:
         )
 
     def _resume(
-        self, ctx: StepContext, repo: Any, runs: Any, row: dict[str, Any], now: datetime, escalation: bool = False
+        self, ctx: StepContext, repo: Any, runs: Any, row: dict[str, Any], now: datetime, spec: ApprovalSpec
     ) -> dict:
         run_id = row["approver_agent_run_id"]
         run = runs.get(run_id)
@@ -523,16 +549,15 @@ class WorkflowApprovalGate:
                 )
                 verdict = persisted_verdict(runs.get(run_id))
             verdict = verdict or Verdict(False, "the approver run did not finish", unavailable=True)
-        return self._decide(ctx, repo, row, verdict, run_id, escalation)
+        return self._decide(ctx, repo, row, verdict, run_id, spec)
 
     def _decide(
-        self, ctx: StepContext, repo: Any, row: dict[str, Any], verdict: Verdict, run_id: str, escalation: bool = False
+        self, ctx: StepContext, repo: Any, row: dict[str, Any], verdict: Verdict, run_id: str, spec: ApprovalSpec
     ) -> dict:
-        if verdict.escalate and not escalation:
-            verdict = Verdict(
-                False, "the approver was not sure and no person is named to decide", verdict.usage, unavailable=True
-            )
+        no_person = verdict.escalate and not spec.escalate_person
         reason = rework_rules.clean_reason(verdict.reason)
+        if no_person:
+            verdict = Verdict(False, reason or "the approver was not sure", verdict.usage)
         try:
             if verdict.escalate:
                 decided = repo.escalate(row["id"], agent_run_id=run_id, reason=reason, now=self._clock())
@@ -545,7 +570,9 @@ class WorkflowApprovalGate:
                     now=self._clock(),
                     agent_run_id=run_id,
                     reason=reason,
-                    code=rework_rules.CODE_UNAVAILABLE if verdict.unavailable else None,
+                    code=rework_rules.CODE_NO_PERSON
+                    if no_person
+                    else (rework_rules.CODE_UNAVAILABLE if verdict.unavailable else None),
                 )
         except (ApprovalClosed, NotEligible):
             current = repo.get(row["id"])

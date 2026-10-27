@@ -79,6 +79,20 @@ class WorkflowApprovalsPgRepository:
     ) -> tuple[dict[str, Any], bool]:
         with self._engine.begin() as conn:
             lock_root(conn, root_of_invocation(conn, invocation_id))
+            if escalated_from is not None:
+                settled = (
+                    conn.execute(
+                        sa.text(
+                            "SELECT * FROM workflow_approvals WHERE escalated_from = :f "
+                            "ORDER BY created_at DESC LIMIT 1"
+                        ),
+                        {"f": escalated_from},
+                    )
+                    .mappings()
+                    .first()
+                )
+                if settled is not None:
+                    return dict(settled), False
             invocation = (
                 conn.execute(
                     sa.text(
@@ -271,6 +285,18 @@ class WorkflowApprovalsPgRepository:
                 .one()
             )
         return dict(updated)
+
+    def cancel_agent_rows(self, invocation_id: str) -> int:
+        with self._engine.begin() as conn:
+            lock_root(conn, root_of_invocation(conn, invocation_id))
+            result = conn.execute(
+                sa.text(
+                    "UPDATE workflow_approvals SET state = 'cancelled' WHERE invocation_id = :id "
+                    "AND policy = 'agent' AND state IN ('pending', 'approved')"
+                ),
+                {"id": invocation_id},
+            )
+        return int(result.rowcount or 0)
 
     def bind_agent_run(self, approval_id: str, agent_run_id: str) -> bool:
         with self._engine.begin() as conn:

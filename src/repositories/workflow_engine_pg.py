@@ -180,6 +180,87 @@ def settle_pending_in(conn: Connection, owner: str, notified: bool) -> None:
         )
 
 
+RETIRING_SQL = (
+    "EXISTS (SELECT 1 FROM workflow_step_runs c WHERE c.run_id = s.run_id "
+    "AND c.decision ->> 'phase' = 'retiring' "
+    "AND starts_with(s.branch, c.branch || c.step_path || '~' || (c.decision ->> 'iteration') || '/'))"
+)
+
+
+def iteration_retiring_in(conn: Connection, step_run_id: str) -> bool:
+    return bool(
+        conn.execute(
+            sa.text(f"SELECT {RETIRING_SQL} FROM workflow_step_runs s WHERE s.id = :id"), {"id": step_run_id}
+        ).scalar()
+    )
+
+
+def retire_in(conn: Connection, run_id: str, branch_prefix: str) -> dict[str, Any]:
+    invocations = [
+        dict(row)
+        for row in conn.execute(
+            sa.text(
+                "SELECT i.id, i.state FROM workflow_invocations i "
+                "JOIN workflow_step_runs s ON s.id = i.step_run_id "
+                "WHERE s.run_id = :run AND starts_with(s.branch, :prefix) ORDER BY i.id"
+            ),
+            {"run": run_id, "prefix": branch_prefix},
+        ).mappings()
+    ]
+    ids = [i["id"] for i in invocations]
+    if ids:
+        conn.execute(
+            sa.text(
+                "SELECT id FROM workflow_approvals WHERE invocation_id = ANY(CAST(:ids AS VARCHAR[])) "
+                "AND state IN ('pending', 'approved') ORDER BY id FOR UPDATE"
+            ),
+            {"ids": ids},
+        ).all()
+        conn.execute(
+            sa.text(
+                "UPDATE workflow_approvals SET state = 'cancelled' "
+                "WHERE invocation_id = ANY(CAST(:ids AS VARCHAR[])) AND state IN ('pending', 'approved')"
+            ),
+            {"ids": ids},
+        )
+        conn.execute(
+            sa.text(
+                "UPDATE workflow_invocations SET state = 'cancelled', updated_at = CURRENT_TIMESTAMP "
+                "WHERE id = ANY(CAST(:ids AS VARCHAR[])) AND state IN ('planned', 'failed')"
+            ),
+            {"ids": ids},
+        )
+    states = {
+        row["id"]: row["state"]
+        for row in conn.execute(
+            sa.text("SELECT id, state FROM workflow_invocations WHERE id = ANY(CAST(:ids AS VARCHAR[]))"),
+            {"ids": ids},
+        ).mappings()
+    }
+    open_steps = _rows(
+        conn.execute(
+            sa.text(
+                "SELECT s.*, r.mode, r.artifact_id, r.activation_id, r.owner_user_id, r.initiator_user_id, "
+                "r.authority_epoch, r.depth, "
+                "(SELECT i.id FROM workflow_invocations i WHERE i.step_run_id = s.id AND i.state = 'succeeded' "
+                "LIMIT 1) AS accepted_invocation_id, "
+                "(SELECT q.provider_ref FROM workflow_receipts q JOIN workflow_invocations i ON i.id = q.invocation_id "
+                "WHERE i.step_run_id = s.id AND i.state = 'succeeded' ORDER BY q.recorded_at DESC LIMIT 1) "
+                "AS accepted_ref "
+                "FROM workflow_step_runs s JOIN workflow_runs r ON r.id = s.run_id "
+                "WHERE s.run_id = :run AND starts_with(s.branch, :prefix) AND s.finished_at IS NULL "
+                "ORDER BY s.id"
+            ),
+            {"run": run_id, "prefix": branch_prefix},
+        )
+    )
+    return {
+        "inflight": [i for i, state in states.items() if state in ("claimed", "sent")],
+        "unknown": [i for i, state in states.items() if state == "outcome_unknown"],
+        "open_steps": open_steps,
+    }
+
+
 class _Pinned:
     def __init__(self, conn: Connection):
         self._conn = conn
@@ -490,7 +571,7 @@ class WorkflowEnginePgRepository:
                         "(SELECT COALESCE(bool_or(c.cancel_requested_at IS NOT NULL OR c.state = 'cancelled'), FALSE) "
                         "FROM chain c) AS chain_cancelled, "
                         "s.state AS step_state, s.decision ->> 'open_attempt' AS open_attempt, "
-                        "s.finished_at AS step_finished "
+                        "s.finished_at AS step_finished, " + RETIRING_SQL + " AS retiring "
                         "FROM workflow_runs r JOIN workflow_runs root ON root.id = r.root_run_id "
                         "JOIN workflow_step_runs s ON s.run_id = r.id AND s.id = :step WHERE r.id = :run"
                     ),
@@ -829,12 +910,15 @@ class WorkflowEnginePgRepository:
         fence: Fence | None,
         in_txn: Callable[[Connection], None] | None = None,
         respect_cancel: bool = True,
+        during_retirement: bool = False,
     ) -> bool:
         with self._engine.begin() as conn:
             lock_root(conn, root_run_id)
             assert_fence(conn, fence)
             if respect_cancel and cancel_requested_in(conn, root_run_id):
                 raise CancelPending("a cancel is pending")
+            if not during_retirement and iteration_retiring_in(conn, step_run_id):
+                return False
             done = finish_step_in(conn, step_run_id, state, decision, output)
             if done and in_txn is not None:
                 in_txn(conn)
@@ -846,63 +930,48 @@ class WorkflowEnginePgRepository:
         with self._engine.begin() as conn:
             lock_root(conn, root_run_id)
             assert_fence(conn, fence)
-            invocations = [
-                dict(row)
-                for row in conn.execute(
-                    sa.text(
-                        "SELECT i.id, i.state FROM workflow_invocations i "
-                        "JOIN workflow_step_runs s ON s.id = i.step_run_id "
-                        "WHERE s.run_id = :run AND starts_with(s.branch, :prefix) ORDER BY i.id"
-                    ),
-                    {"run": run_id, "prefix": branch_prefix},
-                ).mappings()
-            ]
-            ids = [i["id"] for i in invocations]
-            if ids:
-                conn.execute(
-                    sa.text(
-                        "SELECT id FROM workflow_approvals WHERE invocation_id = ANY(CAST(:ids AS VARCHAR[])) "
-                        "AND state IN ('pending', 'approved') ORDER BY id FOR UPDATE"
-                    ),
-                    {"ids": ids},
-                ).all()
-                conn.execute(
-                    sa.text(
-                        "UPDATE workflow_approvals SET state = 'cancelled' "
-                        "WHERE invocation_id = ANY(CAST(:ids AS VARCHAR[])) AND state IN ('pending', 'approved')"
-                    ),
-                    {"ids": ids},
-                )
-                conn.execute(
-                    sa.text(
-                        "UPDATE workflow_invocations SET state = 'cancelled', updated_at = CURRENT_TIMESTAMP "
-                        "WHERE id = ANY(CAST(:ids AS VARCHAR[])) AND state IN ('planned', 'failed')"
-                    ),
-                    {"ids": ids},
-                )
-            states = {
-                row["id"]: row["state"]
-                for row in conn.execute(
-                    sa.text("SELECT id, state FROM workflow_invocations WHERE id = ANY(CAST(:ids AS VARCHAR[]))"),
-                    {"ids": ids},
-                ).mappings()
-            }
-            open_steps = _rows(
-                conn.execute(
-                    sa.text(
-                        "SELECT s.*, r.mode, r.artifact_id, r.activation_id, r.owner_user_id, r.initiator_user_id, "
-                        "r.authority_epoch, r.depth FROM workflow_step_runs s JOIN workflow_runs r ON r.id = s.run_id "
-                        "WHERE s.run_id = :run AND starts_with(s.branch, :prefix) AND s.finished_at IS NULL "
-                        "ORDER BY s.id"
-                    ),
-                    {"run": run_id, "prefix": branch_prefix},
-                )
+            return retire_in(conn, run_id, branch_prefix)
+
+    def start_retirement(
+        self,
+        root_run_id: str,
+        run_id: str,
+        control_step_id: str,
+        decision: dict[str, Any],
+        branch_prefix: str,
+        *,
+        fence: Fence | None,
+    ) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            lock_root(conn, root_run_id)
+            assert_fence(conn, fence)
+            if cancel_requested_in(conn, root_run_id):
+                raise CancelPending("a cancel is pending")
+            conn.execute(
+                sa.text(
+                    "UPDATE workflow_step_runs SET state = 'running', decision = CAST(:decision AS jsonb), "
+                    "started_at = COALESCE(started_at, CURRENT_TIMESTAMP) WHERE id = :id AND finished_at IS NULL"
+                ),
+                {"id": control_step_id, "decision": json.dumps(decision)},
             )
-        return {
-            "inflight": [i for i, state in states.items() if state in ("claimed", "sent")],
-            "unknown": [i for i, state in states.items() if state == "outcome_unknown"],
-            "open_steps": open_steps,
-        }
+            return retire_in(conn, run_id, branch_prefix)
+
+    def advance_iteration(
+        self, root_run_id: str, control_step_id: str, decision: dict[str, Any], *, fence: Fence | None
+    ) -> bool:
+        with self._engine.begin() as conn:
+            lock_root(conn, root_run_id)
+            assert_fence(conn, fence)
+            if cancel_requested_in(conn, root_run_id):
+                raise CancelPending("a cancel is pending")
+            result = conn.execute(
+                sa.text(
+                    "UPDATE workflow_step_runs SET state = 'running', decision = CAST(:decision AS jsonb), "
+                    "started_at = COALESCE(started_at, CURRENT_TIMESTAMP) WHERE id = :id AND finished_at IS NULL"
+                ),
+                {"id": control_step_id, "decision": json.dumps(decision)},
+            )
+        return bool(result.rowcount)
 
     def accepted_write_before(
         self, root_run_id: str, run_id: str, step_path: str, block_prefix: str, before_iteration: int
