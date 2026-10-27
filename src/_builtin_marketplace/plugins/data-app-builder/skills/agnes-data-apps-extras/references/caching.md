@@ -84,13 +84,17 @@ instead of `runQuery`. In `data_identity: viewer` it passes straight through to
 
 ## Refresh and freshness checks
 
-- In owner mode, a `POST /api/refresh` route that calls
-  `cachedQuery(sql, { force: true })` lets the owner refresh on demand. Gate it
-  with `requireViewer` and check the viewer is the app owner. There is nothing
-  to refresh in viewer mode, because nothing is cached.
-- To refresh only when the data changed, compare a cheap probe before
-  re-running the heavy query: `SELECT COUNT(*) AS n FROM <table>` on a `local`
-  or `materialized` table, or the table's profile via `getTableProfile`. On a
+- Do not add a refresh route that every viewer can call: `requireViewer` admits
+  anyone with a grant on the app, and each forced refresh is a query billed to
+  the owner, on a `remote` table a scan. Let the TTL expire on its own. If an
+  on-demand refresh is genuinely needed, allow it only for a verified viewer
+  whose `groups` contain the group you decided may refresh, and refuse a second
+  forced refresh within a minute.
+- A cheap probe can skip a heavy re-run only for inserts and deletes:
+  `SELECT COUNT(*) AS n FROM <table>` does not change when an existing row is
+  edited, so a refresh gated on it alone serves stale figures. Keep the TTL as
+  the unconditional refresh, and use a probe only on a column that moves with
+  every change, such as `MAX(updated_at)`, when the table has one. On a
   `remote` table a probe is itself a query; use the TTL alone.
 - Show the age of the data in the UI ("updated 6 min ago") so a stale figure
   is visible.
