@@ -171,7 +171,6 @@ def readiness(
     *,
     acknowledged: Collection[str] = (),
     probe: bool = True,
-    for_activation: bool = False,
     now: datetime | None = None,
     prober: Prober | None = None,
     _depth: int = 0,
@@ -182,7 +181,7 @@ def readiness(
     run = _Run(artifact_id, clock)
     report = ReadinessReport(artifact_id, version_number, None, False, None)
     try:
-        _evaluate(run, report, version_number, set(acknowledged), probe, prober, _depth, _visited, for_activation)
+        _evaluate(run, report, version_number, set(acknowledged), probe, prober, _depth, _visited)
     except Exception as exc:
         logger.exception("workflow readiness failed for %s", artifact_id)
         run.red("readiness_failed", f"the readiness check could not finish ({type(exc).__name__})")
@@ -213,7 +212,6 @@ def _evaluate(
     prober: Prober | None,
     depth: int,
     visited: frozenset[str],
-    for_activation: bool = False,
 ) -> None:
     from src.repositories import workflow_activations_repo, workflows_repo
 
@@ -256,7 +254,7 @@ def _evaluate(
     _binding_checks(run, definition, owner, borrowed)
     _data_read_checks(run, report, definition, owner)
     agents = _agent_checks(run, report, definition, owner)
-    _step_budget_checks(run, definition, agents, {} if for_activation else _pinned_agent_snapshots(run.artifact_id, report.digest))
+    _step_budget_checks(run, definition, agents, 
     _sandbox_checks(run, definition)
     connection_sources = _connection_checks(run, definition, owner)
     consent_pins = _consent_checks(run, report, definition, owner, connection_sources)
@@ -307,26 +305,11 @@ def _budget_check(run: _Run, definition: dict[str, Any]) -> None:
         run.ok("budget_cap", f"the run is capped at {cap} USD", path="budget")
 
 
-def _pinned_agent_snapshots(artifact_id: str, digest: str | None) -> dict[str, dict[str, Any]]:
-    from src.repositories import workflow_activations_repo
-
-    activation = workflow_activations_repo().get_active(artifact_id)
-    if activation is None or activation.get("definition_digest") != digest:
-        return {}
-    return ((activation.get("execution_snapshot") or {}).get("agents")) or {}
-
-
-def _step_budget_checks(
-    run: _Run,
-    definition: dict[str, Any],
-    agents: dict[str, dict[str, Any]],
-    pinned: dict[str, dict[str, Any]] | None = None,
-) -> None:
+def _step_budget_checks(run: _Run, definition: dict[str, Any], agents: dict[str, dict[str, Any]]) -> None:
     from decimal import Decimal, InvalidOperation
 
     from app.agent_execution_policy import get_execution_policy
     from src.workflows.agent_steps import DEFAULT_BOUND_USD
-    from src.workflows.authority import intersect_profiles
     from src.workflows.profiles import compose_step_profile
 
     raw_cap = (definition.get("budget") or {}).get("usd")
@@ -345,9 +328,6 @@ def _step_budget_checks(
         if data is None:
             continue
         profile = compose_step_profile(data["profile"], body.get("profile")) or {}
-        snapshot = (pinned or {}).get(step_name)
-        if snapshot is not None:
-            profile, _ = intersect_profiles(snapshot.get("profile"), profile)
         candidates = []
         for value in (profile.get("run_budget_usd"), (body.get("budget") or {}).get("usd")):
             if value is not None:
