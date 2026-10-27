@@ -79,7 +79,8 @@ describe('ChartTile', () => {
         render(
           <>
             <ChartTile
-              title="Daily sessions in October"
+              title="Daily sessions"
+              label="Daily sessions in October"
               kind={kind}
               data={[
                 { day: 'Oct 1', sessions: 3 },
@@ -104,14 +105,16 @@ describe('ChartTile', () => {
         )
         const charts = await screen.findAllByRole('application')
         expect(charts).toHaveLength(2)
-        const seriesPath = {
-          bar: '.recharts-bar-rectangle path',
-          line: '.recharts-line-curve',
-          area: '.recharts-area-curve',
-        }[kind]
+        const sessions = screen.getByRole('table', { name: 'Daily sessions in October' })
+        expect(within(sessions).getByRole('row', { name: 'Oct 1 3' })).toBeInTheDocument()
+        expect(within(sessions).getByRole('row', { name: 'Oct 2 7' })).toBeInTheDocument()
+        const prompts = screen.getByRole('table', { name: 'Daily prompts in October' })
+        expect(within(prompts).getByRole('row', { name: 'Oct 1 11' })).toBeInTheDocument()
+        expect(within(prompts).getByRole('row', { name: 'Oct 2 23' })).toBeInTheDocument()
         for (const chart of charts) {
-          expect(chart.tagName.toLowerCase()).toBe('svg')
-          expect(chart.querySelector(seriesPath)).toHaveAttribute('d', expect.stringMatching(/\d/))
+          expect(chart).toHaveAccessibleDescription(
+            'Chart values are available in the following data table.',
+          )
         }
         const user = userEvent.setup()
         await user.tab()

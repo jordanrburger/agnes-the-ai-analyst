@@ -172,8 +172,8 @@ export function Chart({
     height,
     valueFormatter,
     showLegend: series.length > 1,
-    'aria-label': labelledBy ? undefined : name,
-    'aria-labelledby': labelledBy,
+    'aria-label': label || !labelledBy ? name : undefined,
+    'aria-labelledby': label ? undefined : labelledBy,
     'aria-describedby': descriptionId,
   }
   return (
@@ -185,11 +185,13 @@ export function Chart({
       ) : (
         <LineChart {...chrome} />
       )}
+      <p id={descriptionId} className="tw:sr-only">
+        Chart values are available in the following data table.
+      </p>
       <table
-        id={descriptionId}
         className="tw:sr-only"
         aria-label={name}
-        aria-labelledby={labelledBy}
+        aria-labelledby={label ? undefined : labelledBy}
       >
         <thead>
           <tr>
