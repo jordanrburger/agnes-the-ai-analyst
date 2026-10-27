@@ -1,7 +1,7 @@
 """Workflow watcher: watch items and the failure streak reset
 
-Revision ID: 0404_workflow_watcher
-Revises: 0403_agent_workflows
+Revision ID: 0405_workflow_watcher
+Revises: 0404_workflows_updated_at_index
 Create Date: 2026-10-27
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0404_workflow_watcher"
-down_revision: str | Sequence[str] | None = "0403_agent_workflows"
+revision: str = "0405_workflow_watcher"
+down_revision: str | Sequence[str] | None = "0404_workflows_updated_at_index"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

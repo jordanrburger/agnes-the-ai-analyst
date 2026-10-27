@@ -371,7 +371,7 @@ class WorkflowEnginePgRepository:
                     params,
                 )
                 (fresh if inserted is not None else unchanged).append(key)
-            output = {"keys": sorted(set(keys)), "new": fresh, "revised": [], "unchanged": unchanged}
+            output = {"keys": sorted(set(keys)), "new": fresh, "unchanged": unchanged}
             finish_step_in(conn, step_run_id, "succeeded", {"observed": len(keys)}, output)
         return output
 

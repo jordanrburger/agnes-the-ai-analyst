@@ -211,6 +211,14 @@ class WorkflowAuthorityPgRepository:
                 ).first()
             )
 
+    def deputy_artifact_ids(self, user_id: str, now: datetime) -> set[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT artifact_id FROM workflow_deputies WHERE deputy_user_id = :d AND ends_at > :now"),
+                {"d": user_id, "now": now},
+            )
+            return {r[0] for r in rows}
+
     def record_deputy_event(
         self, *, artifact_id: str, deputy_user_id: str, action: str, run_id: str | None, detail: dict[str, Any]
     ) -> str:

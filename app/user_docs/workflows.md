@@ -17,9 +17,9 @@ A workflow is a kind of [Artifact](/artifacts). It has versions, sharing and
 comments like any other. Agents decide freely inside a step; the shape of the
 process and everything it may do outside {{ brand }} are written in it.
 
-This release lets you write, check, save and read workflows. Saving a version
-does not run anything: turning a version on and running it come in later
-releases.
+This release lets you write, check, save and read workflows, and lets the owner
+check readiness and activate a version. Saving a version does not run or
+activate anything, and running comes in a later release.
 
 ## Write one
 
@@ -27,6 +27,14 @@ You rarely write it by hand. Ask your agent to turn a repeating process into a
 workflow; it reads the language with the `workflow_dsl` tool, drafts the
 definition, checks it with `workflow_validate` and saves it with
 `workflow_create`. You review the result.
+
+When you describe a process that repeats, your agent offers once: "Shall I make
+this a workflow?". It never creates one without your yes. On a yes the built-in
+`workflow-designer` skill interviews you (goal, trigger, steps, who and what,
+outputs, approvals), checks the draft until it is clean, shows you a plain
+description and a diagram, and saves it as a draft. Turning a draft on is always
+your own decision in the web UI. The skill ships a Linear-watch example you can
+adapt.
 
 A small example, checking a project every three hours and posting a problem once:
 
@@ -131,6 +139,15 @@ The owner names a deputy until an end date with `agnes workflow deputy add <work
 `agnes workflow handover <workflow> --to <user>` gives the workflow to someone else. It is paused, approvals waiting are cancelled, consents that do not allow succession end, and the new owner resumes it, collects the consents it needs and activates it.
 
 Pausing, deactivating and withdrawing a consent keep working even when Workflows are turned off.
+
+## In the web app
+
+{{ brand }} shows workflows under **Workflows** in the left menu: the ones you can open, with their owner, state and saved version. Open one to see:
+
+- **Diagram**: the steps drawn in lanes for people, agents, checks and actions, and a plain sentence for each step.
+- **Readiness**: the readiness check with the reason for every item. **Check connections** asks each connection whether it still answers.
+- **Definition**: the saved text of a version, the list of versions, and a comparison of two versions line by line.
+- **Settings**: the owner activates, deactivates, pauses and resumes the workflow; a person the workflow asks lends their own connection here and can withdraw it; the owner names deputies, always with an end date, and can hand the workflow over.
 
 ## Who can do what
 

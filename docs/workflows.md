@@ -2,8 +2,8 @@
 
 A workflow is a process written down as data: a goal, a trigger, bindings (the
 agents, people, channels and projects it uses) and steps. Agnes checks it before
-it can run, stores it as an [Artifact](artifacts.md) and, in later releases,
-runs it with the rights of one named person. Agents decide freely inside a step;
+it can run, stores it as an [Artifact](artifacts.md) and, in later
+releases, runs it with the rights of one named person. Agents decide freely inside a step;
 the shape of the process, the goal and everything the workflow may do outside
 are written in the definition.
 
@@ -16,8 +16,9 @@ Needs Artifacts and the Postgres app-state backend. The decision record is
 The foundation: the language and its validator, the workflow Artifact kind, the
 action contracts and the data model that later releases fill in. A person or an
 agent can write, check, save, list and read workflows through REST, `agnes
-workflow` and the `workflow_*` MCP tools. Nothing can be activated or run yet;
-saving a version never makes it run.
+workflow` and the `workflow_*` MCP tools. The owner can check readiness and activate
+a version (see Authority below); nothing runs yet, and saving a version never
+makes it run or activates it.
 
 | Surface | What it does |
 |---|---|
@@ -28,6 +29,13 @@ saving a version never makes it run.
 | `POST /api/workflows/{id}/versions`, `agnes workflow update`, `workflow_update` | Saves a new version (an Editor); a stale `base_version` is refused with `409` |
 | `GET /api/workflows`, `agnes workflow list`, `workflow_list` | The workflows you can open |
 | `GET /api/workflows/{id}`, `agnes workflow show`, `workflow_show` | Versions, pause state, one version's definition and any contract drift |
+
+The `workflow-designer` built-in plugin (skill and a Linear-watch example in
+`src/_builtin_marketplace/plugins/workflow-designer/`) teaches an agent to
+interview, write, validate and save a draft; it is listed only while the switch
+is on, and its trigger description carries the offer ("Shall I make this a
+workflow?"). An agent never saves without the user's yes and never
+activates.
 
 While the switch is off every route answers `404 feature_disabled`, the CLI says
 workflows are not turned on, and the MCP tools are hidden from the tool list.
@@ -155,7 +163,7 @@ unknown outcome that a person or a reconciliation settles.
 
 ## Contracts of the data model
 
-The tables exist in the Alembic revisions `0403_agent_workflows` and `0404_workflow_watcher`; the engine,
+The tables exist in the Alembic revision `0403_agent_workflows` (plus `0404_workflows_updated_at_index`, the recency index the list pages by, and `0405_workflow_watcher`, the watcher's queue and failure counter); the engine,
 approval, consent and activation surfaces that use them arrive in later
 releases. The rules below are what those releases rely on and what the
 repositories already enforce.
@@ -290,7 +298,7 @@ One watcher per person, built on the personal artifact agent (its binding, model
 
 ## Not built yet
 
-Approval, agent and call executors (the next release plugs into the protocol above), the approval surfaces, the web pages and the designer agent's skill. They land one release at a time behind the
+Approval, agent and call executors (the next release plugs into the protocol above), the approval surfaces, the Runs and Approvals tabs of the web pages and the designer agent's skill. They land one release at a time behind the
 same switch.
 
 ## Authority: readiness, activation, consents, deputies, handover
@@ -319,3 +327,8 @@ Deactivating, pausing and withdrawing a consent only reduce authority and keep w
 **Deputies.** Owner-managed, end date required (at most 366 days). A deputy may view, pause, resume, rerun a failed run, resolve an unknown outcome and answer approvals routed to the owner. Each operation is stored with the deputy's identity in the same transaction as the change and the owner is notified (`owner_notified_at` is set only when delivery worked). The deputy grant and the owner are re-checked under the workflow lock.
 
 **Handover.** In one transaction: ownership moves, the workflow is paused, the epoch moves, pending approvals are cancelled, consents that do not allow succession lapse and deputies are removed. Root-run locks are taken after the workflow lock and before the workflow row is updated, so a concurrent claim cannot deadlock with it.
+
+## The web pages
+
+`/workflows` lists the workflows the signed-in person can open (name, owner, state, saved version) and `/workflows/{id}` is one workflow, in tabs. Diagram draws the saved definition in four lanes (people, agents, checks, actions) from the definition alone and lists each step in words. Readiness shows the readiness check with a reason for every item and a button that asks the connections. Definition shows a version's YAML, the version list and a line comparison of two versions. Settings holds the owner's activation controls, the consents (the person a workflow asks lends it there), deputies with a required end date and the handover. The pages only call the `/api/workflows` routes above; the left-menu entry and both pages exist only while `agent_workflows` is on (the pages answer `404` otherwise).
+
