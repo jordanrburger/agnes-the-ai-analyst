@@ -2800,6 +2800,29 @@ SWITCHES: tuple[Switch, ...] = (
             "as before. Read on every page load."
         ),
     ),
+    Switch(
+        name="inprocess_llm_runtime",
+        purpose="rollout",
+        issue=5658,
+        introduced="2026-10-26",
+        config_keys=("features", "inprocess_llm_runtime_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "In-process LLM runtime: the server's own LLM calls (the structured calls configured under `ai:` "
+            "and the personal artifact agent's wakes) run through one provider-neutral runtime inside the Agnes "
+            "process. On, `ai.provider` also accepts `google` (Gemini API) and `openai` (OpenAI API), both "
+            "with the AI key, `vertex` serves Gemini models as well as Claude, and `personal_agent.model` may "
+            "name a model that is not Claude, served by the `ai:` provider. Off: the existing Anthropic, "
+            "Vertex and OpenAI-compatible clients run these calls and `google` and `openai` are refused. Chat "
+            "and sandboxed agent runs are unaffected. Read on every call. Turn on only once every API "
+            "process and worker runs this release."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

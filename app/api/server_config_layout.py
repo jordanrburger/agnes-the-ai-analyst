@@ -3285,8 +3285,19 @@ FIELDS: dict[str, _Field] = {
             "anthropic": ["Anthropic", "Claude models, direct"],
             "vertex": ["Google Cloud (Vertex AI)", "Claude through your Google Cloud account"],
             "openai_compat": ["Other compatible service", "A gateway that speaks the OpenAI format"],
+            "google": ["Google Gemini", "Gemini models with the AI key"],
+            "openai": ["OpenAI", "GPT models with the AI key"],
         },
         "essential": 4,
+    },
+    "features.inprocess_llm_runtime_enabled": {
+        "label": "Run AI calls on any provider",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Runs the server's own AI calls and the personal agent on one runtime inside Agnes, and adds Google "
+        "Gemini and OpenAI as AI companies. Chat is unchanged. Off by default.",
+        "control": "toggle",
     },
     "ai.model": {
         "label": "AI model",

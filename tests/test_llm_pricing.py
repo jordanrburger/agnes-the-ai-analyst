@@ -48,6 +48,25 @@ class TestResolvePrice:
         assert DEFAULT_PRICE.input_per_mtok == max(p.input_per_mtok for p in mainstream.values())
         assert DEFAULT_PRICE.output_per_mtok == max(p.output_per_mtok for p in mainstream.values())
 
+    @pytest.mark.parametrize(
+        ("external_rates", "model", "priced_as", "input_rate"),
+        [
+            pytest.param(True, "gemini-2.5-flash", "gemini-2.5-flash", 0.3, id="runtime-record-prices-gemini"),
+            pytest.param(True, "mystery-model", None, DEFAULT_PRICE.input_per_mtok, id="unknown-stays-default"),
+            pytest.param(False, "gemini-2.5-flash", None, DEFAULT_PRICE.input_per_mtok, id="repricing-keeps-default"),
+        ],
+    )
+    def test_a_model_that_is_not_claude_is_priced_from_genai_prices_only_when_asked(
+        self, external_rates, model, priced_as, input_rate
+    ):
+        from src.llm_pricing import resolve_price_key
+
+        price = resolve_price(model, external_rates=external_rates)
+        assert (resolve_price_key(model, external_rates=external_rates), price.input_per_mtok) == (
+            priced_as,
+            input_rate,
+        )
+
 
 class TestCostUsd:
     def test_uncached_input_and_output(self):

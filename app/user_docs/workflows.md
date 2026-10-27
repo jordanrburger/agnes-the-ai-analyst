@@ -74,7 +74,10 @@ An agent step hands one piece of work to a named agent and takes back an answer
 in the shape the step declares (`output_schema`, for example
 `{ok: bool, summary: string}`). The answer is checked against that shape before
 the next step starts; a wrong answer counts as a failed attempt and the step's
-`retry` setting decides whether it is tried again.
+`retry` setting decides whether it is tried again. A tool the step is not
+allowed to use also counts as a failed attempt even when the agent still returns
+a valid answer; the run names the tool. A tool error the agent recovers from
+does not.
 
 What an agent step may and may not do:
 
