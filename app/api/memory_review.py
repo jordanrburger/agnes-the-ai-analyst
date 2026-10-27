@@ -1086,7 +1086,9 @@ def _proposal(
                 "verification": _verification(latest, reviewer),
             }
         )
-    names = _user_names([*(e.get("user_id") for e in rows), row.get("decided_by"), *owners.values()])
+    names = _user_names(
+        [*(e.get("user_id") for e in rows), row.get("decided_by"), *owners.values(), *_cosigner_ids([row])]
+    )
     topic = _proposal_topics([row["id"]]).get(row["id"])
     return MemoryProposalOut.model_validate(
         {

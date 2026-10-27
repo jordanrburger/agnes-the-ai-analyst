@@ -156,6 +156,13 @@ def _memory_reviewer_visible(user: dict[str, Any]) -> bool:
     return memory_reviewer_visible(user)
 
 
+def _memory_question_reader_visible(user: dict[str, Any]) -> bool:
+    from app.auth.access import is_admin_session
+    from src.corporate_memory.curation import curator_tools_on
+
+    return is_admin_session(user) or (curator_tools_on() and _memory_reviewer_visible(user))
+
+
 def _memory_proposal_reviewer_visible(user: dict[str, Any]) -> bool:
     from src.corporate_memory.curation import metric_owner_scope
 
@@ -267,6 +274,7 @@ ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "user_memory": _user_memory_page_visible,
     "memory_reviewer": _memory_reviewer_visible,
     "memory_proposal_reviewer": _memory_proposal_reviewer_visible,
+    "memory_question_reader": _memory_question_reader_visible,
 }
 WALLET_ACCESS: Final = frozenset({"wallet", "wallet_settings"})
 CHROMES: Final = frozenset({"admin", "app", "bare"})

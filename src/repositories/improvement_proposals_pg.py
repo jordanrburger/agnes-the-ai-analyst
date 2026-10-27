@@ -1190,9 +1190,9 @@ class ImprovementProposalsPgRepository:
 
     def add_cosign(self, proposal_id: str, domain_id: str, entry: dict[str, str]) -> bool:
         proposals = self._proposals
-        cosigns = sa.func.coalesce(proposals.c.payload["cosigns"], sa.cast("{}", JSONB)).op("||")(
-            sa.func.jsonb_build_object(domain_id, sa.cast(json.dumps(entry), JSONB))
-        )
+        empty = sa.cast(sa.literal("{}", sa.Text), JSONB)
+        signed = sa.func.jsonb_build_object(domain_id, sa.cast(sa.literal(json.dumps(entry), sa.Text), JSONB))
+        cosigns = sa.func.coalesce(proposals.c.payload["cosigns"], empty).op("||")(signed)
         stmt = (
             sa.update(proposals)
             .where(proposals.c.id == proposal_id, proposals.c.status.in_(OPEN_STATUSES))

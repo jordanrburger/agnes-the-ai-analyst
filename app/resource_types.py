@@ -1366,7 +1366,7 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         family=ResourceFamily.KNOWLEDGE,
         display_name="Memory domain curation",
         description=(
-            "Who may decide corporate-memory proposals and retire items in a domain without "
+            "Who may review corporate-memory proposals and retire items in a domain without "
             "being an admin. The holder reads every proposal and item touching the domain, "
             "including other users' verbatim conversation quotes and user and thread ids in "
             "proposal evidence, and items whose audience is a group they are not in. With no "

@@ -41,7 +41,7 @@ export const decidedByText = (whoDecides: WhoDecides, domains: readonly Domain[]
   return names ? `${joinNames(names)} curators or an admin` : "Its domain's curators or an admin"
 }
 
-const withCosigns = (
+export const withCosigns = (
   step: NextStep | null,
   proposal: Pick<ProposalSummary, 'cosigns' | 'domain_ids'>,
   domains: readonly Domain[],
@@ -52,13 +52,11 @@ const withCosigns = (
 }
 
 export const viewerNextStep = (
-  proposal: Parameters<typeof nextStep>[0] &
-    Pick<ProposalSummary, 'can_decide' | 'who_decides' | 'cosigns' | 'domain_ids'>,
+  proposal: Parameters<typeof nextStep>[0] & Pick<ProposalSummary, 'can_decide' | 'who_decides'>,
   domains: readonly Domain[],
   canOpenAccess: boolean,
 ): NextStep | null => {
   const step = nextStep(proposal, domains, canOpenAccess)
-  if (!step || proposal.can_decide || !proposal.who_decides)
-    return withCosigns(step, proposal, domains)
-  return withCosigns({ label: needsDeciderText(proposal.who_decides, domains) }, proposal, domains)
+  if (!step || proposal.can_decide || !proposal.who_decides) return step
+  return { label: needsDeciderText(proposal.who_decides, domains) }
 }
