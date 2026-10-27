@@ -671,6 +671,7 @@ from app.api.admin_source_connections import router as source_connections_admin_
 from app.api.admin_source_discovery import router as source_discovery_admin_router
 from app.api.admin_sso import router as admin_sso_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
+from app.api.admin_telemetry_health import router as admin_telemetry_health_router
 from app.api.admin_telemetry_ingest import router as admin_telemetry_ingest_router
 from app.api.admin_upgrade_freeze import router as admin_upgrade_freeze_router
 from app.api.admin_usage import router as admin_usage_router
@@ -710,6 +711,7 @@ from app.api.artifact_actions import router as artifact_actions_router
 from app.api.artifact_comments import router as artifact_comments_router
 from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.workflow_approvals import router as workflow_approvals_router
+from app.api.workflow_tasks import router as workflow_tasks_router
 from app.api.workflow_runs import router as workflow_runs_router
 from app.api.workflows import router as workflows_router
 from app.api.workflows_authority import router as workflows_authority_router
@@ -833,6 +835,7 @@ from app.api.memory_domain_suggestions import (
     public_router as memory_domain_suggestions_public_router,
 )
 from app.api.memory_domains import router as memory_domains_router
+from app.api.memory_open_questions import curated_router as memory_curated_questions_router
 from app.api.memory_open_questions import router as memory_open_questions_router
 from app.api.memory_received import router as memory_received_router
 from app.api.memory_review import router as memory_review_router
@@ -2809,6 +2812,10 @@ async def lifespan(app):
 
     _restart_watch_task = asyncio.create_task(restart_watch_loop(), name="process-restart-watch")
 
+    from src.session_telemetry.ledger import flush_loop as otlp_ledger_flush_loop
+
+    _otlp_ledger_task = asyncio.create_task(otlp_ledger_flush_loop(), name="otlp-outcome-ledger")
+
     # Worker runtime loop (wave-2B job queue, spec §3.3) — claims and runs
     # jobs off the `jobs` table (src/repositories/jobs.py) via heavy/light
     # lanes (app/worker/runtime.py). Role-gated like the seeds/rebuild-on-boot
@@ -2865,6 +2872,9 @@ async def lifespan(app):
         _restart_watch_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await _restart_watch_task
+        _otlp_ledger_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await _otlp_ledger_task
         # Drain cloud-chat sessions (#2480): pause them (on_detach='pause')
         # so they survive the restart with memory + running processes
         # intact, or kill them with a user-facing "server restarting" notice
@@ -3773,6 +3783,7 @@ def create_app() -> FastAPI:
     app.include_router(users_router)
     app.include_router(memory_signals_router)
     app.include_router(memory_open_questions_router)
+    app.include_router(memory_curated_questions_router)
     app.include_router(company_decisions_router)
     app.include_router(decision_requests_router)
     app.include_router(memory_review_router)
@@ -4027,6 +4038,7 @@ def create_app() -> FastAPI:
     app.include_router(artifact_decisions_router)
     app.include_router(workflows_router)
     app.include_router(workflow_approvals_router)
+    app.include_router(workflow_tasks_router)
     app.include_router(workflow_runs_router)
     app.include_router(workflows_authority_router)
     app.include_router(workflows_safety_router)
@@ -4063,6 +4075,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_sessions_router)
     app.include_router(otlp_router)
     app.include_router(admin_telemetry_ingest_router)
+    app.include_router(admin_telemetry_health_router)
     app.include_router(admin_session_analysis_router)
     app.include_router(admin_session_taxonomy_router)
     app.include_router(admin_session_taxonomy_health_router)

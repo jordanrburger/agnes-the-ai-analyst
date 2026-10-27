@@ -166,6 +166,13 @@ def _memory_reviewer_visible(user: dict[str, Any]) -> bool:
     return memory_reviewer_visible(user)
 
 
+def _memory_question_reader_visible(user: dict[str, Any]) -> bool:
+    from app.auth.access import is_admin_session
+    from src.corporate_memory.curation import curator_tools_on
+
+    return is_admin_session(user) or (curator_tools_on() and _memory_reviewer_visible(user))
+
+
 def _memory_proposal_reviewer_visible(user: dict[str, Any]) -> bool:
     from src.corporate_memory.curation import metric_owner_scope
 
@@ -227,6 +234,12 @@ def _sso_forced(email: str) -> bool:
     return sso_forced_for_email(email)
 
 
+def _telemetry_health_enabled() -> bool:
+    from src.session_telemetry.health import enabled
+
+    return enabled()
+
+
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
@@ -252,6 +265,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "sharepoint": _sharepoint_available,
     "chat_channels": _chat_channels_available,
     "agent_workflows": _workflows_available,
+    "telemetry_health": _telemetry_health_enabled,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "chat": _chat_page_available,
@@ -267,6 +281,7 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "email_login",
         "data_apps",
         "agent_workflows",
+        "telemetry_health",
         "password_provider",
         "password_change",
     }
@@ -277,6 +292,7 @@ ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "user_memory": _user_memory_page_visible,
     "memory_reviewer": _memory_reviewer_visible,
     "memory_proposal_reviewer": _memory_proposal_reviewer_visible,
+    "memory_question_reader": _memory_question_reader_visible,
 }
 WALLET_ACCESS: Final = frozenset({"wallet", "wallet_settings"})
 CHROMES: Final = frozenset({"admin", "app", "bare"})
@@ -804,6 +820,16 @@ def _workflow_readable(artifact_id: str, user: dict[str, Any]) -> bool:
     return workflow_authority_repo().is_active_deputy(artifact_id, str(user["id"]), datetime.now(UTC))
 
 
+def _workflow_task_assigned(task_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend, workflow_human_tasks_repo
+
+    try:
+        task = workflow_human_tasks_repo().get(task_id)
+    except RequiresPostgresBackend:
+        return False
+    return task is not None and task["assignee_user_id"] == str(user["id"])
+
+
 def _workflow_run_settleable(run_id: str, user: dict[str, Any]) -> bool:
     from src.workflows.engine import runs as engine_runs
 
@@ -1034,6 +1060,7 @@ ENTITIES: dict[str, EntityLookup] = {
     "decision_request": EntityLookup(exists=_decision_request_readable, not_found="request_not_found"),
     "schedule_proposal": EntityLookup(exists=_schedule_proposal_owned, not_found="proposal_not_found"),
     "workflow": EntityLookup(exists=_workflow_readable, not_found="workflow_not_found"),
+    "workflow_task": EntityLookup(exists=_workflow_task_assigned, not_found="task_not_found"),
     "workflow_run": EntityLookup(exists=_workflow_run_settleable, not_found="workflow_run_not_found"),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found", denied=_data_app_denied),
     "chat_channel": EntityLookup(exists=_chat_channel_member, not_found="channel_not_found"),
@@ -1600,6 +1627,8 @@ def build_bootstrap(
         bootstrap["quiet_telemetry"] = True
     if _review_counts_enabled():
         bootstrap["review_counts"] = True
+    if _telemetry_health_enabled():
+        bootstrap["telemetry_health"] = True
     if route.path.startswith("/admin/improvement") and uid is not None:
         bootstrap["memory_review"] = _memory_review_roles(user)
     if route.guard == "password_change" and uid is not None:
@@ -1625,15 +1654,23 @@ def _home_features() -> dict[str, bool]:
     return {"artifacts": safe(_artifacts_available), "agents": safe(get_agent_profiles_enabled)}
 
 
-def _memory_review_roles(user: dict[str, Any]) -> dict[str, bool]:
+def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
     from app.switches import switch_value
-    from src.corporate_memory.curation import memory_reviewer_visible, metric_owner_scope
+    from src.corporate_memory.curation import (
+        curated_domain_ids,
+        curator_tools_on,
+        memory_reviewer_visible,
+        metric_owner_scope,
+    )
 
-    roles = {"curator": memory_reviewer_visible(user), "metric_owner": bool(metric_owner_scope(user))}
+    roles: dict[str, Any] = {"curator": memory_reviewer_visible(user), "metric_owner": bool(metric_owner_scope(user))}
     if switch_value("improvement_five_tabs"):
         roles["five_tabs"] = True
     if switch_value("review_status_column"):
         roles["review_status"] = True
+    if curator_tools_on():
+        curated = curated_domain_ids(user)
+        roles = {**roles, "curator_tools": True, "curated_domain_ids": sorted(curated or [])}
     return {**roles, "topic_findings": True} if _topic_findings_available() else roles
 
 

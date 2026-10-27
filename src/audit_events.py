@@ -2520,6 +2520,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A reviewer rewrote the statement of a waiting memory proposal; its drafted checks were retired and queued again.",
     ),
+    "memory.proposal_cosign": AuditEvent(
+        "memory.proposal_cosign",
+        "mutation",
+        "A domain curator co-signed a waiting memory proposal that names several domains, recording that it looks "
+        "right for one domain they curate; an admin still decides it.",
+    ),
     "memory.proposals_merged": AuditEvent(
         "memory.proposals_merged",
         "mutation",
@@ -3662,6 +3668,11 @@ CATALOG: dict[str, AuditEvent] = {
         "A person approved or rejected one proposed outside action of a workflow run, as the named approver, "
         "the owner or an active deputy; the content is identified by its hash, never recorded.",
     ),
+    "workflow.task.answer": AuditEvent(
+        "workflow.task.answer",
+        "mutation",
+        "A person answered a workflow step that was given to them by name; the answer is never recorded.",
+    ),
     "workflow.activate": AuditEvent(
         "workflow.activate",
         "mutation",
@@ -3971,6 +3982,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "telemetry.quiet.read": AuditEvent(
         "telemetry.quiet.read", "read", "An admin listed the people whose session telemetry went quiet."
+    ),
+    "telemetry.health.read": AuditEvent(
+        "telemetry.health.read", "read", "An admin read the session telemetry health: refused requests, headroom, report freshness and coverage."
     ),
     "telemetry.identity.assign": AuditEvent(
         "telemetry.identity.assign", "mutation", "An admin assigned a client identity to an account."

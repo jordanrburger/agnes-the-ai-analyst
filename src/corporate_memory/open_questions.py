@@ -422,6 +422,15 @@ def list_open_questions(*, include_decided: bool, limit: int) -> list[OpenQuesti
     return groups[:limit]
 
 
+def list_domain_questions(domain_ids: set[str] | None, *, limit: int) -> list[OpenQuestion]:
+    groups = [
+        g
+        for g in _all_groups()
+        if g.status == QUESTION_OPEN and g.domain_id and (domain_ids is None or g.domain_id in domain_ids)
+    ]
+    return groups[:limit]
+
+
 def count_open_questions() -> int:
     return sum(1 for g in _all_groups() if g.status == QUESTION_OPEN)
 

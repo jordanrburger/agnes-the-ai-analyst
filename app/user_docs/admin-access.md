@@ -162,7 +162,14 @@ ID or an email), attach an access policy to the table.
   including someone who should see nothing. For a live BigQuery table,
   turning on `access_policies.native_preview_enabled` in [Instance
   settings](/admin/server-config) runs the preview in BigQuery itself,
-  within a size cap checked before it runs, and reports what it cost.
+  within a size cap checked before it runs, and reports what it cost. The
+  row counts per person or group always come back. Sample rows come from a
+  small sample of the table, or from a few random days when the table is a
+  view over date-partitioned data; when no sample fits the cap, the preview
+  says why and shows the counts alone. A policy that decides only by group,
+  email or user ID shows a verdict instead: each person sees every row or
+  none. On a table that requires a partition filter, rows with no partition
+  value are left out of the counts, and the preview says so.
 - **People are told.** Anyone who queries a policied table is told they are
   seeing a filtered slice, so they don't mistake it for the whole table.
 - **Admins are not filtered** when they use the browser. An admin's own CLI

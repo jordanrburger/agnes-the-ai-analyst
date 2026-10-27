@@ -345,6 +345,7 @@ _OUTCOMES: dict[str, dict[str, Callable[[str | None], str]]] = {
     },
     "issue_reports": {
         "resolved": lambda actor: _by("Resolved", actor),
+        "linked": lambda actor: "Sent to the support tracker",
     },
     "semantic_findings": {
         "applied": lambda actor: _by("Approved", actor),
@@ -554,11 +555,16 @@ def _run_queue(
     recipient_ids: list[str],
     last: int,
     rolled_out: bool,
-) -> int:
+    recheck: Callable[[], dict[str, Any]],
+) -> int | str:
     waiting_ids = items.waiting_ids(queue_key)
     if resolved is None and waiting_ids:
-        _reset_queue(inbox, state, queue_key)
-        return 0
+        resolved = recheck().get(queue_key)
+        if resolved is None:
+            _reset_queue(inbox, state, queue_key)
+            return 0
+        if resolved.failed:
+            return "unchecked"
     event_key = queue_event_key(queue_key)
     if not waiting_ids:
         inbox.resolve(event_key, "Queue cleared")
@@ -659,13 +665,24 @@ def run_admin_queue_notifications(payload: dict | None = None) -> dict[str, Any]
             return {"status": "skipped", "reason": "already_running"}
         owners = _run_owner_notifications()
         recipient_ids = [r["id"] for r in admin_recipients()]
+        curators = _run_curator_notifications(set(recipient_ids))
         if not recipient_ids:
             logger.warning("admin-queue-notifications: no admin recipients found, leaving every row as it is")
-            return {"status": "skipped", "reason": "no_admin_recipients", "metric_owners": owners}
+            return {
+                "status": "skipped",
+                "reason": "no_admin_recipients",
+                "metric_owners": owners,
+                "curators": curators,
+            }
         items = admin_queue_items_repo()
         previous = state.counts()
         rolled_out = set(state.cutoffs())
-        waiting = {r.key: r for r in resolve_waiting_decisions()}
+
+        def decisions() -> dict[str, Any]:
+            return {r.key: r for r in resolve_waiting_decisions()}
+
+        waiting = decisions()
+        rechecked = functools.cache(decisions)
         report: dict[str, Any] = {}
         for queue_key in _decision_queue_keys():
             resolved = waiting.get(queue_key)
@@ -682,6 +699,7 @@ def run_admin_queue_notifications(payload: dict | None = None) -> dict[str, Any]
                     recipient_ids,
                     previous.get(queue_key, 0),
                     queue_key in rolled_out,
+                    rechecked,
                 )
             except Exception:
                 logger.exception("admin-queue-notifications: queue %s could not be updated", queue_key)
@@ -694,7 +712,13 @@ def run_admin_queue_notifications(payload: dict | None = None) -> dict[str, Any]
             except Exception:
                 logger.exception("admin-queue-notifications: queue %s could not be updated", queue_key)
                 report[queue_key] = "failed"
-        return {"status": "ok", "recipients": len(recipient_ids), "queues": report, "metric_owners": owners}
+        return {
+            "status": "ok",
+            "recipients": len(recipient_ids),
+            "queues": report,
+            "metric_owners": owners,
+            "curators": curators,
+        }
 
 
 def _run_owner_notifications() -> dict[str, Any]:
@@ -704,6 +728,16 @@ def _run_owner_notifications() -> dict[str, Any]:
         return run_metric_owner_notifications()
     except Exception:
         logger.exception("admin-queue-notifications: metric owner items could not be updated")
+        return {"status": "failed"}
+
+
+def _run_curator_notifications(admin_ids: set[str]) -> dict[str, Any]:
+    from app.services.curator_notify import run_curator_notifications
+
+    try:
+        return run_curator_notifications(admin_ids)
+    except Exception:
+        logger.exception("admin-queue-notifications: curator items could not be updated")
         return {"status": "failed"}
 
 
@@ -730,6 +764,14 @@ def request_refresh() -> None:
 def refresh_waiting_counts() -> None:
     invalidate_counts()
     request_refresh()
+
+
+def request_linked_report_refresh() -> None:
+    from app.switches import switch_value
+    from src.repositories import use_pg
+
+    if use_pg() and switch_value("admin_queue_skips_linked_reports"):
+        request_refresh()
 
 
 def refreshes_admin_queue(func: _F) -> _F:

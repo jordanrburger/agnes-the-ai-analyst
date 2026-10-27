@@ -221,25 +221,24 @@ def _resolve_studio_suggestions() -> Optional[Signal]:
 
 def _resolve_issue_reports() -> Optional[Signal]:
     from app.switches import switch_value
-    from src.models.issue_reports import ISSUE_STATUS_ACTIVE
-    from src.repositories import issue_reports_repo, use_pg
+    from src.repositories import use_pg
 
     if not use_pg() or not switch_value("issue_reports"):
         return None
-    total = issue_reports_repo().count_all(status=ISSUE_STATUS_ACTIVE)
+    total = _waiting_count("issue_reports")
     if not total:
         return None
     return Signal(
         count=total,
         href="/admin/issues",
-        blurb=f"issue {_plural(total, 'report is', 'reports are')} open.",
+        blurb=f"issue {_plural(total, 'report waits', 'reports wait')} for an admin.",
     )
 
 
 def _waiting_count(queue_key: str) -> int:
     from src.repositories import admin_queue_items_repo
 
-    return len(admin_queue_items_repo().waiting_ids(queue_key))
+    return admin_queue_items_repo().waiting_count(queue_key)
 
 
 def _resolve_semantic_findings() -> Optional[Signal]:

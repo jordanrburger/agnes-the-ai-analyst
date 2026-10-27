@@ -54,6 +54,8 @@ const KINDS: Record<string, KindStyle> = {
   template_shared_with_you: { label: 'Template sharing', glyph: 'agent', tone: 'agent' },
   memory_auto_default: { label: 'What Agnes remembers', glyph: 'memory', tone: 'memory' },
   memory_capture: { label: 'What Agnes remembers', glyph: 'memory', tone: 'memory' },
+  memory_curator: { label: 'Memory review', glyph: 'memory', tone: 'memory' },
+  memory_curator_role: { label: 'Memory review', glyph: 'memory', tone: 'memory' },
 }
 
 const ADMIN_QUEUES: Record<string, KindStyle> = {
