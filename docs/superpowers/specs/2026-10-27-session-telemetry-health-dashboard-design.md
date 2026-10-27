@@ -69,7 +69,7 @@ A refused request is not always a lost batch. Since #5695 a busy answer is retri
 The OTLP receiver (`app/api/otlp.py`) records each answered request in in-memory counters per process, keyed by `(minute, signal, outcome)`. It also keeps per-minute sums for slot wait time, ingest time and slot busy time, and their maxima. A background task in each process writes the counters to a Postgres table every few seconds, keyed by `(minute, replica, signal, outcome)`. A process that dies loses at most the counters of its last flush interval. The page states this.
 
 The write is idempotent:
-- A row belongs to exactly one process (`replica` is per process), so the process writes the minute's running total as an absolute value, never an increment.
+- A row belongs to exactly one process lifetime: `replica` is the host and process id plus an id drawn at random when the process starts. A restarted container can reuse its hostname and pid, so those two alone would let a new process overwrite the minute its predecessor wrote. The process writes the minute's running total as an absolute value, never an increment.
 - It keeps each minute in memory until the minute has closed and been written once more after closing.
 - A flush whose commit succeeded but whose caller saw an error (a connection dropped after `COMMIT`) is then simply written again with the same values, instead of being counted twice. Every per-minute table that more than one process writes to (rejected tokens included) has `replica` in its key for the same reason.
 
@@ -101,7 +101,7 @@ Why today's stored numbers look full of holes even on good days:
 
 The signal: record, for every received Claude Code log record **of any kind**, its session id and `event.sequence`, before the mapping drops anything.
 - Within one session, split the numbers into runs wherever the number goes backwards while time moves on (a `--resume`).
-- Subagent events carry the parent session's id in the captured sessions: the `claude_rich` fixture numbers its subagent's events contiguously inside the parent session. If a Claude Code version sends a subagent's events under a session id of their own, the shared counter shows gaps in both sessions. The builder checks this against the client versions in use. Where the missing numbers of one session appear in another session of the same identity in the same window, they are counted as moved, not lost.
+- Subagent events carry the parent session's id in the captured sessions: the `claude_rich` fixture numbers its subagent's events contiguously inside the parent session. If a Claude Code version sends a subagent's events under a session id of their own, the shared counter shows gaps in both sessions. The builder checks this against the client versions in use. A gap is never explained away by matching numbers in another session, because two processes of one person count independently and their numbers coincide. Sessions from a client version known to split its subagents into their own session ids are marked "cannot be checked" instead.
 - Within a run, numbers missing between the lowest and the highest received number are lost events. This catches loss anywhere between the client and the database, including batches the client dropped and never sent.
 - The ledger cannot see this. It is the one signal that turns "nothing was refused" into "nothing is missing".
 
