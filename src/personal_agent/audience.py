@@ -68,6 +68,10 @@ def _service_account(user_id: str) -> bool:
 def audience_decision(user_id: str) -> tuple[bool, str | None]:
     if not feature_enabled():
         return False, SWITCH_OFF
+    return in_audience(user_id)
+
+
+def in_audience(user_id: str) -> tuple[bool, str | None]:
     if _service_account(user_id):
         return False, SERVICE_ACCOUNT
     rule = audience_filter()

@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 #: `DELETE /api/v1/agents/{id}` answers for the seeded agent.
 REASON_NOT_OWNER = "not_owner"
 REASON_DEFAULT_AGENT_UNDELETABLE = "default_agent_undeletable"
+REASON_CHIEF_OF_STAFF_UNDELETABLE = "chief_of_staff_undeletable"
 
 
 def builder_path(agent_id: str) -> str:
@@ -291,9 +292,13 @@ def build_agent_card(row: dict[str, Any], auth: AuthContext, shared: dict[str, A
                 interactive=interactive,
             ),
             "delete": _control(
-                allowed=owns and not row.get("is_default"),
+                allowed=owns and not row.get("is_default") and not row.get("personal_agent"),
                 reason=(
-                    REASON_DEFAULT_AGENT_UNDELETABLE if row.get("is_default") else (None if owns else REASON_NOT_OWNER)
+                    REASON_DEFAULT_AGENT_UNDELETABLE
+                    if row.get("is_default")
+                    else REASON_CHIEF_OF_STAFF_UNDELETABLE
+                    if row.get("personal_agent")
+                    else (None if owns else REASON_NOT_OWNER)
                 ),
                 agent_id=agent_id,
                 interactive=interactive,

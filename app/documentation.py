@@ -156,6 +156,12 @@ def _gate_chat_channels() -> bool:
     return _gate_agent_profiles() and channels_enabled()
 
 
+def _gate_chief_of_staff() -> bool:
+    from src.chief_of_staff.provisioning import enabled
+
+    return _gate_agent_profiles() and enabled()
+
+
 def _gate_agent_panel() -> bool:
     from app.instance_config import get_agent_profiles_enabled
     from app.switches import switch_value
@@ -284,6 +290,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "autonomous_agent": _gate_autonomous_agent,
     "chat_channels": _gate_chat_channels,
     "agent_panel": _gate_agent_panel,
+    "chief_of_staff": _gate_chief_of_staff,
     "standing_instructions": _gate_standing_instructions,
     "agent_instruction_history": _gate_agent_instruction_history,
     "corporate_memory_v2": _gate_corporate_memory_v2,

@@ -59,6 +59,7 @@ class PersonalAgent(Base):
     checkpoint_position: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=sql_text("0"))
     paused_reason: Mapped[str | None] = mapped_column(String, nullable=True)
     budget_notice_period: Mapped[str | None] = mapped_column(String, nullable=True)
+    about: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=_NOW)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=_NOW)
 

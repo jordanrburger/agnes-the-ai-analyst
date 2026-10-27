@@ -3559,6 +3559,16 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.follow.remove": AuditEvent(
         "artifact.follow.remove", "mutation", "A user unfollowed an artifact, cancelling its undelivered events."
     ),
+    "chief_of_staff.bound": AuditEvent(
+        "chief_of_staff.bound",
+        "mutation",
+        "Agnes made a person's Chief of Staff and bound it to them as their personal agent.",
+    ),
+    "chief_of_staff.about.update": AuditEvent(
+        "chief_of_staff.about.update",
+        "mutation",
+        "A person replaced the About section of their Chief of Staff (the text is not recorded).",
+    ),
     "personal_agent.settings.update": AuditEvent(
         "personal_agent.settings.update",
         "mutation",

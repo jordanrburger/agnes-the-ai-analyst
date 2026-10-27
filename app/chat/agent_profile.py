@@ -891,6 +891,12 @@ def _tone_and_greeting(agent_row: dict, surface: Surface) -> str:
     return out
 
 
+def _chief_of_staff_owner_section(agent_row: dict) -> str:
+    from src.chief_of_staff.provisioning import owner_section
+
+    return owner_section(agent_row)
+
+
 def build_profile(
     agent_row: dict,
     *,
@@ -955,6 +961,7 @@ def build_profile(
     # keeps the full workspace prompt, which a tone line cannot replace.
     if not system_prompt:
         return None
+    system_prompt = _chief_of_staff_owner_section(agent_row) + system_prompt
     slug = agent_row.get("slug") or agent_row.get("id") or "agent"
     claude_md = system_prompt + _tone_and_greeting(agent_row, surface) + DATA_ACCESS_RAILS
     claude_md += WRITING_LOCALE_RAILS
@@ -1108,5 +1115,3 @@ def active_memories_for_readers(agent_row: dict, reader_ids: list[str], *, share
     agent_id = str(agent_row["id"])
     reader = MemoryReader.agent_shared(agent_id) if shared_only else MemoryReader.agent_run(agent_id, reader_ids)
     return readable_agent_memories(reader_scopes(reader_ids), memory_notes_repo().list_active(reader=reader))
-
-

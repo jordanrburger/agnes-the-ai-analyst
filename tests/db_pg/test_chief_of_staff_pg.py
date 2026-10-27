@@ -1,0 +1,80 @@
+from __future__ import annotations
+
+import pytest
+
+from tests.db_pg.test_agent_share_approval_pg import _auth, _make_owner_and_group, _pg_client
+
+pytestmark = pytest.mark.pg_only
+
+
+def _switches(monkeypatch, *on: str) -> None:
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name in on else real(name))
+
+
+def test_off_answers_disabled(tmp_path, monkeypatch, pg_engine):
+    client, _ = _pg_client(tmp_path, monkeypatch, pg_engine)
+    tokens = _make_owner_and_group()
+    resp = client.get("/api/v1/me/chief-of-staff", headers=_auth(tokens["owner_token"]))
+    assert resp.status_code == 404
+    assert resp.json()["detail"]["code"] == "chief_of_staff_disabled"
+
+
+def test_artifact_agent_becomes_the_undeletable_chief_of_staff(tmp_path, monkeypatch, pg_engine):
+    _switches(monkeypatch, "personal_artifact_agent", "chief_of_staff")
+    client, _ = _pg_client(tmp_path, monkeypatch, pg_engine)
+    tokens = _make_owner_and_group()
+    from app.chat.agent_profile import build_profile
+    from src.chief_of_staff.provisioning import NAME, instructions
+    from src.personal_agent.provisioning import ensure_personal_agent
+    from src.repositories import agents_repo
+
+    artifact = ensure_personal_agent("owner1")
+    headers = _auth(tokens["owner_token"])
+
+    mine = client.get("/api/v1/me/chief-of-staff", headers=headers)
+    assert mine.status_code == 200, mine.text
+    assert mine.json()["id"] == artifact["agent_id"]
+    agent = agents_repo().get_by_id(artifact["agent_id"])
+    assert agent["name"] == NAME
+    assert agent["system_prompt"] == instructions()
+    assert agent["memory_write_mode"] == "propose"
+    assert client.get("/api/v1/me/chief-of-staff", headers=headers).json()["id"] == artifact["agent_id"]
+
+    about = client.put("/api/v1/me/chief-of-staff/about", headers=headers, json={"about": "I lead the data team."})
+    assert about.status_code == 200, about.text
+    assert about.json()["about"] == "I lead the data team."
+    profile = build_profile(agents_repo().get_by_id(artifact["agent_id"]), surface="web")
+    assert profile is not None
+    assert "You are the Chief of Staff of Owner (owner@test.com)" in profile.claude_md
+    assert "I lead the data team." in profile.claude_md
+
+    listed = client.get("/api/v1/agents", headers=headers).json()["data"]
+    row = next(r for r in listed if r["id"] == artifact["agent_id"])
+    assert row["personal_agent"] is True
+    assert row["card"]["management"]["delete"]["available"] is False
+
+    refused = client.delete(f"/api/v1/agents/{artifact['agent_id']}", headers=headers)
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["code"] == "chief_of_staff_undeletable"
+
+
+def test_new_person_gets_one_and_the_audience_decides(tmp_path, monkeypatch, pg_engine):
+    _switches(monkeypatch, "chief_of_staff")
+    client, _ = _pg_client(tmp_path, monkeypatch, pg_engine)
+    tokens = _make_owner_and_group(group_name="no-cos")
+    from src.personal_agent import audience
+    from src.repositories import personal_agents_repo
+
+    mine = client.get("/api/v1/me/chief-of-staff", headers=_auth(tokens["grantee_token"]))
+    assert mine.status_code == 200, mine.text
+    assert mine.json()["slug"] == "chief-of-staff"
+    assert personal_agents_repo().get("grantee1")["agent_id"] == mine.json()["id"]
+
+    real = audience.setting
+    monkeypatch.setattr(audience, "setting", lambda key: ["no-cos"] if key == "exclude_groups" else real(key))
+    excluded = client.get("/api/v1/me/chief-of-staff", headers=_auth(tokens["owner_token"]))
+    assert excluded.status_code == 409
+    assert excluded.json()["detail"]["code"] == "chief_of_staff_not_available"

@@ -2109,6 +2109,30 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chief_of_staff",
+        purpose="rollout",
+        issue=5720,
+        introduced="2026-10-27",
+        config_keys=("features", "chief_of_staff_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Chief of Staff: every person gets one personal agent, bound to them, that works with their own "
+            "context, connections and memory. It is made when they sign in or first ask for it "
+            "(`GET /api/v1/me/chief-of-staff`); a person whose personal agent is the artifact agent keeps that "
+            "agent, upgraded in place, so artifact updates still reach it. The `personal_agent` settings "
+            "`include_groups` and `exclude_groups` decide who gets one. It cannot be deleted, people land on it "
+            "after sign-in unless the operator set a home route, and it answers `agnes ask`, `agnes chat` and "
+            "`agnes agent ask` without an agent name and the MCP tool `agent_ask` without a slug. Off (the "
+            "default): nobody gets one and its routes answer `404 chief_of_staff_disabled`. Postgres only. Read "
+            "on every request."
+        ),
+    ),
+    Switch(
         name="personal_agent_digest",
         purpose="kill",
         config_keys=("features", "personal_agent_digest_enabled"),

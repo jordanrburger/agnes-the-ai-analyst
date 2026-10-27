@@ -444,8 +444,12 @@ A person's own interest in an Artifact, created by interacting with it (creating
 _Avoid_: Subscribe, bookmark
 
 **Personal agent**:
-The agent profile each person owns for watching their own Artifact events: it is provisioned when they first follow something, can never be shared, and tells them in Agnes only when a change matters to them. An admin may offer it to members of some groups only. Not the person's default agent, and not a Watch, which only delivers.
+The one agent profile bound to each person. It watches their own Artifact events and tells them in Agnes only when a change matters to them; where the instance gives everyone a Chief of Staff, it is that Chief of Staff. It is provisioned when they first follow something (or, with the Chief of Staff, when they sign in) and can never be shared. An admin may offer it to members of some groups only. Not the person's default agent, and not a Watch, which only delivers.
 _Avoid_: Assistant, bot, notifier
+
+**Chief of Staff**:
+A person's Personal agent where the instance gives one to everyone: it works for that person with their own context, connections and memory, reads an About section the person writes at the start of every conversation, cannot be deleted by them, answers `agnes ask` and `agnes chat` without an agent name, and is where they land after signing in. It keeps the Personal agent's artifact work. Not an agent someone builds or shares, and not the default agent of the plain chat.
+_Avoid_: Executive assistant, CoS (in text people read)
 
 **Wake**:
 One autonomous run of a Personal agent over a batch of the person's Artifact events, in a worker job with no session. It ends in a recorded disposition for every event, never in a chat transcript. Not a chat turn or a scheduled run.

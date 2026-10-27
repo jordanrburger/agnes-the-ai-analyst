@@ -506,6 +506,7 @@ def _serialize(
     personal_modes: dict[str, str] | None = None,
     caller_is_admin: bool | None = None,
     index_only: bool = False,
+    personal_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     """Wire shape for one agent row.
 
@@ -560,6 +561,9 @@ def _serialize(
         out["voice_enabled"] = str(out.get("id") or "") in voice_enabled_ids
     else:
         out["voice_enabled"] = _voice_enabled(str(out.get("id") or ""))
+    if personal_ids is None:
+        personal_ids = _chief_of_staff_ids([out])
+    out["personal_agent"] = str(out.get("id") or "") in personal_ids
     modes_by_agent = sign_in_modes if sign_in_modes is not None else _sign_in_modes_by_agent([out["id"]])
     out["sign_in_modes"] = modes_by_agent.get(out["id"], {})
     policies_by_agent = action_policies if action_policies is not None else _action_policies_by_agent([out["id"]])
@@ -827,6 +831,15 @@ def _personal_modes(rows: list[dict[str, Any]]) -> dict[str, str]:
     from app.chat.user_memory import personal_modes
 
     return personal_modes(owners)
+
+
+def _chief_of_staff_ids(rows: list[dict[str, Any]]) -> set[str]:
+    from src.chief_of_staff.provisioning import enabled
+    from src.personal_agent.provisioning import personal_agent_ids
+
+    if not rows or not enabled():
+        return set()
+    return personal_agent_ids([str(r["id"]) for r in rows])
 
 
 def _sign_in_modes_by_agent(agent_ids: list[str]) -> dict[str, dict[str, str]]:
@@ -1352,6 +1365,7 @@ def _agent_rows_in_request(user: dict, runnable: bool, index_only: bool = False)
         )
     )
     personal_modes = _personal_modes(rows)
+    personal_ids = _chief_of_staff_ids(rows)
     _lap("rows_sharepoint_personal")
     data = [
         _serialize(
@@ -1372,6 +1386,7 @@ def _agent_rows_in_request(user: dict, runnable: bool, index_only: bool = False)
             with_toolset=False,
             caller_is_admin=caller_is_admin,
             index_only=index_only,
+            personal_ids=personal_ids,
         )
         for r in rows
     ]
@@ -1427,6 +1442,10 @@ class AgentIndexRow(BaseModel):
     editable: bool = False
     deletable: bool = False
     voice_enabled: bool = False
+    personal_agent: bool = Field(
+        default=False,
+        description="The agent is its owner's Chief of Staff: the one personal agent bound to them.",
+    )
     updated_at: str | None = None
     counts: AgentIndexCounts
     ownership: AgentIndexOwnership
@@ -1505,6 +1524,7 @@ def _index_row(
         editable=bool((management.get("edit") or {}).get("available")),
         deletable=bool((management.get("delete") or {}).get("available")),
         voice_enabled=bool(d.get("voice_enabled")),
+        personal_agent=bool(d.get("personal_agent")),
         updated_at=str(d["updated_at"]) if d.get("updated_at") else None,
         counts=AgentIndexCounts(
             **{
@@ -2347,6 +2367,10 @@ async def delete_agent(
     row = _load_agent(agent_id, user, conn, require_owner=True)
     if row.get("is_default"):
         raise _err(400, "default_agent_undeletable", "the default agent cannot be deleted")
+    from src.chief_of_staff.provisioning import UNDELETABLE_CODE, is_chief_of_staff
+
+    if is_chief_of_staff(row):
+        raise _err(409, UNDELETABLE_CODE, "your Chief of Staff is your personal agent and cannot be deleted")
 
     agents_repo().soft_delete(agent_id)
     from app.services.agent_share_notify import sync_owner_declines
@@ -2958,6 +2982,12 @@ async def list_agent_memories(
     viewing_as = is_view_as(user)
     if agent.get("is_default") and (viewing_as or str(agent["owner_user_id"]) != str(user["id"])):
         raise _err(404, "agent_not_found", "Agent not found")
+    return owner_notebook(agent, user, status, viewing_as=viewing_as)
+
+
+def owner_notebook(
+    agent: dict[str, Any], user: dict[str, Any], status: str | None, *, viewing_as: bool = False
+) -> dict[str, Any]:
     reader = MemoryReader.agent_shared(str(agent["id"])) if viewing_as else _notebook_reader(agent, user)
     rows = readable_agent_memories(
         [read_scope_for_request(user)], memory_notes_repo().list(reader=reader, status=status)
@@ -2979,13 +3009,17 @@ async def create_agent_memory(
 ):
     """Add a note to an agent's notebook as its owner. It is active at once."""
     agent = _load_agent(agent_id, user, conn, require_owner=True)
-    _refuse_note_text(payload.content)
+    return add_owner_note(agent, user, payload.content)
+
+
+def add_owner_note(agent: dict[str, Any], user: dict[str, Any], content: str) -> dict[str, Any]:
+    _refuse_note_text(content)
     memory_id = str(uuid.uuid4())
     reader = _notebook_reader(agent, user)
     memory_notes_repo().create(
         id=memory_id,
         scope=notebook_scope(agent, str(user["id"])),
-        content=payload.content,
+        content=content,
         status="active",
         created_by=user["id"],
         reader=reader,
@@ -2994,7 +3028,7 @@ async def create_agent_memory(
     from src.sharepoint_access.dependencies import SubjectKind, record
 
     record(SubjectKind.AGENT_MEMORY, memory_id, [])
-    _audit(user["id"], "agent.memory.create", memory_id, {"agent_id": agent_id, "content_length": len(payload.content)})
+    _audit(user["id"], "agent.memory.create", memory_id, {"agent_id": str(agent["id"]), "content_length": len(content)})
     row = memory_notes_repo().get(memory_id, reader=reader)
     return _serialize_memory(row, _in_budget_ids(agent, reader))
 

@@ -265,6 +265,12 @@ def _company_decisions_enabled() -> bool:
         return False
 
 
+def _chief_of_staff_enabled() -> bool:
+    from src.chief_of_staff.provisioning import enabled
+
+    return enabled()
+
+
 def _graph_enabled() -> bool:
     """True iff this instance has the `graph` feature switched on.
 
@@ -480,6 +486,7 @@ def build_claude_md_context(
             "cache_ttl_hours": DEFAULT_TTL_SECONDS // 3600,
         },
         "graph": {"enabled": graph_enabled and _graph_enabled()},
+        "chief_of_staff": {"enabled": _chief_of_staff_enabled()},
         "collections": _collections_for_user(conn, user=user),
         "marketplaces": _marketplaces_for_user(conn, user),
         "user": {

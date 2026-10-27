@@ -135,16 +135,25 @@ class _ChatGroup(TyperGroup):
             else:
                 sid, rest = args[0][len("--session=") :], args[1:]
             return super().parse_args(ctx, ["_repl", "--session", sid, *rest])
-        if args and args[0] not in self.commands and not args[0].startswith("-"):
+        if (
+            not args
+            or args[0].split("=", 1)[0] in _CHIEF_OF_STAFF_OPTIONS
+            or (args[0] not in self.commands and not args[0].startswith("-"))
+        ):
             args = ["_repl", *args]
         return super().parse_args(ctx, args)
+
+
+_CHIEF_OF_STAFF_OPTIONS = frozenset({"--once", "--json", "--jsonl", "--protocol", "--new"})
 
 
 chat_app = typer.Typer(
     cls=_ChatGroup,
     help="Streaming terminal chat with a composed agent, plus the skills/commands catalog.",
     epilog=(
-        'Usage: agnes chat <slug> [--once "<prompt>" [--json]]\n\n'
+        'Usage: agnes chat [<slug>] [--once "<prompt>" [--json]]\n\n'
+        "Without <slug>, agnes chat talks to your Chief of Staff, the personal "
+        "agent bound to you.\n\n"
         "Starts an interactive REPL against agent <slug> over its streaming "
         "session API; --once sends one prompt non-interactively (scriptable) "
         "and exits. If <slug> collides with a subcommand name (e.g. an agent "
@@ -2252,9 +2261,13 @@ def _repl(
             raise typer.Exit(2)
         session = _resolve_topic_session(slug, topic)
         slug = None
-    if (slug is None) == (session is None):
+    if slug is not None and session is not None:
         typer.echo("Error: give exactly one of an agent slug or --session <id>.", err=True)
         raise typer.Exit(2)
+    if slug is None and session is None:
+        from cli.lib.chief_of_staff import chief_of_staff_slug
+
+        slug = chief_of_staff_slug()
     if jsonl and (once is not None or as_json):
         typer.echo("Error: --jsonl cannot be combined with --once or --json.", err=True)
         raise typer.Exit(2)

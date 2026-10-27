@@ -99,6 +99,7 @@ if sys.platform == "win32":
 
 from cli.commands.admin import admin_app
 from cli.commands.agent import agent_app
+from cli.commands.agent import ask as ask_command
 from cli.commands.artifact import artifact_app
 from cli.commands.workflow import workflow_app
 from cli.commands import workflow_runs as _workflow_runs  # noqa: F401
@@ -111,6 +112,7 @@ from cli.commands.certified_query import certified_query_app
 from cli.commands.changelog import changelog_app
 from cli.commands.version import version_app
 from cli.commands.chat import chat_app
+from cli.commands.chief_of_staff import cos_app
 from cli.commands.channel import channel_app
 from cli.commands.collections import collections_app
 from cli.commands.config import config_app
@@ -634,7 +636,9 @@ app.add_typer(attachment_app, name="attachment", rich_help_panel=_PANEL_SEMANTIC
 app.add_typer(skills_app, name="skills", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 
 # --- Agents & Tools ---
+app.command("ask", rich_help_panel=_PANEL_AGENTS_TOOLS)(ask_command)
 app.add_typer(chat_app, name="chat", rich_help_panel=_PANEL_AGENTS_TOOLS)
+app.add_typer(cos_app, name="cos", rich_help_panel=_PANEL_AGENTS_TOOLS)
 app.add_typer(channel_app, name="channel", rich_help_panel=_PANEL_AGENTS_TOOLS)
 app.add_typer(agent_app, name="agent", rich_help_panel=_PANEL_AGENTS_TOOLS)
 app.add_typer(wallet_app, name="wallet", rich_help_panel=_PANEL_AGENTS_TOOLS)
