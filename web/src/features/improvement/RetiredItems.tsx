@@ -1,5 +1,6 @@
 import { Fragment } from 'react'
 import { AppLink } from '../../patterns'
+import { HIDDEN_ITEM } from './effects'
 import { itemPath } from './paths'
 import type { ProposalSummary } from './types'
 
@@ -14,7 +15,7 @@ export function RetiredItems({ items }: { items: readonly RetiredItem[] }) {
           {item.id && item.title ? (
             <AppLink href={itemPath(item.id)}>{item.title}</AppLink>
           ) : (
-            'an item outside your domains'
+            HIDDEN_ITEM
           )}
         </Fragment>
       ))}

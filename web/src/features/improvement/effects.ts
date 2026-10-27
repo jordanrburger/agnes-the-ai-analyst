@@ -5,7 +5,7 @@ type RetiredItem = Effects['retires'][number]
 type WithEffects = Pick<ProposalSummary, 'effects'>
 type EditableProposal = Pick<ProposalSummary, 'effects' | 'statement' | 'target_kind'>
 
-const HIDDEN_ITEM = 'an item outside your domains'
+export const HIDDEN_ITEM = 'an item outside your domains'
 
 const words = (text: string): string => text.split(/\s+/).filter(Boolean).join(' ')
 
