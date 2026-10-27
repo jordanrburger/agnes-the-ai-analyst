@@ -384,6 +384,20 @@ def test_document_mode_preview_gate_and_file_grants(world, reader):
     assert preview(f.up_in) == 200
 
 
+@pytest.mark.parametrize("reader", ("collection_reader", "stack_admin"))
+def test_document_mode_file_actions_refuse_an_unreadable_file(world, reader):
+    _set_read_model(world.tmp_path, "document")
+    unreadable = f"/api/collections/{world.col_sp}/files/{world.files.sp1}"
+
+    assert _call(world, reader, "POST", f"{unreadable}/reingest")[0] == 404
+    assert _call(world, reader, "POST", f"{unreadable}/move", {"target_collection_id": world.col_other})[0] == 404
+    assert _call(world, reader, "DELETE", unreadable)[0] == 404
+    assert _collection_summary(world, "session_admin")[0] == 5
+
+    readable = f"/api/collections/{world.col_sp}/files/{world.files.up_in}"
+    assert _call(world, reader, "DELETE", readable)[0] == 204
+
+
 def test_document_mode_file_grantee_reaches_only_the_upload(world):
     _set_read_model(world.tmp_path, "document")
     observed = _observe(world, "file_grantee")
