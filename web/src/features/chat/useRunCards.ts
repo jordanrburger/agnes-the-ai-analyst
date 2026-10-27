@@ -231,7 +231,7 @@ export const useRunCards = ({
         const nodes = document.querySelectorAll<HTMLElement>('[data-run-ids]')
         const node = [...nodes].find((el) => (el.dataset.runIds ?? '').split(' ').includes(target))
         node?.scrollIntoView({
-          block: 'center',
+          block: 'start',
           behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
             ? 'auto'
             : 'smooth',

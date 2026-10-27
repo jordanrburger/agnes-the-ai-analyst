@@ -28,6 +28,7 @@ export function AgentPanel({
   onSelectRun,
   detailRunId = null,
   onDetailRun,
+  onClearRun,
   onDuplicate,
   duplicating = false,
 }: {
@@ -47,6 +48,7 @@ export function AgentPanel({
   onSelectRun: (run: Pick<AgentRun, 'id'>) => void
   detailRunId?: string | null
   onDetailRun: (id: string | null) => void
+  onClearRun?: () => void
   onDuplicate?: () => void
   duplicating?: boolean
 }) {
@@ -114,6 +116,7 @@ export function AgentPanel({
             onSelect={onSelectRun}
             detailId={detailRunId}
             onDetail={onDetailRun}
+            onClearSelected={onClearRun}
             onDuplicate={onDuplicate}
             duplicating={duplicating}
           />

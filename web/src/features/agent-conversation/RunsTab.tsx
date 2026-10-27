@@ -60,6 +60,7 @@ export function RunsTab({
   onSelect,
   detailId,
   onDetail,
+  onClearSelected,
   onDuplicate,
   duplicating = false,
 }: {
@@ -75,6 +76,7 @@ export function RunsTab({
   onSelect: (run: Pick<AgentRun, 'id'>) => void
   detailId: string | null
   onDetail: (id: string | null) => void
+  onClearSelected?: () => void
   onDuplicate?: () => void
   duplicating?: boolean
 }) {
@@ -321,12 +323,13 @@ export function RunsTab({
         {factsId && factsRun.data ? (
           <section aria-label="Selected run">
             <RunDetail
+              key={factsRun.data.id}
               run={factsRun.data}
               schedule={scheduleOf(factsRun.data)}
               owner={owner}
               slug={slug}
               client={client}
-              onBack={() => onDetail(null)}
+              onBack={() => onClearSelected?.()}
               onRunAgain={(s) => runNow.mutate(s)}
               onStop={runStop.enabled ? setStopping : null}
               facts

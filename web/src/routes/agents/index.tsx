@@ -690,6 +690,7 @@ function AgentsRoute() {
       setShownRun((current) => ({ id: runId, n: current?.n ?? 0 }))
       setSearch({ run: runId })
     } else {
+      if (search.run === runId) setSearch({ run: undefined })
       setDetail({ agentId: openAgent.id, runId })
     }
     agentPanel.set(true)
@@ -1270,6 +1271,7 @@ function AgentsRoute() {
         onSelectRun={selectRun}
         detailRunId={detail?.agentId === openAgent.id ? detail.runId : null}
         onDetailRun={(id) => setDetail(id ? { agentId: openAgent.id, runId: id } : null)}
+        onClearRun={() => setSearch({ run: undefined })}
         onDuplicate={() => duplicate.mutate(openAgent)}
         duplicating={duplicate.isPending}
       />

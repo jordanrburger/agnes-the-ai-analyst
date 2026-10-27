@@ -1,7 +1,7 @@
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
-import { ChevronLeftIcon, Maximize2Icon, Minimize2Icon } from '@keboola/design/icons'
+import { ChevronLeftIcon, Maximize2Icon, Minimize2Icon, XIcon } from '@keboola/design/icons'
 import { AppLink, dateTime, Note, relativeAgo, STATUS_WORDS } from '../../patterns'
 import { useAsideWidth } from '../../patterns/AsideWidth'
 import { ProseBlock } from '../../patterns/ProseView'
@@ -75,7 +75,14 @@ export function RunDetail({
   const files = card.data?.files ?? []
   return (
     <div className="agent-panel-run" data-variant={facts ? 'facts' : undefined}>
-      {facts ? null : (
+      {facts ? (
+        <div className="agent-panel-run__bar agent-panel-run__bar--facts">
+          <h3 className="agent-panel-run__title">{runTitle(run, schedule, owner)}</h3>
+          <Button variant="invisible" size="small" onClick={onBack} aria-label="Close run details">
+            <XIcon aria-hidden size={16} />
+          </Button>
+        </div>
+      ) : (
         <div className="agent-panel-run__bar">
           <Button
             variant="invisible"
@@ -103,7 +110,7 @@ export function RunDetail({
           ) : null}
         </div>
       )}
-      <h3 className="agent-panel-run__title">{runTitle(run, schedule, owner)}</h3>
+      {facts ? null : <h3 className="agent-panel-run__title">{runTitle(run, schedule, owner)}</h3>}
       {headline ? <p className="agent-panel-run__headline">{headline}</p> : null}
       {!facts && findings && findings.trim() !== (headline ?? '').trim() ? (
         <div className="agent-panel-run__findings">
@@ -152,7 +159,10 @@ export function RunDetail({
               : []),
           ]}
         >
-          {error?.text ?? 'The conversation below shows where it stopped.'}
+          {error?.text ??
+            (facts
+              ? 'The transcript shows where it stopped.'
+              : 'The conversation below shows where it stopped.')}
           {error && error.raw !== error.text ? (
             <span className="agent-panel-run__raw">{error.raw}</span>
           ) : null}

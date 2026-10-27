@@ -1231,6 +1231,10 @@
 .agent-panel-run[data-variant='facts'] {
   align-items: flex-start;
 }
+.agent-panel-run__bar--facts {
+  align-self: stretch;
+  gap: 8px;
+}
 .agent-panel-run__bar {
   display: flex;
   align-items: center;

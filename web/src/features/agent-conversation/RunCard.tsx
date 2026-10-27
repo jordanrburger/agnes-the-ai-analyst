@@ -1,5 +1,5 @@
 import { Button } from '@keboola/design'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ConfirmAction, Note, ResourceChip, StatusMark, type NoteAction } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
 import { FINISHED_WORD, STATUS_WORDS, type StatusTone } from '../../patterns/statusWords'
@@ -79,6 +79,7 @@ function Runs({
 }
 
 export const LONG_REPORT_CHARS = 600
+const CLAMP_PX = 240
 
 function Findings({
   card,
@@ -95,7 +96,12 @@ function Findings({
   const text = (item.body || item.summary || '').trim()
   const headline = item.headline || item.schedule_name || 'Run finished'
   const shown = text && text !== (item.headline || '').trim()
-  const long = shown && text.length > LONG_REPORT_CHARS
+  const body = useRef<HTMLDivElement>(null)
+  const [height, setHeight] = useState(0)
+  useLayoutEffect(() => {
+    setHeight(body.current?.scrollHeight ?? 0)
+  }, [text])
+  const long = shown && (height > 0 ? height > CLAMP_PX + 24 : text.length > LONG_REPORT_CHARS)
   const [open, setOpen] = useState(false)
   useEffect(() => {
     if (reveal) setOpen(true)
@@ -106,7 +112,11 @@ function Findings({
       <Label tone="found" word={word} rest={sourceText(item, card.now)} />
       <h3 className="run-card__title">{headline}</h3>
       {shown ? (
-        <div className={clamped ? 'run-card__body run-card__body--clamped' : 'run-card__body'}>
+        <div
+          ref={body}
+          className={clamped ? 'run-card__body run-card__body--clamped' : 'run-card__body'}
+          inert={clamped || undefined}
+        >
           <ProseBlock source={text} />
         </div>
       ) : null}

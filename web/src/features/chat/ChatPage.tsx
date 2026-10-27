@@ -412,6 +412,7 @@ export const ChatPage = ({
     },
     [panelAgent],
   )
+  const openRunFacts = useCallback((runId: string) => openRunDetails(runId, true), [openRunDetails])
   const runCards = useRunCards({
     client,
     agentRef: conversationAgent,
@@ -422,7 +423,7 @@ export const ChatPage = ({
       composerContext.setRun({ runId: item.run_id, headline: replyHeadline(item) })
       textareaRef.current?.focus()
     },
-    onDetails: (runId) => openRunDetails(runId, true),
+    onDetails: openRunFacts,
     onMissing: openRunDetails,
     onOpenConversation: onCreated,
   })

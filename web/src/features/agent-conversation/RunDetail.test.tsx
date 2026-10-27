@@ -118,6 +118,7 @@ describe('RunDetail · panel width', () => {
 
 describe('RunDetail · facts beside the chat', () => {
   it('leaves the report to the chat and keeps the transcript folded', async () => {
+    const onBack = vi.fn()
     render(
       <QueryClientProvider client={new QueryClient()}>
         <RunDetail
@@ -126,7 +127,7 @@ describe('RunDetail · facts beside the chat', () => {
           owner="Dana"
           slug="pipeline-digest"
           client={{} as AgentsListApi}
-          onBack={vi.fn()}
+          onBack={onBack}
           onRunAgain={vi.fn()}
           facts
         />
@@ -138,5 +139,7 @@ describe('RunDetail · facts beside the chat', () => {
       'aria-expanded',
       'false',
     )
+    await userEvent.click(screen.getByRole('button', { name: 'Close run details' }))
+    expect(onBack).toHaveBeenCalledOnce()
   })
 })
