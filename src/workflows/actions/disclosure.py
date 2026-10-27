@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from src.workflows import contracts as contract_registry
+from src.workflows import definition_view as view
 from src.workflows.actions.common import Destination
 from src.workflows.actions.errors import ActionBlocked
 from src.workflows.engine.executors import StepContext
@@ -17,16 +18,22 @@ from src.workflows.validator import (
 )
 
 
-def _side(entry: Mapping[str, Any]) -> tuple[Any, Any]:
-    return entry.get("kind"), entry.get("binding") if entry.get("binding") is not None else entry.get("value")
+def _stored_side(entry: Any) -> tuple[Any, Any]:
+    side: Mapping[str, Any] = entry if isinstance(entry, Mapping) else {}
+    return side.get("kind"), side.get("value")
 
 
-def pair_key(pair: Mapping[str, Any]) -> tuple[Any, Any, Any, Any]:
-    raw_source = pair.get("source")
-    raw_destination = pair.get("destination")
-    source: Mapping[str, Any] = raw_source if isinstance(raw_source, Mapping) else {}
-    destination: Mapping[str, Any] = raw_destination if isinstance(raw_destination, Mapping) else {}
-    return (*_side(source), *_side(destination))
+def _resolved_side(definition: Mapping[str, Any], entry: Any) -> tuple[Any, Any]:
+    side: Mapping[str, Any] = entry if isinstance(entry, Mapping) else {}
+    value = side.get("value")
+    if side.get("binding"):
+        found = view.binding_entry(dict(definition), f"$bindings.{side['binding']}")
+        value = found[1] if found else value
+    return side.get("kind"), value
+
+
+def resolved_key(definition: Mapping[str, Any], pair: Mapping[str, Any]) -> tuple[Any, Any, Any, Any]:
+    return (*_resolved_side(definition, pair.get("source")), *_resolved_side(definition, pair.get("destination")))
 
 
 def acknowledged_keys(acknowledgements: Any) -> set[tuple[Any, Any, Any, Any]]:
@@ -37,7 +44,7 @@ def acknowledged_keys(acknowledgements: Any) -> set[tuple[Any, Any, Any, Any]]:
         nested = item.get("pair")
         candidate = nested if isinstance(nested, Mapping) else item
         if "source" in candidate and "destination" in candidate:
-            keys.add(pair_key(candidate))
+            keys.add((*_stored_side(candidate["source"]), *_stored_side(candidate["destination"])))
     return keys
 
 
@@ -130,18 +137,19 @@ def enforce(ctx: StepContext, contract: contract_registry.ActionContract, destin
             "a nested workflow reads a source that cannot be identified, so what this destination may see is unknown",
             code="disclosure_blocked",
         )
-    targets = {(contract.audience_kind, d.binding if d.binding is not None else d.value) for d in destinations}
+    targets = {(contract.audience_kind, d.value) for d in destinations}
     acknowledged = acknowledged_keys(acknowledgements)
     for pair in result.disclosure.get("blocked", []):
-        destination = pair.get("destination") or {}
-        if _side(destination) in targets:
+        if _resolved_side(definition, pair.get("destination")) in targets:
             raise ActionBlocked(
                 "this destination would show data from a source that has no supported disclosure rule",
                 code="disclosure_blocked",
             )
     for pair in result.disclosure.get("acknowledgements_required", []):
-        destination = pair.get("destination") or {}
-        if _side(destination) in targets and pair_key(pair) not in acknowledged:
+        if (
+            _resolved_side(definition, pair.get("destination")) in targets
+            and resolved_key(definition, pair) not in acknowledged
+        ):
             raise ActionBlocked(
                 "the owner has not acknowledged that this destination may see data from the source it reads",
                 code="disclosure_not_acknowledged",

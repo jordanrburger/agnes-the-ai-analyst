@@ -1,13 +1,29 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
 from typing import Any
 
 CALL_TIMEOUT_SECONDS = 60
+TRANSPORT_GRACE_SECONDS = 5
+MAX_IN_FLIGHT_CALLS = 8
+
+_pool_lock = threading.Lock()
+_pool: ThreadPoolExecutor | None = None
+
+
+def _call_pool() -> ThreadPoolExecutor:
+    global _pool
+    if _pool is None:
+        with _pool_lock:
+            if _pool is None:
+                _pool = ThreadPoolExecutor(max_workers=MAX_IN_FLIGHT_CALLS, thread_name_prefix="workflow-mcp")
+    return _pool
 
 
 class NotSent(Exception):
@@ -28,9 +44,14 @@ class McpReply:
 
 
 def _call(source: dict[str, Any], tool: str, arguments: dict[str, Any], subject_user_id: str | None) -> Any:
-    from connectors.mcp.client import call_tool
+    from connectors.mcp.client import call_tool_async
 
-    return call_tool(source, tool, arguments, caller_user_id=subject_user_id)
+    return asyncio.run(
+        asyncio.wait_for(
+            call_tool_async(source, tool, arguments, caller_user_id=subject_user_id),
+            timeout=CALL_TIMEOUT_SECONDS + TRANSPORT_GRACE_SECONDS,
+        )
+    )
 
 
 def _diagnosis(exc: BaseException) -> str:
@@ -51,8 +72,7 @@ def call_connected_tool(
 ) -> McpReply:
     from connectors.mcp.client import PerUserCredentialUnavailable, ReaderCredentialRequired
 
-    pool = ThreadPoolExecutor(max_workers=1)
-    future = pool.submit(_call, source, tool, arguments, subject_user_id)
+    future = _call_pool().submit(_call, source, tool, arguments, subject_user_id)
     failure: str | None = None
     not_sent = False
     timed_out = False
@@ -62,11 +82,10 @@ def call_connected_tool(
     except (PerUserCredentialUnavailable, ReaderCredentialRequired):
         not_sent = True
     except FutureTimeout:
+        future.cancel()
         timed_out = True
     except Exception as exc:  # noqa: BLE001
         failure = _diagnosis(exc)
-    finally:
-        pool.shutdown(wait=False, cancel_futures=True)
     if not_sent:
         raise NotSent(f"no usable credential for {source.get('name') or source.get('id')}")
     if timed_out:

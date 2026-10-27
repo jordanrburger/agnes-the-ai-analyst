@@ -42,6 +42,67 @@ do:
 """
 
 
+LINEAR_TO_SLACK = """
+workflow: linear-to-slack
+goal: "Support comments reach the channel"
+trigger: {manual: true}
+budget: {usd: 5}
+bindings:
+  channel: {slack_channel: "#alerts"}
+  project: {linear_project: "Desk"}
+  slack: {connection: "Slack"}
+  linear: {connection: "Linear"}
+do:
+  - read:
+      call: linear.read_comments
+      input: {project: $bindings.project}
+      output_schema: {comments: [{id: string, text: string}]}
+  - notify:
+      call: slack.post_message
+      input: {channel: $bindings.channel, text: "hello"}
+      approval: none
+"""
+
+CHILD_READS_LINEAR = """
+workflow: child-reader
+goal: "Read support comments"
+trigger: {manual: true}
+budget: {usd: 5}
+bindings:
+  project: {linear_project: "Desk"}
+  linear: {connection: "Linear"}
+do:
+  - read:
+      call: linear.read_comments
+      input: {project: $bindings.project}
+      output_schema: {comments: [{id: string, text: string}]}
+"""
+
+PARENT_WITH_CHILD = """
+workflow: parent
+goal: "A child reads Linear and the parent posts"
+trigger: {manual: true}
+budget: {usd: 5}
+bindings:
+  channel: {slack_channel: "#alerts"}
+  slack: {connection: "Slack"}
+do:
+  - sub:
+      workflow: %s
+      digest: %s
+  - notify:
+      call: slack.post_message
+      input: {channel: $bindings.channel, text: "hello"}
+      approval: none
+"""
+
+
+def _save_text(world, text: str) -> dict:
+    return workflows.create_workflow(
+        actor={"id": OWNER}, title=None, raw=parse_definition_text(text), artifacts_service=world.svc
+    )
+
+
 def _slack_workflow(world, approval: str = "none") -> dict:
     raw = parse_definition_text(SLACK_ONLY % approval)
     saved = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=raw, artifacts_service=world.svc)
@@ -56,6 +117,28 @@ def _claim() -> SimpleNamespace:
     job = jobs.claim_next(kinds=["workflow-run"], worker_id="test", lease_seconds=120)
     assert job is not None
     return SimpleNamespace(job_id=job["id"], lease_token=job["lease_token"])
+
+
+def _router(monkeypatch) -> list[str]:
+    tools: list[str] = []
+
+    def transport(source, tool, arguments, **kwargs):
+        tools.append(tool)
+        data = {"ok": True, "ts": "1.2"} if tool == connected.SLACK_POST_MESSAGE else {"issues": []}
+        return SimpleNamespace(data=data, text="", is_error=False, error_text=None, digest="sha256:x")
+
+    monkeypatch.setattr(connected, "call_connected_tool", transport)
+    return tools
+
+
+def _drive(root: str) -> None:
+    with use_registry(ExecutorRegistry()):
+        for _ in range(6):
+            kinds._run_workflow_run({"root_run_id": root}, _claim())
+            from src.repositories import workflow_runs_repo
+
+            if workflow_runs_repo().get(root)["state"] in ("succeeded", "failed", "blocked"):
+                return
 
 
 def _calls(monkeypatch) -> list[tuple]:
@@ -162,3 +245,56 @@ def test_an_explicitly_installed_gate_survives_the_install():
         assert fresh.gate is gate
         assert fresh.action_executor("slack.post_message") is not None
         assert fresh.action_executor("artifact.update") is not None
+
+
+def test_an_acknowledged_linear_source_reaches_a_bound_slack_channel_through_a_real_activation(world, monkeypatch):
+    activation = _activate(_save_text(world, LINEAR_TO_SLACK)["artifact_id"])
+    assert activation["acknowledgements"] and "binding" not in activation["acknowledgements"][0]["destination"]
+    root = _run(activation)["id"]
+    tools = _router(monkeypatch)
+    _drive(root)
+
+    from src.repositories import workflow_runs_repo
+
+    assert workflow_runs_repo().get(root)["state"] == "succeeded"
+    assert connected.SLACK_POST_MESSAGE in tools
+
+
+def test_a_nested_linear_source_reaches_a_bound_slack_channel_only_when_acknowledged(world, monkeypatch):
+    child = _save_text(world, CHILD_READS_LINEAR)
+    _activate(child["artifact_id"])
+    parent = _save_text(world, PARENT_WITH_CHILD % (child["artifact_id"], child["digest"]))
+    activation = _activate(parent["artifact_id"])
+    assert any(a["source"]["value"] == "Desk" for a in activation["acknowledgements"])
+    root = _run(activation)["id"]
+    tools = _router(monkeypatch)
+    _drive(root)
+
+    from src.repositories import workflow_runs_repo
+
+    assert workflow_runs_repo().get(root)["state"] == "succeeded"
+    assert connected.SLACK_POST_MESSAGE in tools
+
+    _sql(world, "UPDATE workflow_activations SET acknowledgements = '[]' WHERE id = :i", i=activation["id"])
+    again = _run(activation)["id"]
+    tools.clear()
+    _drive(again)
+    assert workflow_runs_repo().get(again)["state"] == "blocked"
+    assert connected.SLACK_POST_MESSAGE not in tools
+
+
+def test_timed_out_connector_calls_never_grow_the_worker_threads_past_the_bound(monkeypatch):
+    from src.workflows.actions import mcp
+
+    gate = threading.Event()
+    monkeypatch.setattr(mcp, "CALL_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(mcp, "_call", lambda *a: gate.wait(30))
+    monkeypatch.setattr(mcp, "_pool", None)
+    try:
+        for _ in range(mcp.MAX_IN_FLIGHT_CALLS * 3):
+            with pytest.raises(TimeoutError):
+                mcp.call_connected_tool({"id": "s"}, "t", {}, subject_user_id=None)
+        workers = [t for t in threading.enumerate() if t.name.startswith("workflow-mcp")]
+        assert 0 < len(workers) <= mcp.MAX_IN_FLIGHT_CALLS
+    finally:
+        gate.set()
