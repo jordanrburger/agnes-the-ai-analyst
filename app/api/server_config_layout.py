@@ -4465,7 +4465,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "Automatic approval applies a new or changed item once its memory check verifies it and enough "
-        "people agree, and settles a conflict only when the decision owner stated the newer version themselves. "
+        "people agree, and settles a verified conflict only when its decision owner stated the newer version themselves. "
         "Removals and every other conflict wait for a person.",
         "option_labels": {
             "review": ["A person reviews each one", ""],

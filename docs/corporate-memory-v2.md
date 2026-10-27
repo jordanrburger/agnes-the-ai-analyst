@@ -76,9 +76,10 @@ corporate_memory_v2:
   so under `auto` a proposal no check has verified still waits for a person. A
   `retire`, a directive finding, or a proposal not naming exactly one domain is
   routed to `review` under `auto` too, and so is a conflict, except on the
-  owner path: a `verified` conflict whose newer statement is the confirmed own
-  words of a person with decision rights on every contradicted item's domain
-  (`src/corporate_memory/conflict_owner.py`). So is an `update` the
+  owner path: a `verified` conflict that names one domain, reaches everyone and
+  whose newer statement is the confirmed own words of a Decision Owner of every
+  contradicted item's domain and of the proposal's own domain
+  (`src/corporate_memory/conflict_owner.py`, `policy._owner_resolves`). So is an `update` the
   improvement agent wrote before it filed contradictions as `resolve_conflict`
   (one without `conflict_aware` in its payload): it may be a contradiction, so
   it always waits for a person, on the trusted-upstream path as well.
