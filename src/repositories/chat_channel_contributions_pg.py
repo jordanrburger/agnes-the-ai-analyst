@@ -551,7 +551,7 @@ class ChatChannelContributionsPgRepository:
                         "INSERT INTO chat_channel_guard_rail_questions (id, channel_id, lender_user_id, asker_user_id, "
                         "contribution_id, turn_id, thread_id, request, reason, proposal, status, answered_at) VALUES "
                         "(:id, :c, :l, :a, :cid, :t, :th, CAST(:req AS jsonb), :reason, :proposal, :status, "
-                        "CASE WHEN :status = 'open' THEN NULL ELSE now() END) RETURNING *"
+                        "CASE WHEN CAST(:is_open AS boolean) THEN NULL ELSE now() END) RETURNING *"
                     ),
                     {
                         "id": question_id,
@@ -565,6 +565,7 @@ class ChatChannelContributionsPgRepository:
                         "reason": reason,
                         "proposal": proposal,
                         "status": status,
+                        "is_open": status == "open",
                     },
                 )
                 .mappings()
