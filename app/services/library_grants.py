@@ -130,7 +130,14 @@ def granted_recipes(user_id: str) -> List[GrantedItem]:
     if not ids:
         return []
 
-    from src.repositories import recipes_repo
+    from app.auth.access import _user_group_ids
+    from src.repositories import recipes_repo, resource_grants_repo
+
+    required_ids = {
+        g["resource_id"]
+        for g in resource_grants_repo().list_for_groups(list(_user_group_ids(user_id)), ResourceType.RECIPE.value)
+        if g.get("requirement") == "required"
+    }
 
     return [
         GrantedItem(
@@ -138,7 +145,7 @@ def granted_recipes(user_id: str) -> List[GrantedItem]:
             name=row.get("title") or row.get("slug") or row["id"],
             description=row.get("description"),
             href=f"/catalog/r/{row.get('slug') or row['id']}",
-            requirement="available",
+            requirement=("required" if row["id"] in required_ids else "available"),
             in_stack=True,
             materialized=False,
             row=row,

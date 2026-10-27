@@ -2348,6 +2348,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 added=g.row.get("created_at"),
                 meta_text="",
                 owner_label="Your workspace",
+                requirement=("required" if g.requirement == "required" else "optional"),
             )
     except Exception as e:
         _lost("recipes", e)
