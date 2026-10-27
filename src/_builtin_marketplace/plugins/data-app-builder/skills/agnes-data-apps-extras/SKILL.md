@@ -234,6 +234,13 @@ section by `groups` (e.g. only render an admin panel when `groups` contains
 right now" available to the app. See `references/agnes-query.md` for the
 full claim list and the Python equivalent for a Flask/Streamlit app.
 
+### Caching results
+
+`dataapp-development`'s DuckDB caching guide is written for Keboola Snowflake
+workspaces; in Agnes follow `references/caching.md` instead. It wraps
+`runQuery` in a TTL cache, keys it per viewer in `data_identity: viewer`, and
+says when a freshness probe is worth it.
+
 ## 8. What the app must never expose
 
 Everything the app serves is reachable by everyone holding a grant on it — with
@@ -359,4 +366,6 @@ starting `AGNES_` are reserved. `idle_timeout_s` and `sleep_mode` apply live,
   contract, schema JSON shape, limits, and error codes (writing data).
 - `references/app-files.md` - the `uploadFile`/`listFiles` helper contract,
   path and type rules, how a page references a stored file, and error codes.
+- `references/caching.md` — caching `runQuery` results (TTL, viewer-safe keys,
+  refresh), replacing the Keboola-specific caching guide.
 - `references/promote-flow.md` — the exact draft→prod git sequence.
