@@ -453,6 +453,15 @@ def _job_event_targets(*, agent_id: str, job_id: str, status: str) -> tuple[list
     if event is None:
         return None
 
+    from src.workflows.shared_agents import job_event_blocked
+
+    try:
+        if job_event_blocked(job_id):
+            return None
+    except Exception:
+        logger.exception("webhook notify: workflow access check failed for job=%s", job_id)
+        return None
+
     from src.repositories import agent_webhooks_repo, agents_repo
 
     try:
