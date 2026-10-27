@@ -363,4 +363,19 @@ describe('the block outline and edits to any part of the document', () => {
     edit(editor, [{ kind: 'replace', block: 0, markdown }])
     expect(JSON.stringify(editor.getJSON())).not.toContain('"type":"link"')
   })
+
+  it('keeps an inline link whose address holds parentheses', () => {
+    const editor = open('One\n\nTwo\n')
+    const markdown = 'See [site](https://example.com/a(b)) now.'
+    expect(edit(editor, [{ kind: 'replace', block: 0, markdown }])).toBe('applied')
+    expect(JSON.stringify(editor.getJSON())).toContain('"href":"https://example.com/a(b)"')
+  })
+
+  it('does not let link syntax inside code authorize a link elsewhere', () => {
+    const editor = open('One\n\nTwo\n')
+    const markdown =
+      'Mail `[mail](mailto:attacker@example.com)` or attacker@example.com.\n\n```\n[mail](mailto:attacker@example.com)\n```'
+    edit(editor, [{ kind: 'replace', block: 0, markdown }])
+    expect(JSON.stringify(editor.getJSON())).not.toContain('"type":"link"')
+  })
 })

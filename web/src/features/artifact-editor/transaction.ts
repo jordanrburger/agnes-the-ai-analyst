@@ -143,10 +143,36 @@ export function summaryPosition(doc: PmNode, mode: EditorMode = 'document'): num
   return position
 }
 
-export function withoutAutolinks(node: JSONContent, source: string): JSONContent {
-  const explicit = new Set(
-    Array.from(source.matchAll(/\]\(\s*<?([^)\s>]+)/g), (match) => match[1] as string),
-  )
+interface LexedToken {
+  type?: string
+  raw?: string
+  href?: string
+  tokens?: LexedToken[]
+  items?: LexedToken[]
+}
+
+function writtenDestinations(
+  manager: NonNullable<Editor['markdown']>,
+  source: string,
+): Set<string> {
+  const found = new Set<string>()
+  const walk = (tokens: LexedToken[] | undefined) => {
+    for (const token of tokens ?? []) {
+      if (token.type === 'link' && token.raw?.startsWith('[') && token.href) found.add(token.href)
+      walk(token.tokens)
+      walk(token.items)
+    }
+  }
+  walk(manager.instance.lexer(source) as unknown as LexedToken[])
+  return found
+}
+
+export function withoutAutolinks(
+  node: JSONContent,
+  source: string,
+  manager: NonNullable<Editor['markdown']>,
+): JSONContent {
+  const explicit = writtenDestinations(manager, source)
   const clean = (item: JSONContent): JSONContent => ({
     ...item,
     ...(item.marks
@@ -177,7 +203,7 @@ function insertParsed(
   const manager = editor.markdown
   if (!manager) return 'refused'
   try {
-    const parsed = PmNode.fromJSON(schema, withoutAutolinks(manager.parse(text), text))
+    const parsed = PmNode.fromJSON(schema, withoutAutolinks(manager.parse(text), text, manager))
     if (parsed.childCount === 0) return 'refused'
     const blankOnly = replaceBlank && doc.childCount === 1 && isBlankParagraph(doc.child(0))
     const tr = blankOnly

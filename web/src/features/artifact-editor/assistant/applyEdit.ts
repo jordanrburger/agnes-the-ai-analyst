@@ -12,7 +12,7 @@ export function blockParser(editor: Editor): CandidateSource['parse'] {
     try {
       const parsed = PmNode.fromJSON(
         editor.state.schema,
-        withoutAutolinks(manager.parse(text), text),
+        withoutAutolinks(manager.parse(text), text, manager),
       )
       const nodes: PmNode[] = []
       parsed.forEach((node) => nodes.push(node))
