@@ -335,12 +335,9 @@ def test_readiness_pins_the_tables_and_collections_and_names_what_is_wrong(world
 
 
 def test_readiness_is_red_for_a_table_that_is_not_registered_and_for_a_missing_collection(world):
-    from src.repositories import table_registry_repo
+    raw = _definition(world.collection)
+    raw["do"][0]["orders_q"]["input"]["sql"] = 'select * from bq."ds"."missing"'
+    assert "data_tables_unresolved" in _red(readiness(_save(world, raw), 1, probe=False))
 
-    table_registry_repo().unregister("t_orders")
-    artifact_id = _save(world)
-    assert "data_tables_unresolved" in _red(readiness(artifact_id, 1, probe=False))
-
-    _register("t_orders", "orders")
     missing = _save(world, _definition("col_missing"))
     assert "binding_collection" in _red(readiness(missing, 1, probe=False))
