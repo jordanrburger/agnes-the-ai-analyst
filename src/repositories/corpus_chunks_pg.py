@@ -39,6 +39,7 @@ _SELECT_CC_NO_EMBED = ", ".join(f"cc.{c}" for c in _SELECT_NO_EMBED.split(", "))
 _STATEMENT_TIMEOUT_MS = 5_000
 _ALL_TERMS_TIMEOUT_MS = 35_000
 _ANY_TERM_TIMEOUT_MS = 10_000
+_FILENAME_TIMEOUT_MS = 10_000
 
 # Ranking cap for ``search_candidates`` (P1 perf fix, 2026-09 — see that
 # method's docstring for the live finding). A plain multiplier + floor, not
@@ -853,14 +854,16 @@ class CorpusChunksPgRepository:
             params[key] = f"%{term}%"
         scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="cc")
         params.update(scope_params)
+        matched_terms = " + ".join(f"CAST({clause} AS INTEGER)" for clause in clauses)
         sql = (
             f"SELECT {_SELECT_CC_NO_EMBED} "
             f"FROM {readable_files.text} JOIN {readable_chunks.text} ON cc.file_id = cf.id "
             "WHERE (" + " OR ".join(clauses) + ") "
             f"{scope_sql} "
-            "ORDER BY cc.file_id, cc.ordinal LIMIT :limit"
+            f"ORDER BY ({matched_terms}) DESC, cc.file_id, cc.ordinal LIMIT :limit"
         )
         with self._engine.connect() as conn:
             scope.tune_search_connection(conn)
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_FILENAME_TIMEOUT_MS}"))
             rows = conn.execute(sa.text(sql), params).mappings().all()
         return [dict(r, embedding=None) for r in rows]
