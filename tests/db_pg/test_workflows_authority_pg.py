@@ -1301,3 +1301,33 @@ def test_a_write_needs_the_mutating_tool_grant_in_readiness_authorize_and_claim(
     _sql(world, "DELETE FROM tool_grants WHERE tool_id = 't-slack'")
     _sql(world, "DELETE FROM tool_registry WHERE tool_id = 't-slack'")
     assert authorize_operation(op).code == "mutating_tool_not_granted"
+
+
+def test_the_mutating_tool_must_be_one_enabled_passthrough_row_found_by_its_original_name(world):
+    aid = _save(world)
+    prober = Prober()
+
+    def red() -> set[str]:
+        report = readiness(aid, 1, acknowledged=_acks(aid, prober), prober=prober)
+        return {c.code for c in report.checks if c.status == "red"}
+
+    assert red() == set()
+    _sql(world, "UPDATE tool_registry SET enabled = FALSE WHERE tool_id = 't-slack'")
+    assert red() == {"mutating_tool_not_granted"}
+    _sql(world, "UPDATE tool_registry SET enabled = TRUE, mode = 'materialize' WHERE tool_id = 't-slack'")
+    assert red() == {"mutating_tool_not_granted"}
+    _sql(world, "UPDATE tool_registry SET mode = 'passthrough' WHERE tool_id = 't-slack'")
+    assert red() == set()
+
+    _sql(
+        world,
+        "UPDATE tool_registry SET original_name = 'other', exposed_name = 'slack_send_message' WHERE tool_id = 't-slack'",
+    )
+    assert red() == {"mutating_tool_not_granted"}
+    _sql(world, "UPDATE tool_registry SET original_name = 'slack_send_message' WHERE tool_id = 't-slack'")
+    _sql(
+        world,
+        "INSERT INTO tool_registry (tool_id, source_id, original_name, exposed_name, mode, mutating) "
+        "VALUES ('t-twin', 'src-slack', 'slack_send_message', 'twin', 'passthrough', TRUE)",
+    )
+    assert red() == {"mutating_tool_not_granted"}

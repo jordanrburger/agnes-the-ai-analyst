@@ -90,16 +90,20 @@ def mutating_tool_gap(conn: Any, source_id: str, user_id: str, contract: Any) ->
         return None
     if not contract.mcp_tool:
         return f"{contract.name} names no passthrough tool, so its mutating grant cannot be checked"
-    name = contract.mcp_tool.casefold()
-    tool_id = conn.execute(
-        sa.text(
-            "SELECT tool_id FROM tool_registry WHERE source_id = :s "
-            "AND (lower(original_name) = :n OR lower(exposed_name) = :n) ORDER BY tool_id LIMIT 1"
-        ),
-        {"s": source_id, "n": name},
-    ).scalar()
-    if tool_id is None:
-        return f"tool {contract.mcp_tool} is not registered on that connection"
+    tools = list(
+        conn.execute(
+            sa.text(
+                "SELECT tool_id FROM tool_registry WHERE source_id = :s AND original_name = :n "
+                "AND enabled AND mode = 'passthrough' ORDER BY tool_id"
+            ),
+            {"s": source_id, "n": contract.mcp_tool},
+        ).scalars()
+    )
+    if not tools:
+        return f"tool {contract.mcp_tool} is not an enabled passthrough tool on that connection"
+    if len(tools) > 1:
+        return f"tool {contract.mcp_tool} is registered more than once on that connection"
+    tool_id = tools[0]
     granted = conn.execute(
         sa.text(
             "SELECT 1 FROM tool_grants g JOIN user_group_members m ON m.group_id = g.group_id "
