@@ -32,7 +32,7 @@ export function Timestamp({
     )
   return (
     <TooltipProvider>
-      <Tooltip tooltip={exact} placement="top">
+      <Tooltip tooltip={exact} placement="top" variant="action">
         <time className="timestamp" dateTime={date.toISOString()} tabIndex={0}>
           {text}
         </time>
