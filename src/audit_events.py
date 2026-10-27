@@ -977,6 +977,66 @@ CATALOG: dict[str, AuditEvent] = {
     "mcp.passthrough_call": AuditEvent(
         "mcp.passthrough_call", "read", "A passthrough MCP tool call was forwarded to its upstream source."
     ),
+    "agent.exchange.ask": AuditEvent(
+        "agent.exchange.ask",
+        "mutation",
+        "A person's agent asked another person's agent a question in their Agent Channel.",
+    ),
+    "agent.exchange.propose": AuditEvent(
+        "agent.exchange.propose",
+        "mutation",
+        "An answering agent proposed a reply to another person's agent and asked its owner to approve it.",
+    ),
+    "agent.exchange.send": AuditEvent(
+        "agent.exchange.send",
+        "mutation",
+        "An answering agent replied to another person's agent by itself, because its owner asked to be involved only when needed.",
+    ),
+    "agent.exchange.approve": AuditEvent(
+        "agent.exchange.approve",
+        "mutation",
+        "An agent's owner approved a proposed reply, which was posted into the Agent Channel thread.",
+    ),
+    "agent.exchange.decline": AuditEvent(
+        "agent.exchange.decline",
+        "mutation",
+        "An agent's owner declined to share a proposed reply with another person's agent.",
+    ),
+    "agent.exchange.answer": AuditEvent(
+        "agent.exchange.answer",
+        "mutation",
+        "An agent's owner answered a proposed reply to another person's agent by its exchange id: ok, no or guidance.",
+    ),
+    "agent.exchange.answered_in_person": AuditEvent(
+        "agent.exchange.answered_in_person",
+        "mutation",
+        "An agent's owner answered another person's agent in the Agent Channel thread themselves.",
+    ),
+    "agent.exchange.withdraw": AuditEvent(
+        "agent.exchange.withdraw",
+        "mutation",
+        "A person or their agent withdrew a question to another person's agent that was still waiting for an answer.",
+    ),
+    "agent.exchange.policy_set": AuditEvent(
+        "agent.exchange.policy_set",
+        "mutation",
+        "A person changed whether and on which terms other people's agents may ask their agent.",
+    ),
+    "agent.handoff.start": AuditEvent(
+        "agent.handoff.start",
+        "mutation",
+        "An agent handed work to another agent of the same owner to do in the background.",
+    ),
+    "agent.handoff.deliver": AuditEvent(
+        "agent.handoff.deliver",
+        "system",
+        "Work one agent handed to another agent of the same owner finished, and the result went back to the first.",
+    ),
+    "broker_exchange_answer_write_rejected": AuditEvent(
+        "broker_exchange_answer_write_rejected",
+        "system",
+        "The broker refused a write from a run that prepares an answer for another person's agent.",
+    ),
     "broker_action_mode_path_rejected": AuditEvent(
         "broker_action_mode_path_rejected",
         "system",

@@ -3226,6 +3226,8 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "agent_conversations",
     "autonomous_agent",
     "chat_channels",
+    "agent_exchanges",
+    "agent_handoffs",
     "standing_instructions",
 )
 
@@ -3497,6 +3499,8 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "agent_conversations": "live",
     "autonomous_agent": "live",
     "chat_channels": "live",
+    "agent_exchanges": "live",
+    "agent_handoffs": "live",
     "standing_instructions": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",
@@ -4662,6 +4666,50 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 3,
             "hint": "Most questions an agent may ask about one task. Read on every call.",
+        },
+    },
+    "agent_exchanges": {
+        "default_approval": {
+            "kind": "string",
+            "default": "always",
+            "hint": "For people who did not choose: 'always' (every reply to another person's agent waits for the person's ok) or 'when_needed' (their agent answers by itself and asks them only when it does not know, the answer would commit them, or they must decide). A person's own choice wins. Read on every call.",
+        },
+        "max_turns_per_thread": {
+            "kind": "int",
+            "default": 6,
+            "hint": "Questions one agent may ask in one thread of an Agent Channel. Read on every call.",
+        },
+        "max_per_day": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Questions one agent may ask other people's agents in 24 hours. Read on every call.",
+        },
+        "max_consults_per_run": {
+            "kind": "int",
+            "default": 3,
+            "hint": "Other agents of its owner an answering agent may consult in one run. Read on every call.",
+        },
+        "wait_days": {
+            "kind": "int",
+            "default": 3,
+            "hint": "Days the asking agent keeps watching the thread and posting status notes before it gives up on a reply. Read on every call.",
+        },
+        "checkin_minutes": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Minutes after a question until the asking agent first tells its owner how it stands in their conversation; each later note waits twice as long, at most 8 hours, until the reply lands or wait_days pass. Read on every call.",
+        },
+    },
+    "agent_handoffs": {
+        "max_open": {
+            "kind": "int",
+            "default": 3,
+            "hint": "Handoffs one agent may have open at once (work it handed to its owner's other agents that has not finished). Read on every call.",
+        },
+        "max_per_day": {
+            "kind": "int",
+            "default": 20,
+            "hint": "Handoffs one agent may start in 24 hours. Read on every call.",
         },
     },
     "chat_channels": {

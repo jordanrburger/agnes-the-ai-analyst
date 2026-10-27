@@ -36,7 +36,7 @@ from urllib.parse import unquote, urlsplit
 import httpcore
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.routing import APIRoute
 from starlette.requests import ClientDisconnect
 
@@ -79,6 +79,7 @@ from src.observability.llm_record import LlmCallRecord, build_record
 from src.observability.otlp_scrub import OtlpBatchUndecodable, empty_export_response, scrub_logs, scrub_traces
 from src.agent_action_policy import is_action_mode_session
 from src.agent_scope_intersection import agent_is_passthrough
+from src.agent_exchanges import guard as exchange_guard
 from src.audit_context import broker_replay
 from src.audit_helpers import log_safe
 from src.repositories import (
@@ -773,6 +774,14 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
         session_row = row["_session"]
     else:
         session_row = await asyncio.to_thread(lambda: chat_session_repo().get_session(row["session_id"]))
+    if await asyncio.to_thread(exchange_guard.refuses_replay, row.get("session_id"), method, match_path):
+        log_safe(
+            action="broker_exchange_answer_write_rejected",
+            params={"path": match_path, "method": method, "session_id": row.get("session_id")},
+            result="denied",
+            client_kind="broker",
+        )
+        raise HTTPException(status_code=403, detail=exchange_guard.REFUSAL_CODE)
     if is_action_mode_session(session_row) and not (
         row.get("scope") == "mcp" and method in ("GET", "POST") and _ACTION_MODE_PATH.match(match_path)
     ):
@@ -982,6 +991,18 @@ async def agnes_foundation(request: Request, row: Dict[str, Any] = Depends(requi
         raise HTTPException(status_code=403, detail="action_mode_path_forbidden")
     if not foundation_mcp_enabled():
         raise HTTPException(status_code=404, detail="foundation_mcp_disabled")
+    refused = await asyncio.to_thread(
+        exchange_guard.refused_tool_calls, request.app, row.get("session_id"), await request.body()
+    )
+    if refused:
+        log_safe(
+            action="broker_exchange_answer_write_rejected",
+            params={"tools": [name for _id, name in refused][:10], "session_id": row.get("session_id")},
+            result="denied",
+            client_kind="broker",
+        )
+        answers = exchange_guard.refusal_response(refused)
+        return JSONResponse(answers if len(answers) > 1 else answers[0])
     from app.api import sandbox_foundation
 
     token = await asyncio.to_thread(sandbox_foundation._mint_mcp_access_token, row["session_id"], native_sandbox=True)
@@ -1075,6 +1096,8 @@ async def data_apps_git_broker(
     reason to revisit, not a reason to stream today.
     """
     _require_scope(row, "data_apps")
+    if await asyncio.to_thread(exchange_guard.refuses_session, row.get("session_id")):
+        raise HTTPException(status_code=403, detail=exchange_guard.REFUSAL_CODE)
 
     from app.api.data_apps import mint_git_token
 
@@ -1210,6 +1233,8 @@ async def data_apps_broker(request: Request, row: Dict[str, Any] = Depends(requi
     pure defense-in-depth against relying on "it happens to 404".
     """
     _require_scope(row, "data_apps")
+    if await asyncio.to_thread(exchange_guard.refuses_session, row.get("session_id")):
+        raise HTTPException(status_code=403, detail=exchange_guard.REFUSAL_CODE)
     body = await request.json()
     raw_path = body.get("path")
 

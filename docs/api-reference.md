@@ -11080,6 +11080,43 @@ Reminder, expiry and pause, in the per-minute `agent-task-sweep`: one reminder (
 - /api/v1/agent-tasks/ask
 - /api/v1/agent-questions/{question_id}/answer
 
+### `/api/v1/agent-exchanges` — questions between people's agents
+
+A person's agent asks another person's agent in an **Agent Channel**, a Chat Channel of the two people, one thread per matter. Behind the `agent_exchanges` switch (needs `chat_channels` and `autonomous_agent`); Postgres only. Off: every route answers `404 agent_exchanges_disabled`.
+
+`GET|PUT|DELETE /api/v1/me/agent-exchange-policy` — a person's own consent with their own sign-in or personal access token: which of their agents answers (`agent`), `accept_from` (`everyone` or `listed` with `allowed_emails`), `consult_agents`, `rules` (the Sharing Rules, up to 4000 characters) and `approval` (`always`, the default, or `when_needed`). Without a policy nobody's agent can ask the person (`409 colleague_not_accepting`). Audited as `agent.exchange.policy_set`. CLI `agnes agent exchange rules show|set|off`.
+
+`GET|PUT /api/v1/own-sharing-rules` — the same policy from the answering agent's own live session, written only in a chat the owner types (`403 sharing_rules_need_owner_chat`). MCP `my_sharing_rules_get`, `my_sharing_rules_set`.
+
+`POST /api/v1/agent-exchanges` — `{colleague_email, question, why, thread_id?, agent?}` → `201 {status: asked, exchange_id, channel_id, thread_id, url, …}`. From a live session of the asking agent's owner, or as a person (the question is then posted under their name). `colleague_email` also takes a name as written; several matches answer `409 colleague_ambiguous` with `candidates`. Opens an answering task of the colleague's agent that runs as the colleague, read-only (the broker refuses its writes with `exchange_answer_read_only`). The reply is posted into the asker's conversation the moment it lands, with status notes meanwhile (`agent_exchanges.checkin_minutes`, doubling to 8 hours, until `agent_exchanges.wait_days`). Limits `agent_exchanges.max_turns_per_thread` and `max_per_day`. Audited as `agent.exchange.ask`. CLI `agnes agent exchange ask`, MCP `ask_colleague_agent`.
+
+`GET /api/v1/agent-exchanges` and `GET /api/v1/agent-exchanges/{exchange_id}` — questions in both directions with `status` (`queued`, `running`, `retrying`, `waiting_for_approval`, `stalled`, `expired`, `answered`, `declined`, `cancelled`) and `status_text`; the draft only for the answering owner. A person sees their own; an agent session sees the questions that agent asked or answers. CLI `agnes agent exchange list|show`, MCP `agent_exchanges_list`, `agent_exchange_get`.
+
+`POST /api/v1/agent-exchanges/propose` and `POST /api/v1/agent-exchanges/send` — the answering run's own tools: propose a draft with `reasoning`, an optional `decision` and up to three `options` (a decision brief card in the owner's main conversation with the agent, in the owner's language), or, only under `approval: when_needed`, send the answer with its `sources`. MCP `channel_reply_propose`, `channel_reply_send`. Audited as `agent.exchange.propose`, `agent.exchange.send`.
+
+`POST /api/v1/agent-exchanges/{exchange_id}/answer` — `{text}`: the answering owner decides with their own credential: `ok` sends exactly the draft, `no` declines, `send:<n>` sends option `n`, `send-text:<text>` sends edited text, anything else is guidance. `POST /api/v1/agent-exchanges/{exchange_id}/reply` — `{text | decline}` from the owner's own live chat with the answering agent, only the owner's words or an approved proposal (`409 reply_not_verbatim`). `POST /api/v1/agent-exchanges/{exchange_id}/withdraw` — the asker drops the question: check-ins stop, the card closes. CLI `agnes agent exchange approve|decline|revise|withdraw`, MCP `agent_exchange_answer`, `agent_exchange_reply`, `agent_exchange_withdraw`.
+
+`GET /api/v1/colleagues?q=` — people on this instance matching a name or email, with `can_be_asked`. MCP `colleagues_find`.
+
+- /api/v1/me/agent-exchange-policy
+- /api/v1/own-sharing-rules
+- /api/v1/agent-exchanges
+- /api/v1/agent-exchanges/propose
+- /api/v1/agent-exchanges/send
+- /api/v1/agent-exchanges/{exchange_id}
+- /api/v1/agent-exchanges/{exchange_id}/answer
+- /api/v1/agent-exchanges/{exchange_id}/reply
+- /api/v1/agent-exchanges/{exchange_id}/withdraw
+- /api/v1/colleagues
+
+### `/api/v1/agent-handoffs` — work one agent hands to another agent of the same owner
+
+Behind the `agent_handoffs` switch (needs `autonomous_agent`); Postgres only.
+
+`POST /api/v1/agent-handoffs` — `{agent, goal, context?}` → `201 {status: handed_off, handoff_id, agent, session_id, waiting, message}` from a live run of the handing agent. The other agent works on it as a task, as the owner; its result is posted into the conversation where the work was handed off (from a channel or an unattended run: the owner's private conversation with the handing agent). `403 handoff_owner_only`, `409 handoff_depth_exceeded|handoff_from_answer_run`, `429 handoff_limit_open|handoff_daily_limit|handoff_budget_exhausted` (`agent_handoffs.max_open`, `max_per_day`). `GET /api/v1/agent-handoffs` lists them with `status`. Audited as `agent.handoff.start`, `agent.handoff.deliver`. MCP `hand_off_to_agent`, `agent_handoffs_list`.
+
+- /api/v1/agent-handoffs
+
 ### `/api/v1/agent-schedules` — every schedule one owner has
 
 `GET /api/v1/agent-schedules` — `200 {data: [...], runs_available, attention_total, lapsed_connections}`: every schedule belonging to the caller's own live agents, newest first. The read behind the agent activity view, which asks "what have I got scheduled" of a whole stack; the per-agent `/api/v1/agents/{slug}/schedules` above answers it one agent at a time and would have to be called once per agent. Not at `/api/v1/agents/schedules`, for the same prefix-collision reason `/api/v1/agent-runs/attention` documents below.

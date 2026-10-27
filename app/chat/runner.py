@@ -578,6 +578,8 @@ _POSTING_TOOLS = frozenset(
         "ask_contact",
         "remember_standing_instruction",
         "agent_schedule_propose",
+        "channel_reply_propose",
+        "channel_reply_send",
     )
 )
 

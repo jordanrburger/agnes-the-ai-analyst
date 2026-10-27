@@ -398,6 +398,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     # list` with no slug is the CLI half — the command-UX standard's
     # "default scope = everywhere", rather than a second command.
     "/api/v1/agent-schedules": ("agent schedule list", "agent_schedules"),
+    "/api/v1/agent-exchanges": ("agent exchange list", "agent_exchanges_list"),
+    "/api/v1/agent-exchanges/{exchange_id}": ("agent exchange show", "agent_exchange_get"),
+    "/api/v1/agent-exchanges/{exchange_id}/answer": ("agent exchange approve", "agent_exchange_answer"),
+    "/api/v1/agent-exchanges/{exchange_id}/withdraw": ("agent exchange withdraw", "agent_exchange_withdraw"),
     # Hosted data apps control-plane (data-apps platform plan, Task 7/10/11) —
     # list/get are any-authenticated-user (RBAC-filtered by view access);
     # deploy/logs are owner-or-Admin. CLI landed in Task 10 (`agnes app …`),
@@ -1377,6 +1381,16 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
     "CONTRIBUTING.md → 'Standing exemption — admin credential-provisioning "
     "writes': the import mints + vaults upstream project credentials, exactly "
     "the privilege-escalation seam that paragraph names"
+)
+_AGENT_EXCHANGE_RUN_REASON = (
+    "called from an agent's own live run with that run's session credential (a reply to another person's "
+    "agent, a handoff to another agent of the same owner, a colleague lookup, the owner's Sharing Rules set "
+    "from their own chat): the matching MCP tool is the surface. No CLI verb: a person at a terminal holds no "
+    "running agent session"
+)
+_EXCHANGE_POLICY_REASON = (
+    "whether other people's agents may ask yours: a person's consent, through `agnes agent exchange rules`. "
+    "No MCP tool: the agent's side is `/api/v1/own-sharing-rules`, set only from a chat the owner types"
 )
 
 _EXEMPT: dict[str, str] = {
@@ -3020,6 +3034,13 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agent-tasks/{task_id}/retry": _AGENT_TASK_OWNER_REASON,
     "/api/v1/agent-tasks/continue": _AGENT_TASK_SESSION_REASON,
     "/api/v1/agent-tasks/ask": _AGENT_QUESTION_ASK_REASON,
+    "/api/v1/agent-exchanges/propose": _AGENT_EXCHANGE_RUN_REASON,
+    "/api/v1/agent-exchanges/send": _AGENT_EXCHANGE_RUN_REASON,
+    "/api/v1/agent-exchanges/{exchange_id}/reply": _AGENT_EXCHANGE_RUN_REASON,
+    "/api/v1/agent-handoffs": _AGENT_EXCHANGE_RUN_REASON,
+    "/api/v1/colleagues": _AGENT_EXCHANGE_RUN_REASON,
+    "/api/v1/own-sharing-rules": _AGENT_EXCHANGE_RUN_REASON,
+    "/api/v1/me/agent-exchange-policy": _EXCHANGE_POLICY_REASON,
     "/api/v1/agent-questions/{question_id}/answer": _AGENT_QUESTION_ANSWER_REASON,
     "/api/v1/agents/{agent_id}/contacts": _AGENT_QUESTION_OWNER_REASON,
     "/api/v1/agents/{agent_id}/contacts/{email}": _AGENT_QUESTION_OWNER_REASON,

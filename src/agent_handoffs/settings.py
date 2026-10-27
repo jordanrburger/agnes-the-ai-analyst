@@ -1,0 +1,44 @@
+from __future__ import annotations
+
+from typing import Any
+
+SWITCH = "agent_handoffs"
+DISABLED_CODE = "agent_handoffs_disabled"
+SUBJECT_PREFIX = "handoff:"
+DEFAULT_MAX_OPEN = 3
+DEFAULT_MAX_PER_DAY = 20
+
+
+def enabled() -> bool:
+    from app.switches import switch_value
+    from src.repositories import use_pg
+
+    return use_pg() and bool(switch_value(SWITCH))
+
+
+def _positive_int(value: Any, default: int) -> int:
+    if value is None or isinstance(value, bool):
+        return default
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return default
+    return number if number > 0 else default
+
+
+def _setting(key: str, default: int) -> int:
+    from app.instance_config import get_value
+
+    return _positive_int(get_value("agent_handoffs", key, default=None), default)
+
+
+def max_open() -> int:
+    return _setting("max_open", DEFAULT_MAX_OPEN)
+
+
+def max_per_day() -> int:
+    return _setting("max_per_day", DEFAULT_MAX_PER_DAY)
+
+
+def is_handoff_subject(subject_id: str | None) -> bool:
+    return bool(subject_id) and str(subject_id).startswith(SUBJECT_PREFIX)

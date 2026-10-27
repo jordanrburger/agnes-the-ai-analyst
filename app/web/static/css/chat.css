@@ -3275,6 +3275,13 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
   color: var(--ds-primary-ink);
 }
 .cloud-chat-note-save:hover { background: var(--ds-primary-dark); }
+.chat-question-choices .cloud-chat-note-save {
+  height: auto;
+  min-height: 30px;
+  padding: 5px 14px;
+  text-align: left;
+  white-space: normal;
+}
 .cloud-chat-note-link {
   font: inherit;
   font-weight: var(--fw-500, 500);

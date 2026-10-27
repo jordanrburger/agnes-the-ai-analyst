@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 QUESTION_MAX_CHARS = 1500
 TRIED_MAX_CHARS = 1500
+APPROVAL_MAX_CHARS = 6000
 ANSWER_MAX_CHARS = 4000
 INBOX_BODY_MAX_CHARS = 300
 CARD_KEY = "question"
@@ -233,14 +234,24 @@ def _ask_response(receipt: dict[str, Any], *, replayed: bool) -> dict[str, Any]:
     }
 
 
-def ask_contact(*, run_id: str, caller_user_id: str, contact_email: str, question: str, tried: str) -> dict[str, Any]:
+def ask_contact(
+    *,
+    run_id: str,
+    caller_user_id: str,
+    contact_email: str,
+    question: str,
+    tried: str,
+    approval: dict[str, str] | None = None,
+) -> dict[str, Any]:
     from app.chat.agent_conversations import new_thread_session_id
     from app.chat.agent_notify import link_for, slack_reachability
     from src.repositories import agent_notify_outbox_repo, notifications_inbox_repo, users_repo
     from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX, TopicClosed
 
-    question_text = _text(question, QUESTION_MAX_CHARS, missing="question_required", too_long="question_too_long")
-    tried_text = _text(tried, TRIED_MAX_CHARS, missing="tried_required", too_long="tried_too_long")
+    question_limit = APPROVAL_MAX_CHARS if approval else QUESTION_MAX_CHARS
+    tried_limit = APPROVAL_MAX_CHARS if approval else TRIED_MAX_CHARS
+    question_text = _text(question, question_limit, missing="question_required", too_long="question_too_long")
+    tried_text = _text(tried, tried_limit, missing="tried_required", too_long="tried_too_long")
     run = _run_for_tool(run_id, caller_user_id)
     agent_id = str(run["agent_id"])
     repo = _repo()
@@ -261,7 +272,10 @@ def ask_contact(*, run_id: str, caller_user_id: str, contact_email: str, questio
     if contact is None or contact.get("active") is False:
         raise TaskRefusal(403, "contact_not_allowed")
     contact_id = str(contact["id"])
-    if not _may_run(contact_id, agent_id):
+    if approval is not None:
+        if contact_id != str(run["owner_user_id"]):
+            raise TaskRefusal(403, "approval_owner_only")
+    elif not _may_run(contact_id, agent_id):
         raise TaskRefusal(403, "contact_not_allowed")
     agent = _agent(agent_id)
     zone_name = addressee_timezone(contact_id)
@@ -269,7 +283,7 @@ def ask_contact(*, run_id: str, caller_user_id: str, contact_email: str, questio
     slack_gap = slack_reachability(contact_id)
     agent_name = str(agent.get("name") or "Your agent")
     contact_label = _person_label(contact)
-    asked_title = f"{agent_name} has a question for you"[:200]
+    asked_title = (approval["title"] if approval else f"{agent_name} has a question for you")[:200]
     result: dict[str, Any]
     enqueued = False
     try:
@@ -293,9 +307,9 @@ def ask_contact(*, run_id: str, caller_user_id: str, contact_email: str, questio
             assert task is not None
             if task["state"] != "running" or task["dispatch_generation"] != link["generation"]:
                 raise TaskRefusal(409, "task_cancelled" if task["state"] == "cancelled" else "task_not_running")
-            if qstore.contact_on(conn, agent_id, contact_id) is None:
+            if approval is None and qstore.contact_on(conn, agent_id, contact_id) is None:
                 raise TaskRefusal(403, "contact_not_allowed")
-            if qstore.count_for_task_on(conn, task["id"]) >= settings.max_questions_per_task():
+            if approval is None and qstore.count_for_task_on(conn, task["id"]) >= settings.max_questions_per_task():
                 raise TaskRefusal(409, "question_limit_reached")
             now = _now()
             question_id = f"q_{uuid.uuid4().hex[:16]}"
@@ -306,7 +320,7 @@ def ask_contact(*, run_id: str, caller_user_id: str, contact_email: str, questio
             card = conversations.append_agent_post(
                 conn,
                 session_id=main.id,
-                content=_card_text(agent_name, question_text, tried_text),
+                content=approval["card"] if approval else _card_text(agent_name, question_text, tried_text),
                 client_msg_id=f"{AGENT_POST_KEY_PREFIX}{CARD_KEY}:{question_id}",
             )
             note = (
@@ -315,11 +329,19 @@ def ask_contact(*, run_id: str, caller_user_id: str, contact_email: str, questio
             )
             if slack_gap is not None:
                 note = f"{note} {SLACK_NOTES.get(slack_gap, SLACK_NOTES['not_linked'])}"
-            mirror = conversations.append_agent_post(
-                conn,
-                session_id=task["topic_session_id"],
-                content=_mirror_text(contact_label, task["subject_label"], question_text, tried_text, note),
-                client_msg_id=f"{AGENT_POST_KEY_PREFIX}question_asked:{question_id}",
+            mirror = (
+                card
+                if str(task["topic_session_id"]) == str(main.id)
+                else conversations.append_agent_post(
+                    conn,
+                    session_id=task["topic_session_id"],
+                    content=(
+                        f"{approval['mirror']}\n\n{note}"
+                        if approval
+                        else _mirror_text(contact_label, task["subject_label"], question_text, tried_text, note)
+                    ),
+                    client_msg_id=f"{AGENT_POST_KEY_PREFIX}question_asked:{question_id}",
+                )
             )
             created = qstore.insert_on(
                 conn,
@@ -407,6 +429,11 @@ def _mirror(conn: Any, task: dict[str, Any], key: str, text: str) -> bool:
 
 def answer_question(question_id: str, user_id: str, text: str) -> dict[str, Any]:
     answer = _text(text, ANSWER_MAX_CHARS, missing="answer_required", too_long="answer_too_long")
+    from src.agent_exchanges.service import handle_owner_answer
+
+    handled = handle_owner_answer(question_id, user_id, answer)
+    if handled is not None:
+        return handled
     repo = _repo()
     with repo.engine.connect() as conn:
         probe = qstore.question_on(conn, question_id)

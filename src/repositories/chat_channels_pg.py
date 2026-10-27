@@ -692,18 +692,21 @@ class ChatChannelsPgRepository:
         turn_id: str | None = None,
         shared_from_private: bool = False,
         mentioned_user_ids: list[str] | None = None,
+        agent_id: str | None = None,
     ) -> dict:
         seq = int(thread["message_seq"]) + 1
         message_id = _new_id("msg")
+        agent_column, agent_value = (", agent_id", ", :agent") if agent_id else ("", "")
         row = (
             conn.execute(
                 sa.text(
                     "INSERT INTO chat_channel_messages (id, channel_id, thread_id, seq, author_kind, author_user_id, "
-                    "turn_id, body, mentions_agent, shared_from_private, mentioned_user_ids) "
+                    f"turn_id, body, mentions_agent, shared_from_private, mentioned_user_ids{agent_column}) "
                     "VALUES (:id, :c, :t, :seq, :kind, :author, :turn, :body, :mentions, :shared, "
-                    "CAST(:mentioned AS jsonb)) RETURNING *"
+                    f"CAST(:mentioned AS jsonb){agent_value}) RETURNING *"
                 ),
                 {
+                    "agent": agent_id,
                     "id": message_id,
                     "c": thread["channel_id"],
                     "t": thread["id"],
@@ -757,6 +760,17 @@ class ChatChannelsPgRepository:
             )
             self._advance_mark(conn, thread_id, author_user_id, int(message["seq"]))
             return message
+
+    def post_agent_message(self, thread_id: str, *, agent_id: str, body: str) -> dict:
+        with self._engine.begin() as conn:
+            thread, channel = self._lock_pair(conn, thread_id)
+            if channel["archived_at"] is not None:
+                raise ChannelArchived(channel["id"])
+            if thread["closed_at"] is not None:
+                raise ThreadClosed(thread_id)
+            return self._insert_message(
+                conn, thread, author_kind=AUTHOR_AGENT, author_user_id=None, body=body, agent_id=agent_id
+            )
 
     @staticmethod
     def _advance_mark(conn: Connection, thread_id: str, user_id: str, seq: int) -> None:

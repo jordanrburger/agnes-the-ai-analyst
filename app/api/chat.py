@@ -3512,9 +3512,21 @@ def _agent_question_cards(rows: list[Any], user: dict) -> dict[str, dict]:
             "expires_at": q["expires_at"],
             "answered": q["answered_at"] is not None,
             "answered_late": q["late_answer_at"] is not None,
+            "for_owner": bool(q.get("for_owner")),
+            "exchange": _exchange_card(q["id"], user) if q.get("for_owner") else None,
         }
         for message_id, q in found.items()
     }
+
+
+def _exchange_card(question_id: str, user: dict) -> dict | None:
+    try:
+        from src.agent_exchanges.service import card_view
+
+        return card_view(str(question_id), str(user["id"]))
+    except Exception:
+        logger.warning("agent exchange card for %s could not be read", question_id, exc_info=True)
+        return None
 
 
 def _message_rows(

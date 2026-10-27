@@ -22,12 +22,20 @@ export const AgentQuestionCard = ({
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const exchange = current.state === 'open' ? current.exchange : null
   const send = () => {
     const answer = text.trim()
     if (!answer) {
       setError('Write your answer first.')
       return
     }
+    submit(exchange ? `${exchange.edit_prefix}${answer}` : answer)
+  }
+  const edit = () => {
+    setText(exchange?.edit_text ?? '')
+    setWriting(true)
+  }
+  const submit = (answer: string) => {
     setBusy(true)
     setError('')
     client.answerQuestion(current.question_id, answer).then(
@@ -46,7 +54,28 @@ export const AgentQuestionCard = ({
     <ChatNotice tone={current.state === 'open' ? 'warn' : 'info'}>
       <div className="tw:flex tw:flex-col tw:gap-2">
         <span>{agentQuestionStatus(current)}</span>
-        {canAnswer(current) && !writing && (
+        {exchange && !writing && (
+          <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+            {exchange.choices.map((choice) => (
+              <Button
+                key={choice.answer}
+                size="small"
+                title={choice.text}
+                onClick={() => submit(choice.answer)}
+                disabled={busy}
+              >
+                {`${exchange.labels.btn_send}: ${choice.label}`}
+              </Button>
+            ))}
+            <ButtonInline color="link" onClick={edit} disabled={busy}>
+              {exchange.labels.btn_edit}
+            </ButtonInline>
+            <ButtonInline color="link" onClick={() => submit('decline')} disabled={busy}>
+              {exchange.labels.btn_decline}
+            </ButtonInline>
+          </div>
+        )}
+        {!exchange && canAnswer(current) && !writing && (
           <ButtonInline color="link" onClick={() => setWriting(true)}>
             Answer
           </ButtonInline>
@@ -62,10 +91,10 @@ export const AgentQuestionCard = ({
             />
             <div className="tw:flex tw:items-center tw:gap-2">
               <Button size="small" onClick={send} disabled={busy}>
-                Send answer
+                {exchange ? exchange.labels.btn_send_edited : 'Send answer'}
               </Button>
               <ButtonInline color="link" onClick={() => setWriting(false)} disabled={busy}>
-                Cancel
+                {exchange ? exchange.labels.btn_cancel : 'Cancel'}
               </ButtonInline>
             </div>
           </>

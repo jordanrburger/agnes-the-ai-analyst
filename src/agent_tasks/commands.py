@@ -329,11 +329,13 @@ def deliver_result(*, run_id: str, content: str) -> Delivery:
             code = "task_cancelled" if task["state"] == "cancelled" else "task_not_running"
             raise TaskRefusal(409, code)
         now = _now()
+        from src.agent_handoffs.service import result_post_text
+
         try:
             post = conversations.append_agent_post(
                 conn,
                 session_id=task["topic_session_id"],
-                content=content,
+                content=result_post_text(task, content),
                 client_msg_id=f"{AGENT_POST_KEY_PREFIX}{FINAL_NOTE_KEY}:{task['id']}:{link['generation']}:final",
             )
         except TopicClosed as exc:
@@ -650,10 +652,17 @@ QUESTION_PROMPT = (
 
 
 def task_prompt(task: dict[str, Any], attempt: int, questions: list[dict[str, Any]] | None = None) -> str:
-    header = TASK_PROMPT_HEADER.format(
-        subject=json.dumps({"id": task["subject_id"], "label": task["subject_label"]}, ensure_ascii=False),
-        task_id=task["id"],
-        attempt=attempt,
+    from src.agent_exchanges.service import task_header_for
+    from src.agent_exchanges.settings import is_exchange_subject
+
+    header = (
+        task_header_for(task, attempt)
+        if is_exchange_subject(task.get("subject_id"))
+        else TASK_PROMPT_HEADER.format(
+            subject=json.dumps({"id": task["subject_id"], "label": task["subject_label"]}, ensure_ascii=False),
+            task_id=task["id"],
+            attempt=attempt,
+        )
     )
     prompt = f"{header}\n\n{task['origin_prompt']}"
     if questions:
@@ -751,8 +760,20 @@ def sweep(now: datetime | None = None) -> dict[str, int]:
         except Exception:
             logger.warning("agent task sweep: settling run %s failed", row["run_id"], exc_info=True)
             bump("errors")
+    from src.agent_exchanges.service import checkin_sweep
+    from src.agent_handoffs.service import deliver_finished
     from src.agent_tasks.questions import sweep_questions
 
+    try:
+        counts["exchange_checkins"] = checkin_sweep(when)
+    except Exception:
+        logger.warning("agent task sweep: exchange check-ins failed", exc_info=True)
+        bump("errors")
+    try:
+        counts["handoffs_delivered"] = deliver_finished(when)
+    except Exception:
+        logger.warning("agent task sweep: handoff delivery failed", exc_info=True)
+        bump("errors")
     if not autonomous_enabled():
         for name, count in sweep_questions(when, remind=False).items():
             counts[f"question_{name}"] = count

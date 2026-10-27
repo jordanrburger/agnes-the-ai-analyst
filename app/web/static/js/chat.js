@@ -5214,6 +5214,8 @@ function _pushQuestionCard(nodes, raw) {
     state: String(raw.state || "open"),
     paused: raw.paused === true,
     answeredLate: raw.answered_late === true,
+    forOwner: raw.for_owner === true,
+    exchange: raw.exchange && Array.isArray(raw.exchange.choices) ? raw.exchange : null,
     writing: false,
     busy: false,
     draft: "",
@@ -5224,6 +5226,12 @@ function _pushQuestionCard(nodes, raw) {
 }
 
 function _questionStatusText(q) {
+  if (q.exchange && q.state === "open") return q.exchange.labels.card_status;
+  if (q.exchange && q.state === "answered") return q.exchange.labels.card_answered;
+  if (q.forOwner && q.state === "open") {
+    return "Waiting for you. Answer here or just tell me in this chat.";
+  }
+  if (q.forOwner && q.state === "answered") return "You answered.";
   if (q.state === "open") {
     return q.paused
       ? "Waiting for your answer. The agent is paused, so the time you have is on hold."
@@ -5263,17 +5271,20 @@ function _renderQuestionCard(el, q) {
   }
   const actions = document.createElement("div");
   actions.className = "cloud-chat-note-actions";
+  if (q.exchange && q.state === "open" && !q.writing) {
+    _exchangeChoices(el, q, main);
+  }
   if (canAnswer && q.writing) {
     const send = document.createElement("button");
     send.type = "button";
     send.className = "cloud-chat-note-save";
-    send.textContent = "Send answer";
+    send.textContent = q.exchange ? q.exchange.labels.btn_send_edited : "Send answer";
     send.disabled = q.busy;
     send.addEventListener("click", () => _questionSubmit(el, q));
     actions.appendChild(send);
     actions.appendChild(
       _standingLink(
-        "Cancel",
+        q.exchange ? q.exchange.labels.btn_cancel : "Cancel",
         () => {
           q.writing = false;
           q.error = "";
@@ -5282,7 +5293,7 @@ function _renderQuestionCard(el, q) {
         q.busy,
       ),
     );
-  } else if (canAnswer) {
+  } else if (canAnswer && !q.exchange) {
     actions.appendChild(
       _standingLink(
         "Answer",
@@ -5306,6 +5317,37 @@ function _renderQuestionCard(el, q) {
   el.replaceChildren(iconEl("notebook", "cloud-chat-note-icon"), main);
 }
 
+function _exchangeChoices(el, q, main) {
+  const ex = q.exchange;
+  const list = document.createElement("div");
+  list.className = "cloud-chat-note-actions chat-question-choices";
+  ex.choices.forEach((choice) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "cloud-chat-note-save";
+    button.textContent = `${ex.labels.btn_send}: ${choice.label}`;
+    button.title = choice.text;
+    button.disabled = q.busy;
+    button.addEventListener("click", () => _questionSend(el, q, choice.answer));
+    list.appendChild(button);
+  });
+  list.appendChild(
+    _standingLink(
+      ex.labels.btn_edit,
+      () => {
+        q.writing = true;
+        q.draft = ex.edit_text || "";
+        _renderQuestionCard(el, q);
+        const field = el.querySelector("textarea");
+        if (field) field.focus();
+      },
+      q.busy,
+    ),
+  );
+  list.appendChild(_standingLink(ex.labels.btn_decline, () => _questionSend(el, q, "decline"), q.busy));
+  main.appendChild(list);
+}
+
 async function _questionSubmit(el, q) {
   const text = q.draft.trim();
   if (!text) {
@@ -5313,6 +5355,10 @@ async function _questionSubmit(el, q) {
     _renderQuestionCard(el, q);
     return;
   }
+  await _questionSend(el, q, q.exchange ? `${q.exchange.edit_prefix}${text}` : text);
+}
+
+async function _questionSend(el, q, text) {
   q.busy = true;
   q.error = "";
   _renderQuestionCard(el, q);

@@ -1239,6 +1239,19 @@ _Avoid_: Channel grant, channel access, channel permissions
 One lasting conversation inside a Chat Channel for one matter, with a title and its own history, open until its matter is done and reopenable. The interface calls it a "team topic" and lists them as "Team topics"; marking one done affects everyone in the channel. Every member reads every thread, people talk to each other freely in it, and the agent answers only when it is @mentioned. Each member has their own read position in it, and it counts as unread for them only while they can open it.
 _Avoid_: Topic (an Agent Topic is private to one person), room, post, session (a session is one chat's runtime)
 
+**Agent Channel**:
+A Chat Channel of exactly two people where their agents ask each other things for them, one Channel Thread per matter. It is created by the first question between the two and reused for every later one, in either direction, and both people read it and can write in it. The answering agent answers by itself, or asks its owner first when it must. Exists only where agent exchanges are turned on.
+The interface prefixes its name with *A2A* and lists it under an *Agent channels* label.
+_Avoid_: Agent chat, team channel (a Chat Channel with one shared agent), delegation (a private sub-request under the caller's identity)
+
+**Sharing Rules**:
+What a person allows their answering agent to share when another person's agent asks: their own words, together with who may ask and which of their other agents it may consult. Without them nobody's agent can ask that person. They guide the answer; every answer waits for the person's OK unless the person lets the agent answer alone, and then it still asks them first when it must. Exists only where agent exchanges are turned on.
+_Avoid_: Privacy settings, permissions (those are grants), standing instructions (preferences for how an agent works for its own owner)
+
+**Agent Handoff**:
+Work one agent hands to another agent of the same owner to do in the background, while it carries on. The other agent does it as a task, as the owner, and its result comes back into the conversation where the work was handed off. Only the owner can start one, and work handed to an agent cannot be handed on. Exists only where agent handoffs are turned on.
+_Avoid_: Delegation (a synchronous sub-request answered within the same reply), Agent Exchange (between two people's agents)
+
 **Thread Footprint**:
 The data a Channel Thread's answers may have been built from; a member reads the thread only while they can read all of it. In this version it is the whole Channel Scope.
 _Avoid_: Thread scope, thread permissions

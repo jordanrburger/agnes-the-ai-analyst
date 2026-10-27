@@ -254,6 +254,18 @@ def _gate_home_dashboard() -> bool:
     return get_home_dashboard_enabled()
 
 
+def _gate_agent_exchanges() -> bool:
+    from src.agent_exchanges.settings import enabled
+
+    return enabled()
+
+
+def _gate_agent_handoffs() -> bool:
+    from src.agent_handoffs.settings import enabled
+
+    return enabled()
+
+
 def _gate_company_decisions() -> bool:
     from app.web.router import _company_decisions_available
 
@@ -295,6 +307,8 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "ops_export": _gate_ops_export,
     "knowledge_repository": _gate_knowledge_repository,
     "home_dashboard": _gate_home_dashboard,
+    "agent_exchanges": _gate_agent_exchanges,
+    "agent_handoffs": _gate_agent_handoffs,
 }
 
 

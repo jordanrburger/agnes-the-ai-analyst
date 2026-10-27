@@ -57,6 +57,7 @@ _REASONS: dict[str, str] = {
     "agent_question": "An agent you can run asked you a question",
     "agent_question_expired": "You own this agent",
     "agent_question_late_answer": "You own this agent",
+    "agent_exchange_reply": "Your agent asked another person's agent",
     "store_verification": "You published this item",
     "store_submission": "You submitted this item",
     "corporate_memory_pending": "You review Corporate Memory as an admin",

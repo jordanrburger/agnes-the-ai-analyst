@@ -1,0 +1,437 @@
+from __future__ import annotations
+
+import logging
+import unicodedata
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from src.agent_exchanges import texts
+from src.agent_exchanges.language import person_language
+from src.agent_handoffs import prompts, settings
+from src.agent_tasks.commands import TaskRefusal
+
+logger = logging.getLogger(__name__)
+
+GOAL_MAX_CHARS = 4000
+CONTEXT_MAX_CHARS = 4000
+LABEL_MAX_CHARS = 110
+DELIVERY_BATCH = 50
+INTERACTIVE_TRIGGERS = frozenset({"chat", "manual"})
+
+
+class HandoffAgentNotFound(TaskRefusal):
+    def __init__(self, candidates: list[dict[str, Any]]) -> None:
+        super().__init__(404, "handoff_agent_not_found")
+        self.candidates = candidates
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _repo() -> Any:
+    from src.repositories import agent_handoffs_repo
+
+    return agent_handoffs_repo()
+
+
+def _engine() -> Any:
+    from src.repositories import agent_tasks_repo
+
+    return agent_tasks_repo().engine
+
+
+def require_enabled() -> None:
+    if not settings.enabled():
+        raise TaskRefusal(404, settings.DISABLED_CODE)
+
+
+def _clean(value: Any, limit: int, *, missing: str | None, too_long: str) -> str:
+    text = str(value or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    text = "".join(ch for ch in text if ch == "\n" or ch == "\t" or ch.isprintable())
+    if not text and missing:
+        raise TaskRefusal(422, missing)
+    if len(text) > limit:
+        raise TaskRefusal(422, too_long)
+    return text
+
+
+def _agent(agent_id: str | None) -> dict[str, Any] | None:
+    if not agent_id:
+        return None
+    from src.repositories import agents_repo
+    from src.request_memo import memoized
+
+    agent = memoized(("agents.get_by_id", str(agent_id)), lambda: agents_repo().get_by_id(str(agent_id)))
+    return dict(agent) if agent and agent.get("deleted_at") is None else None
+
+
+def _user(user_id: str | None) -> dict[str, Any] | None:
+    if not user_id:
+        return None
+    from src.repositories import users_repo
+    from src.request_memo import memoized
+
+    user = memoized(("users.get_by_id", str(user_id)), lambda: users_repo().get_by_id(str(user_id)))
+    return dict(user) if user is not None else None
+
+
+def agent_label(agent: dict[str, Any] | None) -> str:
+    if not agent:
+        return "an agent"
+    return str(agent.get("name") or agent.get("slug") or "an agent")
+
+
+def _fold(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", str(text or "").lower())
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).strip()
+
+
+def _short(text: str, limit: int) -> str:
+    flat = " ".join(str(text or "").split())
+    return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "…"
+
+
+def _session_agent(session_id: str) -> tuple[Any, dict[str, Any]]:
+    from src.repositories import chat_session_repo
+
+    session = chat_session_repo().get_session(session_id)
+    agent = _agent(getattr(session, "agent_id", None)) if session is not None else None
+    if agent is None:
+        raise TaskRefusal(409, "handoff_requires_agent_session")
+    return session, agent
+
+
+def _open_run(session_id: str) -> dict[str, Any] | None:
+    from src.repositories import agent_runs_repo, agent_tasks_repo
+    from src.repositories import agent_tasks_pg as store
+
+    run_id = agent_runs_repo().open_run_id_for_session(session_id)
+    if not run_id:
+        return None
+    with agent_tasks_repo().engine.connect() as conn:
+        run = store.run_row_on(conn, run_id)
+        link = store.task_run_on(conn, run_id)
+        task = store.get_on(conn, link["task_id"]) if link is not None else None
+    if run is None:
+        return None
+    return {"run": run, "link": link, "task": task}
+
+
+def _caller_is_owner(agent: dict[str, Any], caller_user_id: str) -> bool:
+    return str(caller_user_id) == str(agent.get("owner_user_id"))
+
+
+def _owner_agents(owner_id: str) -> list[dict[str, Any]]:
+    from src.repositories import agents_repo
+
+    return [a for a in agents_repo().list_for_user(owner_id) if a.get("deleted_at") is None]
+
+
+def _resolve_target(owner_id: str, ref: str, from_agent: dict[str, Any]) -> dict[str, Any]:
+    from src.repositories import agents_repo
+
+    value = str(ref or "").strip()
+    if not value:
+        raise TaskRefusal(422, "handoff_agent_required")
+    agent = agents_repo().get_runnable_by_slug(owner_id, value)
+    if agent is None:
+        wanted = _fold(value)
+        owned = [a for a in _owner_agents(owner_id) if str(a["id"]) != str(from_agent["id"])]
+        matches = [a for a in owned if wanted in (_fold(a.get("name") or ""), _fold(a.get("slug") or ""))]
+        if not matches:
+            matches = [a for a in owned if wanted and wanted in _fold(a.get("name") or "")]
+        if len(matches) != 1:
+            raise HandoffAgentNotFound(
+                [{"slug": a.get("slug"), "name": a.get("name")} for a in (matches or owned)][:20]
+            )
+        agent = matches[0]
+    if str(agent.get("owner_user_id")) != str(owner_id) or agent.get("deleted_at") is not None:
+        raise TaskRefusal(403, "handoff_agent_not_yours")
+    if str(agent["id"]) == str(from_agent["id"]):
+        raise TaskRefusal(422, "handoff_to_self")
+    from app.auth.run_identity import agent_run_block
+
+    owner = _user(owner_id) or {}
+    if agent_run_block(agent, owner_id) or owner.get("active") is False:
+        raise TaskRefusal(409, "handoff_agent_unavailable")
+    return agent
+
+
+def _budget_exhausted(agent: dict[str, Any]) -> bool:
+    try:
+        from app.api.broker_agent_policy import check_budget
+        from src.repositories import llm_usage_repo
+
+        month = _now().strftime("%Y-%m")
+        total = llm_usage_repo().usage_breakdown_for_month(agent["id"], month)["total_tokens"]
+        return check_budget(agent, total) == "budget_exhausted"
+    except Exception:
+        logger.warning("agent handoff: budget of agent %s unreadable", agent.get("id"), exc_info=True)
+        return False
+
+
+def _origin(session: Any, run: dict[str, Any] | None) -> str:
+    if getattr(session, "channel_thread_id", None):
+        return "channel"
+    if run is not None and str(run.get("trigger_kind") or "") not in INTERACTIVE_TRIGGERS:
+        return "unattended"
+    return "chat"
+
+
+def _parent_session(conn: Any, *, owner: dict[str, Any], agent_id: str, session_id: str | None) -> str:
+    from app.chat.agent_conversations import new_thread_session_id
+    from src.agent_tasks.commands import _conversations
+    from src.repositories.agent_exchanges_pg import AgentExchangesPgRepository
+
+    target = (
+        AgentExchangesPgRepository.open_agent_thread_on(
+            conn, session_id, user_email=str(owner["email"]), agent_id=agent_id
+        )
+        if session_id
+        else None
+    )
+    if target is None:
+        target = (
+            _conversations()
+            .ensure_main_on(conn, session_id=new_thread_session_id(), user_email=str(owner["email"]), agent_id=agent_id)
+            .id
+        )
+    return str(target)
+
+
+def hand_off(*, session_id: str, caller_user_id: str, agent_ref: str, goal: str, context: str = "") -> dict[str, Any]:
+    require_enabled()
+    from src.agent_tasks.commands import _conversations, kick_sweep
+    from src.repositories import agent_tasks_pg as store
+    from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX
+    from src.repositories.agent_handoffs_pg import AgentHandoffsPgRepository
+    from src.repositories.agent_pauses_pg import lock_agent_shared_on
+
+    session, from_agent = _session_agent(session_id)
+    opened = _open_run(session_id)
+    run = (opened or {}).get("run")
+    owner_id = str(from_agent["owner_user_id"])
+    if not _caller_is_owner(from_agent, caller_user_id):
+        raise TaskRefusal(403, "handoff_owner_only")
+    held = (opened or {}).get("task")
+    if (
+        getattr(session, "delegated_from", None)
+        or (held and settings.is_handoff_subject(held.get("subject_id")))
+        or _repo().is_handoff_session(str(session_id))
+    ):
+        raise TaskRefusal(409, "handoff_depth_exceeded")
+    from src.agent_exchanges.settings import is_exchange_subject
+
+    if held and is_exchange_subject(held.get("subject_id")):
+        raise TaskRefusal(409, "handoff_from_answer_run")
+    goal_text = _clean(goal, GOAL_MAX_CHARS, missing="goal_required", too_long="goal_too_long")
+    context_text = _clean(context, CONTEXT_MAX_CHARS, missing=None, too_long="context_too_long")
+    owner = _user(owner_id)
+    if owner is None or owner.get("active") is False or not owner.get("email"):
+        raise TaskRefusal(403, "agent_owner_deactivated")
+    target = _resolve_target(owner_id, agent_ref, from_agent)
+    if _repo().count_open_from(str(from_agent["id"])) >= settings.max_open():
+        raise TaskRefusal(429, "handoff_limit_open")
+    if _repo().count_since_from(str(from_agent["id"]), _now() - timedelta(days=1)) >= settings.max_per_day():
+        raise TaskRefusal(429, "handoff_daily_limit")
+    if _budget_exhausted(target) or _budget_exhausted(from_agent):
+        raise TaskRefusal(429, "handoff_budget_exhausted")
+    origin = _origin(session, run)
+    handoff_id = f"ho_{uuid.uuid4().hex[:16]}"
+    to_name = agent_label(target)
+    from_name = agent_label(from_agent)
+    label = _short(f"{to_name}: {goal_text}", LABEL_MAX_CHARS)
+    parent_hint = session_id if origin == "chat" else None
+    now = _now()
+    with _engine().begin() as conn:
+        parent = _parent_session(conn, owner=owner, agent_id=str(from_agent["id"]), session_id=parent_hint)
+        lock_agent_shared_on(conn, str(target["id"]))
+        store.lock_agent_tasks_on(conn, str(target["id"]))
+        _conversations().lock_thread_on(conn, parent)
+        task = store.create_on(
+            conn,
+            task_id=f"task_{uuid.uuid4().hex[:16]}",
+            agent_id=str(target["id"]),
+            owner_user_id=owner_id,
+            subject_id=f"{settings.SUBJECT_PREFIX}{handoff_id}",
+            subject_label=label,
+            topic_session_id=parent,
+            origin_prompt=prompts.HANDOFF_ORIGIN.format(
+                from_agent=prompts.quoted(from_name),
+                goal=prompts.quoted(goal_text),
+                context=prompts.quoted(context_text or "(none)"),
+            ),
+            state="queued",
+            now=now,
+        )
+        _conversations().append_agent_post(
+            conn,
+            session_id=parent,
+            content=texts.t(person_language(owner_id), "handoff_start", agent=to_name, goal=goal_text),
+            client_msg_id=f"{AGENT_POST_KEY_PREFIX}handoff_start:{handoff_id}",
+        )
+        row = AgentHandoffsPgRepository.insert_on(
+            conn,
+            id=handoff_id,
+            owner_user_id=owner_id,
+            from_agent_id=str(from_agent["id"]),
+            to_agent_id=str(target["id"]),
+            origin=origin,
+            goal=goal_text,
+            context=context_text,
+            parent_session_id=parent,
+            from_run_id=str(run["id"]) if run else None,
+            from_task_id=None,
+            to_task_id=str(task["id"]),
+            topic_session_id=parent,
+        )
+    kick_sweep()
+    _audit(
+        str(caller_user_id),
+        "agent.handoff.start",
+        f"agent:{from_agent['id']}",
+        {
+            "handoff_id": handoff_id,
+            "to_agent_id": target["id"],
+            "to_task_id": task["id"],
+            "origin": origin,
+        },
+    )
+    result: dict[str, Any] = {
+        "status": "handed_off",
+        "handoff_id": row["id"],
+        "agent": to_name,
+        "session_id": parent,
+    }
+    result["waiting"] = False
+    where = (
+        "this conversation"
+        if origin == "chat"
+        else "your owner's private conversation with you, not where this run started"
+    )
+    result["message"] = (
+        f"Handed to {to_name}; it works on it in the background as your owner. Its result is posted into {where} "
+        "when it lands. Tell your owner in one line and carry on; do not offer to check back."
+    )
+    return result
+
+
+def result_post_text(task: dict[str, Any], content: str) -> str:
+    if not settings.is_handoff_subject(task.get("subject_id")):
+        return content
+    return texts.t(
+        person_language(str(task.get("owner_user_id") or "")),
+        "handoff_result",
+        agent=agent_label(_agent(task.get("agent_id"))),
+        content=content,
+    )
+
+
+def deliver_finished(now: datetime | None = None) -> int:
+    if not settings.enabled():
+        return 0
+    from src.agent_tasks.commands import _conversations
+    from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX, TopicClosed
+    from src.repositories.agent_handoffs_pg import AgentHandoffsPgRepository
+
+    when = now or _now()
+    delivered: list[dict[str, Any]] = []
+    with _engine().begin() as conn:
+        for row in AgentHandoffsPgRepository.finished_on(conn, limit=DELIVERY_BATCH):
+            try:
+                with conn.begin_nested():
+                    to_name = agent_label(_agent(row["to_agent_id"]))
+                    goal = _short(row["goal"], 200)
+                    state = "done" if row["task_state"] == "done" else row["task_state"]
+                    if state != "done" and row.get("parent_session_id"):
+                        reason = str(row.get("task_end_code") or state)
+                        try:
+                            with conn.begin_nested():
+                                _conversations().lock_thread_on(conn, row["parent_session_id"])
+                                _conversations().append_agent_post(
+                                    conn,
+                                    session_id=row["parent_session_id"],
+                                    content=texts.t(
+                                        person_language(str(row["owner_user_id"])),
+                                        "handoff_failed",
+                                        agent=to_name,
+                                        goal=goal,
+                                        reason=reason,
+                                    ),
+                                    client_msg_id=f"{AGENT_POST_KEY_PREFIX}handoff_failed:{row['id']}",
+                                )
+                        except TopicClosed:
+                            logger.info("agent handoff: topic of %s is closed, failure not posted", row["id"])
+                    AgentHandoffsPgRepository.update_on(
+                        conn,
+                        row["id"],
+                        state=state,
+                        finished_at=when,
+                        result_message_id=row.get("task_result_message_id"),
+                    )
+                    delivered.append({**row, "state": state})
+            except Exception:
+                logger.warning("agent handoff: delivering %s failed", row["id"], exc_info=True)
+    for row in delivered:
+        _audit(
+            str(row["owner_user_id"]),
+            "agent.handoff.deliver",
+            f"agent:{row['from_agent_id']}",
+            {"handoff_id": row["id"], "state": row["state"]},
+        )
+    return len(delivered)
+
+
+def _status(row: dict[str, Any]) -> tuple[str, str]:
+    to_name = agent_label(_agent(row["to_agent_id"]))
+    if row["state"] == "done" or row.get("task_state") == "done":
+        return "done", f"{to_name} finished."
+    if row["state"] in ("failed", "cancelled") or row.get("task_state") in ("failed", "cancelled"):
+        return "failed", f"{to_name} could not finish."
+    if row.get("task_state") == "queued" and int(row.get("task_failures") or 0):
+        return "retrying", f"{to_name} could not start yet and tries again."
+    if row.get("task_state") in ("running", "waiting_for_answer"):
+        return "working", f"{to_name} is working on it."
+    return "queued", f"{to_name} has not started yet."
+
+
+def _view(row: dict[str, Any]) -> dict[str, Any]:
+    status, text = _status(row)
+    return {
+        "id": row["id"],
+        "from_agent": agent_label(_agent(row["from_agent_id"])),
+        "to_agent": agent_label(_agent(row["to_agent_id"])),
+        "origin": row["origin"],
+        "goal": row["goal"],
+        "status": status,
+        "status_text": text,
+        "result": row.get("result_text") if status == "done" else None,
+        "session_id": row.get("parent_session_id"),
+        "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
+        "finished_at": row["finished_at"].isoformat() if row.get("finished_at") else None,
+    }
+
+
+def list_for_session(session_id: str, caller_user_id: str, *, limit: int = 20) -> list[dict[str, Any]]:
+    require_enabled()
+    _session, agent = _session_agent(session_id)
+    if not _caller_is_owner(agent, caller_user_id):
+        raise TaskRefusal(403, "handoff_owner_only")
+    rows = _repo().list_for(owner_user_id=str(agent["owner_user_id"]), agent_id=str(agent["id"]), limit=limit)
+    return [_view(r) for r in rows]
+
+
+def list_for_user(user_id: str, *, limit: int = 50) -> list[dict[str, Any]]:
+    require_enabled()
+    return [_view(r) for r in _repo().list_for(owner_user_id=str(user_id), agent_id=None, limit=limit)]
+
+
+def _audit(user_id: str, action: str, resource: str, params: dict[str, Any]) -> None:
+    try:
+        from src.audit_helpers import log_safe
+
+        log_safe(user_id=user_id, action=action, resource=resource, params=params, client_kind="agent")
+    except Exception:
+        logger.warning("agent handoff: audit %s failed", action, exc_info=True)

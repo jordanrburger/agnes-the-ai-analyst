@@ -2261,6 +2261,54 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_exchanges",
+        purpose="rollout",
+        issue=5721,
+        introduced="2026-10-27",
+        config_keys=("features", "agent_exchanges_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Questions between people's agents: a person's agent asks another person's agent with "
+            "`ask_colleague_agent` (`POST /api/v1/agent-exchanges`) in an Agent Channel, a Chat Channel of the two "
+            "people that both see, one thread per matter. Only a person who set Sharing Rules "
+            "(`PUT /api/v1/me/agent-exchange-policy`, `my_sharing_rules_set`) can be asked (`409 "
+            "colleague_not_accepting`). Their answering agent prepares the reply as its own owner, never as the "
+            "asker, and only reads: the broker refuses its writes. Every reply waits for the owner's OK unless the "
+            "owner chose `approval: when_needed`; the owner answers in the card or by telling the agent "
+            "(`agent_exchange_reply`). The asker gets the reply in its owner's conversation and short status notes "
+            "meanwhile. Limits in `agent_exchanges.*`. Needs `chat_channels` and `autonomous_agent`. Off (the "
+            "default): the routes answer 404 `agent_exchanges_disabled` and the tools are hidden. Postgres only. "
+            "Read on every request."
+        ),
+    ),
+    Switch(
+        name="agent_handoffs",
+        purpose="rollout",
+        issue=5721,
+        introduced="2026-10-27",
+        config_keys=("features", "agent_handoffs_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Background handoffs between one person's own agents: an agent hands work to another agent of the same "
+            "owner with `hand_off_to_agent` (`POST /api/v1/agent-handoffs`) and carries on. The other agent works on "
+            "it as a task, as the owner, and its result is posted into the conversation where the work was handed "
+            "off. Only the owner can hand work off (`403 handoff_owner_only`); handed-off work cannot be handed on "
+            "(`409 handoff_depth_exceeded`); limits in `agent_handoffs.*` and the agents' token budgets. Needs "
+            "`autonomous_agent`. Off (the default): the routes answer 404 `agent_handoffs_disabled` and the tools "
+            "are hidden. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
         name="agent_panel",
         purpose="rollout",
         introduced="2026-10-19",

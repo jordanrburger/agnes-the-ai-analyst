@@ -901,6 +901,16 @@ _STATUS_FRAME_TYPES = frozenset(
 _DELEGATION_TIMEOUT_S = 180
 
 
+def _exchange_consult_verdict(chat_id: str, target_slug: str, caller_user_id: str) -> str | None:
+    try:
+        from src.agent_exchanges.service import consult_verdict
+
+        return consult_verdict(chat_id, target_slug, caller_user_id)
+    except Exception:
+        logger.warning("agent exchange: consult check failed for %s", chat_id, exc_info=True)
+        return None
+
+
 @dataclass
 class SinkEntry:
     """One output target for a live session's frames. Duck-typed sink:
@@ -9396,7 +9406,19 @@ class ChatManager:
                 "answer": None,
                 "message": "Delegation is depth-1 only — an agent you were delegated to cannot itself delegate.",
             }
-        if live.delegated_this_turn:
+        consult = await asyncio.to_thread(_exchange_consult_verdict, chat_id, target_slug, caller_user_id)
+        if consult is not None and consult != "ok":
+            return {
+                "status": "denied",
+                "reason": consult,
+                "agent_slug": target_slug,
+                "answer": None,
+                "message": (
+                    "Your owner does not let you consult this agent while you prepare an answer for another "
+                    "person's agent."
+                ),
+            }
+        if live.delegated_this_turn and consult is None:
             return {
                 "status": "denied",
                 "reason": "already_delegated_this_turn",

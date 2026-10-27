@@ -823,7 +823,7 @@
     meta.className = "cc-msg-meta";
     const author = document.createElement("span");
     author.className = "cc-msg-author";
-    if (kind === "agent") author.textContent = agentName();
+    if (kind === "agent") author.textContent = message.agent_name || agentName();
     else if (message.author_user_id && message.author_user_id === viewerId()) author.textContent = "You";
     else author.textContent = message.author_name || "Someone";
     meta.appendChild(author);

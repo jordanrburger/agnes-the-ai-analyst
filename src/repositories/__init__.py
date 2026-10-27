@@ -345,6 +345,8 @@ __all__ = [
     "agent_tasks_repo",
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
     "agent_credentials_repo",
+    "agent_exchanges_repo",
+    "agent_handoffs_repo",
     "agent_connection_sign_ins_repo",
     "agent_action_policy_repo",
     "wallet_repo",
@@ -1310,6 +1312,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "agent_action_policy": {
         PG: ("src.repositories.agent_action_policy_pg", "AgentActionPolicyPgRepository"),
+    },
+    "agent_exchanges": {
+        PG: ("src.repositories.agent_exchanges_pg", "AgentExchangesPgRepository"),
+    },
+    "agent_handoffs": {
+        PG: ("src.repositories.agent_handoffs_pg", "AgentHandoffsPgRepository"),
     },
     "agent_credentials": {
         PG: ("src.repositories.agent_credentials_pg", "AgentCredentialsPgRepository"),
@@ -2421,6 +2429,14 @@ def agent_action_policy_repo() -> Any:
 
 def agent_credentials_repo() -> Any:
     return _build("agent_credentials")
+
+
+def agent_exchanges_repo() -> Any:
+    return _build("agent_exchanges")
+
+
+def agent_handoffs_repo() -> Any:
+    return _build("agent_handoffs")
 
 
 def wallet_repo() -> Any:
