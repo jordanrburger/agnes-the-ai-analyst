@@ -241,6 +241,21 @@ export function RunsTab({
     }
     return Math.max(count, 1)
   }
+  const factsPanel =
+    factsId && factsRun.data ? (
+      <RunDetail
+        key={factsRun.data.id}
+        run={factsRun.data}
+        schedule={scheduleOf(factsRun.data)}
+        owner={owner}
+        slug={slug}
+        client={client}
+        onBack={() => onClearSelected?.()}
+        onRunAgain={(s) => runNow.mutate(s)}
+        onStop={runStop.enabled ? setStopping : null}
+        facts
+      />
+    ) : undefined
   const historyIndex = (
     <RunsIndex
       runs={runs}
@@ -249,7 +264,12 @@ export function RunsTab({
       onSelection={setSelection}
       scheduleNameOf={(r) => (multi ? scheduleOf(r)?.name : undefined)}
       selectedId={recipient ? detailId : selectedId}
-      onSelect={recipient ? (r) => onDetail(r.id) : onSelect}
+      selectedPanel={recipient ? undefined : (factsPanel ?? null)}
+      onSelect={
+        recipient
+          ? (r) => onDetail(r.id)
+          : (r) => (r.id === selectedId && onClearSelected ? onClearSelected() : onSelect(r))
+      }
       hasMore={Boolean(history.hasNextPage)}
       fetchingMore={history.isFetchingNextPage}
       onMore={() => void history.fetchNextPage()}
@@ -320,22 +340,6 @@ export function RunsTab({
             />
           )}
         </section>
-        {factsId && factsRun.data ? (
-          <section aria-label="Selected run">
-            <RunDetail
-              key={factsRun.data.id}
-              run={factsRun.data}
-              schedule={scheduleOf(factsRun.data)}
-              owner={owner}
-              slug={slug}
-              client={client}
-              onBack={() => onClearSelected?.()}
-              onRunAgain={(s) => runNow.mutate(s)}
-              onStop={runStop.enabled ? setStopping : null}
-              facts
-            />
-          </section>
-        ) : null}
         <section aria-label="Recent runs">
           <SectionHead label="Recent runs" />
           {historyIndex}

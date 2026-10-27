@@ -7040,6 +7040,24 @@ button.resource-chip:active {
   padding-top: 8px;
 }
 
+.activity-feed__open {
+  margin: 0 -8px 2px;
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-state-selected-bg);
+}
+
+.activity-feed__open > .list-row {
+  margin: 0;
+}
+
+.activity-feed__open > .list-row[data-selected] {
+  background: transparent;
+}
+
+.activity-feed__panel {
+  padding: 0 12px 12px 34px;
+}
+
 .activity-feed__glyph {
   position: relative;
   height: 18px;

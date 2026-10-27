@@ -1,5 +1,5 @@
 import { Button, ButtonInline, SearchInput } from '@keboola/design'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ActivityList,
   FacetChips,
@@ -31,6 +31,7 @@ export function RunsIndex({
   onSelection,
   scheduleNameOf,
   selectedId,
+  selectedPanel,
   onSelect,
   hasMore,
   fetchingMore,
@@ -43,6 +44,7 @@ export function RunsIndex({
   onSelection: (next: FacetSelection) => void
   scheduleNameOf: (run: IndexRun) => string | undefined
   selectedId: string | null
+  selectedPanel?: ReactNode
   onSelect: (run: IndexRun) => void
   hasMore: boolean
   fetchingMore: boolean
@@ -92,6 +94,7 @@ export function RunsIndex({
       tag={scheduleFiltered ? undefined : scheduleNameOf}
       foldKey={runFoldKey}
       selectedId={selectedId}
+      selectedPanel={selectedPanel}
       onActivate={onSelect}
       clamp={1}
       grouped
