@@ -351,7 +351,7 @@ def _permitted(pins: dict[str, Any], contract: Any, owner: str) -> tuple[str, di
     return pin["person_user_id"], pin
 
 
-def claim_precheck(inv: Any) -> None:
+def claim_precheck(inv: Any) -> dict[str, dict[str, Any]]:
     from src.repositories import workflow_activations_repo, workflow_runs_repo, workflows_repo
     from src.workflows.errors import AuthorityRevoked
 
@@ -366,18 +366,20 @@ def claim_precheck(inv: Any) -> None:
     )
     if activation is None or workflow is None or version is None:
         raise AuthorityRevoked("the run's activation is gone")
+    verified = shared_agents.verify_lent_approvals(inv)
     subject, _pin = _permitted(activation["pins"] or {}, contract, workflow["owner_user_id"])
     if contract.credential_source == "owner_service":
-        return
+        return verified
     source_id = _pinned_source(activation, contract.provider)
     if source_id is None:
         raise AuthorityRevoked(f"{contract.provider} was not pinned by the activation")
     access = rights.source_rights(subject, source_id)
     if not access.ok:
         raise AuthorityRevoked(access.message)
+    return verified
 
 
-def claim_check(conn: Any, inv: Any) -> None:
+def claim_check(conn: Any, inv: Any, verified: dict[str, dict[str, Any]] | None = None) -> None:
     from sqlalchemy import text
 
     from src.grant_scopes import EVERYONE
@@ -429,7 +431,7 @@ def claim_check(conn: Any, inv: Any) -> None:
         ).first()
         if live is None:
             raise AuthorityRevoked("the consent was revoked or has expired")
-    _lent_approvals_check(conn, inv, head, pins)
+    _lent_approvals_check(conn, inv, head, pins, verified or {})
     if contract.credential_source != "owner_service":
         source_id = (pins.get("connections") or {}).get(rights.norm_connection(contract.provider))
         source = (
@@ -505,7 +507,9 @@ def claim_check(conn: Any, inv: Any) -> None:
                     raise AuthorityRevoked(f"agent {snap.get('slug')} is no longer shared with the workflow's owner")
 
 
-def _lent_approvals_check(conn: Any, inv: Any, head: Any, pins: dict[str, Any]) -> None:
+def _lent_approvals_check(
+    conn: Any, inv: Any, head: Any, pins: dict[str, Any], verified: dict[str, dict[str, Any]]
+) -> None:
     from sqlalchemy import text
 
     from src.workflows.errors import AuthorityRevoked
@@ -522,15 +526,18 @@ def _lent_approvals_check(conn: Any, inv: Any, head: Any, pins: dict[str, Any]) 
         .all()
     )
     for agent_id in agent_ids:
-        agent = conn.execute(text("SELECT * FROM agents WHERE id = :id"), {"id": agent_id}).mappings().first()
-        if agent is not None and agent["owner_user_id"] == head["owner_user_id"]:
-            continue
         pin = next(
             (p for p in (pins.get("approver_agents") or {}).values() if p.get("agent_id") == agent_id),
             None,
         )
+        agent = conn.execute(text("SELECT * FROM agents WHERE id = :id"), {"id": agent_id}).mappings().first()
         if pin is None:
+            if agent is not None and agent["owner_user_id"] == head["owner_user_id"]:
+                continue
             raise AuthorityRevoked("the lent approver agent is not part of the activation")
+        checked = verified.get(agent_id)
+        if checked is None or shared_agents.agent_fingerprint_in(conn, agent_id) != checked["fingerprint"]:
+            raise AuthorityRevoked("the lent approver agent changed while the claim was prepared; try again")
         consent = (
             conn.execute(
                 text(
@@ -544,13 +551,14 @@ def _lent_approvals_check(conn: Any, inv: Any, head: Any, pins: dict[str, Any]) 
         )
         paused = conn.execute(text("SELECT 1 FROM agent_pauses WHERE agent_id = :id"), {"id": agent_id}).first()
         lender = conn.execute(text("SELECT active FROM users WHERE id = :u"), {"u": pin["owner_user_id"]}).scalar()
-        problem, _snapshot = shared_agents.pin_problem(
+        problem = shared_agents.pin_problem(
             pin=pin,
             agent=dict(agent) if agent is not None else None,
             paused=paused is not None,
             lender_active=lender is True,
             consent=dict(consent) if consent is not None else None,
             steps=list(pin.get("steps") or []),
+            digest=checked["digest"],
         )
         if problem:
             raise AuthorityRevoked(problem)

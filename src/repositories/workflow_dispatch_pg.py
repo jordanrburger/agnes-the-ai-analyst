@@ -152,7 +152,7 @@ class WorkflowDispatchPgRepository:
         first = self.get_invocation(invocation_id)
         if first is None:
             raise WorkflowError("no such invocation")
-        claim_precheck(first)
+        verified = claim_precheck(first)
         with self._engine.begin() as conn:
             head = (
                 conn.execute(
@@ -206,7 +206,7 @@ class WorkflowDispatchPgRepository:
                 raise AttemptsExhausted("no attempts are left for this invocation")
             from src.workflows.authority import claim_check
 
-            claim_check(conn, inv)
+            claim_check(conn, inv, verified)
             approval_link = None
             if inv["approvals_required"]:
                 already = (

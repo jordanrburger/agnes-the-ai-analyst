@@ -134,6 +134,7 @@ def approver_snapshot(agent: dict[str, Any]) -> ApproverSnapshot:
         raise ApproverUnavailable(problem)
     model = approvals.approver_model(row, config)
     row["_effective_model"] = model
+    row["_ai_config"] = dict(config) if config else config
     payload = json.dumps(
         {
             "system_prompt": combined,
@@ -170,29 +171,28 @@ def pin_problem(
     lender_active: bool,
     consent: dict[str, Any] | None,
     steps: list[str],
-) -> tuple[str | None, ApproverSnapshot | None]:
+    digest: str | None,
+) -> str | None:
     if not enabled():
-        return "using another person's agent in a workflow is switched off", None
+        return "using another person's agent in a workflow is switched off"
     if agent is None or agent.get("deleted_at") is not None or agent["owner_user_id"] != pin["owner_user_id"]:
-        return "the lent approver agent is gone or has a new owner; the workflow has to be activated again", None
+        return "the lent approver agent is gone or has a new owner; the workflow has to be activated again"
     if not lender_active:
-        return "the person who lent the approver agent is no longer an active account", None
+        return "the person who lent the approver agent is no longer an active account"
     if str(agent.get("status") or "draft") != "ready" or paused:
-        return "the lent approver agent is not ready or is paused", None
-    try:
-        snapshot = approver_snapshot(agent)
-    except ApproverUnavailable as exc:
-        return f"the lent approver agent cannot run: {exc}", None
-    if snapshot.digest != pin["agent_digest"]:
-        return "the lent approver agent was changed after the workflow was activated; reactivate the workflow", None
+        return "the lent approver agent is not ready or is paused"
+    if digest is None:
+        return "the lent approver agent cannot run"
+    if digest != pin["agent_digest"]:
+        return "the lent approver agent was changed after the workflow was activated; reactivate the workflow"
     operations = (consent or {}).get("scope", {}).get("operations")
     if (
         consent is None
         or consent["person_user_id"] != pin["owner_user_id"]
         or not all(covers(operations, f"{APPROVE_PREFIX}{step}") for step in steps)
     ):
-        return "the person who lent the approver agent withdrew the consent or it expired", None
-    return None, snapshot
+        return "the person who lent the approver agent withdrew the consent or it expired"
+    return None
 
 
 def lent_agent_problem(
@@ -207,15 +207,97 @@ def lent_agent_problem(
     pin = next((p for p in pins.values() if p.get("agent_id") == agent["id"]), None)
     if pin is None:
         return "this agent was not lent to the workflow by its activation", None
+    snapshot: ApproverSnapshot | None = None
+    try:
+        snapshot = approver_snapshot(agent)
+    except ApproverUnavailable as exc:
+        return f"the lent approver agent cannot run: {exc}", None
     live = {r["id"]: r for r in workflow_authority_repo().live_consents(artifact_id, datetime.now(UTC))}
-    return pin_problem(
+    problem = pin_problem(
         pin=pin,
         agent=agent,
         paused=agent_pauses_repo().is_paused(agent["id"]),
         lender_active=rights.user_is_active(pin["owner_user_id"]),
         consent=live.get(pin["consent_id"]),
         steps=[step_name],
+        digest=snapshot.digest,
     )
+    return problem, (None if problem else snapshot)
+
+
+def agent_fingerprint_in(conn: Any, agent_id: str) -> dict[str, Any]:
+    from sqlalchemy import text
+
+    row = (
+        conn.execute(
+            text(
+                "SELECT owner_user_id, system_prompt, model, status, deleted_at, updated_at FROM agents WHERE id = :a"
+            ),
+            {"a": agent_id},
+        )
+        .mappings()
+        .first()
+    )
+    mode = conn.execute(
+        text("SELECT source_mode FROM instance_templates WHERE key = :k"), {"k": f"agent:{agent_id}"}
+    ).scalar()
+    artifact_id = conn.execute(
+        text("SELECT artifact_id FROM agent_instruction_artifacts WHERE agent_id = :a"), {"a": agent_id}
+    ).scalar()
+    head = (
+        conn.execute(text("SELECT head_version FROM artifacts WHERE id = :a"), {"a": artifact_id}).scalar()
+        if artifact_id
+        else None
+    )
+    return {
+        "agent": {k: str(v) for k, v in dict(row).items()} if row is not None else None,
+        "mode": mode,
+        "artifact_id": artifact_id,
+        "head_version": head,
+    }
+
+
+def verify_lent_approvals(inv: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    from src.repositories import (
+        agents_repo,
+        workflow_activations_repo,
+        workflow_approvals_repo,
+        workflow_runs_repo,
+        workflows_repo,
+    )
+    from src.workflows.errors import AuthorityRevoked
+
+    rows = [
+        r
+        for r in workflow_approvals_repo().for_invocation(inv["id"])
+        if r.get("approver_agent_id") and r["state"] in ("approved", "consumed")
+    ]
+    verified: dict[str, dict[str, Any]] = {}
+    if not rows:
+        return verified
+    run = workflow_runs_repo().get(inv["run_id"])
+    activation = workflow_activations_repo().get(run["activation_id"]) if run else None
+    pins = ((activation or {}).get("pins") or {}).get("approver_agents") or {}
+    for agent_id in {str(r["approver_agent_id"]) for r in rows}:
+        pin = next((p for p in pins.values() if p.get("agent_id") == agent_id), None)
+        if pin is None:
+            continue
+        agent = agents_repo().get_by_id(agent_id)
+        if agent is None:
+            continue
+        digest: str | None = None
+        try:
+            digest = approver_snapshot(agent).digest
+        except ApproverUnavailable:
+            digest = None
+        with workflows_repo().engine.connect() as conn:
+            fingerprint = agent_fingerprint_in(conn, agent_id)
+        if digest is not None and digest != pin["agent_digest"]:
+            raise AuthorityRevoked(
+                "the lent approver agent was changed after the workflow was activated; reactivate the workflow"
+            )
+        verified[agent_id] = {"digest": digest, "fingerprint": fingerprint}
+    return verified
 
 
 def live_shared_problem(owner_user_id: str, agent_id: str) -> str | None:

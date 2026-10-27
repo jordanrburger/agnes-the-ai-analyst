@@ -135,6 +135,8 @@ def approver_agent_problem(agent: Mapping[str, Any], ai_config: Mapping[str, Any
 def approver_model(agent: Mapping[str, Any], ai_config: Mapping[str, Any] | None) -> str:
     from connectors.llm.factory import DEFAULT_MODEL, resolve_model_tier
 
+    if agent.get("_effective_model"):
+        return str(agent["_effective_model"])
     problem = approver_agent_problem(agent, ai_config)
     if problem:
         raise UnsupportedApprover(problem)
@@ -190,9 +192,10 @@ def model_verdict(action: dict[str, Any], agent: dict[str, Any]) -> Verdict:
     from connectors.llm import create_extractor_from_env_or_config
     from connectors.llm.factory import _load_ai_config_or_none
 
-    ai_config = _load_ai_config_or_none()
-    model = agent.get("_effective_model") or approver_model(agent, ai_config)
-    if ai_config and agent.get("model"):
+    carried = "_ai_config" in agent
+    ai_config = agent["_ai_config"] if carried else _load_ai_config_or_none()
+    model = approver_model(agent, ai_config)
+    if ai_config and (carried or agent.get("model")):
         ai_config = {**ai_config, "model": model}
     extractor = create_extractor_from_env_or_config(ai_config, model=model)
     data = extractor.extract_json(
