@@ -37,7 +37,11 @@ export function InfoTip({ label, children }: { label: string; children: ReactNod
   return (
     <TooltipProvider>
       <Tooltip tooltip={children} placement="top" triggerAsChild>
-        <button type="button" className="tw:inline-flex tw:align-middle" aria-label={label}>
+        <button
+          type="button"
+          className="tw:-m-[5px] tw:inline-flex tw:size-6 tw:items-center tw:justify-center tw:align-middle"
+          aria-label={label}
+        >
           <InfoIcon aria-hidden size={14} />
         </button>
       </Tooltip>

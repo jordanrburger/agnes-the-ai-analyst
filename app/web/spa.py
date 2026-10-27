@@ -1588,9 +1588,12 @@ def _home_features() -> dict[str, bool]:
 
 
 def _memory_review_roles(user: dict[str, Any]) -> dict[str, bool]:
+    from app.switches import switch_value
     from src.corporate_memory.curation import memory_reviewer_visible, metric_owner_scope
 
     roles = {"curator": memory_reviewer_visible(user), "metric_owner": bool(metric_owner_scope(user))}
+    if switch_value("review_status_column"):
+        roles["review_status"] = True
     return {**roles, "topic_findings": True} if _topic_findings_available() else roles
 
 
