@@ -47,6 +47,7 @@ _REASONS: dict[str, str] = {
     "artifact_mention": "You were mentioned",
     "channel_mention": "You were mentioned in a team channel",
     "collaborative_session_invitation": "You were invited to a Collaborative Session",
+    "collaborative_session_question": "The session asked you about a use of your harness",
     "artifact_watch": "You watch this artifact",
     "personal_agent_message": "Your artifact agent wrote this",
     "personal_agent_budget": "Your artifact agent ran out of budget",

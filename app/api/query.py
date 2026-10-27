@@ -3212,6 +3212,8 @@ def _execute_query(
     conn: duckdb.DuckDBPyConnection,
     cancellation: QueryCancellation,
 ) -> QueryResponse | QueryDryRunResponse:
+    _gate_channel_data_use(user, request.sql)
+
     def execute() -> QueryResult:
         return run_catalog_query(
             request.sql,
@@ -3245,6 +3247,46 @@ def _execute_query(
         row_scope=result.row_scope,
         semantic_validation=result.semantic_validation,
     )
+
+
+def _gate_channel_data_use(user: object, sql: str) -> None:
+    from app.auth.session_principal import ChannelPrincipal
+
+    if not isinstance(user, ChannelPrincipal):
+        return
+    from src.chat_channels import contributions as cc
+    from src.chat_channels import guard_rail_gate as gate
+    from src.repositories import chat_channel_repo
+
+    channel = chat_channel_repo().get_channel(user.channel_id)
+    if channel is None or not cc.is_collaborative(channel):
+        return
+    ctx = cc.effective_context(channel)
+    for r in gate.lenders_for_query(ctx, sql, user.actor_user_id):
+        try:
+            gate.decide(
+                r,
+                channel=channel,
+                principal=user,
+                tool="query",
+                arguments={"sql": sql},
+                description="A SQL query over the tables this member can read.",
+                mutating=False,
+                how="data:query",
+            )
+        except gate.GateRefused as exc:
+            cc.record_call(
+                r,
+                channel_id=channel["id"],
+                turn_id=user.turn_id,
+                actor_user_id=user.actor_user_id,
+                tool="query",
+                arguments={"sql": sql},
+                status=gate.call_status(exc),
+                blocked_by=str(exc.detail.get("guard_rail_reason") or exc.detail.get("reason") or exc.code),
+                **gate.record_fields(exc, None),
+            )
+            raise HTTPException(status_code=exc.status, detail={"code": exc.code, **exc.detail}) from exc
 
 
 def _record_channel_data_call(user: object, sql: str, row_count: int) -> None:

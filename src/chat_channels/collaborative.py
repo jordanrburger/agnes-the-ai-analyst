@@ -261,13 +261,29 @@ def invite(channel: dict, inviter: dict, people: list[dict], message: str | None
             raise CollaborativeError(409, "already_invited", invitee=person.get("email") or person["id"])
     if not people:
         return []
-    draft = default_guard_rails(cc._clean(str(channel.get("name") or "")))
+    from src.chat_channels import guard_rail_drafts
+
+    source = channel.get("source_conversation_id")
+    transcript = [
+        (str(getattr(m, "role", "") or ""), str(getattr(m, "content", "") or ""))
+        for m in (_conversation_messages(source) if source else [])
+        if getattr(m, "role", None) in ("user", "assistant")
+    ]
+    drafts = guard_rail_drafts.draft_guard_rails(
+        owner=inviter,
+        invitees=people,
+        title=cc._clean(str(channel.get("name") or "")),
+        goal=str(channel.get("description") or ""),
+        message=message,
+        transcript=transcript,
+        channel_id=channel["id"],
+    )
     rows = repo.create_invitations(
         channel["id"],
         [p["id"] for p in people],
         invited_by_user_id=inviter["id"],
         message=_clean_line(message, INVITE_MESSAGE_MAX_CHARS),
-        drafts={p["id"]: draft for p in people},
+        drafts=drafts,
     )
     by_user = {row["user_id"]: row for row in rows if row["status"] == INVITATION_PENDING}
     for person in people:
@@ -613,3 +629,77 @@ def list_view(user: dict, *, conversation_id: str | None) -> dict:
         for i in invitations
     ]
     return {"source": "server", "sessions": sessions, "invitations": invites}
+
+
+def question_view(row: dict, info: dict) -> dict:
+    request = row.get("request") or {}
+    return {
+        "id": row["id"],
+        "session_id": row["channel_id"],
+        "lender": _person_view(row["lender_user_id"], info),
+        "asker": _person_view(row["asker_user_id"], info) if row.get("asker_user_id") else None,
+        "contribution_id": row.get("contribution_id"),
+        "turn_id": row.get("turn_id"),
+        "thread_id": row.get("thread_id"),
+        "tool": request.get("tool"),
+        "arguments": request.get("arguments") or {},
+        "description": request.get("description"),
+        "mutating": bool(request.get("mutating")),
+        "asking_message": request.get("asking_message"),
+        "reason": row.get("reason"),
+        "proposal": row.get("proposal"),
+        "status": row["status"],
+        "note": row.get("note"),
+        "created_at": row["created_at"],
+        "answered_at": row.get("answered_at"),
+    }
+
+
+def list_questions(channel: dict, user: dict, *, status: str | None, mine_only: bool) -> list[dict]:
+    from src.repositories import chat_channel_contributions_repo, users_repo
+
+    statuses = (status,) if status else None
+    rows = chat_channel_contributions_repo().list_questions(
+        channel["id"], lender_user_id=user["id"] if mine_only else None, statuses=statuses
+    )
+    ids = {r["lender_user_id"] for r in rows} | {r["asker_user_id"] for r in rows if r.get("asker_user_id")}
+    info = users_repo().get_info_by_ids(sorted(ids)) if ids else {}
+    return [question_view(r, info) for r in rows]
+
+
+def answer_question(channel: dict, user: dict, question_id: str, *, decision: str, note: str | None) -> dict:
+    from src.repositories import chat_channel_contributions_repo, users_repo
+    from src.repositories.collaborative_sessions_pg import QUESTION_ALLOWED, QUESTION_OPEN, QUESTION_REFUSED
+
+    repo = chat_channel_contributions_repo()
+    question = repo.get_question(question_id)
+    if question is None or question["channel_id"] != channel["id"] or question["lender_user_id"] != user["id"]:
+        raise CollaborativeError(404, "question_not_found")
+    if question["status"] != QUESTION_OPEN:
+        raise CollaborativeError(409, "question_not_open", status=question["status"])
+    if decision not in ("allow", "refuse"):
+        raise CollaborativeError(422, "decision_invalid", allowed=["allow", "refuse"])
+    cleaned = _clean_line(note, INVITE_MESSAGE_MAX_CHARS)
+    status = QUESTION_ALLOWED if decision == "allow" else QUESTION_REFUSED
+    answered = repo.answer_question(question_id, status=status, note=cleaned)
+    if answered is None:
+        raise CollaborativeError(409, "question_not_open", status=question["status"])
+    repo.close_pending_calls(
+        question_id,
+        status="done" if decision == "allow" else "blocked",
+        note=f"{decision}ed by {cc.display_name(user)}" + (f": {cleaned}" if cleaned else ""),
+    )
+    ids = {answered["lender_user_id"]} | ({answered["asker_user_id"]} if answered.get("asker_user_id") else set())
+    info = users_repo().get_info_by_ids(sorted(ids))
+    return question_view(answered, info)
+
+
+def retry_text(question: dict, decision: str, note: str | None) -> str:
+    asker = (question.get("asker") or {}).get("name") or "the asker"
+    tool = question.get("tool") or "the call"
+    verb = "allowed" if decision == "allow" else "refused"
+    text = f"Guard rail answer: I {verb} the use of my {tool} for {asker}'s request"
+    if note:
+        text += f" ({note})"
+    text += ". " + ("Go ahead and retry it." if decision == "allow" else "Do not retry it; tell them it was refused.")
+    return text

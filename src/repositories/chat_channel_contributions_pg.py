@@ -54,6 +54,13 @@ def _contribution(row: Any) -> dict:
     return out
 
 
+def _question(row: Any) -> dict:
+    out = dict(row)
+    if isinstance(out.get("request"), str):
+        out["request"] = json.loads(out["request"]) if out["request"] else {}
+    return out
+
+
 def _rail(row: Any) -> dict:
     out = dict(row)
     enforce = out.get("enforce")
@@ -450,6 +457,9 @@ class ChatChannelContributionsPgRepository:
         result_summary: str | None,
         guard_rails: list[str],
         blocked_by: str | None,
+        classifier_decision: str | None = None,
+        classifier_reason: str | None = None,
+        question_id: str | None = None,
     ) -> str:
         call_id = f"tc_{secrets.token_hex(8)}"
         with self._engine.begin() as conn:
@@ -457,8 +467,9 @@ class ChatChannelContributionsPgRepository:
                 sa.text(
                     "INSERT INTO chat_channel_tool_calls (id, channel_id, turn_id, contribution_id, "
                     "contributor_user_id, actor_user_id, tool, arguments, status, result_summary, guard_rails, "
-                    "blocked_by) VALUES (:id, :c, :t, :cid, :cu, :a, :tool, CAST(:args AS jsonb), :s, :r, "
-                    "CAST(:g AS jsonb), :b)"
+                    "blocked_by, classifier_decision, classifier_reason, question_id) "
+                    "VALUES (:id, :c, :t, :cid, :cu, :a, :tool, CAST(:args AS jsonb), :s, :r, "
+                    "CAST(:g AS jsonb), :b, :cd, :cr, :q)"
                 ),
                 {
                     "id": call_id,
@@ -473,9 +484,112 @@ class ChatChannelContributionsPgRepository:
                     "r": result_summary,
                     "g": json.dumps(guard_rails),
                     "b": blocked_by,
+                    "cd": classifier_decision,
+                    "cr": classifier_reason,
+                    "q": question_id,
                 },
             )
         return call_id
+
+    def close_pending_calls(self, question_id: str, *, status: str, note: str) -> int:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE chat_channel_tool_calls SET status = :s, blocked_by = CASE WHEN :s = 'blocked' THEN :n "
+                    "ELSE blocked_by END, result_summary = CASE WHEN :s = 'blocked' THEN result_summary ELSE :n END "
+                    "WHERE question_id = :q AND status = 'pending'"
+                ),
+                {"s": status, "n": note, "q": question_id},
+            )
+        return int(result.rowcount or 0)
+
+    def create_question(
+        self,
+        *,
+        channel_id: str,
+        lender_user_id: str,
+        asker_user_id: str | None,
+        contribution_id: str | None,
+        turn_id: str | None,
+        thread_id: str | None,
+        request: dict,
+        reason: str | None,
+        proposal: str | None,
+    ) -> dict:
+        question_id = f"gq_{secrets.token_hex(8)}"
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO chat_channel_guard_rail_questions (id, channel_id, lender_user_id, asker_user_id, "
+                        "contribution_id, turn_id, thread_id, request, reason, proposal) VALUES (:id, :c, :l, :a, :cid, "
+                        ":t, :th, CAST(:req AS jsonb), :reason, :proposal) RETURNING *"
+                    ),
+                    {
+                        "id": question_id,
+                        "c": channel_id,
+                        "l": lender_user_id,
+                        "a": asker_user_id,
+                        "cid": contribution_id,
+                        "t": turn_id,
+                        "th": thread_id,
+                        "req": json.dumps(request, default=str),
+                        "reason": reason,
+                        "proposal": proposal,
+                    },
+                )
+                .mappings()
+                .one()
+            )
+        return _question(row)
+
+    def get_question(self, question_id: str) -> dict | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text("SELECT * FROM chat_channel_guard_rail_questions WHERE id = :id"), {"id": question_id}
+                )
+                .mappings()
+                .first()
+            )
+        return _question(row) if row else None
+
+    def list_questions(
+        self,
+        channel_id: str,
+        *,
+        lender_user_id: str | None = None,
+        statuses: Iterable[str] | None = None,
+        limit: int = 100,
+    ) -> list[dict]:
+        sql = "SELECT * FROM chat_channel_guard_rail_questions WHERE channel_id = :c"
+        params: dict[str, Any] = {"c": channel_id, "limit": limit}
+        if lender_user_id:
+            sql += " AND lender_user_id = :l"
+            params["l"] = lender_user_id
+        wanted = sorted(set(statuses or []))
+        if wanted:
+            sql += " AND status = ANY(:statuses)"
+            params["statuses"] = wanted
+        sql += " ORDER BY created_at DESC, id LIMIT :limit"
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text(sql), params).mappings().all()
+        return [_question(r) for r in rows]
+
+    def answer_question(self, question_id: str, *, status: str, note: str | None) -> dict | None:
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "UPDATE chat_channel_guard_rail_questions SET status = :s, note = :n, answered_at = now() "
+                        "WHERE id = :id AND status = 'open' RETURNING *"
+                    ),
+                    {"s": status, "n": note, "id": question_id},
+                )
+                .mappings()
+                .first()
+            )
+        return _question(row) if row else None
 
     def tool_calls_for_turns(self, turn_ids: Iterable[str]) -> dict[str, list[dict]]:
         ids = sorted({t for t in turn_ids if t})

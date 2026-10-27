@@ -12,6 +12,7 @@ from app.auth.dependencies import get_current_user
 from src.audit_helpers import log_safe
 from src.chat_channels import config as channel_config
 from src.chat_channels import contributions as cc
+from src.chat_channels import guard_rail_gate as gate
 from src.repositories import chat_channel_contributions_pg as cpg
 from src.repositories import chat_channel_contributions_repo, users_repo
 from src.repositories import chat_channels_pg as pg
@@ -764,7 +765,7 @@ def seat_read(
     item: str | None = Query(default=None, max_length=300),
     seat: tuple[Any, dict] = Depends(_seat),
 ) -> dict:
-    """For the channel's agent only: read one contribution (instructions, a note, a skill or plugin's skills, a file's text, or how to use a data item or a connection), headed by its contributor. For a lent harness, without `item` it returns the index of the member's view, and `item` reads one piece of it: `note:<id>`, `skill:<id>`, `instructions` or `job_description`, as the index lists them; `404 harness_item_not_found`, `422 harness_item_invalid`. `409 contribution_unusable` with the reason when it stopped working."""
+    """For the channel's agent only: read one contribution (instructions, a note, a skill or plugin's skills, a file's text, or how to use a data item or a connection), headed by its contributor. For a lent harness, without `item` it returns the index of the member's view, and `item` reads one piece of it: `note:<id>`, `skill:<id>`, `instructions` or `job_description`, as the index lists them; `404 harness_item_not_found`, `422 harness_item_invalid`. In a Collaborative Session a read of a piece of the member's view is first decided against the member's guard rails: `403 contribution_guard_rail` with `guard_rail_reason` is final, `409 contribution_guard_rail_pending` means the lender was asked (`question_id`, `lender`, `proposal`), `403 guard_rail_classifier_unavailable` when no decision could be made. `409 contribution_unusable` with the reason when it stopped working."""
     principal, channel = seat
     tool = "channel_context_read"
     arguments = {"item": item} if item else {}
@@ -776,21 +777,39 @@ def seat_read(
         "tool": tool,
         "arguments": arguments,
     }
+    verdict = None
     try:
+        if item:
+            verdict = gate.decide(
+                r,
+                channel=channel,
+                principal=principal,
+                tool=tool,
+                arguments=arguments,
+                description=f"Read one piece of the member's personal view: {item}.",
+                mutating=False,
+                how="read",
+            )
         text = cc.read_content(r, item=item)
     except cc.ContributionError as exc:
-        cc.record_call(r, **call, status="blocked", blocked_by=str(exc.detail.get("reason") or exc.code))
+        cc.record_call(
+            r,
+            **call,
+            status=gate.call_status(exc),
+            blocked_by=str(exc.detail.get("guard_rail_reason") or exc.detail.get("reason") or exc.code),
+            **gate.record_fields(exc, None),
+        )
         raise _from(exc) from exc
     cc.record_use(
         r, turn_id=principal.turn_id, actor_user_id=principal.actor_user_id, channel_id=channel["id"], how="read"
     )
-    cc.record_call(r, **call, status="done", result=f"read {len(text)} characters")
+    cc.record_call(r, **call, status="done", result=f"read {len(text)} characters", **gate.record_fields(None, verdict))
     return {"id": r.id, "kind": r.kind, "contributed_by": r.contributor_name, "text": text}
 
 
 @router.post("/channel-seat/context/{contribution_id}/call", response_model=SeatCallOut)
 async def seat_call(contribution_id: str, body: SeatCallBody, seat: tuple[Any, dict] = Depends(_seat)) -> dict:
-    """For the channel's agent only: call one tool of a contributed connection or a lent harness, as its contributor (their grants, their sign-in, never an admin short-circuit). Only the tools the contributor picked, and only tools that do not change anything. `403 contribution_tool_not_shared`, `403 contribution_tool_refused` with the gate's reason, `409 contribution_unusable`."""
+    """For the channel's agent only: call one tool of a contributed connection or a lent harness, as its contributor (their grants, their sign-in, never an admin short-circuit). A contributed connection offers only the read-only tools its contributor picked. A lent harness offers every tool of the member's connections, writes included: each call is first decided against the member's guard rails (`403 contribution_guard_rail` with `guard_rail_reason` is final, `409 contribution_guard_rail_pending` means the lender was asked and carries `question_id`, `lender` and `proposal`, `403 guard_rail_classifier_unavailable` when no decision could be made), and a call that changed something is noted in the main session. `403 contribution_tool_not_shared`, `403 contribution_tool_refused` with the gate's reason, `409 contribution_unusable`."""
     import asyncio
 
     principal, channel = seat
@@ -804,16 +823,55 @@ async def seat_call(contribution_id: str, body: SeatCallBody, seat: tuple[Any, d
         "tool": body.tool,
         "arguments": body.arguments,
     }
+    tool = next(
+        (t for t in r.tools if body.tool in (t.get("exposed_name"), t.get("original_name"), t.get("tool_id"))), None
+    )
+    mutating = tool is not None and not cc.tool_is_read_only(tool)
+    verdict = None
     try:
+        if tool is not None:
+            verdict = await asyncio.to_thread(
+                gate.decide,
+                r,
+                channel=channel,
+                principal=principal,
+                tool=body.tool,
+                arguments=body.arguments,
+                description=str(tool.get("description") or ""),
+                mutating=mutating,
+                how=f"tool:{body.tool}",
+            )
         is_error, text = await cc.call_contributed_tool(r, body.tool, body.arguments, channel_id=channel["id"])
     except cc.ContributionError as exc:
-        blocked_by = exc.detail.get("guard_rail") or exc.detail.get("detail") or exc.code
+        blocked_by = (
+            exc.detail.get("guard_rail_reason") or exc.detail.get("guard_rail") or exc.detail.get("detail") or exc.code
+        )
         await asyncio.to_thread(
-            cc.record_call, r, **call, status="error" if exc.status >= 500 else "blocked", blocked_by=str(blocked_by)
+            cc.record_call,
+            r,
+            **call,
+            status=gate.call_status(exc),
+            blocked_by=str(blocked_by),
+            **gate.record_fields(exc, None),
         )
         raise _from(exc) from exc
     summary = text.split("\n\n", 1)[-1]
-    await asyncio.to_thread(cc.record_call, r, **call, status="error" if is_error else "done", result=summary)
+    await asyncio.to_thread(
+        cc.record_call,
+        r,
+        **call,
+        status="error" if is_error else "done",
+        result=summary,
+        **gate.record_fields(None, verdict),
+    )
+    if mutating and not is_error and r.kind == cc.KIND_HARNESS and channel.get("main_thread_id"):
+        from src.repositories import chat_channel_repo
+
+        await asyncio.to_thread(
+            chat_channel_repo().post_system_message,
+            channel["main_thread_id"],
+            body=f"harness_write:{body.tool}:{r.contribution['contributed_by_user_id']}:{principal.actor_user_id}",
+        )
     await asyncio.to_thread(
         cc.record_use,
         r,

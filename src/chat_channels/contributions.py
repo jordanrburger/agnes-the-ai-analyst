@@ -244,13 +244,13 @@ def _source_signed_in(source: dict, user_id: str) -> bool:
     return True
 
 
-def _tool_usable_by(tool: dict, source_id: str, user_id: str) -> bool:
+def _tool_usable_by(tool: dict, source_id: str, user_id: str, *, allow_mutating: bool = False) -> bool:
     from app.api.mcp_policy import user_may_use_tool
     from src.repositories.tool_registry import PASSTHROUGH
 
     if tool.get("source_id") != source_id or tool.get("mode") != PASSTHROUGH or not tool.get("enabled", True):
         return False
-    if not tool_is_read_only(tool):
+    if not allow_mutating and not tool_is_read_only(tool):
         return False
     return user_may_use_tool(tool, user_id)
 
@@ -328,7 +328,7 @@ def _harness_assets(contributor: dict) -> dict:
                 ("contrib_source_tools", source["id"]),
                 lambda sid=source["id"]: tool_registry_repo().list_for_source(sid),
             )
-            if _tool_usable_by(t, source["id"], uid)
+            if _tool_usable_by(t, source["id"], uid, allow_mutating=True)
         ]
         if not usable:
             continue
@@ -874,8 +874,9 @@ def harness_index(r: Resolved) -> str:
         for tool in r.tools:
             if tool.get("source_id") != sid:
                 continue
+            access = "reads only" if tool_is_read_only(tool) else "can change things"
             lines.append(
-                f"  - {tool.get('exposed_name') or tool.get('original_name')}: {tool.get('description') or ''}"
+                f"  - {tool.get('exposed_name') or tool.get('original_name')} ({access}): {tool.get('description') or ''}"
             )
             if tool.get("input_schema"):
                 lines.append(f"    input schema: {tool['input_schema']}")
@@ -1058,7 +1059,7 @@ async def call_contributed_tool(r: Resolved, tool_name: str, arguments: dict, *,
     read_only_rail = next((rail for rail in r.guard_rails if ENFORCE_READ_ONLY in (rail.get("enforce") or [])), None)
     if read_only_rail is not None and not tool_is_read_only(tool):
         raise ContributionError(403, "contribution_guard_rail", tool=tool_name, guard_rail=read_only_rail["text"])
-    if not tool_is_read_only(tool):
+    if not tool_is_read_only(tool) and r.kind != KIND_HARNESS:
         raise ContributionError(403, "contribution_tool_mutating", tool=tool_name)
     source = (r.asset.get("sources") or {}).get(tool.get("source_id")) or r.source or {}
     contributor_id = str(r.contribution["contributed_by_user_id"])
@@ -1342,6 +1343,9 @@ def record_call(
     status: str,
     result: str | None = None,
     blocked_by: str | None = None,
+    classifier_decision: str | None = None,
+    classifier_reason: str | None = None,
+    question_id: str | None = None,
 ) -> None:
     try:
         _repo().record_tool_call(
@@ -1356,6 +1360,9 @@ def record_call(
             result_summary=(result or "")[:RESULT_SUMMARY_MAX_CHARS] or None,
             guard_rails=[rail["text"] for rail in r.guard_rails] if r is not None else [],
             blocked_by=blocked_by,
+            classifier_decision=classifier_decision,
+            classifier_reason=classifier_reason,
+            question_id=question_id,
         )
     except Exception:
         logger.warning("tool call on %s not recorded", r.id if r is not None else tool, exc_info=True)

@@ -318,6 +318,9 @@ class ChatChannelToolCallOut(BaseModel):
     status: str
     guard_rails: list[str] = Field(default_factory=list)
     blocked_by: str | None = None
+    classifier_decision: str | None = None
+    classifier_reason: str | None = None
+    question_id: str | None = None
     created_at: datetime
 
 
@@ -1080,6 +1083,9 @@ def _tool_calls(channel: dict, page: list[dict]) -> dict[str, list[dict]]:
                 "status": c["status"],
                 "guard_rails": list(c.get("guard_rails") or []),
                 "blocked_by": c.get("blocked_by"),
+                "classifier_decision": c.get("classifier_decision"),
+                "classifier_reason": c.get("classifier_reason"),
+                "question_id": c.get("question_id"),
                 "created_at": c["created_at"],
             }
             for c in items

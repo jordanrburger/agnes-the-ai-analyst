@@ -188,6 +188,43 @@ class GuardRailsBody(BaseModel):
     markdown: str = Field(min_length=1, max_length=cs.GUARD_RAILS_MAX_CHARS)
 
 
+class QuestionOut(BaseModel):
+    id: str
+    session_id: str
+    lender: PersonOut
+    asker: PersonOut | None = None
+    contribution_id: str | None = None
+    turn_id: str | None = None
+    thread_id: str | None = None
+    tool: str | None = None
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    description: str | None = None
+    mutating: bool = False
+    asking_message: str | None = None
+    reason: str | None = None
+    proposal: str | None = None
+    status: str
+    note: str | None = None
+    created_at: datetime
+    answered_at: datetime | None = None
+
+
+class QuestionListOut(BaseModel):
+    source: Literal["server"] = "server"
+    data: list[QuestionOut]
+
+
+class AnswerBody(BaseModel):
+    decision: Literal["allow", "refuse"]
+    note: str | None = Field(default=None, max_length=cs.INVITE_MESSAGE_MAX_CHARS)
+
+
+class AnswerOut(BaseModel):
+    question: QuestionOut
+    retry_turn: dict[str, Any] | None = None
+    retry_refusal: str | None = None
+
+
 def _error(status: int, code: str, **extra: Any) -> HTTPException:
     return HTTPException(status_code=status, detail={"code": code, **extra})
 
@@ -351,3 +388,66 @@ def put_my_collaborative_guard_rails(session_id: str, body: GuardRailsBody, user
         raise _from(exc) from exc
     _audit(user, "collaborative_session.guard_rails_update", channel["id"], {"chars": len(row["markdown"])})
     return {"markdown": row["markdown"], "updated_at": row["updated_at"]}
+
+
+@router.get("/collaborative-sessions/{session_id}/guard-rail-questions", response_model=QuestionListOut)
+def list_guard_rail_questions(
+    session_id: str, status: str | None = None, mine: bool = True, user: dict = Depends(_person)
+) -> dict:
+    """The questions the decision function asked about uses of a lent harness: by default the caller's own as a lender (`mine=false` lists every member's, since every member reads everything), newest first, `status` one of `open`, `allowed`, `refused`, `cancelled`. Each carries the asker, the tool and its arguments, the decision function's reason and its `proposal` (the answer it expects the lender to give)."""
+    channel, _member = _session(session_id, user)
+    return {"source": "server", "data": cs.list_questions(channel, user, status=status, mine_only=mine)}
+
+
+def _retry_thread(channel: dict, view: dict, user: dict) -> str | None:
+    from src.repositories import chat_channel_repo
+
+    thread = chat_channel_repo().get_thread(view["thread_id"]) if view.get("thread_id") else None
+    if thread is not None and thread.get("member_session_user_id") in (None, user["id"]):
+        return str(thread["id"])
+    return channel.get("main_thread_id")
+
+
+@router.post("/collaborative-sessions/{session_id}/guard-rail-questions/{question_id}/answer", response_model=AnswerOut)
+async def answer_guard_rail_question(
+    session_id: str, question_id: str, body: AnswerBody, user: dict = Depends(_person)
+) -> dict:
+    """The lender answers an open question: `allow` or `refuse`, with an optional `note`. The answer is kept as a precedent for later decisions on that lender's harness, the waiting call is closed, and the lender's answer is posted as their message into the session (the thread the question came from when the lender may write there, else the main session), which starts a turn where the agent retries the use when it was allowed. `404 question_not_found` (not the caller's), `409 question_not_open`. `retry_refusal` names why no turn started (`channel_thread_busy`, `chat_disabled`, …) when that happened."""
+    import asyncio
+
+    from app.api.chat_channels import _admit_mention, _store_message, _turn_dict
+    from app.chat import channel_turns
+    from app.chat.manager import get_current_chat_manager
+
+    channel, _member = _session(session_id, user)
+    try:
+        view = await asyncio.to_thread(
+            cs.answer_question, channel, user, question_id, decision=body.decision, note=body.note
+        )
+    except cs.CollaborativeError as exc:
+        raise _from(exc) from exc
+    _audit(
+        user,
+        "collaborative_session.guard_rail_answer",
+        channel["id"],
+        {"question_id": question_id, "decision": body.decision, "tool": view.get("tool")},
+    )
+    thread_id = await asyncio.to_thread(_retry_thread, channel, view, user)
+    if not thread_id:
+        return {"question": view, "retry_refusal": "no_thread"}
+    text = cs.retry_text(view, body.decision, body.note)
+    try:
+        stored_channel, message, _mentions = await asyncio.to_thread(_store_message, thread_id, user, text, True)
+    except HTTPException as exc:
+        code = exc.detail.get("code") if isinstance(exc.detail, dict) else str(exc.detail)
+        return {"question": view, "retry_refusal": str(code)}
+    manager = get_current_chat_manager()
+    if manager is None:
+        return {"question": view, "retry_refusal": "chat_disabled"}
+    try:
+        turn = await asyncio.to_thread(_admit_mention, manager, thread_id, user, stored_channel, message)
+    except HTTPException as exc:
+        code = exc.detail.get("code") if isinstance(exc.detail, dict) else str(exc.detail)
+        return {"question": view, "retry_refusal": str(code)}
+    channel_turns.start_turn_task(manager, turn["id"])
+    return {"question": view, "retry_turn": _turn_dict(turn)}

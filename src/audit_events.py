@@ -1243,6 +1243,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "The sender, an owner or a manager cancelled a pending invitation to a Collaborative Session.",
     ),
+    "collaborative_session.guard_rail_answer": AuditEvent(
+        "collaborative_session.guard_rail_answer",
+        "mutation",
+        "A lender answered the decision function's question about a use of their harness.",
+    ),
     "collaborative_session.guard_rails_update": AuditEvent(
         "collaborative_session.guard_rails_update",
         "mutation",
