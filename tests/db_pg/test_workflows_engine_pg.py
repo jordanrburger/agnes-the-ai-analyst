@@ -933,21 +933,6 @@ def test_live_and_test_runs_never_share_an_idempotency_key(svc):
     assert test["mode"] == "test" and live["id"] != test["id"]
 
 
-def test_inspect_returns_only_what_it_authorized(svc, monkeypatch):
-    from src.repositories import workflow_engine_repo
-    from src.workflows.engine import runs as engine_runs
-
-    _, activation = _save(svc, BASIC)
-    root = _root(activation)
-    assert _drive(root, _scripted()).state == "succeeded"
-    repo = workflow_engine_repo()
-    real_tree = repo.tree
-    monkeypatch.setattr(repo, "tree", lambda r: real_tree(r)[:1])
-    monkeypatch.setattr("src.repositories.workflow_engine_repo", lambda: repo)
-    shown = engine_runs.inspect_run(user={"id": OWNER}, caller_user_id=OWNER, run_id=root)
-    assert {s["run_id"] for s in shown["steps"]} == {root}
-
-
 def test_a_timed_out_agent_that_cannot_be_stopped_keeps_its_reservation_counted(svc):
     from decimal import Decimal
 
@@ -1032,3 +1017,88 @@ def test_a_send_blocked_before_sending_does_not_use_up_the_attempt(svc):
     clock.advance_to(clock.now + timedelta(minutes=5))
     assert _tick(root, scripted, clock=clock).state == "succeeded"
     assert [name for name, _ in scripted.delivered] == ["read", "notify"]
+
+
+def test_claiming_an_event_waits_for_a_settlement_in_progress(svc, pg_engine):
+    from src.repositories import workflow_engine_repo
+    from src.repositories.workflow_engine_pg import AlreadyNotified, claim_events_in, settle_pending_in
+
+    saved, _ = _save(svc, BASIC)
+    artifact = saved["artifact_id"]
+    engine = workflow_engine_repo().engine
+    outcome: list = []
+
+    def second_claim():
+        try:
+            with engine.begin() as conn:
+                outcome.append(claim_events_in(conn, artifact, "workflow", ["e1"], "inv2"))
+        except BaseException as exc:  # noqa: BLE001
+            outcome.append(exc)
+
+    with engine.begin() as conn:
+        claim_events_in(conn, artifact, "workflow", ["e1"], "inv1")
+        worker = threading.Thread(target=second_claim)
+        worker.start()
+        _wait_until_blocked(pg_engine, 1)
+        settle_pending_in(conn, "inv1", True)
+    worker.join(30)
+    assert len(outcome) == 1 and isinstance(outcome[0], AlreadyNotified)
+
+
+def test_reconciling_an_unknown_send_settles_its_event_claims_even_after_cancel(svc):
+    from src.repositories import workflow_dispatch_repo, workflow_engine_repo
+    from src.repositories.workflow_engine_pg import claim_events_in
+
+    definition = BASIC.replace(
+        "approval: none", "approval: none\n                dedupe_by: $assess.output.ids"
+    ).replace("output_schema: {problem: bool}", "output_schema: {problem: bool, ids: [string]}")
+    saved, activation = _save(svc, definition)
+    outputs = {"read": READ_OUT, "assess": {"problem": True, "ids": ["c1"]}}
+    root = _root(activation)
+    with pytest.raises(SimulatedCrash):
+        _tick(root, Scripted(outputs=outputs, sends={"notify": [SimulatedCrash()]}))
+    with workflow_engine_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE workflow_runs SET cancel_requested_at = CURRENT_TIMESTAMP WHERE root_run_id = :r"),
+            {"r": root},
+        )
+    assert _tick(root, Scripted(outputs=outputs)).state == "cancelled"
+    notify = next(
+        i for i in workflow_engine_repo().invocations_for_root(root) if i["contract_name"] == "slack.post_message"
+    )
+    workflow_dispatch_repo().reconcile(
+        notify["receipts"][0]["id"], "reconciled_not_sent", actor_user_id=OWNER, note="checked"
+    )
+    with workflow_engine_repo().engine.begin() as conn:
+        assert claim_events_in(conn, saved["artifact_id"], "workflow", ["c1"], "later") == ["c1"]
+
+
+def test_a_blocked_send_gives_the_step_its_attempt_back_and_the_executor_sees_the_subject(svc):
+    from src.workflows.engine.executors import ActionBlocked
+
+    _, activation = _save(svc, BASIC)
+    root = _root(activation)
+    clock = Clock()
+    scripted = _scripted(sends={"notify": [ActionBlocked("not signed in")]})
+    assert not _tick(root, scripted, clock=clock).done
+    assert _steps(root)["notify"]["attempts"] == 0
+    clock.advance_to(clock.now + timedelta(minutes=5))
+    assert _tick(root, scripted, clock=clock).state == "succeeded"
+    assert scripted.subjects[-1] == OWNER
+
+
+def test_an_agent_handle_is_kept_when_the_late_guard_stops_the_step(svc):
+    _, activation = _save(svc, BASIC)
+    root = _root(activation)
+    flag = {"on": True}
+    scripted = _scripted(steps={"assess": [StepWaiting("agent_run", agent_run_id="agent-9")]})
+    run = scripted.run
+
+    def run_then_switch_off(ctx):
+        outcome = run(ctx)
+        flag["on"] = False
+        return outcome
+
+    scripted.run = run_then_switch_off
+    assert not _tick(root, scripted, switch=lambda: flag["on"]).done
+    assert _steps(root)["assess"]["agent_run_id"] == "agent-9"

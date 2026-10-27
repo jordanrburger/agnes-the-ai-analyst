@@ -374,6 +374,7 @@ class Walk:
             if isinstance(granted, Status):
                 return granted
             resolved["limits"] = dict(getattr(granted, "limits", None) or {})
+            sctx = replace(sctx, credential_subject_user_id=getattr(granted, "credential_subject_user_id", None))
             stopped = self.guard()
             if stopped is not None:
                 return stopped
@@ -396,6 +397,9 @@ class Walk:
             logger.warning("workflow step %s: executor raised", sr["step_path"], exc_info=True)
             outcome = StepFailed(error=f"{type(exc).__name__}: {exc}", retryable=True)
         self.co.settle_reservations(budget, outcome)
+        handle = getattr(outcome, "agent_run_id", None)
+        if handle and handle != sr["agent_run_id"]:
+            self.repo.update_step(self.root_id, sr["id"], fence=self.co.fence, keep_decision=True, agent_run_id=handle)
         late = self.guard()
         if late is not None:
             return late
@@ -631,6 +635,7 @@ class Walk:
         granted = self.verdict(getattr(executor, "authorize", None), plan, sctx)
         if isinstance(granted, Status):
             return granted
+        sctx = replace(sctx, credential_subject_user_id=getattr(granted, "credential_subject_user_id", None))
         try:
             invocation, _ = self.co.dispatcher.plan_invocation(
                 root_run_id=self.root_id,

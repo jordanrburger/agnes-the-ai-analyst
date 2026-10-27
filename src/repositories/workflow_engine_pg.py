@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 from collections.abc import Callable
@@ -83,6 +84,14 @@ class OpenRunExists(WorkflowError):
 
 
 PENDING = "pending"
+EVENT_LOCK_CLASS = 0x5746454B
+
+
+def lock_event(conn: Connection, artifact_id: str, source: str, key: str) -> None:
+    conn.execute(
+        sa.text("SELECT pg_advisory_xact_lock(:class_id, hashtext(CAST(:key AS TEXT)))"),
+        {"class_id": EVENT_LOCK_CLASS, "key": f"{artifact_id}|{source}|{key}"},
+    )
 
 
 def claim_events_in(conn: Connection, artifact_id: str, source: str, keys: list[str], owner: str) -> list[str]:
@@ -91,6 +100,7 @@ def claim_events_in(conn: Connection, artifact_id: str, source: str, keys: list[
     foreign: list[str] = []
     for key in sorted(set(keys)):
         params = {"a": artifact_id, "s": source, "k": key, "owner": owner, "p": PENDING}
+        lock_event(conn, artifact_id, source, key)
         notified = conn.execute(
             sa.text(
                 "SELECT notified_at IS NOT NULL FROM workflow_event_revisions WHERE artifact_id = :a "
@@ -129,6 +139,15 @@ def claim_events_in(conn: Connection, artifact_id: str, source: str, keys: list[
 
 
 def settle_pending_in(conn: Connection, owner: str, notified: bool) -> None:
+    held = conn.execute(
+        sa.text(
+            "SELECT artifact_id, source, event_key FROM workflow_event_revisions "
+            "WHERE revision = :p AND first_run_id = :owner ORDER BY artifact_id, source, event_key"
+        ),
+        {"p": PENDING, "owner": owner},
+    ).all()
+    for artifact_id, source, event_key in held:
+        lock_event(conn, artifact_id, source, event_key)
     rows = conn.execute(
         sa.text(
             "DELETE FROM workflow_event_revisions WHERE revision = :p AND first_run_id = :owner "
@@ -150,6 +169,14 @@ def settle_pending_in(conn: Connection, owner: str, notified: bool) -> None:
         )
 
 
+class _Pinned:
+    def __init__(self, conn: Connection):
+        self._conn = conn
+
+    def connect(self) -> Any:
+        return contextlib.nullcontext(self._conn)
+
+
 class WorkflowEnginePgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -157,6 +184,18 @@ class WorkflowEnginePgRepository:
     @property
     def engine(self) -> Engine:
         return self._engine
+
+    def snapshot(self, root_run_id: str) -> dict[str, Any]:
+        with self._engine.connect() as raw:
+            conn = raw.execution_options(isolation_level="REPEATABLE READ")
+            pinned = WorkflowEnginePgRepository(_Pinned(conn))  # type: ignore[arg-type]
+            tree = pinned.tree(root_run_id)
+            return {
+                "tree": tree,
+                "steps": pinned.steps_for_root(root_run_id),
+                "invocations": pinned.invocations_for_root(root_run_id),
+                "definition": pinned.definition_for(tree[0]["activation_id"]) if tree else None,
+            }
 
     def get_run(self, run_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
@@ -540,6 +579,13 @@ class WorkflowEnginePgRepository:
                 {"id": attempt_id},
             )
             conn.execute(sa.text("DELETE FROM workflow_attempts WHERE id = :id"), {"id": attempt_id})
+            conn.execute(
+                sa.text(
+                    "UPDATE workflow_step_runs SET attempts = GREATEST(attempts - 1, 0) WHERE id = "
+                    "(SELECT step_run_id FROM workflow_invocations WHERE id = :inv)"
+                ),
+                {"inv": attempt["invocation_id"]},
+            )
             conn.execute(
                 sa.text(
                     "UPDATE workflow_invocations SET state = 'planned', updated_at = CURRENT_TIMESTAMP WHERE id = :id"

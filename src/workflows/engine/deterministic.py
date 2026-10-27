@@ -33,6 +33,7 @@ class Scripted:
     delivered: list[tuple[str, str]] = field(default_factory=list)
     cancelled: list[str] = field(default_factory=list)
     denied: dict[str, str] = field(default_factory=dict)
+    subjects: list[str | None] = field(default_factory=list)
     verdicts: list[tuple[str, str]] = field(default_factory=list)
 
     def authorize(self, *args: Any) -> AuthorityVerdict:
@@ -72,6 +73,7 @@ class Scripted:
 
     def send(self, ctx: StepContext, plan: EffectPlan, attempt: AttemptRef) -> SendResult:
         self.calls.append(("send", ctx.step_name, attempt.attempt_no))
+        self.subjects.append(ctx.credential_subject_user_id)
         queue = self.sends.get(ctx.step_name)
         if queue:
             item = queue.pop(0)

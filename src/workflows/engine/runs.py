@@ -222,14 +222,15 @@ def inspect_run(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, Any
     authorize_run(user, run, caller_user_id)
     root_id = run["root_run_id"]
     engine = workflow_engine_repo()
-    tree = engine.tree(root_id)
+    snapshot = engine.snapshot(root_id)
+    tree = snapshot["tree"]
     seen = {r["id"] for r in tree}
     for artifact_id in {r["artifact_id"] for r in tree}:
         if not at_least(_level(user, artifact_id), "manage"):
             raise RunRefused("insufficient_level", "this run includes a workflow you may not open as an Editor", 403)
-    steps = [s for s in engine.steps_for_root(root_id) if s["run_id"] in seen]
-    invocations = [i for i in engine.invocations_for_root(root_id) if i["run_id"] in seen]
-    definition_row = engine.definition_for(tree[0]["activation_id"])
+    steps = [s for s in snapshot["steps"] if s["run_id"] in seen]
+    invocations = [i for i in snapshot["invocations"] if i["run_id"] in seen]
+    definition_row = snapshot["definition"]
     definition = (definition_row or {}).get("definition") or {}
     return {
         "run": _summary(tree[0]),

@@ -7,6 +7,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.repositories.workflow_approvals_pg import consume_in
+from src.repositories.workflow_engine_pg import settle_pending_in
 from src.workflows.errors import (
     ActivationInactive,
     AlreadyCompleted,
@@ -426,6 +427,7 @@ class WorkflowDispatchPgRepository:
                 .mappings()
                 .one()
             )
+            settle_pending_in(conn, receipt["invocation_id"], to_state == "reconciled_accepted")
             conn.execute(
                 sa.text(
                     "UPDATE workflow_invocations SET state = :state, updated_at = CURRENT_TIMESTAMP WHERE id = :id"
