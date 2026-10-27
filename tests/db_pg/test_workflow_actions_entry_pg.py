@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 import uuid
 from types import SimpleNamespace
 
@@ -103,3 +104,61 @@ def test_a_real_authority_denial_blocks_the_step_with_no_provider_call_and_no_ap
     assert workflow_engine_repo().invocations_for_root(root) == []
     with world.engine.connect() as conn:
         assert conn.execute(sa.text("SELECT count(*) FROM workflow_approvals")).scalar() == 0
+
+
+def test_a_second_worker_waits_for_the_install_to_finish_and_sees_every_executor(monkeypatch):
+    from src.workflows import actions
+    from src.workflows.actions import connected as connected_mod
+    from src.workflows.approvals import WorkflowApprovalGate
+
+    entered = threading.Event()
+    release = threading.Event()
+    original = connected_mod.executors
+
+    def slow():
+        out = original()
+        entered.set()
+        assert release.wait(10)
+        return out
+
+    monkeypatch.setattr(connected_mod, "executors", slow)
+    seen: list[tuple[bool, bool, bool]] = []
+    with use_registry(ExecutorRegistry()) as fresh:
+        first = threading.Thread(target=actions.install_action_executors)
+        first.start()
+        assert entered.wait(10)
+
+        def second_worker():
+            actions.install_action_executors()
+            seen.append(
+                (
+                    fresh.action_executor("slack.post_message") is not None,
+                    fresh.action_executor("artifact.update") is not None,
+                    isinstance(fresh.gate, WorkflowApprovalGate),
+                )
+            )
+
+        second = threading.Thread(target=second_worker)
+        second.start()
+        second.join(0.5)
+        assert second.is_alive() and seen == []
+        release.set()
+        first.join(10)
+        second.join(10)
+    assert seen == [(True, True, True)]
+
+
+def test_an_explicitly_installed_gate_survives_the_install():
+    from src.workflows import actions
+    from src.workflows.engine.executors import ApprovalState
+
+    class DenyGate:
+        def evaluate(self, ctx, invocation, plan):
+            return ApprovalState("denied")
+
+    gate = DenyGate()
+    with use_registry(ExecutorRegistry(gate=gate)) as fresh:
+        actions.install_action_executors()
+        assert fresh.gate is gate
+        assert fresh.action_executor("slack.post_message") is not None
+        assert fresh.action_executor("artifact.update") is not None

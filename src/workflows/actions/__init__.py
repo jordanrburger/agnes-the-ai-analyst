@@ -1,22 +1,33 @@
 from __future__ import annotations
 
+import threading
 from typing import Any
+
+_install_lock = threading.Lock()
+_MARKER = "_action_executors_installed"
 
 
 def install(registry: Any) -> None:
     from src.workflows.actions.artifact import ArtifactUpdate
     from src.workflows.actions.connected import executors
     from src.workflows.approvals import WorkflowApprovalGate
+    from src.workflows.engine.executors import FailClosedGate
 
     for name, executor in executors().items():
         registry.register_action(name, executor)
     registry.register_action("artifact.update", ArtifactUpdate())
-    registry.set_gate(WorkflowApprovalGate())
+    if isinstance(registry.gate, FailClosedGate):
+        registry.set_gate(WorkflowApprovalGate())
 
 
 def install_action_executors() -> None:
     from src.workflows.engine.executors import registry
 
     current = registry()
-    if current.action_executor("slack.post_message") is None:
+    if getattr(current, _MARKER, False):
+        return
+    with _install_lock:
+        if getattr(current, _MARKER, False):
+            return
         install(current)
+        setattr(current, _MARKER, True)
