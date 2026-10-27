@@ -314,6 +314,17 @@ class Walk:
             "task": resolve(body.get("task"), scope),
             "input": resolve(body.get("input") or {}, scope),
         }
+        if kind == "agent":
+            granted = self.co.authorize(
+                run_id=self.run["id"],
+                contract="agent.start",
+                step=sr["step_path"],
+                agent_slug=stringify(resolve(body.get("agent"), scope)),
+            )
+            if granted is not None and not granted.allowed:
+                return S.blocked(f"not authorized: {granted.message}", self.co.after(S.BLOCKED_RECHECK_SECONDS))
+            if granted is not None:
+                resolved["limits"] = dict(granted.limits)
         sctx = self.context(name, body, kind, ctx, sr, resolved)
         budget = sctx.budget
         try:
@@ -538,6 +549,9 @@ class Walk:
         policy = digest_of(plan.policy) if plan.policy is not None else None
         if plan.approvals and (evidence is None or policy is None):
             return self.fail_step(sr, "an action that needs approval must supply its evidence and policy")
+        granted = self.authorize_call(sr, contract, plan)
+        if isinstance(granted, Status):
+            return granted
         try:
             invocation, _ = self.co.dispatcher.plan_invocation(
                 root_run_id=self.root_id,
@@ -548,8 +562,9 @@ class Walk:
                 retry=contract.retry,
                 payload_hash=payload_hash,
                 destination_digest=digest_of(plan.destination),
-                credential_subject_user_id=plan.credential_subject_user_id,
-                consent_id=plan.consent_id,
+                credential_subject_user_id=(granted.credential_subject_user_id if granted else None)
+                or plan.credential_subject_user_id,
+                consent_id=(granted.consent_id if granted else None) or plan.consent_id,
                 business_event_key=plan.business_event_key,
                 approvals_required=len(plan.approvals),
                 evidence_digest=evidence,
@@ -605,10 +620,26 @@ class Walk:
                     self.finish(sr, "failed", {"error": f"approval {gate.status}", "rejected": True})
                     return S.rejected(f"approval {gate.status} for step {sr['step_path']}")
                 approval_ids = gate.approval_ids
+            again = self.authorize_call(sr, contract, plan)
+            if isinstance(again, Status):
+                return again
             outcome = self.attempt(body, sr, contract, executor, sctx, plan, invocation, approval_ids, decision, keys)
             if outcome is not None:
                 return outcome
         return S.waiting("dispatch in progress", self.co.after(S.CLAIM_CONTENTION_SECONDS))
+
+    def authorize_call(self, sr: dict[str, Any], contract: Any, plan: EffectPlan) -> Any:
+        destinations = {d.path for d in contract.destinations}
+        decision = self.co.authorize(
+            run_id=self.run["id"],
+            contract=contract.name,
+            resources=tuple(stringify(v) for k, v in plan.destination.items() if v is not None),
+            outputs={k: (stringify(v),) for k, v in plan.payload.items() if k not in destinations},
+            step=sr["step_path"],
+        )
+        if decision is not None and not decision.allowed:
+            return S.blocked(f"not authorized: {decision.message}", self.co.after(S.BLOCKED_RECHECK_SECONDS))
+        return decision
 
     def finish_recorded(self, name: str, sr: dict[str, Any], scope: Scope, invocation: dict[str, Any]) -> Status:
         receipt = next((r for r in self.repo.invocations_for_root(self.root_id) if r["id"] == invocation["id"]), None)
