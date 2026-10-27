@@ -3,11 +3,10 @@ import { WAITING_STATUSES } from './format'
 import type { FacetSelection } from '../../patterns'
 import type { ReviewRoles } from './paths'
 import {
-  kindFacetCounts,
   kindRequest,
-  mergeFacetCounts,
   requestFilters,
-  type FacetCounts,
+  type CountedPage,
+  type KindFacet,
 } from './reviewFilters'
 import type { Domain, ProposalListParams, ProposalSummary } from './types'
 
@@ -25,7 +24,13 @@ export interface ProposalsPage {
   counts: StatusCounts
   next: KindCursors | null
   total?: number
-  facets?: FacetCounts
+  facetSources?: FacetSource[]
+}
+
+export interface FacetSource {
+  kind: Kind
+  page: CountedPage
+  only?: KindFacet
 }
 
 export const reviewKinds = (roles: ReviewRoles): Kind[] =>
@@ -124,12 +129,12 @@ const excludedCounts = async (
   kind: Kind,
   status: Status,
   filter: ReviewFilter,
-): Promise<FacetCounts> => {
+): Promise<FacetSource | null> => {
   const plan = kindRequest(kind, filter.selection, filter.domains, status)
   const only = plan.excludedBy.length === 1 ? plan.excludedBy[0] : undefined
-  if (!only) return {}
+  if (!only) return null
   const fetched = await fetchKind(client, kind, status, null, filter.query, requestFilters(plan), 1)
-  return kindFacetCounts(kind, fetched.page, filter.domains, status, only)
+  return { kind, page: fetched.page, only }
 }
 
 export async function fetchFilteredPage(
@@ -162,7 +167,7 @@ export async function fetchFilteredPage(
     ),
     first
       ? Promise.all(excluded.map((plan) => excludedCounts(client, plan.kind, status, filter)))
-      : [],
+      : Promise.resolve<(FacetSource | null)[]>([]),
   ])
   const next: KindCursors = {}
   for (const page of pages) if (page.next !== null) next[page.kind] = page.next
@@ -171,10 +176,10 @@ export async function fetchFilteredPage(
     counts: sumCounts(pages.map((page) => page.counts)),
     next: Object.keys(next).length > 0 ? next : null,
     total: pages.reduce((sum, page) => sum + (page.page.total ?? 0), 0),
-    facets: mergeFacetCounts([
-      ...pages.map((page) => kindFacetCounts(page.kind, page.page, filter.domains, status)),
-      ...others,
-    ]),
+    facetSources: [
+      ...pages.map((page): FacetSource => ({ kind: page.kind, page: page.page })),
+      ...others.filter((source): source is FacetSource => source !== null),
+    ],
   }
 }
 

@@ -1,7 +1,7 @@
 import type { FacetSelection } from '../../patterns'
 import { CHECK_WORDS } from './check-state'
 import { ACTION_LABELS, domainLabel, label, TARGET_LABELS } from './format'
-import type { Kind } from './proposalList'
+import type { FacetSource, Kind } from './proposalList'
 import type { Domain, ProposalAction, ProposalCheck, ProposalPage } from './types'
 
 export const NO_DOMAIN = 'none'
@@ -174,3 +174,14 @@ export const mergeFacetCounts = (all: readonly FacetCounts[]): FacetCounts => {
     }
   return out
 }
+
+export const labelledFacetCounts = (
+  sources: readonly FacetSource[] | undefined,
+  domains: readonly Domain[],
+  status: string,
+): FacetCounts | undefined =>
+  sources
+    ? mergeFacetCounts(
+        sources.map((source) => kindFacetCounts(source.kind, source.page, domains, status, source.only)),
+      )
+    : undefined

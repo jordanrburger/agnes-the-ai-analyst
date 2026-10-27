@@ -9,7 +9,7 @@ type NavWaiting = components['schemas']['NavWaiting']
 const SECTION_ATTR = 'data-admin-section'
 const BADGE_CLASS = 'rail-admin-waiting'
 const GROUP_BADGE_CLASS = 'rail-admin-group__waiting'
-export const INBOX_REFRESH_DELAY_MS = 3000
+export const INBOX_REFRESH_DELAYS_MS = [3000, 10000]
 
 const capped = (count: number): string => (count < 100 ? String(count) : '99+')
 
@@ -48,7 +48,7 @@ export async function refreshRail(api: ApiClient, doc: Document = document): Pro
       .unreadCount()
       .then((counts) => syncRailBadge(counts, doc))
       .catch(() => undefined)
-  window.setTimeout(() => void bell(), INBOX_REFRESH_DELAY_MS)
+  for (const delay of INBOX_REFRESH_DELAYS_MS) window.setTimeout(() => void bell(), delay)
   if (!doc.querySelector(`[${SECTION_ATTR}]`)) return
   try {
     const overview = await unwrap(api.GET('/api/admin/dashboard/overview'))

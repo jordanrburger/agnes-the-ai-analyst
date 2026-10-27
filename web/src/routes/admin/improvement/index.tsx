@@ -20,6 +20,7 @@ import {
   statusTotal,
 } from '../../../features/improvement/proposalList'
 import { reviewFacets } from '../../../features/improvement/review-facets'
+import { labelledFacetCounts } from '../../../features/improvement/reviewFilters'
 import { ProposalQuickActions } from '../../../features/improvement/ProposalQuickActions'
 import {
   IMPROVEMENT_PATH,
@@ -200,7 +201,12 @@ function ReviewRoute() {
       facets={{
         label: 'Filter proposals',
         list: serverFilters
-          ? reviewFacets(domains.data ?? [], reviewKinds(roles), status, firstPage?.facets)
+          ? reviewFacets(
+              domains.data ?? [],
+              reviewKinds(roles),
+              status,
+              labelledFacetCounts(firstPage?.facetSources, domains.data ?? [], status),
+            )
           : proposalFacets(domains.data ?? [], isAdmin),
         selection,
         onChange: setSelection,
