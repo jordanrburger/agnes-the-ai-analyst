@@ -33180,34 +33180,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/chat": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Chat Page
-         * @description Web chat UI — streams Claude Code sessions over WebSocket.
-         *
-         *     Goes through ``_build_context`` so the page inherits the standard
-         *     Agnes chrome from ``base_ds.html``: ``_app_rail.html`` (nav),
-         *     ``static_url(...)``-resolved CSS, ``config.INSTANCE_NAME``,
-         *     ``session.user.is_admin`` for the admin dropdown, footer copyright.
-         *     Without this, the head's four ``<link rel="stylesheet" href="">``
-         *     tags render with empty href and the nav block short-circuits on
-         *     ``{% if session.user %}``.
-         */
-        get: operations["chat_page_chat_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/cli/auth/exchange": {
         parameters: {
             query?: never;
@@ -139689,37 +139661,6 @@ export interface operations {
         };
     };
     catalog_semantics_catalog_semantics_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    chat_page_chat_get: {
         parameters: {
             query?: never;
             header?: {

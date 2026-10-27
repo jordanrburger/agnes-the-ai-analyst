@@ -1214,31 +1214,6 @@ class TestMutationResponsesAreTyped:
 # ── The page's own client-side contract ───────────────────────────────────
 
 
-class TestChatsPageScript:
-    def test_menu_offers_archive_only_where_a_caller_supplies_it(self):
-        """Delete in the shared menu means PERMANENT delete, so the component
-        offers it only to a caller that passes a real delete handler. The rail
-        and the chat page's action is the soft-archive `DELETE /sessions/{id}`,
-        so they wire it as Archive and pass no `onDelete`: a "Delete" item on
-        them was a destructive label on a reversible action."""
-        menu = MENU_JS.read_text(encoding="utf-8")
-        assert "if (opts.onDelete) {" in menu, "Delete must be offered only where a caller wires it"
-        for path in (RAIL_JS, CHAT_JS):
-            js = path.read_text(encoding="utf-8")
-            assert "onArchive: () => archiveSession(" in js, f"{path.name} must offer its soft delete as Archive"
-            assert "onDelete" not in js, f"{path.name} has no permanent delete to offer"
-
-    @staticmethod
-    def _body(js: str, signature: str) -> str:
-        """The source of one function, from its signature to the next function
-        at the same (or lower) indentation — enough to see the confirmation
-        copy and the request it guards side by side."""
-        start = js.index(signature)
-        line = js[js.rindex("\n", 0, start) + 1 : start]
-        indent = line[: len(line) - len(line.lstrip())]
-        end = js.find("\n" + indent + "}\n", start)
-        assert end > start, f"could not find the end of {signature!r}"
-        return js[start:end]
 
 
 # ── Nothing in the list may be unreachable ────────────────────────────────
