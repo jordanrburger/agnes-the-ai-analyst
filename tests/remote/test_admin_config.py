@@ -72,6 +72,7 @@ EXCLUDED_FROM_SWEEP = {
     "admin_pause_covers_reads": "changes which rows a paused admin reads, which the RBAC tests assert",
     "access_policy_remote_surfaces": "its surfaces need a policied live BigQuery or Databricks table, and the shared instance has none",
     "workflow_rework_loops": "its only surfaces are the validator and the engine of a workflow run, and the shared instance has no activated workflow with a rework block",
+    "workflow_email_send": "turning it on lets a workflow send real mail through the instance relay",
     "workflow_data_reads": "gates workflow actions that only run inside an activated workflow, which the shared instance has none of",
     "workflow_jira_actions": "adds no route and needs a connected Atlassian source; its effects are covered by the workflow unit tests",
     "inprocess_llm_runtime": "changes the client every server-side LLM call runs through while the other tests make them",

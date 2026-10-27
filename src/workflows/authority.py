@@ -174,6 +174,10 @@ def _authorize(op: Operation, now: datetime) -> AuthorityDecision:
                 if problem:
                     gate.refuse("consent_scope", problem)
     _check_subject(gate, subject, contract, connection, op, activation)
+    if contract.switch is not None and not contract_registry.switch_on(contract):
+        gate.refuse("feature_disabled", f"{contract.name} is turned off on this instance")
+    if contract.sender_binding is not None:
+        _check_sender(gate, definition, activation, owner, contract, subject, op, now)
     _check_destinations(gate, definition, contract, op)
     limits: dict[str, Any] = {}
     if contract.name == "agent.start" or op.agent_slug:
@@ -266,8 +270,29 @@ def _check_subject(
     return source_id
 
 
+def _check_sender(
+    gate: _Gate,
+    definition: dict[str, Any],
+    activation: dict[str, Any],
+    owner: str,
+    contract: Any,
+    subject: str,
+    op: Operation,
+    now: datetime,
+) -> None:
+    from src.repositories import workflow_authority_repo
+    from src.workflows import sender_identity
+
+    live = workflow_authority_repo().live_consents(activation["artifact_id"], now)
+    resources = tuple(op.resources) if contract.name == sender_identity.SEND_CONTRACT else ()
+    problem = sender_identity.authorize_problem(activation, definition, owner, live, resources)
+    if problem is not None:
+        gate.refuse(*problem)
+        return
+
+
 def _check_destinations(gate: _Gate, definition: dict[str, Any], contract: Any, op: Operation) -> None:
-    if not contract.destinations or contract.via == "agent_step":
+    if not contract.destinations or contract.via == "agent_step" or contract.derived_sources:
         return
     if not op.resources or op.step is None:
         gate.refuse("destination_missing", "the destination of this operation was not stated")
@@ -412,7 +437,7 @@ def claim_check(conn: Any, inv: Any) -> None:
     head = (
         conn.execute(
             text(
-                "SELECT w.owner_user_id, a.pins, a.execution_snapshot, v.definition FROM workflow_runs r "
+                "SELECT w.owner_user_id, r.artifact_id, a.pins, a.execution_snapshot, v.definition FROM workflow_runs r "
                 "JOIN workflows w ON w.artifact_id = r.artifact_id "
                 "JOIN workflow_activations a ON a.id = r.activation_id "
                 "JOIN workflow_versions v ON v.artifact_id = a.artifact_id AND v.version_number = a.version_number "
@@ -429,6 +454,26 @@ def claim_check(conn: Any, inv: Any) -> None:
     _check_approver_pins(conn, inv, head)
     if (pins.get("contracts") or {}).get(contract.name) != contract.fingerprint():
         raise AuthorityRevoked(f"{contract.name} is not part of the activation as it is now")
+    if contract.switch is not None and not contract_registry.switch_on(contract):
+        raise AuthorityRevoked(f"{contract.name} is turned off on this instance")
+    if contract.name == "email.send":
+        from src.workflows import sender_identity
+
+        live_rows = [
+            dict(r)
+            for r in conn.execute(
+                text(
+                    "SELECT * FROM workflow_consents WHERE artifact_id = :a AND revoked_at IS NULL "
+                    "AND (expires_at IS NULL OR expires_at > clock_timestamp())"
+                ),
+                {"a": head["artifact_id"]},
+            ).mappings()
+        ]
+        problem = sender_identity.authorize_problem(
+            {"artifact_id": head["artifact_id"], "pins": pins}, head["definition"], head["owner_user_id"], live_rows, ()
+        )
+        if problem is not None:
+            raise AuthorityRevoked(problem[1])
     permitted, pin = _permitted(pins, contract, head["owner_user_id"])
     subject = inv["credential_subject_user_id"]
     if subject is None and contract.credential_source == "owner_service":

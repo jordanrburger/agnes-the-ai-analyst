@@ -59,6 +59,7 @@ class StepContext:
     agent_run_id: str | None = None
     deadline_at: datetime | None = None
     credential_subject_user_id: str | None = None
+    fence: Any = None
 
     @property
     def dry_run(self) -> bool:
@@ -139,6 +140,13 @@ class EffectPlan:
     approvals: tuple[ApprovalSpec, ...] = ()
     evidence: Mapping[str, Any] | None = None
     policy: Mapping[str, Any] | None = None
+    recovery_output: Mapping[str, Any] | None = None
+
+    def recovered(self, output: Mapping[str, Any]) -> dict[str, Any]:
+        merged = dict(output)
+        for key, value in (self.recovery_output or {}).items():
+            merged.setdefault(key, value)
+        return merged
 
 
 @dataclass(frozen=True)

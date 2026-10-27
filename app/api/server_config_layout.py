@@ -2071,6 +2071,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets a workflow return to the start of a declared block when an approval inside it is rejected, "
         "and lets an approver agent hand an approval to a person. Needs Agentic workflows. Off by default.",
     },
+    "features.workflow_email_send": {
+        "label": "Workflow email",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets a workflow send an email from the instance's mail relay in a named person's name, after that "
+        "person approves the exact text. Needs agentic workflows and a configured mail relay. Off by default.",
+    },
     "features.agent_workflows": {
         "label": "Agentic workflows",
         "area": "server",
@@ -4409,6 +4417,22 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "hours",
         "help": "How long a workflow approval waits for an answer before it expires. An expired approval never approves.",
+    },
+    "workflows.email_reply_address_template": {
+        "label": "Workflow email reply address",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "Where replies to workflow emails arrive, with {token} where the per-email token goes, such as "
+        "agnes-replies+{token}@example.com. Empty means replies are not collected.",
+    },
+    "workflows.email_trusted_authserv_id": {
+        "label": "Trusted mail server id for replies",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "The server id in Authentication-Results that vouches for a reply's sender domain. A reply is "
+        "accepted only with a DMARC pass from this server.",
     },
     "workflows.approver_budget_usd": {
         "label": "Most one approver check may cost",
