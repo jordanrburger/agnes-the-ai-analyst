@@ -241,6 +241,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="admin_queue_skips_linked_reports",
+        purpose="rollout",
+        issue=5736,
+        introduced="2026-10-27",
+        config_keys=("features", "admin_queue_skips_linked_reports"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An issue report that reached the support tracker no longer waits in the admins' Needs you: it gets "
+            "no admin item, an item already open for it is marked handled with 'Sent to the support tracker', "
+            "and the /admin count leaves it out. Clearing its tracker link while it is open brings it back as "
+            "new, which is also how a report with a stale link returns. It stays listed on /admin/issues. Off: "
+            "every report that is not resolved waits for the admins, as before."
+        ),
+    ),
+    Switch(
         name="issue_reply_follow_up",
         purpose="rollout",
         issue=5629,
@@ -258,6 +278,28 @@ SWITCHES: tuple[Switch, ...] = (
             "report (op rebind) before delivering it, and the earlier key shows as 'follows <key>'. "
             "Needs a support intake that answers op rebind. Off: such a report refuses replies with "
             "409 replies_closed, as before."
+        ),
+    ),
+    Switch(
+        name="memory_decision_effects",
+        purpose="rollout",
+        issue=5708,
+        introduced="2026-10-27",
+        config_keys=("features", "memory_decision_effects"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Memory decisions state their effect and leave a record: the Approve dialog previews who the "
+            "knowledge will reach (GET /api/memory/reach) and names the items an approval retires, an edited "
+            "statement is approved as 'Approve without checks', retire proposals show their reason, decided "
+            "proposals link to the item they produced, a semantic finding moved to memory reads 'Moved to "
+            "memory', and a retired item says who retired it, through which proposal and why. Off: proposals "
+            "and items carry no effects or retirement record in the API and the review pages look as before. "
+            "Who retired an item is recorded either way."
         ),
     ),
     Switch(
@@ -280,6 +322,31 @@ SWITCHES: tuple[Switch, ...] = (
             "metrics and plugins, and the combined search shows each hit's own score instead of "
             "a 0 to 1 rescale per source. Off: every candidate is returned, the weakest of each "
             "source reads 0.0 and the strongest 1.0."
+        ),
+    ),
+    Switch(
+        name="access_policy_native_preview",
+        purpose="rollout",
+        issue=5288,
+        introduced="2026-10-26",
+        config_keys=("access_policies", "native_preview_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Access-policy previews (POST /api/admin/registry/{id}/policy/preview, "
+            "preview-groups and preview-matrix; agnes admin table-policy preview) of a "
+            "query_mode='remote' BigQuery table run on BigQuery itself: the policy body as "
+            "a live read transpiles it, the persona's identity bound as query parameters, "
+            "row counts over the whole table, the before/after sample over one block-sampled "
+            "window, every job labelled like /api/query. Each call is dry-run first and "
+            "refused past access_policies.native_preview_max_bytes or "
+            "access_policies.native_preview_max_personas. Off: previews of such a table run on "
+            "the server's local DuckDB connection, which reads the table through the BigQuery "
+            "extension."
         ),
     ),
     Switch(
@@ -921,6 +988,26 @@ SWITCHES: tuple[Switch, ...] = (
             "memory reviewers the Topic as context. A finding never changes anything by itself. "
             "Needs `session_analysis` and clustering (Conversation Topics) on. Postgres-only. Makes no LLM calls. "
             "Off by default."
+        ),
+    ),
+    Switch(
+        name="review_status_column",
+        purpose="rollout",
+        issue=5706,
+        introduced="2026-10-27",
+        config_keys=("features", "review_status_column"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Review list worked out for the viewer: each waiting proposal shows one Status, the next step "
+            "for the person looking with the check result as a second line, and Waiting lists what that "
+            "person can decide now first. Applied and Rejected show who decided, when and the note, newest "
+            "decision first. Semantic-layer proposals are titled by metric and field and show the edit as "
+            "a before and after. Off: separate Check and Next step columns, newest first, as before."
         ),
     ),
     Switch(
@@ -2250,6 +2337,88 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_workflows",
+        purpose="rollout",
+        issue=5670,
+        introduced="2026-10-27",
+        config_keys=("features", "agent_workflows"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agentic workflows: processes written in a declarative language, stored as a workflow "
+            "Artifact, validated before they can run, with their API (/api/workflows*), `agnes workflow` "
+            "and the workflow_* MCP tools. Needs Artifacts and the Postgres app-state backend. Off by "
+            "default. Off: every workflow surface answers 404 and the MCP tools are hidden. "
+            "Read on every request."
+        ),
+    ),
+    Switch(
+        name="workflow_email_send",
+        purpose="rollout",
+        issue=5670,
+        introduced="2026-10-27",
+        config_keys=("features", "workflow_email_send"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Workflow email: a workflow sends an email from the instance's own mail relay in a named "
+            "person's name (shown as '<Person> via <instance>', replies go to that person), after that "
+            "person approves the exact text, and can read the direct replies from the instance's technical "
+            "reply mailbox. Needs agent_workflows and a configured mail relay. Off by "
+            "default. Off: the email.send and email.find_replies actions do not exist, a workflow using "
+            "them does not validate and a run never sends. Read on every call."
+        ),
+    ),
+    Switch(
+        name="workflow_data_reads",
+        purpose="rollout",
+        issue=5670,
+        introduced="2026-10-27",
+        config_keys=("features", "workflow_data_reads"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Data for workflow agents: the `agnes.query` action (a fixed SELECT over tables pinned at "
+            "activation, run as the workflow owner) and the `agnes.search_collection` action (a search over a "
+            "collection bound to the workflow), whose results reach an agent step as input. Needs "
+            "`features.agent_workflows`. Off by default. Off: both actions are unknown to workflows, a "
+            "`collection` binding is refused and a run that reaches one of these steps stops. Read on every "
+            "call."
+        ),
+    ),
+    Switch(
+        name="workflow_jira_actions",
+        purpose="rollout",
+        issue=5670,
+        introduced="2026-10-27",
+        config_keys=("features", "workflow_jira_actions"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Workflow Jira action: the `jira.create_issue` action creates an issue in a Jira project "
+            "through the Atlassian connection, with the site, project and issue type fixed by a "
+            "`jira_project` binding. Needs `agent_workflows`. Off by default. Off: the action does "
+            "not exist, a definition that uses it does not validate, and an activated workflow that "
+            "uses it fails readiness. Read on every call."
+        ),
+    ),
+    Switch(
         name="desktop_app_download",
         purpose="rollout",
         introduced="2026-10-18",
@@ -2558,6 +2727,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="telemetry_health",
+        purpose="rollout",
+        issue=5705,
+        introduced="2026-10-27",
+        config_keys=("features", "telemetry_health"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Session telemetry health: the Telemetry health admin page, `GET /api/admin/telemetry/health`, "
+            "`agnes admin telemetry health` and the MCP tool `admin_telemetry_health` show whether the OTLP "
+            "receiver refused requests in a period, how close its slots are to the limit, how far the usage "
+            "reports are behind what was received, and who is covered (required people, new senders, sessions "
+            "without an account, tokens the server refuses). The receiver counts every answer whatever this "
+            "switch says, so the history exists when it is turned on. Off: the route answers 404 and the page, "
+            "the command and the tool are hidden. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
         name="agent_instruction_history",
         purpose="rollout",
         issue=4330,
@@ -2647,6 +2838,122 @@ SWITCHES: tuple[Switch, ...] = (
             "`from_query` statement instead of the whole table. Off: a non-admin's preview or snapshot of a "
             "policied live table is refused (`500 policy_error`, or `400 policy_unsupported_on_scan_engine` on "
             "Databricks) and the estimate ignores `from_query`, as before. Live, read on every request."
+        ),
+    ),
+    Switch(
+        name="improvement_review_counts",
+        purpose="rollout",
+        issue=5717,
+        introduced="2026-10-27",
+        config_keys=("features", "improvement_review_counts"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Review lists and waiting counts on the Improvement area cover every proposal: the Review page "
+            "sends its Target, Action, Check and Domain filters to `GET /api/memory/proposals`, which filters "
+            "and counts every matching proposal (with a No domain option and semantic-layer edits filtered as "
+            "Edit), and one waiting count (memory proposals plus semantic-layer edits) is shown on the Review "
+            "tab, the admin Overview, the Proposals to review Inbox item and the Improvement badge, whose label names "
+            "each part. Inbox items for the Improvement queues and metric owners are titled by name with the "
+            "count on the second line, and the Proposals to review item (formerly Memory review) opens a short list of what waits instead of "
+            "the whole page. Off: filters narrow only the loaded page and each surface counts as before. "
+            "Postgres only. Live, read on every request."
+        ),
+    ),
+    Switch(
+        name="improvement_five_tabs",
+        purpose="rollout",
+        issue=5714,
+        introduced="2026-10-27",
+        config_keys=("features", "improvement_five_tabs"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Improvement shows five tabs: Review, Corporate memory, Open questions, Source gaps and Health & impact. "
+            "Conflicts becomes a view of Review (filtered on the Resolve conflict action, with the items involved "
+            "named on each conflict row), and Loop health and Impact become one Health & impact page with an "
+            '"Is it running" and an "Is it helping" section under one 7, 14 or 30 day window (14 by default). '
+            "`/admin/improvement/conflicts` and `/admin/improvement/impact` redirect there. Off: the seven tabs, "
+            "as before. Read on every page load."
+        ),
+    ),
+    Switch(
+        name="inprocess_llm_runtime",
+        purpose="rollout",
+        issue=5658,
+        introduced="2026-10-26",
+        config_keys=("features", "inprocess_llm_runtime_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "In-process LLM runtime: the server's own LLM calls (the structured calls configured under `ai:` "
+            "and the personal artifact agent's wakes) run through one provider-neutral runtime inside the Agnes "
+            "process. On, `ai.provider` also accepts `google` (Gemini API) and `openai` (OpenAI API), both "
+            "with the AI key, `vertex` serves Gemini models as well as Claude, and `personal_agent.model` may "
+            "name a model that is not Claude, served by the `ai:` provider. Off: the existing Anthropic, "
+            "Vertex and OpenAI-compatible clients run these calls and `google` and `openai` are refused. On, "
+            "an agent's owner may also set its runtime to tools: its agent API, schedule, trigger and delegated "
+            "runs then run in process with only its Agnes tools instead of a sandbox; off, such an agent runs "
+            "in a sandbox and tools cannot be chosen. Chat and every other sandboxed run are unaffected. "
+            "Read on every call. Turn on only once every API process and worker runs this release."
+        ),
+    ),
+    Switch(
+        name="session_projection_incremental",
+        purpose="rollout",
+        issue=5359,
+        introduced="2026-10-26",
+        config_keys=("features", "session_projection_incremental"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Incremental session projection: the worker job that turns a Claude Code or Codex telemetry session "
+            "into its usage rows (`usage_turns`, `usage_events`, `usage_session_summary`) re-reads only the events "
+            "from 15 minutes before the newest one it already projected, carrying what came before in "
+            "`client_session_projections`, instead of the whole session on every batch. The rows are the same as "
+            "a full projection; a run falls back to the full projection whenever it cannot prove that, and every "
+            "job result says which path it took and why (`projection`, `fallback`). Sessions with an uploaded "
+            "transcript merged in always project in full. Off: every run projects the whole session, as before. "
+            "Postgres only. Read on every job."
+        ),
+    ),
+    Switch(
+        name="memory_curator_tools",
+        purpose="rollout",
+        issue=5709,
+        introduced="2026-10-27",
+        config_keys=("features", "memory_curator_tools"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Domain curators review like admins: each curator gets one rolling Inbox item per domain they "
+            'curate ("Finance memory review", how many proposals are ready to decide and how many wait), '
+            "re-announced only when the ready count grows; curators and metric owners get Improvement in the "
+            "main navigation with that count; a group given a curation grant is told about the role in its "
+            "Inbox, and the Access page warns when the curated domain reaches nobody; curators see the open "
+            "questions in their domains read-only; and a curator of one domain a proposal names can co-sign "
+            'it ("Looks right for Sales") while an admin keeps the decision. Off: none of these, as before. '
+            "Live, read on every call."
         ),
     ),
     Switch(

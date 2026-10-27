@@ -59,6 +59,10 @@ export function useAssistantTab(context: EditorSlotContext | null): PanelTab | n
   }
 }
 
+export function refreshAssistantChat(context: EditorSlotContext | null): void {
+  if (context) storeFor(context.editor).afterPublish(context)
+}
+
 export function assistantExtensions(): AnyExtension[] {
   return [AssistantTarget, SlideBreaks, SummaryPreview, DiagramAnchor]
 }

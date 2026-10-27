@@ -38,6 +38,9 @@ class MemoryItem(Base):
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
     )
     retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    retired_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    retired_note: Mapped[str | None] = mapped_column(String, nullable=True)
+    retired_by_proposal_id: Mapped[str | None] = mapped_column(String, nullable=True)
     recheck_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     scope_kind: Mapped[str] = mapped_column(String, nullable=False, server_default="all")

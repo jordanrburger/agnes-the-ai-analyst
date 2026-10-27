@@ -1,4 +1,4 @@
-import { Avatar, ButtonInline, ClipboardButton, MessageBubble } from '@keboola/design'
+import { ButtonInline, MessageBubble } from '@keboola/design'
 import type { ChatApi } from './api'
 import { dayChip } from './dayContext'
 import type { ChatMessage } from './model'
@@ -51,33 +51,17 @@ export const UserMessage = ({
     <MessageBubble
       variant="user"
       createdAt={message.createdAt}
-      timestamp="visible"
       status={message.status}
       onRetry={failed ? () => onRetry(clientMsgId) : undefined}
       author={fromSomeoneElse ? message.senderEmail : undefined}
       collapseAfterPx={COLLAPSE_AFTER_PX}
       quote={blocks.quote ?? message.quote}
-      avatar={
-        fromSomeoneElse ? (
-          <Avatar
-            aria-hidden
-            size={24}
-            user={{ name: message.senderEmail, email: message.senderEmail }}
-          />
-        ) : (
-          <span role="img" aria-label="You" className="tw:inline-flex">
-            <Avatar aria-hidden size={24} user={viewer} />
-          </span>
-        )
-      }
       actions={
         failed ? (
           <ButtonInline color="link" onClick={() => onDiscard(clientMsgId)}>
             Discard
           </ButtonInline>
-        ) : (
-          <ClipboardButton text={text} tooltip="Copy message" size="icon-xs" variant="invisible" />
-        )
+        ) : undefined
       }
     >
       <div className="tw:flex tw:flex-col tw:gap-2">

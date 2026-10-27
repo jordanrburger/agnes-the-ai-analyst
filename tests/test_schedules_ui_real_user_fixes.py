@@ -59,22 +59,9 @@ class TestTheRefusedToolAndTheChat:
         assert "S.appr.focusMissing = want" in focus, "a tool not in the list is said, not an empty search"
         assert "isn’t in this list" in aut
 
-    def test_a_scheduled_conversation_invites_a_reply(self):
-        chat = (ROOT / "app/web/static/js/chat.js").read_text(encoding="utf-8")
-        sync = chat[chat.index("function _syncComposerForRun(meta)") :]
-        sync = sync[: sync.index("\n}\n")]
-        assert "meta.unattended" in sync and "Reply to ${meta.agent_name}…" in sync
-        assert "runPlaceholderSaved" in sync, "every other chat gets its own placeholder back"
-        assert "_syncComposerForRun(meta);" in chat and "_syncComposerForRun(null);" in chat
 
 
 class TestWhichSaveSavesWhat:
-    def test_the_disabled_header_save_says_why(self):
-        """After Save approvals the header Save stays disabled (nothing of its
-        own is dirty); without a word that read as "your change was lost"."""
-        page = (ROOT / "app/web/templates/agents.html").read_text(encoding="utf-8")
-        assert "Schedules, Unattended approvals, Credentials and Execution save with their own buttons." in page
-
     def test_the_approval_note_confirms_once_saved(self):
         aut = (ROOT / "app/web/static/js/agents_autonomy.js").read_text(encoding="utf-8")
         assert "(p.data.approvals || []).indexOf(fi && fi.key) >= 0" in aut
@@ -90,13 +77,6 @@ def test_saving_a_schedule_keeps_how_its_runs_went():
     assert "return s.id === id ? updated : s;" not in page
 
 
-def test_a_scheduled_chat_opened_from_a_link_still_invites_a_reply():
-    """A deep link restores before the list loads; the resync applies the
-    reply placeholder once the row arrives (Devin Review on #3066)."""
-    chat = (ROOT / "app/web/static/js/chat.js").read_text(encoding="utf-8")
-    body = chat[chat.index("function _resyncOpenSessionMeta()") :]
-    body = body[: body.index("\n}\n")]
-    assert "if (_sessionHasTurns) _syncComposerForRun(meta);" in body
 
 
 class TestDevinRound3:

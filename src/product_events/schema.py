@@ -99,7 +99,7 @@ EVENTS: dict[str, EventSpec] = {
     "artifact.data_refreshed": _spec("artifacts", "data_mode", "auto"),
     "agent.run_ended": _spec("agents", "agent_id", "status", "tokens_in", "tokens_out", "cost_usd"),
     "agent.proposal_decided": _spec("agents", "decision", "kind"),
-    "tool.called": _spec("tools", "args_hash", "driven_by", "user_agent", "reported_by"),
+    "tool.called": _spec("tools", "args_hash", "driven_by", "user_agent", "reported_by", "turn_id"),
     "session.ended": _spec(
         "sessions", "turns", "tool_calls", "tool_errors", "mcp_calls", "model", "origin", "tokens_in", "tokens_out"
     ),

@@ -277,6 +277,115 @@ def bq_query_parameters_from_policy_params(params: dict) -> list:
     return query_parameters
 
 
+def bq_date_array_parameter(name: str, days: list) -> Any:
+    from google.cloud import bigquery
+
+    return bigquery.ArrayQueryParameter(name, "DATE", list(days))
+
+
+def bq_timestamp_parameter(name: str, value: Any) -> Any:
+    from google.cloud import bigquery
+
+    return bigquery.ScalarQueryParameter(name, "TIMESTAMP", value)
+
+
+def bq_datetime_parameter(name: str, value: Any) -> Any:
+    from google.cloud import bigquery
+
+    return bigquery.ScalarQueryParameter(name, "DATETIME", value)
+
+
+_ROW_PARAMETER_SCALAR_TYPES = {
+    "STRING": "STRING",
+    "BYTES": "BYTES",
+    "INTEGER": "INT64",
+    "INT64": "INT64",
+    "FLOAT": "FLOAT64",
+    "FLOAT64": "FLOAT64",
+    "NUMERIC": "NUMERIC",
+    "BIGNUMERIC": "BIGNUMERIC",
+    "BOOLEAN": "BOOL",
+    "BOOL": "BOOL",
+    "DATE": "DATE",
+    "DATETIME": "DATETIME",
+    "TIME": "TIME",
+    "TIMESTAMP": "TIMESTAMP",
+    "GEOGRAPHY": "GEOGRAPHY",
+    "JSON": "JSON",
+}
+
+
+class BqRowsUnencodable(Exception):
+    pass
+
+
+def _row_parameter_scalar_type(field_obj: Any) -> str | None:
+    return _ROW_PARAMETER_SCALAR_TYPES.get(str(getattr(field_obj, "field_type", "") or "").upper())
+
+
+def _row_parameter_is_struct(field_obj: Any) -> bool:
+    return str(getattr(field_obj, "field_type", "") or "").upper() in ("RECORD", "STRUCT")
+
+
+def _row_parameter_repeated(field_obj: Any) -> bool:
+    return str(getattr(field_obj, "mode", "") or "").upper() == "REPEATED"
+
+
+def _row_parameter_type(field_obj: Any):
+    from google.cloud.bigquery.query import (
+        ArrayQueryParameterType,
+        ScalarQueryParameterType,
+        StructQueryParameterType,
+    )
+
+    name = field_obj.name
+    if _row_parameter_is_struct(field_obj):
+        inner = StructQueryParameterType(*[_row_parameter_type(f) for f in field_obj.fields], name=name)
+        return ArrayQueryParameterType(inner, name=name) if _row_parameter_repeated(field_obj) else inner
+    scalar = _row_parameter_scalar_type(field_obj)
+    if scalar is None:
+        raise BqRowsUnencodable(name)
+    if _row_parameter_repeated(field_obj):
+        return ArrayQueryParameterType(ScalarQueryParameterType(scalar), name=name)
+    return ScalarQueryParameterType(scalar, name=name)
+
+
+def _row_parameter_value(field_obj: Any, value: Any):
+    from google.cloud import bigquery
+
+    name = field_obj.name
+    if _row_parameter_is_struct(field_obj):
+        if _row_parameter_repeated(field_obj):
+            return bigquery.ArrayQueryParameter(
+                name, "STRUCT", [_row_parameter_struct(field_obj.fields, v, None) for v in (value or [])]
+            )
+        return _row_parameter_struct(field_obj.fields, value or {}, name)
+    scalar = _row_parameter_scalar_type(field_obj)
+    if scalar is None:
+        raise BqRowsUnencodable(name)
+    if _row_parameter_repeated(field_obj):
+        return bigquery.ArrayQueryParameter(name, scalar, list(value or []))
+    return bigquery.ScalarQueryParameter(name, scalar, value)
+
+
+def _row_parameter_struct(fields: Any, row: dict, name: str | None):
+    from google.cloud import bigquery
+
+    return bigquery.StructQueryParameter(name, *[_row_parameter_value(f, row.get(f.name)) for f in fields])
+
+
+def bq_rows_query_parameter(name: str, schema: Any, rows: list[dict]) -> Any:
+    from google.cloud import bigquery
+    from google.cloud.bigquery.query import StructQueryParameterType
+
+    fields = list(schema or [])
+    if not fields:
+        raise BqRowsUnencodable("no schema")
+    struct_type = StructQueryParameterType(*[_row_parameter_type(f) for f in fields])
+    values = [_row_parameter_struct(fields, r, None) for r in rows]
+    return bigquery.ArrayQueryParameter(name, struct_type, values)
+
+
 def run_bq_query_to_arrow(
     bq: BqAccess,
     sql: str,
@@ -393,6 +502,22 @@ def bq_object_type(bq: BqAccess, project: str, dataset: str, table: str) -> str 
         logger.info("BigQuery object type of %s.%s.%s unavailable: %s", project, dataset, table, type(e).__name__)
         return None
     return str(found) if found else None
+
+
+def bq_table_metadata(bq: BqAccess, table_ref: str) -> dict[str, Any] | None:
+    try:
+        found = bq.client().get_table(table_ref)
+    except Exception as e:
+        logger.info("BigQuery metadata of %s unavailable: %s", table_ref, type(e).__name__)
+        return None
+    partitioning = getattr(found, "time_partitioning", None)
+    num_bytes = getattr(found, "num_bytes", None)
+    return {
+        "table_type": str(getattr(found, "table_type", "") or "") or None,
+        "num_bytes": int(num_bytes) if isinstance(num_bytes, (int, float)) else None,
+        "partition_field": getattr(partitioning, "field", None) if partitioning is not None else None,
+        "require_partition_filter": bool(getattr(found, "require_partition_filter", False)),
+    }
 
 
 def _is_storage_read_denied(exc: BaseException) -> bool:

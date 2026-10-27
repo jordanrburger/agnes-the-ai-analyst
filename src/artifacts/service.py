@@ -856,6 +856,7 @@ class ArtifactsService:
         require_head: bool = False,
         publish_token: str | None = None,
         snapshot_cover: covers.NormalizedCover | None = None,
+        in_version_txn: Callable[[Connection, str, int], None] | None = None,
     ) -> dict:
         """The two-phase publish, used by both :meth:`create` and
         :meth:`submit_version`. See the module docstring for the ordering.
@@ -990,6 +991,8 @@ class ArtifactsService:
                 self.repo.set_version_actions(
                     conn, artifact_id, number, actions=actions, actions_hash=actions_hash(actions)
                 )
+            if in_version_txn is not None:
+                in_version_txn(conn, artifact_id, number)
             if state == "live":
                 previous_head = (self.repo.get_in(conn, artifact_id, for_update=True) or {}).get("head_version")
                 head = self.repo.recompute_head(conn, artifact_id)
@@ -1269,6 +1272,7 @@ class ArtifactsService:
         cover: Any = None,
         publish_token: str | None = None,
         snapshot_cover: covers.NormalizedCover | None = None,
+        in_version_txn: Callable[[Connection, str, int], None] | None = None,
     ) -> dict:
         """Create an artifact and its first, ``live`` version."""
         self._check_visibility(visibility)
@@ -1322,6 +1326,7 @@ class ArtifactsService:
                 preassign_id=cover_key is not None,
                 publish_token=publish_token,
                 snapshot_cover=snapshot_cover,
+                in_version_txn=in_version_txn,
             )
         except Exception:
             if cover_key is not None:
@@ -1373,6 +1378,7 @@ class ArtifactsService:
         preassign_id: bool = False,
         publish_token: str | None = None,
         snapshot_cover: covers.NormalizedCover | None = None,
+        in_version_txn: Callable[[Connection, str, int], None] | None = None,
     ) -> dict:
         preassigned = {"artifact_id": artifact_id} if preassign_id else {}
         artifact = self.repo.create(
@@ -1419,6 +1425,7 @@ class ArtifactsService:
             keywords=keywords,
             publish_token=publish_token,
             snapshot_cover=snapshot_cover,
+            in_version_txn=in_version_txn,
         )
         return artifact
 
@@ -1441,6 +1448,7 @@ class ArtifactsService:
         writing_style_ref: Any = None,
         publish_token: str | None = None,
         snapshot_cover: covers.NormalizedCover | None = None,
+        in_version_txn: Callable[[Connection, str, int], None] | None = None,
     ) -> dict:
         """Publish a new ``live`` version — Editors only (the owner, the
         ``manage`` level, an admin). Everyone else contributes a comment.
@@ -1458,6 +1466,10 @@ class ArtifactsService:
         artifact = self._require(artifact_id)
         self._refuse_if_finalized(artifact)
         self._refuse_if_trashed(artifact)
+        if in_version_txn is None:
+            from src.workflows.lifecycle import refuse_generic_publish
+
+            refuse_generic_publish(artifact_id)
         if not at_least(self._level(actor, artifact), "manage"):
             raise InsufficientLevel(
                 "only an Editor publishes versions of this artifact",
@@ -1531,6 +1543,7 @@ class ArtifactsService:
             require_head=require_head,
             publish_token=publish_token,
             snapshot_cover=snapshot_cover,
+            in_version_txn=in_version_txn,
         )
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(
@@ -1623,6 +1636,9 @@ class ArtifactsService:
             version = self._require_version(artifact_id, number)
             if version["state"] != "live":
                 raise InvalidState(f"v{number} is {version['state']}, not live")
+            from src.workflows.lifecycle import refuse_delete_of_pinned_version
+
+            refuse_delete_of_pinned_version(artifact_id, number)
             if artifact["head_version"] == number:
                 hint = (
                     "set the head back to latest first"
@@ -1944,7 +1960,15 @@ class ArtifactsService:
         except Exception:  # noqa: BLE001 - naming is advice; a count is the safe answer
             return False
 
-    def _write_settings(self, artifact_id: str, patch: dict[str, Any], *, bump: bool, actor: Any = None) -> dict:
+    def _write_settings(
+        self,
+        artifact_id: str,
+        patch: dict[str, Any],
+        *,
+        bump: bool,
+        actor: Any = None,
+        in_txn: Callable[[Connection], None] | None = None,
+    ) -> dict:
         """Apply a settings patch; with ``bump`` also move ``share_generation``
         in the SAME transaction, so every data token minted under the old
         reach dies with the write rather than when it expires.
@@ -1992,6 +2016,8 @@ class ArtifactsService:
                     )
                 )
                 self.repo.update_settings_in(conn, artifact_id, **patch)
+                if in_txn is not None:
+                    in_txn(conn)
                 if revision_bump:
                     self.repo.bump_expiry_revision(conn, artifact_id)
                 if bump:
@@ -2429,15 +2455,19 @@ class ArtifactsService:
     def trash(self, *, actor: Any, artifact_id: str) -> dict:
         """Soft-delete: reader URLs stop answering, rows and blobs stay."""
         artifact = self._require(artifact_id)
+        from src.workflows.lifecycle import pause_on_trash, pause_on_trash_in
+
         if artifact["status"] == "trashed":
+            pause_on_trash(artifact_id)
             return self._decorated(artifact)
-        return self._decorated(
-            # Bump share_generation with the status: a data token minted
-            # before trashing must stay dead after a restore.
-            self._write_settings(
-                artifact_id, {"status": "trashed", "trashed_at": datetime.now(UTC)}, bump=True, actor=actor
-            )
+        trashed = self._write_settings(
+            artifact_id,
+            {"status": "trashed", "trashed_at": datetime.now(UTC)},
+            bump=True,
+            actor=actor,
+            in_txn=lambda conn: pause_on_trash_in(conn, artifact_id),
         )
+        return self._decorated(trashed)
 
     def restore(self, *, actor: Any, artifact_id: str) -> dict:
         """Bring it back out of the bin — as a ``draft``.
@@ -2474,6 +2504,9 @@ class ArtifactsService:
         artifact = self._require(artifact_id)
         if artifact["status"] != "trashed":
             raise InvalidState("only a trashed artifact can be purged", hint="trash it first, then purge")
+        from src.workflows.lifecycle import refuse_purge_of_activated_workflow
+
+        refuse_purge_of_activated_workflow(artifact_id)
         from src.artifacts.access_requests import pending_request_ids
 
         request_ids = pending_request_ids(artifact_id)

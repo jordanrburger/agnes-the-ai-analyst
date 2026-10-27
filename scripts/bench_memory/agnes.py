@@ -226,7 +226,7 @@ class WebChat:
         session_id, ws_url = self.open()
         started = time.monotonic()
         try:
-            with connect(ws_url, max_size=None, open_timeout=60) as socket:
+            with connect(ws_url, max_size=None, open_timeout=60, ping_interval=None) as socket:
                 for text in messages:
                     metered(partial(_turn, socket, text, timeout_s=timeout_s))
         except BaseException:

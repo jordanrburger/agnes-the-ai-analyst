@@ -1,11 +1,11 @@
 {
   "path": "/chat",
   "status": {
-    "state": "staged",
-    "pr": 5245
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
+    "legacy": false,
     "title": "Chat",
     "chrome": "app",
     "guard": "chat",
@@ -16,38 +16,5 @@
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": []
-  },
-  "staged": {
-    "heads": {
-      "jinja": [
-        "app/web/templates/chat.html",
-        "app/web/static/css/approval_preview.css",
-        "app/web/static/css/chat.css",
-        "app/web/static/css/chat_channels.css",
-        "app/web/static/css/chat_dashboard.css",
-        "app/web/static/css/file_preview.css",
-        "app/web/static/css/markdown.css",
-        "app/web/static/css/suggested_questions.css",
-        "app/web/static/css/voice_call.css",
-        "app/web/static/js/artifact_dock.js",
-        "app/web/static/js/artifact_selection_panel.js",
-        "app/web/static/js/chat.js",
-        "app/web/static/js/chat_artifact_picker.js",
-        "app/web/static/js/chat_channels.js",
-        "app/web/static/js/chat_conversion_badge.js",
-        "app/web/static/js/chat_errors.js",
-        "app/web/static/js/chat_turn_status.js",
-        "app/web/static/js/file_preview.js",
-        "app/web/static/js/grounded_selection.js",
-        "app/web/static/js/suggested_questions.js",
-        "app/web/static/js/voice_call.js",
-        "app/web/static/js/voice_worklet.js"
-      ],
-      "react": [
-        "web/src/routes/chat.tsx",
-        "web/src/features/chat/"
-      ]
-    },
-    "shared": []
   }
 }

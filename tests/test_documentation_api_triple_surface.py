@@ -57,6 +57,28 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/certified-queries": ("certified-query list", "certified_queries_list"),
     "/api/certified-queries/{query_id}": ("certified-query show", "certified_query_get"),
     "/api/decisions": ("decision list", "decisions_list"),
+    "/api/workflows": ("workflow create", "workflow_create"),
+    "/api/workflow-approvals": ("workflow approvals", "workflow_approvals"),
+    "/api/workflow-tasks": ("workflow tasks", "workflow_tasks"),
+    "/api/workflows/dsl": ("workflow dsl", "workflow_dsl"),
+    "/api/workflows/validate": ("workflow validate", "workflow_validate"),
+    "/api/workflows/bpmn-drafts": ("workflow import-bpmn", "workflow_import_bpmn"),
+    "/api/workflows/{artifact_id}": ("workflow show", "workflow_show"),
+    "/api/workflows/{artifact_id}/versions": ("workflow update", "workflow_update"),
+    "/api/workflows/{artifact_id}/runs": ("workflow runs", "workflow_runs"),
+    "/api/workflows/{artifact_id}/test-runs": ("workflow test-run", "workflow_test_run"),
+    "/api/workflow-runs/{run_id}": ("workflow run-show", "workflow_run_show"),
+    "/api/workflow-runs/{run_id}/cancel": ("workflow cancel", "workflow_cancel_run"),
+    "/api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile": ("workflow reconcile", "workflow_reconcile"),
+    "/api/workflows/{artifact_id}/readiness": ("workflow readiness", "workflow_readiness"),
+    "/api/workflows/{artifact_id}/activation": ("workflow activate", "workflow_activate"),
+    "/api/workflows/{artifact_id}/pause": ("workflow pause", "workflow_pause"),
+    "/api/workflows/{artifact_id}/resume": ("workflow resume", "workflow_resume"),
+    "/api/workflows/{artifact_id}/consents": ("workflow consent grant", "workflow_consent_grant"),
+    "/api/workflows/{artifact_id}/consents/{consent_id}": ("workflow consent revoke", "workflow_consent_revoke"),
+    "/api/workflows/{artifact_id}/deputies": ("workflow deputy list", "workflow_deputies"),
+    "/api/workflows/{artifact_id}/deputies/{deputy_user_id}": ("workflow deputy add", "workflow_deputy_set"),
+    "/api/workflows/{artifact_id}/handover": ("workflow handover", "workflow_handover"),
     "/api/decisions/{decision_id}": ("decision show", "decision_get"),
     "/api/decision-requests": ("decision-request file", "decision_request_file"),
     "/api/notifications": ("notifications list", "notifications_list"),
@@ -182,6 +204,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/telemetry/identities": ("admin telemetry identities", "admin_telemetry_identities"),
     "/api/admin/telemetry/required": ("admin telemetry required", "admin_telemetry_required"),
     "/api/admin/telemetry/quiet": ("admin telemetry quiet", "admin_telemetry_quiet"),
+    "/api/admin/telemetry/health": ("admin telemetry health", "admin_telemetry_health"),
     "/api/me/telemetry": ("telemetry status", "telemetry_status"),
     "/api/admin/telemetry/identities/{identity_id}": ("admin telemetry assign", "admin_telemetry_identity_assign"),
     # Cross-domain, cross-source completeness (F4.1) — deliberately a
@@ -1360,6 +1383,20 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/workflow-tasks/{task_id}": (
+        "the page a person opens from their Inbox to answer one task; it shows only what `agnes workflow tasks` "
+        "and `workflow_tasks` already list for that person, so there is no separate CLI command or MCP tool"
+    ),
+    "/api/workflow-tasks/{task_id}/answer": (
+        "answering a workflow task is done only by the named person in an interactive web session; a token, "
+        "an agent or a command line is refused by design, so there is no CLI command or MCP tool "
+        "(`agnes workflow tasks` and `workflow_tasks` list what is waiting)"
+    ),
+    "/api/workflow-approvals/{approval_id}/decision": (
+        "approving or rejecting a workflow action is done only by a person in an interactive web session; "
+        "a token, an agent or a command line is refused by design, so there is no CLI command or MCP tool "
+        "(`agnes workflow approvals` and `workflow_approvals` list what is waiting)"
+    ),
     "/api/me/knowledge-repository": (
         "a person creates, reads the status of and deletes their own Personal Knowledge Repository with "
         "`agnes knowledge-repo create|status|delete`; no MCP tool, because an agent never creates or deletes "
@@ -1388,6 +1425,10 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/super-admins": (
         "authority changes stay interactive: who is a super admin is read and changed with "
         "`agnes admin super-admin list|add`, never by an agent tool"
+    ),
+    "/api/me/super-admins": (
+        "who the super admins are is for a person a super admin gate refused, reached with `agnes super-admins`; "
+        "the route refuses agents and chat or MCP credentials, so no agent tool could call it"
     ),
     "/api/admin/super-admins/{user_id}": (
         "authority changes stay interactive: a super admin is removed with `agnes admin super-admin remove`, "
@@ -2563,6 +2604,12 @@ _EXEMPT: dict[str, str] = {
         "blast-radius surface CONTRIBUTING.md's standing exemptions caution "
         "against). The on-demand suggestion itself is triple-surface: "
         "`agnes artifact summary --suggest` / MCP `artifact_suggest_summary`"
+    ),
+    "/api/admin/workflows/reply-mailbox": (
+        "workflow reply mailbox IMAP credentials presence/set/clear — write-only vault write; CLI-reachable via `agnes workflow reply-mailbox set|check|clear`, deliberately "
+        "never MCP-exposed. GET (presence-only) is the 'operator security-posture diagnostics' standing "
+        "exemption in CONTRIBUTING.md; PUT/DELETE are the 'admin credential-provisioning writes' standing "
+        "exemption (same reasoning as `/api/admin/artifacts/usage-telemetry/headers`)"
     ),
     "/api/admin/artifacts/usage-telemetry/headers": (
         "workspace usage-telemetry OTLP auth headers presence/set/clear "
@@ -3755,6 +3802,10 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/items/{item_id}": "same item store as /api/memory/items; CLI only, never MCP",
     "/api/memory/items/{item_id}/retire": "a reviewer retires an item; CLI only, never MCP",
     "/api/memory/items/{item_id}/usage": "a reviewer reads which conversations used an item; CLI only, never MCP",
+    "/api/memory/reach": (
+        "the Approve dialog's reach preview before a decision; REST only, since the CLI and MCP never "
+        "approve with a picked scope and proposals already carry shared_with"
+    ),
     "/api/memory/checks": "agents never run or read memory checks (spec §7)",
     "/api/memory/checks/{check_id}": "agents never run or read memory checks (spec §7)",
     "/api/memory/proposals/{proposal_id}/evaluations": "agents never run or read memory checks (spec §7)",
@@ -3799,6 +3850,14 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/proposals/{proposal_id}/statement": (
         "a reviewer rewrites a waiting memory proposal's statement and checks it again; CLI only "
         "(agnes admin memory proposals edit), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/proposals/{proposal_id}/cosign": (
+        "a curator co-signs a multi-domain memory proposal for one domain; CLI only "
+        "(agnes admin memory proposals cosign), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/curated-questions": (
+        "a curator reads the open knowledge questions in their domains; CLI only "
+        "(agnes admin memory questions curated), never MCP: an agent never curates (spec §7)"
     ),
     "/api/memory/proposals/{proposal_id}/merge": (
         "a reviewer merges two waiting memory proposals of one domain into one; CLI only "
@@ -4545,6 +4604,11 @@ _EXEMPT: dict[str, str] = {
         "web editor only: a private working copy is a browser draft saved as the person types, "
         "sends what the person typed in the composer and lets the editor assistant answer, rewrite the selection, add text or draw, which the person accepts or rejects in the editor. "
         "Agents and scripts write the Markdown themselves and publish it with artifact_update, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/working-copies/{working_copy_id}/assist/chat": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "the assistant conversation saved with it is read when the editor opens and erased by New conversation, which only the editor panel does. "
+        "Agents and scripts have no conversation panel, so there is nothing for a CLI or MCP tool to wrap"
     ),
     "/api/artifacts/working-copies/{working_copy_id}/assist/{turn_id}/outcome": (
         "web editor only: a private working copy is a browser draft saved as the person types, "

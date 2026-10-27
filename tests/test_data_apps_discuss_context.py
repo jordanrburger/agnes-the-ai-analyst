@@ -174,3 +174,55 @@ def test_subject_summary_is_none_for_an_unknown_slug(monkeypatch):
     _patch_gates(monkeypatch)
 
     assert profile_subject_summary("data-app-discuss", "nope", OWNER) is None
+
+
+def test_session_create_accepts_data_app_discuss(seeded_app, monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.api.chat import require_chat_access
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager
+    from app.chat.persistence import ChatRepository
+    from app.chat.workdir import WorkdirManager
+    from src.db import SYSTEM_ADMIN_GROUP, get_system_db
+    from src.repositories import data_apps_repo, user_group_members_repo, user_groups_repo
+
+    admin_group = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
+    user_group_members_repo().add_member(OWNER["id"], admin_group["id"], source="system_seed")
+
+    data_apps_repo().create(slug="my-app", name="My App", owner_user_id=OWNER["id"])
+
+    app_obj = seeded_app["client"].app
+    app_obj.dependency_overrides[require_chat_access] = lambda: OWNER
+
+    provider = MagicMock()
+    provider.spawn = AsyncMock()
+    workdir_mgr = MagicMock(spec=WorkdirManager)
+    workdir_mgr.ensure_user_workdir = MagicMock()
+    workdir_mgr.prepare_session_dir = MagicMock(return_value="/tmp/fake")
+    repo = ChatRepository(get_system_db())
+    app_obj.state.chat_manager = ChatManager(
+        provider=provider,
+        workdir_mgr=workdir_mgr,
+        repo=repo,
+        config=ChatConfig(enabled=True, concurrency_per_user=3, provider="docker"),
+    )
+    app_obj.state.chat_repo = repo
+
+    monkeypatch.setattr("app.api.data_apps.feature_enabled", lambda *a, **kw: True)
+    monkeypatch.setattr("app.instance_config.get_data_app_discuss_chat_enabled", lambda: True)
+
+    try:
+        resp = seeded_app["client"].post(
+            "/api/chat/sessions",
+            json={"surface": "web", "profile": "data-app-discuss", "profile_context": {"data_app_slug": "my-app"}},
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+        )
+        assert resp.status_code == 201, resp.text
+        assert resp.json()["subject"] == {
+            "kind": "data_app",
+            "title": "My App",
+            "url": "/apps/detail/my-app",
+        }
+    finally:
+        app_obj.dependency_overrides.pop(require_chat_access, None)

@@ -270,6 +270,7 @@ __all__ = [
     "web_journeys_repo",
     # Admin-triggered process restarts (spec 2026-09-29) — Postgres-only
     "process_restart_requests_repo",
+    "telemetry_health_repo",
     # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — Postgres-only
     "export_watermarks_repo",
     # Per-user Google Workspace group sync clock — Postgres-only
@@ -315,6 +316,17 @@ __all__ = [
     "agent_notify_outbox_repo",
     "personal_agent_notices_repo",
     "artifact_decisions_repo",
+    "workflows_repo",
+    "workflow_activations_repo",
+    "workflow_authority_repo",
+    "workflow_runs_repo",
+    "workflow_dispatch_repo",
+    "workflow_approvals_repo",
+    "workflow_human_tasks_repo",
+    "workflow_budget_repo",
+    "workflow_events_repo",
+    "workflow_engine_repo",
+    "workflow_watch_repo",
     "report_action_runs_repo",
     "report_action_dispatches_repo",
     # Session facets (0122_session_facets) — Postgres-only
@@ -952,6 +964,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "process_restart_requests": {
         PG: ("src.repositories.process_restart_requests_pg", "ProcessRestartRequestsPgRepository"),
     },
+    "telemetry_health": {
+        PG: ("src.repositories.telemetry_health_pg", "TelemetryHealthPgRepository"),
+    },
     # Corporate-memory detection run logs (issue #1971 Part 3) — POSTGRES-ONLY,
     # A3 ratchet: no DuckDB backend. Resolving this key on a DuckDB-backed
     # instance raises RequiresPostgresBackend (translated to a typed 501 by
@@ -1184,6 +1199,39 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_decisions": {
         PG: ("src.repositories.artifact_decisions_pg", "ArtifactDecisionsPgRepository"),
+    },
+    "workflows": {
+        PG: ("src.repositories.workflows_pg", "WorkflowsPgRepository"),
+    },
+    "workflow_activations": {
+        PG: ("src.repositories.workflow_activations_pg", "WorkflowActivationsPgRepository"),
+    },
+    "workflow_authority": {
+        PG: ("src.repositories.workflow_authority_pg", "WorkflowAuthorityPgRepository"),
+    },
+    "workflow_runs": {
+        PG: ("src.repositories.workflow_runs_pg", "WorkflowRunsPgRepository"),
+    },
+    "workflow_dispatch": {
+        PG: ("src.repositories.workflow_dispatch_pg", "WorkflowDispatchPgRepository"),
+    },
+    "workflow_approvals": {
+        PG: ("src.repositories.workflow_approvals_pg", "WorkflowApprovalsPgRepository"),
+    },
+    "workflow_human_tasks": {
+        PG: ("src.repositories.workflow_human_tasks_pg", "WorkflowHumanTasksPgRepository"),
+    },
+    "workflow_budget": {
+        PG: ("src.repositories.workflow_budget_pg", "WorkflowBudgetPgRepository"),
+    },
+    "workflow_events": {
+        PG: ("src.repositories.workflow_events_pg", "WorkflowEventsPgRepository"),
+    },
+    "workflow_engine": {
+        PG: ("src.repositories.workflow_engine_pg", "WorkflowEnginePgRepository"),
+    },
+    "workflow_watch": {
+        PG: ("src.repositories.workflow_watch_pg", "WorkflowWatchPgRepository"),
     },
     "artifact_events": {
         PG: ("src.repositories.artifact_events_pg", "ArtifactEventsPgRepository"),
@@ -2075,6 +2123,10 @@ def process_restart_requests_repo() -> Any:
     return _build("process_restart_requests")
 
 
+def telemetry_health_repo() -> Any:
+    return _build("telemetry_health")
+
+
 # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — POSTGRES-ONLY,
 # same posture as llm_calls_repo above. The ``conversation-export`` worker
 # job never reaches this factory on a DuckDB-backed instance: it resolves
@@ -2283,6 +2335,50 @@ def personal_agent_spend_repo() -> Any:
 def artifact_decisions_repo() -> Any:
     """Decisions recorded against an artifact (PG-only)."""
     return _build("artifact_decisions")
+
+
+def workflows_repo() -> Any:
+    return _build("workflows")
+
+
+def workflow_activations_repo() -> Any:
+    return _build("workflow_activations")
+
+
+def workflow_authority_repo() -> Any:
+    return _build("workflow_authority")
+
+
+def workflow_runs_repo() -> Any:
+    return _build("workflow_runs")
+
+
+def workflow_watch_repo() -> Any:
+    return _build("workflow_watch")
+
+
+def workflow_dispatch_repo() -> Any:
+    return _build("workflow_dispatch")
+
+
+def workflow_approvals_repo() -> Any:
+    return _build("workflow_approvals")
+
+
+def workflow_human_tasks_repo() -> Any:
+    return _build("workflow_human_tasks")
+
+
+def workflow_budget_repo() -> Any:
+    return _build("workflow_budget")
+
+
+def workflow_events_repo() -> Any:
+    return _build("workflow_events")
+
+
+def workflow_engine_repo() -> Any:
+    return _build("workflow_engine")
 
 
 def report_action_runs_repo() -> Any:

@@ -143,7 +143,7 @@ export function AccessByGroup({ api, tabs, open, term, dialog, onSearch }: Acces
           eyebrow: 'Group',
           title: groupName(group),
           subtitle: group.description || undefined,
-          back: narrow ? { href: '/admin/access', label: 'Groups' } : undefined,
+          back: narrow ? { href: '/admin/access', label: 'Access' } : undefined,
           badges: originLabel(group) ? (
             <Badge color="gray-inverse">{originLabel(group)}</Badge>
           ) : undefined,

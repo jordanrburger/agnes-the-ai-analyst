@@ -2,6 +2,7 @@ import { Button, Sheet, Tooltip, TooltipProvider } from '@keboola/design'
 import { Maximize2, X } from '@keboola/design/icons'
 import { useContext, useEffect, useId, useRef, type ReactNode, type Ref, type UIEvent } from 'react'
 import { createPortal } from 'react-dom'
+import { dialogOpener } from './DialogShell'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import { InlineSidePanelContext, usePaneHost } from './PaneHost'
 import { spaPortalContainer } from './spaPortalContainer'
@@ -233,8 +234,7 @@ function SheetPanel({
   const openerRef = useRef<HTMLElement | null>(null)
   const wasOpenRef = useRef(open)
   if (open && !wasOpenRef.current) {
-    openerRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    openerRef.current = dialogOpener()
   }
   wasOpenRef.current = open
   const contentRef = useRef<HTMLDivElement | null>(null)

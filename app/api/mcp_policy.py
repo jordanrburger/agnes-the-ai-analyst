@@ -36,9 +36,11 @@ import re
 import threading
 import time
 from collections import deque
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 from app.instance_config import get_public_url
@@ -498,6 +500,15 @@ def enforce_passthrough_access(
 
 
 def _enforce_access_gates(tool: Dict[str, Any], authority: CallerAuthority, *, include_mutating: bool = True) -> None:
+    try:
+        _run_access_gates(tool, authority, include_mutating=include_mutating)
+    except (GrantDenied, MutatingNotAllowed) as exc:
+        if not getattr(exc, "step_recorded", False):
+            note_denial(authority, tool, type(exc).__name__)
+        raise
+
+
+def _run_access_gates(tool: Dict[str, Any], authority: CallerAuthority, *, include_mutating: bool = True) -> None:
     from app.auth.access import _user_group_ids
     from src.repositories import tool_registry_repo
 
@@ -563,24 +574,89 @@ def agent_tool_policy(agent_id: Optional[str]) -> Optional[dict[str, dict[str, A
     return policy or None
 
 
+def authority_policy(
+    authority: "CallerAuthority", fresh: bool = False
+) -> tuple[Optional[dict[str, dict[str, Any]]], Any]:
+    if authority.action_mode and authority.session_id:
+        from src.workflows.agent_claims import StepClaimRevoked, step_policy
+
+        try:
+            found = step_policy(authority.session_id, fresh=fresh)
+        except StepClaimRevoked as exc:
+            note_denial(authority, {}, exc.code)
+            raise ToolNotInActionPolicy(f"this workflow step can no longer use tools ({exc.code})") from exc
+        except Exception as exc:
+            raise ActionPolicyUnavailable() from exc
+        if found is not None:
+            return found
+    return agent_tool_policy(authority.agent_id), None
+
+
+_record_denials: ContextVar[bool] = ContextVar("record_step_denials", default=True)
+
+
+@contextmanager
+def discovery_only() -> Iterator[None]:
+    token = _record_denials.set(False)
+    try:
+        yield
+    finally:
+        _record_denials.reset(token)
+
+
+def note_denial(authority: CallerAuthority, tool: Dict[str, Any], code: str) -> None:
+    if _record_denials.get() and authority.action_mode and authority.session_id:
+        from src.workflows.agent_claims import note_step_refusal
+
+        note_step_refusal(authority.session_id, code, str(tool.get("tool_id") or "") or None)
+
+
+def _refused(authority: CallerAuthority, tool: Dict[str, Any], code: str, exc: GrantDenied) -> GrantDenied:
+    note_denial(authority, tool, code)
+    exc.step_recorded = True  # type: ignore[attr-defined]
+    return exc
+
+
+def _refuse_step_write(tool: Dict[str, Any], step: Any, authority: CallerAuthority) -> None:
+    if step is not None and tool.get("mutating"):
+        raise _refused(
+            authority,
+            tool,
+            "step_write",
+            ToolNotInActionPolicy(f"tool {tool.get('tool_id')!r} writes, which a workflow step cannot do"),
+        )
+
+
 def enforce_agent_tool_policy(tool: Dict[str, Any], authority: CallerAuthority) -> None:
     if not authority.agent_id:
         return
-    policy = agent_tool_policy(authority.agent_id)
+    policy, step = authority_policy(authority)
     if policy is None:
         if authority.action_mode:
-            raise ToolNotInActionPolicy("this agent has no action policy, so it has no tools in action mode")
+            raise _refused(
+                authority,
+                tool,
+                "no_action_policy",
+                ToolNotInActionPolicy("this agent has no action policy, so it has no tools in action mode"),
+            )
         return
+    _refuse_step_write(tool, step, authority)
     if tool.get("tool_id") not in policy:
-        raise ToolNotInActionPolicy(f"tool {tool.get('tool_id')!r} is not allowed by this agent's action policy")
+        raise _refused(
+            authority,
+            tool,
+            "tool_not_in_policy",
+            ToolNotInActionPolicy(f"tool {tool.get('tool_id')!r} is not allowed by this agent's action policy"),
+        )
 
 
 def filter_by_agent_tool_policy(rows: List[Dict[str, Any]], authority: CallerAuthority) -> List[Dict[str, Any]]:
     if not authority.agent_id:
         return rows
     try:
-        policy = agent_tool_policy(authority.agent_id)
-    except ActionPolicyUnavailable:
+        with discovery_only():
+            policy, _step = authority_policy(authority)
+    except (ActionPolicyUnavailable, ToolNotInActionPolicy):
         return []
     if policy is None:
         return [] if authority.action_mode else rows
@@ -592,17 +668,37 @@ def enforce_agent_tool_arguments(tool: Dict[str, Any], authority: CallerAuthorit
         return
     from src.agent_action_policy import argument_violation
 
-    policy = agent_tool_policy(authority.agent_id)
+    policy, step = authority_policy(authority, fresh=True)
     if policy is None:
         if authority.action_mode:
-            raise ToolNotInActionPolicy("this agent has no action policy, so it has no tools in action mode")
+            raise _refused(
+                authority,
+                tool,
+                "no_action_policy",
+                ToolNotInActionPolicy("this agent has no action policy, so it has no tools in action mode"),
+            )
         return
+    _refuse_step_write(tool, step, authority)
     constraints = policy.get(tool.get("tool_id"))
     if constraints is None:
-        raise ToolNotInActionPolicy(f"tool {tool.get('tool_id')!r} is not allowed by this agent's action policy")
+        raise _refused(
+            authority,
+            tool,
+            "tool_not_in_policy",
+            ToolNotInActionPolicy(f"tool {tool.get('tool_id')!r} is not allowed by this agent's action policy"),
+        )
     violation = argument_violation(constraints, arguments)
     if violation:
-        raise ActionArgumentRefused(violation)
+        raise _refused(authority, tool, "argument_refused", ActionArgumentRefused(violation))
+    if step is not None:
+        for name in step.tool_forbidden.get(str(tool.get("tool_id")), ()):
+            if arguments.get(name) is not None:
+                raise _refused(
+                    authority,
+                    tool,
+                    "argument_refused",
+                    ActionArgumentRefused(f"argument {name!r} may not be set by a workflow step on this tool"),
+                )
 
 
 def forward_agent_id(authority: CallerAuthority, agent_id: Optional[str]) -> Optional[str]:
@@ -758,6 +854,14 @@ def credential_read_refusal(source: dict[str, Any]) -> str:
 
 
 def enforce_personal_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authority: CallerAuthority) -> Optional[str]:
+    try:
+        return _plan_personal_sign_in(tool, source, authority)
+    except (OwnerLoginNotLent, ReaderSignInRequired, SignInUnavailable, GrantDenied, MutatingNotAllowed) as exc:
+        note_denial(authority, tool, type(exc).__name__)
+        raise
+
+
+def _plan_personal_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authority: CallerAuthority) -> Optional[str]:
     from src.agent_credentials import AgentCredentialUnavailable
 
     if authority.action_mode:
@@ -972,7 +1076,8 @@ def passthrough_access_verdict(
     tool: Dict[str, Any], authority: CallerAuthority, *, include_mutating: bool = True
 ) -> Optional[Refusal]:
     try:
-        _enforce_access_gates(tool, authority, include_mutating=include_mutating)
+        with discovery_only():
+            _enforce_access_gates(tool, authority, include_mutating=include_mutating)
     except ConnectionNotInScope as exc:
         return Refusal("not_in_scope", exc)
     except SourceNotGranted as exc:
@@ -1011,7 +1116,8 @@ def passthrough_forward_verdict(
     except SourceUrlRefused as exc:
         return Refusal("source_url_refused", exc)
     try:
-        forward_user_id = enforce_personal_sign_in(tool, source, authority)
+        with discovery_only():
+            forward_user_id = enforce_personal_sign_in(tool, source, authority)
     except OwnerLoginNotLent as exc:
         return Refusal("owner_only", exc)
     except SignInUnavailable as exc:

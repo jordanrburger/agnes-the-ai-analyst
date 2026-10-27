@@ -1606,7 +1606,7 @@ variable "alert_webhook_url" {
 variable "data_apps_runtime_image" {
   description = "Full runtime image (with tag) the data-app containers run, instance-wide. The registry prefix (everything before the last `:`) is also handed to the apps-runner as APPS_RUNNER_IMAGE_PREFIX to gate which images it may pull. Only consulted on VMs with data_apps_enabled = true."
   type        = string
-  default     = "keboolapublic.azurecr.io/data-app-python-js:1.6.2_python-3.13_node-24"
+  default     = "keboolapublic.azurecr.io/data-app-python-js:1.6.5_python-3.13_node-24"
 }
 
 # --- Opt-in Datadog host monitoring --------------------------------------

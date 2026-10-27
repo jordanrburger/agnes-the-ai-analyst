@@ -1485,6 +1485,10 @@ def table_policy_preview(
     rows_visible = body.get("rows_visible", 0)
     rows_total = body.get("rows_total", 0)
     typer.echo(f"Preview for {table_id}: {rows_visible} of {rows_total} row(s) visible")
+    verdict = _POLICY_ROW_VERDICTS.get(body.get("row_verdict") or "")
+    if verdict:
+        typer.echo(f"  verdict: this persona {verdict}")
+    _echo_policy_preview_native_execution(body)
 
     columns = body.get("columns") or []
     if columns:
@@ -1518,6 +1522,54 @@ def table_policy_preview(
         )
 
 
+_POLICY_ROW_VERDICTS = {
+    "all_rows": "sees every row (the policy decides by identity only)",
+    "no_rows": "sees no rows (the policy decides by identity only)",
+    "some_rows": "sees some rows although the policy decides by identity only; the table changed between counts",
+}
+
+_POLICY_SAMPLE_SKIPPED = {
+    "identity_only_policy": "the policy decides by identity only, so each persona sees all rows or none",
+    "sampling_unsupported": "this object cannot be sampled and has no DATE, DATETIME or TIMESTAMP column to window by",
+    "no_partitioned_window": "no date column prunes partitions, or no day with data was found",
+    "window_too_expensive": "a sample window does not fit access_policies.native_preview_max_bytes after the counts",
+    "window_price_unknown": "dry runs cannot price reads of this object, so no sample is read",
+    "window_failed": "the sample window job failed on the warehouse",
+}
+
+
+def _echo_policy_preview_native_execution(body: dict) -> None:
+    native = body.get("native_execution")
+    if not native:
+        return
+    jobs = native.get("job_ids") or []
+    method = native.get("sample_method")
+    sample = f", sample: {method}" if method else ""
+    if method == "tablesample" and native.get("sample_percent") is not None:
+        sample += f" {native['sample_percent']:g}%"
+    if method == "partition_days":
+        sample += f" of {native.get('sample_column')} ({', '.join(native.get('sample_days') or [])})"
+    estimated = native.get("estimated_bytes")
+    if estimated is None:
+        price = "price not visible to dry runs (the cap is split across the jobs)"
+    else:
+        price = f"~{estimated:,} bytes estimated"
+    typer.echo(
+        f"  ran on {native.get('dialect')}: {price}, "
+        f"{native.get('bytes_billed', 0):,} bytes billed, {len(jobs)} job(s){sample}"
+    )
+    if native.get("count_filter_column"):
+        typer.echo(
+            f"  counts exclude rows where {native['count_filter_column']} is null "
+            "(the table requires a partition filter)"
+        )
+    skipped = native.get("sample_skipped_reason")
+    if skipped:
+        typer.echo(f"  no sample rows: {_POLICY_SAMPLE_SKIPPED.get(skipped, skipped)}")
+    if jobs:
+        typer.echo(f"  jobs: {', '.join(jobs)}")
+
+
 def _render_policy_preview_matrix(table_id: str, body: dict) -> None:
     """Human-readable render for `POST .../policy/preview-matrix` (design
     doc §13.1, issue #2147) — a compact table of persona -> rows visible /
@@ -1532,6 +1584,7 @@ def _render_policy_preview_matrix(table_id: str, body: dict) -> None:
     personas = body.get("personas") or []
     rows_total = body.get("rows_total", 0)
     typer.echo(f"Persona matrix for {table_id} ({len(personas)} persona(s), {rows_total} row(s) total):")
+    _echo_policy_preview_native_execution(body)
     for persona in personas:
         hidden = persona.get("hidden_columns") or []
         masked = persona.get("masked_columns") or []
@@ -1539,6 +1592,9 @@ def _render_policy_preview_matrix(table_id: str, body: dict) -> None:
             f"  {persona['label']:<24s} {persona['rows_visible']:>6} / {persona['rows_total']:<6} row(s) visible"
             f"  (hidden: {len(hidden)}, masked: {len(masked)})"
         )
+        verdict = _POLICY_ROW_VERDICTS.get(persona.get("row_verdict") or "")
+        if verdict:
+            typer.echo(f"    verdict: {verdict}")
 
     if body.get("truncated"):
         typer.echo("  Note: group-set enumeration was truncated at the configured cap — not every persona is shown.")

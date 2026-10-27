@@ -1,3 +1,4 @@
+import { chatColumn } from '../../patterns'
 import { Badge, ModeChip, PromptInput } from '@keboola/design'
 import { useState, type ReactNode, type RefObject } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -106,7 +107,8 @@ export const Composer = ({
   const locked = readOnly || paused
   return (
     <div
-      className={`tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-4${dragActive ? ' tw:rounded-xl tw:ring-2 tw:ring-primary' : ''}`}
+      style={chatColumn}
+      className={`tw:mx-auto tw:w-full tw:px-4 tw:pb-4${dragActive ? ' tw:rounded-xl tw:ring-2 tw:ring-primary' : ''}`}
       onFocus={() => {
         slash.want()
         mentions.want()
@@ -126,6 +128,7 @@ export const Composer = ({
             onValueChange('')
           }}
           onAbort={onStop}
+          variant="inline"
           shellClassName={composerShellClass}
           onFocusChange={setFocused}
           textareaRef={textareaRef}
@@ -144,8 +147,8 @@ export const Composer = ({
           mentionsEmptyText={mentions.loading ? 'Loading…' : 'Nothing you can see matches'}
           disableSubmit={overCap}
           onPasteFiles={attachments.addFiles}
-          suffix={
-            <div className="tw:flex tw:flex-1 tw:items-center tw:gap-1">
+          prefix={
+            <div className="tw:flex tw:items-center tw:gap-1">
               <PlusMenu
                 brand={brand}
                 artifacts={canArtifacts}

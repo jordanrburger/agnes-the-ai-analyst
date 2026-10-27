@@ -79,7 +79,13 @@ from src.models.chat_broker_tickets import ChatBrokerTicket
 from src.models.chat_turns import ChatOwner, ChatTurn
 from src.models.chat_upload_conversions import ChatUploadConversion
 from src.models.chat_uploads import ChatUpload
-from src.models.client_sessions import ClientIdentity, ClientSession, ClientSessionEvent, TelemetryBatch
+from src.models.client_sessions import (
+    ClientIdentity,
+    ClientSession,
+    ClientSessionEvent,
+    ClientSessionProjection,
+    TelemetryBatch,
+)
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
 from src.models.company_decisions import CompanyDecision
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
@@ -195,6 +201,7 @@ from src.models.personal_agent import (
     PersonalAgentSpend,
 )
 from src.models.ops_export import OpsExportState
+from src.models.otlp_ledger import OtlpLockWaitMinute, OtlpOutcomeMinute, OtlpRejectedTokenMinute
 from src.models.product_events import McpClientName, ProductEvent, ProductEventsState
 from src.models.push import PushDelivery, PushDevice
 from src.models.process_restart import ProcessRestartRequest
@@ -280,9 +287,45 @@ from src.models.wallet import (
 )
 from src.models.wallet_access import AccessCredential, AccessUsage, PurchasedAccess, PurchasedAccessGroup
 from src.models.web_journeys import WebJourneySample
+from src.models.workflows import (
+    Workflow,
+    WorkflowActivation,
+    WorkflowApproval,
+    WorkflowAttempt,
+    WorkflowBudgetReservation,
+    WorkflowConsent,
+    WorkflowCursor,
+    WorkflowDeputy,
+    WorkflowDeputyEvent,
+    WorkflowEventKey,
+    WorkflowEventRevision,
+    WorkflowInvocation,
+    WorkflowReceipt,
+    WorkflowReceiptEvent,
+    WorkflowRun,
+    WorkflowStepRun,
+    WorkflowVersion,
+)
 from src.models.ui_preview_feedback import UiPreviewFeedback
 
 __all__ = [
+    "Workflow",
+    "WorkflowActivation",
+    "WorkflowApproval",
+    "WorkflowAttempt",
+    "WorkflowBudgetReservation",
+    "WorkflowConsent",
+    "WorkflowCursor",
+    "WorkflowDeputy",
+    "WorkflowDeputyEvent",
+    "WorkflowEventKey",
+    "WorkflowEventRevision",
+    "WorkflowInvocation",
+    "WorkflowReceipt",
+    "WorkflowReceiptEvent",
+    "WorkflowRun",
+    "WorkflowStepRun",
+    "WorkflowVersion",
     "AgentInstructionRevision",
     "AccessCredential",
     "AccessUsage",
@@ -368,6 +411,7 @@ __all__ = [
     "ClientIdentity",
     "ClientSession",
     "ClientSessionEvent",
+    "ClientSessionProjection",
     "ColumnMetadata",
     "CompanyDecision",
     "ConnectionSecret",
@@ -565,6 +609,9 @@ __all__ = [
     "McpClientName",
     "ProductEvent",
     "OpsExportState",
+    "OtlpLockWaitMinute",
+    "OtlpOutcomeMinute",
+    "OtlpRejectedTokenMinute",
     "ProductEventsState",
     "PushDelivery",
     "PushDevice",

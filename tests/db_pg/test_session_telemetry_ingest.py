@@ -268,7 +268,7 @@ def test_a_session_marked_before_it_arrives_is_stored_without_its_conversation(
     probe = _all("codex_basic")
     session = repo.get(next(iter({c for r in probe for c in r.changed_sessions})))
     with pg_engine_with_schema.begin() as conn:
-        conn.exec_driver_sql("truncate client_sessions, client_session_events, telemetry_batches")
+        conn.exec_driver_sql("truncate client_sessions, client_session_events, telemetry_batches cascade")
     assert repo.mark_private(session["client_session_id"], "u-anna") == PrivateMark(0, 0)
 
     _all("codex_basic")
@@ -301,7 +301,7 @@ def test_another_account_cannot_mark_a_session_private(repo, pg_engine_with_sche
     assert before and _conversation(repo, session["id"]) == before
 
     with pg_engine_with_schema.begin() as conn:
-        conn.exec_driver_sql("truncate client_sessions, client_session_events, telemetry_batches")
+        conn.exec_driver_sql("truncate client_sessions, client_session_events, telemetry_batches cascade")
     assert repo.mark_private(session["client_session_id"], "u-jane") == PrivateMark(0, 0)
     _all("codex_multi")
     stored = repo.find(session["client"], session["client_session_id"])
