@@ -2926,6 +2926,7 @@ JOB_POSTURE: dict[str, str] = {
     "agent-task-sweep": "job.run",
     "workflow-run": "job.run",
     "workflow-sweep": "job.run",
+    "workflow-watch": "job.run",
     "personal-agent-digest": "job.run",
     "personal-agent-deliver": "job.run",
     # The viewer-data security review: its handler writes the more specific

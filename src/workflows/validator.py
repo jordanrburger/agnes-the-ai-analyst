@@ -235,6 +235,8 @@ class _Walk:
             out["consents"] = self.consents(d["consents"])
         if "budget" in d:
             out["budget"] = copy.deepcopy(d["budget"])
+        if "watch" in d:
+            out["watch"] = copy.deepcopy(d["watch"])
         return out
 
     def trigger(self, raw: Any) -> dict[str, Any]:

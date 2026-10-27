@@ -115,6 +115,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "workflow_event_keys": ["artifact_id", "source", "event_key"],
     "workflow_event_revisions": ["artifact_id", "source", "event_key", "revision"],
     "workflow_cursors": ["artifact_id", "source", "scope"],
+    "workflow_watch_items": ["run_id"],
     # 2026-09-23 autonomous coding agents (PG-only; keep the map honest)
     "agent_execution_profiles": ["agent_id"],
     "agent_pauses": ["agent_id"],

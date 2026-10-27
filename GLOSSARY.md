@@ -1332,7 +1332,7 @@ The owner giving a Workflow to another person. It is paused, its authority moves
 _Avoid_: Transfer, reassignment
 
 **Workflow Watcher**:
-A person's agent that explains failures of the Workflows they own or look after and proposes fixes as new Workflow Versions; it never activates or approves anything. _(not built yet)_
+A person's agent that explains failures of the Workflows they own or look after, pauses a Workflow after repeated failures by a plain counter, and proposes fixes as new Workflow Versions; it never activates or approves anything.
 _Avoid_: Monitor, supervisor
 
 **Nested Workflow**:

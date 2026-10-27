@@ -141,7 +141,12 @@ def set_deputy(
     if not rights.user_is_active(deputy_user_id):
         raise InvalidDeputy("the deputy has to be an active person")
     row = workflow_authority_repo().set_deputy(artifact_id, deputy_user_id, owner_user_id, ends_at)
-    _tell_deputy(deputy_user_id, artifact_id, f"You are a deputy for a workflow until {ends_at.date().isoformat()}")
+    _tell_deputy(
+        deputy_user_id,
+        artifact_id,
+        f"You are a deputy for a workflow until {ends_at.date().isoformat()}",
+        str(row["granted_at"]),
+    )
     return row
 
 
@@ -168,7 +173,7 @@ def list_deputies(*, user_id: str, artifact_id: str, events_limit: int = 50) -> 
     }
 
 
-def _tell_deputy(user_id: str, artifact_id: str, body: str) -> None:
+def _tell_deputy(user_id: str, artifact_id: str, body: str, granted_at: str) -> None:
     from src.workflows.notify import deliver
 
     deliver(
@@ -177,7 +182,7 @@ def _tell_deputy(user_id: str, artifact_id: str, body: str) -> None:
             "kind": "workflow_deputy_named",
             "title": "You were named a deputy",
             "body": body,
-            "event_key": f"workflow-deputy-named:{artifact_id}:{user_id}:{body[-10:]}",
+            "event_key": f"workflow-deputy-named:{artifact_id}:{user_id}:{granted_at}",
             "url": f"/artifacts/{artifact_id}",
             "target_type": "artifact",
             "target_id": artifact_id,
