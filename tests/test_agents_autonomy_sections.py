@@ -543,9 +543,6 @@ AA.commit().then((failed) => {
 
 
 class TestOneHeaderSave:
-    """TEAG-760: approvals and execution are part of the header Save. The
-    module reports what is unsaved and commits it when the header asks."""
-
     @pytest.fixture(scope="class")
     def run(self, tmp_path_factory):
         node = shutil.which("node") or ("/opt/node22/bin/node" if Path("/opt/node22/bin/node").exists() else None)

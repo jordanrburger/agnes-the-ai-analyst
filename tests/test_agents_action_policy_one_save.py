@@ -1,10 +1,3 @@
-"""TEAG-760: the builder's Action policy section is saved by the header Save.
-
-The module runs under node against a minimal window/document shim. It must
-report nothing unsaved for a policy it just loaded, even one its form cannot
-show, report an edit as unsaved, and send it when the header commits.
-"""
-
 from __future__ import annotations
 
 import json
@@ -21,20 +14,27 @@ BUILDER_SHELL = ROOT / "app" / "web" / "static" / "js" / "components" / "builder
 _HARNESS = r"""
 const fs = require('fs');
 global.window = {};
+const listeners = {};
 global.document = {
   getElementById: () => null,
   querySelector: () => null,
   querySelectorAll: () => [],
-  addEventListener: () => {},
+  addEventListener: (type, fn) => { listeners[type] = fn; },
   body: {},
 };
+const field = (attrs, extra) => ({
+  hasAttribute: (name) => name in attrs,
+  getAttribute: (name) => attrs[name],
+  ...extra,
+});
+const change = (attrs, extra) => listeners.change({ target: field(attrs, extra) });
 eval(fs.readFileSync(process.argv[2], 'utf8'));
 eval(fs.readFileSync(process.argv[3], 'utf8'));
 const policy = {
   t1: { state: { fixed: 'open' }, count: { allowed: [1, 2] }, odd: { fixed: { a: 1 } } },
   gone: { x: { fixed: 1 } },
   t2: {},
-  t3: { label: { allowed: [] } },
+  t3: { label: { allowed: ['x'] } },
 };
 const tools = [
   { tool_id: 't1', name: 'one', input_schema: { properties: {
@@ -42,6 +42,7 @@ const tools = [
   { tool_id: 't2', name: 'two' },
   { tool_id: 't3', name: 'three', input_schema: { properties: { label: { type: 'string' } } } },
   { tool_id: 't4', name: 'four' },
+  { tool_id: 't5', name: 'five', input_schema: { properties: { label: { type: 'string' } } } },
 ];
 const sent = [];
 window.fetch = (url, init) => {
@@ -60,10 +61,17 @@ AP.open({ id: 'a1', mine: true }).then(() => {
   return AP.reloadTools({ id: 'a1' });
 }).then(() => {
   out.afterReload = AP.pending();
-  document.addEventListener = () => {};
   return AP.commit();
 }).then((failed) => {
   out.cleanCommit = { failed, sent: sent.length };
+  change({ 'data-ap-tool': 't5', 'data-ap-arg': 'label', 'data-ap-mode': '' }, { value: 'fixed' });
+  out.offToolEdit = AP.pending();
+  change({ 'data-ap-tool': 't4', 'data-ap-toggle': '' }, { checked: true });
+  out.toggled = AP.pending().map((p) => p.key);
+  return AP.commit();
+}).then((failed) => {
+  out.editCommit = { failed, sent: sent[sent.length - 1] || null };
+  out.afterEdit = AP.pending();
   process.stdout.write(JSON.stringify(out));
 });
 """
@@ -87,10 +95,16 @@ def run(tmp_path_factory):
     return json.loads(result.stdout)
 
 
-@pytest.mark.parametrize("moment", ["loaded", "afterReload"])
+@pytest.mark.parametrize("moment", ["loaded", "afterReload", "offToolEdit", "afterEdit"])
 def test_an_untouched_policy_has_nothing_to_save(run, moment):
     assert run[moment] == []
 
 
 def test_the_header_commit_sends_nothing_when_nothing_changed(run):
     assert run["cleanCommit"] == {"failed": [], "sent": 0}
+
+
+def test_an_edited_policy_is_saved_by_the_header(run):
+    assert run["toggled"] == ["actionpolicy"]
+    assert run["editCommit"]["failed"] == []
+    assert "t4" in run["editCommit"]["sent"]

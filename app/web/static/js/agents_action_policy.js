@@ -449,7 +449,9 @@
   function viewShape(view) {
     return stable({
       on: Object.keys(view.on).filter(function (id) { return view.on[id]; }).sort(),
-      models: view.models.map(function (m) { return { id: m.tool.tool_id, drafts: m.drafts, kept: m.kept }; })
+      models: view.models
+        .filter(function (m) { return view.on[m.tool.tool_id]; })
+        .map(function (m) { return { id: m.tool.tool_id, drafts: m.drafts, kept: m.kept }; })
     });
   }
 
