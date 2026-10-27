@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -9,7 +10,7 @@ import sqlalchemy as sa
 
 from src.workflows import approvals as A
 from src.workflows.engine.deterministic import Scripted, ScriptedGate, SimulatedCrash
-from src.workflows.engine.executors import ApprovalState, StepDone, StepWaiting
+from src.workflows.engine.executors import ApprovalState, SendResult, StepDone, StepWaiting
 from tests.db_pg import test_workflows_engine_pg as engine_tests
 from tests.db_pg.test_workflows_engine_pg import OTHER, OWNER, _drive, _root, _save, _state, _tick
 
@@ -127,10 +128,16 @@ ESCALATING = SIMPLE.replace(
 @dataclass
 class Recording(Scripted):
     tasks: list[tuple[str, int, Any]] = field(default_factory=list)
+    feedback: list[Any] = field(default_factory=list)
+    stopped: dict[str, bool] = field(default_factory=dict)
 
     def run(self, ctx):
         self.tasks.append((ctx.step_name, ctx.iteration, ctx.resolved.get("task")))
+        self.feedback.append(ctx.resolved.get("untrusted_feedback"))
         return super().run(ctx)
+
+    def confirm_stopped(self, ctx):
+        return self.stopped.get(ctx.step_name, True)
 
 
 @pytest.fixture(autouse=True)
@@ -202,8 +209,8 @@ def test_a_rejection_returns_the_flow_to_the_start_of_the_block_with_the_reason(
     assert _state(root) == "waiting_for_approval"
     drafts = [t for t in scripted.tasks if t[0] == "draft"]
     assert [t[1] for t in drafts] == [0, 1]
-    assert "<untrusted_feedback>too long, cut it</untrusted_feedback>" in drafts[1][2]
-    assert "untrusted_feedback" not in drafts[0][2]
+    assert "too long, cut it" not in drafts[1][2]
+    assert "too long, cut it" in scripted.feedback[1] and scripted.feedback[0] is None
     states = [(a["state"], a["decision_reason"]) for a in _approval_rows(root)]
     assert states == [("denied", "too long, cut it"), ("pending", None)]
     posts = _step_rows(root, "post")
@@ -480,3 +487,257 @@ def test_a_test_run_cannot_start_inside_a_block(svc):
             seed_run_id="any",
         )
     assert refused.value.code == "step_in_rework"
+
+
+LATE = (
+    HEAD
+    + """
+do:
+  - round:
+      rework:
+        max_repeats: 2
+        do:
+          - gather:
+              fork:
+                later_b:
+                  call: slack.post_message
+                  input: {channel: $bindings.other, text: "b"}
+                  approval: person($bindings.boss)
+                write_a:
+                  call: slack.post_message
+                  input: {channel: $bindings.channel, text: "a"}
+                  approval: person($bindings.boss)
+"""
+)
+
+WITH_AFTER = (
+    SIMPLE
+    + """
+  - after:
+      agent: $bindings.writer
+      task: "close"
+      output_schema: {ok: bool}
+"""
+)
+
+
+def _by_step(root: str, name: str) -> list[dict]:
+    return [i for i in _invocations(root) if i["invocation_key"].split("#")[0] == name]
+
+
+def test_a_reconciled_accepted_write_is_recovered_by_the_cleanup_and_never_sent_again(svc):
+    from src.repositories import workflow_dispatch_repo, workflow_engine_repo
+
+    _, activation = _save(svc, LATE)
+    root = _root(activation)
+    scripted = Recording(sends={"write_a": [SendResult("unknown", error="reply lost")]})
+    gate = A.WorkflowApprovalGate()
+    _tick(root, scripted, gate=gate)
+    by_invocation = {a["invocation_id"]: a for a in _pending(root)}
+    write_a = _by_step(root, "write_a")[0]
+    _decide(by_invocation[write_a["id"]], True)
+    assert _tick(root, scripted, gate=gate).state == "outcome_unknown"
+
+    receipt = next(i for i in workflow_engine_repo().invocations_for_root(root) if i["id"] == write_a["id"])[
+        "receipts"
+    ][-1]
+    workflow_dispatch_repo().reconcile(receipt["id"], "reconciled_accepted", actor_user_id=OWNER, note=None)
+    later = _by_step(root, "later_b")[0]
+    _decide(next(a for a in _pending(root) if a["invocation_id"] == later["id"]), False, "wrong audience")
+
+    _tick(root, scripted, gate=gate)
+
+    rows = _step_rows(root, "write_a")
+    assert [(r["iteration"], r["state"]) for r in rows] == [(0, "succeeded"), (1, "succeeded")]
+    assert rows[0]["decision"]["recovered"] is True and rows[1]["decision"]["carried_forward"] is True
+    assert [c for c in scripted.calls if c[0] == "send" and c[1] == "write_a"] == [("send", "write_a", 1)]
+    assert len(_by_step(root, "write_a")) == 1
+
+
+def test_the_cleanup_asks_agents_to_stop_even_while_a_send_of_the_round_is_unsettled(svc):
+    _, activation = _save(svc, FORKED)
+    root = _root(activation)
+    scripted = Recording(
+        steps={"think": [StepWaiting("agent_run", agent_run_id="r1")] * 3}, outputs={"think": {"ok": True}}
+    )
+    gate = A.WorkflowApprovalGate()
+    _tick(root, scripted, gate=gate)
+    invocations = {i["invocation_key"].split("#")[0]: i for i in _invocations(root)}
+    pending = {a["invocation_id"]: a for a in _pending(root)}
+    _decide(pending[invocations["post_a"]["id"]], False, "no")
+    _execute("UPDATE workflow_invocations SET state = 'sent' WHERE id = :i", i=invocations["post_b"]["id"])
+    assert not _tick(root, scripted, gate=gate).done
+    assert scripted.cancelled == ["think"]
+    assert len(_step_rows(root, "post_a")) == 1
+
+
+def test_the_next_round_waits_until_the_agent_has_really_stopped(svc):
+    _, activation = _save(svc, FORKED)
+    root = _root(activation)
+    scripted = Recording(
+        steps={"think": [StepWaiting("agent_run", agent_run_id="r1")] * 2}, outputs={"think": {"ok": True}}
+    )
+    scripted.stopped["think"] = False
+    gate = A.WorkflowApprovalGate()
+    _tick(root, scripted, gate=gate)
+    invocations = {i["invocation_key"].split("#")[0]: i for i in _invocations(root)}
+    pending = {a["invocation_id"]: a for a in _pending(root)}
+    _decide(pending[invocations["post_a"]["id"]], False, "no")
+    assert not _tick(root, scripted, gate=gate).done
+    assert len(_step_rows(root, "post_a")) == 1
+    scripted.stopped["think"] = True
+    _tick(root, scripted, gate=gate)
+    assert len(_step_rows(root, "post_a")) == 2
+
+
+def test_a_round_that_is_retiring_refuses_claims_results_and_agent_requests(svc):
+    from src.repositories import workflow_dispatch_repo, workflow_engine_repo
+    from src.workflows.agent_claims import CLAIM_RETIRING, live_refusal
+    from src.workflows.errors import IterationRetired
+
+    _, activation = _save(svc, FORKED)
+    root = _root(activation)
+    scripted = Recording(steps={"think": [StepWaiting("agent_run", agent_run_id="r1")]})
+    gate = A.WorkflowApprovalGate()
+    _tick(root, scripted, gate=gate)
+    invocations = {i["invocation_key"].split("#")[0]: i for i in _invocations(root)}
+    pending = {a["invocation_id"]: a for a in _pending(root)}
+    _decide(pending[invocations["post_b"]["id"]], True)
+    think = _step_rows(root, "think")[0]
+    block = _step_rows(root, "round")[0]
+    _execute(
+        "UPDATE workflow_step_runs SET decision = CAST(:d AS jsonb) WHERE id = :i",
+        d='{"iteration": 0, "phase": "retiring"}',
+        i=block["id"],
+    )
+    _execute("UPDATE workflow_runs SET state = 'running' WHERE id = :r", r=root)
+
+    with pytest.raises(IterationRetired):
+        workflow_dispatch_repo().claim_attempt(invocations["post_b"]["id"], worker="stale")
+    assert workflow_engine_repo().finish_step(root, think["id"], "succeeded", None, {"ok": True}, fence=None) is False
+    state = workflow_engine_repo().step_claim_state(root, think["id"])
+    assert state["retiring"] is True
+    claim = SimpleNamespace(
+        run_id=root,
+        step_run_id=think["id"],
+        authority_epoch=int(state["run_epoch"]),
+        attempt=int(state["open_attempt"]),
+    )
+    assert live_refusal(claim) == CLAIM_RETIRING
+    assert workflow_engine_repo().finish_step(
+        root, think["id"], "failed", {"retired": True}, None, fence=None, during_retirement=True
+    )
+
+
+def test_a_switch_turned_off_after_the_approval_stops_the_send_and_the_next_round(svc, monkeypatch):
+    _, activation = _save(svc, SIMPLE)
+    root = _root(activation)
+    scripted = Recording(outputs={"draft": {"text": "note"}})
+
+    class FlipAfterReady(A.WorkflowApprovalGate):
+        def evaluate(self, ctx, invocation, plan):
+            state = super().evaluate(ctx, invocation, plan)
+            if state.status == "ready":
+                monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: False)
+            return state
+
+    gate = FlipAfterReady()
+    _tick(root, scripted, gate=gate)
+    _decide(_pending(root)[0], True)
+    blocked = _tick(root, scripted, gate=gate)
+    assert blocked.state == "blocked" and scripted.delivered == []
+    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
+    assert _tick(root, scripted, gate=A.WorkflowApprovalGate()).state == "succeeded"
+    assert [name for name, _ in scripted.delivered] == ["post"]
+
+
+def test_a_switch_turned_off_after_a_denial_keeps_the_next_round_from_starting(svc, monkeypatch):
+    _, activation = _save(svc, SIMPLE)
+    root = _root(activation)
+    scripted = Recording(outputs={"draft": {"text": "note"}})
+    gate = A.WorkflowApprovalGate()
+    _tick(root, scripted, gate=gate)
+    _decide(_pending(root)[0], False, "no")
+
+    class FlipAfterDenied(A.WorkflowApprovalGate):
+        def evaluate(self, ctx, invocation, plan):
+            state = super().evaluate(ctx, invocation, plan)
+            if state.status == "denied":
+                monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: False)
+            return state
+
+    result = _tick(root, scripted, gate=FlipAfterDenied())
+    assert result.state == "blocked"
+    assert [t[1] for t in scripted.tasks if t[0] == "draft"] == [0]
+    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
+    _tick(root, scripted, gate=A.WorkflowApprovalGate())
+    assert [t[1] for t in scripted.tasks if t[0] == "draft"] == [0, 1]
+
+
+def test_a_cancel_between_the_last_check_and_the_advance_does_not_start_the_round(svc, monkeypatch):
+    from src.repositories.workflow_engine_pg import WorkflowEnginePgRepository
+
+    _, activation = _save(svc, SIMPLE)
+    root = _root(activation)
+    scripted = Recording(outputs={"draft": {"text": "note"}})
+    gate = A.WorkflowApprovalGate()
+    _tick(root, scripted, gate=gate)
+    _decide(_pending(root)[0], False, "no")
+    original = WorkflowEnginePgRepository.advance_iteration
+
+    def cancel_first(self, root_run_id, control_step_id, decision, *, fence):
+        _execute("UPDATE workflow_runs SET cancel_requested_at = CURRENT_TIMESTAMP WHERE id = :r", r=root_run_id)
+        return original(self, root_run_id, control_step_id, decision, fence=fence)
+
+    monkeypatch.setattr(WorkflowEnginePgRepository, "advance_iteration", cancel_first)
+    result = _tick(root, scripted, gate=gate)
+    assert result.state == "cancelled" and _state(root) == "cancelled"
+    assert [t[1] for t in scripted.tasks if t[0] == "draft"] == [0]
+    assert len(_step_rows(root, "post")) == 1
+
+
+def test_a_test_run_may_start_after_a_block_that_needed_a_second_round(svc):
+    from src.workflows.engine import runs as engine_runs
+
+    saved, activation = _save(svc, WITH_AFTER)
+    live = _root(activation)
+    scripted = Recording(outputs={"draft": {"text": "note"}, "after": {"ok": True}})
+    gate = A.WorkflowApprovalGate()
+    _tick(live, scripted, gate=gate)
+    _decide(_pending(live)[0], False, "again")
+    _tick(live, scripted, gate=gate)
+    _decide(_pending(live)[0], True)
+    assert _tick(live, scripted, gate=gate).state == "succeeded"
+
+    started = engine_runs.start_test_run(
+        user={"id": OWNER},
+        caller_user_id=OWNER,
+        artifact_id=saved["artifact_id"],
+        from_step="after",
+        seed_run_id=live,
+    )
+    result = _drive(started["id"], scripted, gate=ScriptedGate())
+    assert result.state == "succeeded"
+    seeded = _step_rows(started["id"], "post")
+    assert [(r["iteration"], r["state"]) for r in seeded] == [(1, "succeeded")]
+
+
+def test_readiness_pins_the_approver_agents_digest_and_refuses_one_that_is_not_ready(svc):
+    from src.repositories import agents_repo
+    from src.workflows import readiness as readiness_module
+    from src.workflows.canonical import parse_definition_text
+    from src.workflows.rights import agent_digest
+
+    agents_repo().create(id="ag-reviewer", owner_user_id=OWNER, name="Reviewer", slug="reviewer")
+    definition = parse_definition_text(ESCALATING)
+
+    draft = readiness_module._Run("art", datetime.now(UTC))
+    assert readiness_module._approver_checks(draft, definition, OWNER) == {}
+    assert [c.code for c in draft.checks if c.status == "red"] == ["agent_not_ready"]
+
+    _execute("UPDATE agents SET status = 'ready' WHERE id = 'ag-reviewer'")
+    ready = readiness_module._Run("art", datetime.now(UTC))
+    pins = readiness_module._approver_checks(ready, definition, OWNER)
+    assert pins["reviewer"]["agent_id"] == "ag-reviewer"
+    assert pins["reviewer"]["digest"] == agent_digest(agents_repo().get_by_id("ag-reviewer"))
+    assert not [c for c in ready.checks if c.status == "red"]

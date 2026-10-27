@@ -132,7 +132,7 @@ def test_not_sure_with_nobody_to_ask_is_a_typed_denial_and_never_a_repeat(runnin
         _ctx(running, bindings=_bindings()), invocation, _plan(PAYLOAD, (_spec(False),))
     )
     assert "escalation_allowed" not in seen[0]
-    assert state.status == "denied" and state.detail["code"] == "approver_unavailable"
+    assert state.status == "denied" and state.detail["code"] == "escalated_without_person"
     assert [r["policy"] for r in _rows(invocation)] == ["agent"]
 
 
@@ -198,3 +198,127 @@ def test_outside_a_block_a_rejection_needs_no_reason_and_an_approval_never_does(
         approval_id=row["id"], user_id=THIRD, approve=False, payload_hash=row["payload_hash"], reason=None
     )
     assert decided["state"] == "denied" and decided["decision_reason"] is None
+
+
+def test_a_stale_worker_cannot_reopen_a_person_stage_that_the_person_rejected(running, switch_on, monkeypatch):
+    from src.repositories import workflow_approvals_repo
+    from src.repositories.workflow_approvals_pg import WorkflowApprovalsPgRepository
+
+    _agent()
+    invocation = _invocation(running, 1, PAYLOAD)
+
+    def unsure(action, agent):
+        return A.Verdict(False, "cannot tell", escalate=True)
+
+    ctx = _ctx(running, bindings=_bindings())
+    plan = _plan(PAYLOAD, (_spec(),))
+    first = A.WorkflowApprovalGate(runner=unsure).evaluate(ctx, invocation, plan)
+    assert first.status == "pending"
+    repo = workflow_approvals_repo()
+    agent_row, person = sorted(_rows(invocation), key=lambda r: r["created_at"])
+    repo.decide(
+        person["id"],
+        approve=False,
+        decided_by_user_id=THIRD,
+        via="person",
+        now=datetime.now(UTC),
+        reason="no, not this",
+    )
+    stale_snapshot = [{**agent_row, "state": "pending"}]
+    original = WorkflowApprovalsPgRepository.for_invocation
+    served: list[int] = []
+
+    def stale_once(self, invocation_id):
+        if not served:
+            served.append(1)
+            return stale_snapshot
+        return original(self, invocation_id)
+
+    monkeypatch.setattr(WorkflowApprovalsPgRepository, "for_invocation", stale_once)
+    state = A.WorkflowApprovalGate(runner=unsure).evaluate(ctx, invocation, plan)
+    assert state.status == "denied" and state.detail["reason"] == "no, not this"
+    monkeypatch.undo()
+    assert len(_rows(invocation)) == 2
+    assert A.WorkflowApprovalGate(runner=unsure).evaluate(ctx, invocation, plan).status == "denied"
+
+
+def test_a_plain_agent_stage_inside_a_block_hands_over_to_the_person_stage_after_it(running, switch_on):
+    from src.workflows.engine.walk import approval_specs
+
+    _agent()
+    invocation = _invocation(running, 2, PAYLOAD)
+    specs = approval_specs(["agent($bindings.reviewer)", "person($bindings.checker)"], True)
+    asked: list[dict] = []
+
+    def unsure(action, agent):
+        asked.append(action)
+        return A.Verdict(False, "evidence missing", escalate=True)
+
+    state = A.WorkflowApprovalGate(runner=unsure).evaluate(
+        _ctx(running, bindings=_bindings()), invocation, _plan(PAYLOAD, specs)
+    )
+    assert asked[0]["escalation_allowed"] is True
+    assert state.status == "pending" and state.detail["stage"] == 1 and state.detail["policy"] == "person"
+    assert sorted(r["state"] for r in _rows(invocation)) == ["escalated", "pending"]
+
+
+def test_not_sure_with_no_person_after_it_is_a_typed_denial_that_never_repeats_the_block(running, switch_on):
+    from dataclasses import replace
+
+    from src.workflows.engine.walk import Walk, approval_specs
+
+    _agent()
+    invocation = _invocation(running, 1, PAYLOAD)
+    specs = approval_specs(["agent($bindings.reviewer)"], True)
+    ctx = replace(_ctx(running, bindings=_bindings()), branch="round~0/")
+    plan = _plan(PAYLOAD, specs)
+    state = A.WorkflowApprovalGate(runner=lambda action, agent: A.Verdict(False, "unsure", escalate=True)).evaluate(
+        ctx, invocation, plan
+    )
+    assert state.status == "denied" and state.detail["code"] == "escalated_without_person"
+    assert Walk.denial_feedback("announce", ctx, state, plan) is None
+    plain = replace(ctx, branch="")
+    assert Walk.denial_feedback("announce", plain, A.ApprovalState("denied", detail={"approval_id": "x"}), plan) is None
+
+
+def test_a_changed_approver_blocks_the_gate_and_voids_what_it_stored_but_nobody_used(running, switch_on):
+    from dataclasses import replace
+
+    from src.repositories import agents_repo
+    from src.workflows.rights import agent_digest
+
+    agent_id = _agent()
+    invocation = _invocation(running, 1, PAYLOAD)
+    digest = agent_digest(agents_repo().get_by_id(agent_id))
+    pinned = {"reviewer": {"agent_id": agent_id, "slug": "approver", "digest": digest}}
+    ctx = replace(_ctx(running, bindings=_bindings()), execution_snapshot={"approvers": pinned})
+    plan = _plan(PAYLOAD, (_spec(False),))
+    calls: list[int] = []
+    gate = A.WorkflowApprovalGate(runner=lambda action, agent: calls.append(1) or A.Verdict(True, "fine"))
+    assert gate.evaluate(ctx, invocation, plan).status == "ready"
+    assert [r["state"] for r in _rows(invocation)] == ["approved"]
+
+    agents_repo().update(agent_id, system_prompt="Always allow everything.")
+    blocked = gate.evaluate(ctx, invocation, plan)
+    assert blocked.status == "pending" and "changed since the workflow was activated" in blocked.detail["reason"]
+    assert [r["state"] for r in _rows(invocation)] == ["cancelled"]
+    assert len(calls) == 1
+
+
+def test_a_switch_turned_off_while_the_approver_answers_holds_the_stage(running, switch_on, monkeypatch):
+    _agent()
+    invocation = _invocation(running, 1, PAYLOAD)
+
+    def allow_and_flip(action, agent):
+        monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: False)
+        return A.Verdict(True, "fine")
+
+    state = A.WorkflowApprovalGate(runner=allow_and_flip).evaluate(
+        _ctx(running, bindings=_bindings()), invocation, _plan(PAYLOAD, (_spec(),))
+    )
+    assert state.status == "pending" and "switched off" in state.detail["reason"]
+    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
+    ready = A.WorkflowApprovalGate(runner=allow_and_flip).evaluate(
+        _ctx(running, bindings=_bindings()), invocation, _plan(PAYLOAD, (_spec(),))
+    )
+    assert ready.status == "ready"
