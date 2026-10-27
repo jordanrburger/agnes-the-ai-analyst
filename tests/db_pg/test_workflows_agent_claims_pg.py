@@ -16,6 +16,7 @@ from tests.db_pg.test_workflows_engine_pg import BASIC, _root, _save, _scripted,
 pytestmark = pytest.mark.pg_only
 
 _artifacts_env = base._artifacts_env
+_claim_authority_is_not_under_test = base._claim_authority_is_not_under_test
 svc = base.svc
 
 
