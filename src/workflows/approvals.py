@@ -307,7 +307,7 @@ class WorkflowApprovalGate:
             try:
                 if row is None:
                     row = self._open(ctx, invocation, spec, stage, now)
-                if row["state"] == "pending" and spec.policy == "agent" and row["expires_at"] > now:
+                if row["state"] == "pending" and row["policy"] == "agent" and row["expires_at"] > now:
                     row = self._ask_agent(ctx, row, action, now, spec.escalate_person)
                 if row["state"] == "escalated":
                     row = self._open_escalated(ctx, invocation, spec, stage, row, now)
