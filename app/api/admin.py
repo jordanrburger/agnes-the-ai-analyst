@@ -6668,6 +6668,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "a non-admin's preview or snapshot of a policied live table, as before."
             ),
         },
+        "inprocess_llm_runtime_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "inprocess_llm_runtime_enabled", False),
+            "hint": (
+                "In-process LLM runtime: the server's own LLM calls under ai: and the personal artifact agent's "
+                "wakes run on one provider-neutral runtime inside Agnes. ON adds the google and openai AI "
+                "providers, Gemini models on vertex and models that are not Claude for the personal agent. OFF "
+                "keeps the existing Anthropic, Vertex and OpenAI-compatible clients and refuses google and "
+                "openai. Turn on only once every API process and worker runs a release that carries it."
+            ),
+        },
         "quiet_telemetry": {
             "kind": "bool",
             "default": _flag_default("features", "quiet_telemetry", False),
