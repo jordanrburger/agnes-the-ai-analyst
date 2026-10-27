@@ -406,7 +406,7 @@
   <div class="files">
     {% for f in files %}
       {% set ft = (f.file_type or "") %}
-      {% set kind = "table" if ft in ["csv","tsv","xlsx","xls","parquet","json","jsonl"] else ("image" if ft in ["png","jpg","jpeg","gif","webp","tif","tiff"] else "doc") %}
+      {% set kind = "table" if ft in ["csv","tsv","xlsx","xlsm","xls","parquet","json","jsonl"] else ("image" if ft in ["png","jpg","jpeg","gif","webp","tif","tiff"] else "doc") %}
       {% set pill = {"indexed": "ok", "processing": "pending", "pending": "pending",
                      "rejected": "blocked", "needs_review": "warn"}.get(f.processing_status, "pending") %}
       {% set reason = (f.processing_detail or {}).get("reason") %}

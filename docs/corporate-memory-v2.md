@@ -998,7 +998,18 @@ attempt's error names its cause: `turn_failed` (with the engine's error kind
 when it reported one, as in `turn_failed:engine_error`), `timeout`,
 `concurrency_cap`, or `chat_limit` when a sending limit refused the turn (the
 message length, the conversation's token budget or the sender's rate), never
-`budget_exhausted`, which only the check budget sets. A
+`budget_exhausted`, which only the check budget sets.
+
+An attempt refused a sandbox because the host is full (`sandbox_full`: the
+docker provider's `chat.docker_max_total_sandboxes` is reached and no paused
+sandbox can be freed) is not an error. Its position waits 15 seconds and tries
+again, until the tick's time or the budget runs out. The refusal is recorded on
+the attempt, but it does not count toward the two errors that lose a position,
+it does not hold back budget, and the review page does not list it as a failed
+attempt. With `check_parallel_attempts` above the host's sandbox limit, the
+extra attempts therefore queue rather than fail. When concurrent spawns find
+the host full, they free paused sandboxes one at a time, so each frees a
+different one. A
 proposal has one to four checks (up to two drafted and up to two regression
 checks), so with `check_runs_per_arm: 3` its evaluation is 6 to 24 attempts;
 an explicit capture's proposal then finishes in a few rounds of parallel
