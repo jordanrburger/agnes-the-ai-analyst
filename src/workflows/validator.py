@@ -12,11 +12,13 @@ from jsonschema import Draft202012Validator
 
 from app.agent_execution_policy import ExecutionPolicy, ProfileValidationError
 from src.workflows import contracts as contract_registry
+from src.workflows import data_sources
 from src.workflows.canonical import canonical_json, definition_digest
 from src.workflows.dsl import (
     BINDING_KINDS,
     CONTROL_KEYS,
     DSL_VERSION,
+    JIRA_PROJECT_PATTERN,
     MAX_CONTROL_DEPTH,
     MAX_DEFINITION_BYTES,
     MAX_DOCUMENT_DEPTH,
@@ -65,6 +67,20 @@ _ALLOWED_KEYS: dict[str, frozenset[str]] = {
 }
 
 SUPPORTED_DISCLOSURE_PAIRS = frozenset({("linear_project", "slack_channel")})
+JIRA_DISCLOSURE_PAIRS = frozenset({("linear_project", "jira_project")})
+
+
+def jira_actions_enabled() -> bool:
+    from app.instance_config import get_workflow_jira_actions_enabled
+
+    return get_workflow_jira_actions_enabled()
+
+
+def supported_disclosure_pairs() -> frozenset[tuple[str, str]]:
+    pairs = SUPPORTED_DISCLOSURE_PAIRS
+    if jira_actions_enabled():
+        pairs = pairs | JIRA_DISCLOSURE_PAIRS
+    return pairs | data_sources.data_disclosure_pairs()
 
 
 @dataclass(frozen=True)
@@ -295,12 +311,20 @@ class _Walk:
                 self.error("invalid_binding", path, "only an agent binding has an owner")
             if kind == "slack_channel" and not _SLACK_CHANNEL.match(value):
                 self.error("invalid_binding", path, f"{value!r} is not a Slack channel name or id")
+            if kind == "jira_project" and not jira_actions_enabled():
+                self.error("invalid_binding", path, "jira_project bindings are not switched on")
+            if kind == "jira_project" and not re.match(JIRA_PROJECT_PATTERN, value):
+                self.error(
+                    "invalid_binding", path, "a jira_project binding is '<site id>/<PROJECT KEY>/<issue type name>'"
+                )
             if kind == "email" and not _EMAIL.match(value):
                 self.error("invalid_binding", path, f"{value!r} is not an email address")
             if kind == "agent" and not _AGENT_SLUG.match(value):
                 self.error("invalid_binding", path, f"{value!r} is not an agent slug")
             if kind == "person" and value.startswith("$"):
                 self.error("invalid_binding", path, "a person binding names a person, not a reference")
+            if kind == "collection" and not data_sources.enabled():
+                self.error("invalid_binding", path, "collection bindings are not turned on for this instance")
             self.bindings[name] = kind
             self.binding_values[name] = value
             out[name] = dict(binding)
@@ -441,6 +465,12 @@ class _Walk:
                     f"{path}.tools",
                     f"{tool!r} writes outside; an agent step may only read, writes go through a call step",
                 )
+            elif not contract.mcp_tool:
+                self.error(
+                    "tool_not_agent_readable",
+                    f"{path}.tools",
+                    f"{tool!r} is not a tool an agent can call; run it in a call step and pass the result as input",
+                )
             else:
                 self.used_contracts.add(tool)
                 self.read_contracts.add(tool)
@@ -495,6 +525,7 @@ class _Walk:
         self.check_references(input_value, scope, f"{path}.input")
         self.check_input_shape(contract, input_value, path)
         self.check_destinations(contract, input_value, path)
+        self.check_data_read(contract, input_value, path)
         if contract.effect == "write":
             for ref in references_in(input_value):
                 if ref.root in self.untyped_agents:
@@ -548,6 +579,22 @@ class _Walk:
                     f"{path}.input.{field_.name}",
                     f"{contract.name} takes {field_.name!r} as {field_.schema}",
                 )
+
+    def check_data_read(self, contract, input_value: dict[str, Any], path: str) -> None:
+        if contract.name != data_sources.QUERY:
+            return
+        sql = input_value.get("sql")
+        where = f"{path}.input.sql"
+        if not isinstance(sql, str):
+            return
+        if references_in(sql):
+            self.error(
+                "sql_not_literal", where, "the query is written in the definition and takes no values from steps"
+            )
+            return
+        problem = data_sources.static_sql_problem(sql)
+        if problem is not None:
+            self.error("sql_not_select", where, problem)
 
     def check_destinations(self, contract, input_value: dict[str, Any], path: str) -> None:
         for destination in contract.destinations:
@@ -647,6 +694,10 @@ class _Walk:
         if "task" in body:
             self.check_references(body["task"], scope, f"{path}.task")
             out["task"] = body["task"]
+        if "output_schema" in body and not isinstance(body["output_schema"], dict):
+            self.error(
+                "invalid_output_schema", f"{path}.output_schema", "a human step answers with an object of named fields"
+            )
         self.common(body, out, path, scope)
         return out
 
@@ -907,6 +958,11 @@ def _disclosure(walk: _Walk) -> dict[str, Any]:
         contract = contract_registry.get_contract(tool)
         if contract is None or contract.source_label is None:
             continue
+        if contract.name == data_sources.QUERY:
+            for entry in data_sources.query_sources(read_input.get("sql")):
+                if entry not in sources:
+                    sources.append(entry)
+            continue
         found = False
         for field_ in contract.destinations:
             for value in _values_at(read_input, field_.path) or []:
@@ -944,7 +1000,7 @@ def _disclosure(walk: _Walk) -> dict[str, Any]:
         unknown = source["binding"] is None and source.get("value") is None
         for target in destinations:
             pair = {"source": source, "destination": target}
-            if not unknown and (source["kind"], target["kind"]) in SUPPORTED_DISCLOSURE_PAIRS:
+            if not unknown and (source["kind"], target["kind"]) in supported_disclosure_pairs():
                 required.append(pair)
             else:
                 blocked.append(pair)
@@ -1032,6 +1088,8 @@ def _validate(raw: Any, ctx: ValidationContext) -> ValidationResult:
     if _too_deep(raw):
         result.errors.append(Issue("too_deep", "(root)", f"a definition nests at most {MAX_DOCUMENT_DEPTH} levels"))
         return result
+    if raw.get("trigger") == "manual":
+        raw = {**raw, "trigger": {"manual": True}}
     bad = _first_non_json(raw)
     if bad is not None:
         result.errors.append(
@@ -1051,6 +1109,14 @@ def _validate(raw: Any, ctx: ValidationContext) -> ValidationResult:
     normalized["do"] = walk.steps(raw["do"], "do", scope, 0, 0)
     if "tests" in raw:
         normalized["tests"] = copy.deepcopy(raw["tests"])
+    for tool in walk.used_contracts:
+        contract = contract_registry.get_contract(tool)
+        if (
+            contract is not None
+            and contract.credential_source == "owner_connection"
+            and walk.bindings.get(contract.provider) == "connection"
+        ):
+            walk.used_bindings.add(contract.provider)
     for name in sorted(set(walk.bindings) - walk.used_bindings):
         walk.warn("binding_unused", f"bindings.{name}", f"the binding {name!r} is never used")
     result.errors = walk.errors

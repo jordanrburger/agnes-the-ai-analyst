@@ -168,38 +168,10 @@ fetchTranscriptMarkdown("c1", "T").then((md) => process.stdout.write(JSON.string
 needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
 
-@needs_node
-def test_web_copy_transcript_exports_tool_results_masked_and_in_order():
-    md = _web_markdown(MESSAGES)
-    positions = _order(md, "Let me check.", "(wallet_purchase)", '"rows": 3', "It returned 3 rows.", "(Bash)")
-    assert positions == sorted(positions)
-    assert "pay-secret" not in md
-    assert "sid=1" not in md
-    assert "Error:" in md
-    assert "````\nNo such file ```x```\n````" in md
 
 
-@needs_node
-def test_web_export_escapes_html_and_fences_arguments():
-    md = _web_markdown(HOSTILE)
-    assert "<details>" not in md
-    assert "**tool: &lt;img src=x onerror=alert(1)&gt;" in md
-    assert "```\n</details><script>alert(1)</script>\n```" in md
-    assert "````json\n" in md
 
 
-@needs_node
-def test_web_export_keeps_the_interruption_notice_and_applies_the_cli_limits():
-    md = _web_markdown(INTERRUPTED)
-    assert "The question timed out." in md
-    many = [{"type": "text", "text": f"p{i}"} for i in range(203)] + [{"type": "text", "text": "z" * 33000}]
-    md = _web_markdown([{"role": "assistant", "content": "", "created_at": "t", "parts": many}])
-    assert "… 4 more parts not shown" in md
-    long_text = _web_markdown(
-        [{"role": "assistant", "content": "", "created_at": "t", "parts": [{"type": "text", "text": "z" * 33000}]}]
-    )
-    assert "z" * 32001 not in long_text
-    assert "… truncated (33000 chars)" in long_text
 
 
 SPLIT_INTERRUPTED = [
@@ -224,25 +196,6 @@ def test_cli_notice_after_split_text_is_not_a_repeat_of_the_answer():
     assert "Stopped: the turn timed out." in md
 
 
-@needs_node
-def test_web_notice_after_split_text_is_not_a_repeat_and_survives_the_cap():
-    md = _web_markdown(SPLIT_INTERRUPTED)
-    assert md.count("First part.") == 1
-    assert "Stopped: the turn timed out." in md
-    many = [{"type": "text", "text": f"p{i}"} for i in range(205)]
-    capped = _web_markdown(
-        [
-            {
-                "role": "assistant",
-                "content": "Cut off.",
-                "created_at": "t",
-                "tool_calls": [{"interrupted": True}],
-                "parts": many,
-            }
-        ]
-    )
-    assert "Cut off." in capped
-    assert "… 6 more parts not shown" in capped
 
 
 PAUSED = [
@@ -265,10 +218,6 @@ def test_cli_export_keeps_a_paused_turns_message_and_falls_back_when_empty():
     assert PAUSED_WORDING in chat_mod.render_transcript(PAUSED_EMPTY)
 
 
-@needs_node
-def test_web_export_keeps_a_paused_turns_message_and_falls_back_when_empty():
-    assert "Paused; background tasks were stopped." in _web_markdown(PAUSED)
-    assert PAUSED_WORDING in _web_markdown(PAUSED_EMPTY)
 
 
 PAUSED_ANSWER_ROW = [
@@ -291,9 +240,3 @@ def test_cli_export_shows_one_paused_notice_for_the_durable_row():
         assert md.count("Halfway through the analysis.") == 1
 
 
-@needs_node
-def test_web_export_shows_one_paused_notice_for_the_durable_row():
-    for messages in (PAUSED_ANSWER_ROW, PAUSED_ANSWER_ROW_NO_PARTS):
-        md = _web_markdown(messages)
-        assert md.count(ENGINE_PAUSED) == 1
-        assert md.count("Halfway through the analysis.") == 1

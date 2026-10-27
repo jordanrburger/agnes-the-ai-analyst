@@ -110,6 +110,8 @@ FINGERPRINT_FIELDS: tuple[str, ...] = (
     "initial_load_chunk_days",
 )
 
+NUMERIC_TYPES_REVISION = 2
+
 FINGERPRINT_FILE = "change_detection.json"
 
 
@@ -287,6 +289,7 @@ def extraction_fingerprint(row: dict, connection_identity: str | None = None) ->
     payload: dict[str, Any] = {k: row.get(k) for k in FINGERPRINT_FIELDS if row.get(k) is not None}
     if connection_identity:
         payload["__connection__"] = connection_identity
+    payload["__numeric_types__"] = NUMERIC_TYPES_REVISION
     text = json.dumps(payload, sort_keys=True, default=str, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 

@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0404_workflows_updated_at_index",
+    "0405_workflow_watcher"
+  ],
+  "stamp": "0406_workflow_budget_checked_at"
+}

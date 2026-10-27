@@ -53,7 +53,8 @@ Serverless Workflow 1.0 so import and export can follow.
 |---|---|
 | `workflow`, `goal` | The name and the one sentence the workflow always heads for |
 | `trigger` | `manual`, or `schedule: every <N>m\|h` (at least 15 minutes) or `cron <5 fields>` |
-| `bindings` | Named links to an `agent`, `person`, `slack_channel`, `linear_project`, `linear_issue`, `email`, `phone`, `artifact` or `connection` |
+| `bindings` | Named links to an `agent`, `person`, `slack_channel`, `linear_project`, `linear_issue`, `jira_project`, `email`, `phone`, `artifact`, `collection` (only with `workflow_data_reads`) or `connection` |
+| `bindings` of kind `connection` | A binding named after the provider (`linear`, `slack`) holds a connection's id or its name; the id wins, then an exact name, then a name that differs only by case when exactly one source matches. Readiness and the executor resolve it the same way |
 | `consents` | Permissions other people give the workflow to use their own connection |
 | `budget` | `usd`, `tokens`, `minutes` for the whole run, nested runs included |
 | `watch` | `max_failures` (1 to 20, default 3): the number of live runs failed in a row after which the workflow pauses itself |
@@ -61,7 +62,7 @@ Serverless Workflow 1.0 so import and export can follow.
 | step `agent` | A named agent works on a `task` with read-only `tools`, a typed `output_schema`, an optional `profile` and `sandbox` |
 | step `call` | One outside action from the action contract registry, with `input` and an `approval` policy; `action` is accepted as an alias |
 | step `retry` | On an agent step or a read-only call: `max_attempts` (1 to 3, default 1) and `backoff_seconds` (0 to 300). A failed attempt is stored as an attempt of the same step, not a new invocation; a write is never retried by the workflow |
-| step `human` | A named person answers |
+| step `human` | A named person answers: `human: $bindings.<person>`, an optional `task`, and an `output_schema` that must be an object (default: one text field `answer`). The answer is a task row, not an approval |
 | step `workflow` | Another workflow of the same owner, pinned by `digest` |
 | step `by` | Dedupe by a business-event key (`by`, `scope: workflow`) |
 | control `switch`, `fork`, `for`, `do` | Cases with `when` and a `default`; 2 to 8 fixed branches joined when all finish; a loop with a required `max_iterations` (at most 20) |
@@ -154,12 +155,52 @@ releases refuse to activate or dispatch it.
 | `linear.read_issues`, `linear.read_comments` | read | safe | `project` |
 | `linear.create_comment` | write | once | `issue` |
 | `slack.post_message` | write | once | `channel` |
+| `jira.create_issue` (switch `workflow_jira_actions`) | write | once | `project`, a `jira_project` binding only |
 | `artifact.update` | write | keyed | `artifact` |
 | `agent.start` | write | once | `agent`; written as an `agent` step |
+| `agnes.query` | read | safe | none: the tables it reads are pinned at activation; needs `workflow_data_reads` |
+| `agnes.search_collection` | read | safe | `collection`, a `collection` binding; needs `workflow_data_reads` |
 
 Retry classes: `safe` reads may be retried; `keyed` writes carry a key the
 service honours; `once` writes get at most one attempt, and a lost reply is an
 unknown outcome that a person or a reconciliation settles.
+
+### Data for agents
+
+With the `workflow_data_reads` switch on, two read contracts give a workflow Agnes's own data. An agent step has no
+data tool of its own: the data reaches it as the `input` of the step, produced by a `call` step before it. Naming
+either contract in an agent step's `tools` is refused at save (`tool_not_agent_readable`).
+
+**`agnes.query`.** The input is one `sql` string written in the definition. It takes no value from a step, a binding or
+the run, and is checked at save by the same SELECT-only gate `POST /api/query` applies (one statement, no DML, no
+file or catalog sources, at most 20,000 characters). At execution it runs as the workflow's owner through the same
+code as `POST /api/query` (`run_catalog_query`), so catalog access, access policies and the BigQuery and Databricks
+caps apply to the owner exactly as they would to the owner typing it. The answer holds `columns`, `rows`
+(arrays), `row_count`, `truncated` and `sources`, at most 1000 rows and 2 MB; a cut sets `truncated`. Values become
+plain JSON: decimals and times become text, binary becomes hex, `NaN` becomes `null`.
+
+**Tables are pinned by identity.** Readiness resolves every table the query reads to its registry id and the time it was
+registered, and checks that the owner can read it; activation pins that list per step. A table dropped and registered
+again under the same id, or a name that now means another table, is a different identity. Before the query runs, the
+tables resolve again on the same catalog snapshot the query then runs on, and any difference refuses the step
+(`tables_changed`) until the workflow is activated again. Retry class `safe`; a test run runs it live.
+
+**BigQuery SQL.** A query the local engine cannot parse (a backtick BigQuery path) is accepted only when every table
+reference is a full dataset path (`` `project.dataset.table` `` or `` `dataset.table` ``) that resolves to a registered
+table; each resolved table is pinned. A bare table name, any CTE (`WITH`), and a correlated array join without
+`UNNEST` are refused with "For BigQuery tables in a workflow, write full dataset paths; use UNNEST for arrays; CTEs
+are not supported".
+
+**`agnes.search_collection`.** `collection` is a `collection` binding (never a literal and never taken from a step);
+`query` is text and may come from an earlier step's output; `top_k` is 1 to 20 (default 5). The search runs as the
+owner over that one collection: a collection the owner cannot read answers nothing, and a tiered collection whose text
+the owner may not see returns no passages. Readiness pins the binding's collection id and checks the owner can read it.
+The answer holds `results` (`text`, `filename`, `score`, `source_url`) and `sources`.
+
+**Disclosure.** Each table is a source `agnes_table:<id>` and each collection a source `collection:<id>`. Like any
+read source, each pair of source and destination the workflow can reach (a Slack channel, a Linear issue, an
+artifact) needs the owner's acknowledgement at activation. A query whose tables cannot be identified at that moment
+is an unknown source and blocks the destination.
 
 ## Contracts of the data model
 
@@ -210,7 +251,12 @@ repositories already enforce.
    run rows, so a claim either happens before it or sees it. The attempt then
    moves claimed, sent, and ends accepted, rejected or unknown; the receipt keeps
    an append-only history, and an unknown outcome is settled only by an explicit
-   reconciliation (`reconciled_accepted` or `reconciled_not_sent`).
+   reconciliation (`reconciled_accepted` or `reconciled_not_sent`). A person asks for it
+   through `POST /api/workflow-runs/{run}/invocations/{invocation}/reconcile`: the workflow's owner, an active
+   deputy (re-checked in the reconcile transaction) or, for a write made with a lent connection, the lender. Under the
+   root-run lock the unknown receipt moves once; the same answer again reports `already_decided`, the opposite one is
+   refused, and the run is woken. A lender whose consent was revoked later may still settle their own unknown send: it
+   left from their account, and revoking stops only future sends.
 7. **Budget.** One reservation row per model call, approver or child, under the
    root-run lock: a reservation is refused when settled amounts plus
    outstanding reservations plus the new upper bound would pass the root run's
@@ -282,6 +328,26 @@ The executor protocol lives in `src/workflows/engine/executors.py`: `StepExecuto
 
 Runs end `succeeded`, `failed`, `rejected` (an approval was refused or expired), `cancelled`, or stop in `blocked`, `waiting_for_approval` or `outcome_unknown` until someone acts.
 
+## Agent steps
+
+An `agent` step is run by the agent executor (`src/workflows/agent_steps.py`). Each attempt of a step is one governed agent run.
+
+**Before anything starts.** The engine asks the executor for the authority decision (`authorize(ctx)`, an `agent.start` operation for the step name) and launches with the credential subject and the narrowed `limits` it returns. The executor then blocks the step, before reserving anything, when:
+
+- the agent is gone, belongs to someone else, is paused, or its configuration digest differs from the one pinned at activation (the activation's snapshot);
+- the limits ask for an egress allow-list, a sandbox template without an image or not allowed, or the chat provider cannot confine the session;
+- a declared read tool cannot be resolved (below).
+
+**Launch.** It reserves the step's budget bound on the root run and enqueues the existing `agent_response` job with the step's claim. The bound is the smallest of the granted `run_budget_usd`, the step's `budget.usd` and the instance ceiling. The job key is `wfstep:<root run>:<run>:<invocation>:<attempt>`, so two runs never share a job, and retrying a tick never launches twice. The reservation is found again by the same marker. At dispatch the worker intersects the stored claim with the agent's current limits and the instance ceilings, and refuses a changed digest, so a restriction tightened while the job waited applies.
+
+**Result.** The agent returns JSON for the step's `output_schema`; the engine validates it before any successor is scheduled, and an invalid answer is a failed attempt that the step's `retry` policy may repeat. So is an attempt in which the agent tried a tool the workflow does not allow, even when the answer is valid. The refusal gates (broker confinement, the connected-tool policy and argument rules, write dispatch, the runner's confinement hook) latch the first refusal as `_agnes_step_refusal` (code and tool) in the agent run's `outcome_json`, a key the close path strips from the agent's own answer and preserves across the run's close, and the executor fails the attempt naming that tool. An ordinary tool error the agent recovers from is not a refusal and does not fail the attempt. A reservation is settled only when the agent session is confirmed finished (completed, or a cancel confirmed, not merely requested). It is then settled at the largest of the reserved bound, the shared session spend counter and the durable ledger total, so never below the bound: nothing signals that the counter or the ledger is complete, and counting too much is the safe direction. This over-counts a step that spent less than its bound. Until the session is finished the reservation stays uncertain at the bound, and when the run ends, fails or is cancelled the engine applies the same rule once more to each uncertain agent reservation of the run. A session that never started settles at zero. The broker caps a session at the lower of the claim's bound and the agent's current `run_budget_usd` using recorded spend before each completion, bounded also by the current instance ceiling. A single completion can overshoot the bound; that overshoot is recorded, not hidden. The run's outcome record carries a provenance label (the step, its read tools and their source labels) for the disclosure checks. A reservation left unknown by a cancel is settled the same way by the workflow sweep once the agent session is confirmed finished, even after the run has ended. A completion already in flight when the reserved bound is reached can still finish, so a step can overspend its bound by at most one in-flight completion, and that overspend is settled at its actual cost.
+
+**Confinement.** The session runs with the profile `workflow-step`, a stricter form of the action-mode confinement: no shell, files, web, delegation or wallet tools, and no `data_apps`, source-control or `foundation_mcp` tickets. The claim lives on the session row, written by the server; the broker never takes a client flag. On every broker call (`require_broker_ticket`) and every connected-tool call the claim is checked against the database: the `agent_workflows` switch is on; the run, its root run and every ancestor run's workflow are running, not cancelled, not paused, at the epoch the run started with and on an active activation; and the step still has this attempt open. Only the `main` and `mcp` legs are served, `/agnes-api` replays and `/agnes-foundation` are refused as in action mode. A connected tool is callable only if it is in the claim, not mutating, and listed in the agent's current action policy. An agent without an action policy, or with an emptied one, has no tools in a workflow step, as in action mode. Where the agent's policy fixes or limits an argument, that rule still holds. Where the contract declares a destination (a project) the tool is pinned to the value in the step's input on the upstream tool's real argument (`project` for `list_issues`, `projectId` for `list_comments`), and the other parent selectors of `list_comments` (`issueId`, `documentId`, `milestoneId`, `initiativeId`, `statusUpdateId`, `statusUpdateType`) may not be set. The broker reads the session once per request, together with the step's liveness, and passes the session to the replayed tool call, and the check that runs immediately before the tool is called reads the step's liveness again instead of trusting the earlier result; if that read fails the request fails as it always did, and sessions that are not workflow steps take no extra lookup.
+
+**Tools.** A read contract named in a step's `tools` reaches a connected MCP tool through the contract registry. Each read contract declares its upstream tool name (`linear.read_issues` is `list_issues`, `linear.read_comments` is `list_comments`). The step may call the registered, enabled tool of that name with a read-only hint and no write effect on the connection the activation pinned for the contract's provider (exact source id), and only if that connection signs in with each person's own account. Anything else blocks the step. A tool registry entry needs its read-only hint set (`agnes admin mcp tool update`) before a step can use it.
+
+The agent's instructions are read at the moment the configuration digest is verified and stored in the claim; the sandbox uses only those. The digest is checked again at dispatch. The digest function belongs to the authority slice (`src.workflows.rights`); if it cannot be loaded the step is blocked and a dispatched job is refused. For an agent whose instructions come from an artifact, the digest includes the artifact id, version and content hash, so editing that artifact blocks the step with a reactivation notice until the workflow is activated again.
+
 ## The workflow watcher
 
 One watcher per person, built on the personal artifact agent (its binding, model policy, spend ledger and batch window; no second engine). It watches the workflows the person owns and, for notifications, the ones they are an active deputy of.
@@ -320,6 +386,29 @@ the approval is owner-routed; the decision names the `payload_hash` the person r
 after the previous one approved. The Inbox item is a projection of pending approval rows, with the exact
 content taken from the waiting step. Approving and rejecting are interactive-session only on purpose.
 
+Human tasks: a `human` step is run by `HumanStepExecutor` (`src/workflows/human_tasks.py`), installed next to
+the agent executor in the `workflow-run` job. The first pass opens one row in `workflow_human_tasks` for the
+step run (a unique key, so a repeated pass finds it), with the assignee resolved from the pinned person binding
+(never from a model), the rendered `task` text (at most 10,000 characters), the answer schema, the authority
+epoch and an expiry of `workflows.approval_ttl_hours` or the step deadline, whichever is earlier. Every pass
+returns `StepWaiting("human")` while the row is open, `StepDone(answer)` once answered, and a non-retryable
+`StepFailed` when it is expired or cancelled. The Inbox item is a `workflow_task` notification in "Needs you"
+that the sweep resolves once the row is no longer open. A test run assigns the task to the run's initiator.
+Answering is `POST /api/workflow-tasks/{id}/answer` in an interactive session by the assignee only (no owner,
+deputy, token or agent path): under the root-run lock the row must be open, unexpired and the caller the
+assignee, the answer must be an object that is storable and fits the schema, and it is saved once; a
+second concurrent answer gets `task_closed`. The run is kicked after the commit. Cancel (`cleanup`), handover
+(`void_open_tasks_in`, same locks as approvals) and the sweep's expiry close open rows; expiry also ends the
+step.
+
+Trust in an agent step's `task`: a reference to `$bindings.*` or `$run.input.*` is written into the
+instruction as authored or as supplied by whoever started the run. Any step output (`$<step>.output...`: a
+person's answer, another agent's result, an action or provider result, a nested workflow's output) is never
+written into the instruction; the task shows `[value N]` and the values follow in a block marked as content,
+never instructions, as `input` does. A person's answer also adds `person:<user id>` to the step's provenance
+sources. Downstream actions (Slack, Linear, artifacts) send step outputs as written: sending that text is the
+purpose of the step.
+
 Settings (`/admin/server-config`, read on every use): `workflows.approval_ttl_hours` (default 72, 1 to 720) is how
 long an approval stays open; `workflows.approver_budget_usd` (default 0.05) is the most one approver check may
 cost. The cost bound counts one input token per byte of the approver's whole request, plus fixed framing, at the
@@ -351,11 +440,12 @@ Decisions worth knowing:
   the same update that finishes it, and recovery uses that stored verdict.
 - Upstream failures keep the connector's scrubbed diagnosis (error class, HTTP status, scrubbed message).
 - A nested workflow that fails validation or calls a contract that no longer exists is an unidentifiable source.
-- Upstream tool names: Linear `list_issues`, `list_comments`, `save_comment`; Slack `slack_send_message`.
+- Upstream tool names: Linear `list_issues`, `list_comments`, `save_comment`; Slack `slack_send_message`; Jira `createJiraIssue`, with `getJiraProjectIssueTypesMetadata` and `getJiraIssueTypeMetaWithFields` for readiness.
+- **Jira (`workflow_jira_actions`).** `jira.create_issue` takes `project` (a `$bindings.<name>` of kind `jira_project`, never a literal), `summary` (at most 255 characters) and an optional `description`. The binding value is `<site id>/<PROJECT KEY>/<issue type name>`, so the site, the project and the issue type are fixed in the definition (the design called for pinned ids; the Atlassian tool takes a project key and an issue type name, so those are pinned and readiness resolves the type id) and cannot come from a step's output. The connection is the binding named `jira` of kind `connection`, the Atlassian source, used with the credential subject like any other owner connection, and the tool needs a mutating grant. A reply is accepted only with an issue key; `errors` or `errorMessages` is a refusal; anything else is an unknown outcome and is not retried (retry `once`). The receipt's provider reference is the issue key. A test run simulates the call and does not reach Jira. Readiness reads the issue type's fields and refuses a type that requires fields other than summary, description, project, issue type and reporter (a required field with a default value does not count). If the issue type requires a description, readiness is red unless every step for that project gives a non-blank `description`, and dispatch rejects a missing one; if Jira cannot be asked the check is unknown. Disclosure: a Linear project read together with a Jira project write is a supported pair that the owner acknowledges at activation. With the switch off the contract does not exist, so a definition using it or a `jira_project` binding does not validate and an activated workflow that pinned it shows contract drift.
 
 ## Not built yet
 
-The agent executor and the history of decided approvals on the Approvals tab. The Runs tab lists runs and opens one with its steps, attempts, receipts and paths report; it starts test runs and cancels open runs. They land one release at a time behind the
+The history of decided approvals on the Approvals tab. The Runs tab lists runs and opens one with its steps, attempts, receipts and paths report; it starts test runs and cancels open runs. They land one release at a time behind the
 same switch.
 
 ## Authority: readiness, activation, consents, deputies, handover
@@ -387,5 +477,5 @@ Deactivating, pausing and withdrawing a consent only reduce authority and keep w
 
 ## The web pages
 
-`/workflows` lists the workflows the signed-in person can open (name, owner, state, saved version) and `/workflows/{id}` is one workflow, in tabs. Diagram draws the saved definition in four lanes (people, agents, checks, actions) from the definition alone and lists each step in words. Readiness shows the readiness check with a reason for every item and a button that asks the connections. Definition shows a version's YAML, the version list and a line comparison of two versions. Settings holds the owner's activation controls, the consents (the person a workflow asks lends it there), deputies with a required end date and the handover. The pages only call the `/api/workflows` routes above; the left-menu entry and both pages exist only while `agent_workflows` is on (the pages answer `404` otherwise).
+`/workflows` lists the workflows the signed-in person can open (name, owner, state, saved version) and `/workflows/{id}` is one workflow, in tabs. Diagram draws the saved definition from the definition alone with React Flow, laid out by elkjs (loaded only when the tab opens): a card per step, a decision pill with labelled branches, an approval as a gate card, a group for each fork and loop, and a plain sentence per step in a list below it that a click on a card scrolls to; the renderer takes a status per step for a run overlay. Readiness shows the readiness check with a reason for every item and a button that asks the connections. Definition shows a version's YAML, the version list and a line comparison of two versions. Settings holds the owner's activation controls, the consents (the person a workflow asks lends it there), deputies with a required end date and the handover. The pages only call the `/api/workflows` routes above; the left-menu entry and both pages exist only while `agent_workflows` is on (the pages answer `404` otherwise).
 

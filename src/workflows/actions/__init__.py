@@ -10,11 +10,16 @@ _MARKER = "_action_executors_installed"
 def install(registry: Any) -> None:
     from src.workflows.actions.artifact import ArtifactUpdate
     from src.workflows.actions.connected import executors
+    from src.workflows.actions.data_reads import executors as data_executors
+    from src.workflows.actions.jira import JiraCreateIssue
     from src.workflows.approvals import WorkflowApprovalGate
     from src.workflows.engine.executors import FailClosedGate
 
     for name, executor in executors().items():
         registry.register_action(name, executor)
+    for name, executor in data_executors().items():
+        registry.register_action(name, executor)
+    registry.register_action("jira.create_issue", JiraCreateIssue())
     registry.register_action("artifact.update", ArtifactUpdate())
     if isinstance(registry.gate, FailClosedGate):
         registry.set_gate(WorkflowApprovalGate())

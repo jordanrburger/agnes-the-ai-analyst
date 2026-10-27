@@ -522,7 +522,7 @@ The mark on a Memory Signal or Improvement Proposal whose knowledge an external 
 _Avoid_: Pre-approved
 
 **Memory Item**:
-One statement Agnes keeps between conversations, with a Memory Scope and immutable revisions. In an organizational scope it is approved knowledge — a definition, a source of truth, a business rule — with domains, approved through an Improvement Proposal; in a person's or an agent's scope it is a Memory Note, and its owner approves it. A person can dismiss an organizational item they receive; it then stops reaching them, and only them.
+One statement Agnes keeps between conversations, with a Memory Scope and immutable revisions. In an organizational scope it is approved knowledge — a definition, a source of truth, a business rule — with domains, approved through an Improvement Proposal; in a person's or an agent's scope it is a Memory Note, and its owner approves it. A person can dismiss an organizational item they receive; it then stops reaching them, and only them. A retired item keeps a record of who retired it, the proposal that did, if any, and why.
 _Avoid_: Knowledge item (the removed legacy store), memory (alone), fact
 
 **Disputed Memory Item**:
@@ -530,15 +530,19 @@ An organizational Memory Item that an open Improvement Proposal says was never t
 _Avoid_: Contested, conflicted, Attribute Conflict (a different thing in the fact graph)
 
 **Memory Scope**:
-Who a memory item is kept for and delivered to: everyone, one group, one person, an agent for everyone who runs it, or an agent for one person who runs it. A group is named by its id, so renaming the group changes nothing. Domains are a separate axis: a scope says who, a domain says about what. The admin pages show the result of both as **Reaches** (Everyone, the groups, or Admins only), next to the item's **Domain**.
+Who a memory item is kept for and delivered to: everyone, one group, one person, an agent for everyone who runs it, or an agent for one person who runs it. A group is named by its id, so renaming the group changes nothing. Domains are a separate axis: a scope says who, a domain says about what. The admin pages show the result of both as **Reaches** (Everyone, the groups, or Admins only), next to the item's **Domain**. In the approve dialog the organization-wide scope reads **No extra limit**, because the item's domains still limit who it reaches; **Reaches** there shows the result before approval.
 _Avoid_: Audience (the field's old name), visibility, share
 
 **Improvement Proposal**:
 A proposed change to what shapes agent behavior, with its evidence and how many distinct users support it, waiting for a reviewer or an explicit policy. For memory it creates, updates or retires an item, or resolves a conflict between items. Nothing changes an item except an applied proposal or a reviewer retiring it. One piece of knowledge waits in one proposal: knowledge about the same task as an open proposal of the same domains and Memory Scope, such as a caveat to a recipe, is combined into it with the evidence of both, and a reviewer can merge one such proposal into another. The one merged away is a **merged proposal**: it is closed, names the proposal that now holds its knowledge, and never changes an item.
 _Avoid_: Suggestion, candidate, pending item, duplicate proposal (for a merged proposal)
 
+**Review Status**:
+The one line a waiting Improvement Proposal shows on the Review list: the next step for the person looking at it, worked out from whether they may decide it (**Ready to approve**, **Wait for the checks**, **Needs a Finance curator**), with its check result as a second line. It groups the Waiting list: Ready to approve, Needs your input, Needs a fix, Waiting for checks, Someone else decides. It is not the proposal's decision state (Waiting, Applied, Rejected) and not its check state alone.
+_Avoid_: Next step column, Check column (as two columns for one status)
+
 **Memory Curator**:
-Someone who may decide improvement proposals and retire items for a memory domain without being an admin, through a `memory_domain_curation` grant on that domain.
+Someone who reviews, approves and rejects improvement proposals and retires items for a memory domain without being an admin, through a `memory_domain_curation` grant on that domain. A curator approves only proposals whose every domain they curate; on a proposal that also names a domain they do not curate, they may **co-sign** it for their own domain ("Looks right for Sales", shown as "Sales: approved by Tomás"), a note for the admin who decides it. Curating a domain is not holding its decision rights.
 _Avoid_: Moderator, knowledge admin
 
 **Memory Domain**:
@@ -552,6 +556,10 @@ _Avoid_: Curator (a person), memory bot, extractor
 **Improvement Loop**:
 How Agnes learns from use: conversations yield memory signals, the improvement agent turns them into improvement proposals, memory checks test them, a person or an explicit policy decides, and what is approved is delivered to agents. Reviewers, including memory curators, work the whole loop on one page, Improvement, whose Corporate memory tab is the approved knowledge itself; the loop also carries proposed semantic-layer edits, so the page is named for the loop, not for memory.
 _Avoid_: Learning pipeline, memory pipeline, feedback loop (alone)
+
+**Waiting Count**:
+How many improvement proposals wait for a decision on Review: the open memory proposals plus the open semantic-layer edits, which Review shows with the action *Edit*. The Review tab, the admin Overview, the Memory review Inbox item and the Improvement badge show this one number; the badge adds open questions and source gaps, and its label names each part. Review's filters and the counts beside them cover every proposal, not the page loaded so far, and a proposal with no domain is filtered as *No domain*.
+_Avoid_: Queue size, backlog (alone), pending count
 
 **Source Gap**:
 Something a conversation showed to be wrong or missing in the data or in what is written down about it. It is either a fix to make, something someone must correct in the data or the documents, which goes to the owner of what it names when there is one and to the admins otherwise and never becomes memory; or knowledge, a rule a later answer must follow, which an admin may promote into a memory proposal.
@@ -827,6 +835,18 @@ _Avoid_: mandatory telemetry, forced telemetry, telemetry enforcement
 A person who holds a telemetry token and had a Claude Code or Codex session uploaded within the quiet window, but from whom no telemetry arrived in it. Shown to admins as "Telemetry gone quiet" and to the person in `agnes telemetry status`.
 _Avoid_: stale telemetry (that is a Required Telemetry member with no session in N days), silent telemetry, dead telemetry
 
+**Telemetry Health**:
+The admin view of whether session telemetry reaches the instance for one period: what the receiver refused, how close it is to its limit, how far the usage reports are behind and who is covered. Its verdict is Refusing, Missing Events, Close to the limit or Nothing refused, and it says whether missing events are measured, so a good verdict never claims nothing was lost.
+_Avoid_: telemetry monitoring, telemetry dashboard (that is the page), data loss report
+
+**Request Outcome**:
+How the receiver answered one request carrying session telemetry: accepted, refused because every slot was busy or the database did not answer, refused for size or an undecodable body, turned away for its token, or left unanswered because the client gave up (the batch was stored or not confirmed). Counted per minute, per signal.
+_Avoid_: status code, result, response kind
+
+**Session Projection**:
+The worker job that rebuilds a telemetry session's usage rows (its turns, usage events and session summary) from the events received for it. With the `session_projection_incremental` switch on it re-reads only the events after the session's projection checkpoint, 15 minutes of event time behind the newest event it projected, and projects the whole session when it cannot prove the result equal; each job result names the path it took.
+_Avoid_: reprocess (the admin action that re-runs every projection), sync, rebuild
+
 **Merged Session**:
 A session that reached the instance both as telemetry and as an uploaded transcript and is listed once. The transcript wins for what it contains; telemetry adds what it lacks.
 _Avoid_: duplicate session, combined session
@@ -1018,6 +1038,14 @@ _Avoid_: Owner credentials, borrowed login, delegated auth, credential sharing
 **Operator**:
 Whoever runs the host an instance runs on and holds its keys: the organization itself on its own infrastructure, or the company that hosts the instance for it. An Operator acts on the host and an Admin acts inside Agnes. An Operator is not by that fact a Maintainer: a Maintainer is a member of the Maintainer group, which an Operator typically reaches through a service account.
 _Avoid_: Vendor, host admin, sysadmin
+
+**Identity-only policy**:
+A table access policy whose row filter reads no column of the table, only who is asking (their groups, email or user ID) and fixed values, and which passes the table's columns through unmasked. Each person therefore sees either every row or none, so a policy preview answers it with a Row verdict rather than sample rows. A policy that compares the person's groups with a column of the table is not one.
+_Avoid_: Group-only policy, table-level policy
+
+**Row verdict**:
+What a policy preview concludes for one person or group under an Identity-only policy: sees every row, or sees none, read from that persona's exact row count over the whole table. Never derived from a sample.
+_Avoid_: Verdict (alone), access result
 
 ## Administration
 
@@ -1303,6 +1331,10 @@ _Avoid_: Task, node, stage
 The reviewed description of one outside action a call step may use: whether it reads or writes, whose credentials it uses, which fields choose its destination, what it accepts and returns, and how it may be retried. A call to anything without a contract is refused, and a changed contract is reported as drift.
 _Avoid_: Connector, integration, tool schema
 
+**Workflow Data Read**:
+A call step that gives a Workflow Step Agnes's own data: one fixed query over catalog tables, or a search over one bound Collection. It runs with the Workflow's owner's access, the tables and the Collection are fixed at activation, and the result reaches an agent step only as its input. An agent step never calls it as a tool.
+_Avoid_: Data tool, data access step
+
 **Validation Check**:
 The deterministic check of a Workflow definition before it is saved: its structure, references, destinations, approvals, loops, nesting and step profiles. Every problem comes back with a code and a place. Distinct from a rule inside a step that checks that step's output.
 _Avoid_: Lint, preflight
@@ -1319,6 +1351,10 @@ _Avoid_: Dry run, simulation
 A decision by a named person, or by an approver agent, on the exact content of one outside action; it is used once and expires. A timeout never counts as approval. It can only be approved or rejected, never edited: to change the content, reject it and fix the Workflow.
 _Avoid_: Sign-off, confirmation
 
+**Workflow Task**:
+A question a human step of a Workflow asks one named person. Only that person answers it, in their own signed-in session, in the shape the step declares; the run goes on with the answer. It expires if unanswered and is closed by a cancel or a handover. It is not a Workflow Approval, which decides one outside action.
+_Avoid_: To-do, assignment, ticket. The web app calls it a question: "Questions for you".
+
 **Workflow Consent**:
 Permission a person gives one Workflow to use their own connection for named operations and outputs. It is visible on the Workflow, expires and can be revoked by the person who gave it, and it ends at a handover unless succession was allowed.
 _Avoid_: Delegation, grant, impersonation
@@ -1328,7 +1364,7 @@ A person the owner names, optionally until a date, to look after the Workflow's 
 _Avoid_: Delegate, substitute, backup owner
 
 **Workflow Handover**:
-The owner giving a Workflow to another person. It is paused, its authority moves on, approvals waiting are cancelled, consents that do not allow succession end and deputies are removed; the new owner activates it again.
+The owner giving a Workflow to another person. It is paused, its authority moves on, approvals and tasks waiting are cancelled, consents that do not allow succession end and deputies are removed; the new owner activates it again.
 _Avoid_: Transfer, reassignment
 
 **Workflow Watcher**:

@@ -29,7 +29,7 @@ from src.workflows.errors import (
     RunCancelled,
     WorkflowPaused,
 )
-from src.workflows.fence import Fence
+from src.workflows.fence import Fence, LeaseLost
 
 logger = logging.getLogger(__name__)
 
@@ -148,6 +148,7 @@ class Coordinator:
         self._runs = runs
         self._dispatcher = dispatcher
         self._approvals = approvals
+        self._human_tasks: Any = None
         self._budgets = budgets
         self._events = events
         self._activations = activations
@@ -177,6 +178,14 @@ class Coordinator:
 
             self._dispatcher = workflow_dispatch_repo()
         return self._dispatcher
+
+    @property
+    def human_tasks(self) -> Any:
+        if self._human_tasks is None:
+            from src.repositories import workflow_human_tasks_repo
+
+            self._human_tasks = workflow_human_tasks_repo()
+        return self._human_tasks
 
     @property
     def approvals(self) -> Any:
@@ -408,6 +417,7 @@ class Coordinator:
             return TickResult(True, None, "cancelled")
         if result.kind in ("failed", "rejected"):
             self.stop_open_work(root_run_id, result.kind)
+            self.reconcile_agent_costs(root_run_id)
         applied = self.apply(root_run_id, root_run_id, result)
         fresh = self.engine.get_run(root_run_id) or run
         if fresh["cancel_requested_at"] is not None and fresh["state"] not in TERMINAL_STATES:
@@ -432,7 +442,9 @@ class Coordinator:
         try:
             watcher.check_streak(artifact_id)
         except Exception:
-            logger.warning("the failure counter of workflow %s will be retried by the sweep", artifact_id, exc_info=True)
+            logger.warning(
+                "the failure counter of workflow %s will be retried by the sweep", artifact_id, exc_info=True
+            )
 
     def resolve_orphans(self, root_run_id: str) -> None:
         for attempt in self.engine.inflight_attempts(root_run_id):
@@ -489,6 +501,7 @@ class Coordinator:
             confirmed = stopped and confirmed
         confirmed = confirmed and not self.engine.unconfirmed_stops(root_run_id)
         self.approvals.cancel_open_for_root(root_run_id, fence=self.fence)
+        self.human_tasks.cancel_open_for_root(root_run_id, fence=self.fence)
         self.release_leftovers(root_run_id, confirmed=confirmed)
         return confirmed
 
@@ -510,7 +523,20 @@ class Coordinator:
                     root_run_id, run["id"], OPEN_STATES, "failed", error=f"the root run {reason}", fence=self.fence
                 )
 
+    def reconcile_agent_costs(self, root_run_id: str) -> None:
+        try:
+            from src.workflows.agent_steps import reconcile_unknown_costs
+
+            reconcile_unknown_costs(
+                root_run_id, lambda reservation, actual: self.budgets.settle(reservation, actual, fence=self.fence)
+            )
+        except LeaseLost:
+            raise
+        except Exception:
+            logger.warning("workflow run %s: unknown agent costs could not be reconciled", root_run_id, exc_info=True)
+
     def release_leftovers(self, root_run_id: str, *, confirmed: bool) -> None:
+        self.reconcile_agent_costs(root_run_id)
         for reservation in self.engine.open_reservations(root_run_id):
             if confirmed:
                 self.budgets.release(reservation, fence=self.fence)

@@ -982,6 +982,11 @@ CATALOG: dict[str, AuditEvent] = {
         "system",
         "A sandbox in action mode asked the broker for a path outside the MCP passthrough tools and was refused.",
     ),
+    "broker_workflow_step_rejected": AuditEvent(
+        "broker_workflow_step_rejected",
+        "system",
+        "A workflow agent step asked the broker for a leg its step does not allow, or after its step had ended, and was refused.",
+    ),
     "mcp.passthrough_denied": AuditEvent(
         "mcp.passthrough_denied", "system", "A passthrough MCP tool call was denied by grant/mutating/rate-limit gate."
     ),
@@ -2515,6 +2520,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A reviewer rewrote the statement of a waiting memory proposal; its drafted checks were retired and queued again.",
     ),
+    "memory.proposal_cosign": AuditEvent(
+        "memory.proposal_cosign",
+        "mutation",
+        "A domain curator co-signed a waiting memory proposal that names several domains, recording that it looks "
+        "right for one domain they curate; an admin still decides it.",
+    ),
     "memory.proposals_merged": AuditEvent(
         "memory.proposals_merged",
         "mutation",
@@ -3634,6 +3645,13 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A workflow run and every run nested in it were asked to stop; an attempt in flight became outcome-unknown.",
     ),
+    "workflow.invocation.reconcile": AuditEvent(
+        "workflow.invocation.reconcile",
+        "mutation",
+        "A person settled a workflow action whose outcome was unknown as sent or not sent, as the owner, an "
+        "active deputy or the person whose connection made the send; the note is kept with the receipt, "
+        "never in the audit row.",
+    ),
     "workflow.run.read": AuditEvent(
         "workflow.run.read",
         "read",
@@ -3649,6 +3667,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A person approved or rejected one proposed outside action of a workflow run, as the named approver, "
         "the owner or an active deputy; the content is identified by its hash, never recorded.",
+    ),
+    "workflow.task.answer": AuditEvent(
+        "workflow.task.answer",
+        "mutation",
+        "A person answered a workflow step that was given to them by name; the answer is never recorded.",
     ),
     "workflow.activate": AuditEvent(
         "workflow.activate",
@@ -3959,6 +3982,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "telemetry.quiet.read": AuditEvent(
         "telemetry.quiet.read", "read", "An admin listed the people whose session telemetry went quiet."
+    ),
+    "telemetry.health.read": AuditEvent(
+        "telemetry.health.read", "read", "An admin read the session telemetry health: refused requests, headroom, report freshness and coverage."
     ),
     "telemetry.identity.assign": AuditEvent(
         "telemetry.identity.assign", "mutation", "An admin assigned a client identity to an account."

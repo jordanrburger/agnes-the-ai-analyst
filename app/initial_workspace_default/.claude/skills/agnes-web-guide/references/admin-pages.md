@@ -108,6 +108,11 @@ who receives it:
     approved, the share their memory checks verified, items delivered, and the
     success rate of chat and analyst conversations that used an item beside
     comparable ones that did not, per Conversation Theme, Category and Topic.
+  - With the `improvement_five_tabs` switch on there are five tabs: Conflicts
+    is Review filtered on the Resolve conflict action (an Items involved
+    column appears), and Loop health and Impact are one Health & impact tab
+    (`/admin/improvement/health`, "Is it running" and "Is it helping"). The
+    old Conflicts and Impact paths redirect there.
   - Topic Findings (`/admin/improvement/findings`, admins only, while
     `session_analysis.findings.enabled` is on): the Conversation Topics and
     Categories a daily check found with low success, recurring missing
@@ -211,7 +216,7 @@ anyone to one without checking `/admin/server-config` first. Each is one flag
 
 - `/admin/activity` — the audit log; also the cross-source "what failed
   today?" view.
-- `/admin/telemetry` — usage telemetry, query telemetry and the LLM cost table (every workload, priced at write time).
+- `/admin/telemetry` — usage telemetry, query telemetry and the LLM cost table (every workload, priced at write time). With the telemetry health switch on, its menu opens the Telemetry health page: whether session telemetry was refused, how close the receiver is to its limit, how far the reports are behind and who is covered.
 - `/admin/sessions` — session transcripts, with tokens, cost and the
   session-analysis Outcome per session, and filters for surface (Claude Code
   vs exported web chat) and outcome. The Outcome chip opens the full analysis;

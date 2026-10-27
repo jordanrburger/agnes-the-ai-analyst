@@ -71,6 +71,9 @@ EXCLUDED_FROM_SWEEP = {
     "usage_visible_to_everyone": "decides whether agnes_sessions_everyone exists, which the RBAC tests assert",
     "admin_pause_covers_reads": "changes which rows a paused admin reads, which the RBAC tests assert",
     "access_policy_remote_surfaces": "its surfaces need a policied live BigQuery or Databricks table, and the shared instance has none",
+    "workflow_data_reads": "gates workflow actions that only run inside an activated workflow, which the shared instance has none of",
+    "workflow_jira_actions": "adds no route and needs a connected Atlassian source; its effects are covered by the workflow unit tests",
+    "inprocess_llm_runtime": "changes the client every server-side LLM call runs through while the other tests make them",
 }
 
 
@@ -125,6 +128,10 @@ SWEEP: dict[str, SweptFlag] = {
             StatusProbe("analyst_a", "/me/issues", REDIRECTS, (200,)),
             MarkerProbe("analyst_a", "/home", 'id="rail-report-issue"'),
         ),
+    ),
+    "memory_curator_tools": SweptFlag(
+        ("features", "memory_curator_tools"),
+        (StatusProbe("admin", "/api/memory/curated-questions", (404,), (200, 403, 501)),),
     ),
     "studio": SweptFlag(
         ("studio", "enabled"),
@@ -201,6 +208,7 @@ SWEEP: dict[str, SweptFlag] = {
     "claude_http_mcp": SweptFlag(("features", "claude_http_mcp")),
     "mcp_fast_start_windows": SweptFlag(("features", "mcp_fast_start_windows")),
     "agnes_private_everywhere": SweptFlag(("features", "agnes_private_everywhere")),
+    "improvement_five_tabs": SweptFlag(("features", "improvement_five_tabs"), inert_while_off=("corporate_memory_v2",)),
     "activity_skills": SweptFlag(("features", "activity_skills")),
     "agent_memory_capture": SweptFlag(("features", "agent_memory_capture"), inert_while_off=("corporate_memory_v2",)),
     "agent_panel": SweptFlag(
@@ -303,11 +311,17 @@ SWEEP: dict[str, SweptFlag] = {
             ),
         ),
     ),
+    "improvement_review_counts": SweptFlag(
+        ("features", "improvement_review_counts"), inert_while_off=("corporate_memory_v2",)
+    ),
+    "admin_queue_skips_linked_reports": SweptFlag(("features", "admin_queue_skips_linked_reports")),
     "issue_reply_follow_up": SweptFlag(("features", "issue_reply_follow_up")),
+    "review_status_column": SweptFlag(("features", "review_status_column")),
     "knowledge_search_relevance_floor": SweptFlag(("features", "knowledge_search_relevance_floor")),
     "library_knowledge_map": SweptFlag(("features", "library_knowledge_map")),
     "marketplace_manifest_dir": SweptFlag(("features", "marketplace_manifest_dir")),
     "mcp_passthrough_cap": SweptFlag(("features", "mcp_passthrough_cap")),
+    "memory_decision_effects": SweptFlag(("features", "memory_decision_effects")),
     "memory_proposal_merge": SweptFlag(
         ("corporate_memory_v2", "proposal_merge"), inert_while_off=("corporate_memory_v2",)
     ),
@@ -325,6 +339,10 @@ SWEEP: dict[str, SweptFlag] = {
             StatusProbe("admin", "/api/admin/telemetry/quiet", (404,), (200,)),
         ),
     ),
+    "telemetry_health": SweptFlag(
+        ("features", "telemetry_health"),
+        (StatusProbe("admin", "/api/admin/telemetry/health", (404,), (200,)),),
+    ),
     "report_actions": SweptFlag(("features", "report_actions_enabled")),
     "session_analysis_failure_issues": SweptFlag(
         ("session_analysis", "failure_issues", "enabled"), inert_while_off=("session_analysis",)
@@ -332,6 +350,7 @@ SWEEP: dict[str, SweptFlag] = {
     "session_analysis_topic_findings": SweptFlag(
         ("session_analysis", "findings", "enabled"), inert_while_off=("session_analysis",)
     ),
+    "session_projection_incremental": SweptFlag(("features", "session_projection_incremental")),
     "session_analysis_hierarchy": SweptFlag(
         ("session_analysis", "hierarchy", "enabled"),
         (

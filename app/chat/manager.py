@@ -4308,8 +4308,14 @@ class ChatManager:
     def _action_claude_md(self, session: ChatSession) -> str:
         from src.voice.instructions import resolve_agent_instructions
 
-        agent_row = self._load_agent_row(session.agent_id)
-        text = resolve_agent_instructions(agent_row).text.strip() if agent_row else ""
+        from src.workflows.agent_claims import claim_from_session
+
+        step_claim = claim_from_session(session)
+        if step_claim is not None:
+            text = (step_claim.instructions or "").strip()
+        else:
+            agent_row = self._load_agent_row(session.agent_id)
+            text = resolve_agent_instructions(agent_row).text.strip() if agent_row else ""
         if not text:
             return ACTION_MODE_CLAUDE_MD
         return f"{ACTION_MODE_CLAUDE_MD}\n# Agent instructions\n\n{text}\n"
@@ -6353,7 +6359,13 @@ class ChatManager:
         if agent_id:
             from app import agent_execution_policy as _exec_policy
 
-            exec_profile = await asyncio.to_thread(_exec_policy.load_effective_profile, agent_id)
+            from src.workflows.agent_claims import claim_from_session
+
+            step_claim = claim_from_session(session)
+            if step_claim is not None:
+                exec_profile = step_claim.profile
+            else:
+                exec_profile = await asyncio.to_thread(_exec_policy.load_effective_profile, agent_id)
             env.update(_exec_policy.runner_env_overrides(exec_profile))
             sandbox_template = (exec_profile or {}).get("sandbox_template")
             # Git broker (§D): tells the runner to route `https://github.com/`
@@ -7233,6 +7245,7 @@ class ChatManager:
                 self._open_tool_span(live, frame)
             elif ftype == "tool_result":
                 self._close_tool_span(live, frame)
+                await self._note_step_runner_refusal(live, frame)
                 self._audit_tool_call_finished(live, frame, arrived)
             if ftype in _STATUS_FRAME_TYPES:
                 # One publish point for the whole frame taxonomy, AFTER every
@@ -7279,6 +7292,18 @@ class ChatManager:
             )
             return
         live.pending_tool_audits[tool_use_id] = (arrived, _producer_stamp(frame), details)
+
+    async def _note_step_runner_refusal(self, live: LiveSession, frame: dict) -> None:
+        from src.agent_action_policy import is_workflow_step_session
+        from src.workflows.agent_claims import note_step_refusal
+
+        if not frame.get("is_error") or not is_workflow_step_session(live):
+            return
+        pending = live.pending_tool_audits.get(str(frame.get("tool_use_id") or ""))
+        tool = str(pending[2].get("tool") or "") if pending else ""
+        if tool.startswith("mcp__agnes__"):
+            return
+        await asyncio.to_thread(note_step_refusal, live.chat_id, "runner_confinement", tool or None)
 
     def _audit_tool_call_finished(self, live: LiveSession, frame: dict, arrived: float) -> None:
         """Write the paired ``chat.tool_call`` row for a ``tool_result``,

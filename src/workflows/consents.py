@@ -35,6 +35,7 @@ class ConsentRequirement:
     operations: tuple[str, ...]
     outputs: dict[str, tuple[str, ...]] | None
     expires_at: datetime | None
+    connection_ref: str = ""
 
 
 def _expiry(value: Any) -> datetime | None:
@@ -45,6 +46,14 @@ def _expiry(value: Any) -> datetime | None:
     except ValueError:
         return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def _consent_ref(definition: dict[str, Any], connection: str) -> str:
+    key = rights.norm_connection(connection)
+    entry = (definition.get("bindings") or {}).get(key)
+    if isinstance(entry, dict) and isinstance(entry.get("connection"), str) and entry["connection"]:
+        return entry["connection"]
+    return str(connection).strip()
 
 
 def required_consents(definition: dict[str, Any]) -> list[ConsentRequirement]:
@@ -63,6 +72,7 @@ def required_consents(definition: dict[str, Any]) -> list[ConsentRequirement]:
                 operations=tuple(entry["operations"]),
                 outputs=outputs,
                 expires_at=_expiry(entry.get("expires")),
+                connection_ref=_consent_ref(definition, entry["connection"]),
             )
         )
     return out
@@ -192,7 +202,7 @@ def grant_consent(
         expiry = expiry.replace(tzinfo=UTC)
     if expiry is not None and expiry <= clock:
         raise ConsentInvalid("the consent would already be expired")
-    access = rights.connection_rights(person_user_id, connection)
+    access = rights.connection_rights(person_user_id, match.connection_ref or connection)
     if not access.ok:
         raise ConsentConnectionUnavailable(access.message)
     scope: dict[str, Any] = {"operations": list(operations)}

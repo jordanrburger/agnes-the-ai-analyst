@@ -4,6 +4,7 @@ import { useEffect, useMemo } from 'react'
 import { DEPUTIES_KEY, SHOW_KEY } from '../../features/workflows/keys'
 import { workflowsApi } from '../../features/workflows/api'
 import { ApprovalsTab } from '../../features/workflows/ApprovalsTab'
+import { TasksSection } from '../../features/workflows/TasksSection'
 import { DefinitionTab } from '../../features/workflows/DefinitionTab'
 import { DiagramTab } from '../../features/workflows/DiagramTab'
 import { ownerOf } from '../../features/workflows/columns'
@@ -85,7 +86,12 @@ function WorkflowRoute() {
           },
         ],
         primaryAction: controls.canActivate ? (
-          <IconButton variant="primary" label={controls.activateLabel} onClick={controls.activate}>
+          <IconButton
+            variant="primary"
+            label={controls.activateChecking ? 'Checking readiness…' : controls.activateLabel}
+            disabled={controls.activateChecking || controls.activateBlockedReason !== undefined}
+            onClick={controls.activate}
+          >
             {controls.activateLabel}
           </IconButton>
         ) : undefined,
@@ -111,6 +117,11 @@ function WorkflowRoute() {
                 }
               >
                 {text}
+              </Note>
+            )}
+            {controls.canActivate && controls.activateBlockedReason && (
+              <Note tone="warn" heading="Not ready to activate">
+                {controls.activateBlockedReason}
               </Note>
             )}
             {workflow.needs_reactivation && !text && (
@@ -161,8 +172,13 @@ function WorkflowRoute() {
                   },
                   {
                     id: 'approvals',
-                    title: 'Approvals',
-                    content: <ApprovalsTab api={api} show={show} />,
+                    title: 'Waiting for you',
+                    content: (
+                      <div className="tw:flex tw:flex-col tw:gap-4">
+                        <TasksSection api={api} show={show} />
+                        <ApprovalsTab api={api} show={show} />
+                      </div>
+                    ),
                   },
                   {
                     id: 'definition',

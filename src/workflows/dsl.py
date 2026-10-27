@@ -25,6 +25,7 @@ MIN_SCHEDULE_MINUTES = 15
 
 NAME_PATTERN = r"^[a-z][a-z0-9_]{0,31}$"
 WORKFLOW_NAME_PATTERN = r"^[a-z0-9][a-z0-9-]{0,62}$"
+JIRA_PROJECT_PATTERN = r"^[A-Za-z0-9-]{1,64}/[A-Z][A-Z0-9_]{1,19}/[A-Za-z0-9][A-Za-z0-9 _.()-]{0,59}$"
 DIGEST_PATTERN = r"^sha256:[0-9a-f]{64}$"
 
 BINDING_KINDS = (
@@ -33,9 +34,11 @@ BINDING_KINDS = (
     "slack_channel",
     "linear_project",
     "linear_issue",
+    "jira_project",
     "email",
     "phone",
     "artifact",
+    "collection",
     "connection",
 )
 
@@ -194,14 +197,19 @@ def workflow_json_schema() -> dict[str, Any]:
             "goal": _string(500),
             "description": _string(2000),
             "trigger": {
-                "type": "object",
-                "minProperties": 1,
-                "maxProperties": 1,
-                "propertyNames": {"enum": ["manual", "schedule"]},
-                "properties": {
-                    "manual": {"type": ["boolean", "object"]},
-                    "schedule": _string(100),
-                },
+                "oneOf": [
+                    {"const": "manual"},
+                    {
+                        "type": "object",
+                        "minProperties": 1,
+                        "maxProperties": 1,
+                        "propertyNames": {"enum": ["manual", "schedule"]},
+                        "properties": {
+                            "manual": {"type": ["boolean", "object"]},
+                            "schedule": _string(100),
+                        },
+                    },
+                ]
             },
             "bindings": {
                 "type": "object",

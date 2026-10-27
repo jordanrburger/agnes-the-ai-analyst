@@ -59,6 +59,13 @@ def validate_input(
             continue
         if name not in rendered or value is None:
             raise ActionRefused(f"{contract.name} needs {name!r}", code="invalid_input")
+        if spec.schema == "integer":
+            cap = (limits or {}).get(name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1 or (cap is not None and value > cap):
+                bound = f" between 1 and {cap}" if cap is not None else " of at least 1"
+                raise ActionRefused(f"{name!r} must be a whole number{bound}", code="invalid_input")
+            out[name] = value
+            continue
         if not isinstance(value, str):
             raise ActionRefused(f"{name!r} must be text", code="invalid_input")
         if "\x00" in value:
@@ -121,19 +128,14 @@ def verify_destinations(
 
 
 def find_connection(ctx: StepContext, provider: str) -> dict[str, Any]:
-    from src.repositories import mcp_sources_repo
+    from src.workflows.rights import resolve_connection
 
     value = binding_value(ctx.bindings, provider, ("connection",))
     if value is None:
         raise ActionBlocked(
             f"the workflow needs a binding named {provider!r} of kind connection", code="connection_missing"
         )
-    repo = mcp_sources_repo()
-    by_id = repo.get(value)
-    by_name = repo.get_by_name(value)
-    if by_id is not None and by_name is not None and by_id["id"] != by_name["id"]:
-        raise ActionBlocked(f"{value!r} names two different connections", code="connection_ambiguous")
-    source = by_id or by_name
+    source = resolve_connection(value)
     if source is None:
         raise ActionBlocked(f"the {provider} connection {value!r} does not exist", code="connection_missing")
     if not source.get("enabled", True):

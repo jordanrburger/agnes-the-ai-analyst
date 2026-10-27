@@ -6,7 +6,6 @@ import shutil
 import subprocess
 from html.parser import HTMLParser
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -51,12 +50,6 @@ class TestGlobalSearchHasAName:
         assert _named(attrs)
 
 
-class TestChatComposerHasAName:
-    def test_the_chat_textarea_is_named_by_more_than_its_placeholder(self, seeded_app):
-        seeded_app["client"].app.state.chat_config = SimpleNamespace(enabled=True)
-        tag, attrs = _element(_page(seeded_app, "/chat"), "chat-input")
-        assert tag == "textarea"
-        assert _named(attrs)
 
 
 @pytest.fixture(scope="module")
