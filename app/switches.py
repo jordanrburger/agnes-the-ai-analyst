@@ -2390,11 +2390,11 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Other people's agents in workflows: a person can lend one of their agents to approve named "
-            "steps of one workflow, by their own consent, and a workflow's owner can run steps with an "
-            "agent that someone shared with them. Needs agent_workflows. Off by default. Off: a workflow "
-            "that uses another person's agent is not ready and its steps and approvals stop. Read on "
-            "every call."
+            "Other people's agents in workflows: a person can lend one of their agents, by their own consent, "
+            "to run or approve named steps of one workflow. Activation copies the agent into an agent of the "
+            "workflow's owner, which runs under the owner's account and budget. Needs agent_workflows. Off "
+            "by default. Off: a workflow that uses another person's agent is not ready and its steps and "
+            "approvals stop. Read on every call."
         ),
     ),
     Switch(

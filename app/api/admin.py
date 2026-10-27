@@ -6991,8 +6991,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "workflow_shared_agents", False),
             "hint": (
-                "Other people's agents in workflows: a person can lend an agent to approve named steps of "
-                "one workflow, and a workflow's owner can run steps with an agent shared with them. Needs "
+                "Other people's agents in workflows: a person can lend an agent to run or approve named steps "
+                "of one workflow; activation copies it into an agent of the workflow's owner. Needs "
                 "agent_workflows. OFF by default. Off: such workflows are not ready and their steps and "
                 "approvals stop. Read on every call."
             ),

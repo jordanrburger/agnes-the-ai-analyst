@@ -2084,8 +2084,8 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "AI",
         "tier": "advanced",
-        "help": "Lets a person lend an agent to approve steps of a workflow, and lets a workflow's owner use "
-        "agents shared with them. Needs Agentic workflows. Off by default.",
+        "help": "Lets a person lend an agent to run or approve steps of a workflow; the workflow's owner runs a copy "
+        "under their own account. Needs Agentic workflows. Off by default.",
     },
     "features.workflow_data_reads": {
         "label": "Data for workflow agents",

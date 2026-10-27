@@ -171,12 +171,9 @@ When a workflow uses someone else's connection, the definition names that person
 
 ### Lending an agent
 
-A workflow can name an agent that belongs to someone else, written as an agent binding with an `owner` (`cos: {agent: chief-of-staff, owner: $bindings.sender}`). With the `workflow_shared_agents` switch on there are two cases.
+A workflow can name an agent that belongs to someone else, written as an agent binding with an `owner` (`cos: {agent: chief-of-staff, owner: $bindings.sender}`) and used as a step agent (`agent: $bindings.cos`) or as an approver (`approval: agent($bindings.cos)`). The agent's owner lends it with `agnes workflow consent grant <workflow> --connection agent:chief-of-staff --operation run:<step> --operation approve:<step>`, naming the steps. By agreeing, the owner also agrees that the agent's resolved instructions are copied into runs of that workflow; if they come from an artifact, you must be allowed to hand that artifact out, not only to read it.
 
-- **As an approver** (`approval: agent($bindings.cos)`). The agent's owner lends it with `agnes workflow consent grant <workflow> --connection agent:chief-of-staff --operation approve:<step>`, naming the steps it may approve. The agent only gives an advisory check: it decides with no tools, and Agnes records who owns the agent, who runs the workflow and whose budget pays. The lend is tied to the agent's prompt and model. If its owner changes them, the approval is denied, you are told, and the workflow has to be activated again after the owner lends the changed agent. Withdrawing the consent stops the approvals the same way. Mail sent in a person's name still needs that person's own approval.
-- **As a step agent** (`agent: $bindings.analyst` on a step). No consent is needed, but the agent must be shared with the workflow's owner, and readiness is red until it is. The agent's owner is told when the workflow is activated. The step runs with the owner's rights, not the agent owner's. If the sharing ends, the step is blocked.
-
-With the switch off, such a workflow is not ready and its approvals and steps stop.
+When the workflow's owner activates it, {{ brand }} makes a copy of the agent for them. The copy runs under the workflow owner's account and budget, you cannot see its runs, and later edits to your agent do not change an activated workflow; activating again takes the new text. The agent only gives an advisory check as an approver, and mail in a person's name still needs that person's own approval. Withdrawing the consent, letting it expire or deactivating your account stops the next run, approval or action of the workflow; something already sent can still finish. With the switch off, such a workflow is not ready and its approvals and steps stop.
 
 ## Email in a person's name
 
