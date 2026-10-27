@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0408_session_events_ref_idx"
+    "0408_session_events_ref_idx",
+    "0409_usage_turn_days_model"
   ],
-  "stamp": "0409_otlp_inbox"
+  "stamp": "0410_otlp_inbox"
 }
