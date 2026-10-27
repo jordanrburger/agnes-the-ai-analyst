@@ -1530,7 +1530,7 @@ _POLICY_ROW_VERDICTS = {
 
 _POLICY_SAMPLE_SKIPPED = {
     "identity_only_policy": "the policy decides by identity only, so each persona sees all rows or none",
-    "sampling_unsupported": "this object cannot be sampled and has no DATE or TIMESTAMP column to window by",
+    "sampling_unsupported": "this object cannot be sampled and has no DATE, DATETIME or TIMESTAMP column to window by",
     "no_partitioned_window": "no date column prunes partitions, or no day with data was found",
     "window_too_expensive": "a sample window does not fit access_policies.native_preview_max_bytes after the counts",
     "window_failed": "the sample window job failed on the warehouse",

@@ -289,6 +289,12 @@ def bq_timestamp_parameter(name: str, value: Any) -> Any:
     return bigquery.ScalarQueryParameter(name, "TIMESTAMP", value)
 
 
+def bq_datetime_parameter(name: str, value: Any) -> Any:
+    from google.cloud import bigquery
+
+    return bigquery.ScalarQueryParameter(name, "DATETIME", value)
+
+
 _ROW_PARAMETER_SCALAR_TYPES = {
     "STRING": "STRING",
     "BYTES": "BYTES",

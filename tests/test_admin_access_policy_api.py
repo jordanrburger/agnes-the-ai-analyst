@@ -2390,6 +2390,7 @@ class _FakeBqClient:
         failing_groups=(),
         view=False,
         date_column=None,
+        date_type="DATE",
         partitioned=False,
         day_bytes=0,
         visible=None,
@@ -2401,6 +2402,7 @@ class _FakeBqClient:
         self.failing_groups = set(failing_groups)
         self.view = view
         self.date_column = date_column
+        self.date_type = date_type
         self.partitioned = partitioned
         self.day_bytes = day_bytes
         self.visible = visible or (lambda row, groups: row["unit"] in groups)
@@ -2413,7 +2415,12 @@ class _FakeBqClient:
     def _days(self, params):
         from app.api.access_policy_native_preview import DAY_PARAMETER
 
-        return {v["value"] for v in params[DAY_PARAMETER]["arrayValues"]}
+        if DAY_PARAMETER in params:
+            return {v["value"] for v in params[DAY_PARAMETER]["arrayValues"]}
+        return {v["value"][:10] for k, v in params.items() if k.startswith(DAY_PARAMETER) and k.endswith("_start")}
+
+    def _day_of(self, row):
+        return str(row[self.date_column])[:10]
 
     def query(self, sql, job_config=None):
         import pyarrow as pa
@@ -2425,7 +2432,8 @@ class _FakeBqClient:
         params = {p["name"]: p["parameterValue"] for p in job_config._properties["query"].get("queryParameters", [])}
         self.calls.append((sql, job_config))
         dry = bool(getattr(job_config, "dry_run", False))
-        extra = (SchemaField(self.date_column, "DATE"),) if self.date_column else ()
+        extra = (SchemaField(self.date_column, self.date_type),) if self.date_column else ()
+        windowed = any(k.startswith(DAY_PARAMETER) for k in params)
         schema = (SchemaField("id", "STRING"), SchemaField("unit", "STRING"), *extra)
         base_schema = (*schema, SchemaField("secret", "STRING"))
         groups = [v["value"] for v in params["user_groups"]["arrayValues"]] if "user_groups" in params else []
@@ -2440,9 +2448,9 @@ class _FakeBqClient:
                 return _FakeBqJob(bytes_processed=self.count_bytes)
             if "COUNT(*)" in sql:
                 return _FakeBqJob(bytes_processed=0)
-            if DAY_PARAMETER in params and self.partitioned:
+            if windowed and self.partitioned:
                 days = self._days(params)
-                hits = {str(r[self.date_column]) for r in self.rows} & days
+                hits = {self._day_of(r) for r in self.rows} & days
                 return _FakeBqJob(bytes_processed=self.day_bytes * len(hits), schema=base_schema)
             return _FakeBqJob(bytes_processed=self.full_bytes, schema=base_schema)
         self._jobs += 1
@@ -2469,9 +2477,9 @@ class _FakeBqClient:
             )
         if "COUNT(*)" in sql:
             return _FakeBqJob(table=pa.table({"f0_": [len(self.rows)]}), job_id=job_id)
-        if DAY_PARAMETER in params:
+        if windowed:
             days = self._days(params)
-            picked = [r for r in self.rows if str(r[self.date_column]) in days]
+            picked = [r for r in self.rows if self._day_of(r) in days]
             return _FakeBqJob(table=pa.Table.from_pylist(picked), bytes_processed=1024, job_id=job_id)
         return _FakeBqJob(table=pa.Table.from_pylist(self.rows), bytes_processed=1024, job_id=job_id)
 
@@ -2590,15 +2598,18 @@ class TestPolicyPreviewNativeBigQuery:
         assert "access_policies.native_preview_max_bytes" in detail
         assert not [sql for sql, cfg in client.calls if not cfg.dry_run]
 
-    def _restricted_view(self, seeded, **kwargs):
-        from datetime import UTC, datetime, timedelta
+    def _restricted_view(self, seeded, date_type="DATE", **kwargs):
+        from datetime import UTC, datetime, time, timedelta
 
         today = datetime.now(UTC).date()
         rows = [
             {"id": str(i), "unit": unit, "secret": f"s{i}", "booked_on": today - timedelta(days=offset)}
             for i, (unit, offset) in enumerate([("Finance", 1), ("Ops", 2), ("Finance", 32), ("Ops", 32)], 1)
         ]
-        client = _FakeBqClient(rows, view=True, date_column="booked_on", **kwargs)
+        if date_type == "DATETIME":
+            for r in rows:
+                r["booked_on"] = datetime.combine(r["booked_on"], time(13, 30))
+        client = _FakeBqClient(rows, view=True, date_column="booked_on", date_type=date_type, **kwargs)
         _override_bq_access(seeded, client)
         return client
 
@@ -2637,13 +2648,19 @@ class TestPolicyPreviewNativeBigQuery:
         assert single.json()["row_verdict"] == "no_rows"
         assert single.json()["base_sample_rows"] == [] and single.json()["base_sample_comparable"] is False
 
-    def test_partitioned_view_samples_random_days(self, native_bq_preview, monkeypatch):
+    @pytest.mark.parametrize("date_type", ["DATE", "DATETIME"])
+    def test_partitioned_view_samples_random_days(self, native_bq_preview, monkeypatch, date_type):
         from app.api import access_policy_native_preview as native_mod
 
         monkeypatch.setattr(native_mod, "preview_caps", lambda: (10, 20 * 2**30))
         seeded = native_bq_preview
         client = self._restricted_view(
-            seeded, full_bytes=1300 * 2**30, count_bytes=2**20, partitioned=True, day_bytes=600 * 2**20
+            seeded,
+            date_type=date_type,
+            full_bytes=1300 * 2**30,
+            count_bytes=2**20,
+            partitioned=True,
+            day_bytes=600 * 2**20,
         )
 
         resp = seeded["client"].post(
@@ -2660,12 +2677,16 @@ class TestPolicyPreviewNativeBigQuery:
         assert native["estimated_bytes"] <= 20 * 2**30
         assert body["row_verdict"] is None
         assert body["base_sample_comparable"] is True
-        assert {str(r["booked_on"]) for r in body["base_sample_rows"]} <= set(native["sample_days"])
+        assert {str(r["booked_on"])[:10] for r in body["base_sample_rows"]} <= set(native["sample_days"])
         assert all(r["unit"] == "Finance" for r in body["sample_rows"])
         window = [(sql, cfg) for sql, cfg in client.calls if not cfg.dry_run and "ORDER BY RAND()" in sql]
         assert len(window) == 1
         sql, cfg = window[0]
-        assert "`booked_on` IN UNNEST(@__agnes_sample_days)" in sql
+        if date_type == "DATE":
+            assert "`booked_on` IN UNNEST(@__agnes_sample_days)" in sql
+        else:
+            assert "`booked_on` >= @__agnes_sample_days_0_start AND `booked_on` < @__agnes_sample_days_0_end" in sql
+            assert {p.type_ for p in cfg.query_parameters} == {"DATETIME"}
         assert not any(day in sql for day in native["sample_days"])
         assert cfg.maximum_bytes_billed == 20 * 2**30
         assert sum(bool(cfg.dry_run) for _, cfg in client.calls) < 40

@@ -16,7 +16,7 @@ BASE_SAMPLE_PARAMETER = "__agnes_policy_base"
 DAY_PARAMETER = "__agnes_sample_days"
 _SAMPLE_BUDGET_DIVISOR = 16
 _MIN_SAMPLE_PERCENT = 0.01
-_DATE_COLUMN_TYPES = ("DATE", "TIMESTAMP")
+_DATE_COLUMN_TYPES = ("DATE", "DATETIME", "TIMESTAMP")
 _MAX_DATE_COLUMNS = 4
 _MAX_WINDOW_DRY_RUNS = 32
 _MAX_RANDOM_DAY_DRAWS = 8
@@ -323,20 +323,23 @@ class NativePolicyPreview:
         return _Window(sql, [], estimated, "tablesample", max_bytes_billed=max(int(full_bytes), 1), percent=percent)
 
     def _day_window_sql(self, column: Any, days: list[date]) -> tuple[str, list]:
-        from connectors.bigquery.access import bq_date_array_parameter, bq_timestamp_parameter
+        from connectors.bigquery.access import bq_date_array_parameter, bq_datetime_parameter, bq_timestamp_parameter
 
         quoted = f"`{column.name}`"
         tail = f"ORDER BY RAND() LIMIT {int(self.sample_limit)}"
-        if str(column.field_type).upper() == "DATE":
+        column_type = str(column.field_type).upper()
+        if column_type == "DATE":
             sql = f"SELECT * FROM {self.path} WHERE {quoted} IN UNNEST(@{DAY_PARAMETER}) {tail}"
             return sql, [bq_date_array_parameter(DAY_PARAMETER, days)]
+        is_timestamp = column_type == "TIMESTAMP"
+        parameter = bq_timestamp_parameter if is_timestamp else bq_datetime_parameter
         ranges = []
         params = []
         for i, day in enumerate(days):
-            start = datetime.combine(day, time.min, tzinfo=UTC)
+            start = datetime.combine(day, time.min, tzinfo=UTC if is_timestamp else None)
             ranges.append(f"({quoted} >= @{DAY_PARAMETER}_{i}_start AND {quoted} < @{DAY_PARAMETER}_{i}_end)")
-            params.append(bq_timestamp_parameter(f"{DAY_PARAMETER}_{i}_start", start))
-            params.append(bq_timestamp_parameter(f"{DAY_PARAMETER}_{i}_end", start + timedelta(days=1)))
+            params.append(parameter(f"{DAY_PARAMETER}_{i}_start", start))
+            params.append(parameter(f"{DAY_PARAMETER}_{i}_end", start + timedelta(days=1)))
         return f"SELECT * FROM {self.path} WHERE {' OR '.join(ranges)} {tail}", params
 
     def _day_window(self, schema: Any, full_bytes: int, budget: int) -> _Window:
