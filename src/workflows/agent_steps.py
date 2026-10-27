@@ -241,7 +241,9 @@ class AgentStepExecutor:
             return StepBlocked("the activation did not pin this agent's configuration")
         try:
             if current_agent_digest(agent) != pinned_digest:
-                return StepBlocked("the step's agent was edited since the workflow was activated")
+                return StepBlocked(
+                    "the step's agent or its instructions were edited since the workflow was activated; reactivate the workflow"
+                )
         except Exception:
             logger.warning("workflow step %s: the agent digest could not be computed", ctx.step_path, exc_info=True)
             return StepBlocked("the step's agent configuration could not be checked")

@@ -286,3 +286,48 @@ do:
             {"r": root},
         )
     assert agent_claims.live_refusal(claim) == agent_claims.CLAIM_CANCELLED
+
+
+def test_the_sweep_settles_an_unknown_agent_cost_after_the_cancelled_run_is_finished(svc, monkeypatch):
+    from src.repositories import workflow_budget_repo, workflow_engine_repo, workflow_runs_repo
+    from src.workflows import agent_steps
+    from src.workflows.engine import jobs
+
+    _, activation = _save(svc, AGENT_ONLY)
+    root = _root(activation)
+    marker = "wfinv1"
+    reservation = workflow_budget_repo().reserve(
+        root_run_id=root, run_id=root, invocation_id=marker, kind="step", bound_usd=Decimal("0.01")
+    )
+    assert workflow_budget_repo().mark_unknown(reservation)
+    workflow_runs_repo().request_cancel(root)
+    run_id = agent_steps.agent_run_id_for(agent_steps.marker_key(root, marker))
+    monkeypatch.setattr(
+        "src.repositories.agent_runs_repo",
+        lambda: types.SimpleNamespace(get=lambda rid: {"status": "running", "session_id": "sess1"}),
+    )
+    monkeypatch.setattr(
+        "src.repositories.llm_calls_repo", lambda: types.SimpleNamespace(session_cost_usd=lambda sid: 1.0)
+    )
+    monkeypatch.setattr("app.api.broker_agent_policy.shared_session_spend_usd", lambda sid: None)
+    jobs.run_sweep_job({})
+    assert workflow_engine_repo().reservation_state(reservation) == "unknown"
+    assert _tick_cancel(root) == "cancelled"
+    jobs.run_sweep_job({})
+    assert workflow_engine_repo().reservation_state(reservation) == "unknown"
+    monkeypatch.setattr(
+        "src.repositories.agent_runs_repo",
+        lambda: types.SimpleNamespace(
+            get=lambda rid: {"status": "cancelled", "session_id": "sess1"} if rid == run_id else None
+        ),
+    )
+    summary = jobs.run_sweep_job({})
+    assert summary["reconciled"] == 1
+    assert workflow_engine_repo().reservation_state(reservation) == "settled"
+    assert workflow_budget_repo().committed(root) == Decimal(1)
+
+
+def _tick_cancel(root):
+    from src.workflows.engine.deterministic import Scripted
+
+    return _tick(root, Scripted()).state

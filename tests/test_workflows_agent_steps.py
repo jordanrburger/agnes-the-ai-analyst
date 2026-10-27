@@ -987,3 +987,47 @@ def test_the_enforcement_before_the_tool_call_reads_the_liveness_afresh(sessions
         mcp_policy.enforce_agent_tool_policy(tool, authority)
         with pytest.raises(mcp_policy.ToolNotInActionPolicy):
             mcp_policy.enforce_agent_tool_arguments(tool, authority, {})
+
+
+def test_artifact_backed_instructions_are_part_of_the_pinned_digest(monkeypatch):
+    from src.voice import instructions
+    from src.workflows import rights
+
+    agent = {"id": "ag1", "system_prompt": "x"}
+    monkeypatch.setattr(instructions, "bound_artifact_id", lambda row: "art1")
+    state = {"sha": "A"}
+    monkeypatch.setattr(
+        instructions,
+        "resolve_agent_instructions",
+        lambda row: instructions.ResolvedInstructions("t", "art1", 1, state["sha"]),
+    )
+    pinned = rights.agent_digest(agent)
+    assert rights.agent_digest(agent) == pinned
+    state["sha"] = "B"
+    assert rights.agent_digest(agent) != pinned
+    monkeypatch.setattr(instructions, "bound_artifact_id", lambda row: None)
+    assert rights.agent_digest(agent) == rights.agent_digest({**agent})
+
+
+def test_editing_the_instruction_artifact_blocks_the_launch_until_reactivation(world, monkeypatch):
+    from src.voice import instructions
+    from src.workflows import rights
+
+    state = {"sha": "A", "text": "Text A"}
+    monkeypatch.setattr(instructions, "bound_artifact_id", lambda row: "art1")
+    monkeypatch.setattr(
+        instructions,
+        "resolve_agent_instructions",
+        lambda row: instructions.ResolvedInstructions(state["text"], "art1", 1, state["sha"]),
+    )
+    monkeypatch.setattr(agent_steps, "current_agent_digest", lambda agent: rights.agent_digest(dict(agent)))
+    pinned = rights.agent_digest(world.agent)
+    ctx = _ctx()
+    ctx.execution_snapshot["agents"]["assess"]["agent_digest"] = pinned
+    state.update(sha="B", text="Text B")
+    blocked = world.executor().run(ctx)
+    assert isinstance(blocked, StepBlocked) and "reactivate" in blocked.reason
+    ctx = _ctx()
+    ctx.execution_snapshot["agents"]["assess"]["agent_digest"] = rights.agent_digest(world.agent)
+    outcome = world.executor().run(ctx)
+    assert isinstance(outcome, StepWaiting)

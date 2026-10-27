@@ -281,6 +281,21 @@ class WorkflowEnginePgRepository:
                 .all()
             )
 
+    def roots_with_unknown_step_costs(self, limit: int = 200) -> list[str]:
+        with self._engine.connect() as conn:
+            return list(
+                conn.execute(
+                    sa.text(
+                        "SELECT DISTINCT b.root_run_id FROM workflow_budget_reservations b "
+                        "JOIN workflow_runs r ON r.id = b.root_run_id WHERE b.kind = 'step' AND b.state = 'unknown' "
+                        "AND b.invocation_id IS NOT NULL AND r.state <> ALL(CAST(:open AS VARCHAR[])) LIMIT :limit"
+                    ),
+                    {"open": list(OPEN_RUN_STATES), "limit": limit},
+                )
+                .scalars()
+                .all()
+            )
+
     def wake_job(self, idempotency_key: str) -> bool:
         with self._engine.begin() as conn:
             result = conn.execute(
