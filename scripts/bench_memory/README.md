@@ -215,6 +215,9 @@ The instance's settings are in `instance.yaml`:
   the run), because B2 sends one person's 211 turns in about two hours, and the defaults (100 messages an hour,
   $20 a day) would stop it partway.
 
+The engine runs with `RATE_LIMIT_ENABLED=false`. Its burst limit (3 messages per person every 30 seconds) stopped
+B2's first session partway on the first paid dev run (2026-10-27), because B2 sends a session's turns back to back.
+
 The first ingest provisions a pool of bench users through the real API. Each user is created by the admin,
 redeems a reset link, logs in, and mints a PAT. Its default agent is set to `memory_write_mode=auto`. Each user
 then works through items one at a time, clearing its notebook between items.

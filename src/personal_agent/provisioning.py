@@ -4,6 +4,7 @@ import logging
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
+from src.agent_instruction_history import RevisionMeta
 from src.personal_agent.audience import audience_decision, personal_agent_eligible
 from src.personal_agent.settings import feature_enabled
 
@@ -134,6 +135,7 @@ def ensure_personal_agent(user_id: str) -> dict[str, Any]:
                 memory_write_mode="off",
                 is_default=False,
                 status="ready",
+                revision=RevisionMeta(source="import"),
             )
         repo.insert(conn, user_id, agent_id)
         return repo.get_in(conn, user_id) or {}

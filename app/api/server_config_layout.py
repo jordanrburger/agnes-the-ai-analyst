@@ -1031,6 +1031,14 @@ FIELDS: dict[str, _Field] = {
         "unit": "bytes",
         "help": "The largest external change a report action may ask a reader to approve, 1024 to 262144 bytes. A larger one is refused, never shortened.",
     },
+    "artifacts.limits.max_refreshes_per_day": {
+        "label": "Refreshes per report per day",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many refreshes one report may run per day, all readers together. Every filtered run counts "
+        "as one. 0 means no cap.",
+    },
     "artifacts.limits.max_filtered_runs_per_hour": {
         "label": "Filtered runs per report per hour",
         "area": "server",
@@ -2055,6 +2063,38 @@ FIELDS: dict[str, _Field] = {
         "help": "Pages that explain what Agnes can do and what is new, reached from the Help menu. Off by default.",
         "control": "toggle",
     },
+    "features.workflow_email_send": {
+        "label": "Workflow email",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets a workflow send an email from the instance's mail relay in a named person's name, after that "
+        "person approves the exact text. Needs agentic workflows and a configured mail relay. Off by default.",
+    },
+    "features.agent_workflows": {
+        "label": "Agentic workflows",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets people write, validate and list workflows: processes in a declarative language stored as "
+        "Artifacts. Needs Artifacts. Off by default.",
+    },
+    "features.workflow_data_reads": {
+        "label": "Data for workflow agents",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets workflows read a fixed query over catalog tables and search a collection, and hand the "
+        "result to an agent step. Needs agentic workflows. Off by default.",
+    },
+    "features.workflow_jira_actions": {
+        "label": "Workflow Jira action",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets workflows create Jira issues through the Atlassian connection, in a project and issue type "
+        "fixed by the workflow. Needs agentic workflows. Off by default.",
+    },
     "features.desktop_app_download": {
         "label": "macOS app download",
         "area": "look",
@@ -2062,6 +2102,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets signed-in people download the Agnes app for macOS that ships with this server, from How it works "
         "and with agnes desktop download. Off by default.",
+        "control": "toggle",
+    },
+    "features.marketplace_manifest_dir": {
+        "label": "Marketplace manifest folder",
+        "area": "knowledge",
+        "group": "Marketplace & Store",
+        "tier": "advanced",
+        "help": "Lets a registered marketplace read its manifest from a folder of its repository instead of "
+        "the root, set with agnes admin marketplace set-manifest-dir. Off by default.",
         "control": "toggle",
     },
     "features.knowledge_digests_enabled": {
@@ -2143,6 +2192,41 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows Report a problem in the menus, along with the My reports "
         "and admin issues pages. Off by default. Also needs a support "
         "channel set up.",
+    },
+    "features.data_app_discuss_chat_enabled": {
+        "label": "Show Discuss in Agnes on data apps",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Shows the Discuss in Agnes menu item on a data app's detail page, "
+        "opening a chat seeded with that app. Off by default.",
+    },
+    "features.review_status_column": {
+        "label": "Review list worked out for each reviewer",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The Review list shows one Status per proposal, the next step for the person viewing, and lists "
+        "what they can decide now first. Off by default: separate Check and Next step columns, newest first.",
+        "control": "toggle",
+    },
+    "features.admin_queue_skips_linked_reports": {
+        "label": "Leave reports sent to the support tracker out of Needs you",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "A report that reached the support tracker is handled there, so it no longer waits in the "
+        "admins' Needs you or the Admin count. Clearing its tracker link brings it back. Off by default.",
+        "control": "toggle",
+    },
+    "features.issue_reply_follow_up": {
+        "label": "Open a follow-up ticket on a reply to a closed report",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "A reply on a report whose support ticket was closed opens a follow-up ticket instead "
+        "of being refused. Off by default. Turn it on only once the support intake answers rebind.",
+        "control": "toggle",
     },
     "features.maintainer_ops": {
         "label": "Maintainer operating numbers",
@@ -2387,6 +2471,24 @@ FIELDS: dict[str, _Field] = {
         "the Telemetry page, and shows each person when their telemetry last arrived.",
         "control": "toggle",
     },
+    "features.telemetry_health": {
+        "label": "Show session telemetry health",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Adds the Telemetry health page: whether the receiver refused requests, how close it is to "
+        "its limit, how far the reports are behind and who is covered. The receiver counts either way.",
+        "control": "toggle",
+    },
+    "features.session_projection_incremental": {
+        "label": "Project long telemetry sessions incrementally",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Builds the usage rows of a live Claude Code or Codex session from its last few minutes instead "
+        "of the whole session on every batch, with the same result. Each projection job names the path it took.",
+        "control": "toggle",
+    },
     "features.directory": {
         "label": "Directory",
         "area": "privacy",
@@ -2394,6 +2496,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets admins import where people sit in the company, and lets everyone read one "
         "person's card or one unit from the CLI and MCP. Off, the leaderboard takes its teams from groups.",
+        "control": "toggle",
+    },
+    "features.open_counts": {
+        "label": "Count opens of artifacts and apps",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Counts how many times and by how many people every artifact and app was opened, and shows "
+        "the numbers to everyone who can see the item. Names are shown only where the owner turned tracking on.",
         "control": "toggle",
     },
     "features.telemetry_session_download": {
@@ -2681,6 +2792,14 @@ FIELDS: dict[str, _Field] = {
         "control": "chips",
         "essential": 2,
     },
+    "auth.max_rescope_ancestors": {
+        "label": "Admin CLI token rescope limit",
+        "area": "access",
+        "group": "Sign-in",
+        "tier": "advanced",
+        "help": "How many times in a row (0-32) a token from `agnes init --as-admin` can be rescoped again "
+        "before the server refuses and the person has to sign in with `agnes auth login`. Default 8.",
+    },
     "auth.keboola.stack_url": {
         "label": "Keboola address for sign-in",
         "area": "access",
@@ -2799,6 +2918,33 @@ FIELDS: dict[str, _Field] = {
         "re-analyzes past history once when turned on.",
         "control": "toggle",
         "essential": 28,
+    },
+    "features.memory_curator_tools": {
+        "label": "Curator review tools",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Curators get an Inbox item per domain they curate, Improvement in the main navigation, their "
+        "domains' open questions read-only, and can co-sign proposals that name two domains. Off by default.",
+        "control": "toggle",
+    },
+    "features.improvement_five_tabs": {
+        "label": "Show Improvement in five tabs",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Conflicts becomes a view of Review, and Loop health and Impact become one Health & impact "
+        "page. Off by default: the seven tabs.",
+        "control": "toggle",
+    },
+    "features.improvement_review_counts": {
+        "label": "Review filters and counts cover every proposal",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The Review page filters and counts every proposal on the server, not only the loaded page, and "
+        "the Review tab, Overview, Inbox and Improvement badge show the same waiting number.",
+        "control": "toggle",
     },
     "memory.rules_budget_tokens": {
         "label": "Memory budget per conversation",
@@ -3014,6 +3160,42 @@ FIELDS: dict[str, _Field] = {
         "help": "Which engine runs chat conversations: the built-in agent or Docker. Needs a "
         "restart. Only shows if already set.",
     },
+    "access_policies.native_preview_enabled": {
+        "label": "Preview policies on BigQuery",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "Previews of a policy on a BigQuery table that stays in the warehouse run on "
+        "BigQuery itself, within the two limits below, instead of reading the table through "
+        "the server.",
+        "control": "toggle",
+    },
+    "access_policies.native_preview_max_personas": {
+        "label": "Personas per native preview",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "Most personas one preview on BigQuery may run, one count query each. Default 10.",
+    },
+    "access_policies.native_preview_max_bytes": {
+        "label": "Native preview size cap",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "unit": "GiB",
+        "display_scale": 1073741824,
+        "help": "Most data one preview on BigQuery may process, estimated before it runs. "
+        "Default 10 GiB; 0 removes the cap.",
+    },
+    "features.access_policy_remote_surfaces": {
+        "label": "Apply policies to previews and snapshots of live tables",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "Preview data and snapshot create apply a table's access policy on a live BigQuery or "
+        "Databricks table instead of refusing it, and a snapshot estimate prices the filtered statement.",
+        "control": "toggle",
+    },
     "access_policies.max_bytes_per_auto_snapshot": {
         "label": "Auto-snapshot size cap",
         "area": "access",
@@ -3172,8 +3354,19 @@ FIELDS: dict[str, _Field] = {
             "anthropic": ["Anthropic", "Claude models, direct"],
             "vertex": ["Google Cloud (Vertex AI)", "Claude through your Google Cloud account"],
             "openai_compat": ["Other compatible service", "A gateway that speaks the OpenAI format"],
+            "google": ["Google Gemini", "Gemini models with the AI key"],
+            "openai": ["OpenAI", "GPT models with the AI key"],
         },
         "essential": 4,
+    },
+    "features.inprocess_llm_runtime_enabled": {
+        "label": "Run AI calls on any provider",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Runs the server's own AI calls and the personal agent on one runtime inside Agnes, and adds Google "
+        "Gemini and OpenAI as AI companies. Chat is unchanged. Off by default.",
+        "control": "toggle",
     },
     "ai.model": {
         "label": "AI model",
@@ -3365,6 +3558,15 @@ FIELDS: dict[str, _Field] = {
         "shortened, with a note saying so, before the chat model sees it.",
         "control": "toggle",
     },
+    "features.agent_instruction_history": {
+        "label": "Instruction history",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "An agent's owner sees every earlier version of the agent's instructions and can restore one. "
+        "Versions are recorded whether this is on or off.",
+        "control": "toggle",
+    },
     "features.agent_artifact_reach": {
         "label": "Agents reach their owner's artifacts",
         "area": "ai",
@@ -3406,9 +3608,21 @@ FIELDS: dict[str, _Field] = {
         "area": "access",
         "group": "Access policies",
         "tier": "advanced",
-        "help": "Everyone who can open the Agnes Usage tables sees all people's sessions (when each started and "
-        "ended, activity counts, model and tokens), not only their own, except sessions marked private. Tool use, "
-        "per-turn tokens, LLM costs, the audit log, issue reports and conversations stay private.",
+        "help": "Adds a table of everyone's sessions (agnes_sessions_everyone: when each started and ended, "
+        "activity counts, model and tokens) for everyone who can open the Agnes Usage tables, except sessions "
+        "marked private. Their own sessions table, tool use, per-turn tokens, LLM costs, the audit log, issue "
+        "reports and conversations stay private.",
+        "control": "toggle",
+    },
+    "features.admin_pause_covers_reads": {
+        "label": "Paused admin mode also applies to reads",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "An admin who paused admin mode is filtered by table access policies like an analyst and reads "
+        "the usage tables, hidden data packages and other people's collections only as their groups allow, and "
+        "sees only the tables and plugins their groups reach, until they resume. Commands signed in with a "
+        "token stay admins.",
         "control": "toggle",
     },
     "features.artifact_web_editor": {
@@ -4206,6 +4420,38 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "How long a stop may spend closing the run's sandbox before it is retried later.",
     },
+    "workflows.approval_ttl_hours": {
+        "label": "Workflow approvals stay open for",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "How long a workflow approval waits for an answer before it expires. An expired approval never approves.",
+    },
+    "workflows.email_reply_address_template": {
+        "label": "Workflow email reply address",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "Where replies to workflow emails arrive, with {token} where the per-email token goes, such as "
+        "agnes-replies+{token}@example.com. Empty means replies are not collected.",
+    },
+    "workflows.email_trusted_authserv_id": {
+        "label": "Trusted mail server id for replies",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "The server id in Authentication-Results that vouches for a reply's sender domain. A reply is "
+        "accepted only with a DMARC pass from this server.",
+    },
+    "workflows.approver_budget_usd": {
+        "label": "Most one approver check may cost",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "unit": "US dollars",
+        "help": "The ceiling for one approver-agent check of a workflow action. A longer action is denied unchecked.",
+    },
     "agent_runtime.file_link_ttl_s": {
         "label": "Agent file links work for",
         "area": "ai",
@@ -4260,6 +4506,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Keep one piece of knowledge in one proposal: combine a caveat into the open proposal on the same "
         "task, and let reviewers merge two waiting proposals of one domain.",
+        "control": "toggle",
+    },
+    "features.memory_decision_effects": {
+        "label": "Show what memory decisions do",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The approve dialog shows who an item will reach and what it retires, edited text is approved "
+        "as Approve without checks, and retired items say who retired them and why. Off by default.",
         "control": "toggle",
     },
     "corporate_memory_v2.check_daily_budget_usd": {

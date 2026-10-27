@@ -69,9 +69,9 @@ CI equivalents: `ci.yml` (unit+parity, every PR), `e2e-nightly.yml`
 1. **Stale venv first.** A burst of `ModuleNotFoundError` / import-time
    failures (a `No module named …` for something in the project's
    dependencies) almost always means the venv predates a dependency
-   change — with the venv activated, `uv pip install
-   ".[dev,server,extraction,session-analysis]"` and re-run before reading a
-   single traceback.
+   change — `uv sync --frozen --extra dev --extra server --extra extraction
+   --extra session-analysis` (syncs `.venv` to `uv.lock`) and re-run before
+   reading a single traceback.
 2. **Reproduce on clean `main`** (a detached worktree at `origin/main` —
    never a bare `git stash`) before blaming the diff.
 3. **One failing test ≠ one bug.** Group failures by first divergent frame;

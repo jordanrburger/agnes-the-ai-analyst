@@ -1242,6 +1242,12 @@ def get_artifacts_apps_merged_enabled() -> bool:
     return bool(switch_value("artifacts_apps_merged"))
 
 
+def get_data_app_discuss_chat_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("data_app_discuss_chat"))
+
+
 def get_plugins_destination_enabled() -> bool:
     from app.switches import switch_value
 
@@ -1348,6 +1354,18 @@ def get_onboarding_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("onboarding"))
+
+
+def get_agent_workflows_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("agent_workflows"))
+
+
+def get_workflow_jira_actions_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("workflow_jira_actions"))
 
 
 def get_agnes_features_enabled() -> bool:
@@ -2651,7 +2669,7 @@ def get_auth_config() -> dict:
 # config/instance.yaml.example so downstream spec-builders (which read
 # ``default_sleep_mode``/``default_mem_limit``/… by key) don't KeyError.
 _DATA_APPS_ENV_DEFAULTS = {
-    "runtime_image": "keboolapublic.azurecr.io/data-app-python-js:1.6.2_python-3.13_node-24",
+    "runtime_image": "keboolapublic.azurecr.io/data-app-python-js:1.6.5_python-3.13_node-24",
     "subdomain_base": "",
     # Serve hosted apps on the main origin (same origin as `/api`)? Off by
     # default — see `app/api/data_apps.py::_CONFIG_DEFAULTS`. Resolution

@@ -770,6 +770,68 @@ _ARTIFACT_COMPANION = ChatProfile(
     ),
 )
 
+DATA_APP_DISCUSS_SLUG = "data-app-discuss"
+
+_DATA_APP_DISCUSS = ChatProfile(
+    slug=DATA_APP_DISCUSS_SLUG,
+    claude_md=(
+        "# Discussing a data app\n\n"
+        "This conversation is about one hosted data app — which one is named "
+        "under **Session context** below. You have the analyst's ordinary "
+        "tools (catalog, query, semantic layer) plus the data app ones "
+        "described here.\n\n"
+        "Rules:\n"
+        "- Start by reading the app with `data_app_get` — its state, URL, "
+        "description and declared data packages.\n"
+        "- To build or change it: `data_app_create_draft` cuts an iteration "
+        'branch, then `data_app_deploy(draft_slug, mode="dev")` deploys '
+        "that draft; `agnes_data_app_preview(slug)` opens or refreshes the "
+        "in-chat preview pane so the user sees it without leaving this "
+        "conversation. `data_app_deploy(slug)` with no `mode` promotes prod "
+        "to the latest commit — call it only after the user explicitly "
+        "approves publishing, never on your own.\n"
+        "- `data_app_logs` and `data_app_set_description` are there once "
+        "something needs debugging or a description pinned; use them when "
+        "asked, not by default.\n"
+        "- Never change this app's sharing or visibility from this "
+        "conversation unless the user explicitly asks for it.\n"
+    ),
+    skill_name="agnes-data-app-discuss",
+    skill_body=(
+        "---\n"
+        "name: agnes-data-app-discuss\n"
+        "description: How to read and build on one Agnes hosted data app — "
+        "the draft, dev-preview and publish tool chain.\n"
+        "---\n\n"
+        "# Discussing a data app in Agnes\n\n"
+        "A hosted data app is a small web app Agnes serves next to the data, "
+        "with its own git repo, owner, sharing and (optionally) declared "
+        "data packages.\n\n"
+        "## Reading\n"
+        "- `data_app_get(slug)` — state, URL, description, data package ids, "
+        "drafts.\n"
+        "- `data_app_logs(slug)` — the runner's last log lines, once "
+        "something needs debugging.\n\n"
+        "## Building (owner or Admin only — enforced server-side)\n"
+        "1. `data_app_create_draft(slug, branch)` — an iteration branch off "
+        "the prod app, as its own draft slug.\n"
+        "2. Push the change to the draft's branch, then "
+        '`data_app_deploy(draft_slug, mode="dev")` to deploy it.\n'
+        "3. `agnes_data_app_preview(slug)` — opens or refreshes the in-chat "
+        "preview pane for the app the user is looking at (the draft or the "
+        "prod slug, whichever is live).\n"
+        "4. Only once the user explicitly approves publishing: "
+        "`data_app_deploy(slug)` with no `mode` promotes prod to the "
+        "tracked branch's latest commit. Never call this unasked.\n\n"
+        "## Other tools\n"
+        "- `data_app_set_description(slug, description)` — pin a "
+        "description.\n"
+        "- `data_app_share_get(slug)` / `data_app_share(slug, groups=...)` "
+        "— read or change who the app is shared with; confirm the audience "
+        "with the user before changing it.\n"
+    ),
+)
+
 #: The `/agents` builder's conversation runs on the chat engine under this
 #: profile. Unlike the Studio profiles above it takes PER-SESSION context —
 #: which agent is being edited, its unsaved draft, what the owner can ground
@@ -830,7 +892,15 @@ _AGENT_BUILDER = ChatProfile(
         "click, which page to open or which draft to start — the owner is "
         "already in the builder, the panel beside this conversation IS the "
         "agent named in the session context, and the tool below is how it "
-        "changes. Their other agents are not yours to edit or to point at.\n\n"
+        "changes. Their other agents are not yours to edit or to point at.\n"
+        "- One exception to that rule: if the owner asks to connect or add a "
+        "service (Slack, Google, a CRM) to the agent, say plainly that you "
+        "cannot attach connections from this chat. The one way is the "
+        'Configuration panel on the right: Capabilities, then "Add a plugin, '
+        'skill or connection". If the service is not in that list, an admin '
+        "has to set it up first. If it is listed but needs a sign-in, they "
+        "sign in from there. Never name any other page or menu for this, and "
+        "never send them to a collection to connect a service.\n\n"
         "## How the configuration gets set — the ONLY output channel\n"
         "The owner is looking at a configuration panel next to this "
         "conversation. To change it, CALL the `agent_builder_propose` tool "
@@ -913,6 +983,7 @@ _PROFILES: dict[str, ChatProfile] = {
     _SEMANTIC_MODEL_BUILDER.slug: _SEMANTIC_MODEL_BUILDER,
     _ARTIFACT_DISCUSS.slug: _ARTIFACT_DISCUSS,
     _ARTIFACT_COMPANION.slug: _ARTIFACT_COMPANION,
+    _DATA_APP_DISCUSS.slug: _DATA_APP_DISCUSS,
 }
 
 

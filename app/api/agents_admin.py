@@ -51,15 +51,26 @@ from app.auth.jwt import create_access_token
 from app.auth.super_admin import admin_reaches_item
 from app.auth_context import AuthContext, build_auth_context
 from app.chat.agent_display import initials as agent_initials
+from app.chat.tool_runtime import (
+    RUNTIME_SANDBOX,
+    RUNTIME_TOOLS,
+    RUNTIMES,
+    effective_runtime,
+    stored_runtime,
+    tools_runtime_available,
+)
 from app.resource_types import ResourceType
 from app.services.agent_activity import RunStates
 from app.services.agent_attention_notify import resolve_schedule_attention
 from app.services.journey import mark_journey
 from app.services.library_sharing import withdraw_pending_shares
+from src.agent_instruction_history import RevisionMeta
 from src.agent_tool_preflight import run_start_toolset, tools_unavailable_to_caller
+from src.audit_helpers import log_safe
 from src.corporate_memory.explicit_capture import SuggestRefused, suggest_memory_note
 from src.corporate_memory.notebook import notebook_reader, notebook_scope
 from src.corporate_memory.scope import MemoryReader
+from src.corporate_memory.scope_moves import ScopeMoveRefused, move
 from src.memory_note_flags import note_flags
 from src.object_store import object_store
 from src.product_events import emit as product_events
@@ -131,6 +142,7 @@ _ITEM_TYPES = frozenset(
 _SCOPE_MODE_VALUES = frozenset({"all", "selected"})
 _MEMORY_WRITE_MODE_VALUES = frozenset({"off", "propose", "auto"})
 _GRAPH_MODE_VALUES = frozenset({"all", "none"})
+_RUNTIME_VALUES = frozenset(RUNTIMES)
 
 # Mirrors `src.repositories.agents._UPDATABLE` minus `slug` (immutable via
 # this API — see `update_agent`; the draft-slug-follow rule still writes it
@@ -148,6 +160,7 @@ _UPDATABLE_FIELDS = frozenset(
         "memory_mode",
         "memory_write_mode",
         "graph_mode",
+        "runtime",
         # Builder-shape projections (Task C1.1) — the same superset columns
         # the retired `/agents` builder router (`app/api/agents.py`, deleted
         # in Task C1.2) used to write.
@@ -196,6 +209,7 @@ class CreateAgentRequest(BaseModel):
     sign_in_modes: dict[str, str] | None = None
     action_policy: dict[str, dict[str, Any]] | None = None
     graph_mode: str | None = None
+    runtime: str | None = None
 
 
 class UpdateAgentRequest(BaseModel):
@@ -213,6 +227,7 @@ class UpdateAgentRequest(BaseModel):
     memory_mode: str | None = None
     memory_write_mode: str | None = None
     graph_mode: str | None = None
+    runtime: str | None = None
     sign_in_modes: dict[str, str] | None = None
     action_policy: dict[str, dict[str, Any]] | None = None
     # --- Builder-shape projections (Task C1.1), see CreateAgentRequest.
@@ -548,6 +563,8 @@ def _serialize(
             out[key] = str(out[key])
     out["instructions"] = out.get("system_prompt") or ""
     out["graph_mode"] = out.get("graph_mode") or "all"
+    out["runtime"] = stored_runtime(out)
+    out["effective_runtime"] = effective_runtime(out)
     out.pop("memory_auto_notice_at", None)
     if out.get("is_default") and use_pg():
         from app.chat.user_memory import write_mode_of
@@ -759,6 +776,22 @@ def _validate_mode_values(updates: dict[str, Any]) -> None:
             400,
             "invalid_mode",
             f"graph_mode must be one of {sorted(_GRAPH_MODE_VALUES)}, got '{graph_mode}'",
+        )
+
+
+def _validate_runtime(runtime: str | None, current: str | None) -> None:
+    if runtime is None:
+        return
+    if runtime not in _RUNTIME_VALUES:
+        raise _err(400, "invalid_mode", f"runtime must be one of {sorted(_RUNTIME_VALUES)}, got '{runtime}'")
+    if runtime == RUNTIME_TOOLS and current != RUNTIME_TOOLS and not tools_runtime_available():
+        if not use_pg():
+            raise RequiresPostgresBackend("agents.runtime")
+        raise _err(
+            409,
+            "tools_runtime_unavailable",
+            "the tools runtime needs the in-process LLM runtime (switch inprocess_llm_runtime); "
+            "this agent keeps running in a sandbox",
         )
 
 
@@ -1055,6 +1088,8 @@ async def create_agent(
     action_policy = _validated_action_policy(payload.action_policy)
     graph_mode = payload.graph_mode or "all"
     _validate_mode_values({"graph_mode": graph_mode})
+    runtime = RUNTIME_SANDBOX if payload.runtime is None else payload.runtime
+    _validate_runtime(runtime, None)
 
     from app.agent_avatar import new_agent_id
 
@@ -1079,6 +1114,7 @@ async def create_agent(
                 tables_mode="selected",
                 memory_mode="selected",
                 graph_mode=graph_mode,
+                runtime=runtime,
                 status=status,
                 role=_field("role", payload.role, ""),
                 tone=_field("tone", payload.tone, "concise"),
@@ -1086,6 +1122,7 @@ async def create_agent(
                 knowledge=json.dumps(payload.knowledge) if payload.knowledge is not None else None,
                 plugins=json.dumps(payload.plugins) if payload.plugins is not None else None,
                 surfaces=json.dumps(payload.surfaces) if payload.surfaces is not None else None,
+                revision=RevisionMeta(by=user["id"]),
             )
             break
         except (duckdb.ConstraintException, duckdb.TransactionException, sa_exc.IntegrityError):
@@ -1344,7 +1381,8 @@ def _agent_rows_in_request(user: dict, runnable: bool, index_only: bool = False)
             [
                 r
                 for r in rows
-                if r.get("owner_user_id") == uid or (caller_is_admin and admin_reaches_item(r.get("owner_user_id"), uid))
+                if r.get("owner_user_id") == uid
+                or (caller_is_admin and admin_reaches_item(r.get("owner_user_id"), uid))
             ],
             scope_by_agent,
         )
@@ -1942,6 +1980,9 @@ async def update_agent(
         raise _err(400, "invalid_field", f"cannot update field(s): {sorted(bad)}")
 
     _validate_mode_values(updates)
+    if "runtime" in updates and updates["runtime"] is None:
+        raise _err(400, "invalid_mode", f"runtime must be one of {sorted(_RUNTIME_VALUES)}, got null")
+    _validate_runtime(updates.get("runtime"), stored_runtime(before))
     if "name" in updates and updates["name"] != before.get("name"):
         updates["name"] = _validated_agent_name(updates["name"])
     if "description" in updates and updates["description"] != before.get("description"):
@@ -2033,7 +2074,7 @@ async def update_agent(
         )
 
     if updates:
-        agents_repo().update(agent_id, **updates)
+        agents_repo().update(agent_id, revision=RevisionMeta(by=user["id"]), **updates)
         _audit(user["id"], "agent.update", agent_id, {"fields": sorted(updates)})
         if updates.get("memory_write_mode") and before.get("is_default") and use_pg():
             from app.chat.user_memory import set_personal_mode
@@ -2216,7 +2257,7 @@ def _plugin_visible(plugin_id: str, user: dict, conn: duckdb.DuckDBPyConnection)
 
 class DroppedKind(BaseModel):
     type: str = Field(
-        description="What was left out: data_package, memory_domain, collection, connection, skill, or missing (attached but no longer exists)."
+        description="What was left out: data_package, memory_domain, collection, table, connection, skill, or missing (attached but no longer exists)."
     )
     count: int
 
@@ -2289,6 +2330,12 @@ async def duplicate_agent(
             kept_connections.append(connection_id)
         else:
             _leave_out("connection")
+    kept_tables: list[str] = []
+    for table_id in dict.fromkeys(r["item_id"] for r in scope if r["item_type"] == "table"):
+        if first_inaccessible_data_item(user["id"], [("table", table_id)]) is None:
+            kept_tables.append(table_id)
+        else:
+            _leave_out("table")
 
     is_owner = row["owner_user_id"] == user["id"]
     status = "draft" if is_owner and row.get("status") == "draft" else "ready"
@@ -2308,6 +2355,7 @@ async def duplicate_agent(
             tone=row.get("tone"),
             greeting=row.get("greeting"),
             graph_mode=row.get("graph_mode"),
+            runtime=effective_runtime(row),
             knowledge=kept_knowledge,
             plugins=kept_plugins,
             connections=kept_connections,
@@ -2316,6 +2364,9 @@ async def duplicate_agent(
         user=user,
         conn=conn,
     )
+    if kept_tables:
+        copy_scope = [(r["item_type"], r["item_id"]) for r in agents_repo().get_scope(created["id"])]
+        agents_repo().set_scope(created["id"], copy_scope + [("table", t) for t in kept_tables], granted_by=user["id"])
     _audit(user["id"], "agent.duplicate", created["id"], {"source_agent_id": agent_id, "dropped": dropped})
     return DuplicatedAgentOut(
         id=created["id"],
@@ -2775,6 +2826,26 @@ _SUGGEST_REFUSALS = {
 }
 
 
+_SCOPE_MOVE_REFUSALS = {
+    "memory_not_shareable": "Only an agent's notes can be shared with its callers; a note about you stays yours",
+    "repository_derived_note": "A note from your knowledge repository stays with you; it cannot be shared",
+    "private_source_note": "This note's source is private, or can't be confirmed as not private, so it stays with you",
+}
+
+
+def _scope_move_refused(
+    actor: str, action: str, memory_id: str, agent_id: str, exc: ScopeMoveRefused
+) -> HTTPException:
+    log_safe(
+        user_id=actor,
+        action=f"agent.memory.{action}",
+        resource=f"agent:{memory_id}",
+        params={"agent_id": agent_id},
+        result=f"denied:{exc.code}",
+    )
+    return _err(exc.status, exc.code, _SCOPE_MOVE_REFUSALS[exc.code])
+
+
 class MemoryActionRequest(BaseModel):
     action: str
     content: str | None = None
@@ -3058,7 +3129,10 @@ async def update_agent_memory(
         if not repo.restore(memory_id, reader=reader):
             raise _err(409, "memory_superseded", "A newer note replaced this one; edit that note instead")
     elif payload.action in ("share", "unshare"):
-        repo.set_shared(memory_id, payload.action == "share", reader=reader)
+        try:
+            move(memory_id, "share" if payload.action == "share" else "unshare", reader=reader)
+        except ScopeMoveRefused as exc:
+            raise _scope_move_refused(user["id"], payload.action, memory_id, agent_id, exc) from exc
     elif payload.action == "suggest":
         from app.api.agent_memory import current_memory_config
 
@@ -3067,6 +3141,10 @@ async def update_agent_memory(
                 note=target, user_id=user["id"], content=payload.content, cfg=current_memory_config()
             )
         except SuggestRefused as exc:
+            if exc.code in _SCOPE_MOVE_REFUSALS:
+                raise _scope_move_refused(
+                    user["id"], payload.action, memory_id, agent_id, ScopeMoveRefused(exc.status_code, exc.code)
+                ) from exc
             raise _err(exc.status_code, exc.code, _SUGGEST_REFUSALS[exc.code]) from exc
         audit_params["signal_id"] = signal["id"]
         if payload.content is not None:

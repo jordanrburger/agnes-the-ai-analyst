@@ -96,7 +96,9 @@ def submissions_retry(
     """Re-queue the LLM review of a submission (admin only).
 
     Eligible: review_error, blocked_llm, pending_llm, unpublished. Refused with
-    409 review_in_flight while a review is already running.
+    409 review_in_flight while a review is already running, and with 409
+    review_would_serve_blocked_bundle when the blocked verdict is what keeps a
+    Private item's live bundle from being served.
     """
     try:
         body = api_post_json(f"/api/admin/store/submissions/{submission_id}/retry", {})
@@ -118,8 +120,9 @@ def submissions_override(
 ):
     """Force-publish a blocked submission (admin only).
 
-    An override always publishes the submission and notifies the submitter;
-    there is no way to override without publishing.
+    An override publishes the submission and notifies the submitter; there is
+    no way to override without publishing. An item its owner kept Private is
+    approved but stays Private.
     """
     try:
         body = api_post_json(

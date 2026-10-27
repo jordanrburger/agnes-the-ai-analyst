@@ -126,17 +126,6 @@ function isBlankParagraph(node: PmNode): boolean {
   return blank
 }
 
-const SUMMARY_MARKS: ReadonlySet<string> = new Set(['bold', 'italic'])
-
-function plainSummary(paragraph: PmNode): boolean {
-  let plain = true
-  paragraph.forEach((child) => {
-    if (!child.isText || child.marks.some((mark) => !SUMMARY_MARKS.has(mark.type.name)))
-      plain = false
-  })
-  return plain
-}
-
 export function summaryPosition(doc: PmNode, mode: EditorMode = 'document'): number {
   const isRule = (i: number) => doc.child(i).type.name === 'horizontalRule'
   let leading = 0
@@ -152,35 +141,6 @@ export function summaryPosition(doc: PmNode, mode: EditorMode = 'document'): num
   let position = 0
   for (let i = 0; i < index; i += 1) position += doc.child(i).nodeSize
   return position
-}
-
-export function insertSummary(
-  editor: Editor,
-  position: number,
-  markdown: string,
-  extensions: () => AnyExtension[],
-  mode: EditorMode = 'document',
-): ApplyResult {
-  if (editor.isDestroyed || !editor.isEditable) return 'refused'
-  const { doc, schema } = editor.state
-  if (position !== summaryPosition(doc, mode)) return 'refused'
-  const text = markdown.replace(/\r\n/g, '\n')
-  if (!text.trim() || findRefusal(text) !== null) return 'refused'
-  const manager = editor.markdown
-  if (!manager) return 'refused'
-  try {
-    const parsed = PmNode.fromJSON(schema, manager.parse(text))
-    if (parsed.childCount !== 1 || parsed.firstChild?.type.name !== 'paragraph') return 'refused'
-    if (!plainSummary(parsed.firstChild)) return 'refused'
-    const tr = editor.state.tr.insert(position, parsed.content)
-    if (!tr.docChanged) return 'refused'
-    tr.doc.check()
-    if (!candidateHolds(tr.doc, extensions)) return 'refused'
-    commit(editor, tr)
-    return 'applied'
-  } catch {
-    return 'refused'
-  }
 }
 
 function withoutAutolinks(node: JSONContent, source: string): JSONContent {
@@ -201,23 +161,25 @@ function withoutAutolinks(node: JSONContent, source: string): JSONContent {
   return clean(node)
 }
 
-export function insertMarkdown(
+function insertParsed(
   editor: Editor,
   position: number,
   markdown: string,
   extensions: () => AnyExtension[],
+  accepts: (doc: PmNode) => boolean,
+  replaceBlank: boolean,
 ): ApplyResult {
   if (editor.isDestroyed || !editor.isEditable) return 'refused'
   const { doc, schema } = editor.state
   const text = markdown.replace(/\r\n/g, '\n')
   if (!text.trim() || findRefusal(text) !== null) return 'refused'
-  if (position !== doc.content.size && !topLevelStarts(doc).includes(position)) return 'refused'
+  if (!accepts(doc)) return 'refused'
   const manager = editor.markdown
   if (!manager) return 'refused'
   try {
     const parsed = PmNode.fromJSON(schema, withoutAutolinks(manager.parse(text), text))
     if (parsed.childCount === 0) return 'refused'
-    const blankOnly = doc.childCount === 1 && isBlankParagraph(doc.child(0))
+    const blankOnly = replaceBlank && doc.childCount === 1 && isBlankParagraph(doc.child(0))
     const tr = blankOnly
       ? editor.state.tr.replaceWith(0, doc.content.size, parsed.content)
       : editor.state.tr.insert(position, parsed.content)
@@ -229,6 +191,39 @@ export function insertMarkdown(
   } catch {
     return 'refused'
   }
+}
+
+export function insertSummary(
+  editor: Editor,
+  position: number,
+  markdown: string,
+  extensions: () => AnyExtension[],
+  mode: EditorMode = 'document',
+): ApplyResult {
+  return insertParsed(
+    editor,
+    position,
+    markdown,
+    extensions,
+    (doc) => position === summaryPosition(doc, mode),
+    false,
+  )
+}
+
+export function insertMarkdown(
+  editor: Editor,
+  position: number,
+  markdown: string,
+  extensions: () => AnyExtension[],
+): ApplyResult {
+  return insertParsed(
+    editor,
+    position,
+    markdown,
+    extensions,
+    (doc) => position === doc.content.size || topLevelStarts(doc).includes(position),
+    true,
+  )
 }
 
 export function insertDiagram(

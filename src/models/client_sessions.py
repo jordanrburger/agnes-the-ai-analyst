@@ -7,6 +7,7 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
+    ForeignKey,
     Identity,
     Index,
     Integer,
@@ -45,13 +46,33 @@ class ClientSession(Base):
     events: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     projected_revision: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     os_type: Mapped[str | None] = mapped_column(String, nullable=True)
+    folder: Mapped[str | None] = mapped_column(String, nullable=True)
     last_telemetry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    projection_dirty_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    projection_full: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
 
     __table_args__ = (
         UniqueConstraint("client", "client_session_id", name="uq_client_sessions_client_session"),
         Index("ix_client_sessions_owner_last", "owner_user_id", "last_received_at"),
         Index("ix_client_sessions_identity", "identity_id"),
     )
+
+
+class ClientSessionProjection(Base):
+    __tablename__ = "client_session_projections"
+
+    session_id: Mapped[str] = mapped_column(
+        String, ForeignKey("client_sessions.id", ondelete="CASCADE"), primary_key=True
+    )
+    revision: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    checkpoint_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    session_file: Mapped[str] = mapped_column(String, nullable=False)
+    owner_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    username: Mapped[str | None] = mapped_column(String, nullable=True)
+    processor_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    lookup_fingerprint: Mapped[str] = mapped_column(String, nullable=False)
+    state: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
 
 class ClientSessionEvent(Base):
@@ -80,6 +101,7 @@ class ClientSessionEvent(Base):
 
     __table_args__ = (
         Index("ix_client_session_events_order", "session_id", "occurred_at", "rank", "seq"),
+        Index("ix_client_session_events_ref", "session_id", "ref", postgresql_where=text("ref IS NOT NULL")),
         {"postgresql_partition_by": "RANGE (part)"},
     )
 

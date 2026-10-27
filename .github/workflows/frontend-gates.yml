@@ -53,7 +53,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$EVENT" = push ] && [ "$GITHUB_REF" = refs/heads/main ] &&
-             [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/frontend-gates.yml/runs?head_sha=$GITHUB_SHA&event=merge_group&status=success" --jq '.total_count > 0')" = true ]; then
+             python3 -m scripts.ci.queue_job_passed --repo "$GITHUB_REPOSITORY" --workflow frontend-gates.yml --job frontend-gates --sha "$GITHUB_SHA"; then
             echo "the merge queue's run already passed on $GITHUB_SHA"
             printf 'mode=none\ntotal=0\nshards=[]\ngrep=\npages=[]\n' > "$RUNNER_TEMP/scope.txt"
           else

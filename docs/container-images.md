@@ -12,8 +12,8 @@ rule.
 | Registry | Holds | Filled by |
 |---|---|---|
 | `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream` | Agnes app builds: channel tags (`stable`, `rapid`, `daily`, `standard`), `stable-YYYY.MM.N`, `vX.Y.Z`, branch builds (`dev`, `dev-YYYY.MM.N`, `dev-<slug>`, `dev-<prefix>-latest`), `sha-*`, and the `image-rich.yml` variants. Tags published before their workflow started mirroring them are not backfilled | `release.yml`, `image-rich.yml`, `promote-daily.yml` and `rollback.yml`, through Workload Identity Federation, while the five `AR_*` repository variables are set ([`RELEASING.md` → *Artifact Registry mirror*](RELEASING.md#artifact-registry-mirror)) |
-| `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-releases` | Everything a fleet release or platform runs (`agnes`, `kai-agent`, `kai-sandbox`, `caddy`, `postgres`) under immutable `<release id>` / `<platform id>` tags | The keboola/agnes-fleet release and platform manifests: the merge that adds a manifest copies, by digest, each image not yet published under its `<name>:<manifest id>` tag |
-| Keboola's own private Artifact Registry repositories (for example `keboola-prod-artifacts`) | Images other Keboola teams build (`kai-agent`, `kai-sandbox`) | Those teams' pipelines; the fleet cut reads them as sources and copies into `agnes-releases` |
+| `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-releases` | Everything a fleet release or platform runs (`agnes`, `kai-agent`, `kai-sandbox`, `data-app-python-js`, `caddy`, `postgres`) under immutable `<release id>` / `<platform id>` tags | The keboola/agnes-fleet release and platform manifests: the merge that adds a manifest copies, by digest, each image not yet published under its `<name>:<manifest id>` tag |
+| Keboola's own private Artifact Registry repositories (for example `keboola-prod-artifacts`) | Images other Keboola teams build (`kai-agent`, `kai-sandbox`, the data-app runtime `data-apps/data-app-python-js`) | Those teams' pipelines; the fleet cut reads them as sources and copies into `agnes-releases` |
 
 Both are readable by `keboola.com` and every service account in the Keboola
 organization; `agnes-releases` also by every project under the fleet folder and
@@ -23,11 +23,10 @@ keboola/agnes-fleet. A developer machine reads them after
 `gcloud auth configure-docker europe-west1-docker.pkg.dev`. A VM reads them with
 its service account through the same credential helper, which the
 customer-instance startup script configures for the hosts of `image_repo`,
-`caddy_image`, `postgres_image`, `extraction_worker_image`, `kai_agent_image`
-and `kai_sandbox_image` when they are `*-docker.pkg.dev`. It does not for
-`data_apps_runtime_image` or `dispatcher_image`: moving one of those to a
-private registry on another host also needs that host's credential helper
-configured.
+`caddy_image`, `postgres_image`, `extraction_worker_image`, `kai_agent_image`,
+`kai_sandbox_image` and `data_apps_runtime_image` when they are
+`*-docker.pkg.dev`. It does not for `dispatcher_image`: moving it to a private
+registry on another host also needs that host's credential helper configured.
 
 ## Keeping a version available automatically
 
@@ -90,7 +89,7 @@ Existing code is not precedent: these are migrations, not patterns to copy.
 | Instance defaults | `${AGNES_IMAGE_REPO:-ghcr.io/keboola/agnes-the-ai-analyst}` fallbacks | `docker-compose.prod.yml`, `docker-compose.postgres.yml`, `scripts/ops/agnes-auto-upgrade.sh`, `scripts/ops/agnes-state-applier.sh` | GHCR |
 | Instance defaults | `caddy:2-alpine`, `postgres:16-alpine` fallbacks | `docker-compose.yml`, `docker-compose.postgres.yml`, the customer-instance startup script | Docker Hub |
 | Instance defaults | `redis:7-alpine`, with no override variable | the customer-instance startup script (extraction lane) | Docker Hub |
-| Instance defaults | Data-app runtime `data-app-python-js:1.6.2_python-3.13_node-24` and `APPS_RUNNER_IMAGE_PREFIX` | `infra/modules/customer-instance/variables.tf`, `app/instance_config.py`, `app/api/data_apps.py`, `docker-compose.yml`, `config/instance.yaml.example` | `keboolapublic.azurecr.io` |
+| Instance defaults | Data-app runtime `data-app-python-js:1.6.5_python-3.13_node-24` and `APPS_RUNNER_IMAGE_PREFIX` | `infra/modules/customer-instance/variables.tf`, `app/instance_config.py`, `app/api/data_apps.py`, `docker-compose.yml`, `config/instance.yaml.example` | `keboolapublic.azurecr.io` |
 | Build stages | `python:3.13-slim`, `node:22-alpine`, `ghcr.io/astral-sh/uv` | `Dockerfile`, `app/initial_workspace_default/docker-sandbox/Dockerfile`, `tests/e2e/Dockerfile.e2e` | Docker Hub, GHCR |
 | CI | Smoke and verification pulls of the built image | `.github/workflows/release.yml`, `.github/workflows/image-rich.yml` | GHCR |
 | CI | `python:3.13-slim` pulled and run directly (wheel install, Docker tests) | `.github/workflows/ci.yml` | Docker Hub |

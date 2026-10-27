@@ -42,8 +42,9 @@ dependencies = [
     # Data processing
     "pyarrow>=12.0.0",
     "numpy>=1.24.0",
-    "anthropic[vertex]>=0.30.0",
-    "openai>=1.30.0",
+    "anthropic[vertex]>=1.12.1,<3",
+    "openai>=3.26.0",
+    "pydantic-ai-slim[anthropic,google,openai]>=2.61.0,<3",
     # CommonMark markdown renderer. Already pulled in transitively via `rich`
     # (rich.markdown depends on markdown-it-py>=2.2.0), so declaring it here
     # pins the version rather than adding a new dependency edge. Directly
@@ -64,6 +65,7 @@ dependencies = [
     # the subprocess has full network access so tools like catalog/query can
     # reach the Agnes server even though the Bash tool sandbox cannot.
     "mcp>=2.3.0,<3",
+    "cryptography<49; sys_platform == 'darwin' and platform_machine == 'x86_64'",
     "httpx2>=2.10.0",
     # Transitive dependency hardened directly to dodge 5 dependabot advisories
     # (4 high, 1 medium) flagged on urllib3<2.7.0: cross-origin sensitive
@@ -495,8 +497,8 @@ dev-dependencies = [
     "pytest-split>=0.9.0",
     "pytest-rerunfailures>=16.0",
     "faker>=24.0.0",
-    "anthropic[vertex]>=0.30.0",
-    "openai>=1.30.0",
+    "anthropic[vertex]>=1.12.1,<3",
+    "openai>=3.26.0",
     "fastapi-debug-toolbar>=0.6.3",
     "playwright>=1.40.0",
     "testcontainers[postgres]>=4",
@@ -516,7 +518,7 @@ dev-dependencies = [
 # the resolver pick a urllib3 line that closes Dependabot advisories
 # CVE-2024-37891 / CVE-2025-{xxx}. See `urllib3>=2.7.0` in [project]
 # dependencies above for the security rationale.
-override-dependencies = ["urllib3>=2.7.0"]
+override-dependencies = ["urllib3>=2.7.0", "google-auth>=2.56.0,<3"]
 
 [tool.uv.sources]
 torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]

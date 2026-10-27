@@ -36,9 +36,9 @@ from pydantic import BaseModel, Field
 
 from app.api._display_name import DISPLAY_NAME_MAX_LEN, normalize_display_name
 from app.api.admin_telemetry_ingest import require_quiet_telemetry
-from app.auth.dependencies import _get_db, get_current_user, require_session_token
+from app.auth.dependencies import _get_db, get_current_user, require_person_credential, require_session_token
 from app.auth.password_state import can_change_password, has_password
-from app.auth.super_admin import is_super_admin_session, super_admin_mode
+from app.auth.super_admin import is_super_admin_session, super_admin_contacts, super_admin_mode
 from src.repositories import audit_repo, usage_repo, users_repo
 
 logger = logging.getLogger(__name__)
@@ -217,6 +217,33 @@ class OnboardedRequest(BaseModel):
 class OnboardedResponse(BaseModel):
     status: Literal["ok"]
     onboarded: bool
+
+
+class SuperAdminContact(BaseModel):
+    name: str | None = None
+    email: str
+
+
+class SuperAdminContactsResponse(BaseModel):
+    mode: Literal["on", "off"]
+    super_admins: list[SuperAdminContact]
+
+
+@router.get("/super-admins", response_model=SuperAdminContactsResponse)
+def get_super_admins(user: dict = Depends(require_person_credential)) -> SuperAdminContactsResponse:
+    """Who the super admins are, so a person refused with ``super_admin_required`` knows whom to ask.
+
+    Each super admin's name and email and nothing else: the addresses listed in
+    ``access.super_admins`` and the active members of the Super Admin group.
+    ``mode`` is ``off`` with an empty list while super admin mode is off. Open
+    to any signed-in person with their own session or personal access token;
+    an agent, a service account or a chat or MCP credential gets ``403``.
+    """
+    if not super_admin_mode():
+        return SuperAdminContactsResponse(mode="off", super_admins=[])
+    return SuperAdminContactsResponse(
+        mode="on", super_admins=[SuperAdminContact(**row) for row in super_admin_contacts()]
+    )
 
 
 @router.post("/onboarded", response_model=OnboardedResponse)
@@ -522,6 +549,7 @@ def compute_home_stats(user: dict, window: str = "24h") -> dict:
             "total": input_t + output_t + cache_read + cache_creation,
         },
         "projects": stats["projects"],
+        "projects_covered": stats["projects_covered"],
     }
 
 
@@ -540,6 +568,7 @@ class HomeStatsResponse(BaseModel):
     prompts: int
     tokens: HomeStatsTokens
     projects: int
+    projects_covered: int
 
 
 @router.get("/home-stats", response_model=HomeStatsResponse)

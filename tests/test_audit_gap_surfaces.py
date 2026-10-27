@@ -101,7 +101,7 @@ def runner_client(monkeypatch, tmp_path):
 def _spec(tmp):
     return {
         "name": "agnes-dataapp-s",
-        "image": "keboolapublic.azurecr.io/data-app-python-js:1.6.2",
+        "image": "keboolapublic.azurecr.io/data-app-python-js:1.6.5",
         "labels": {"agnes.data-app": "app_1"},
         "network": "agnes-apps",
         "config_dir": str(tmp / "apps" / "s"),
@@ -120,7 +120,7 @@ def _spec(tmp):
 def test_up_reports_container_up(runner_client):
     client, _fake, tmp, api = runner_client
     calls = []
-    monkeypatch_report = lambda action, params: calls.append((action, params))  # noqa: E731
+    monkeypatch_report = lambda action, params: calls.append((action, params))
     api.report_event = monkeypatch_report
     try:
         r = client.post(

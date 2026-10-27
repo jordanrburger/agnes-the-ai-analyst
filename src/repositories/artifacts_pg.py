@@ -131,9 +131,6 @@ _LIST_SORTS = {
     "relevance": "search_rank DESC, p.updated_at DESC",
 }
 
-#: Who may see an artifact's open counts in the list: readership must be on,
-#: and the caller must be the owner, hold ``manage`` through a group, or be an
-#: admin — the audience of ``GET /api/artifacts/{id}/reads``.
 #: The caller is an Editor of the row: admin, owner, a ``manage`` group
 #: grant, or a direct ``manage`` grant (``artifact_user_grants``, spec §1) —
 #: a person shared with directly at Editor counts exactly like a group
@@ -145,7 +142,7 @@ _EDITS = (
     "SELECT 1 FROM artifact_user_grants mug WHERE mug.artifact_id = p.id "
     "AND mug.user_id = :uid AND mug.level = 'manage'))"
 )
-_OPENS_VISIBLE = f"(p.readership_enabled AND {_EDITS})"
+_OPENS_VISIBLE = f"(:opens_for_all OR (p.readership_enabled AND {_EDITS}))"
 
 #: The caller watches this artifact through any of their channels — the list
 #: page's "Watching" filter and each row's Watch toggle.
@@ -378,6 +375,15 @@ class ArtifactsPgRepository:
     def get(self, artifact_id: str) -> dict[str, Any] | None:
         return self._one("id = :v", artifact_id)
 
+    def get_many(self, artifact_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not artifact_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(f"SELECT {_PUB_COLS} FROM artifacts WHERE id = ANY(:ids)"), {"ids": list(artifact_ids)}
+            ).mappings()
+            return {r["id"]: _row(r) for r in rows}
+
     def get_in(self, conn: Connection, artifact_id: str, *, for_update: bool = False) -> dict[str, Any] | None:
         """:meth:`get`, in the caller's transaction.
 
@@ -449,6 +455,7 @@ class ArtifactsPgRepository:
         artifact_id: str | None = None,
         made_by_agents: bool = False,
         report: bool = False,
+        opens_for_all: bool = False,
     ) -> tuple[list[dict[str, Any]], int]:
         """One page of the artifacts list, fully decorated, in ONE query.
 
@@ -475,18 +482,6 @@ class ArtifactsPgRepository:
         - ``all`` — ``mine`` plus ``shared``.
         - ``instance`` — every artifact, no access filter. The CALLER gates
           this to admins; the repository only runs it.
-
-        Each row carries, beside the artifact columns: ``owner_name`` /
-        ``owner_email``; ``via_group_ids`` (the caller's groups the row is
-        reachable through — ``"everyone"`` for an everyone-scoped grant or
-        instance-wide visibility — which is what "Shared with me, by group"
-        groups on); ``open_comments`` (open threads the caller may see);
-        ``opens_total`` /
-        ``opens_unique`` (NULL unless readership is on for the artifact AND
-        the caller may see its readership: owner, manage level, or admin —
-        the same audience as ``GET /api/artifacts/{id}/reads``); ``my_tags``
-        (the caller's private labels); and ``total_count``, the size of the
-        whole filtered set for pagination.
 
         Wave 3 adds ``head_summary`` / ``head_keywords`` /
         ``head_summary_source`` — the HEAD version's summary (a summary
@@ -600,14 +595,14 @@ class ArtifactsPgRepository:
               LEFT JOIN LATERAL (
                 SELECT COUNT(*) AS opens_total,
                        COUNT(DISTINCT r.user_id) FILTER (WHERE NOT r.anonymous) AS opens_unique
-                  FROM artifact_reads r WHERE r.artifact_id = p.id
+                  FROM artifact_reads r WHERE r.artifact_id = p.id AND (:opens_for_all OR r.named)
               ) rd ON TRUE
              WHERE {where}
              ORDER BY {_LIST_SORTS[sort]}, p.id
              LIMIT :limit OFFSET :offset
         """
         with self._engine.connect() as conn:
-            rows = conn.execute(sa.text(sql), params).mappings().all()
+            rows = conn.execute(sa.text(sql), {**params, "opens_for_all": bool(opens_for_all)}).mappings().all()
         out: list[dict[str, Any]] = []
         total = 0
         for r in rows:

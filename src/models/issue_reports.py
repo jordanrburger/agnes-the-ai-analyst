@@ -191,6 +191,9 @@ class IssueReport(Base):
     #: every inbound change would be ignored from then on.
     external_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     external_replies_closed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    external_key_history: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, server_default=text("'{}'::text[]")
+    )
 
     # -- outbound send scheduling (migration 0126) ---------------------
     #

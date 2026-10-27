@@ -84,7 +84,7 @@ Retention, per trail:
 | `chat_messages` | — | no policy | — (privacy decision, deliberately out of scope) |
 | CLI session JSONLs | `retention.session_transcripts_days` | 0 = forever | daily `retention-prune` |
 | Exported chat-session JSONLs (`sessions.include_chat`, default: on; viewer: `/admin/sessions`) | `retention.session_transcripts_days` | 0 = forever | daily `retention-prune` |
-| `client_sessions` and `client_session_events` (sessions received over OTLP or uploaded into the session store) | `retention.session_transcripts_days`, measured from a session's `last_received_at` | 0 = forever | daily `retention-prune`; an expired session and its events are deleted row by row in any month, the current one included; a month that ended before the window and holds no session any more is dropped as a whole partition |
+| `client_sessions`, `client_session_events` and `client_session_projections` (sessions received over OTLP or uploaded into the session store, and the incremental projection's checkpoint, deleted with its session) | `retention.session_transcripts_days`, measured from a session's `last_received_at` | 0 = forever | daily `retention-prune`; an expired session and its events are deleted row by row in any month, the current one included; a month that ended before the window and holds no session any more is dropped as a whole partition |
 | `telemetry_batches` (raw OTLP request bodies) | — | 7 days, fixed | daily `retention-prune` drops whole day partitions older than the window |
 
 `sync_state` (current per-table sync status) and the live `agents` table are
@@ -160,7 +160,8 @@ their own usage with `agnes query` instead of an admin page:
 
 | Table | Source | Row scope |
 |---|---|---|
-| `agnes_sessions` | `usage_session_summary` | own rows (non-admin) / all (admin) / own rows plus everyone else's non-private sessions (anyone, with `usage_visible_to_everyone` on) |
+| `agnes_sessions` | `usage_session_summary` | own rows (non-admin) / all (admin) |
+| `agnes_sessions_everyone` | `usage_session_summary` (fixed column list) | only with `usage_visible_to_everyone` on: every session except other people's private ones, for every signed-in person including admins |
 | `agnes_telemetry` | `usage_events` | own rows (non-admin) / all (admin) |
 | `agnes_audit` | `audit_log` | own rows / all for a holder of the audit log right on a full-surface credential (the admin role while super admin mode is off) |
 | `agnes_turns` | `usage_turns` | own rows (non-admin) / all (admin) |
@@ -210,19 +211,35 @@ session file is no longer on disk are not reprocessed and keep their old
 values.
 
 **Turns per day.** `usage_turn_days` holds one row per `(session_file,
-user_id, UTC day)` with the session's turn count, how many of those turns
+user_id, UTC day, model)` with the session's turn count, how many of those turns
 carry a timestamp, and the four token sums. Every write to `usage_turns`
 recomputes the rows of the session files it touched, in the same transaction
 and under a per-file advisory lock: the five `UsageTurnsPgRepository` writers,
 and the client-session prune, owner purge, file retract and key adoption that
 delete projected rows. The Activity center's strip, daily chart and
-leaderboard read their turn days from it. A session file that has turns but
+leaderboard read their turn days from it, and so do the Tokens view, every
+cost figure (`app/services/usage_stats.py`) and the tokens and cost on the
+Adoption dashboard: one read, `activity_token_groups`, returns a row per
+`(user, session, day, model)`. A session whose turns account for its summary
+contributes a row per day and model it has turns on; any other session (turns
+not recorded yet, partly recorded, a turn key two people share, and every
+session on DuckDB) contributes its whole summary on its start day at its
+`primary_model`, when it started in the period. Cost is priced per row and
+summed. A model's long-prompt tier is decided on the row's prompt tokens, one
+session's day (or one whole session on the summary basis), not per request:
+the rollup does not keep single requests. Prompts, sessions and hours on the Adoption dashboard, and
+the digest, still count by session start. A session file that has turns but
 no rollup rows is read from `usage_turns` directly, with the same result, so
-the numbers never depend on how far the rollup has been filled. Migration
-`0393_usage_turn_days` fills it during the upgrade when `usage_turns` has at
-most 5,000,000 rows; above that it logs a warning, and
+the numbers never depend on how far the rollup has been filled. Migrations
+`0393_usage_turn_days` and `0409_usage_turn_days_model` fill it during the
+upgrade when `usage_turns` has at most 5,000,000 rows; above that it logs a warning, and
 `python scripts/backfill_usage_turn_days.py` fills it in batches (idempotent,
-safe to re-run while sessions are processed). The leaderboard's per-person
+safe to re-run while sessions are processed). A turn without a model is
+rolled up with an empty `model`, so a NULL `model` only comes from a writer
+older than `0409` (a worker still on the previous release during the
+upgrade); every rollup write also recomputes up to 100 such files, found
+through the partial index `ix_usage_turn_days_unmodelled`, so they get their
+models back without the backfill. The leaderboard's per-person
 rows are cached per period in the coordination store (shared by every app
 process when `coordination.backend` is `redis`, per process otherwise) and kept
 for 26 hours. A view of rows older than 10 minutes, or computed for an earlier
@@ -286,20 +303,27 @@ What this does not cover:
 The first five tables are filtered to the caller's own rows (a full-surface
 admin sees everyone; a `surface='stack'` admin credential sees its own rows).
 With the `usage_visible_to_everyone` switch on (`features.usage_visible_to_everyone`,
-off by default), every signed-in person, on any credential surface, reads
-everyone's rows of `agnes_sessions`, and the `row_scope` note no longer names
-it. Another person's sessions marked private (`private_client_sessions`, set by
-`/agnes-private` and `agnes mark-private`) are filtered out in the Postgres read,
-matched on `session_id` or the session file's name; the caller's own private
-sessions stay. `agnes_telemetry`, `agnes_turns`, `agnes_llm_calls`,
+off by default), a further table, `agnes_sessions_everyone`, lists everyone's
+sessions to every signed-in person on any credential surface, admins included.
+It reads `usage_session_summary` through a fixed column list (who, where, when,
+activity counters, main model, tokens; no session file, upload time or processor
+columns). Another person's sessions marked private (`private_client_sessions`,
+set by `/agnes-private` and `agnes mark-private`) are filtered out in the
+Postgres read, matched on `session_id` or the session file's name, and the
+`row_scope` note says so; the caller's own private sessions stay.
+`agnes_sessions` keeps its own-rows meaning whatever the switch says, so a
+query, artifact or dashboard written against it never starts counting other
+people. With the switch off the table is left out of the catalog and of the
+package's table list, and a query on it answers 403. `agnes_telemetry`, `agnes_turns`, `agnes_llm_calls`,
 `agnes_audit`, the issue tables, the two run tables and another person's
 personal-memory LLM calls are not covered, because they carry working
 directories, suggestion text, tool and MCP names, per-turn timing and per-call
 costs; chat-agent, co-session and channel principals, service accounts and
-system identities keep their usual scope. The switch widens rows, never the
-table: whoever should see usage data still needs the `agnes-usage` grant, so for
-"everyone sees everyone's sessions" grant the package to Everyone as well. A
-query by a non-admin over `agnes_sessions` then copies every visible session row
+system identities keep their usual scope (principals get 403 on the table).
+Whoever should see usage data still needs the `agnes-usage` grant, which the
+table joins on the first boot that registers it, so for "everyone sees
+everyone's sessions" grant the package to Everyone as well. A query over
+`agnes_sessions_everyone` copies every visible session row
 per request, as an admin's query already does, up to the 1,000,000-row
 materialisation cap. `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
 **admin/operator data, not per-user data**: a crawl run belongs to a
@@ -355,9 +379,11 @@ reported **separately**, priced by `src/llm_pricing.py` at the rates of the
 model that session actually ran on.
 
 **Pricing invariant.** `src/llm_pricing.py` is the only place token counts
-become USD. A model resolves by exact id, then by longest known prefix; an
-unknown model prices at `DEFAULT_PRICE`, the most expensive general-purpose
-tier, so a guess errs toward stopping sooner. Both budget surfaces (the
+become USD. A model resolves by exact id, then by longest known prefix; a
+model outside the Claude table that the bundled `genai-prices` snapshot knows
+prices at that snapshot's rates in the records the in-process LLM runtime
+writes (a Gemini or OpenAI model it runs, priced once at write time); any other unknown model prices at `DEFAULT_PRICE`, the
+most expensive general-purpose tier, so a guess errs toward stopping sooner. Both budget surfaces (the
 agent `token_budget_monthly` and the chat quota/daily cap) share one
 definition of a chargeable token, stated by `budget_tokens()`: input + output +
 cache writes, with cache reads excluded. The ledger row is priced with the same

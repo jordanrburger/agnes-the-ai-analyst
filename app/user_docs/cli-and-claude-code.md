@@ -197,11 +197,15 @@ Things to know when you use several instances:
 - **Start Claude Code in the workspace folder itself**, not in one of its
   subfolders: Claude Code reads the workspace's settings, and with them its
   automatic updates, only from the folder it was started in.
-- **Moved a workspace folder?** Run `agnes --profile <name> init` in its new
-  place. A workspace is tied to the folder it was set up in, so after a move
-  the CLI refuses to use it until you set it up again. The same refusal
-  appears for a folder you copied or downloaded from someone else; run the
-  command there only if you trust that folder.
+- **Moved a workspace folder?** Run
+  `agnes --profile <name> init --force --server-url <server>` in its new
+  place, with the address of that profile's instance. A workspace is tied
+  to the folder it was set up in, so after a move the CLI refuses to use it
+  until you set it up again, and `--force` is needed because the folder
+  still carries its finished setup. It regenerates `CLAUDE.md`, keeping a
+  backup, and leaves `CLAUDE.local.md` alone. The same refusal appears for a
+  folder you copied or downloaded from someone else; run the command there
+  only if you trust that folder.
 - **Data tools inside another instance's workspace.** If you turned on
   `agnes global enable`, the data tools named `agnes` follow the workspace you
   are in. Where an instance also offers its hosted data tools, they appear as
@@ -265,7 +269,9 @@ agnes query "SELECT event_date, COUNT(*) FROM sessions_last_30d GROUP BY 1"
 
 - Always list columns in `--select`, and always add a `--where` (or at least
   a `--limit`).
-- Run `--estimate` first when you're unsure how big the result will be.
+- Run `--estimate` first when you're unsure how big the result will be. It
+  also works with `--from-query`: the server prices that statement, with any
+  access policy applied, and nothing is fetched.
 - Check `agnes snapshot list` before fetching again. You may already have
   what you need.
 - Clean up with `agnes snapshot drop <name>` when you're done. `agnes
@@ -414,6 +420,12 @@ kept.
   folder on this computer. The data tools let your assistant do what the
   commands above do without a terminal: query, pull, and work with snapshots
   (estimate, create, list, drop) and see how much disk they use.
+  Your workspace folder stays as it is: other folders read its data,
+  unless the folder you are in is a workspace itself, and only sessions
+  you run in it or in its git worktrees are uploaded. If you move it, run
+  `agnes init --force --server-url {{ server_url }}` in its new place;
+  `agnes global status` shows which folder it is, warns once it is gone
+  and prints that command with your profile's server.
 - **Using Codex as well, or instead?** `agnes global enable --client codex`
   sets Codex up the same way: your plugins, the data tools and the
   {{ brand }} instructions in every folder. Restart Codex afterwards and run

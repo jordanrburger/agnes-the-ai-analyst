@@ -42,7 +42,7 @@ def _fail(resp) -> None:
         typer.echo(f"Error: {body['error']} (HTTP {resp.status_code})", err=True)
     else:
         typer.echo(f"Error (HTTP {resp.status_code}): {resp.text or ''}", err=True)
-    if resp.status_code == 404:
+    if resp.status_code == 404 and not (isinstance(detail, dict) and detail.get("error") == "artifacts_disabled"):
         typer.echo("No such design system. List them with: agnes design-system list", err=True)
     raise typer.Exit(1)
 

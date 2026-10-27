@@ -1,0 +1,319 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
+
+from app.api.artifacts import _actor, _service, _translate
+from app.artifacts import access as pub_access
+from app.artifacts.access import human_id, require_artifact_level
+from app.auth.dependencies import get_current_user
+from app.instance_config import get_agent_workflows_enabled
+from src.artifacts.errors import ArtifactError
+from src.audit_helpers import log_safe
+from src.workflows import service as workflows
+from src.workflows.validator import ValidationResult
+
+
+def require_workflows_enabled(user: Any = Depends(get_current_user)) -> None:
+    if not get_agent_workflows_enabled():
+        raise HTTPException(status_code=404, detail={"error": "feature_disabled"})
+    pub_access.ensure_artifacts_enabled()
+
+
+router = APIRouter(prefix="/api/workflows", tags=["workflows"], dependencies=[Depends(require_workflows_enabled)])
+
+_require_read = require_artifact_level("read")
+
+
+def _read_or_deputy(request: Request, user: Any = Depends(get_current_user)):
+    from app.artifacts.access import at_least, effective_level
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from src.repositories import artifacts_repo, workflow_authority_repo
+
+    artifact_id = request.path_params["artifact_id"]
+    artifact = artifacts_repo().get(artifact_id)
+    level = effective_level(user, artifact) if artifact else None
+    if artifact is not None and level is not None and at_least(level, "read"):
+        return user, artifact, level
+    if (
+        artifact is not None
+        and artifact.get("status") != "trashed"
+        and not isinstance(user, PRINCIPAL_TYPES)
+        and workflow_authority_repo().is_active_deputy(artifact_id, human_id(user), datetime.now(UTC))
+    ):
+        return user, artifact, None
+    raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+
+
+_require_manage = require_artifact_level("manage")
+
+
+class DefinitionBody(BaseModel):
+    definition: dict[str, Any] | None = Field(
+        default=None, description="The workflow as a JSON object. Send this or yaml."
+    )
+    yaml: str | None = Field(
+        default=None, max_length=262144, description="The workflow as YAML text. Send this or definition."
+    )
+
+
+class WorkflowCreate(DefinitionBody):
+    title: str | None = Field(default=None, max_length=500, description="Defaults to the workflow's name.")
+
+
+class VersionCreate(DefinitionBody):
+    base_version: int = Field(ge=1, description="The version this one was written against; a newer head refuses it.")
+    note: str | None = Field(default=None, max_length=500)
+
+
+class IssueOut(BaseModel):
+    code: str
+    path: str
+    message: str
+
+
+class ValidationOut(BaseModel):
+    valid: bool
+    errors: list[IssueOut]
+    warnings: list[IssueOut]
+    digest: str | None = None
+    contracts: dict[str, str]
+    nested: list[dict[str, Any]]
+    disclosure: dict[str, Any]
+    normalized: dict[str, Any] | None = None
+
+
+class WorkflowSaved(BaseModel):
+    artifact_id: str
+    version_number: int
+    digest: str
+    warnings: list[IssueOut]
+
+
+class WorkflowListItem(BaseModel):
+    artifact_id: str
+    title: str | None = None
+    owner_user_id: str | None = None
+    owner_name: str | None = None
+    owner_email: str | None = None
+    latest_version: int | None = None
+    active_version: int | None = None
+    paused_reason: str | None = None
+    updated_at: datetime
+
+
+class WorkflowListResponse(BaseModel):
+    data: list[WorkflowListItem]
+    truncated: bool = Field(
+        default=False, description="True when the list may be incomplete: the limit or the scan budget was reached."
+    )
+
+
+class DriftOut(BaseModel):
+    name: str
+    code: str
+    pinned: str
+    current: str | None = None
+
+
+class WorkflowVersionOut(BaseModel):
+    version_number: int
+    digest: str
+    created_by: str | None = None
+    created_at: datetime
+    contract_drift: list[DriftOut]
+    definition: dict[str, Any] | None = None
+    yaml: str | None = None
+
+
+class PausedOut(BaseModel):
+    at: datetime
+    reason: str
+
+
+class WorkflowShow(BaseModel):
+    artifact_id: str
+    title: str | None = None
+    artifact_status: str | None = None
+    owner_user_id: str | None = None
+    owner_name: str | None = None
+    owner_email: str | None = None
+    authority_epoch: int
+    paused: PausedOut | None = None
+    active_version: int | None = None
+    active_authority_epoch: int | None = None
+    active_activation_id: str | None = None
+    needs_reactivation: bool = False
+    deputy_view: bool = False
+    versions: list[WorkflowVersionOut]
+    versions_next_before: int | None = None
+    version: WorkflowVersionOut | None = None
+
+
+class DslOut(BaseModel):
+    dsl_version: int
+    json_schema: dict[str, Any]
+    contracts: list[dict[str, Any]]
+
+
+def people_info(user_ids: list[str | None]) -> dict[str, dict[str, Any]]:
+    from src.repositories import users_repo
+
+    ids = sorted({str(u) for u in user_ids if u})
+    if not ids:
+        return {}
+    return users_repo().get_info_by_ids(ids)
+
+
+def _invalid(result: ValidationResult) -> HTTPException:
+    body = result.public()
+    return HTTPException(
+        status_code=422,
+        detail={
+            "error": "invalid_definition",
+            "message": f"the definition has {len(result.errors)} problem(s)",
+            "errors": body["errors"],
+            "warnings": body["warnings"],
+        },
+    )
+
+
+def _bad_input(exc: workflows.BadInput) -> HTTPException:
+    return HTTPException(status_code=400, detail={"error": "invalid_content", "message": str(exc)})
+
+
+def _not_a_workflow() -> HTTPException:
+    return HTTPException(status_code=404, detail={"error": "not_a_workflow"})
+
+
+@router.get("/dsl", response_model=DslOut)
+def get_dsl(user: Any = Depends(get_current_user)) -> dict:
+    """The workflow language: its JSON Schema and the action contracts a call step may use."""
+    return workflows.dsl_description()
+
+
+@router.post("/validate", response_model=ValidationOut)
+def validate_workflow(body: DefinitionBody, user: Any = Depends(get_current_user)) -> dict:
+    """Check a definition without saving it. Returns every problem, each with a code and a path."""
+    try:
+        raw = workflows.parse_input(body.definition, body.yaml)
+    except workflows.BadInput as exc:
+        raise _bad_input(exc) from exc
+    return workflows.validate(raw, owner_user_id=human_id(user), actor=_actor(user)).public()
+
+
+@router.get("", response_model=WorkflowListResponse)
+def list_workflows(
+    limit: int = Query(default=workflows.WORKFLOW_LIST_CAP, ge=1, le=workflows.WORKFLOW_LIST_CAP),
+    user: Any = Depends(get_current_user),
+) -> dict:
+    """The workflows you can open, newest change first; `truncated` is true when the list may be incomplete."""
+    rows, truncated = workflows.list_visible_workflows(user, limit)
+    people = people_info([row["owner_user_id"] for row in rows])
+    return {
+        "truncated": truncated,
+        "data": [
+            {
+                **row,
+                "owner_name": (people.get(row["owner_user_id"]) or {}).get("name"),
+                "owner_email": (people.get(row["owner_user_id"]) or {}).get("email"),
+            }
+            for row in rows
+        ],
+    }
+
+
+@router.post("", status_code=201, response_model=WorkflowSaved)
+def create_workflow(body: WorkflowCreate, user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
+    """Save a new workflow as an Artifact. The definition is validated first; nothing is activated."""
+    from app.auth.session_principal import AgentPrincipal
+
+    if not isinstance(user, AgentPrincipal):
+        pub_access.require_person(user)
+    try:
+        raw = workflows.parse_input(body.definition, body.yaml)
+        saved = workflows.create_workflow(actor=_actor(user), title=body.title, raw=raw, artifacts_service=svc)
+    except workflows.BadInput as exc:
+        raise _bad_input(exc) from exc
+    except workflows.DefinitionInvalid as exc:
+        raise _invalid(exc.result) from exc
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="workflow.create",
+        resource=saved["artifact_id"],
+        params={"version": saved["version_number"], "digest": saved["digest"]},
+    )
+    return saved
+
+
+@router.get("/{artifact_id}", response_model=WorkflowShow)
+def show_workflow(
+    version: int | None = Query(default=None, ge=1, description="A version number; the latest when omitted."),
+    versions_before: int | None = Query(
+        default=None, ge=1, description="Page the version list: only versions below this number."
+    ),
+    ctx: Any = Depends(_read_or_deputy),
+) -> dict:
+    """A workflow with its versions (50 per page, see versions_next_before) and one version's definition."""
+    _user, pub, level = ctx
+    try:
+        shown = workflows.show_workflow(pub, version, versions_before)
+    except workflows.NotAWorkflow as exc:
+        raise _not_a_workflow() from exc
+    except workflows.VersionNotFound as exc:
+        raise HTTPException(status_code=404, detail={"error": "version_not_found"}) from exc
+    from src.repositories import workflow_activations_repo
+
+    owner = people_info([shown["owner_user_id"]]).get(shown["owner_user_id"]) or {}
+    active = workflow_activations_repo().get_active(pub["id"])
+    active_epoch = active["authority_epoch"] if active else None
+    out = {
+        **shown,
+        "owner_name": owner.get("name"),
+        "owner_email": owner.get("email"),
+        "active_authority_epoch": active_epoch,
+        "active_activation_id": active["id"] if active else None,
+        "needs_reactivation": active_epoch is not None and active_epoch != shown["authority_epoch"],
+    }
+    if level is None:
+        out.update(versions=[], versions_next_before=None, version=None, deputy_view=True)
+    return out
+
+
+@router.post("/{artifact_id}/versions", status_code=201, response_model=WorkflowSaved)
+def add_version(body: VersionCreate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
+    """Save a new version of a workflow. An Editor writes it; activating a version is a separate, owner-only step."""
+    user, pub, level = ctx
+    try:
+        raw = workflows.parse_input(body.definition, body.yaml)
+        saved = workflows.add_version(
+            actor=_actor(user, level=level),
+            artifact_id=pub["id"],
+            raw=raw,
+            base_version=body.base_version,
+            note=body.note,
+            artifacts_service=svc,
+        )
+    except workflows.BadInput as exc:
+        raise _bad_input(exc) from exc
+    except workflows.NotAWorkflow as exc:
+        raise _not_a_workflow() from exc
+    except workflows.DefinitionInvalid as exc:
+        raise _invalid(exc.result) from exc
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="workflow.version.create",
+        resource=pub["id"],
+        params={"version": saved["version_number"], "digest": saved["digest"]},
+    )
+    return saved
+
+
+__all__ = ["router"]

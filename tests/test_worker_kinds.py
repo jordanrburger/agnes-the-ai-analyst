@@ -114,6 +114,8 @@ class TestRegisterAllKinds:
         "personal-agent-sweep",
         "agent-notify-sweep",
         "agent-task-sweep",
+        "workflow-run",
+        "workflow-sweep",
         "personal-agent-digest",
         "personal-agent-deliver",
         "artifacts-expiry-reminders",

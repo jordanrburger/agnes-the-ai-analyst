@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import duckdb
 
+from src.agent_instruction_history import RevisionMeta
 from src.repositories.agents_pg import scope_without_caller
 from src.repository_errors import RequiresPostgresBackend
 
@@ -27,6 +28,7 @@ _UPDATABLE = frozenset(
         "memory_mode",
         "memory_write_mode",
         "graph_mode",
+        "runtime",
         # v110 paper-theme agent-builder superset (knowledge/plugins/surfaces
         # are JSON text the caller encodes).
         "role",
@@ -54,6 +56,11 @@ _UPDATABLE = frozenset(
 def _refuse_graph_mode(graph_mode: str) -> None:
     if graph_mode != "all":
         raise RequiresPostgresBackend("agents.graph_mode")
+
+
+def _refuse_runtime(runtime: str) -> None:
+    if runtime != "sandbox":
+        raise RequiresPostgresBackend("agents.runtime")
 
 
 class AgentsRepository:
@@ -89,6 +96,7 @@ class AgentsRepository:
         memory_write_mode: str = "propose",
         is_default: bool = False,
         graph_mode: str = "all",
+        runtime: str = "sandbox",
         # v110 paper-theme agent-builder superset. knowledge/plugins/surfaces
         # are opaque JSON text the caller encodes; None falls back to the
         # column DEFAULT.
@@ -99,8 +107,10 @@ class AgentsRepository:
         plugins: Optional[str] = None,
         surfaces: Optional[str] = None,
         status: Optional[str] = None,
+        revision: Optional[RevisionMeta] = None,
     ) -> None:
         _refuse_graph_mode(graph_mode)
+        _refuse_runtime(runtime)
         now = datetime.now(timezone.utc)
         self.conn.execute(
             """INSERT INTO agents
@@ -271,14 +281,16 @@ class AgentsRepository:
         ).fetchall()
         return self._rows_to_dicts(rows)
 
-    def update(self, agent_id: str, **fields: Any) -> None:
+    def update(self, agent_id: str, *, revision: Optional[RevisionMeta] = None, **fields: Any) -> Optional[Dict[str, Any]]:
         if "graph_mode" in fields:
             _refuse_graph_mode(fields.pop("graph_mode"))
+        if "runtime" in fields:
+            _refuse_runtime(fields.pop("runtime"))
         bad = set(fields) - _UPDATABLE
         if bad:
             raise ValueError(f"cannot update non-whitelisted field(s): {sorted(bad)}")
         if not fields:
-            return
+            return None
         set_clauses = [f"{col} = ?" for col in fields]
         params: List[Any] = list(fields.values())
         set_clauses.append("updated_at = ?")
@@ -288,6 +300,7 @@ class AgentsRepository:
             f"UPDATE agents SET {', '.join(set_clauses)} WHERE id = ?",
             params,
         )
+        return None
 
     def transfer_owner(self, agent_id: str, *, from_user_id: str, to_user_id: str, slug: str) -> bool:
         row = self.conn.execute(

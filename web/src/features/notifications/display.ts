@@ -1,7 +1,14 @@
 import { useState } from 'react'
 import type { NotificationItem } from './api'
 import { activityAt, DAY_GROUPS, dayGroup } from './format'
-import { backlogQueue, isBacklog, isQueueItem, kindLabel, QUEUE_GROUP_LABELS } from './kinds'
+import {
+  backlogQueue,
+  isBacklog,
+  isQueueItem,
+  namedQueueTitle,
+  kindLabel,
+  QUEUE_GROUP_LABELS,
+} from './kinds'
 import type { InboxTab } from './inboxSearch'
 import type { InboxGroup } from './InboxList'
 
@@ -118,6 +125,9 @@ function sortRows(
 
 export const FOR_YOU = 'For you'
 
+const queueLabel = (queue: string, rows: readonly NotificationItem[]): string =>
+  rows.map(namedQueueTitle).find((title) => title !== null) ?? QUEUE_GROUP_LABELS[queue] ?? queue
+
 function sectionGroups(sorted: NotificationItem[], display: InboxDisplay): InboxGroup[] {
   const backlogs = new Map<string, NotificationItem>()
   sorted.filter(isBacklog).forEach((item) => {
@@ -143,14 +153,10 @@ function sectionGroups(sorted: NotificationItem[], display: InboxDisplay): Inbox
   queues.sort((a, b) => newest(a).localeCompare(newest(b)) * direction)
   const groups: InboxGroup[] = []
   if (others.length > 0) groups.push({ key: 'for-you', label: FOR_YOU, rows: others })
-  queues.forEach((queue) =>
-    groups.push({
-      key: queue,
-      label: QUEUE_GROUP_LABELS[queue] ?? queue,
-      rows: queued.filter((item) => !isBacklog(item) && item.target_type === queue),
-      backlog: backlogs.get(queue),
-    }),
-  )
+  queues.forEach((queue) => {
+    const rows = queued.filter((item) => !isBacklog(item) && item.target_type === queue)
+    groups.push({ key: queue, label: queueLabel(queue, rows), rows, backlog: backlogs.get(queue) })
+  })
   return groups
 }
 

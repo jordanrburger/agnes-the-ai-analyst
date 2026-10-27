@@ -16,6 +16,8 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.agent_instruction_history import RevisionMeta, audit_revision, record_revision_on
+
 _UPDATABLE = frozenset(
     {
         "name",
@@ -29,6 +31,7 @@ _UPDATABLE = frozenset(
         "memory_mode",
         "memory_write_mode",
         "graph_mode",
+        "runtime",
         # v110 paper-theme agent-builder superset (knowledge/plugins/surfaces
         # are JSON text the caller encodes).
         "role",
@@ -69,6 +72,7 @@ class AgentsPgRepository:
         memory_write_mode: str = "propose",
         is_default: bool = False,
         graph_mode: str = "all",
+        runtime: str = "sandbox",
         # v110 paper-theme agent-builder superset. knowledge/plugins/surfaces
         # are opaque JSON text the caller encodes; None falls back to the
         # column DEFAULT.
@@ -79,6 +83,7 @@ class AgentsPgRepository:
         plugins: Optional[str] = None,
         surfaces: Optional[str] = None,
         status: Optional[str] = None,
+        revision: Optional[RevisionMeta] = None,
     ) -> None:
         now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
@@ -88,13 +93,13 @@ class AgentsPgRepository:
                     INSERT INTO agents
                       (id, owner_user_id, name, slug, description, system_prompt, model,
                        token_budget_monthly, plugins_mode, connections_mode, tables_mode,
-                       memory_mode, memory_write_mode, is_default, graph_mode,
+                       memory_mode, memory_write_mode, is_default, graph_mode, runtime,
                        role, tone, greeting, knowledge, plugins, surfaces, status,
                        created_at, updated_at)
                     VALUES
                       (:id, :owner_user_id, :name, :slug, :description, :system_prompt, :model,
                        :token_budget_monthly, :plugins_mode, :connections_mode, :tables_mode,
-                       :memory_mode, :memory_write_mode, :is_default, :graph_mode,
+                       :memory_mode, :memory_write_mode, :is_default, :graph_mode, :runtime,
                        COALESCE(:role, ''), COALESCE(:tone, 'concise'), COALESCE(:greeting, ''),
                        COALESCE(:knowledge, '[]'), COALESCE(:plugins, '[]'), COALESCE(:surfaces, '{}'),
                        COALESCE(:status, 'draft'), :created_at, :updated_at)
@@ -116,6 +121,7 @@ class AgentsPgRepository:
                     "memory_write_mode": memory_write_mode,
                     "is_default": is_default,
                     "graph_mode": graph_mode,
+                    "runtime": runtime,
                     "role": role,
                     "tone": tone,
                     "greeting": greeting,
@@ -127,6 +133,8 @@ class AgentsPgRepository:
                     "updated_at": now,
                 },
             )
+            recorded = record_revision_on(conn, id, None, system_prompt, revision)
+        audit_revision(recorded)
 
     def get_by_id(self, agent_id: str) -> Optional[Dict[str, Any]]:
         """Includes soft-deleted rows so slug tombstoning is inspectable."""
@@ -251,22 +259,33 @@ class AgentsPgRepository:
             )
         return [dict(r) for r in rows]
 
-    def update(self, agent_id: str, **fields: Any) -> None:
+    def update(self, agent_id: str, *, revision: Optional[RevisionMeta] = None, **fields: Any) -> Optional[Dict[str, Any]]:
         bad = set(fields) - _UPDATABLE
         if bad:
             raise ValueError(f"cannot update non-whitelisted field(s): {sorted(bad)}")
         if not fields:
-            return
+            return None
         set_clauses = [f"{col} = :{col}" for col in fields]
         params: Dict[str, Any] = dict(fields)
         set_clauses.append("updated_at = :updated_at")
         params["updated_at"] = datetime.now(timezone.utc)
         params["agent_id"] = agent_id
+        recorded = None
         with self._engine.begin() as conn:
+            before = None
+            if "system_prompt" in fields:
+                before = conn.execute(
+                    sa.text("SELECT system_prompt FROM agents WHERE id = :agent_id FOR UPDATE"),
+                    {"agent_id": agent_id},
+                ).first()
             conn.execute(
                 sa.text(f"UPDATE agents SET {', '.join(set_clauses)} WHERE id = :agent_id"),
                 params,
             )
+            if before is not None:
+                recorded = record_revision_on(conn, agent_id, before[0], fields["system_prompt"], revision)
+        audit_revision(recorded)
+        return recorded
 
     def transfer_owner(self, agent_id: str, *, from_user_id: str, to_user_id: str, slug: str) -> bool:
         with self._engine.begin() as conn:

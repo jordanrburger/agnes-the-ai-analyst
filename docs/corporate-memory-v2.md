@@ -652,6 +652,37 @@ that proposal, whether the same-statement attach or the model's own `attach`
 decision made it. The payload is unchanged, so the proposal carries no
 `approved_upstream` mark and trust never applies to an attached proposal.
 
+## Moving a note between scopes (M13)
+
+One module, `src/corporate_memory/scope_moves.py`, is the only code that moves a
+note: `move(note_id, "share" | "unshare", *, reader)` shares an agent's note with
+every caller or takes it back. The repository's `rescope` accepts only a
+`ScopeMovePermit`, which `scope_moves` issues after its checks, and it repeats
+the provenance checks under the note's row lock, so a note made private while it
+is being shared stays put. `MemoryItemsPgRepository.add_revision`, the review
+path's writer, refuses any item outside the organisation's scopes, so a proposal
+can never rescope a note. The refusals:
+
+- `409 memory_not_shareable`: the note is not in one of an agent's two scopes (a
+  person's own note never moves);
+- `422 repository_derived_note`: `memory_items.source_kind = 'personal_repo'`,
+  a note from the person's Personal Knowledge Repository, which stays in the
+  person's own scope;
+- `422 private_source_note`: `memory_items.private_source_at` is set (its source
+  was private when captured, or became private later, through `pin_private`), or
+  its repository source cannot be confirmed as not private.
+
+`write_memory` applies the same refusals to a new note (`refuse_leaving`), and a
+note written with `replaces` keeps the provenance of the note it replaces.
+`suggest_memory_note` refuses a pending note the same way, whichever route calls
+it. The agent-capture router shares its lessons through `move`, and a capture
+`Notebook` passes `source="personal_repo"` through to `write_memory`.
+`private_source_at` is set once and never cleared. Nothing marks notes yet: the
+Personal Knowledge Repository capture (Scout slice A7) is the first writer, so
+until it ships these refusals guard only notes that already carry provenance. A
+repository note counts as private for promotion until the repository index can
+confirm its label.
+
 ## What is out of scope here
 
 - **M6** — the admin page for review (check results, run detail, loop
@@ -1065,6 +1096,14 @@ strip (nav label "Improvement", under Library in the admin sidebar):
 | Open questions | `/admin/improvement/questions` | admins | Open knowledge questions, answered or dismissed here. |
 | Loop health | `/admin/improvement/health` | admins | Whether each job of the loop runs, what memory costs, the signals arriving and how reviewers judged each kind; see *Loop health and Impact* below. |
 | Impact | `/admin/improvement/impact` | admins | Spec §10 criterion 7: proposals created and approved, the share verified, items delivered, and conversations that used an item beside comparable ones, per Conversation Theme, Category and Topic. |
+
+With the `improvement_five_tabs` switch on (TEAG-956) the strip is five tabs:
+Review, Corporate memory, Open questions, Source gaps and Health & impact.
+Conflicts is Review filtered on the Resolve conflict action, with an Items
+involved column from the proposal's `conflict_items`; Health & impact is
+`/admin/improvement/health` with Loop health under "Is it running" and Impact
+under "Is it helping", one window for both (14 days by default).
+`/admin/improvement/conflicts` and `/admin/improvement/impact` redirect there.
 
 Who reaches the page is the `memory_reviewer` check: an admin, or anyone
 holding a `memory_domain_curation` grant on at least one domain. Curators who

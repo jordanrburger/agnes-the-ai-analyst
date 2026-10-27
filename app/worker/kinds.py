@@ -1215,7 +1215,13 @@ def _run_agent_response(payload: dict) -> dict:
 
     timeout_s = _agent_response_job_timeout_seconds()
     mode = payload.get("mode", "fresh")
-    if mode == "continue":
+    if mode == "continue" and payload.get("runtime") == "tools":
+        from app.chat import tool_runtime
+
+        coro = tool_runtime.await_result(
+            chat_id=payload["chat_id"], turn_id=payload.get("expected_turn_id"), timeout_s=timeout_s
+        )
+    elif mode == "continue":
         coro = await_completion(
             manager,
             chat_id=payload["chat_id"],
@@ -1237,6 +1243,10 @@ def _run_agent_response(payload: dict) -> dict:
             }
         if payload.get("response_format") is not None:
             mandate_kwargs["response_format"] = payload["response_format"]
+        if payload.get("workflow_step") is not None:
+            from src.workflows.agent_steps import step_launch_kwargs
+
+            mandate_kwargs.update(step_launch_kwargs(payload["workflow_step"]))
         try:
             bind_kwargs = _legacy_run_bind(payload)
         except RunDispatchRefused as exc:
@@ -1519,6 +1529,30 @@ def _run_agent_notify_sweep(payload: dict) -> dict:
     from app.chat.agent_notify import run_sweep_job
 
     return run_sweep_job(payload)
+
+
+def _run_workflow_run(payload: dict, claim: ClaimContext) -> dict:
+    from src.workflows.actions import install_action_executors
+    from src.workflows.agent_steps import install_agent_executor
+    from src.workflows.engine.jobs import run_workflow_job
+    from src.workflows.human_tasks import install_human_executor
+
+    install_action_executors()
+    install_agent_executor()
+    install_human_executor()
+    return run_workflow_job(payload, claim)
+
+
+def _run_workflow_sweep(payload: dict) -> dict:
+    from src.workflows.engine.jobs import run_sweep_job
+
+    return run_sweep_job(payload)
+
+
+def _run_workflow_watch(payload: dict) -> dict:
+    from src.workflows.watcher import run_watch_job
+
+    return run_watch_job(payload)
 
 
 def _run_agent_task_sweep(payload: dict) -> dict:
@@ -2831,6 +2865,34 @@ def register_all_kinds() -> None:
         JobKind(
             name="agent-notify-sweep",
             handler=_run_agent_notify_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="workflow-run",
+            handler=_run_workflow_run,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+            takes_claim=True,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="workflow-sweep",
+            handler=_run_workflow_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="workflow-watch",
+            handler=_run_workflow_watch,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,

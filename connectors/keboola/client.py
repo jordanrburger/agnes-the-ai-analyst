@@ -31,6 +31,8 @@ from connectors.keboola.storage_api import (
 
 from dataclasses import dataclass, field
 
+from connectors.keboola.exact_decimals import DECIMAL_KBC_TYPES, decimal_target
+
 
 @dataclass
 class WhereFilter:
@@ -263,14 +265,17 @@ class KeboolaClient:
         Returns:
             Keboola type (STRING, INTEGER, DATE, etc.)
         """
-        # Provider priority: user > ai-metadata-enrichment > snowflake-transformation > storage
+        return self._resolve_keboola_column(col_meta_list)[0]
+
+    def _resolve_keboola_column(self, col_meta_list: Any) -> tuple[str, Optional[str]]:
         PROVIDER_PRIORITY = ["user", "ai-metadata-enrichment", "keboola.snowflake-transformation", "storage"]
 
-        kbc_type = "STRING"  # default
+        kbc_type = "STRING"
+        length: Optional[str] = None
 
         if isinstance(col_meta_list, list):
-            # Group basetype by provider
             basetype_by_provider = {}
+            length_by_provider: Dict[str, Optional[str]] = {}
             for meta_entry in col_meta_list:
                 provider = meta_entry.get("provider", "")
                 key = meta_entry.get("key", "")
@@ -280,20 +285,21 @@ class KeboolaClient:
                     basetype_by_provider[provider] = value.upper()
                 elif key == "KBC.datatype.type" and provider not in basetype_by_provider:
                     basetype_by_provider[provider] = value.upper()
+                elif key == "KBC.datatype.length":
+                    length_by_provider[provider] = None if value is None else str(value)
 
-            # Apply cascade: first matching provider wins
             for provider in PROVIDER_PRIORITY:
                 if provider in basetype_by_provider:
                     kbc_type = basetype_by_provider[provider]
+                    length = length_by_provider.get(provider)
                     break
 
         elif isinstance(col_meta_list, dict):
-            # Fallback for old format (dict with direct type key)
             kbc_type = col_meta_list.get("type", "STRING")
 
-        return kbc_type
+        return kbc_type, length
 
-    def get_pandas_dtypes(self, table_id: str) -> Dict[str, str]:
+    def get_pandas_dtypes(self, table_id: str, *, pyarrow_schema: Optional[pa.Schema] = None) -> Dict[str, str]:
         """
         Get column to pandas dtype mapping for given table.
 
@@ -317,6 +323,11 @@ class KeboolaClient:
             # Convert to pandas dtype
             pandas_type = KEBOOLA_TO_PANDAS_TYPES.get(kbc_type, "object")
             dtypes[col_name] = pandas_type
+
+        if pyarrow_schema is not None:
+            for schema_field in pyarrow_schema:
+                if pa.types.is_decimal(schema_field.type) and schema_field.name in dtypes:
+                    dtypes[schema_field.name] = "object"
 
         # If metadata not available, default to object for all columns
         if not dtypes:
@@ -352,7 +363,7 @@ class KeboolaClient:
 
         return date_columns
 
-    def get_pyarrow_schema(self, table_id: str) -> Optional[pa.Schema]:
+    def get_pyarrow_schema(self, table_id: str, *, exact: bool = True) -> Optional[pa.Schema]:
         """
         Get PyArrow schema for given table from Keboola metadata.
 
@@ -374,15 +385,37 @@ class KeboolaClient:
             return None
 
         fields = []
+        lossy: List[str] = []
         for col_name, col_meta_list in column_metadata.items():
-            # Resolve Keboola type using provider cascade
-            kbc_type = self._resolve_keboola_type(col_meta_list)
+            kbc_type, length = self._resolve_keboola_column(col_meta_list)
 
-            # Convert to PyArrow type
             pa_type = KEBOOLA_TO_PYARROW_TYPES.get(kbc_type, pa.string())
+            if exact and kbc_type in DECIMAL_KBC_TYPES:
+                decimal_type, reason = decimal_target(kbc_type, length)
+                if decimal_type is not None:
+                    pa_type = decimal_type
+                else:
+                    lossy.append(f"{col_name} ({kbc_type}: {reason})")
             fields.append(pa.field(col_name, pa_type))
 
+        if lossy:
+            logger.warning(
+                "Keboola table %s: %d numeric column(s) keep their non-exact mapping: %s",
+                table_id,
+                len(lossy),
+                "; ".join(lossy),
+            )
+
         return pa.schema(fields)
+
+    def exact_decimal_columns(self, table_id: str) -> List[str]:
+        column_metadata = self.get_table_metadata(table_id).get("column_metadata", {})
+        columns = []
+        for col_name, col_meta_list in column_metadata.items():
+            kbc_type, length = self._resolve_keboola_column(col_meta_list)
+            if kbc_type in DECIMAL_KBC_TYPES and decimal_target(kbc_type, length)[0] is not None:
+                columns.append(col_name)
+        return columns
 
     def _convert_to_unix_timestamp(self, timestamp_str: str) -> str:
         """

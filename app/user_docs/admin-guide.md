@@ -232,6 +232,11 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   Token column then shows who set it and counts down to the expiry, turns
   amber seven days before and red once it has passed, and a sync the host
   rejects says which token to check instead of a bare git error.
+  A repository that keeps a separate manifest for Agnes in a folder can be
+  read from that folder with `agnes admin marketplace set-manifest-dir <slug>
+  <folder>` once the `marketplace_manifest_dir` switch is on; plugin sources
+  in it resolve from that folder, as Claude Code resolves them. Pin such a
+  marketplace to a release tag.
 - [MCP sources](/admin/mcp-sources): offer external MCP servers and their
   tools to people. **+ Connect an MCP server** opens a builder: describe the
   server in the conversation on the left and it fills in the configuration on
@@ -325,7 +330,10 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   where you can pick several of each, and by one submitter. The search and
   filters stay in the page address, so a reload or a shared link keeps them.
   Open a submission to read its review findings, override a blocked review,
-  rescan it or download its bundle.
+  rescan it or download its bundle. Overriding or rescanning an item its
+  owner kept to themselves does not publish it, and a rescan or retry that
+  would put a blocked version of such an item back in use is refused:
+  override it or ask the owner for a fixed version.
 
 ### Let people build apps
 
@@ -348,8 +356,9 @@ instance in the instance's configuration, not in the settings page.
 ### See and tidy every app
 
 [Apps](/admin/apps) in the Content menu lists every app on the instance, whoever
-owns it, with its state, when it was last used, how often it was opened (when its
-owner switched on usage tracking) and whose data it reads. A row's menu has
+owns it, with its state, when it was last used, how often it was opened (for every
+hosted app when **Count opens of artifacts and apps** is on, otherwise only when
+its owner switched on usage tracking) and whose data it reads. A row's menu has
 **Transfer ownership…**, which moves the app and its drafts to another person,
 and **Delete…**. Transferring revokes the app's credentials, so it must be
 redeployed, and an app that reads data as its owner needs your confirmation
@@ -407,6 +416,14 @@ keeps its last numbers. Higher limits load reports faster but use more
 memory and CPU, so raise the total together with the server's size, and
 lower it if the server slows down or runs out of memory when many people
 open reports at once.
+
+**Refreshes per report per day** (`artifacts.limits.max_refreshes_per_day`,
+default 500), in the same place, caps how often one report's data may be
+refreshed in a day, all its readers together. Every run with a reader's own
+filters or date range counts as one, so a busy report with several queries
+reaches it sooner than you might expect; readers then see that the report hit
+its daily limit until the next day (UTC). Raise it for such reports, or set 0
+for no cap. The change applies from the next refresh without a restart.
 
 The **Restart processes** card on the same page restarts the scheduler,
 the worker, the API or the gateway without host access. Use it after a
@@ -636,7 +653,9 @@ each person's SharePoint permissions in every case:
   conversation export) show document passages from tool results;
 - a person who can read one document of a collection sees the collection's
   name, description and the list of SharePoint folders it covers;
-- an admin who paused admin mode still reads everything;
+- an admin who paused admin mode still reads everything, unless **Paused admin
+  mode also applies to reads** is on in Instance settings, in which case they
+  read documents as their groups allow while the pause lasts;
 - a document whose SharePoint origin is not proven follows only the
   collection rule.
 
@@ -1036,6 +1055,15 @@ Being listed shows that a session was uploaded while no telemetry arrived, not
 why: telemetry switched off, a broken helper or a blocked network all look the
 same. Use the list to ask, not to conclude.
 
+### Is session telemetry arriving?
+
+With the `telemetry_health` switch on, the menu of the
+[Telemetry](/admin/telemetry) page opens **Telemetry health**: whether the
+receiver refused requests, how close it is to its limit, how far the usage
+reports are behind, and who is covered, for the last hour, 24 hours, 7 or 30
+days. It says what it cannot see and never claims that nothing was lost. See
+[Sending your Claude Code and Codex sessions](/documentation/session-telemetry).
+
 ### From the CLI (technical)
 
 - `agnes admin telemetry ingest-status`: when the last batch arrived,
@@ -1050,9 +1078,11 @@ same. Use the list to ask, not to conclude.
   member with no session in the window (7 days by default) is marked stale.
 - `agnes admin telemetry quiet`: the people whose telemetry went quiet, as
   in the section above (needs the `quiet_telemetry` switch).
+- `agnes admin telemetry health [--window 1h|24h|7d|30d] [--json]`: the same
+  as the Telemetry health page (needs the `telemetry_health` switch).
 
 The same actions are in the admin API under `/api/admin/telemetry/ingest`,
-`/api/admin/telemetry/identities` and `/api/admin/telemetry/quiet`.
+`/api/admin/telemetry/identities`, `/api/admin/telemetry/quiet` and `/api/admin/telemetry/health`.
 
 ## After setup: keep an eye on things
 
@@ -1086,6 +1116,9 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   Session analysis need Transcript access, like every other way of reading
   other people's conversations.
 - [Adoption](/admin/adoption): who is using {{ brand }}, and how often.
+  Its windows are calendar days in UTC: Today, the last 7 and the last 30.
+  Tokens and cost are the ones each person sees on their own Activity page;
+  sessions, hours and prompts count sessions that started in the window.
   The Connector activity tile, column and trend count tool calls people make
   through Claude connectors, from a public address or a Claude web or desktop
   client. People who only use a connector appear in the user table with no
@@ -1134,7 +1167,12 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   before each one's outcome was recorded, which together add up to the number
   found. It also lists the open memory proposals whose conversation evidence no stored
   signal backs any more; review them before you set the memory approval policy
-  to `auto` (`agnes admin memory pipeline`). Memory domains are shared with groups on
+  to `auto` (`agnes admin memory pipeline`). With the `improvement_five_tabs`
+  switch on, Improvement has five tabs instead: conflicts are a view of Review
+  (Filter → Action → Resolve conflict, which adds an Items involved column;
+  settled ones are under Applied and Rejected), and Loop health and Impact are
+  one [Health & impact](/admin/improvement/health) tab with an "Is it running"
+  and an "Is it helping" section under one 7, 14 or 30 day window. Memory domains are shared with groups on
   [Access](/admin/access) and created, renamed, deleted and restored with
   `agnes admin memory-domain`. See
   [Knowledge and memory](/documentation/corporate-memory).
@@ -1244,6 +1282,10 @@ the member conversations.
 - **Finish the chain before inviting people.** A person who signs in to an
   empty Library rarely comes back. Check the setup checklist on the
   [admin overview](/admin) first.
+- **Settle the address before people share links.** If the instance should
+  answer on your organization's own domain, move it there before anyone
+  shares an artifact or data app link; see [Admin guide: serving your
+  instance on your own domain](/documentation/admin-custom-domain).
 - **Start small.** Register the tables for one team's real questions, ship
   one well-described package, and grow from what people ask for.
 - **Prefer remote or server-only for very large or sensitive tables.** Only

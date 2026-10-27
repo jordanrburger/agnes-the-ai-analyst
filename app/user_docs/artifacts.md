@@ -134,6 +134,12 @@ editor when the page can be edited by hand, and becomes **Edit with {{ brand }}*
 Markdown the editor cannot keep safely, such as text with HTML inside it). The document
 menu of a draft shows the same **Edit** to an Editor.
 
+On the [Artifacts](/artifacts) page, the **...** menu of a draft you can edit has **Edit**
+right after **Open in new tab**; it opens the editor the same way. Hold **Shift** while
+you click an artifact to open the editor, or **Alt** (**Option** on a Mac) to open its
+settings. **Ctrl**, **Cmd** and the middle button still open it in a new tab. If the page
+cannot be edited by hand (an HTML page, for example), **Edit** takes you to the same place as **Edit** on its page, which offers **Edit with {{ brand }}**.
+
 What you type lives in a **working copy**: your private text, visible to nobody
 else. It is saved as you type and the header of the editor says where it stands: *Saving*,
 *Saved privately*, *Offline, kept on this device* or *Save failed*. Closing the
@@ -190,13 +196,12 @@ goes away when you publish or discard the working copy.
   the same daily limit.
   To put a summary at the top of a document, open the **{{ brand }}** tab and choose
   **Add a summary at the top**. {{ brand }} reads the whole document and shows a short
-  paragraph at the top, under the first heading if the document starts with one, of any
+  summary at the top, under the first heading if the document starts with one, of any
   level (on the first slide in Slides).
   The whole text is sent to the AI model your administrator configured, except code,
   images, web addresses and embedded blocks, which are left out (tables are sent as plain text). Ask for
-  a change such as "shorter" in the box below the summary. **Accept** adds the paragraph as
-  one step and **Undo** removes it. If the document already starts with a summary, {{ brand }}
-  says so and adds nothing. Documents over about 16,000 characters are refused: select a
+  a change in the box below the summary, such as "shorter", "as three bullet points" or
+  "in English". **Accept** adds the summary as one step and **Undo** removes it. Documents over about 16,000 characters are refused: select a
   part and use the selection actions instead. The request counts against the same daily limit.
   To add a drawing, open the **{{ brand }}** tab and choose **Diagram**. Describe what to draw in the box, for
   example "diagram of a steam engine", or select text first to turn it into a diagram. {{ brand }}
@@ -204,6 +209,11 @@ goes away when you publish or discard the working copy.
   end of the document if you had no cursor in the text) and **Undo** removes it. Your selection is never replaced.
   Your request, the selected text and up to 2,000 characters of the text around the insertion point
   are sent to the AI model your administrator configured, and the request counts against the same daily limit.
+  {{ brand }} draws what you ask for, in the style you ask for: a plain diagram, a colourful illustration with gradients, patterns, soft
+  shadows or textures, whatever the request describes. She refuses only what could harm a reader of the page: a drawing
+  cannot contain scripts, animation or event handlers, and cannot load anything from outside itself, so no external images,
+  links or fonts inside a drawing; a drawing that is too large or too heavy to display (too many elements or very
+  expensive effects) is refused too.
   A drawing in the editor is shown as a picture; to change it, delete it and ask again.
   The box in the **{{ brand }}** tab sends whatever you type, with or without selected text. {{ brand }} decides what you meant:
   she answers a question about the document, rewrites the selected text, adds new text, or
@@ -213,10 +223,33 @@ goes away when you publish or discard the working copy.
   that paragraph meanwhile. Your message, the selected text and the text of the whole document
   (without code, diagrams, web addresses behind links and images) are sent to the AI model
   your administrator configured, and the request counts against the same daily limit; a
-  diagram counts as two requests, except when you plainly ask for a drawing ("draw a diagram of ..."), which counts as one and is faster. The box empties when you send; if the request is refused, your text comes back into the box. To
+  diagram counts as two requests, except when you plainly ask for a drawing ("draw a diagram of ..."), which counts as one and is faster. If a drawing comes back invalid, Agnes draws it once more, and that second attempt counts as one more request. The box empties when you send; if the request is refused, your text comes back into the box. To
   change the whole document, select the part you want changed and ask again. When a rewrite
   would change the structure of the selected text, **Insert below the selection** adds it
-  under the selection and **Copy text** copies it.
+  under the selection and **Copy text** copies it. A selection inside one paragraph is
+  replaced by one paragraph; to get a list or a table, ask {{ brand }} to add it as new text.
+  {{ brand }} writes what you ask for: a rewrite in any tone, a translation, headings,
+  lists, tables, code blocks, and links or images at addresses you give it or the document
+  already uses. It refuses a few things, always with nothing changed (the request still
+  counts against your daily limit): raw HTML, front matter, footnotes and diagram blocks,
+  which the editor cannot keep safely; a link or image address you did not write and the
+  document does not already use, so text read from the document can never send your readers
+  somewhere you did not choose; links that are not web or mail addresses; hidden control and
+  text-direction characters, which can make text say something other than what it shows; and
+  a horizontal rule on a Slides page, where it would start a new slide. An answer of more than
+  about 20,000 characters is refused as too long.
+  The **{{ brand }}** tab keeps the conversation. What you asked and what {{ brand }}
+  answered stays in the tab when you send the next message, select other text, dismiss an
+  answer or close and reopen the editor. It is saved with your working copy, only you can see it, and
+  it is erased when you publish the working copy or discard it. A proposal that was still open when
+  you left is shown as history, marked as not applied, with **Ask again**, which sends the same
+  request again. Each message also carries the last few turns of the conversation, with the
+  proposals and whether you accepted or dismissed them, so "make it blue" or "shorter than the
+  last one" works; they go to the AI model your administrator configured, like the rest of the
+  request. The conversation keeps the last 50 turns, and a drawing is saved as its caption, not
+  as the picture. **New conversation** in the tab erases it after you confirm; your document is
+  not changed. An answer that arrives after you started a new conversation, or after you
+  published, is dropped and the tab says so.
 - **Page.** **Page** sets how the document looks when it is read: the font of the
   headings and of the body text and the width of the page (**Normal**, **Wide**
   or **Full**). Each font menu offers **Default** (it names the font it resolves to:
@@ -595,6 +628,12 @@ ways they can run:
   version shows per-reader data only while the current version's author is
   approved and its check has passed too.
 
+The **Data** section header reflects the saved settings: **No live data**
+when live data is off, **Same for everyone** with the refresh status for
+shared data, or **Each reader sees their own** with data held or released
+for per-reader data. Selecting another mode does not change the saved
+settings until you choose **Save data settings**.
+
 Live data is easiest to set up with an assistant: ask it to add live
 queries to your artifact, or use the `agnes artifact data-settings` command.
 
@@ -776,7 +815,8 @@ Actions need an agent the reader may run. Read what a version declares with
 
 Tabs above the list are views of your artifacts: **All I can see**, **My work**
 (what you own), **Sent to me** (what was sent to you or one of your groups),
-**Watching**, and for admins **All on instance**. Each starts from its own,
+**Watching**, and for admins **All on instance** (while super admin mode is on,
+only a super admin can open it). Each starts from its own,
 empty set of filters. **Sent to me** leaves out what everyone on {{ brand }}
 can open; those are in **All I can see**.
 
@@ -892,7 +932,8 @@ owner, agent, label, access or when it was last edited, each group with a count
 that you can fold away, and chooses what each artifact shows: its status,
 tags, my labels, summary, marks (new, live data, open comments, link warnings), who made
 it, who can open it, how often it was opened (on artifacts you manage with
-readership on; off by default), and when it was created or last edited. An artifact with
+readership on; off by default — or on every artifact you can see, where your
+administrator has turned on open counts), and when it was created or last edited. An artifact with
 several labels appears under each of them, and labels are ordered as in your
 **My labels** list, most used first. {{ brand }} remembers your display
 choices in this browser, and **Reset to default** brings back the usual view.
@@ -980,6 +1021,13 @@ comma-separated list of at most 20 tags of at most 40 characters, without
 publishing a new version. A new version keeps the current tags unless you send
 its own; send an empty list to remove them all. The **Artifacts** link at the top of the page brings you back
 to the same list.
+
+The facts box in the side panel shows the **Content system** and the
+**Design system** the current version was written with, by name and version
+(for example "Product proposal v3"). Each links to its page under
+[Systems](/artifacts?view=systems). When the system no longer exists or you
+cannot see it, the row shows its reference without a link; a version written
+without one has no row.
 
 The **⋯** menu on a row also has **Edit my labels…**, which opens the page at **My
 labels**, and **Share…**, which opens it at **People & access**. **Add my label…** on

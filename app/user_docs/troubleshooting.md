@@ -84,7 +84,13 @@ your token is about to expire.
 
 Your tokens are listed under **Personal access tokens** on your
 [Settings](/settings/api), where you can create new ones and revoke old
-ones.
+ones. Revoking a token also ends the tokens the command line created with it,
+even though the list still shows them: the token `agnes init --as-admin`
+saved, which replaces the one `agnes init` signed in with, and the telemetry
+token from `agnes telemetry enable`. So while you use an
+`agnes init --as-admin` workspace, keep the token `agnes init` signed in with.
+After revoking it, run `agnes auth login`, then `agnes init --as-admin` and
+`agnes telemetry enable` again.
 
 If the sign-in page in your browser says the sign-in came from an older Agnes
 CLI, press Ctrl-C in the terminal, run `agnes self-upgrade`, then
@@ -130,6 +136,22 @@ Then run `agnes --version`. If it still shows the old version, an older copy
 installed with pip or pipx comes first on your `PATH`. Remove it with
 `pipx uninstall agnes-the-ai-analyst` or `pip uninstall agnes-the-ai-analyst`
 and check again. From then on the CLI upgrades itself.
+
+## An update failed and agnes is gone
+
+When an update can't be installed, the CLI checks that the version you had
+still works. If the failed install removed it, the CLI reinstalls that
+version and `agnes update` says so ("agnes was removed; rolled back to
+..."). If even that fails, the message ends with the command that brings the
+CLI back. On macOS or Linux:
+
+```bash
+curl -fsSL {{ server_url }}/cli/install.sh | bash
+```
+
+On an Intel Mac this also fixes updates that failed while building
+`cryptography`: the installer now uses a version that ships ready-built for
+Intel Macs instead of building it.
 
 ## On Windows, agnes works only inside the Claude desktop app
 
@@ -291,6 +313,9 @@ the change, and reopening a report sends none. A report an admin of
 Once support closes a report for good, the report is marked **Replies
 closed** and takes no more comments: report a new problem instead, with
 **Report a new problem** on that report or the **Report a problem** button.
+If your admin has turned on follow-up tickets, you can still reply instead:
+your reply opens a follow-up ticket for the same report, and the report shows
+the ticket it follows next to its number.
 
 In a chat, you can also ask {{ brand }} to report the problem for you. A
 screenshot or file you added to that conversation, or a chart it made there,

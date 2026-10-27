@@ -63,10 +63,11 @@ function LastUsedCell({ row }: { row: AdminAppRow }) {
 }
 
 function OpensCell({ row }: { row: AdminAppRow }) {
-  if (!row.usage_tracking) return <span className="tw:text-muted-foreground">—</span>
+  if (row.opens_total === null || row.opens_total === undefined)
+    return <span className="tw:text-muted-foreground">—</span>
   return (
     <span>
-      {row.opens_total ?? 0} / {row.opens_unique ?? 0}
+      {row.opens_total} / {row.opens_unique ?? 0}
     </span>
   )
 }

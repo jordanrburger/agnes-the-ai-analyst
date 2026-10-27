@@ -1,5 +1,6 @@
 import { Button, ButtonInline, DropdownMenu, TooltipProvider } from '@keboola/design'
 import { toast } from '../../patterns/toast'
+import { dialogOpener } from '../../patterns/DialogShell'
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -11,6 +12,7 @@ import {
 import { ArrowUpRight, Bell, ChevronDown, EyeIcon, Trash2Icon } from '@keboola/design/icons'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
+import { apiErrorCode } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
 import {
   AskAgnesButton,
@@ -50,6 +52,7 @@ import {
   readerUrl,
   toggleCheck,
   columns,
+  openByModifier,
   ownerName,
   type RowContext,
 } from './columns'
@@ -624,6 +627,16 @@ export function ArtifactsFiltersPage({
   const listError = list.error
   const invalidFilters =
     listError instanceof ApiError && (listError.status === 400 || listError.status === 422)
+  const refused = apiErrorCode(listError) === 'super_admin_required'
+  const superAdmins = useQuery({
+    queryKey: KEYS.superAdmins,
+    queryFn: api.superAdmins,
+    enabled: refused,
+    staleTime: 5 * 60_000,
+  })
+  const superAdminNames = (superAdmins.data?.super_admins ?? [])
+    .map((person) => (person.name ? `${person.name} (${person.email})` : person.email))
+    .join(', ')
   const filtered = isFiltered(search)
   const nothingAtAll = settled && !failed && baseRows.length === 0 && !filtered && place === 'all'
   const examplesPlace = place === 'all' || place === 'mine'
@@ -753,8 +766,7 @@ export function ArtifactsFiltersPage({
     designSystem?: string
   }) => {
     setNewArtifactPreset(preset)
-    newArtifactOpener.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    newArtifactOpener.current = dialogOpener()
     setNewArtifactOpen(true)
   }
   const useContentSystem = (row: ContentSystemRow) =>
@@ -767,8 +779,7 @@ export function ArtifactsFiltersPage({
   }, [newArtifactRequest])
   const newArtifactOpener = useRef<HTMLElement | null>(null)
   const openNewArtifactDialog = () => {
-    newArtifactOpener.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    newArtifactOpener.current = dialogOpener()
     setNewArtifactOpen(true)
   }
   const [needsChannel, setNeedsChannel] = useState(false)
@@ -1053,6 +1064,19 @@ export function ArtifactsFiltersPage({
       if (!restore.isPending) restore.mutate(row)
     },
     onShareApp: setSharingApp,
+    canWebEdit: (row) =>
+      instanceSettings?.web_editor === true &&
+      !isLibrary &&
+      !row.app &&
+      row.capabilities?.edit === true &&
+      row.status !== 'final' &&
+      row.status !== 'trashed' &&
+      Boolean(row.head_version),
+    onWebEdit: (row) => {
+      const href = detailsHref(row)
+      window.location.assign(`${href}${href.includes('?') ? '&' : '?'}edit=1`)
+    },
+    modifierOpen: instanceSettings?.web_editor === true && !isLibrary,
     look: lookNext,
     kinds,
   }
@@ -1138,6 +1162,11 @@ export function ArtifactsFiltersPage({
       <>
         These filters could not be applied.{' '}
         <ButtonInline onClick={() => onSearch(clearFilters(search))}>Clear filters</ButtonInline>
+      </>
+    ) : refused ? (
+      <>
+        {readableError(listError)}
+        {superAdminNames && ` Ask a super admin: ${superAdminNames}.`}
       </>
     ) : (
       <>
@@ -1291,6 +1320,9 @@ export function ArtifactsFiltersPage({
             }
           />
         )}
+        onRowModifiedActivate={(row, event) => {
+          openByModifier(row, ctx, event)
+        }}
         onRowActivate={(row) => {
           if (checked.size > 0) return toggleCheck(row, ctx)
           const url = readerUrl(row)

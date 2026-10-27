@@ -1,0 +1,30 @@
+name: Devin verdict starts the approval bridge
+
+on:
+  status:
+
+permissions:
+  actions: write
+  contents: read
+
+env:
+  DEVIN_SETTLE_SECONDS: "120"
+
+jobs:
+  start-bridge:
+    if: github.event.context == 'Devin Review' && github.event.state == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Wait until Devin's analysis is old enough for the bridge, then start it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATUS_UPDATED_AT: ${{ github.event.updated_at }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          remaining=$(( $(date -u -d "$STATUS_UPDATED_AT" +%s) + DEVIN_SETTLE_SECONDS - $(date -u +%s) ))
+          if [ "$remaining" -gt 0 ]; then sleep "$remaining"; fi
+          url="$(gh workflow run devin-clean-approves.yml --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH")" \
+            || { echo "::error::could not dispatch devin-clean-approves.yml; its */10 schedule picks the PR up instead"; exit 1; }
+          echo "Bridge run: ${url:-started}" >> "$GITHUB_STEP_SUMMARY"

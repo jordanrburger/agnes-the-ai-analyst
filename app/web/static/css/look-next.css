@@ -469,14 +469,14 @@
     color: var(--ds-text-secondary);
 }
 
-:root[data-look="next"][data-palette="next"] form[class*="from-[#61E4FF]"] {
+:root[data-look="next"][data-palette="next"] form[class*="from-[#61E4FF]"]:not(.composer-shell > form) {
     background: var(--ds-surface);
     border: 1px solid var(--ds-border);
     border-radius: 16px;
     box-shadow: var(--ds-shadow-md);
 }
 
-:root[data-look="next"][data-palette="next"] form[class*="from-[#61E4FF]"]:focus-within {
+:root[data-look="next"][data-palette="next"] form[class*="from-[#61E4FF]"]:not(.composer-shell > form):focus-within {
     border-color: var(--ln-blue-line);
     box-shadow: var(--ds-shadow-md), 0 0 0 4px color-mix(in srgb, var(--ln-blue) 8%, transparent);
 }
@@ -906,7 +906,7 @@ html[data-look="next"] .rail:not(.rail-icon-mode) .rail-admin-group__link.on:fir
 }
 
 :root[data-look="next"] .aic-mode-tab.is-active .aic-mode-tab-sub {
-    color: var(--ds-text-muted);
+    color: var(--ds-text-secondary);
 }
 
 :root[data-look="next"][data-palette="next"][data-theme="dark"] .landing-card {

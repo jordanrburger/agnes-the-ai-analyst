@@ -1,11 +1,6 @@
 /* The readership disclosure, for a document whose owner turned the reader
  * menu off.
  *
- * WHY IT EXISTS. With readership on, every open of the document is recorded
- * whether or not the reader menu is shown. The menu's About row is where that
- * is normally said; when the menu is off, this is the one thing appended in
- * its place, so a read is never recorded without the page saying so.
- *
  * WHERE THIS RUNS. Like reader-menu.js: appended to the RESPONSE after the
  * last byte of the author's HTML, inside the document's sandboxed opaque
  * origin. It calls no API, reads no cookie, stores nothing, and builds its

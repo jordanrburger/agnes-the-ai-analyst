@@ -68,7 +68,7 @@ def test_pool_exhaustion_gets_503(monkeypatch, otlp_client, telemetry_token):
 
     monkeypatch.setattr(otlp, "ingest", boom)
     r = _post(otlp_client, "logs", b"\x0a\x00", telemetry_token)
-    assert r.status_code == 503 and r.headers["retry-after"] == "5"
+    assert r.status_code == 503 and r.headers["retry-after"] == "1"
 
 
 def test_gzip_is_accepted(otlp_client, telemetry_token):
@@ -104,7 +104,7 @@ def test_requests_beyond_the_slots_get_503(monkeypatch, otlp_client, telemetry_t
     monkeypatch.setattr(otlp, "_SLOT_WAIT_SECONDS", 0.05)
     otlp._slots = asyncio.Semaphore(0)
     r = _post(otlp_client, "logs", b"\x0a\x00", telemetry_token)
-    assert r.status_code == 503 and r.headers["retry-after"] == "5"
+    assert r.status_code == 503 and r.headers["retry-after"] == "1"
 
 
 def test_a_nul_character_in_event_text_is_dropped_not_fatal(otlp_client, telemetry_token):
@@ -128,7 +128,7 @@ def test_a_database_outage_during_authentication_gets_503(monkeypatch, otlp_clie
 
     monkeypatch.setattr(otlp, "resolve_token_to_user", down)
     r = _post(otlp_client, "logs", b"\x0a\x00", telemetry_token)
-    assert r.status_code == 503 and r.headers["retry-after"] == "5"
+    assert r.status_code == 503 and r.headers["retry-after"] == "1"
 
 
 def test_a_session_removed_mid_ingest_gets_503(monkeypatch, otlp_client, telemetry_token):
@@ -141,7 +141,7 @@ def test_a_session_removed_mid_ingest_gets_503(monkeypatch, otlp_client, telemet
 
     monkeypatch.setattr(otlp, "ingest", vanished)
     r = _post(otlp_client, "logs", b"\x0a\x00", telemetry_token)
-    assert r.status_code == 503 and r.headers["retry-after"] == "5"
+    assert r.status_code == 503 and r.headers["retry-after"] == "1"
 
 
 def test_skipped_sessions_are_logged_with_the_token_id(monkeypatch, caplog, otlp_client, telemetry_token):
