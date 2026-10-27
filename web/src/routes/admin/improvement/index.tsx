@@ -5,7 +5,7 @@ import { BulkBar, IndexPage, LoadMore, SectionTabs, ViewTabs } from '../../../pa
 import { improvementApi } from '../../../features/improvement/api'
 import { BulkApproveDialog } from '../../../features/improvement/BulkApproveDialog'
 import { hasSemanticTarget } from '../../../features/improvement/bulk'
-import { DecisionDialog } from '../../../features/improvement/DecisionDialog'
+import { ApproveProposalDialog } from '../../../features/improvement/ApproveProposalDialog'
 import { DecisionResultDialog } from '../../../features/improvement/DecisionResultDialog'
 import { failed, PROPOSAL_NOT_OPEN } from '../../../features/improvement/decide'
 import { RejectDialog } from '../../../features/improvement/RejectDialog'
@@ -252,7 +252,7 @@ function ReviewRoute() {
         />
       ) : null}
       {dialog?.kind === 'approve-one' && (
-        <DecisionDialog
+        <ApproveProposalDialog
           open
           proposal={rows?.find((row) => row.id === dialog.proposal.id) ?? dialog.proposal}
           domains={domains.data ?? []}

@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import { toast } from '../../../../patterns/toast'
 import { DetailPage, StateView } from '../../../../patterns'
 import { improvementApi } from '../../../../features/improvement/api'
-import { DecisionDialog } from '../../../../features/improvement/DecisionDialog'
+import { ApproveProposalDialog } from '../../../../features/improvement/ApproveProposalDialog'
 import { approvedText } from '../../../../features/improvement/effects'
 import { EditStatementDialog } from '../../../../features/improvement/EditStatementDialog'
 import { MergeDialog } from '../../../../features/improvement/MergeDialog'
@@ -282,7 +282,7 @@ function ProposalRoute() {
       {proposal.data && (
         <>
           {dialog === 'approve' && (
-            <DecisionDialog
+            <ApproveProposalDialog
               open
               proposal={proposal.data}
               domains={domains.data ?? []}

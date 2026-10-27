@@ -114,7 +114,7 @@ export function proposalHeader(
       ? { label: 'Moved to memory', tone: 'stopped' }
       : { label: label(STATUS_LABELS, proposal.status), tone: statusTone(proposal.status) },
     facts: [
-      ...(proposal.target_kind === 'memory'
+      ...(proposal.target_kind === 'memory' && !(proposal.effects && proposal.action === 'retire')
         ? [{ label: 'Check', value: <CheckMark proposal={proposal} /> }]
         : []),
       { label: 'Why', value: proposal.effects?.reason ?? whyText(proposal) },
@@ -297,6 +297,7 @@ function semanticSection(proposal: Proposal): DetailSection | null {
 
 function checksSection(proposal: Proposal, client: ImprovementApi): DetailSection | null {
   if (proposal.target_kind !== 'memory') return null
+  if (proposal.effects && proposal.action === 'retire') return null
   const evaluation = proposal.verification
   return {
     id: 'checks',
