@@ -5,6 +5,7 @@ from datetime import date, datetime
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     Identity,
@@ -132,3 +133,38 @@ class PrivateClientSession(Base):
     batches_purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (Index("ix_private_client_sessions_user", "user_id"),)
+
+
+class OtlpInboxRow(Base):
+    __tablename__ = "otlp_inbox"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    signal: Mapped[str] = mapped_column(String, nullable=False)
+    token_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    user_id: Mapped[str] = mapped_column(String, nullable=False)
+    folder: Mapped[str | None] = mapped_column(String, nullable=True)
+    encoding: Mapped[str | None] = mapped_column(String, nullable=True)
+    body: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    state: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'pending'"))
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    claim_token: Mapped[str | None] = mapped_column(String, nullable=True)
+    claimed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    failed_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    failed_version: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("state in ('pending', 'failed')", name="ck_otlp_inbox_state"),
+        Index(
+            "ix_otlp_inbox_pending",
+            "id",
+            postgresql_include=["size_bytes"],
+            postgresql_where=text("state = 'pending'"),
+        ),
+        Index("ix_otlp_inbox_failed", "received_at", postgresql_where=text("state = 'failed'")),
+        Index("ix_otlp_inbox_user", "user_id"),
+    )

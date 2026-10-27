@@ -328,6 +328,7 @@ SWEEP: dict[str, SweptFlag] = {
             StatusProbe("admin", "/api/admin/telemetry/quiet", (404,), (200,)),
         ),
     ),
+    "otlp_store_first": SweptFlag(("features", "otlp_store_first")),
     "report_actions": SweptFlag(("features", "report_actions_enabled")),
     "session_analysis_failure_issues": SweptFlag(
         ("session_analysis", "failure_issues", "enabled"), inert_while_off=("session_analysis",)

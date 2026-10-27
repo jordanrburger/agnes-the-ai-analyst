@@ -7,7 +7,7 @@ import sqlalchemy as sa
 from app.api.tokens import CreateTokenRequest, mint_pat
 from app.auth.pat_resolver import TELEMETRY_SCOPE
 from tests.db_pg._parity_sweep_util import build_seeded_client
-from tests.session_telemetry_fixtures import batches
+from tests.session_telemetry_fixtures import batches, claude_prompt_batch
 
 
 @pytest.fixture
@@ -284,3 +284,201 @@ def test_a_client_that_leaves_mid_body_is_a_400_not_a_traceback(monkeypatch, cap
         r = _post(otlp_client, signal, body, telemetry_token)
     assert r.status_code == 400 and r.json()["detail"]["code"] == "otlp_client_disconnected"
     assert [rec.levelname for rec in caplog.records if "otlp ingest" in rec.getMessage()] == ["WARNING"]
+
+
+@pytest.fixture
+def store_first(monkeypatch):
+    from app import switches
+    from src.session_telemetry import inbox
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "otlp_store_first" or real(name))
+    monkeypatch.setattr(inbox, "_FULL_CHECK_SECONDS", 0)
+
+
+def _inbox(engine):
+    with engine.connect() as conn:
+        return conn.execute(sa.text("select * from otlp_inbox order by id")).mappings().all()
+
+
+def _count(engine, table):
+    with engine.connect() as conn:
+        return conn.execute(sa.text(f"select count(*) from {table}")).scalar()
+
+
+def _analyst():
+    from src.repositories import users_repo
+
+    return users_repo().get_by_id("analyst1")
+
+
+def _shape(session_id):
+    from src.repositories import client_sessions_repo
+
+    repo = client_sessions_repo()
+    session = repo.find("claude_code", session_id)
+    return session["owner_user_id"], [
+        (e["kind"], e["content"], e["rank"], e["seq"]) for e in repo.events(session["id"])
+    ]
+
+
+def test_store_first_answers_after_one_insert_and_the_drain_stores_what_the_direct_path_stores(
+    otlp_client, telemetry_token, store_first, pg_engine
+):
+    from app.worker import otlp_inbox_drain
+    from src.session_telemetry.ingest import ingest
+
+    gzipped = gzip.compress(claude_prompt_batch("s-stored", "hello"))
+    assert _post(otlp_client, "logs", gzipped, telemetry_token, **{"Content-Encoding": "gzip"}).status_code == 200
+    assert _post(otlp_client, "metrics", b"\x0a\x00", telemetry_token).status_code == 200
+    [row] = _inbox(pg_engine)
+    assert (row["signal"], row["encoding"], bytes(row["body"]), row["state"]) == ("logs", "gzip", gzipped, "pending")
+    assert _count(pg_engine, "client_sessions") == 0 and _count(pg_engine, "telemetry_batches") == 0
+    assert _projection_jobs() == 0
+
+    assert otlp_inbox_drain.drain_once() == 1
+    assert _inbox(pg_engine) == [] and _projection_jobs() == 1
+
+    ingest("logs", claude_prompt_batch("s-direct", "hello"), token_user=_analyst(), token_id=None)
+    stored, direct = _shape("s-stored"), _shape("s-direct")
+    assert stored == direct and stored[0] == "analyst1" and stored[1]
+    assert _count(pg_engine, "telemetry_batches") == 2
+
+
+def test_store_first_refuses_with_a_one_second_retry_only_while_the_inbox_is_full(
+    monkeypatch, otlp_client, telemetry_token, store_first, pg_engine
+):
+    from src.session_telemetry import inbox
+
+    monkeypatch.setattr(inbox, "MAX_PENDING_BYTES", 10)
+    signal, body = _logs_body()
+    assert _post(otlp_client, signal, body, telemetry_token).status_code == 200
+    refused = _post(otlp_client, signal, body, telemetry_token)
+    assert refused.status_code == 503 and refused.headers["retry-after"] == "1"
+    assert len(_inbox(pg_engine)) == 1
+
+
+def test_an_undecodable_batch_is_answered_200_kept_as_failed_and_tried_again_after_a_deploy(
+    monkeypatch, otlp_client, telemetry_token, store_first, pg_engine
+):
+    from datetime import UTC, datetime, timedelta
+
+    from app.worker import otlp_inbox_drain
+    from src.repositories import otlp_inbox_repo
+
+    monkeypatch.delenv("AGNES_VERSION", raising=False)
+    assert _post(otlp_client, "logs", b"\xff\x00junk", telemetry_token).status_code == 200
+    assert otlp_inbox_drain.drain_once() == 1
+    [row] = _inbox(pg_engine)
+    assert (row["state"], row["failed_reason"], row["failed_version"]) == ("failed", "undecodable", "dev")
+    assert otlp_inbox_drain.requeue_failed_for_new_version() == 0
+
+    monkeypatch.setenv("AGNES_VERSION", "next")
+    assert otlp_inbox_drain.requeue_failed_for_new_version() == 1
+    assert otlp_inbox_drain.drain_once() == 1
+    assert otlp_inbox_drain.requeue_failed_for_new_version() == 0
+    assert otlp_inbox_repo().status()["failed"] == {"undecodable": 1}
+
+    assert otlp_inbox_repo().expire_failed(datetime.now(UTC) - timedelta(days=7)) == 0
+    assert otlp_inbox_repo().expire_failed(datetime.now(UTC) + timedelta(days=1)) == 1
+
+
+def test_the_worker_ingest_lane_empties_the_inbox(monkeypatch, otlp_client, telemetry_token, store_first, pg_engine):
+    from app.worker.runtime import worker_loop
+    from tests.test_worker_runtime import _run_and_cancel
+
+    monkeypatch.setenv("AGNES_WORKER_LANES", "ingest")
+    assert _post(otlp_client, "logs", claude_prompt_batch("s-lane", "hello"), telemetry_token).status_code == 200
+    asyncio.run(
+        _run_and_cancel(
+            worker_loop(worker_id="lane-test", poll_interval_s=0.05), 0.1, until=lambda: not _inbox(pg_engine)
+        )
+    )
+    assert _inbox(pg_engine) == [] and _shape("s-lane")[0] == "analyst1"
+
+
+def test_a_crash_between_ingest_and_removal_counts_nothing_twice(otlp_client, telemetry_token, store_first, pg_engine):
+    from app.worker import otlp_inbox_drain
+    from src.repositories import otlp_inbox_repo
+    from src.session_telemetry import inbox
+    from src.session_telemetry.ingest import ingest
+
+    body = claude_prompt_batch("s-crash", "hello")
+    assert _post(otlp_client, "logs", body, telemetry_token).status_code == 200
+    repo = otlp_inbox_repo()
+    [row] = repo.claim(limit=4, lease_seconds=120)
+
+    def killed(conn):
+        raise RuntimeError("worker killed")
+
+    with pytest.raises(RuntimeError):
+        ingest("logs", body, token_user=_analyst(), token_id=None, received_at=row.received_at, settle=killed)
+    assert [_count(pg_engine, t) for t in ("client_sessions", "client_session_events", "telemetry_batches")] == [0] * 3
+    assert [r["state"] for r in _inbox(pg_engine)] == ["pending"]
+
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("update otlp_inbox set claimed_until = now() - interval '1 second'"))
+    assert otlp_inbox_drain.drain_once() == 1
+    assert _inbox(pg_engine) == [] and _count(pg_engine, "telemetry_batches") == 1
+    events = _count(pg_engine, "client_session_events")
+
+    with pytest.raises(inbox.ClaimLost):
+        inbox.process(row)
+    assert _count(pg_engine, "client_session_events") == events and _count(pg_engine, "telemetry_batches") == 1
+
+
+def test_a_failing_row_backs_off_then_fails_at_the_attempt_limit(
+    monkeypatch, otlp_client, telemetry_token, store_first, pg_engine
+):
+    from sqlalchemy.exc import OperationalError
+
+    from app.worker import otlp_inbox_drain
+    from src.session_telemetry import inbox
+
+    def broken(row):
+        raise ValueError("bad row")
+
+    monkeypatch.setattr(inbox, "process", broken)
+    assert _post(otlp_client, "logs", claude_prompt_batch("s-bad", "x"), telemetry_token).status_code == 200
+    assert otlp_inbox_drain.drain_once() == 1
+    [row] = _inbox(pg_engine)
+    assert (row["state"], row["attempts"], row["last_error"]) == ("pending", 1, "ValueError: bad row")
+    assert otlp_inbox_drain.drain_once() == 0
+
+    def down(row):
+        raise OperationalError("select", {}, Exception("connection refused"))
+
+    monkeypatch.setattr(inbox, "process", down)
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("update otlp_inbox set next_attempt_at = now(), attempts = :n"),
+            {"n": otlp_inbox_drain.MAX_ATTEMPTS - 1},
+        )
+    assert otlp_inbox_drain.drain_once() == 1
+    [row] = _inbox(pg_engine)
+    assert (row["state"], row["failed_reason"]) == ("failed", "unavailable")
+
+
+def test_a_session_marked_private_while_its_batch_waits_is_stored_scrubbed_without_a_raw_copy(
+    otlp_client, telemetry_token, store_first, pg_engine
+):
+    from app.worker import otlp_inbox_drain
+    from src.repositories import client_sessions_repo
+
+    assert (
+        _post(otlp_client, "logs", claude_prompt_batch("s-secret", "secret text"), telemetry_token).status_code == 200
+    )
+    assert client_sessions_repo().mark_private("s-secret", "analyst1") is not None
+    assert otlp_inbox_drain.drain_once() == 1
+    owner, events = _shape("s-secret")
+    assert owner == "analyst1" and events and all(content is None for _, content, _, _ in events)
+    assert _count(pg_engine, "telemetry_batches") == 0 and _inbox(pg_engine) == []
+
+
+def test_erasing_an_account_removes_its_waiting_batches(otlp_client, telemetry_token, store_first, pg_engine):
+    from src.repositories import client_sessions_repo
+
+    assert _post(otlp_client, "logs", claude_prompt_batch("s-gone", "x"), telemetry_token).status_code == 200
+    assert len(_inbox(pg_engine)) == 1
+    client_sessions_repo().purge_owner("analyst1", "analyst@test.com")
+    assert _inbox(pg_engine) == []

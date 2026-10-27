@@ -843,6 +843,10 @@ _Avoid_: platform, device
 A hash of the path of the folder a coding-agent session runs in, sent with its telemetry or computed from an uploaded transcript's working directory, so Projects can count folders without storing the path. Pseudonymous: a guessable path can be hashed and matched.
 _Avoid_: folder hash, project id, anonymous folder
 
+**Telemetry Inbox**:
+Where Agnes keeps a batch of session telemetry between receiving it and processing it, when store-first ingest is on. The sender gets its answer once the batch is stored there; the worker then turns it into sessions and events and removes it. A batch that cannot be processed stays in it as failed for seven days and an admin sees it in the ingest status.
+_Avoid_: Inbox (that is a person's list of Notifications), queue, backlog, buffer
+
 ## Session Analysis
 
 Agnes reading its own conversations, chat and analyst sessions alike, to describe what each was about and how it went. The results stay on the instance.

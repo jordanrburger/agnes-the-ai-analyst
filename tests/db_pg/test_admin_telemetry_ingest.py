@@ -68,6 +68,14 @@ def test_status_lists_counts(admin_client, stored_unassigned_session):
     body = r.json()
     assert body["unassigned_sessions"] == 1 and body["identities"]["unassigned"] == 1
     assert body["duplicate_summaries"] == 0 and body["batches_last_24h"] >= 1
+    assert body["store_first"] is False
+    assert body["inbox"] == {
+        "pending_rows": 0,
+        "pending_bytes": 0,
+        "oldest_pending_at": None,
+        "oldest_pending_age_seconds": None,
+        "failed": {},
+    }
 
 
 def test_assigning_an_identity_reowns_its_unassigned_sessions(admin_client, stored_unassigned_session, analyst_user):

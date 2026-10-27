@@ -79,7 +79,13 @@ from src.models.chat_broker_tickets import ChatBrokerTicket
 from src.models.chat_turns import ChatOwner, ChatTurn
 from src.models.chat_upload_conversions import ChatUploadConversion
 from src.models.chat_uploads import ChatUpload
-from src.models.client_sessions import ClientIdentity, ClientSession, ClientSessionEvent, TelemetryBatch
+from src.models.client_sessions import (
+    ClientIdentity,
+    ClientSession,
+    ClientSessionEvent,
+    OtlpInboxRow,
+    TelemetryBatch,
+)
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
 from src.models.company_decisions import CompanyDecision
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
@@ -447,6 +453,7 @@ __all__ = [
     "GlossaryTerm",
     "GoogleGroupSyncState",
     "OrgSource",
+    "OtlpInboxRow",
     "UserOrgAttributes",
     "BigQueryEnforcementEpoch",
     "MaterializedResultBases",
