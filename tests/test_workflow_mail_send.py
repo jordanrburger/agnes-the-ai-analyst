@@ -233,3 +233,61 @@ def test_the_relay_certificate_and_hostname_are_verified(relay):
     context = relay.instances[0].context
     assert context is not None
     assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname is True
+
+
+def test_credentials_are_never_sent_without_tls(relay, monkeypatch):
+    monkeypatch.setenv("SMTP_USER", "bot")
+    monkeypatch.setenv("SMTP_USE_TLS", "false")
+    outcome = _deliver()
+    assert outcome.status == "rejected"
+    assert relay.instances == []
+
+
+def test_without_credentials_a_plain_relay_is_still_usable(relay, monkeypatch):
+    monkeypatch.setenv("SMTP_USE_TLS", "false")
+    assert _deliver().status == "accepted"
+    assert "starttls" not in relay.instances[0].calls
+
+
+def test_the_smtp_settings_have_one_reader_that_both_mail_paths_use(monkeypatch):
+    from app.auth import _common
+
+    monkeypatch.setenv("SMTP_HOST", "relay.invalid")
+    monkeypatch.setenv("SMTP_PORT", "2525")
+    monkeypatch.setenv("SMTP_USE_TLS", "false")
+    monkeypatch.setenv("SMTP_USER", "u")
+    monkeypatch.setenv("SMTP_PASSWORD", "p")
+    settings = _common.smtp_settings()
+    assert (settings.host, settings.port, settings.use_tls, settings.user, settings.password) == (
+        "relay.invalid",
+        2525,
+        False,
+        "u",
+        "p",
+    )
+    assert settings.insecure_login is True
+
+    seen = {}
+
+    class Recorder(FakeSmtp):
+        def __init__(self, host, port, timeout=None):
+            super().__init__(host, port, timeout)
+            seen["host"] = host
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def send_message(self, message):
+            return {}
+
+    patched = _common.SmtpSettings("patched.invalid", 25, False, None, "")
+    monkeypatch.setattr(_common, "smtp_settings", lambda: patched)
+    monkeypatch.setattr(smtplib, "SMTP", Recorder)
+    _deliver()
+    assert seen["host"] == "patched.invalid"
+    seen.clear()
+    _common.send_smtp_email("a@example.invalid", "s", "b")
+    assert seen["host"] == "patched.invalid"

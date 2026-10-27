@@ -323,6 +323,7 @@ class FakeImap:
     header_blob: ClassVar[bytes] = b"Subject: hi\r\n\r\n"
     internaldate: ClassVar[str] = '"27-Oct-2026 12:30:00 +0000"'
     structure_items: ClassVar[list | None] = None
+    fail: ClassVar[str | None] = None
 
     def __init__(self, host, port, **kwargs):
         self.commands: list[tuple] = []
@@ -331,11 +332,15 @@ class FakeImap:
 
     def login(self, user, password):
         self.commands.append(("LOGIN",))
+        if self.fail == "login":
+            raise imaplib.IMAP4.error("bad credentials")
         return "OK", [b"ok"]
 
     def select(self, folder, readonly=False):
         self.readonly = readonly
         self.commands.append(("SELECT", folder, readonly))
+        if self.fail == "select":
+            return "NO", [b"no such folder"]
         return "OK", [b"1"]
 
     def uid(self, command, *args):
@@ -379,6 +384,7 @@ def imap(monkeypatch):
     FakeImap.header_blob = b"Subject: hi\r\n\r\n"
     FakeImap.internaldate = '"27-Oct-2026 12:30:00 +0000"'
     FakeImap.structure_items = None
+    FakeImap.fail = None
     monkeypatch.setattr(imaplib, "IMAP4_SSL", FakeImap)
     return FakeImap
 
@@ -517,3 +523,24 @@ def test_an_oversized_structure_response_is_refused_before_it_is_parsed(imap, mo
 def test_imap_quoting_escapes_backslash_and_double_quote():
     assert rm._imap_quoted('a"b\\c') == '"a\\"b\\\\c"'
     assert rm._imap_quoted("plain") == '"plain"'
+
+
+def test_search_matches_every_header_the_acceptance_check_reads(imap):
+    rm.open_mailbox(SECRET).candidates(REPLY, date(2026, 10, 27))
+    search = next(c for c in imap.instances[0].commands if c[0] == "SEARCH")
+    flat = " ".join(str(a) for a in search)
+    for header in ("TO", "CC", "Delivered-To", "X-Original-To"):
+        assert header in flat
+
+
+def test_a_reply_only_in_x_original_to_is_accepted():
+    out, _ = collect([build(1, to="other@agnes.invalid", extra={"X-Original-To": REPLY})])
+    assert len(out["replies"]) == 1
+
+
+@pytest.mark.parametrize("failure", ["login", "select"])
+def test_the_connection_is_closed_when_login_or_examine_fails(imap, failure):
+    imap.fail = failure
+    with pytest.raises(rm.MailboxError):
+        rm.open_mailbox(SECRET)
+    assert ("LOGOUT",) in imap.instances[0].commands
