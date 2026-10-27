@@ -179,7 +179,7 @@ def _report_fallback(decision: Decision, signal: dict, index: CandidateIndex) ->
     item = index.get("item", str(signal["thread_id"]))
     if item is None:
         return decision
-    context = f'{decision.statement} (a reported problem with the item "{collapse(item.statement)}")'
+    context = f"{decision.statement} (a reported problem with the item: {collapse(item.statement)})"
     return replace(decision, statement=within_ceiling(context))
 
 
