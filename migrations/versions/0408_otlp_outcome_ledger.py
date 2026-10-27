@@ -1,7 +1,7 @@
 """OTLP outcome ledger: per-minute counts of how the receiver answered, the tokens it refused and database lock waits
 
-Revision ID: 0407_otlp_outcome_ledger
-Revises: 0406_workflow_budget_checked_at
+Revision ID: 0408_otlp_outcome_ledger
+Revises: 0407_memory_item_retired_by
 Create Date: 2026-10-27
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0407_otlp_outcome_ledger"
-down_revision: str | Sequence[str] | None = "0406_workflow_budget_checked_at"
+revision: str = "0408_otlp_outcome_ledger"
+down_revision: str | Sequence[str] | None = "0407_memory_item_retired_by"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

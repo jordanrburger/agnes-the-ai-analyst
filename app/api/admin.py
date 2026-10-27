@@ -7043,6 +7043,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "agnes update."
             ),
         },
+        "improvement_five_tabs": {
+            "kind": "bool",
+            "default": _flag_default("features", "improvement_five_tabs", False),
+            "hint": (
+                "Show Improvement in five tabs: Conflicts becomes a view of Review and Loop "
+                "health and Impact become one Health & impact page. OFF by default: the seven tabs."
+            ),
+        },
         "agnes_private_everywhere": {
             "kind": "bool",
             "default": _flag_default("features", "agnes_private_everywhere", False),
@@ -7112,6 +7120,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Knowledge and collection search return only results that match the query and show "
                 "each hit's own score. OFF by default: every candidate is returned and each source "
                 "is rescaled to 0 to 1. Takes effect on the next search."
+            ),
+        },
+        "memory_decision_effects": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_decision_effects", False),
+            "hint": (
+                "Memory review shows what each decision will do (who it reaches, what it retires, "
+                "whether checks are skipped) and records what happened (who retired an item and why, "
+                "what a proposal produced). OFF by default. Takes effect on the next page load."
             ),
         },
         "mcp_passthrough_cap": {

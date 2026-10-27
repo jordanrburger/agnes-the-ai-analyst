@@ -31,6 +31,8 @@ import { StatementBody } from './StatementBody'
 import { itemPath, proposalPath, SOURCE_GAPS_PATH } from './paths'
 import { proposalTitle } from './proposal-columns'
 import { ReachCell } from './ReachCell'
+import { RetiredItems } from './RetiredItems'
+import { movedToMemory } from './effects'
 import { SemanticEditChange } from './SemanticEditChange'
 import type { Domain, Item, Proposal, ProposalTopicFinding } from './types'
 import { decidedByText, viewerNextStep } from './who-decides'
@@ -111,12 +113,14 @@ export function proposalHeader(
     title: proposalTitle(proposal, handlers.readable),
     subtitle: proposalChange(proposal, true),
     back: proposalBack(proposal, handlers.isAdmin, reviewHref),
-    status: { label: label(STATUS_LABELS, proposal.status), tone: statusTone(proposal.status) },
+    status: movedToMemory(proposal)
+      ? { label: 'Moved to memory', tone: 'stopped' }
+      : { label: label(STATUS_LABELS, proposal.status), tone: statusTone(proposal.status) },
     facts: [
-      ...(proposal.target_kind === 'memory'
+      ...(proposal.target_kind === 'memory' && !(proposal.effects && proposal.action === 'retire')
         ? [{ label: 'Check', value: <CheckMark proposal={proposal} /> }]
         : []),
-      { label: 'Why', value: whyText(proposal) },
+      { label: 'Why', value: proposal.effects?.reason ?? whyText(proposal) },
       { label: 'Created', value: <Timestamp value={proposal.created_at} /> },
       ...(proposal.decided_at
         ? [{ label: 'Decided', value: <Timestamp value={proposal.decided_at} /> }]
@@ -185,7 +189,16 @@ export function proposalNotes(proposal: Proposal, domains: Domain[], handlers: P
           delivered. <AppLink href={proposalPath(proposal.merged_into)}>Open that proposal</AppLink>
         </Note>
       )}
-      {proposal.decision_note && proposal.status !== 'merged' && (
+      {movedToMemory(proposal) && (
+        <Note tone="neutral" heading="Moved to corporate memory">
+          {proposal.decided_by_name ?? 'An admin'} moved this to corporate memory; an admin decides
+          it there.{' '}
+          {proposal.effects?.moved_to && (
+            <AppLink href={proposalPath(proposal.effects.moved_to)}>Open that proposal</AppLink>
+          )}
+        </Note>
+      )}
+      {proposal.decision_note && proposal.status !== 'merged' && !movedToMemory(proposal) && (
         <Note tone="neutral" heading="Decision note">
           {proposal.decision_note}
         </Note>
@@ -205,7 +218,27 @@ function originalFact(proposal: Proposal) {
     : []
 }
 
+function retireSection(proposal: Proposal, current: Item | null): DetailSection {
+  return {
+    id: 'statement',
+    title: 'Statement',
+    body: (
+      <FactList
+        layout="columns"
+        facts={[
+          {
+            label: 'Removed from corporate memory',
+            value: <StatementBody statement={current?.statement ?? proposal.statement} />,
+          },
+        ]}
+      />
+    ),
+    footer: current ? <AppLink href={itemPath(current.id)}>Open the item</AppLink> : undefined,
+  }
+}
+
 function statementSection(proposal: Proposal, current: Item | null): DetailSection {
+  if (proposal.effects && proposal.action === 'retire') return retireSection(proposal, current)
   const original = proposal.original_statement
   return {
     id: 'statement',
@@ -273,6 +306,7 @@ function semanticSection(proposal: Proposal, readable: boolean): DetailSection |
 
 function checksSection(proposal: Proposal, client: ImprovementApi): DetailSection | null {
   if (proposal.target_kind !== 'memory') return null
+  if (proposal.effects && proposal.action === 'retire') return null
   const evaluation = proposal.verification
   return {
     id: 'checks',
@@ -380,6 +414,38 @@ function evidenceSection(proposal: Proposal, isAdmin: boolean): DetailSection {
   }
 }
 
+function effectFacts(proposal: Proposal) {
+  const effects = proposal.effects
+  if (!effects) return []
+  const retires =
+    proposal.status === 'applied'
+      ? effects.retires.filter((i) => i.retired_by_this)
+      : effects.retires.filter((i) => i.active)
+  const result = effects.result
+  return [
+    ...(retires.length > 0
+      ? [
+          {
+            label: proposal.status === 'applied' ? 'Retired' : 'Retires',
+            value: <RetiredItems items={retires} />,
+          },
+        ]
+      : []),
+    ...(result
+      ? [
+          {
+            label: 'Result',
+            value: (
+              <AppLink href={itemPath(result.item_id)}>
+                {result.revision ? `Item, revision ${result.revision}` : 'The retired item'}
+              </AppLink>
+            ),
+          },
+        ]
+      : []),
+  ]
+}
+
 export function proposalAside(proposal: Proposal, domains: Domain[]): DetailSection[] {
   return [
     {
@@ -403,6 +469,7 @@ export function proposalAside(proposal: Proposal, domains: Domain[]): DetailSect
                 />
               ),
             },
+            ...effectFacts(proposal),
             ...(proposal.topic
               ? [
                   {
