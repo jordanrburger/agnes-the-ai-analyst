@@ -2210,6 +2210,15 @@ FIELDS: dict[str, _Field] = {
         "what they can decide now first. Off by default: separate Check and Next step columns, newest first.",
         "control": "toggle",
     },
+    "features.product_events_unfinished_turns": {
+        "label": "Report chat answers that never finish",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "A chat question still unanswered after 30 minutes is reported as not answered, so a crash or a "
+        "restart mid-answer shows in the product events. Needs product events turned on. Off by default.",
+        "control": "toggle",
+    },
     "features.admin_queue_skips_linked_reports": {
         "label": "Leave reports sent to the support tracker out of Needs you",
         "area": "integrations",
