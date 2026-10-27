@@ -59,6 +59,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/decisions": ("decision list", "decisions_list"),
     "/api/workflows": ("workflow create", "workflow_create"),
     "/api/workflow-approvals": ("workflow approvals", "workflow_approvals"),
+    "/api/workflow-tasks": ("workflow tasks", "workflow_tasks"),
     "/api/workflows/dsl": ("workflow dsl", "workflow_dsl"),
     "/api/workflows/validate": ("workflow validate", "workflow_validate"),
     "/api/workflows/bpmn-drafts": ("workflow import-bpmn", "workflow_import_bpmn"),
@@ -1382,6 +1383,15 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/workflow-tasks/{task_id}": (
+        "the page a person opens from their Inbox to answer one task; it shows only what `agnes workflow tasks` "
+        "and `workflow_tasks` already list for that person, so there is no separate CLI command or MCP tool"
+    ),
+    "/api/workflow-tasks/{task_id}/answer": (
+        "answering a workflow task is done only by the named person in an interactive web session; a token, "
+        "an agent or a command line is refused by design, so there is no CLI command or MCP tool "
+        "(`agnes workflow tasks` and `workflow_tasks` list what is waiting)"
+    ),
     "/api/workflow-approvals/{approval_id}/decision": (
         "approving or rejecting a workflow action is done only by a person in an interactive web session; "
         "a token, an agent or a command line is refused by design, so there is no CLI command or MCP tool "

@@ -3672,6 +3672,11 @@ CATALOG: dict[str, AuditEvent] = {
         "A person approved or rejected one proposed outside action of a workflow run, as the named approver, "
         "the owner or an active deputy; the content is identified by its hash, never recorded.",
     ),
+    "workflow.task.answer": AuditEvent(
+        "workflow.task.answer",
+        "mutation",
+        "A person answered a workflow step that was given to them by name; the answer is never recorded.",
+    ),
     "workflow.activate": AuditEvent(
         "workflow.activate",
         "mutation",
