@@ -405,11 +405,8 @@ def run_llm_review(
             if entity_id:
                 before = ents_repo.get(entity_id) or {}
                 approved_n = version_no_for_submission(before, submission_id)
-                if (
-                    approved_n is None
-                    or approved_n > int(before.get("version_no") or 0)
-                    or not review_quarantined(before, subs_repo.list_for_entity(entity_id))
-                ):
+                advances = approved_n is not None and approved_n > int(before.get("version_no") or 0)
+                if approved_n is None or not review_quarantined(before, subs_repo.list_for_entity(entity_id)):
                     visibility_flipped = ents_repo.set_visibility_if_pending(
                         entity_id,
                         "approved",
@@ -417,7 +414,11 @@ def run_llm_review(
                 ent_row = ents_repo.get(entity_id) or {}
                 current_visibility = ent_row.get("visibility_status")
                 owner_id = ent_row.get("owner_user_id") or ""
-                if current_visibility == "approved" or (current_visibility == "hidden" and bool(owner_id)):
+                if (
+                    current_visibility == "approved"
+                    or (current_visibility == "hidden" and bool(owner_id))
+                    or (current_visibility == "pending" and advances)
+                ):
                     # v48 (#329): attribution lookup is live — the next
                     # UsageProcessor tick preloads the approved entity by
                     # name against marketplace_plugins / store_entities;
@@ -454,6 +455,8 @@ def run_llm_review(
                             target_version_no,
                             ents_repo,
                         )
+                    if current_visibility == "pending" and promoted_to is not None:
+                        visibility_flipped = ents_repo.set_visibility_if_pending(entity_id, "approved")
                     if target_version_no == 1:
                         from app.api.store import add_for_author
 

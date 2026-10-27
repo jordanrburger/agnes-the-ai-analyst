@@ -19287,9 +19287,18 @@ async def admin_override_store_submission(
 
     subs.set_override(submission_id, admin_user_id=user["id"], reason=body.reason)
     ents_repo = store_entities_repo()
-    from app.api.store import _current_access
+    from app.api.store import _current_access, _version_no_for_submission
 
-    if _current_access(ents_repo.get(entity_id) or {}) != "private":
+    entity_before = ents_repo.get(entity_id) or {}
+    publish = _current_access(entity_before) != "private"
+    overridden_n = _version_no_for_submission(entity_before, submission_id)
+    publish_after_promotion = (
+        publish
+        and overridden_n is not None
+        and overridden_n > int(entity_before.get("version_no") or 0)
+        and review_quarantined(entity_before, subs.list_for_entity(entity_id))
+    )
+    if publish and not publish_after_promotion:
         ents_repo.set_visibility(entity_id, "approved")
 
     # Mirror the runner's deferred-promotion path. An override on a
@@ -19309,25 +19318,11 @@ async def admin_override_store_submission(
     # entry's n. The forward-only `target > current` guard then
     # skips the promote, leaving the entity stuck at v1. Surfaced
     # live on a development deployment.
-    from app.api.store import _version_no_for_submission
-
     target_version_no: int | None = _version_no_for_submission(
         entity_row,
         submission_id,
     )
-    # Forward-only: refuse to promote backwards. An admin overriding a
-    # stale v2 submission when v3 is already approved + live must NOT
-    # demote the live bundle back to v2's bytes. Override flips the
-    # row's status + visibility regardless; only the version-promote
-    # is gated. Forward (target > current) is the only motion the
-    # publish-gate model is designed to express.
     if target_version_no is not None and target_version_no > int(entity_row.get("version_no") or 0):
-        # Atomic helper: swap live bundle first, then update the DB.
-        # Eliminates the "DB promoted but live still on prior bytes"
-        # window. If the helper returns None (source missing / swap
-        # failed) the row's status + visibility are still flipped
-        # above — admin can re-trigger via /rescan once the bundle
-        # is recovered.
         from app.api.store import promote_to_version
 
         promoted_to = promote_to_version(
@@ -19339,6 +19334,8 @@ async def admin_override_store_submission(
             # Re-read after promotion so attribution picks up the
             # new version's name/type if a rename was bundled in.
             entity_row = ents_repo.get(entity_id) or entity_row
+            if publish_after_promotion:
+                ents_repo.set_visibility(entity_id, "approved")
     if target_version_no == 1:
         from app.api.store import add_for_author
 

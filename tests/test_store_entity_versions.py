@@ -1430,6 +1430,43 @@ class TestPrivateItemPromotion:
 
         assert self._entity(eid)["visibility_status"] == after
 
+    @pytest.mark.parametrize("path", ["review", "override"])
+    @pytest.mark.parametrize(("promotes", "after"), [(True, (3, "approved")), (False, (2, "pending"))])
+    def test_a_held_item_is_published_only_once_its_new_version_is_live(
+        self, web_client, monkeypatch, path, promotes, after
+    ):
+        from src.repositories import store_entities_repo, store_submissions_repo
+        from src.store_guardrails.runner import run_llm_review
+
+        self._enable_guardrails(monkeypatch)
+        _, cookies = _create_user(web_client, "nopromo@x.com")
+        eid = _upload_clean(web_client, cookies, name="nopromo")
+        subs = store_submissions_repo()
+        v1 = subs.latest_for_entity(eid)["id"]
+        v1_dir = Path(get_store_dir()) / eid / "versions" / "v1" / "plugin"
+        run_llm_review(v1, plugin_dir=v1_dir, api_key_loader=lambda: "k", model_loader=lambda: "m")
+        v2 = self._submit_and_review(web_client, cookies, eid, "nopromo", 2, monkeypatch)
+        assert subs.update_status(v2, status="blocked_inline", allow_terminal_overwrite=True)
+        store_entities_repo().set_visibility(eid, "pending")
+
+        if path == "review":
+            if not promotes:
+                monkeypatch.setattr("app.api.store.promote_to_version", lambda *a, **kw: None)
+            self._submit_and_review(web_client, cookies, eid, "nopromo", 3, monkeypatch)
+        else:
+            v3 = self._submit_and_review(web_client, cookies, eid, "nopromo", 3, monkeypatch, risk_level="high")
+            if not promotes:
+                monkeypatch.setattr("app.api.store.promote_to_version", lambda *a, **kw: None)
+            _, admin_cookies = _create_admin(web_client)
+            r = web_client.post(
+                f"/api/admin/store/submissions/{v3}/override",
+                json={"reason": "false positive"},
+                cookies=admin_cookies,
+            )
+            assert r.status_code == 200, r.text
+
+        assert (self._entity(eid)["version_no"], self._entity(eid)["visibility_status"]) == after
+
 
 class TestAdminQueueShowsVersion:
     def test_admin_queue_shows_v_no_after_name(self, web_client):
