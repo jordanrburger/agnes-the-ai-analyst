@@ -12087,7 +12087,7 @@ async def enforce_sender_limits(
     """
     from app.instance_config import chat_message_max_chars
 
-    if text is not None and not text.strip():
+    if text is not None and not text.replace("\ufeff", "").strip():
         if on_limit is not None:
             await on_limit({"type": "error", "kind": "message_empty", "message": "Type a message to send."})
         raise RuntimeError("message_empty")

@@ -18,6 +18,10 @@ ADMISSION_RETRY_S = 5
 CHAT_UNAVAILABLE_RETRY_S = 15
 DISPATCH_STEP_TIMEOUT_S = 600
 JOB_SESSION_TAMPERED = "job_session_tampered"
+_UNSENT_PROMPT_MESSAGES = {
+    "message_too_long": "message exceeds the current character limit",
+    "message_empty": "the prompt is empty",
+}
 
 
 class AgentRunBindingMissing(RuntimeError):
@@ -237,15 +241,15 @@ def _dispatch(
         )
         return False
     except Exception as exc:
-        if str(exc) == "message_too_long":
+        if str(exc) in _UNSENT_PROMPT_MESSAGES:
             _fail_unsent(
                 repo,
                 claim,
                 chat_id,
                 turn_id,
                 generation,
-                "message_too_long",
-                "message exceeds the current character limit",
+                str(exc),
+                _UNSENT_PROMPT_MESSAGES[str(exc)],
             )
             _kill_quietly(manager, loop, chat_id)
         else:

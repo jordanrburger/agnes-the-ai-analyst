@@ -469,7 +469,7 @@ async def _handle_dm(app, event: dict) -> None:
     )
     from app.instance_config import chat_message_max_chars
 
-    if not text.strip():
+    if not text.replace("\ufeff", "").strip():
         await send_thread_reply(channel, thread_ts, _SENDER_LIMIT_MESSAGES["message_empty"])
         return
     if len(text) > chat_message_max_chars():
