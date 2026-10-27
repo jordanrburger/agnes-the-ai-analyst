@@ -112,6 +112,46 @@ def test_two_people_filing_the_same_report_are_two_supporters(world):
     assert [p["support_distinct_users"] for p in proposals] == [2]
 
 
+class _ContradictTheReportedItem:
+    def __init__(self, item_id):
+        self.item_id = item_id
+
+    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
+        assert f"[item {self.item_id}]" in prompt
+        return {
+            "action": "resolve_conflict",
+            "target_id": self.item_id,
+            "conflict_item_ids": [],
+            "title": "returns window",
+            "statement": "The returns window is fourteen days.",
+            "statement_kind": "rule",
+            "domain_ids": ["md_company"],
+            "reason": "people reported the item was never right",
+        }
+
+
+def test_an_owner_report_is_their_own_words_and_a_same_correction_joins_its_proposal(world):
+    from src.corporate_memory.conflict_owner import statement_author
+    from src.corporate_memory.improvement_agent import run_improvement
+    from src.repositories import improvement_proposals_repo
+
+    item_id = world.approve("The returns window is thirty days.", domains=["md_company"], title="returns window")
+    url = f"/api/memory/received/{item_id}/reports"
+    for person, note in (("fin1", "The returns window is fourteen days."), ("sales1", "It was always fourteen days")):
+        response = world.client.post(url, json={"note": note}, headers=world.headers(person))
+        assert response.status_code == 202, response.text
+
+    run_improvement(_ContradictTheReportedItem(item_id), deadline=time.monotonic() + 60, direct_only=True)
+    proposals = [
+        p for p in improvement_proposals_repo().list(limit=10, reader=MemoryReader.organisation()) if p["status"] != "applied"
+    ]
+    assert [(p["action"], p["target_id"], p["support_distinct_users"]) for p in proposals] == [
+        ("resolve_conflict", item_id, 2)
+    ]
+    full = improvement_proposals_repo().get(proposals[0]["id"], reader=MemoryReader.organisation())
+    assert statement_author(full) == "fin1"
+
+
 def test_only_conversations_count_as_teaching_an_item(world):
     from src.corporate_memory.review import decide
     from src.repositories import improvement_proposals_repo, memory_items_repo
