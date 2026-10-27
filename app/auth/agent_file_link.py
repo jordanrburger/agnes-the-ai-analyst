@@ -54,7 +54,6 @@ def file_link_parent_alive(claims: dict[str, Any], owner: dict[str, Any]) -> boo
         PARENT_TOKEN_ID_CLAIM,
         credential_anchor_refusal,
         lineage_refusal,
-        pat_is_expired,
         token_ancestry,
     )
     from src.repositories import access_token_repo
@@ -68,9 +67,7 @@ def file_link_parent_alive(claims: dict[str, Any], owner: dict[str, Any]) -> boo
     if not parent_id:
         return True
     parent = access_token_repo().get_by_id(parent_id)
-    if not parent or parent.get("revoked_at") is not None or pat_is_expired(parent):
-        return False
-    return _parent_agent_alive(parent.get("agent_id"))
+    return bool(parent) and _parent_agent_alive(parent.get("agent_id"))
 
 
 def _parent_agent_alive(agent_id: str | None) -> bool:

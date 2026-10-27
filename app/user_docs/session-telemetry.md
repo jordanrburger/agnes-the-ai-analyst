@@ -52,10 +52,11 @@ cannot be set up, the other still is, and `agnes telemetry status` shows which
 are on.
 
 The token never expires; it stops working when you revoke it, or when you
-revoke the personal access token `agnes` used to create it or the token that
+revoke the personal access token `agnes` used to create it or any token that
 one was created from (for `agnes init --as-admin`, the token `agnes init`
-signed in with). So `agnes telemetry enable` sends it only to an `https://` server address or to a server
-on this machine (such as `http://localhost:8000`). For any other plain
+signed in with). So `agnes telemetry enable` sends it only to an `https://`
+server address or to a server on this machine (such as
+`http://localhost:8000`). For any other plain
 `http://` address it refuses before contacting the server and changes nothing.
 
 Codex has a single configuration file shared by every `agnes` profile, so

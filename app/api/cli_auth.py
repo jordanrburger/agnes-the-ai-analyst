@@ -16,7 +16,7 @@ from pydantic import BaseModel
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db, require_person_credential, require_session_token
 from app.auth.jwt import create_access_token
-from app.auth.pat_resolver import lineage_claims
+from app.auth.pat_resolver import ANCESTOR_TOKEN_IDS_CLAIM, lineage_claims
 from app.coordination.factory import coordination, resolve_backend_name
 from app.instance_config import get_public_url
 from src.audit_helpers import log_safe
@@ -31,6 +31,7 @@ _CODE_TTL = timedelta(seconds=120)
 # Default lifetime of the PAT minted by this flow. Mirrors the CLI token
 # default (90d) so analysts re-auth quarterly, not weekly.
 _PAT_TTL_DAYS = 90
+_MAX_RESCOPE_ANCESTORS = 8
 
 # Coordination-backend KV key prefix for CLI-auth codes (redis mode only —
 # see _create_cli_auth_code / _consume_cli_auth_code below).
@@ -376,6 +377,11 @@ async def rescope_surface(
     lineage = lineage_claims(caller)
     if user.get("token_type") != "pat" or not lineage:
         raise HTTPException(status_code=403, detail="rescope requires a PAT credential (run `agnes init` first)")
+    if len(lineage.get(ANCESTOR_TOKEN_IDS_CLAIM, [])) > _MAX_RESCOPE_ANCESTORS:
+        raise HTTPException(
+            status_code=409,
+            detail="this token was rescoped too many times; run `agnes init --as-admin` with a new personal access token",
+        )
 
     token_id = str(uuid.uuid4())
     now = datetime.now(UTC)
