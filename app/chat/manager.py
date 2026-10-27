@@ -4308,8 +4308,14 @@ class ChatManager:
     def _action_claude_md(self, session: ChatSession) -> str:
         from src.voice.instructions import resolve_agent_instructions
 
-        agent_row = self._load_agent_row(session.agent_id)
-        text = resolve_agent_instructions(agent_row).text.strip() if agent_row else ""
+        from src.workflows.agent_claims import claim_from_session
+
+        step_claim = claim_from_session(session)
+        if step_claim is not None:
+            text = (step_claim.instructions or "").strip()
+        else:
+            agent_row = self._load_agent_row(session.agent_id)
+            text = resolve_agent_instructions(agent_row).text.strip() if agent_row else ""
         if not text:
             return ACTION_MODE_CLAUDE_MD
         return f"{ACTION_MODE_CLAUDE_MD}\n# Agent instructions\n\n{text}\n"
@@ -6353,7 +6359,13 @@ class ChatManager:
         if agent_id:
             from app import agent_execution_policy as _exec_policy
 
-            exec_profile = await asyncio.to_thread(_exec_policy.load_effective_profile, agent_id)
+            from src.workflows.agent_claims import claim_from_session
+
+            step_claim = claim_from_session(session)
+            if step_claim is not None:
+                exec_profile = step_claim.profile
+            else:
+                exec_profile = await asyncio.to_thread(_exec_policy.load_effective_profile, agent_id)
             env.update(_exec_policy.runner_env_overrides(exec_profile))
             sandbox_template = (exec_profile or {}).get("sandbox_template")
             # Git broker (§D): tells the runner to route `https://github.com/`

@@ -11,6 +11,8 @@ MAX_STRING_VALUE = 512
 MAX_SAFE_INTEGER = 2**53 - 1
 
 ACTION_MODE_PROFILE = "agent-action"
+WORKFLOW_STEP_PROFILE = "workflow-step"
+CONFINED_PROFILES = (ACTION_MODE_PROFILE, WORKFLOW_STEP_PROFILE)
 
 FIXED = "fixed"
 ALLOWED = "allowed"
@@ -21,7 +23,11 @@ class InvalidActionPolicy(ValueError):
 
 
 def is_action_mode_session(session: Any) -> bool:
-    return getattr(session, "profile", None) == ACTION_MODE_PROFILE
+    return getattr(session, "profile", None) in CONFINED_PROFILES
+
+
+def is_workflow_step_session(session: Any) -> bool:
+    return getattr(session, "profile", None) == WORKFLOW_STEP_PROFILE
 
 
 def _is_scalar(value: Any) -> bool:

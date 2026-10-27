@@ -19,7 +19,12 @@ import {
   TARGET_NOT_ACTIVE,
 } from '../../../../features/improvement/decide'
 import { RejectDialog } from '../../../../features/improvement/RejectDialog'
-import { itemPath, proposalPath, reviewRoles } from '../../../../features/improvement/paths'
+import {
+  itemPath,
+  proposalPath,
+  reviewRoles,
+  reviewStatusOn,
+} from '../../../../features/improvement/paths'
 import { proposalFacets } from '../../../../features/improvement/proposal-columns'
 import {
   type ProposalHandlers,
@@ -95,6 +100,7 @@ function ProposalRoute() {
     enabled: dialog === 'merge',
   })
   const isAdmin = bootstrap.user.is_admin
+  const statusOn = reviewStatusOn(bootstrap)
   const reviewHref = reviewListHref(search)
 
   const nextInFilter = async (current: Proposal) => {
@@ -106,7 +112,7 @@ function ProposalRoute() {
     return nextWaitingProposal(
       client,
       reviewRoles(bootstrap),
-      { search, facets: proposalFacets(known, isAdmin) },
+      { search, facets: proposalFacets(known, isAdmin, statusOn ? 'status' : 'check') },
       current,
     )
   }
@@ -237,6 +243,7 @@ function ProposalRoute() {
 
   const handlers: ProposalHandlers = {
     isAdmin,
+    readable: statusOn,
     approveLabel: proposal.data
       ? retiredTargetApproveLabel(proposal.data, current.data ?? null)
       : undefined,
@@ -266,6 +273,7 @@ function ProposalRoute() {
           client,
           current: current.data ?? null,
           isAdmin,
+          readable: statusOn,
         })
       }
       aside={(p) => proposalAside(p, domains.data ?? [])}

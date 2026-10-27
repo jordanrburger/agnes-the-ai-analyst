@@ -1571,7 +1571,8 @@ views:
   reader host's `reader_level` does. Give the caller a grant, or make the
   artifact instance-wide, for it to appear.
 - **All on instance** — every artifact, admins only (`403 admin_required`
-  for anyone else on the API).
+  for anyone else on the API). With super admin mode on it is for super
+  admins only, and a Content admin gets `403 super_admin_required`.
 
 The page keeps its layout (Grid or List), each tab's display choices and
 saved views per browser (localStorage).
