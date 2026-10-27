@@ -712,6 +712,7 @@ flowchart LR
   e_apiDuckdbSessions["DuckDB and DuckLake sessions<br/>[Component in role: api: Python, DuckDB]"]
   e_apiSourceAccess["BigQuery enforcement modes<br/>[Component in role: api: Python]"]
   e_apiSourceConnections["Source connections<br/>[Component in role: api: FastAPI]"]
+  e_apiSemanticApi["Semantic layer API<br/>[Component in role: api: FastAPI]"]
   e_apiSemanticEngine["Semantic layer engine<br/>[Component in role: api: Python]"]
   e_apiSharepointAccess["SharePoint read scope<br/>[Component in role: api: Python]"]
   e_apiAgentsApi["Agent profiles API<br/>[Component in role: api: FastAPI]"]
@@ -794,7 +795,9 @@ flowchart LR
   e_apiDuckdbSessions -->|"Extension, credential-host and token allowlists on re-attach and startup…"| e_apiEgressSafety
   e_apiSourceAccess -->|"Refresh failures and credential rejections [in-process]"| e_apiAudit
   e_apiSourceConnections -->|"Vault-encrypted connection and user credentials [in-process]"| e_apiConfig
+  e_apiSemanticApi -->|"Stores or removes a git source's access token in the vault [in-process]"| e_apiConfig
   e_apiSemanticEngine -->|"Git host, scheme and token allowlists [in-process]"| e_apiEgressSafety
+  e_apiSemanticEngine -->|"A source's vault-stored access token, read on each clone while its switch is…"| e_apiConfig
   e_apiAgentsApi -->|"Agent credentials and encrypted trigger secrets [in-process]"| e_apiConfig
   e_apiBroker -->|"Replays agnes API and MCP calls in-process under a minted session token [ASGI]"| e_apiAppFactory
   e_apiMcp -->|"Foundation tools call the REST API over loopback with the caller's bearer [HTTP]"| e_apiAppFactory
@@ -829,7 +832,7 @@ flowchart LR
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_apiAppFactory,e_apiConfig,e_apiMiddleware,e_apiTelemetry,e_apiEgressSafety,e_apiAudit,e_apiPatResolver,e_apiAccess,e_apiIdentityApi,e_apiRepositories,e_apiAppStateSchema,e_apiDuckdbSessions,e_apiSourceAccess,e_apiSourceConnections,e_apiSemanticEngine,e_apiSharepointAccess,e_apiAgentsApi,e_apiBroker,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiArtifactsBlobStore,e_apiMarketplaceApi,e_apiDataApps,e_apiVaultSecrets,e_apiSessionTelemetry,e_apiLlmObservability,e_apiProductEvents,e_apiOpsExport,e_apiIssues,e_apiPushDevices,e_apiNotify,e_apiWalletApi,e_apiWeb,e_gwChatManager,e_wkRuntime,e_wkProductEventsJobs,e_wkOpsExport,e_wkKeboola,e_wkDatabricks,e_wkSnowflake,e_wkOrchestrator,e_wkExtractContract,e_wkMirror,e_wkAnonymize,e_wkLlmClient,e_wkMarketplaceSync component
+  class e_apiAppFactory,e_apiConfig,e_apiMiddleware,e_apiTelemetry,e_apiEgressSafety,e_apiAudit,e_apiPatResolver,e_apiAccess,e_apiIdentityApi,e_apiRepositories,e_apiAppStateSchema,e_apiDuckdbSessions,e_apiSourceAccess,e_apiSourceConnections,e_apiSemanticApi,e_apiSemanticEngine,e_apiSharepointAccess,e_apiAgentsApi,e_apiBroker,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiArtifactsBlobStore,e_apiMarketplaceApi,e_apiDataApps,e_apiVaultSecrets,e_apiSessionTelemetry,e_apiLlmObservability,e_apiProductEvents,e_apiOpsExport,e_apiIssues,e_apiPushDevices,e_apiNotify,e_apiWalletApi,e_apiWeb,e_gwChatManager,e_wkRuntime,e_wkProductEventsJobs,e_wkOpsExport,e_wkKeboola,e_wkDatabricks,e_wkSnowflake,e_wkOrchestrator,e_wkExtractContract,e_wkMirror,e_wkAnonymize,e_wkLlmClient,e_wkMarketplaceSync component
   class e_appState,e_analytics,e_stateDisk datastore
   class e_coordination infra
 ```
@@ -1242,6 +1245,7 @@ flowchart LR
   e_spaAdminData["Admin pages for data, sources, agents and tokens<br/>[Component in Web SPA: React]"]
   e_spaCatalog["Catalog, connections and docs pages<br/>[Component in Web SPA: React]"]
   e_spaImprovement["Improvement page<br/>[Component in Web SPA: React]"]
+  e_apiConfig["Runtime configuration, switches and secrets<br/>[Component in role: api: Python]"]
   e_apiEgressSafety["Egress allowlists and outbound safety<br/>[Component in role: api: Python]"]
   e_apiWorkspaceTemplates["Workspace templates and prompts<br/>[Component in role: api: Python, Jinja2]"]
   e_gwChatManager["ChatManager<br/>[Component in role: gateway: Python]"]
@@ -1260,12 +1264,14 @@ flowchart LR
   end
   e_apiSemanticApi -->|"Fetches, validates, stores and projects documents; submits findings and reads…"| e_apiSemanticEngine
   e_apiSemanticApi -->|"Auto-draft sweep runs headless sessions [in-process]"| e_gwChatManager
+  e_apiSemanticApi -->|"Stores or removes a git source's access token in the vault [in-process]"| e_apiConfig
   e_apiSemanticApi -->|"Semantic models, sources, feedback, mutes and semantic annotations [SQL]"| e_appState
   e_apiSemanticEngine -->|"Clones registered semantic-model repositories [git]"| e_gitHosts
   e_apiSemanticEngine -->|"Metastore semantic models, metrics and glossary [HTTPS]"| e_keboola
   e_apiSemanticEngine -->|"Semantic views [DuckDB Snowflake extension]"| e_snowflake
   e_apiSemanticEngine -->|"Unity Catalog metric views [Statement Execution API]"| e_databricks
   e_apiSemanticEngine -->|"Git host, scheme and token allowlists [in-process]"| e_apiEgressSafety
+  e_apiSemanticEngine -->|"A source's vault-stored access token, read on each clone while its switch is…"| e_apiConfig
   e_apiSemanticEngine -->|"semantic_models, their projections, semantic_annotations and semantic…"| e_appState
   e_apiWorkspaceTemplates -->|"Readable semantic models listed in CLAUDE.md [in-process]"| e_apiSemanticApi
   e_wkMemoryCapture -->|"Applies an approved semantic finding as a semantic annotation [in-process]"| e_apiSemanticEngine
@@ -1278,7 +1284,7 @@ flowchart LR
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
-  class e_spaAdminData,e_spaCatalog,e_spaImprovement,e_apiEgressSafety,e_apiSemanticApi,e_apiSemanticEngine,e_apiWorkspaceTemplates,e_gwChatManager,e_wkMemoryCapture,e_cliPull,e_cliKnowledge,e_cliAdminData component
+  class e_spaAdminData,e_spaCatalog,e_spaImprovement,e_apiConfig,e_apiEgressSafety,e_apiSemanticApi,e_apiSemanticEngine,e_apiWorkspaceTemplates,e_gwChatManager,e_wkMemoryCapture,e_cliPull,e_cliKnowledge,e_cliAdminData component
   class e_appState datastore
   class e_keboola,e_databricks,e_snowflake,e_gitHosts external
 ```

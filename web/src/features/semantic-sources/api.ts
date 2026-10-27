@@ -25,6 +25,19 @@ export function semanticSourcesApi(api: ApiClient) {
           params: { path: { source_id } },
         }),
       ),
+    setSecret: (source_id: string, value: string) =>
+      unwrap(
+        api.PUT('/api/admin/semantic-sources/{source_id}/secret', {
+          params: { path: { source_id } },
+          body: { value },
+        }),
+      ),
+    clearSecret: (source_id: string) =>
+      unwrap(
+        api.DELETE('/api/admin/semantic-sources/{source_id}/secret', {
+          params: { path: { source_id } },
+        }),
+      ),
     sync: (source_id: string): Promise<SemanticSourceSyncReport> =>
       unwrap(
         api.POST('/api/admin/semantic-sources/{source_id}/sync', {

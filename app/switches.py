@@ -1100,6 +1100,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="semantic_source_vault_token",
+        purpose="rollout",
+        issue=5762,
+        introduced="2026-10-27",
+        config_keys=("features", "semantic_source_vault_token_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Store the git credential of a private-repository semantic source in the secrets vault instead of "
+            "naming a server environment variable: an admin pastes a token on the source (admin page or "
+            "`agnes admin semantic source set-secret`), it is encrypted at rest and never shown again. On: the "
+            "token is used for that source's clone ahead of `token_env`, and `PUT`/`DELETE "
+            "/api/admin/semantic-sources/{id}/secret` and `secret_stored` on the source exist. Off: only "
+            "`token_env` works, as before."
+        ),
+    ),
+    Switch(
         name="data_apps",
         purpose="config",
         config_keys=("data_apps", "enabled"),

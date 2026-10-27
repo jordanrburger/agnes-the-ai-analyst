@@ -312,6 +312,8 @@ instance.yaml (the static file plus the admin-writable overlay, re-read when its
   - ← `apiIdentityApi` Users, groups and tokens API — SSO client secret, Okta key and Entra client secret [in-process]
   - ← `apiRepositories` App-state repositories — Encrypts vault, SSO, source-credential and OAuth-token columns [in-process]
   - ← `apiSourceConnections` Source connections — Vault-encrypted connection and user credentials [in-process]
+  - ← `apiSemanticApi` Semantic layer API — Stores or removes a git source's access token in the vault [in-process]
+  - ← `apiSemanticEngine` Semantic layer engine — A source's vault-stored access token, read on each clone while its switch is on [in-process]
   - ← `apiAgentsApi` Agent profiles API — Agent credentials and encrypted trigger secrets [in-process]
   - ← `apiMcpSources` MCP sources — Per-user source secrets and OAuth tokens [in-process]
   - ← `apiArtifactsBlobStore` Artifacts blob store — Backend settings and vault-held credentials [in-process]
@@ -810,6 +812,7 @@ Admin CRUD over semantic models and sources (Apache Ossie documents) with public
 - Uses:
   - → `apiSemanticEngine` Semantic layer engine — Fetches, validates, stores and projects documents; submits findings and reads effective documents [in-process]
   - → `gwChatManager` ChatManager — Auto-draft sweep runs headless sessions [in-process]
+  - → `apiConfig` Runtime configuration, switches and secrets — Stores or removes a git source's access token in the vault [in-process]
   - → `appState` App state — Semantic models, sources, feedback, mutes and semantic annotations [SQL]
 - Used by:
   - ← `apiWorkspaceTemplates` Workspace templates and prompts — Readable semantic models listed in CLAUDE.md [in-process]
@@ -832,6 +835,7 @@ Fetches Ossie documents (upload, git, or a connection adapter for the Keboola Me
   - → `snowflake` Snowflake — Semantic views [DuckDB Snowflake extension]
   - → `databricks` Databricks — Unity Catalog metric views [Statement Execution API]
   - → `apiEgressSafety` Egress allowlists and outbound safety — Git host, scheme and token allowlists [in-process]
+  - → `apiConfig` Runtime configuration, switches and secrets — A source's vault-stored access token, read on each clone while its switch is on [in-process]
   - → `appState` App state — semantic_models, their projections, semantic_annotations and semantic improvement proposals [SQL]
 - Used by:
   - ← `apiSemanticApi` Semantic layer API — Fetches, validates, stores and projects documents; submits findings and reads effective documents [in-process]

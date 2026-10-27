@@ -76,6 +76,7 @@ from app.instance_config import (
     get_news_enabled,
     get_plugins_destination_enabled,
     get_privacy_policy_url,
+    get_semantic_source_vault_token_enabled,
     get_store_moderation_enabled,
     get_studio_enabled,
 )
@@ -1584,6 +1585,7 @@ def build_bootstrap(
         "plugins_destination": get_plugins_destination_enabled(),
         "agents_inbox_next": get_agents_inbox_next_enabled(),
         "data_app_discuss_chat": get_data_app_discuss_chat_enabled(),
+        "semantic_source_vault_token": get_semantic_source_vault_token_enabled(),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches

@@ -161,7 +161,13 @@ compute anything, so this step pays off quickly.
   to register where your semantic model comes from: a git repository, a
   pasted document, or a data-source connection's own native models. Each
   source syncs on its own schedule. A model imported from a source is
-  read-only in {{ brand }}; change it at the source.
+  read-only in {{ brand }}; change it at the source. For a private git
+  repository, paste an access token in the **Access token** field of the
+  form, or use **Set token** on the source's row later. {{ brand }} keeps it
+  encrypted, never shows it again, and uses it for that source's clones;
+  **Remove token** deletes it. This needs the setting "Store semantic source
+  git tokens in the vault" to be on. Changing the repository's host or
+  deleting the source removes the token.
 - **Semantic layer health.** [Semantic layer](/admin/semantic-layer) shows
   how complete and healthy the definitions are, for example which sources
   are still missing metrics or a glossary, and whether any sync failed.

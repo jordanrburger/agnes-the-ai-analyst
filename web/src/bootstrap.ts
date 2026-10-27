@@ -99,6 +99,7 @@ export const BootstrapSchema = z.object({
       plugins_destination: z.boolean(),
       agents_inbox_next: z.boolean(),
       data_app_discuss_chat: z.boolean().optional(),
+      semantic_source_vault_token: z.boolean().optional(),
     })
     .optional(),
   chat_pin_to_home: z.boolean().optional(),

@@ -2179,6 +2179,12 @@ CATALOG: dict[str, AuditEvent] = {
     "semantic_source.update": AuditEvent(
         "semantic_source.update", "mutation", "A semantic-layer source's configuration was updated."
     ),
+    "semantic_source.secret.set": AuditEvent(
+        "semantic_source.secret.set", "mutation", "A semantic-layer git source's vault-stored token was set/rotated."
+    ),
+    "semantic_source.secret.delete": AuditEvent(
+        "semantic_source.secret.delete", "mutation", "A semantic-layer git source's vault-stored token was removed."
+    ),
     "settings.dataset_update": AuditEvent(
         "settings.dataset_update", "mutation", "A caller's default dataset preference was updated."
     ),

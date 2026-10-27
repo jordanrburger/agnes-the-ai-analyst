@@ -1,4 +1,12 @@
-import { Button, Label, Select, TextInput, Textarea, type SelectItem } from '@keboola/design'
+import {
+  Button,
+  Label,
+  PasswordInput,
+  Select,
+  TextInput,
+  Textarea,
+  type SelectItem,
+} from '@keboola/design'
 import { useState } from 'react'
 import { SidePanel } from '../../patterns'
 import type {
@@ -29,7 +37,8 @@ export interface CreateSourcePanelProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   busy: boolean
-  onSubmit: (body: CreateSemanticSourceRequest) => void
+  vaultToken?: boolean
+  onSubmit: (body: CreateSemanticSourceRequest, token?: string) => void
   onValidationError: (message: string) => void
 }
 
@@ -37,6 +46,7 @@ export function CreateSourcePanel({
   open,
   onOpenChange,
   busy,
+  vaultToken = false,
   onSubmit,
   onValidationError,
 }: CreateSourcePanelProps) {
@@ -46,6 +56,7 @@ export function CreateSourcePanel({
   const [ref, setRef] = useState('')
   const [glob, setGlob] = useState('')
   const [tokenEnv, setTokenEnv] = useState('')
+  const [token, setToken] = useState('')
   const [document, setDocument] = useState('')
   const [adapter, setAdapter] = useState<SemanticSourceAdapter>('snowflake_semantic')
 
@@ -56,6 +67,7 @@ export function CreateSourcePanel({
     setRef('')
     setGlob('')
     setTokenEnv('')
+    setToken('')
     setDocument('')
     setAdapter('snowflake_semantic')
   }
@@ -93,7 +105,11 @@ export function CreateSourcePanel({
       if (trimmedRef) config.ref = trimmedRef
       const trimmedTokenEnv = tokenEnv.trim()
       if (trimmedTokenEnv) config.token_env = trimmedTokenEnv
-      onSubmit({ name: trimmedName, kind, adapter: 'native', config, enabled: true })
+      const trimmedToken = vaultToken ? token.trim() : ''
+      onSubmit(
+        { name: trimmedName, kind, adapter: 'native', config, enabled: true },
+        trimmedToken || undefined,
+      )
       return
     }
     if (kind === 'upload') {
@@ -188,9 +204,29 @@ export function CreateSourcePanel({
               autoComplete="off"
             />
           </div>
+          {vaultToken && (
+            <div>
+              <Label htmlFor="new-token">
+                Access token <span>(optional, private repos)</span>
+              </Label>
+              <PasswordInput
+                id="new-token"
+                autoComplete="off"
+                value={token}
+                onValueChange={setToken}
+                placeholder="Paste the token"
+              />
+              <div>Stored encrypted and never shown again.</div>
+            </div>
+          )}
           <div>
             <Label htmlFor="new-token-env">
-              Token env var <span>(optional, private repos)</span>
+              Token env var{' '}
+              <span>
+                {vaultToken
+                  ? '(advanced, used when no token is stored)'
+                  : '(optional, private repos)'}
+              </span>
             </Label>
             <TextInput
               id="new-token-env"

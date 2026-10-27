@@ -4977,6 +4977,38 @@ class TestSemanticLayerSmoke:
         assert c.post(f"/api/admin/semantic-sources/{source_id}/sync", headers=h).status_code == 200
         assert c.delete(f"/api/admin/semantic-sources/{source_id}", headers=h).status_code == 204
 
+    def test_source_secret_set_and_clear(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        monkeypatch.setattr("src.semantic.git_token.vault_token_enabled", lambda: True)
+        c = seeded_app_both["client"]
+        h = _admin_headers(seeded_app_both)
+        created = c.post(
+            "/api/admin/semantic-sources",
+            json={
+                "kind": "git",
+                "name": "private repo",
+                "adapter": "native",
+                "config": {"repo_url": "https://github.com/org/models.git"},
+            },
+            headers=h,
+        )
+        assert created.status_code == 201
+        assert created.json()["secret_stored"] is False
+        source_id = created.json()["id"]
+
+        assert (
+            c.put(f"/api/admin/semantic-sources/{source_id}/secret", json={"value": "tok"}, headers=h).status_code
+            == 204
+        )
+        shown = c.get(f"/api/admin/semantic-sources/{source_id}", headers=h)
+        assert shown.json()["secret_stored"] is True
+        assert "tok" not in shown.text
+        assert c.delete(f"/api/admin/semantic-sources/{source_id}/secret", headers=h).status_code == 204
+        assert c.get(f"/api/admin/semantic-sources/{source_id}", headers=h).json()["secret_stored"] is False
+        assert c.delete(f"/api/admin/semantic-sources/{source_id}", headers=h).status_code == 204
+
     def test_scheduled_sweep_syncs_a_registered_source(self, seeded_app_both):
         """The ONE scheduled semantic refresh (#1707 Block 3 step 4), which
         replaced the two per-connector triggers. An `upload`-kind source keeps

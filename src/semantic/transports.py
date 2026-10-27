@@ -72,6 +72,7 @@ from typing import Any, Dict, List, Optional
 from src.marketplace import _redact, _run_git
 from src.repositories import semantic_source_repo
 from src.semantic.adapters import get_adapter
+from src.semantic.git_token import stored_token
 from src.semantic.importer import ImportReport, import_documents
 
 logger = logging.getLogger(__name__)
@@ -182,7 +183,7 @@ def _assert_ref_is_the_sources_own(*, source_id: str, label: str, config: Dict[s
     )
 
 
-def validate_git_config(config: Dict[str, Any]) -> None:
+def validate_git_config(config: Dict[str, Any], *, vault_token: bool = False) -> None:
     """Refuse a git source config that would leak a secret — or run a command.
 
     Three checks, all on admin-writable input, all BEFORE any network call:
@@ -235,19 +236,21 @@ def validate_git_config(config: Dict[str, Any]) -> None:
             f"({_strip_userinfo(repo_url)}) — a semantic source may only clone from a pinned host."
         )
 
-    if token_env and not semantic_git_host_allowlist_configured():
+    if (token_env or vault_token) and not semantic_git_host_allowlist_configured():
         # Default-open, exactly like the ATTACH host gate — but never silent.
         logger.warning(
-            "semantic git source carries a credential (token_env=%s) with no "
+            "semantic git source carries a credential (%s) with no "
             "AGNES_SEMANTIC_GIT_HOST_ALLOWLIST configured: the token will be offered to whatever "
             "host config.repo_url names. Pin the hosts you clone from.",
-            token_env,
+            "vault token" if vault_token else f"token_env={token_env}",
         )
 
 
-def _clone(*, repo_url: str, ref: Optional[str], token_env: Optional[str], dest: Path) -> Path:
+def _clone(
+    *, repo_url: str, ref: Optional[str], token_env: Optional[str], dest: Path, vault_token: Optional[str] = None
+) -> Path:
     """Shallow-clone ``repo_url`` into ``dest`` and return the clone root."""
-    token = os.environ.get(token_env, "") if token_env else ""
+    token = vault_token or (os.environ.get(token_env, "") if token_env else "")
     args = ["clone", "--depth", "1"]
     if ref:
         args += ["--branch", ref]
@@ -292,7 +295,8 @@ def load_documents(source: Dict[str, Any]) -> List[str]:
         # Before the temp dir, before the clone, before any egress: the
         # config is admin-writable and reaches here from REST, the CLI, the
         # MCP tools and any row already in the database.
-        validate_git_config(config)
+        vault_token = stored_token(str(source.get("id") or ""))
+        validate_git_config(config, vault_token=bool(vault_token))
         repo_url = (config.get("repo_url") or "").strip()
         with tempfile.TemporaryDirectory(prefix="agnes-semantic-") as tmp:
             root = _clone(
@@ -300,6 +304,7 @@ def load_documents(source: Dict[str, Any]) -> List[str]:
                 ref=(config.get("ref") or "").strip() or None,
                 token_env=(config.get("token_env") or "").strip() or None,
                 dest=Path(tmp) / "clone",
+                vault_token=vault_token,
             )
             payload = {"documents": _documents_from_clone(Path(root), config.get("glob") or _DEFAULT_GLOB)}
     elif kind == "connection":

@@ -7412,6 +7412,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/semantic-sources/{source_id}/secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Semantic Source Secret
+         * @description Store (or rotate) the vault-held git token of one ``git`` source.
+         *
+         *     Write-only: the value is encrypted at rest and never returned; the source
+         *     summary reports only ``secret_stored``. The clone prefers it over
+         *     ``config.token_env``. Refused with 400 when the repository host is not on
+         *     ``AGNES_SEMANTIC_GIT_HOST_ALLOWLIST``, and with 409 ``vault_key_not_configured``
+         *     when the server has no vault key.
+         */
+        put: operations["set_semantic_source_secret_api_admin_semantic_sources__source_id__secret_put"];
+        post?: never;
+        /**
+         * Delete Semantic Source Secret
+         * @description Drop the vault-held git token of one source; the clone then falls back to
+         *     ``config.token_env``, or to no credential.
+         */
+        delete: operations["delete_semantic_source_secret_api_admin_semantic_sources__source_id__secret_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/semantic-sources/{source_id}/sync": {
         parameters: {
             query?: never;
@@ -62497,6 +62528,11 @@ export interface components {
                 [key: string]: unknown;
             }[];
         };
+        /** SemanticSourceSecretBody */
+        SemanticSourceSecretBody: {
+            /** Value */
+            value: string;
+        };
         /**
          * SemanticSourceSummary
          * @description ``_annotated``'s shape, exactly — the repository row plus the two
@@ -62535,6 +62571,11 @@ export interface components {
             owned_model_source_ref?: string | null;
             /** Scan Scope */
             scan_scope?: string | null;
+            /**
+             * Secret Stored
+             * @default false
+             */
+            secret_stored: boolean;
             /** Updated At */
             updated_at?: string | null;
         };
@@ -87245,6 +87286,100 @@ export interface operations {
         };
     };
     delete_semantic_source_api_admin_semantic_sources__source_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_semantic_source_secret_api_admin_semantic_sources__source_id__secret_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SemanticSourceSecretBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_semantic_source_secret_api_admin_semantic_sources__source_id__secret_delete: {
         parameters: {
             query?: never;
             header?: {

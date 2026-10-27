@@ -82048,6 +82048,19 @@
         "title": "SemanticSourceProjectionReport",
         "type": "object"
       },
+      "SemanticSourceSecretBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "SemanticSourceSecretBody",
+        "type": "object"
+      },
       "SemanticSourceSummary": {
         "description": "``_annotated``'s shape, exactly \u2014 the repository row plus the two\nderived fields (``owned_model_count``, ``scan_scope``), used as the\n``response_model`` for every semantic-sources read/write below.",
         "properties": {
@@ -82167,6 +82180,11 @@
               }
             ],
             "title": "Scan Scope"
+          },
+          "secret_stored": {
+            "default": false,
+            "title": "Secret Stored",
+            "type": "boolean"
           },
           "updated_at": {
             "anyOf": [
@@ -130682,6 +130700,130 @@
           }
         },
         "summary": "Update Semantic Source",
+        "tags": [
+          "semantic-models"
+        ]
+      }
+    },
+    "/api/admin/semantic-sources/{source_id}/secret": {
+      "delete": {
+        "description": "Drop the vault-held git token of one source; the clone then falls back to\n``config.token_env``, or to no credential.",
+        "operationId": "delete_semantic_source_secret_api_admin_semantic_sources__source_id__secret_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Semantic Source Secret",
+        "tags": [
+          "semantic-models"
+        ]
+      },
+      "put": {
+        "description": "Store (or rotate) the vault-held git token of one ``git`` source.\n\nWrite-only: the value is encrypted at rest and never returned; the source\nsummary reports only ``secret_stored``. The clone prefers it over\n``config.token_env``. Refused with 400 when the repository host is not on\n``AGNES_SEMANTIC_GIT_HOST_ALLOWLIST``, and with 409 ``vault_key_not_configured``\nwhen the server has no vault key.",
+        "operationId": "set_semantic_source_secret_api_admin_semantic_sources__source_id__secret_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SemanticSourceSecretBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Semantic Source Secret",
         "tags": [
           "semantic-models"
         ]

@@ -34,11 +34,12 @@ gone; ``docs/semantic-layer.md`` keeps the old → new table.
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import typer
 
-from cli.client import api_delete, api_get, api_post, error_detail_object
+from cli.client import api_delete, api_get, api_post, api_put, error_detail_object
 from cli.query_hints import volatile_count_lines
 from src.semantic.adapters import adapter_names
 
@@ -411,7 +412,11 @@ def add_source(
     repo_url: str | None = typer.Option(None, "--repo-url", help="git: repository URL"),
     ref: str | None = typer.Option(None, "--ref", help="git: branch/tag (default: repo default)"),
     glob: str | None = typer.Option(None, "--glob", help="git: glob for document files (default: **/*.yaml)"),
-    token_env: str | None = typer.Option(None, "--token-env", help="git: env var holding the clone token"),
+    token_env: str | None = typer.Option(
+        None,
+        "--token-env",
+        help="git: env var holding the clone token (advanced; `source set-secret` stores one in the vault)",
+    ),
     file: str | None = typer.Option(None, "--file", help="upload: local document to read into config.documents"),
     disabled: bool = typer.Option(False, "--disabled", help="Create disabled (excluded from sync)"),
 ):
@@ -519,7 +524,7 @@ def list_sources(
         owned = _owned_models_cell(r)
         typer.echo(
             f"{r.get('id', ''):<16}  {r.get('kind', ''):<10}  {r.get('name', ''):<24}  "
-            f"{state:<9}  {owned:<10}  {last}{_scan_scope_cell(r)}"
+            f"{state:<9}  {owned:<10}  {last}{_scan_scope_cell(r)}{'  token stored' if r.get('secret_stored') else ''}"
         )
         # A source that synced and imported nothing is the finding this
         # column exists for; one that has never run yet owning nothing is
@@ -559,6 +564,56 @@ def sync_source(
     for bad in report.get("invalid") or []:
         errors = bad.get("errors") or []
         typer.echo(f"  skipped a document: {'; '.join(errors)}", err=True)
+
+
+def _secret_refused(resp, source_id: str) -> None:
+    if resp.status_code == 404:
+        _source_not_found(source_id)
+    if resp.status_code == 409 and _detail(resp).get("error") == "feature_disabled":
+        typer.echo(
+            "Storing a git token in the vault is switched off on this instance "
+            "(features.semantic_source_vault_token_enabled).",
+            err=True,
+        )
+        raise typer.Exit(1)
+    _fail(resp)
+
+
+@source_app.command("set-secret")
+def set_source_secret(
+    source_id: str = typer.Argument(..., help="Semantic source id of a git source"),
+    token_stdin: bool = typer.Option(
+        False, "--token-stdin", help="Read the token from stdin instead of a hidden prompt"
+    ),
+):
+    """Store the git access token of a private-repository source in the vault.
+
+    The token is read from stdin (`--token-stdin`) or a hidden prompt, never
+    from the command line, and is not shown again. A sync then clones with it
+    ahead of the source's `token_env`.
+    """
+    value = sys.stdin.read().strip() if token_stdin else typer.prompt("Git access token", hide_input=True).strip()
+    if not value:
+        typer.echo("No token given.", err=True)
+        raise typer.Exit(2)
+    resp = api_put(f"{_SOURCES_PATH}/{source_id}/secret", json={"value": value})
+    if resp.status_code != 204:
+        _secret_refused(resp, source_id)
+    typer.echo(f"Stored the git token for semantic source {source_id}")
+
+
+@source_app.command("clear-secret")
+def clear_source_secret(
+    source_id: str = typer.Argument(..., help="Semantic source id of a git source"),
+):
+    """Remove the stored git token of a semantic source.
+
+    The clone then falls back to the source's token_env, or to no credential.
+    """
+    resp = api_delete(f"{_SOURCES_PATH}/{source_id}/secret")
+    if resp.status_code != 204:
+        _secret_refused(resp, source_id)
+    typer.echo(f"Removed the git token for semantic source {source_id}")
 
 
 @source_app.command("rm")
