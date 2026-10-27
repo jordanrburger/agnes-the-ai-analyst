@@ -62737,9 +62737,9 @@ export interface components {
         SessionSubject: {
             /**
              * Kind
-             * @constant
+             * @enum {string}
              */
-            kind: "artifact";
+            kind: "artifact" | "data_app";
             /** Suggested Questions */
             suggested_questions?: string[];
             /** Title */

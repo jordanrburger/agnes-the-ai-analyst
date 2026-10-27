@@ -83363,7 +83363,10 @@
         "description": "What a profiled conversation is about, for its \"Discussing: <title> (vN)\" line.",
         "properties": {
           "kind": {
-            "const": "artifact",
+            "enum": [
+              "artifact",
+              "data_app"
+            ],
             "title": "Kind",
             "type": "string"
           },

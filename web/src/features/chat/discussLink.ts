@@ -1,5 +1,6 @@
 export interface DiscussSearch {
   artifact?: string
+  data_app?: string
   ask?: string
   v?: string
   comment?: string
@@ -20,6 +21,7 @@ export type DiscussIntent =
       version: number | null
       comment: string | null
     }
+  | { kind: 'data_app'; slug: string }
   | { kind: 'action'; artifact: string; action: string; preview: string }
 
 const VERSION_MAX = 2_147_483_647
@@ -43,6 +45,7 @@ export const intentKey = (intent: DiscussIntent): string | null => {
   if (intent.kind === 'artifact') {
     return JSON.stringify(['artifact', intent.artifact, intent.ask, intent.version, intent.comment])
   }
+  if (intent.kind === 'data_app') return JSON.stringify(['data_app', intent.slug])
   return JSON.stringify(['action', intent.artifact, intent.action, intent.preview])
 }
 
@@ -69,11 +72,15 @@ export const intentOf = (search: DiscussSearch): DiscussIntent => {
       comment: search.comment ?? null,
     }
   }
+  if (search.data_app && !search.session && !search.artifact) {
+    return { kind: 'data_app', slug: search.data_app }
+  }
   return { kind: 'none' }
 }
 
 export const linkParams: readonly (keyof DiscussSearch)[] = [
   'artifact',
+  'data_app',
   'ask',
   'v',
   'comment',
