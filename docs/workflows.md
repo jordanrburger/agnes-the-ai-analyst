@@ -109,7 +109,7 @@ unknown outcome that a person or a reconciliation settles.
 
 ## Contracts of the data model
 
-The tables exist in one Alembic revision (`0403_agent_workflows`); the engine,
+The tables exist in the Alembic revisions `0403_agent_workflows` and `0404_workflow_watcher`; the engine,
 approval, consent and activation surfaces that use them arrive in later
 releases. The rules below are what those releases rely on and what the
 repositories already enforce.
