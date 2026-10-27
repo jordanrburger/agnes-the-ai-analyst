@@ -608,7 +608,10 @@ def _email_checks(
         if smtp_configured():
             run.ok("mail_relay_configured", "the instance has a mail relay")
         else:
-            run.red("mail_not_configured", "the instance has no mail relay configured, so no email can be sent")
+            run.red(
+                "mail_not_configured",
+                "the instance has no usable mail relay configured (host missing or SMTP_PORT malformed), so no email can be sent",
+            )
         from app.auth._common import smtp_settings
 
         if smtp_settings().insecure_login:

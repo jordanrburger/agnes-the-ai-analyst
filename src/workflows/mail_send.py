@@ -104,8 +104,8 @@ def deliver(
     from app.auth._common import smtp_settings
 
     settings = smtp_settings()
-    if not settings.host:
-        return MailOutcome("rejected", "the instance has no mail relay configured")
+    if not settings.host or settings.port is None:
+        return MailOutcome("rejected", "the instance has no usable mail relay configured")
     if settings.insecure_login:
         return MailOutcome("rejected", "the mail relay needs a login but TLS is off, so nothing was sent")
     wire = _wire(message)

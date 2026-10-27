@@ -64,7 +64,7 @@ def _smtp_from_header() -> str:
 @dataclass(frozen=True)
 class SmtpSettings:
     host: str | None
-    port: int
+    port: int | None
     use_tls: bool
     user: str | None
     password: str
@@ -75,10 +75,20 @@ class SmtpSettings:
 
 
 def smtp_settings() -> SmtpSettings:
-    """The relay settings every outgoing-mail path reads, in one place."""
+    """The relay settings every outgoing-mail path reads, in one place.
+
+    The port is read only when a host is set, and a malformed port is ``None``.
+    """
+    host = os.environ.get("SMTP_HOST") or None
+    port: int | None = None
+    if host:
+        try:
+            port = int(os.environ.get("SMTP_PORT", "587"))
+        except ValueError:
+            port = None
     return SmtpSettings(
-        host=os.environ.get("SMTP_HOST") or None,
-        port=int(os.environ.get("SMTP_PORT", "587")),
+        host=host,
+        port=port,
         use_tls=os.environ.get("SMTP_USE_TLS", "true").lower() == "true",
         user=os.environ.get("SMTP_USER") or None,
         password=os.environ.get("SMTP_PASSWORD", ""),
@@ -94,7 +104,8 @@ def smtp_configured() -> bool:
     this before calling :func:`send_smtp_email`, rather than treating the
     resulting ``RuntimeError`` as a failure.
     """
-    return bool(smtp_settings().host)
+    settings = smtp_settings()
+    return bool(settings.host) and settings.port is not None
 
 
 def send_smtp_email(to_email: str, subject: str, body_text: str, body_html: str | None = None) -> None:
@@ -115,6 +126,8 @@ def send_smtp_email(to_email: str, subject: str, body_text: str, body_html: str 
 
     settings = smtp_settings()
     smtp_host = settings.host
+    if settings.port is None:
+        raise RuntimeError("SMTP_PORT is not a valid port")
     if not smtp_host:
         raise RuntimeError("SMTP_HOST is not configured")
     msg = EmailMessage()
