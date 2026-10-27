@@ -134,6 +134,16 @@ def _standing_instructions(agent_id: str, owner_id: str) -> list[dict[str, Any]]
         return []
 
 
+def _person_connections(owner_id: str) -> dict[str, Any]:
+    from src.chief_of_staff.setup import person_connections
+
+    try:
+        return person_connections(owner_id)
+    except Exception:
+        logger.warning("own settings: person connections unreadable for %s", owner_id, exc_info=True)
+        return {"connections_page": None, "accounts": []}
+
+
 def settings_view(agent: dict[str, Any], owner_id: str) -> dict[str, Any]:
     zone_name, zone = _own_zone(owner_id, None)
     now = datetime.now(UTC)
@@ -147,6 +157,7 @@ def settings_view(agent: dict[str, Any], owner_id: str) -> dict[str, Any]:
         "timezone": zone_name,
         "schedules": [_own_serialize(r, zone_name, zone, now) for r in _schedule_rows(agent["id"])],
         "connections": _connections(agent),
+        "person_connections": _person_connections(owner_id),
         "standing_instructions": _standing_instructions(agent["id"], owner_id),
         "previous_version": None
         if previous is None

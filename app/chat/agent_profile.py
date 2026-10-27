@@ -897,6 +897,12 @@ def _chief_of_staff_owner_section(agent_row: dict) -> str:
     return owner_section(agent_row)
 
 
+def _chief_of_staff_setup_section(agent_row: dict) -> str:
+    from src.chief_of_staff.setup import guide_section
+
+    return guide_section(agent_row)
+
+
 def _self_setup_section(agent_row: dict) -> str:
     agent_id = agent_row.get("id")
     if not agent_id:
@@ -999,6 +1005,7 @@ def build_profile(
     claude_md += PROVENANCE_RAILS
     claude_md += _semantic_layer_section(user_email)
     claude_md += _toolset_section(agent_row, user_email, toolset)
+    claude_md += _chief_of_staff_setup_section(agent_row)
     return ChatProfile(
         slug=f"agent-{slug}",
         claude_md=claude_md,

@@ -14,6 +14,18 @@ If you already had **My artifact agent**, that agent becomes your Chief of Staff
 
 After you sign in, {{ brand }} opens your Chief of Staff, unless your admin chose another start page.
 
+## Set it up in a conversation
+
+Open your Chief of Staff on the [Agents](/agents) page. In your first conversation it offers to set itself up; later, say "set yourself up" or "run setup again" whenever you want to change something. It takes one topic at a time, and you can skip any of them:
+
+- **Your accounts.** It lists the accounts you have not connected yet as links. Open a link, sign in in your browser and come back; it checks which accounts work now. It never asks for a password or a token in the chat. You can also connect accounts on [Settings › Connections](/settings/connections).
+- **Tone and priorities.** How it should sound and what matters most to you, in order.
+- **Who you are.** Your role, your team and the people you work with, which it keeps in its memory.
+- **Morning brief.** Whether it sends you a brief every morning, and at what time. While your time zone is still UTC, it asks where you live and links your [personal agent settings](/me/personal-agent), where you set your time zone.
+- **Standing rules.** Anything it must always or never do.
+
+It changes its own setup when you ask ("be shorter", "send the brief at 7:30"), and "undo that" takes the last change back. It can also plan its own follow-ups ("I check again tomorrow at 9").
+
 ## Tell it about you
 
 At the start of every conversation it reads an **About you** section that you write: your role and team, what you are responsible for, your current projects, the people you work with and how you want answers written. Until you write one, it learns from the conversation and its memory.
