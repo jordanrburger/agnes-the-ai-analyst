@@ -1,7 +1,7 @@
 """artifact_working_copies.assistant_chat: the editor assistant conversation saved with a private draft
 
-Revision ID: 0414_artifact_working_copy_chat
-Revises: 0413_workflow_human_tasks
+Revision ID: 0415_artifact_working_copy_chat
+Revises: 0414_agents_runtime
 Create Date: 2026-10-27
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0414_artifact_working_copy_chat"
-down_revision: str | Sequence[str] | None = "0413_workflow_human_tasks"
+revision: str = "0415_artifact_working_copy_chat"
+down_revision: str | Sequence[str] | None = "0414_agents_runtime"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

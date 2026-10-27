@@ -442,7 +442,9 @@ class Coordinator:
         try:
             watcher.check_streak(artifact_id)
         except Exception:
-            logger.warning("the failure counter of workflow %s will be retried by the sweep", artifact_id, exc_info=True)
+            logger.warning(
+                "the failure counter of workflow %s will be retried by the sweep", artifact_id, exc_info=True
+            )
 
     def resolve_orphans(self, root_run_id: str) -> None:
         for attempt in self.engine.inflight_attempts(root_run_id):

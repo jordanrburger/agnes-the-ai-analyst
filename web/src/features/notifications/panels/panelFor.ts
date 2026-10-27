@@ -13,11 +13,13 @@ export type PanelSpec =
   | { name: 'sharing'; agentId: string; kind: 'agent_share_decision' | 'agent_share_changed' }
   | { name: 'declines'; agentId: string }
   | { name: 'agent_shared'; agentId: string }
+  | { name: 'review_queue' }
 
 type PanelItem = Pick<NotificationItem, 'kind' | 'url' | 'target_id'> &
-  Partial<Pick<NotificationItem, 'target_type'>>
+  Partial<Pick<NotificationItem, 'target_type' | 'body'>>
 
 export const SHARE_REQUEST_QUEUE = 'agent_share_requests'
+export const REVIEW_QUEUE = 'memory_review'
 
 export function requestsHref(requestId: string): string {
   return `/admin/agents/requests#request-${encodeURIComponent(requestId)}`
@@ -49,6 +51,9 @@ export function replyIdFromUrl(url: string | null | undefined): string | null {
 export function panelFor(item: PanelItem): PanelSpec | null {
   const artifactId = item.target_id
   if (!artifactId) return null
+  if (item.kind === 'admin_queue' && item.target_type === REVIEW_QUEUE && item.body) {
+    return { name: 'review_queue' }
+  }
   if (item.kind === 'admin_queue' && item.target_type === SHARE_REQUEST_QUEUE) {
     return { name: 'share_request', requestId: artifactId }
   }

@@ -53,7 +53,7 @@ Serverless Workflow 1.0 so import and export can follow.
 |---|---|
 | `workflow`, `goal` | The name and the one sentence the workflow always heads for |
 | `trigger` | `manual`, or `schedule: every <N>m\|h` (at least 15 minutes) or `cron <5 fields>` |
-| `bindings` | Named links to an `agent`, `person`, `slack_channel`, `linear_project`, `linear_issue`, `jira_project`, `email`, `phone`, `artifact` or `connection` |
+| `bindings` | Named links to an `agent`, `person`, `slack_channel`, `linear_project`, `linear_issue`, `jira_project`, `email`, `phone`, `artifact`, `collection` (only with `workflow_data_reads`) or `connection` |
 | `bindings` of kind `connection` | A binding named after the provider (`linear`, `slack`) holds a connection's id or its name; the id wins, then an exact name, then a name that differs only by case when exactly one source matches. Readiness and the executor resolve it the same way |
 | `consents` | Permissions other people give the workflow to use their own connection |
 | `budget` | `usd`, `tokens`, `minutes` for the whole run, nested runs included |
@@ -158,10 +158,49 @@ releases refuse to activate or dispatch it.
 | `jira.create_issue` (switch `workflow_jira_actions`) | write | once | `project`, a `jira_project` binding only |
 | `artifact.update` | write | keyed | `artifact` |
 | `agent.start` | write | once | `agent`; written as an `agent` step |
+| `agnes.query` | read | safe | none: the tables it reads are pinned at activation; needs `workflow_data_reads` |
+| `agnes.search_collection` | read | safe | `collection`, a `collection` binding; needs `workflow_data_reads` |
 
 Retry classes: `safe` reads may be retried; `keyed` writes carry a key the
 service honours; `once` writes get at most one attempt, and a lost reply is an
 unknown outcome that a person or a reconciliation settles.
+
+### Data for agents
+
+With the `workflow_data_reads` switch on, two read contracts give a workflow Agnes's own data. An agent step has no
+data tool of its own: the data reaches it as the `input` of the step, produced by a `call` step before it. Naming
+either contract in an agent step's `tools` is refused at save (`tool_not_agent_readable`).
+
+**`agnes.query`.** The input is one `sql` string written in the definition. It takes no value from a step, a binding or
+the run, and is checked at save by the same SELECT-only gate `POST /api/query` applies (one statement, no DML, no
+file or catalog sources, at most 20,000 characters). At execution it runs as the workflow's owner through the same
+code as `POST /api/query` (`run_catalog_query`), so catalog access, access policies and the BigQuery and Databricks
+caps apply to the owner exactly as they would to the owner typing it. The answer holds `columns`, `rows`
+(arrays), `row_count`, `truncated` and `sources`, at most 1000 rows and 2 MB; a cut sets `truncated`. Values become
+plain JSON: decimals and times become text, binary becomes hex, `NaN` becomes `null`.
+
+**Tables are pinned by identity.** Readiness resolves every table the query reads to its registry id and the time it was
+registered, and checks that the owner can read it; activation pins that list per step. A table dropped and registered
+again under the same id, or a name that now means another table, is a different identity. Before the query runs, the
+tables resolve again on the same catalog snapshot the query then runs on, and any difference refuses the step
+(`tables_changed`) until the workflow is activated again. Retry class `safe`; a test run runs it live.
+
+**BigQuery SQL.** A query the local engine cannot parse (a backtick BigQuery path) is accepted only when every table
+reference is a full dataset path (`` `project.dataset.table` `` or `` `dataset.table` ``) that resolves to a registered
+table; each resolved table is pinned. A bare table name, any CTE (`WITH`), and a correlated array join without
+`UNNEST` are refused with "For BigQuery tables in a workflow, write full dataset paths; use UNNEST for arrays; CTEs
+are not supported".
+
+**`agnes.search_collection`.** `collection` is a `collection` binding (never a literal and never taken from a step);
+`query` is text and may come from an earlier step's output; `top_k` is 1 to 20 (default 5). The search runs as the
+owner over that one collection: a collection the owner cannot read answers nothing, and a tiered collection whose text
+the owner may not see returns no passages. Readiness pins the binding's collection id and checks the owner can read it.
+The answer holds `results` (`text`, `filename`, `score`, `source_url`) and `sources`.
+
+**Disclosure.** Each table is a source `agnes_table:<id>` and each collection a source `collection:<id>`. Like any
+read source, each pair of source and destination the workflow can reach (a Slack channel, a Linear issue, an
+artifact) needs the owner's acknowledgement at activation. A query whose tables cannot be identified at that moment
+is an unknown source and blocks the destination.
 
 ## Contracts of the data model
 
@@ -403,6 +442,89 @@ Decisions worth knowing:
 - A nested workflow that fails validation or calls a contract that no longer exists is an unidentifiable source.
 - Upstream tool names: Linear `list_issues`, `list_comments`, `save_comment`; Slack `slack_send_message`; Jira `createJiraIssue`, with `getJiraProjectIssueTypesMetadata` and `getJiraIssueTypeMetaWithFields` for readiness.
 - **Jira (`workflow_jira_actions`).** `jira.create_issue` takes `project` (a `$bindings.<name>` of kind `jira_project`, never a literal), `summary` (at most 255 characters) and an optional `description`. The binding value is `<site id>/<PROJECT KEY>/<issue type name>`, so the site, the project and the issue type are fixed in the definition (the design called for pinned ids; the Atlassian tool takes a project key and an issue type name, so those are pinned and readiness resolves the type id) and cannot come from a step's output. The connection is the binding named `jira` of kind `connection`, the Atlassian source, used with the credential subject like any other owner connection, and the tool needs a mutating grant. A reply is accepted only with an issue key; `errors` or `errorMessages` is a refusal; anything else is an unknown outcome and is not retried (retry `once`). The receipt's provider reference is the issue key. A test run simulates the call and does not reach Jira. Readiness reads the issue type's fields and refuses a type that requires fields other than summary, description, project, issue type and reporter (a required field with a default value does not count). If the issue type requires a description, readiness is red unless every step for that project gives a non-blank `description`, and dispatch rejects a missing one; if Jira cannot be asked the check is unknown. Disclosure: a Linear project read together with a Jira project write is a supported pair that the owner acknowledges at activation. With the switch off the contract does not exist, so a definition using it or a `jira_project` binding does not validate and an activated workflow that pinned it shows contract drift.
+
+## Email in a person's name (`workflow_email_send`)
+
+Switch `workflow_email_send` (rollout, default off; also needs `agent_workflows`). Off: `email.send` and
+`email.find_replies` are not in the contract list, the validator answers `unknown_action`, readiness is red and
+`authorize_operation` and `claim_check` refuse.
+
+- Transport (`src/workflows/mail_send.py`): the instance's SMTP relay (`SMTP_HOST` and friends, the operator
+  configuration that already serves sign-in links). It is a separate sender from `send_smtp_email`, which is
+  untouched. Headers are built with `email.headerregistry.Address`; `From:` is "<sender name> via <instance>"
+  (sanitised, 80 characters) on the instance's own address, `Reply-To:` the sender's account email, `Message-ID`
+  `<wf-{sha256(root run, invocation key)[:32]}@domain>` (derived at planning, part of the approved payload, kept in the output of accepted and unknown results). The session
+  is driven command by command: `mail`, `rcpt` for every recipient (any refusal means `rset` and rejected),
+  an authority and switch recheck (a change aborts with `rset` and the step is blocked, the attempt is withdrawn),
+  `DATA`, body, final reply (exactly 250 is accepted). Failure before the body is rejected; a final 4xx or 5xx is rejected; a final 2xx is
+  accepted even if `QUIT` fails; a dropped connection or timeout after the body is `unknown`.
+- Contract `email.send`: write, retry `once`, `owner_service`; destinations `to[]` (1 to 5) and `cc[]` (0 to 5),
+  canonicalised (lower case, sorted); the whole recipient set is compared at planning, authorisation, claim and
+  send. `requires_person_approval`: the validator refuses a send whose approval lacks
+  `person($bindings.sender_person)`. The approval binds the payload hash (sender, reply-to, display name, to, cc,
+  subject, body).
+- Sender consent (`src/workflows/sender_identity.py`): a `workflow_consents` row with connection `agnes-mail`
+  and a scope of kind `sender_identity` holding the exact recipients, the contract fingerprint and the
+  disclosure digest (the resolved sources of every pair whose destination is an email). Required when the sender
+  is not the owner; activation pins it (`pins.sender_identity`), `authorize_operation` and `claim_check` re-derive
+  the requirement from the pinned definition and refuse on any difference, a revoked or expired consent or an
+  inactive sender. No migration: the existing consent table already stores a free scope.
+- `email.find_replies`: read, `owner_service`, takes `send: $<send_step>.output` only. The validator accepts a
+  direct reference to an earlier `email.send` step and nothing else. At run time the engine's own records of the
+  same run (and branch and iteration) are consulted: the step must have succeeded, the rendered object must equal
+  its recorded output, and the step must carry the durable send record described below, so a copied, edited,
+  other-run or seeded object is refused. A send whose outcome is unknown is not readable until a person
+  reconciles it to accepted. In a test run a simulated send returns an empty, complete result and never opens a
+  connection; a seeded test run never reads live mail. Only a send of the same run can be read: a later
+  scheduled run cannot read an earlier run's send, so wait inside the run (a person step) before reading.
+- Reply routing (`src/workflows/reply_mailbox.py`): `Reply-To` lists the sender and a per-email reply address from
+  `workflows.email_reply_address_template`. The template is mandatory for `email.send`: unset, without `{token}`
+  or forming an address the mailbox search cannot use (anything outside letters, digits and `._%+-@`) makes the
+  send refuse and readiness red; there is no sender-only fallback. The token is 20 base32 characters, an HMAC of
+  the server signing secret over the root run and the invocation key, so planning again, a restart or another
+  worker gives the same token and a new invocation a new one. It is part of the approved payload, so the approval
+  covers both Reply-To addresses. Rotating the signing secret changes the token a later plan would derive:
+  replies to emails sent before the rotation stay readable (the address is stored with the send record), but an
+  approval that was still pending at the rotation has to be approved again. The email carries a footer saying
+  replies are also received by Agnes; the sender consent covers the reply domain, and the digest the sender
+  confirms includes it, so a consent given for one domain cannot be submitted for another.
+- Durable send record: before the relay is contacted, the executor writes `{message_id, reply_address, mailbox,
+  recipients, send_started_at}` into the step run's decision (`send_record`); if that write fails nothing is
+  sent. The mailbox identity comes from the approved payload, `send_started_at` is taken immediately before the
+  connection. The engine keeps `send_record` when a step is finished, including a recovery after a crash between
+  SMTP accept and the saved result, so a send reconciled to accepted still has its replies read. No new table.
+- Reading: the vault secret `workflows/reply_mailbox` (host, port, username, password, folder; set with
+  `agnes workflow reply-mailbox set|check|clear` or `PUT /api/admin/workflows/reply-mailbox`) is used over TLS
+  with certificate verification. The folder is opened read-only (`EXAMINE`), the search is `OR (OR TO CC) HEADER
+  Delivered-To` for the reply address since one day before the send, and messages are fetched with `BODY.PEEK`
+  only: flags are never set and nothing is deleted. The mailbox identity (username and host) at read time must
+  equal the one recorded with the send. The SMTP relay connection verifies its certificate too.
+- Acceptance: a message is a reply only if it is addressed to the reply address (To, Cc, Delivered-To or
+  X-Original-To), arrived no earlier than five minutes before the send, names our Message-ID in `In-Reply-To` or
+  `References` (message ids are parsed per RFC 5322, comments ignored), comes from exactly one address that was a
+  recipient, is not automatic (`Auto-Submitted` other than `no`, `Precedence` bulk, auto_reply or junk,
+  mailer-daemon or postmaster, `multipart/report`), has headers within 64 KB (a larger block is excluded, never
+  judged by a prefix) and the topmost `Authentication-Results` whose authserv-id equals
+  `workflows.email_trusted_authserv_id` reports `dmarc=pass` as a structured result (quoted reasons and comments
+  are ignored; every `dmarc` result in that header must be `pass`). With that setting empty no reply is accepted.
+  Everything else is counted by reason in `excluded`.
+- Text: `BODYSTRUCTURE` is fetched and the first non-attachment `text/plain` part of the top-level message is
+  fetched alone by section number with a byte cap (never inside an attached `message/rfc822`); transfer encoding
+  and charset are decoded; `truncated` is true when the part is larger than the cap and `html_only` when only
+  HTML exists. A structure with more than 50 parts or deeper than 8 levels yields no text and `truncated`.
+- Output: `replies` (`from`, `received_at`, `subject`, `text`, `truncated`, `html_only`, `uid`, `source`, the
+  last being `email_reply:<address>`), `excluded`, `complete`, `has_more`. At most 200 newest candidates are
+  scanned, 10 replies and 64 KB of text are returned, at most 8 KB per reply, and each network operation times
+  out after 20 seconds with a 25 second budget between messages; hitting any cap sets `has_more` and `complete:
+  false`, so an empty result is only authoritative when `complete` is true. "No replies yet" is a successful empty
+  result; there is no wait primitive in this slice.
+- Readiness for a workflow with `email.find_replies`: the template is set and contains `{token}`, the trusted
+  authserv-id is set, the vault secret is set, and (when probing) the login and a read-only open of the folder
+  succeed. Plus-address delivery to the mailbox cannot be probed and is a manual check.
+- Limits to state plainly: `Reply-To` with two addresses is best effort (a client may drop either one); a
+  forwarded email exposes the token, so the token is not proof of who answered; DMARC authenticates the sender's
+  domain, not the person. Agnes never deletes from the mailbox; retention is the operator's, and reply text in run
+  outputs follows run output retention.
 
 ## Not built yet
 

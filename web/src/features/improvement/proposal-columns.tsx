@@ -42,7 +42,7 @@ const CHECK_FACET: Facet<ProposalSummary> = {
   values: (row) => [checkState(row).label],
 }
 
-const STATUS_FACET: Facet<ProposalSummary> = {
+export const STATUS_FACET: Facet<ProposalSummary> = {
   key: 'status',
   label: 'Status',
   values: (row) => [STATUS_GROUP_LABELS[statusGroup(row)]],

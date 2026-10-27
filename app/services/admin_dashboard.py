@@ -140,6 +140,52 @@ def resolve_waiting_decisions() -> list[ResolvedSignal]:
     return out
 
 
+REVIEWED_IN_REVIEW = frozenset({"semantic_findings"})
+
+
+@dataclass(frozen=True)
+class NavSignal:
+    path: str
+    count: int
+    phrase: str
+
+
+def nav_signals(resolved: list[ResolvedSignal]) -> list[NavSignal]:
+    from urllib.parse import urlsplit
+
+    from app.services.admin_queue_notify import waiting_phrase
+    from app.services.improvement_waiting import one_count_on, review_waiting
+
+    one_count = one_count_on()
+    waiting = review_waiting() if one_count else None
+    out = []
+    for item in resolved:
+        if item.signal is None or item.failed or item.severity != "action":
+            continue
+        if one_count and item.key in REVIEWED_IN_REVIEW:
+            continue
+        if waiting is not None and item.key == "memory_review":
+            phrase = waiting.phrase()
+        else:
+            phrase = waiting_phrase(item.key, item.count, item.title)
+        out.append(NavSignal(urlsplit(item.signal.href).path, item.count, phrase))
+    return out
+
+
+def nav_waiting(resolved: list[ResolvedSignal]) -> list[dict[str, Any]]:
+    from app.web.admin_nav import attention_counts, attention_hints
+
+    signals = nav_signals(resolved)
+    counts = attention_counts((item.path, item.count) for item in signals)
+    hints = attention_hints((item.path, item.phrase) for item in signals)
+    prefix = "section:"
+    return [
+        {"section": key.removeprefix(prefix), "count": count, "label": hints.get(key, f"{count} waiting")}
+        for key, count in counts.items()
+        if key.startswith(prefix)
+    ]
+
+
 # --- Zone 2 cache -----------------------------------------------------------
 
 _cache_lock = threading.Lock()
