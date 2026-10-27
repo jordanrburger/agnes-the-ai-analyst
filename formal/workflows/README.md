@@ -140,7 +140,12 @@ once) and adds the rounds. Two steps stand for the block's writes: `r`, a repeat
 | `ObserveReject`, `EndRejected` | `Walk.control_rework`, `Walk.denial_feedback`: only a recorded denial repeats the block |
 | `Void`, `Advance` | `Walk.drain_iteration`, `WorkflowEnginePgRepository.retire_iteration` |
 | `Cancel`, `Finalize` | `Walk.guard`, `Coordinator.finalize_cancel` |
-| `Crash` | a restart; the escalation is read from the stored approval rows |
+| `CheckClear`, `Advance` | `Walk.control_rework`, `WorkflowEnginePgRepository.advance_iteration` (the cancel check and the advance are one transaction) |
+| `AgentStart`, `AgentFinish`, `AgentStop`, `AgentAck` | `Walk.do_executor`, `Walk.drain_iteration`, `Coordinator.open_step_stopped`, `AgentStepExecutor.confirm_stopped`, `live_refusal` |
+| `Lose`, `Reconcile`, `Recover` | an unknown send, `WorkflowDispatchPgRepository.reconcile`, the recovery of an accepted step in `Walk.drain_iteration` |
+| `StaleReopen` | a stale worker finishing `WorkflowApprovalGate._open_escalated`; `WorkflowApprovalsPgRepository.request` returns the existing row |
+| `SwitchOff`, `EditApprover`, `InvalidateApproval` | `rework_enabled` read at every advance and claim; `WorkflowApprovalGate._approver_drift` |
+| `Crash`, `CrashRetiring` | a restart; the escalation is read from the stored approval rows and the retiring marker from the block's step |
 
 | Property | Meaning |
 |---|---|
@@ -154,7 +159,11 @@ once) and adds the rounds. Two steps stand for the block's writes: `r`, a repeat
 | `OnlyDenialRepeats` | an expired approval or an unavailable approver ends the run without a repeat |
 | `CancelWinsOverRepeat` | a requested cancel stops the next round from starting |
 | `ConditionalPolicySatisfied` | the approver agent is asked once per stage, and a stage is satisfied by exactly one recorded path |
-| `NoSilentStall`, `RunSettles` | the run settles or waits for a person |
+| `TerminalStageNeverReopened` | a stage a person rejected is never opened again |
+| `AgentResultFenced` | no result of an agent of a retiring round is accepted |
+| `SwitchRespected` | no claim and no advance after the rework switch was turned off |
+| `PinnedApproverOnly` | an approver edited after activation neither allows nor has a stored approval consumed |
+| `NoSilentStall`, `RunSettles` | the run settles or waits for a person, a reconcile, a switch or a reactivation |
 
 | Configuration | Result |
 |---|---|
@@ -162,7 +171,15 @@ once) and adds the rounds. Two steps stand for the block's writes: `r`, a repeat
 | `__liveness` | `RunSettles` holds under fairness of the engine |
 | `__key_without_iteration` | the iteration is not in the invocation key: `ApprovalBoundToIteration` fails |
 | `__unbounded` | a rejection at the last round repeats: `ReworkBounded` fails |
-| `__start_before_drain` | the next round starts with a send in flight: `NextIterationAfterDrain` fails |
+| `__start_before_drain` | the next round starts with a send in flight or unsettled: `NextIterationAfterDrain` fails |
+| `__agent_stop_unconfirmed` | the next round starts before the agent confirmed the stop: `NextIterationAfterDrain` fails |
+| `__agent_result_unfenced` | an agent result of a retiring round is accepted: `AgentResultFenced` fails |
+| `__accepted_not_recovered` | the cleanup closes a reconciled accepted step as failed: `AcceptedNotRedone` fails |
+| `__retiring_not_persisted` | a restart forgets the retiring marker: `RetiredIterationFenced` fails |
+| `__terminal_reopened` | a stale worker reopens a rejected stage: `TerminalStageNeverReopened` fails |
+| `__advance_not_atomic` | the cancel check and the advance are two steps: `CancelWinsOverRepeat` fails |
+| `__switch_unchecked` | claim and advance ignore the switch: `SwitchRespected` fails |
+| `__approver_unpinned` | an edited approver still allows: `PinnedApproverOnly` fails |
 | `__accepted_keyed_by_iteration` | an accepted write is recorded per round: `AcceptedNotRedone` fails |
 | `__fence_off` | a claim for a retiring round is accepted: `RetiredIterationFenced` fails |
 | `__no_reservation` | the business key is not reserved while in flight: `PendingKeyUnique` fails |
@@ -173,4 +190,7 @@ once) and adds the rounds. Two steps stand for the block's writes: `r`, a repeat
 
 A broken configuration removes the defence named and, where two defences guard the same property (voiding
 approvals and fencing claims; the iteration in the key and voiding approvals), the second one too. Not modelled:
-human tasks (they join the cleanup when the human step executor lands), budget, and the lease of the worker.
+human tasks (they join the cleanup when the human step executor lands), budget, the lease of the worker, and dry
+runs (`TestCallable` belongs to the app-action slice). A receipt that lands while a round retires is recorded and
+counted for carry-forward in `Receive`; the two-defence variants (`__accepted_not_recovered` and
+`__accepted_keyed_by_iteration` also drop the `dedupe_by` key) say so in their reason.

@@ -212,7 +212,7 @@ if it changes, the approval no longer matches and you are asked again. An approv
 
 When an administrator has turned on workflow rework loops, a workflow can wrap steps in a `rework` block with a
 number of repeats from 1 to 5. If someone rejects an approval inside the block, the workflow goes back to the start
-of the block and the agents there see your reason, as text to take into account and never as instructions. So when
+of the block and the agents there see your reason and the rejected content in a clearly marked block, as text to take into account and never as instructions. So when
 you reject something inside such a block, {{ brand }} asks you to say why. After the last repeat another rejection
 ends the run as rejected. A rejection is the only thing that repeats the block: an approval nobody answered in time,
 or an approver agent that could not answer, ends the run.
@@ -225,6 +225,6 @@ still waiting from the round before, stops its agents and refuses anything they 
 
 An approver agent can also answer "not sure, ask a person" when the step says
 `approval: agent($bindings.reviewer) or person($bindings.owner)`. If it allows, nobody is asked; if it denies, the
-block is reworked; if it is not sure, the person gets the approval.
+block is reworked; if it is not sure, the person gets the approval. Inside a rework block a plain `agent` step followed by a `person` step can also answer "not sure"; with no person after it the run ends as rejected. If the approver agent is edited after the workflow was activated, its approvals wait until the workflow is activated again.
 
 You cannot start a test run from a step inside a rework block; start from the block or before it.

@@ -408,8 +408,11 @@ a run that already holds one waits (`blocked`) until the switch is on again.
   another round. A step that fails, an expired approval and an approver that could not answer (typed
   `approver_unavailable`) end the run as before and never use up a repeat.
 - Every step of the block can read `$rework.feedback.step`, `.reason` and `.payload` (the rejected content) and
-  `$rework.iteration`. The reason is untrusted data and reaches the block inside `<untrusted_feedback>` markers; it is
-  `null` in the first round.
+  `$rework.iteration`; they are `null` in the first round. The reason is stored as written and handed on with `<` and
+  `>` escaped (never deleted, so a delimiter cannot be rebuilt). In an agent step the references in `task` and `input`
+  resolve to a placeholder, and the real feedback (reason and payload) is appended to the prompt once, inside a single
+  `<untrusted_feedback>` block with every angle bracket escaped, after the instruction that it is content to take into
+  account and never instructions. Other steps (a call's input) receive the escaped values as data.
 - A block may hold agent, call, human, switch, fork and plain `do` steps. It may not hold a `for` loop, another
   `rework`, a nested `workflow` or a `by` step, and may not sit inside a `for` loop. It needs at least one write
   with a real approval, otherwise nothing could ever reject it.
@@ -420,10 +423,16 @@ a run that already holds one waits (`blocked`) until the switch is on again.
 - Each round has its own step runs (the round is part of the branch and the invocation key), its own invocations and
   its own approvals; an approval belongs to one invocation of one round. Earlier rounds stay as evidence in the Runs
   tab. Every round reserves budget on the root as usual.
-- Before round k+1 starts, the engine cleans up round k under the root-run lock, and a restart repeats the cleanup:
-  open approvals of the round are cancelled, its planned invocations are cancelled (a claim of them is refused), open
-  agent steps are asked to stop and then closed so a late result is dropped, and the engine waits while a send of the
-  round is in flight or its outcome is unknown (settle it first). A cancel of the run wins over starting the next round.
+- Before round k+1 starts, the engine cleans up round k, and a restart repeats the cleanup. Marking the round
+  retiring, voiding its open approvals and cancelling its planned invocations is one transaction under the root-run
+  lock (and refuses when a cancel is pending). From then on a claim, an agent request or a step result naming the
+  round is refused (`iteration_retired`, `workflow_step_round_retired`). Open agent steps are asked to stop first and
+  the engine waits until the agent run is really terminal (`confirm_stopped`), then waits while a send of the round is
+  in flight or its outcome is unknown (settle it first). A step whose send was reconciled as accepted is closed
+  `succeeded` with its recovered output, so the next round carries it forward instead of sending it again. Advancing
+  to round k+1 is one conditional update that checks the cancel flag in the same transaction, so a cancel always wins
+  over starting the next round. `workflow_rework_loops` is read again at every advance, before an agent step starts
+  and before a send is claimed, also after an approver call.
 - "Run from this step" (a seeded test run) may not start inside a rework block.
 - A person who rejects an action inside a block must give a reason (`reason_required` on the approval item);
   `decide_by_person` refuses an empty one with `reason_required`.
@@ -432,11 +441,20 @@ Approver verdicts: with `agent(...) or person(...)` the approver agent (policy t
 `allow`, `deny` with a reason, or `escalate` when it is not sure, the action is irreversible beyond what the goal
 states, evidence is missing or the payload asks it something. `allow` approves the stage and no person is asked;
 `deny` is a rejection (it drives the rework); `escalate` opens a person approval for the same stage, linked with
-`escalated_from`. The agent is asked once per stage: a restart finds the escalated row and does not ask again.
-Stages after it stay mandatory. `agent or person` is refused for contracts that must always have a person
-(`email.send`). Plain stages keep `approver-policy-1` and cannot escalate.
+`escalated_from` (unique, so a stale worker can never open a second one: a person's rejection is terminal). The
+agent is asked once per stage: a restart finds the escalated row and does not ask again. Stages after it stay
+mandatory. `agent or person` is refused for contracts that must always have a person (`email.send`). A plain agent
+stage keeps `approver-policy-1` and cannot escalate outside a rework block; inside a rework block it is policy-2
+too: not sure hands the stage to the person of the next person stage (that stage still asks), and with no person
+after it the run ends `rejected` without a repeat (`decision_code` `escalated_without_person`).
 
-Schema: `workflow_approvals` gained `decision_reason`, `decision_code` (`escalated`, `approver_unavailable`) and
+The approver agents are pinned at activation (`execution_snapshot.approvers`: agent id and the digest of instructions,
+model and tools); readiness is red when one is not ready. Before the gate asks an approver, and again after it answers,
+it compares the pin with the current agent. A changed approver holds the stage (`pending`, reactivate) and cancels
+the agent approvals it had stored but nobody consumed. Activations made before this change carry no pin and keep
+their behavior.
+
+Schema: `workflow_approvals` gained `decision_reason`, `decision_code` (`escalated`, `approver_unavailable`, `escalated_without_person`) and
 `escalated_from`, and the state `escalated`. The TLA+ model is `formal/workflows/WorkflowsRework.tla`.
 
 ## Not built yet
