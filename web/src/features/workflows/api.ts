@@ -8,6 +8,9 @@ import type {
   WorkflowHandover,
   WorkflowListItem,
   WorkflowPause,
+  WorkflowRun,
+  WorkflowRunCancel,
+  WorkflowRunDetail,
   WorkflowReadiness,
   WorkflowShow,
 } from './types'
@@ -126,6 +129,30 @@ export function workflowsApi(api: ApiClient) {
         api.POST('/api/workflows/{artifact_id}/handover', {
           params: { path: { artifact_id: id } },
           body: { new_owner_user_id: newOwner },
+        }),
+      ),
+    runs: async (id: string): Promise<WorkflowRun[]> =>
+      (
+        await unwrap(
+          api.GET('/api/workflows/{artifact_id}/runs', {
+            params: { path: { artifact_id: id } as never },
+          }),
+        )
+      ).data,
+    run: (runId: string): Promise<WorkflowRunDetail> =>
+      unwrap(api.GET('/api/workflow-runs/{run_id}', { params: { path: { run_id: runId } } })),
+    cancelRun: (runId: string): Promise<WorkflowRunCancel> =>
+      unwrap(
+        api.POST('/api/workflow-runs/{run_id}/cancel', { params: { path: { run_id: runId } } }),
+      ),
+    startTestRun: (
+      id: string,
+      from?: { fromStep: string; seedRunId: string },
+    ): Promise<WorkflowRun> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/test-runs', {
+          params: { path: { artifact_id: id } as never },
+          body: from ? { from_step: from.fromStep, seed_run_id: from.seedRunId } : {},
         }),
       ),
     people: async (term: string): Promise<PersonMatch[]> =>

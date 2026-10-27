@@ -140,6 +140,7 @@ Pausing, deactivating and withdrawing a consent keep working even when Workflows
 
 - **Diagram**: the steps drawn in lanes for people, agents, checks and actions, and a plain sentence for each step.
 - **Readiness**: the readiness check with the reason for every item. **Check connections** asks each connection whether it still answers.
+- **Runs**: every run of the workflow, labelled live or test, with its result and when it started. Open a run to see each step with its attempts, receipts and output, and, for a test run, which steps ran and which did not. A receipt from a test run says it is simulated: nothing was sent. An Editor or the person who started a run can cancel it while it is open. The owner can start a test run, and from a finished run can start another one from any step, which reuses the earlier steps' saved results.
 - **Definition**: the saved text of a version, the list of versions, and a comparison of two versions line by line.
 - **Settings**: the owner activates, deactivates, pauses and resumes the workflow; a person the workflow asks lends their own connection here and can withdraw it; the owner names deputies, always with an end date, and can hand the workflow over.
 

@@ -1,0 +1,116 @@
+import { Button } from '@keboola/design'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMemo, useState } from 'react'
+import type { ApiClient } from '../../api/client'
+import { ActivityList, dateTime, StateView, type ActivityItem } from '../../patterns'
+import { SectionCard } from '../../patterns/SectionCard'
+import { toast } from '../../patterns/toast'
+import { workflowsApi } from './api'
+import { isForbidden, workflowError } from './errors'
+import { RUNS_KEY } from './keys'
+import { RunDetail } from './RunDetail'
+import { modeLabel, runMark, triggerLabel } from './runs'
+import type { WorkflowRun, WorkflowShow } from './types'
+
+const COLUMNS = ['Run', 'Result', 'Started'] as const
+
+export function RunsTab({
+  api,
+  show,
+  isOwner,
+}: {
+  api: ApiClient
+  show: WorkflowShow
+  isOwner: boolean
+}) {
+  const client = useMemo(() => workflowsApi(api), [api])
+  const queryClient = useQueryClient()
+  const id = show.artifact_id
+  const [selected, setSelected] = useState<string | null>(null)
+  const runs = useQuery({
+    queryKey: RUNS_KEY(id),
+    queryFn: () => client.runs(id),
+    retry: false,
+  })
+  const start = useMutation({
+    mutationFn: () => client.startTestRun(id),
+    onSuccess: async (run) => {
+      toast.success('Test run started')
+      await queryClient.invalidateQueries({ queryKey: RUNS_KEY(id) })
+      setSelected(run.id)
+    },
+    onError: (error: unknown) => toast.error(workflowError(error)),
+  })
+
+  if (selected) {
+    return (
+      <RunDetail
+        api={api}
+        show={show}
+        runId={selected}
+        isOwner={isOwner}
+        onBack={() => setSelected(null)}
+        onOpen={setSelected}
+      />
+    )
+  }
+
+  if (runs.isError && isForbidden(runs.error)) {
+    return (
+      <StateView
+        state="blocked"
+        message="Only an Editor of this workflow can see its runs."
+      />
+    )
+  }
+  if (runs.isPending) return <StateView state="loading" message="Loading runs…" />
+  if (runs.isError) return <StateView state="failed" message={workflowError(runs.error)} />
+
+  const canStart = isOwner && show.active_version != null
+  const items: ActivityItem[] = (runs.data ?? []).map((run: WorkflowRun) => {
+    const mark = runMark(run)
+    return {
+      id: run.id,
+      tone: mark.tone,
+      title: modeLabel(run),
+      context: triggerLabel(run.trigger_kind),
+      when: dateTime(run.started_at ?? run.created_at),
+      outcome: mark.label,
+      onOpen: () => setSelected(run.id),
+    }
+  })
+
+  return (
+    <SectionCard
+      id="workflow-runs"
+      title="Runs"
+      description="Live runs act with the owner’s authority. A test run reads for real and only pretends to write."
+      actions={
+        canStart ? (
+          <Button
+            type="button"
+            variant="secondary"
+            size="small"
+            disabled={start.isPending}
+            onClick={() => start.mutate()}
+          >
+            {start.isPending ? 'Starting…' : 'Start test run'}
+          </Button>
+        ) : undefined
+      }
+    >
+      {items.length === 0 ? (
+        <StateView
+          state="empty"
+          message={
+            canStart
+              ? 'This workflow has not run yet. Start a test run to see what it would do.'
+              : 'This workflow has not run yet.'
+          }
+        />
+      ) : (
+        <ActivityList label="Runs" layout="table" columns={COLUMNS} items={items} />
+      )}
+    </SectionCard>
+  )
+}

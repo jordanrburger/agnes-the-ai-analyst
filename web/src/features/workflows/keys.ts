@@ -9,3 +9,5 @@ export const READINESS_KEY = (id: string, probe: boolean, version: number | null
   ['workflows', id, 'readiness', probe, version] as const
 export const CONSENTS_KEY = (id: string) => ['workflows', id, 'consents'] as const
 export const DEPUTIES_KEY = (id: string) => ['workflows', id, 'deputies'] as const
+export const RUNS_KEY = (id: string) => ['workflows', id, 'runs'] as const
+export const RUN_KEY = (id: string, runId: string) => ['workflows', id, 'run', runId] as const

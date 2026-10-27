@@ -283,7 +283,7 @@ Runs end `succeeded`, `failed`, `rejected` (an approval was refused or expired),
 
 ## Not built yet
 
-Approval, agent and call executors (the next release plugs into the protocol above), the approval surfaces, the workflow watcher and the Runs and Approvals tabs of the web pages. They land one release at a time behind the
+Approval, agent and call executors (the next release plugs into the protocol above), the approval surfaces, the workflow watcher and the Approvals tab of the web pages. The Runs tab lists runs and opens one with its steps, attempts, receipts and paths report; it starts test runs and cancels open runs. They land one release at a time behind the
 same switch.
 
 ## Authority: readiness, activation, consents, deputies, handover
