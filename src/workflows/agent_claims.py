@@ -26,6 +26,7 @@ CLAIM_EPOCH = "workflow_step_authority_changed"
 CLAIM_SCOPE = "workflow_step_scope_forbidden"
 CLAIM_SWITCH = "workflow_step_switched_off"
 CLAIM_ACTIVATION = "workflow_step_activation_inactive"
+CLAIM_RETIRING = "workflow_step_round_retired"
 CLAIM_RESTRICTED = "workflow_step_restricted"
 CLAIM_LOAN = "workflow_step_loan_ended"
 
@@ -245,6 +246,8 @@ def live_refusal(
         return CLAIM_EPOCH
     if state["activation_inactive"]:
         return CLAIM_ACTIVATION
+    if state.get("retiring"):
+        return CLAIM_RETIRING
     if state["step_state"] != "running" or state["step_finished"] is not None:
         return CLAIM_ENDED
     if state["open_attempt"] is None or int(state["open_attempt"]) != claim.attempt:

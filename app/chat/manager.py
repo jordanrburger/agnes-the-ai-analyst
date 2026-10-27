@@ -1265,6 +1265,7 @@ class LiveSession:
     turn_opened_at: float | None = None
     turn_is_first: bool = False
     turn_first_token_observed: bool = False
+    turn_first_token_ms: int | None = None
     turn_model_start_seconds: float | None = None
     turn_outcome: str | None = None
     turn_last_assistant: dict | None = None
@@ -2066,6 +2067,7 @@ class ChatManager:
         live.turn_is_first = live.turns_opened == 0
         live.turns_opened += 1
         live.turn_first_token_observed = False
+        live.turn_first_token_ms = None
         live.turn_model_start_seconds = None
 
     def _observe_turn_start_latency(self, live: LiveSession, frame: dict, arrived: float) -> None:
@@ -2085,6 +2087,7 @@ class ChatManager:
             _metrics.record_chat_model_start(engine, surface, turn, elapsed)
             return
         live.turn_first_token_observed = True
+        live.turn_first_token_ms = int(elapsed * 1000)
         _metrics.record_chat_first_token(engine, surface, turn, elapsed)
         logger.info(
             "chat turn start latency",
@@ -4959,6 +4962,8 @@ class ChatManager:
         outcome = live.turn_outcome
         last_assistant = live.turn_last_assistant or {}
         sender_email = live.turn_sender_email
+        first_token_ms = live.turn_first_token_ms
+        live.turn_first_token_ms = None
         live.turn_outcome = None
         live.turn_last_assistant = None
         live.turn_sender_email = None
@@ -4978,10 +4983,12 @@ class ChatManager:
             duration_ms=duration_ms,
             client_kind=client_kind_for_surface(surface),
             source_ref=("chat_turn", turn_id),
+            upsert=True,
             attrs={
                 "outcome": outcome,
                 "chat_surface": surface,
                 "turn_id": turn_id,
+                "first_token_ms": first_token_ms,
                 "tokens_in": last_assistant.get("tokens_in"),
                 "tokens_out": last_assistant.get("tokens_out"),
                 "model": last_assistant.get("model"),
@@ -10364,7 +10371,7 @@ class ChatManager:
                     action="chat.user_message",
                     details={"session_id": chat_id, "chars": len(text)},
                 )
-                _record_message_sent(chat_id, live.surface, sender, message_id, len(text))
+                _record_message_sent(chat_id, live.surface, sender, message_id, len(text), turn_id)
                 self._emit_chat_message_event(chat_id=chat_id, surface=live.surface, sender=sender)
                 # The persisted user row's id goes onto the turn record (spec 3.2);
                 # the forwarded (produce_inbound_user_message) path threads the
@@ -12287,7 +12294,9 @@ def emit_chat_message_event(*, chat_id: str, surface: str, sender: str) -> None:
         logger.warning("usage_events emit failed for chat.message (session %s)", chat_id)
 
 
-def _record_message_sent(chat_id: str, surface: Any, sender: str, message_id: Any, chars: int) -> None:
+def _record_message_sent(
+    chat_id: str, surface: Any, sender: str, message_id: Any, chars: int, turn_id: str | None
+) -> None:
     if message_id is None:
         return
     surface_name = str(getattr(surface, "value", surface) or "")
@@ -12297,7 +12306,7 @@ def _record_message_sent(chat_id: str, surface: Any, sender: str, message_id: An
         object_id=chat_id,
         client_kind=client_kind_for_surface(surface_name),
         source_ref=("chat_message", str(message_id)),
-        attrs={"chat_surface": surface_name, "chars": chars},
+        attrs={"chat_surface": surface_name, "chars": chars, "turn_id": turn_id},
     )
 
 
@@ -12635,7 +12644,7 @@ async def produce_inbound_user_message(
             action="chat.user_message",
             details={"session_id": chat_id, "chars": len(text)},
         )
-        _record_message_sent(chat_id, session.surface, sender, message_id, len(text))
+        _record_message_sent(chat_id, session.surface, sender, message_id, len(text), turn_id)
         emit_chat_message_event(
             chat_id=chat_id,
             surface=getattr(session.surface, "value", str(session.surface)),

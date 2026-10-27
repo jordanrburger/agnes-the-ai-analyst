@@ -113,6 +113,7 @@ def _kind_label(body: dict[str, Any]) -> str:
         ("switch", "switch"),
         ("fork", "fork"),
         ("for", "loop"),
+        ("rework", "rework block"),
         ("do", "sequence"),
     ):
         if key in body:
@@ -152,9 +153,14 @@ def render_markdown(normalized: dict[str, Any], digest: str) -> str:
 
 
 def dsl_description() -> dict[str, Any]:
+    from src.workflows.rework import rework_enabled
+
+    schema = workflow_json_schema()
+    if not rework_enabled():
+        schema["$defs"]["step_body"]["properties"].pop("rework", None)
     return {
         "dsl_version": DSL_VERSION,
-        "json_schema": workflow_json_schema(),
+        "json_schema": schema,
         "contracts": [c.public() for c in contract_registry.list_contracts()],
     }
 

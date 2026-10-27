@@ -506,3 +506,45 @@ def test_one_copy_per_workflow_and_a_deleted_copy_is_made_again_on_activation(le
     renewed = _activate(lent_run["artifact_id"])["pins"]["borrowed_agents"]["cos"]["agent_id"]
     assert renewed.startswith(first) and renewed != first
     assert agents_repo().get_by_id(renewed, include_managed=True)["deleted_at"] is None
+
+
+@pytest.fixture
+def rework_on(monkeypatch):
+    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
+    monkeypatch.setattr("src.workflows.readiness.rework_enabled", lambda: True)
+
+
+def test_a_rework_approval_by_a_lent_agent_or_the_owner_runs_under_the_borrower(rework_on, lent_run):  # noqa: F811
+    from src.repositories import agent_runs_repo, workflow_activations_repo, workflow_approvals_repo, workflow_dispatch_repo
+
+    pin = _pins(lent_run)["cos"]
+    approvers = workflow_activations_repo().get(lent_run["activation_id"])["execution_snapshot"]["approvers"]
+    assert approvers["cos"]["agent_id"] == pin["agent_id"] and approvers["cos"]["slug"] == pin["slug"]
+
+    bindings = {**BINDINGS, "checker": {"kind": "person", "value": f"{STRANGER}@example.com"}}
+    either = ApprovalSpec("agent", "cos", escalate_person=True, escalate_binding="checker", offer_escalation=True)
+
+    def decide(key: str, verdict: A.Verdict):
+        invocation, plan = _invocation(lent_run, key)
+        plan = EffectPlan(**{**plan.__dict__, "approvals": (either,)})
+        gate = A.WorkflowApprovalGate(runner=lambda action, agent: verdict)
+        return gate.evaluate(_ctx(lent_run, bindings, _Budget()), invocation, plan), invocation
+
+    allowed, _ = decide("rw1", A.Verdict(True, "fine"))
+    assert allowed.status == "ready"
+    denied, denied_invocation = decide("rw2", A.Verdict(False, "wrong tone, shorten it"))
+    assert denied.status == "denied"
+    (row,) = workflow_approvals_repo().for_invocation(denied_invocation["id"])
+    assert row["state"] == "denied" and "shorten" in str(row.get("decision_reason"))
+    escalated, escalated_invocation = decide("rw3", A.Verdict(False, "not sure", escalate=True))
+    assert escalated.status == "pending"
+    assert [r["policy"] for r in workflow_approvals_repo().for_invocation(escalated_invocation["id"])][-1] == "person"
+
+    runs = agent_runs_repo()
+    assert runs.list_for_agent("wfa-chief") == []
+    assert {r["owner_user_id"] for r in runs.list_for_agent(pin["agent_id"])} == {OWNER}
+
+    subject = {"credential_subject_user_id": LENDER, "consent_id": lent_run["slack_consent_id"]}
+    claimable, ids = _claimable(lent_run, "rw4")
+    assert workflow_dispatch_repo().claim_attempt(claimable, worker="w1", approval_ids=ids)
+    assert subject

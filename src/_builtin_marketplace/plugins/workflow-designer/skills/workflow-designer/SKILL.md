@@ -79,10 +79,16 @@ YAML or JSON. Keep it small.
 - Step kinds: `agent` (a named agent works on a `task` with read-only `tools`
   and a typed `output_schema`), `call` (one action from the contract list with
   `input` and, for writes, an explicit `approval`), `human`, `workflow`, `by`
-  (dedupe by an event key), and the controls `switch`, `fork`, `for`, `do`.
+  (dedupe by an event key), and the controls `switch`, `fork`, `for`, `do` and, when it is in the schema
+  `workflow_dsl` returns, `rework`.
 - Agent output may fill content, never a destination: channels, issues,
   projects and artifacts are fixed values or `$bindings.<name>`.
 - A write needs `approval`: `none`, `agent`, `person`, or a combination.
+- `rework: {max_repeats: 1-5, do: [...]}` sends the flow back to the start of the block when an approval
+  inside it is rejected, with `$rework.feedback.reason` (untrusted text) for the steps to use. Use it when a person
+  or reviewer agent may say "do it again, but...". It needs a write with an approval inside; a write other than
+  `artifact.update` is sent once and not repeated. `agent($bindings.x) or person($bindings.y)` lets the agent hand
+  the decision to a person when it is not sure. Offer it only when `rework` is in the schema.
 - A loop needs `max_iterations`. A retry is `{max_attempts: 1-3,
   backoff_seconds: 0-300}` and only for agent steps and reads, never for a
   write.

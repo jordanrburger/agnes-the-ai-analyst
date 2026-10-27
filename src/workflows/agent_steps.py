@@ -217,6 +217,15 @@ class AgentStepExecutor:
             return self._observe(ctx, job)
         return self._launch(ctx, key)
 
+    def confirm_stopped(self, ctx: StepContext) -> bool:
+        from src.repositories import agent_runs_repo
+
+        key = attempt_key(ctx)
+        if self._find_job(key) is None:
+            return True
+        run = agent_runs_repo().get(agent_run_id_for(key))
+        return run is None or run["status"] in TERMINAL_RUN_STATUSES
+
     def cancel(self, ctx: StepContext) -> None:
         key = attempt_key(ctx)
         job = self._find_job(key)

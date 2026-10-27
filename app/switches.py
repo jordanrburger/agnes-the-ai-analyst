@@ -2357,6 +2357,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="workflow_rework_loops",
+        purpose="rollout",
+        issue=5670,
+        introduced="2026-10-27",
+        config_keys=("features", "workflow_rework_loops"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Workflow rework loops: a `rework` block in a workflow returns the flow to the start of the block "
+            "when an approval inside it is rejected, with the rejection reason, up to a declared number of "
+            "repeats, and an approver agent may answer \"not sure, ask a person\" in an `agent(...) or "
+            "person(...)` approval. Needs `agent_workflows`. Off by default. Off: a definition with a "
+            "`rework` block or an `or person` approval is refused when saved, and a run that already holds one "
+            "waits until the switch is turned on. Read on every request."
+        ),
+    ),
+    Switch(
         name="workflow_email_send",
         purpose="rollout",
         issue=5670,
@@ -2513,6 +2534,25 @@ SWITCHES: tuple[Switch, ...] = (
             "removes even those from what is sent. Off: nothing is recorded and nothing leaves the instance; "
             "events already queued stay until the retention window ends. Postgres only; on the DuckDB "
             "app-state backend the switch has no effect."
+        ),
+    ),
+    Switch(
+        name="product_events_unfinished_turns",
+        purpose="rollout",
+        issue=5764,
+        introduced="2026-10-27",
+        config_keys=("features", "product_events_unfinished_turns"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Product events record a chat answer that never finished: a chat turn asked more than 30 minutes "
+            "ago whose question was recorded but whose answer was not gets chat.answer_ended with outcome "
+            "not_answered (or error), and one whose answer was saved but never recorded gets completed. Needs "
+            "the product_events switch. Off: only an answer that reaches its end is recorded, as before."
         ),
     ),
     Switch(

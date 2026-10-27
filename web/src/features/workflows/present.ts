@@ -100,6 +100,7 @@ export type StepKind =
   | 'switch'
   | 'fork'
   | 'loop'
+  | 'rework'
   | 'group'
 
 export interface StepSummary {
@@ -117,6 +118,7 @@ export function stepKind(body: Obj): StepKind {
   if ('switch' in body) return 'switch'
   if ('fork' in body) return 'fork'
   if ('for' in body) return 'loop'
+  if ('rework' in body) return 'rework'
   return 'group'
 }
 
@@ -144,6 +146,10 @@ function describe(definition: Definition, kind: StepKind, body: Obj): string {
     case 'loop': {
       const loop = isObj(body.for) ? body.for : {}
       return `Repeats up to ${typeof loop.max_iterations === 'number' ? loop.max_iterations : '?'} times`
+    }
+    case 'rework': {
+      const block = isObj(body.rework) ? body.rework : {}
+      return `Goes back to its start with the reason when an approval inside is rejected, up to ${typeof block.max_repeats === 'number' ? block.max_repeats : '?'} times`
     }
     default:
       return 'Runs its steps in order'
@@ -173,6 +179,7 @@ function children(body: Obj): [string, [string, Obj][]][] {
       if (isObj(branch)) out.push([name, [[name, branch]]])
   }
   if (isObj(body.for) && Array.isArray(body.for.do)) out.push(['', items(body.for.do)])
+  if (isObj(body.rework) && Array.isArray(body.rework.do)) out.push(['', items(body.rework.do)])
   return out
 }
 
