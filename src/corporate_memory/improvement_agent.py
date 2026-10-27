@@ -15,8 +15,8 @@ from src.corporate_memory.conflict_owner import (
     STATEMENT_AUTHOR_KEY,
     authored_by,
     conflict_owner,
+    could_settle,
     is_conflict,
-    owns_conflict,
     statement_author,
 )
 from src.corporate_memory.improvement_decision import (
@@ -342,7 +342,7 @@ class _Run:
         author = authored_by(signal, (proposal.get("payload") or {}).get("statement"))
         if author is None or author["user_id"] == statement_author(proposal):
             return False
-        return owns_conflict(author["user_id"], proposal)
+        return could_settle(author["user_id"], proposal)
 
     def _is_fix_gap(self, proposal_id: str) -> bool:
         proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}

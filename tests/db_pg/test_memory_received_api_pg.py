@@ -114,8 +114,9 @@ def test_two_people_filing_the_same_report_are_two_supporters(world):
 
 
 class _ContradictTheReportedItem:
-    def __init__(self, item_id):
+    def __init__(self, item_id, domain_ids=("md_company",)):
         self.item_id = item_id
+        self.domain_ids = list(domain_ids)
 
     def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
         assert f"[item {self.item_id}]" in prompt
@@ -126,7 +127,7 @@ class _ContradictTheReportedItem:
             "title": "returns window",
             "statement": "The returns window is fourteen days.",
             "statement_kind": "rule",
-            "domain_ids": ["md_company"],
+            "domain_ids": self.domain_ids,
             "reason": "people reported the item was never right",
         }
 
@@ -172,6 +173,29 @@ def test_a_decision_owner_report_never_joins_a_correction_someone_else_wrote(wor
         if p["status"] != "applied"
     ]
     assert sorted(statement_author(p) for p in proposals) == ["fin1", "sales1"]
+
+
+def test_an_owner_report_joins_a_correction_the_owner_path_could_never_settle(world):
+    from src.corporate_memory.improvement_agent import run_improvement
+    from src.repositories import improvement_proposals_repo, resource_grants_repo
+
+    for domain_id in ("md_company", "md_finance"):
+        resource_grants_repo().create(world.groups["Finance"], "decision_domain", domain_id, assigned_by="admin1")
+    item_id = world.approve("The returns window is thirty days.", domains=["md_company"], title="returns window")
+    url = f"/api/memory/received/{item_id}/reports"
+    for person in ("sales1", "fin1"):
+        response = world.client.post(url, json={"note": "The returns window is fourteen days."}, headers=world.headers(person))
+        assert response.status_code == 202, response.text
+        run_improvement(
+            _ContradictTheReportedItem(item_id, ["md_company", "md_finance"]),
+            deadline=time.monotonic() + 60,
+            direct_only=True,
+        )
+
+    proposals = [
+        p for p in improvement_proposals_repo().list(limit=10, reader=MemoryReader.organisation()) if p["status"] != "applied"
+    ]
+    assert [p["support_distinct_users"] for p in proposals] == [2]
 
 
 class _UpdateWhicheverItemIsReported:

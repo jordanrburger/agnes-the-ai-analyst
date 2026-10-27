@@ -248,9 +248,11 @@ conflict proposal joins it as evidence instead of opening a second proposal
 and a second decision request, when both name the same domains and scope and
 the new one names no contradicted item the open one lacks
 (`_Run._joined_conflict`). A decision owner's own words never join a conflict
-proposal whose statement someone else wrote, here or through the same-statement
-shortcut (`_Run._withholds_owner_path`): they open a proposal of their own, so
-the owner path stays open to them.
+proposal whose statement someone else wrote when that proposal could take the
+owner path with them as its author, here or through the same-statement shortcut
+(`_Run._withholds_owner_path`, `conflict_owner.could_settle`): they open a
+proposal of their own, so the owner path stays open to them. Where the owner
+path is closed anyway, such as a proposal naming two domains, they join.
 
 Every decision also says whether its statement is a `rule` (what a later
 assistant must know or do) or a `finding` (a defect, a bug or a missing record
