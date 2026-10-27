@@ -129,6 +129,7 @@ class _Container:
     inc: dict[str, list[_Flow]] = field(default_factory=dict)
     artifacts: list[tuple[str, str, str]] = field(default_factory=list)
     unknown: list[tuple[str, str, str]] = field(default_factory=list)
+    after_work: bool = False
 
 
 def _local(elem: Element) -> str:
@@ -559,6 +560,14 @@ class _Converter:
             )
         return None
 
+    def end_guard(self, ctx: _Container, where: str) -> None:
+        if ctx.after_work:
+            raise BpmnImportError(
+                f"'{where}' inside the sub-process '{ctx.name or ctx.id}' needs a path that ends the process, but the "
+                "language can only end the whole workflow, which would skip the work after the sub-process; "
+                "restructure the diagram so the sub-process has no early end, or move the choice outside it"
+            )
+
     def has_work(self, ctx: _Container, node_id: str) -> bool:
         return any(
             _local(ctx.nodes[n]) in _TASKS and n not in self.done and n not in self.active
@@ -633,6 +642,7 @@ class _Converter:
             self.note_extra(flow.id, "sequenceFlow", flow.name, "not_carried", None, why)
             self.annotate(ident, why)
             return []
+        self.end_guard(ctx, node.get("name") or ident)
         label = _slug(flow.name)[:40] or "pass"
         if label in _TYPE_TOKENS or label == "otherwise":
             label += "_"
@@ -842,6 +852,7 @@ class _Converter:
             )
             return []
         sub = _build_container(node, self.lane_for(ctx, ident))
+        sub.after_work = ctx.after_work or any(self.has_work(ctx, f.target) for f in ctx.out.get(ident, []))
         self.containers.append(sub)
         step = self.step_name(name, ident, "group")
         inner = self.convert_container(sub)
@@ -976,12 +987,14 @@ class _Converter:
             if steps and halt == "end" and continues:
                 lost = len(list(iter_steps(steps)))
                 if is_default:
+                    self.end_guard(ctx, name or ident)
                     default = "end"
                     self.discard(steps, "its path ends the process and a case cannot end it after steps")
                     reasons.append(
                         f"the default path '{label}' ends the process after {lost} step(s); only 'end' can end it, so those steps are not carried"
                     )
                 elif not other_default and default is None:
+                    self.end_guard(ctx, name or ident)
                     self.discard(steps, "its path ends the process and a case cannot end it after steps")
                     reasons.append(
                         f"the path '{label}' ends the process after {lost} step(s); it is left out of the switch (no case matching ends the workflow) and those steps are not carried"
@@ -995,6 +1008,7 @@ class _Converter:
                 continue
             if not steps and halt != "stop":
                 if is_default:
+                    self.end_guard(ctx, name or ident)
                     default = "end"
                 else:
                     end_only.append(flow)
@@ -1020,9 +1034,11 @@ class _Converter:
                 cases.append({"when": f'${decide}.output.choice == "{label}"', "do": steps})
         for flow in end_only:
             if default is None:
+                self.end_guard(ctx, name or ident)
                 default = "end"
             elif isinstance(default, list) and default_label is not None:
                 cases.append({"when": f'${decide}.output.choice == "{default_label}"', "do": default})
+                self.end_guard(ctx, name or ident)
                 default = "end"
                 reasons.append(
                     f"the default path '{default_label}' became an explicit case so that the path ending the process "

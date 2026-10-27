@@ -540,6 +540,25 @@ def test_conditions_of_a_discarded_gateway_are_released_with_it():
     assert not any("cancel" in n or "abort" in n for n in _names(imported))
 
 
+def test_an_early_end_inside_a_sub_process_that_would_end_the_whole_workflow_is_refused():
+    body = (
+        '<bpmn:startEvent id="S"/><bpmn:subProcess id="Sub" name="Sub"><bpmn:startEvent id="SS"/>'
+        '<bpmn:exclusiveGateway id="G" default="gp"/><bpmn:task id="Pay" name="Pay"/><bpmn:endEvent id="ES"/>'
+        '<bpmn:endEvent id="ER"/><bpmn:sequenceFlow id="gp" sourceRef="G" targetRef="Pay"/>'
+        '<bpmn:sequenceFlow id="i1" sourceRef="SS" targetRef="G"/><bpmn:sequenceFlow id="i2" sourceRef="G" targetRef="ER"/>'
+        '<bpmn:sequenceFlow id="i3" sourceRef="Pay" targetRef="ES"/></bpmn:subProcess>'
+        '<bpmn:task id="Notify" name="Notify"/><bpmn:endEvent id="E"/>'
+        + _flows(("S", "Sub"), ("Sub", "Notify"), ("Notify", "E"))
+    )
+    with pytest.raises(BpmnImportError, match="skip the work after the sub-process"):
+        convert_bpmn(_process(body))
+    last = body.replace('<bpmn:task id="Notify" name="Notify"/>', "").replace(
+        _flows(("S", "Sub"), ("Sub", "Notify"), ("Notify", "E")), _flows(("S", "Sub"), ("Sub", "E"))
+    )
+    imported = _convert(last)
+    assert "pay" in _names(imported)
+
+
 HOSTILE = {
     "external_entity": '<?xml version="1.0"?><!DOCTYPE d [<!ENTITY x SYSTEM "file:///etc/passwd">]>'
     f'<bpmn:definitions {NS}><bpmn:process id="p" name="&x;"/></bpmn:definitions>',
