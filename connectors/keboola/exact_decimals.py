@@ -47,3 +47,32 @@ def decimal_target(kbc_type: str, length: str | None) -> tuple[pa.DataType | Non
     if scale > precision:
         return None, f"scale {scale} larger than precision {precision}"
     return pa.decimal128(precision, scale), None
+
+
+INCREMENTAL_FINGERPRINT_MARKER = "incremental-2"
+
+
+def fingerprint_marker(row: dict) -> object:
+    if row.get("sync_strategy") == "incremental":
+        return INCREMENTAL_FINGERPRINT_MARKER
+    return True
+
+
+def decimal_layout_mismatch(stored: pa.Schema, target: pa.Schema) -> list[str]:
+    import pyarrow as pa
+
+    stored_types = {f.name: f.type for f in stored}
+    mismatched: list[str] = []
+    for field in target:
+        current = stored_types.get(field.name)
+        if current is None or current == field.type:
+            continue
+        if pa.types.is_decimal(current) or pa.types.is_decimal(field.type):
+            mismatched.append(field.name)
+    return mismatched
+
+
+def has_decimal_column(schema: pa.Schema) -> bool:
+    import pyarrow as pa
+
+    return any(pa.types.is_decimal(f.type) for f in schema)

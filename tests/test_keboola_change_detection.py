@@ -99,6 +99,25 @@ class TestSelectUnchanged:
         cd.write_extraction_fingerprints(tmp_path, [_row()], exact_decimals=False)
         assert cd.read_extraction_fingerprints(tmp_path) == {"orders": legacy}
 
+    def test_exact_decimals_marker_differs_for_incremental_rows_only(self):
+        full = _row()
+        incremental = {**_row(), "sync_strategy": "incremental"}
+        partitioned = {**_row(), "sync_strategy": "partitioned"}
+        slice_one = hashlib.sha256(
+            json.dumps(
+                {**{k: v for k, v in incremental.items() if k in cd.FINGERPRINT_FIELDS and v is not None},
+                 "__exact_decimals__": True},
+                sort_keys=True, default=str, separators=(",", ":"),
+            ).encode()
+        ).hexdigest()
+        assert cd.extraction_fingerprint(incremental, exact_decimals=True) != slice_one
+        for row in (full, partitioned):
+            payload = {k: v for k, v in row.items() if k in cd.FINGERPRINT_FIELDS and v is not None}
+            payload["__exact_decimals__"] = True
+            assert cd.extraction_fingerprint(row, exact_decimals=True) == hashlib.sha256(
+                json.dumps(payload, sort_keys=True, default=str, separators=(",", ":")).encode()
+            ).hexdigest()
+
     def test_the_connection_identity_is_part_of_the_fingerprint(self):
         """Devin BUG on #2758 round 2: the row names a connection; the stack
         or project behind that name can be repointed without the row

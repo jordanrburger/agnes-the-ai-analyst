@@ -26,10 +26,17 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from connectors.keboola.exact_decimals import (
+    decimal_layout_mismatch,
+    has_decimal_column,
+    resolve_exact_decimals,
+)
 from connectors.keboola.parquet_io import (
     apply_schema_to_table,
     convert_date_columns_to_date32,
     csv_to_parquet,
+    normalise_decimal_values,
+    warn_invalid_decimals,
     _convert_column,
 )
 from src.parquet_publish import atomic_publish
@@ -145,6 +152,27 @@ def merge_parquet(
                         ) from e
                     logger.warning("merge: failed to apply dtype %s to %r: %s", dtype, col, e)
 
+    decimal_targets = {
+        f.name: f.type
+        for f in (pyarrow_schema or [])
+        if pa.types.is_decimal(f.type) and f.name in existing_df.columns and f.name in delta_df.columns
+    }
+    if decimal_targets:
+        delta_df = _reread_decimal_columns(new_csv, delta_df, list(decimal_targets))
+        for col, target in decimal_targets.items():
+            delta_values, delta_invalid = normalise_decimal_values(delta_df[col].tolist(), target)
+            if delta_invalid and primary_key and col in primary_key:
+                raise RuntimeError(
+                    f"merge: PK column {col!r} holds {len(delta_invalid)} value(s) that cannot be stored "
+                    f"as {target}; refusing to dedup on it. Fix the upstream Keboola data quality issue "
+                    f"or change sync_strategy to full_refresh."
+                )
+            if delta_invalid:
+                warn_invalid_decimals(col, target, delta_invalid)
+            existing_values, _ = normalise_decimal_values(existing_df[col].tolist(), target)
+            delta_df[col] = pd.Series(delta_values, index=delta_df.index, dtype=object)
+            existing_df[col] = pd.Series(existing_values, index=existing_df.index, dtype=object)
+
     combined = pd.concat([existing_df, delta_df], ignore_index=True)
 
     if primary_key:
@@ -155,7 +183,7 @@ def merge_parquet(
         # so the result is deterministic; the post-dedup pa.Table.from_pandas
         # + apply_schema_to_table cast restores the canonical type.
         for pk in primary_key:
-            if pk in combined.columns and combined[pk].dtype == object:
+            if pk in combined.columns and combined[pk].dtype == object and pk not in decimal_targets:
                 combined[pk] = combined[pk].astype(str)
         combined = combined.drop_duplicates(subset=primary_key, keep="last")
         logger.info(
@@ -187,6 +215,21 @@ def merge_parquet(
         pq.write_table(table, tmp_path, compression="snappy")
 
     return {"rows": len(combined), "delta_rows": len(delta_df)}
+
+
+def _reread_decimal_columns(new_csv: Path, delta_df: pd.DataFrame, columns: List[str]) -> pd.DataFrame:
+    raw = pd.read_csv(new_csv, dtype=str, usecols=columns, keep_default_na=False, na_values=[""])
+    for col in columns:
+        delta_df[col] = raw[col]
+    return delta_df
+
+
+def _publish_empty(parquet_path: Path, schema: pa.Schema, table_id: str) -> None:
+    empty = schema.empty_table().replace_schema_metadata({b"table_id": table_id.encode()})
+    with atomic_publish(parquet_path) as tmp_path:
+        pq.write_table(empty, tmp_path, compression="snappy")
+        if pq.read_metadata(tmp_path).num_rows != 0:
+            raise RuntimeError(f"incremental: empty rebuild of {table_id} did not produce an empty parquet")
 
 
 def extract_incremental(
@@ -244,14 +287,20 @@ def extract_incremental(
 
     client = KeboolaClient(token=keboola_token, url=keboola_url)
 
+    exact_decimals = resolve_exact_decimals(table_config)
+
     try:
-        pyarrow_schema = client.get_pyarrow_schema(table_id)
+        pyarrow_schema = client.get_pyarrow_schema(table_id, **({"exact": True} if exact_decimals else {}))
     except Exception as e:
         logger.warning("Schema unavailable for %s: %s", table_id, e)
         pyarrow_schema = None
 
     try:
-        dtypes = client.get_pandas_dtypes(table_id) if pyarrow_schema else {}
+        dtypes = (
+            client.get_pandas_dtypes(table_id, **({"pyarrow_schema": pyarrow_schema} if exact_decimals else {}))
+            if pyarrow_schema
+            else {}
+        )
     except Exception:
         dtypes = {}
 
@@ -260,10 +309,48 @@ def extract_incremental(
     except Exception:
         date_columns = []
 
+    rebuild_columns: List[str] = []
+    if parquet_path.exists():
+        stored_schema = pq.read_schema(parquet_path)
+        if pyarrow_schema is None:
+            if has_decimal_column(stored_schema):
+                raise RuntimeError(
+                    f"incremental: {table_id} is stored with exact decimal columns but its Storage schema is "
+                    f"unavailable; refusing to merge or republish without it"
+                )
+        else:
+            rebuild_columns = decimal_layout_mismatch(stored_schema, pyarrow_schema)
+
     with tempfile.NamedTemporaryFile(suffix=".csv", delete=False) as tmp:
         csv_path = Path(tmp.name)
 
     try:
+        if rebuild_columns:
+            logger.info(
+                "incremental: %s changes numeric storage layout for column(s) %s; downloading the whole table",
+                table_id,
+                rebuild_columns,
+            )
+            export_info = client.export_table(table_id, csv_path, changed_since=None)
+            full_rows = export_info.get("exported_rows", 0)
+            if full_rows == 0:
+                assert pyarrow_schema is not None
+                _publish_empty(parquet_path, pyarrow_schema, table_id)
+            else:
+                csv_to_parquet(
+                    csv_path=csv_path,
+                    parquet_path=parquet_path,
+                    dtypes=dtypes,
+                    date_columns=date_columns,
+                    pyarrow_schema=pyarrow_schema,
+                    table_id=table_id,
+                )
+            return {
+                "rows": pq.read_metadata(parquet_path).num_rows,
+                "delta_rows": full_rows,
+                "changed_since_used": None,
+            }
+
         export_info = client.export_table(
             table_id,
             csv_path,

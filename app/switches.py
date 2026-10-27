@@ -2352,9 +2352,10 @@ SWITCHES: tuple[Switch, ...] = (
             "Exact Keboola decimals: a Keboola NUMBER, NUMERIC or DECIMAL column whose Storage metadata "
             "declares a precision and scale is stored as an exact decimal instead of a floating-point "
             "number, so 19-digit keys keep every digit. Applies to tables that are fully re-extracted on "
-            "each sync; incremental and partitioned tables keep the floating-point behavior. Off by "
+            "each sync and to incremental tables; partitioned tables keep the floating-point behavior. Off by "
             "default. Off: every table is stored exactly as before. Turning it on or off re-extracts "
-            "each Keboola table on its next scheduled sync. Read on every extraction."
+            "each Keboola table on its next scheduled sync, and each incremental table is downloaded in "
+            "full once. Read on every extraction."
         ),
     ),
     Switch(

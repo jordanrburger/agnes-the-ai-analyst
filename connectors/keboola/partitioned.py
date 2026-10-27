@@ -25,6 +25,7 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from connectors.keboola.exact_decimals import resolve_exact_decimals
 from connectors.keboola.parquet_io import (
     apply_schema_to_table,
     convert_date_columns_to_date32,
@@ -305,6 +306,13 @@ def extract_partitioned(
         primary_key = [primary_key]
 
     now = now or datetime.now(timezone.utc)
+
+    if resolve_exact_decimals(table_config):
+        logger.warning(
+            "Keboola table %s is partitioned: its numeric columns keep floating-point storage even with "
+            "keboola_exact_decimals on (issue 5723)",
+            table_id,
+        )
 
     client = KeboolaClient(token=keboola_token, url=keboola_url)
 
