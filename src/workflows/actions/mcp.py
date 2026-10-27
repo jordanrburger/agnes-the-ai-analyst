@@ -14,6 +14,10 @@ class NotSent(Exception):
     pass
 
 
+class UpstreamError(RuntimeError):
+    pass
+
+
 @dataclass(frozen=True)
 class McpReply:
     data: Any
@@ -36,14 +40,26 @@ def call_connected_tool(
 
     pool = ThreadPoolExecutor(max_workers=1)
     future = pool.submit(_call, source, tool, arguments, subject_user_id)
+    failure: str | None = None
+    not_sent = False
+    timed_out = False
+    result: Any = None
     try:
         result = future.result(timeout=CALL_TIMEOUT_SECONDS)
-    except (PerUserCredentialUnavailable, ReaderCredentialRequired) as exc:
-        raise NotSent(f"no usable credential for {source.get('name') or source.get('id')}") from exc
-    except FutureTimeout as exc:
-        raise TimeoutError(f"{tool} did not answer within {CALL_TIMEOUT_SECONDS} seconds") from exc
+    except (PerUserCredentialUnavailable, ReaderCredentialRequired):
+        not_sent = True
+    except FutureTimeout:
+        timed_out = True
+    except Exception as exc:  # noqa: BLE001
+        failure = type(exc).__name__
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
+    if not_sent:
+        raise NotSent(f"no usable credential for {source.get('name') or source.get('id')}")
+    if timed_out:
+        raise TimeoutError(f"{tool} did not answer within {CALL_TIMEOUT_SECONDS} seconds")
+    if failure is not None:
+        raise UpstreamError(f"the connected source failed ({failure})")
     text = getattr(result, "text", "") or ""
     data = getattr(result, "data", None)
     body = json.dumps(data, sort_keys=True, default=str) if data is not None else text

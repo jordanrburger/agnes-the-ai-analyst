@@ -54,11 +54,11 @@ def validate_input(
         raise ActionRefused(f"{contract.name} takes no input {unknown[0]!r}", code="invalid_input")
     out: dict[str, Any] = {}
     for name, spec in known.items():
-        if name not in rendered or (rendered[name] is None and not spec.required):
-            if spec.required:
-                raise ActionRefused(f"{contract.name} needs {name!r}", code="invalid_input")
+        value = rendered.get(name)
+        if not spec.required and (value is None or (isinstance(value, str) and value.strip() == "")):
             continue
-        value = rendered[name]
+        if name not in rendered or value is None:
+            raise ActionRefused(f"{contract.name} needs {name!r}", code="invalid_input")
         if not isinstance(value, str):
             raise ActionRefused(f"{name!r} must be text", code="invalid_input")
         if "\x00" in value:
@@ -127,43 +127,40 @@ def verify_destinations(
 def find_connection(ctx: StepContext, provider: str) -> dict[str, Any]:
     from src.repositories import mcp_sources_repo
 
+    binding = ctx.bindings.get(provider)
+    value = binding.get("connection") if isinstance(binding, Mapping) else None
+    if not isinstance(value, str) or not value:
+        raise ActionBlocked(
+            f"the workflow needs a binding named {provider!r} of kind connection", code="connection_missing"
+        )
     repo = mcp_sources_repo()
-    candidates: list[tuple[int, str]] = []
-    for name, body in ctx.bindings.items():
-        value = body.get("connection") if isinstance(body, Mapping) else None
-        if isinstance(value, str) and value:
-            candidates.append((0 if name == provider else 1, value))
-    for _rank, value in sorted(candidates):
-        source = repo.get(value) or repo.get_by_name(value)
-        if source is None:
-            continue
-        haystack = f"{source.get('id', '')} {source.get('name', '')}".lower()
-        if provider in haystack:
-            if not source.get("enabled", True):
-                raise ActionBlocked(f"the {provider} connection is switched off", code="connection_disabled")
-            return dict(source)
-    raise ActionBlocked(f"the workflow has no {provider} connection binding", code="connection_missing")
+    by_id = repo.get(value)
+    by_name = repo.get_by_name(value)
+    if by_id is not None and by_name is not None and by_id["id"] != by_name["id"]:
+        raise ActionBlocked(f"{value!r} names two different connections", code="connection_ambiguous")
+    source = by_id or by_name
+    if source is None:
+        raise ActionBlocked(f"the {provider} connection {value!r} does not exist", code="connection_missing")
+    if not source.get("enabled", True):
+        raise ActionBlocked(f"the {provider} connection is switched off", code="connection_disabled")
+    return dict(source)
 
 
-def authorize(
-    ctx: StepContext,
-    contract: contract_registry.ActionContract,
-    *,
-    operation: str | None,
-    connection: str | None,
-    resources: tuple[str, ...],
-    content: Mapping[str, Any] | None = None,
-) -> Any:
+def authorize_plan(plan: EffectPlan, ctx: StepContext, *, operation: str | None, connection: str | None) -> Any:
     from src.workflows.authority import Operation, authorize_operation
 
+    contract = contract_registry.get_contract(plan.contract_name)
+    if contract is None:
+        raise ActionRefused(f"{plan.contract_name} has no action contract", code="unknown_contract")
+    content = plan.payload.get("input") if isinstance(plan.payload, Mapping) else None
     destination_fields = {d.path for d in contract.destinations}
     outputs = (
         {name: (value,) for name, value in content.items() if name not in destination_fields}
-        if content is not None and contract.effect == "write"
+        if isinstance(content, Mapping) and contract.effect == "write"
         else None
     )
-
-    decision = authorize_operation(
+    resources = tuple(str(plan.destination[d.path]) for d in contract.destinations if d.path in plan.destination)
+    return authorize_operation(
         Operation(
             run_id=ctx.run_id,
             contract=contract.name,
@@ -174,9 +171,17 @@ def authorize(
             step=ctx.step_name,
         )
     )
+
+
+def reauthorize(plan: EffectPlan, ctx: StepContext, decision: Any) -> str:
     if not decision.allowed:
         raise ActionBlocked(decision.message or decision.code, code=decision.code)
-    return decision
+    subject = decision.credential_subject_user_id
+    if plan.credential_subject_user_id and plan.credential_subject_user_id != subject:
+        raise ActionBlocked("the credential subject changed since the action was planned", code="plan_changed")
+    if not subject:
+        raise ActionBlocked("no credential subject was named", code="no_subject")
+    return str(subject)
 
 
 def evidence_for(
@@ -201,7 +206,6 @@ def build_plan(
     *,
     content: Mapping[str, Any],
     destination: Mapping[str, Any],
-    decision: Any,
 ) -> EffectPlan:
     from src.workflows.approvals import approval_policy_descriptor
 
@@ -212,8 +216,6 @@ def build_plan(
         retry=contract.retry,
         payload=payload,
         destination=dict(destination),
-        credential_subject_user_id=decision.credential_subject_user_id,
-        consent_id=decision.consent_id,
         evidence=evidence_for(ctx, contract, content, destination),
         policy=approval_policy_descriptor(ctx.body.get("approval")),
     )

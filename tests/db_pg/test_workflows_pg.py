@@ -694,6 +694,16 @@ def test_an_agent_approval_is_decided_only_by_a_run_of_the_named_agent(svc, pg_e
             approvals.decide(
                 approval["id"], approve=True, decided_by_user_id=None, via="agent", now=now, agent_run_id=bad
             )
+    with pytest.raises(E.NotEligible):
+        approvals.decide(
+            approval["id"], approve=True, decided_by_user_id=None, via="agent", now=now, agent_run_id="ar-good"
+        )
+    assert approvals.bind_agent_run(approval["id"], "ar-good")
+    assert not approvals.bind_agent_run(approval["id"], "ar-other")
+    with pytest.raises(E.NotEligible):
+        approvals.decide(
+            approval["id"], approve=True, decided_by_user_id=None, via="agent", now=now, agent_run_id="ar-other"
+        )
     decided = approvals.decide(
         approval["id"], approve=True, decided_by_user_id=None, via="agent", now=now, agent_run_id="ar-good"
     )

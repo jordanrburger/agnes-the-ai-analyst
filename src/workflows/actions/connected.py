@@ -6,11 +6,12 @@ from typing import Any
 
 from src.workflows.actions import disclosure
 from src.workflows.actions.common import (
-    authorize,
+    authorize_plan,
     build_plan,
     contract_for,
     digest_of,
     find_connection,
+    reauthorize,
     rendered_input,
     require_switch,
     validate_input,
@@ -22,7 +23,7 @@ from src.workflows.engine.executors import AttemptRef, EffectPlan, SendResult, S
 
 LINEAR_LIST_ISSUES = "list_issues"
 LINEAR_LIST_COMMENTS = "list_comments"
-LINEAR_CREATE_COMMENT = "create_comment"
+LINEAR_CREATE_COMMENT = "save_comment"
 SLACK_POST_MESSAGE = "slack_send_message"
 
 MAX_ISSUES = 50
@@ -59,53 +60,42 @@ def _plan(ctx: StepContext) -> tuple[EffectPlan, dict[str, Any]]:
     destinations = verify_destinations(contract, ctx, content)
     source = find_connection(ctx, provider)
     disclosure.enforce(ctx, contract, destinations)
-    decision = authorize(
-        ctx,
-        contract,
-        operation=TOOLS[contract.name],
-        connection=str(source["id"]),
-        resources=tuple(d.value for d in destinations),
-        content=content,
-    )
     destination = {d.path: d.value for d in destinations}
     destination["connection"] = str(source["id"])
     destination["tool"] = TOOLS[contract.name]
-    plan = build_plan(ctx, contract, content=content, destination=destination, decision=decision)
-    return plan, source
+    return build_plan(ctx, contract, content=content, destination=destination), source
 
 
 def _reply_error(reply: Any) -> str:
-    return (reply.error_text or reply.text or "the connected source reported an error")[:500]
+    return (reply.error_text or "the connected source reported an error")[:300]
 
 
 class _Base:
     def plan(self, ctx: StepContext) -> EffectPlan:
         return _plan(ctx)[0]
 
+    def authorize(self, plan: EffectPlan, ctx: StepContext) -> Any:
+        return authorize_plan(
+            plan, ctx, operation=str(plan.destination.get("tool")), connection=str(plan.destination.get("connection"))
+        )
+
     def simulate(self, ctx: StepContext, plan: EffectPlan) -> Mapping[str, Any]:
         return {"ref": "simulated:" + digest_of(plan.payload)[7:19]}
 
-    def _deliver(
-        self, ctx: StepContext, plan: EffectPlan, tool: str, arguments: dict[str, Any], source: dict[str, Any]
-    ) -> Any:
-        return call_connected_tool(source, tool, arguments, subject_user_id=plan.credential_subject_user_id)
-
-    def _recheck(self, ctx: StepContext, plan: EffectPlan) -> dict[str, Any]:
+    def _prepare(self, ctx: StepContext, plan: EffectPlan) -> tuple[dict[str, Any], str]:
         fresh, source = _plan(ctx)
-        if (
-            digest_of(fresh.payload) != digest_of(plan.payload)
-            or digest_of(fresh.destination) != digest_of(plan.destination)
-            or fresh.credential_subject_user_id != plan.credential_subject_user_id
-            or fresh.consent_id != plan.consent_id
+        if digest_of(fresh.payload) != digest_of(plan.payload) or digest_of(fresh.destination) != digest_of(
+            plan.destination
         ):
             raise ActionBlocked("the action changed between planning and sending", code="plan_changed")
-        return source
+        subject = reauthorize(plan, ctx, self.authorize(plan, ctx))
+        return source, subject
 
 
 class LinearReadIssues(_Base):
     def send(self, ctx: StepContext, plan: EffectPlan, attempt: AttemptRef) -> SendResult:
         try:
-            source = self._recheck(ctx, plan)
+            source, subject = self._prepare(ctx, plan)
         except ActionRefused as exc:
             return SendResult("rejected", error=exc.message)
         content = plan.payload["input"]
@@ -113,7 +103,7 @@ class LinearReadIssues(_Base):
         if "since" in content:
             arguments["updatedAt"] = content["since"]
         try:
-            reply = self._deliver(ctx, plan, LINEAR_LIST_ISSUES, arguments, source)
+            reply = call_connected_tool(source, LINEAR_LIST_ISSUES, arguments, subject_user_id=subject)
         except NotSent as exc:
             return SendResult("rejected", error=str(exc))
         if reply.is_error:
@@ -124,7 +114,7 @@ class LinearReadIssues(_Base):
 class LinearReadComments(_Base):
     def send(self, ctx: StepContext, plan: EffectPlan, attempt: AttemptRef) -> SendResult:
         try:
-            source = self._recheck(ctx, plan)
+            source, subject = self._prepare(ctx, plan)
         except ActionRefused as exc:
             return SendResult("rejected", error=exc.message)
         content = plan.payload["input"]
@@ -134,13 +124,16 @@ class LinearReadComments(_Base):
         comments: list[dict[str, Any]] = []
         digests: list[str] = []
         try:
-            issues = self._deliver(ctx, plan, LINEAR_LIST_ISSUES, listing, source)
+            issues = call_connected_tool(source, LINEAR_LIST_ISSUES, listing, subject_user_id=subject)
             digests.append(issues.digest)
             if issues.is_error:
                 return SendResult("rejected", error=_reply_error(issues), response_digest=issues.digest)
             for issue in normalize_issues(issues.data)[:MAX_ISSUES]:
-                reply = self._deliver(
-                    ctx, plan, LINEAR_LIST_COMMENTS, {"issueId": issue["id"], "limit": MAX_COMMENTS_PER_ISSUE}, source
+                reply = call_connected_tool(
+                    source,
+                    LINEAR_LIST_COMMENTS,
+                    {"issueId": issue["id"], "limit": MAX_COMMENTS_PER_ISSUE},
+                    subject_user_id=subject,
                 )
                 digests.append(reply.digest)
                 if reply.is_error:
@@ -156,51 +149,76 @@ class LinearReadComments(_Base):
 class LinearCreateComment(_Base):
     def send(self, ctx: StepContext, plan: EffectPlan, attempt: AttemptRef) -> SendResult:
         try:
-            source = self._recheck(ctx, plan)
+            source, subject = self._prepare(ctx, plan)
         except ActionRefused as exc:
             return SendResult("rejected", error=exc.message)
         content = plan.payload["input"]
         arguments = {"issueId": content["issue"], "body": content["body"]}
-        return _write(self, ctx, plan, LINEAR_CREATE_COMMENT, arguments, source, ("id", "commentId"))
+        return _write(source, subject, LINEAR_CREATE_COMMENT, arguments, linear_envelope)
 
 
 class SlackPostMessage(_Base):
     def send(self, ctx: StepContext, plan: EffectPlan, attempt: AttemptRef) -> SendResult:
         try:
-            source = self._recheck(ctx, plan)
+            source, subject = self._prepare(ctx, plan)
         except ActionRefused as exc:
             return SendResult("rejected", error=exc.message)
         content = plan.payload["input"]
         arguments = {"channel_id": content["channel"], "message": content["text"]}
-        return _write(self, ctx, plan, SLACK_POST_MESSAGE, arguments, source, ("ts", "message_ts", "id"))
+        return _write(source, subject, SLACK_POST_MESSAGE, arguments, slack_envelope)
+
+
+def slack_envelope(data: Any) -> tuple[str, str | None, str | None]:
+    if not isinstance(data, dict) or not isinstance(data.get("ok"), bool):
+        return "unknown", None, "the Slack reply was not understood"
+    if data["ok"] is False:
+        code = str(data.get("error") or "unknown_error")
+        return (
+            "rejected",
+            None,
+            "Slack refused the message: " + "".join(c for c in code if c.isalnum() or c == "_")[:60],
+        )
+    ts = data.get("ts") or data.get("message_ts")
+    if isinstance(data.get("message"), dict):
+        ts = ts or data["message"].get("ts")
+    if not isinstance(ts, str | int | float) or isinstance(ts, bool) or str(ts) == "":
+        return "unknown", None, "Slack said ok but returned no message id"
+    return "accepted", str(ts), None
+
+
+def linear_envelope(data: Any) -> tuple[str, str | None, str | None]:
+    if not isinstance(data, dict):
+        return "unknown", None, "the Linear reply was not understood"
+    if data.get("success") is False or data.get("error"):
+        return "rejected", None, "Linear refused the comment"
+    candidate = data.get("id")
+    if not candidate and isinstance(data.get("comment"), dict):
+        candidate = data["comment"].get("id")
+    if not isinstance(candidate, str) or not candidate:
+        return "unknown", None, "Linear returned no comment id"
+    return "accepted", candidate, None
 
 
 def _write(
-    executor: _Base,
-    ctx: StepContext,
-    plan: EffectPlan,
+    source: dict[str, Any],
+    subject: str,
     tool: str,
     arguments: dict[str, Any],
-    source: dict[str, Any],
-    ref_names: tuple[str, ...],
+    envelope: Any,
 ) -> SendResult:
     try:
-        reply = executor._deliver(ctx, plan, tool, arguments, source)
+        reply = call_connected_tool(source, tool, arguments, subject_user_id=subject)
     except NotSent as exc:
         return SendResult("rejected", error=str(exc))
     if reply.is_error:
         return SendResult("rejected", error=_reply_error(reply), response_digest=reply.digest)
-    ref = first_value(reply.data, *ref_names)
-    if ref is None and isinstance(reply.data, dict):
-        for nested in ("comment", "message", "result"):
-            ref = first_value(reply.data.get(nested), *ref_names)
-            if ref is not None:
-                break
-    provider_ref = str(ref) if ref is not None else None
+    outcome, ref, error = envelope(reply.data)
+    if outcome != "accepted":
+        return SendResult(outcome, error=error, response_digest=reply.digest)
     return SendResult(
         "accepted",
-        output={"ref": provider_ref or reply.digest[:19]},
-        provider_ref=provider_ref,
+        output={"ref": ref},
+        provider_ref=ref,
         response_digest=reply.digest,
         cost_usd=Decimal(0),
     )

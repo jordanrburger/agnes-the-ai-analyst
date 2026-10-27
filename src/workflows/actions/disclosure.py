@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -7,7 +8,13 @@ from src.workflows import contracts as contract_registry
 from src.workflows.actions.common import Destination
 from src.workflows.actions.errors import ActionBlocked
 from src.workflows.engine.executors import StepContext
-from src.workflows.validator import ValidationContext, validate_definition
+from src.workflows.validator import (
+    SUPPORTED_DISCLOSURE_PAIRS,
+    ValidationContext,
+    iter_steps,
+    nested_references,
+    validate_definition,
+)
 
 
 def _side(entry: Mapping[str, Any]) -> tuple[Any, Any]:
@@ -46,6 +53,60 @@ def pinned_definition(ctx: StepContext) -> tuple[dict[str, Any], list[Any]]:
     return version["definition"], list(activation.get("acknowledgements") or [])
 
 
+MAX_CHILD_DEPTH = 3
+MAX_CHILD_NODES = 50
+_REF = re.compile(r"^\$bindings\.([a-z][a-z0-9_]*)$")
+
+
+def child_sources(definition: Mapping[str, Any]) -> list[dict[str, Any]]:
+    from src.repositories import workflows_repo
+
+    found: list[dict[str, Any]] = []
+    budget = [MAX_CHILD_NODES]
+
+    def visit(current: Mapping[str, Any], depth: int) -> None:
+        for ref, digest in nested_references(dict(current)):
+            budget[0] -= 1
+            if depth > MAX_CHILD_DEPTH or budget[0] < 0 or not ref or not digest:
+                found.append({"kind": None, "value": None})
+                continue
+            row = workflows_repo().get_version_by_digest(ref, digest)
+            child = row.get("definition") if row else None
+            if not isinstance(child, dict):
+                found.append({"kind": None, "value": None})
+                continue
+            found.extend(read_sources_of(child))
+            visit(child, depth + 1)
+
+    visit(definition, 1)
+    return found
+
+
+def read_sources_of(definition: Mapping[str, Any]) -> list[dict[str, Any]]:
+    raw_bindings = definition.get("bindings")
+    bindings: Mapping[str, Any] = raw_bindings if isinstance(raw_bindings, Mapping) else {}
+    out: list[dict[str, Any]] = []
+    for _name, body in iter_steps(list(definition.get("do") or [])):
+        if not isinstance(body, dict):
+            continue
+        names = [body.get("call") or body.get("action")] if ("call" in body or "action" in body) else []
+        names += list(body.get("tools") or []) if isinstance(body.get("tools"), list) else []
+        for tool in names:
+            contract = contract_registry.get_contract(tool) if isinstance(tool, str) else None
+            if contract is None or contract.effect != "read" or contract.source_label is None:
+                continue
+            raw = (body.get("input") or {}).get(contract.destinations[0].path) if contract.destinations else None
+            match = _REF.match(raw) if isinstance(raw, str) else None
+            value = None
+            if match is not None:
+                bound = bindings.get(match.group(1))
+                value = bound.get(contract.source_label) if isinstance(bound, Mapping) else None
+            elif isinstance(raw, str) and not raw.startswith("$"):
+                value = raw
+            out.append({"kind": contract.source_label, "value": value if isinstance(value, str) else None})
+    return out
+
+
 def enforce(ctx: StepContext, contract: contract_registry.ActionContract, destinations: list[Destination]) -> None:
     if contract.effect != "write" or contract.audience_kind is None:
         return
@@ -55,6 +116,13 @@ def enforce(ctx: StepContext, contract: contract_registry.ActionContract, destin
     )
     if not result.valid:
         raise ActionBlocked("the activated definition no longer passes validation", code="disclosure_unverifiable")
+    extra = child_sources(definition)
+    unknown = [e for e in extra if e["kind"] is None or e["value"] is None]
+    if unknown:
+        raise ActionBlocked(
+            "a nested workflow reads a source that cannot be identified, so what this destination may see is unknown",
+            code="disclosure_blocked",
+        )
     targets = {(contract.audience_kind, d.binding if d.binding is not None else d.value) for d in destinations}
     acknowledged = acknowledged_keys(acknowledgements)
     for pair in result.disclosure.get("blocked", []):
@@ -71,3 +139,18 @@ def enforce(ctx: StepContext, contract: contract_registry.ActionContract, destin
                 "the owner has not acknowledged that this destination may see data from the source it reads",
                 code="disclosure_not_acknowledged",
             )
+    acknowledged_children = acknowledged
+    for source in extra:
+        for target in targets:
+            allowed = (source["kind"], target[0]) in SUPPORTED_DISCLOSURE_PAIRS
+            if not allowed:
+                raise ActionBlocked(
+                    "a nested workflow reads a source whose data this destination may not see",
+                    code="disclosure_blocked",
+                )
+            key = (source["kind"], source["value"], target[0], target[1])
+            if key not in acknowledged_children:
+                raise ActionBlocked(
+                    "the owner has not acknowledged that this destination may see data a nested workflow reads",
+                    code="disclosure_not_acknowledged",
+                )

@@ -198,8 +198,12 @@ class WorkflowApprovalsPgRepository:
                 raise ApprovalClosed("the approval is no longer open")
             if via != row["policy"]:
                 raise NotEligible(f"a {row['policy']} approval is decided by {row['policy']}, not {via}")
-            if via == "agent" and not self._agent_run_belongs(conn, agent_run_id, row["approver_agent_id"]):
-                raise NotEligible("the decision does not come from a run of the named approver agent")
+            if via == "agent" and (
+                agent_run_id is None
+                or row["approver_agent_run_id"] != agent_run_id
+                or not self._agent_run_belongs(conn, agent_run_id, row["approver_agent_id"])
+            ):
+                raise NotEligible("the decision does not come from the run started for this approval")
             if via == "person" and (
                 decided_by_user_id is None or not self._eligible(conn, row, decided_by_user_id, now)
             ):
@@ -225,6 +229,24 @@ class WorkflowApprovalsPgRepository:
             if in_txn is not None:
                 in_txn(conn, dict(updated))
         return dict(updated)
+
+    def bind_agent_run(self, approval_id: str, agent_run_id: str) -> bool:
+        with self._engine.begin() as conn:
+            root = conn.execute(
+                sa.text("SELECT root_run_id FROM workflow_approvals WHERE id = :id"), {"id": approval_id}
+            ).scalar()
+            if root is None:
+                return False
+            lock_root(conn, root)
+            row = conn.execute(
+                sa.text(
+                    "UPDATE workflow_approvals SET approver_agent_run_id = :run WHERE id = :id AND state = 'pending' "
+                    "AND policy = 'agent' AND approver_agent_run_id IS NULL AND EXISTS (SELECT 1 FROM agent_runs r "
+                    "WHERE r.id = :run AND r.agent_id = workflow_approvals.approver_agent_id) RETURNING id"
+                ),
+                {"id": approval_id, "run": agent_run_id},
+            ).first()
+        return row is not None
 
     def for_invocation(self, invocation_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:

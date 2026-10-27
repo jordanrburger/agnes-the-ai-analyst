@@ -6,10 +6,11 @@ from typing import Any
 from src.artifacts.errors import ArtifactError
 from src.workflows.actions import disclosure
 from src.workflows.actions.common import (
-    authorize,
+    authorize_plan,
     build_plan,
     contract_for,
     digest_of,
+    reauthorize,
     rendered_input,
     require_switch,
     validate_input,
@@ -27,6 +28,22 @@ def marker_for(invocation_id: str) -> str:
     return f"{NOTE_MARKER}{invocation_id}]"
 
 
+def written_version(
+    versions: list[dict[str, Any]], invocation: Mapping[str, Any] | None, marker: str, subject: str
+) -> int | None:
+    for version in versions:
+        if version.get("state") != "live" or version.get("finalized_at") is None:
+            continue
+        if version.get("author_user_id") != subject or not str(version.get("note") or "").endswith(marker):
+            continue
+        started = invocation.get("created_at") if invocation else None
+        reserved = version.get("reserved_at")
+        if started is not None and reserved is not None and reserved < started:
+            continue
+        return int(version["number"])
+    return None
+
+
 class ArtifactUpdate:
     def plan(self, ctx: StepContext) -> EffectPlan:
         require_switch()
@@ -36,54 +53,45 @@ class ArtifactUpdate:
         )
         destinations = verify_destinations(contract, ctx, content)
         disclosure.enforce(ctx, contract, destinations)
-        decision = authorize(
-            ctx,
-            contract,
-            operation="artifact.update",
-            connection=None,
-            resources=tuple(d.value for d in destinations),
-            content=content,
-        )
         destination = {d.path: d.value for d in destinations}
-        return build_plan(ctx, contract, content=content, destination=destination, decision=decision)
+        return build_plan(ctx, contract, content=content, destination=destination)
+
+    def authorize(self, plan: EffectPlan, ctx: StepContext) -> Any:
+        return authorize_plan(plan, ctx, operation="artifact.update", connection=None)
 
     def simulate(self, ctx: StepContext, plan: EffectPlan) -> Mapping[str, Any]:
         return {"version": 0}
 
     def send(self, ctx: StepContext, plan: EffectPlan, attempt: AttemptRef) -> SendResult:
         from src.artifacts.service import service
-        from src.repositories import artifacts_repo
+        from src.repositories import artifacts_repo, workflow_dispatch_repo
         from src.workflows.lifecycle import refuse_generic_publish
 
         try:
             fresh = self.plan(ctx)
+            if digest_of(fresh.payload) != digest_of(plan.payload) or digest_of(fresh.destination) != digest_of(
+                plan.destination
+            ):
+                raise ActionBlocked("the action changed between planning and sending", code="plan_changed")
+            subject = reauthorize(plan, ctx, self.authorize(plan, ctx))
         except ActionRefused as exc:
             return SendResult("rejected", error=exc.message)
-        if (
-            digest_of(fresh.payload) != digest_of(plan.payload)
-            or digest_of(fresh.destination) != digest_of(plan.destination)
-            or fresh.credential_subject_user_id != plan.credential_subject_user_id
-        ):
-            return SendResult(
-                "rejected", error=ActionBlocked("the action changed between planning and sending").message
-            )
-        subject = plan.credential_subject_user_id
-        if not subject:
-            return SendResult("rejected", error="no credential subject was named")
         content = plan.payload["input"]
         artifact_id = content["artifact"]
         marker = marker_for(attempt.invocation_id)
-        repo = artifacts_repo()
-        versions = repo.list_versions(artifact_id, states=("live", "reserved"))
-        for version in versions:
-            if marker in str(version.get("note") or ""):
-                number = int(version["number"])
-                return SendResult(
-                    "accepted",
-                    output={"version": number},
-                    provider_ref=f"{artifact_id}:{number}",
-                    response_digest=digest_of({"artifact": artifact_id, "version": number}),
-                )
+        versions = artifacts_repo().list_versions(artifact_id, states=("live", "reserved"))
+        done = written_version(
+            versions, workflow_dispatch_repo().get_invocation(attempt.invocation_id), marker, subject
+        )
+        if done is not None:
+            return SendResult(
+                "accepted",
+                output={"version": done},
+                provider_ref=f"{artifact_id}:{done}",
+                response_digest=digest_of({"artifact": artifact_id, "version": done}),
+            )
+        if any(marker in str(v.get("note") or "") for v in versions):
+            return SendResult("unknown", error="an earlier attempt left a version that is not finished")
         newest = max((int(v["number"]) for v in versions), default=None)
         if newest is None:
             return SendResult("rejected", error="the artifact has no version to build on")

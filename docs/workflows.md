@@ -219,6 +219,30 @@ the approval is owner-routed; the decision names the `payload_hash` the person r
 after the previous one approved. The Inbox item is a projection of pending approval rows, with the exact
 content taken from the waiting step. Approving and rejecting are interactive-session only on purpose.
 
+Settings (`/admin/server-config`, read on every use): `workflows.approval_ttl_hours` (default 72, 1 to 720) is how
+long an approval stays open; `workflows.approver_budget_usd` (default 0.05) is the most one approver check may
+cost. The cost bound is computed from the action's size and the approver agent's model price; a longer action is
+denied without asking. The extractor reports no token usage, so the reservation is settled at the bound.
+
+Decisions worth knowing:
+
+- An approval is approved or rejected, never edited. To change content, reject it and fix the definition.
+- A rejection reason is not stored on the approval (the table has no free field): it goes in the owner's
+  notification, and an agent's reason in its run summary.
+- The approver run is created for one approval and bound to it before the model is asked; only that run can
+  decide the approval. The approver uses the bound agent's model and no tools.
+- Optional input fields (`since`, `note`) given as an empty string count as omitted. Required fields may not be empty.
+- A connection is the binding named after the provider (`linear`, `slack`) of kind `connection`; its value is
+  the source's id or exact name. No other matching is done.
+- A provider reply is accepted only with its success envelope (Slack `ok: true` and a `ts`, Linear a comment
+  id). A refusal is rejected; anything unclear is an unknown outcome, never a success.
+- An upstream failure is reported by type only, never with the raw message.
+- Disclosure also follows nested workflows: every source a nested workflow reads counts as a source of the
+  parent's destinations, and one that cannot be identified blocks.
+- A keyed artifact resend counts only a finished live version written by the same credential subject whose
+  note ends with the invocation marker; an unfinished one makes the outcome unknown.
+- Upstream tool names: Linear `list_issues`, `list_comments`, `save_comment`; Slack `slack_send_message`.
+
 ## Not built yet
 
 Activation and the readiness check, consent and deputy management, the workflow watcher, the web
