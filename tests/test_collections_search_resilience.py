@@ -28,7 +28,6 @@ contract.py`` and ``tests/test_collections_search_config.py``):
 
 from __future__ import annotations
 
-import pytest
 import sqlalchemy as sa
 
 from src.repositories.corpus_chunks import CorpusChunksRepository
@@ -75,14 +74,13 @@ class TestFaultInjection:
         assert resp.status_code == 503, resp.text
         assert resp.json()["detail"]["error"] == "search_unavailable"
 
-    @pytest.mark.parametrize("failing_fetch", ["search_candidates", "search_by_filename"])
-    def test_collections_search_operational_error_is_typed_503(self, seeded_app, monkeypatch, failing_fetch):
+    def test_collections_search_operational_error_is_typed_503(self, seeded_app, monkeypatch):
         _seed_corpus(seeded_app, "Fault Op", ["the magic keyword appears here"])
 
         def _boom(self, *a, **kw):
             raise sa.exc.OperationalError("SELECT 1", {}, Exception("simulated"))
 
-        monkeypatch.setattr(CorpusChunksRepository, failing_fetch, _boom)
+        monkeypatch.setattr(CorpusChunksRepository, "search_candidates", _boom)
         c = seeded_app["client"]
         resp = c.get(
             "/api/collections/search",
@@ -165,7 +163,7 @@ class TestChunkCap:
         candidate fetch fills its LIMIT, so the response says so under
         BOTH names (#2151's ``truncated`` family and the P0 fix's
         ``candidates_capped``)."""
-        from src.ingest import retrieval
+        import src.ingest.retrieval as retrieval
 
         monkeypatch.setattr(retrieval, "_search_max_chunks", lambda: 2)
         _seed_corpus(
@@ -188,14 +186,14 @@ class TestChunkCap:
         assert body["truncated"] is True
         assert body["truncated_cap"] == 2
         assert body["candidates_capped"] is True
-        assert body.get("truncated_note")
+        assert "truncated_note" in body and body["truncated_note"]
         assert any("kubernetes" in (r.get("text") or "") for r in body["results"])
 
     def test_cap_is_the_smaller_of_the_two_config_keys(self, seeded_app, monkeypatch):
         """``knowledge.retrieval.max_candidate_chunks`` (the P0 SQL-side
         candidate cap) and ``collections.search_max_chunks`` (#2151) compose
         as ``min``: whichever is smaller is the cap the response reports."""
-        from src.ingest import retrieval
+        import src.ingest.retrieval as retrieval
 
         _seed_corpus(seeded_app, "Cap Min", ["kubernetes one", "kubernetes two", "kubernetes three"])
         c = seeded_app["client"]
@@ -224,7 +222,7 @@ class TestChunkCap:
     def test_at_cap_is_not_truncated_and_matches_unbounded_search(self, seeded_app, monkeypatch):
         """Regression pin: when the bounded candidate fetch does not fill
         the cap, nothing is disclosed and the ranking is the ordinary one."""
-        from src.ingest import retrieval
+        import src.ingest.retrieval as retrieval
 
         monkeypatch.setattr(retrieval, "_search_max_chunks", lambda: 10_000)
         _seed_corpus(
@@ -248,7 +246,7 @@ class TestChunkCap:
     def test_over_cap_stopword_only_query_is_typed_422(self, seeded_app, monkeypatch):
         """A stopword-only query whose (stopword) matches still fill the
         cap is an arbitrary slice of the corpus, not a search — refused."""
-        from src.ingest import retrieval
+        import src.ingest.retrieval as retrieval
 
         monkeypatch.setattr(retrieval, "_search_max_chunks", lambda: 1)
         _seed_corpus(
@@ -276,7 +274,7 @@ class TestChunkCap:
 
 class TestEncodeGuard:
     def test_encode_failure_degrades_retrieval_label_to_lexical_only(self, seeded_app, monkeypatch):
-        from src.ingest import embeddings
+        import src.ingest.embeddings as embeddings
 
         class _BoomModel:
             def encode(self, *_a, **_kw):

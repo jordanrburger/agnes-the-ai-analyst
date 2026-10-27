@@ -158,9 +158,8 @@ def _run_filename(limit: int):
     engine = _FakeEngine()
     repo = CorpusChunksPgRepository(engine)
     repo.search_by_filename(collection_scope(["col_1"]), ["quarterly", "report"], limit=limit)
-    calls = [c for c in engine.calls if "statement_timeout" not in c[0]]
-    assert len(calls) == 1
-    return calls[0]
+    assert len(engine.calls) == 1
+    return engine.calls[0]
 
 
 def test_search_by_filename_scopes_both_sides_of_the_join_by_corpus():

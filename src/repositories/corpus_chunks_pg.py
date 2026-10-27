@@ -39,7 +39,6 @@ _SELECT_CC_NO_EMBED = ", ".join(f"cc.{c}" for c in _SELECT_NO_EMBED.split(", "))
 _STATEMENT_TIMEOUT_MS = 5_000
 _ALL_TERMS_TIMEOUT_MS = 35_000
 _ANY_TERM_TIMEOUT_MS = 10_000
-_FILENAME_TIMEOUT_MS = 10_000
 
 # Ranking cap for ``search_candidates`` (P1 perf fix, 2026-09 — see that
 # method's docstring for the live finding). A plain multiplier + floor, not
@@ -649,7 +648,9 @@ class CorpusChunksPgRepository:
             return []
 
     @staticmethod
-    def _path_prefix_clause(scope: ReadScope, path_prefix: str | None, *, alias: str) -> tuple[str, dict[str, Any]]:
+    def _path_prefix_clause(
+        scope: ReadScope, path_prefix: str | None, *, alias: str, column: str | None = None
+    ) -> tuple[str, dict[str, Any]]:
         """``(extra WHERE fragment, params)`` narrowing a chunk query to files
         under ``path_prefix`` — ``("", {})`` when no prefix is given.
 
@@ -673,7 +674,7 @@ class CorpusChunksPgRepository:
         prefix = (path_prefix or "").strip()
         if not prefix:
             return "", {}
-        col = f"{alias}.file_id" if alias else "file_id"
+        col = column or (f"{alias}.file_id" if alias else "file_id")
         escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         files = scope.readable_files("pf")
         clause = f"AND {col} IN (SELECT id FROM {files.text} WHERE path LIKE :path_prefix ESCAPE '\\')"
@@ -852,18 +853,22 @@ class CorpusChunksPgRepository:
             key = f"t{i}"
             clauses.append(f"cf.filename ILIKE :{key}")
             params[key] = f"%{term}%"
-        scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="cc")
+        scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="", column="cf.id")
         params.update(scope_params)
         matched_terms = " + ".join(f"CAST({clause} AS INTEGER)" for clause in clauses)
         sql = (
-            f"SELECT {_SELECT_CC_NO_EMBED} "
-            f"FROM {readable_files.text} JOIN {readable_chunks.text} ON cc.file_id = cf.id "
+            "WITH name_files AS ("
+            f"SELECT cf.id AS file_id, ({matched_terms}) AS matched "
+            f"FROM {readable_files.text} "
             "WHERE (" + " OR ".join(clauses) + ") "
             f"{scope_sql} "
-            f"ORDER BY ({matched_terms}) DESC, cc.file_id, cc.ordinal LIMIT :limit"
+            "ORDER BY matched DESC, cf.id LIMIT :limit"
+            ") "
+            f"SELECT {_SELECT_CC_NO_EMBED} "
+            f"FROM name_files nf JOIN {readable_chunks.text} ON cc.file_id = nf.file_id "
+            "ORDER BY nf.matched DESC, cc.file_id, cc.ordinal LIMIT :limit"
         )
         with self._engine.connect() as conn:
             scope.tune_search_connection(conn)
-            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_FILENAME_TIMEOUT_MS}"))
             rows = conn.execute(sa.text(sql), params).mappings().all()
         return [dict(r, embedding=None) for r in rows]

@@ -401,7 +401,7 @@ def test_search_by_filename_matches_files_and_is_bounded_by_limit(repo):
 
 def test_search_by_filename_keeps_the_file_matching_most_terms_when_the_limit_cuts(repo):
     files_repo = _files_repo_for(repo)
-    for name in [*(f"report-{i}.md" for i in range(30)), "quarterly-report.md"]:
+    for name in [*(f"report-{i}.md" for i in range(100)), "quarterly-report.md"]:
         fid = files_repo.add(
             corpus_id=CORPUS_ID,
             filename=name,
