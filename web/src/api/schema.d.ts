@@ -31757,7 +31757,7 @@ export interface paths {
         };
         /**
          * List Workflows
-         * @description The workflows you can open, newest change first.
+         * @description The workflows you can open, newest change first; `truncated` is true when the list may be incomplete.
          */
         get: operations["list_workflows_api_workflows_get"];
         put?: never;
@@ -31885,7 +31885,7 @@ export interface paths {
         };
         /**
          * List Consents
-         * @description Who lends which connection to the workflow, and what each consent allows (owner and deputies).
+         * @description Who lends which connection to the workflow, and what each consent allows (owner and deputies). Anyone else who can open the workflow sees only the consents they gave themselves.
          */
         get: operations["list_consents_api_workflows__artifact_id__consents_get"];
         put?: never;
@@ -69111,6 +69111,10 @@ export interface components {
             id: string;
             /** Live */
             live?: boolean | null;
+            /** Person Email */
+            person_email?: string | null;
+            /** Person Name */
+            person_name?: string | null;
             /** Person User Id */
             person_user_id: string;
             /** Reactivation Required */
@@ -69190,6 +69194,10 @@ export interface components {
         WorkflowDeputyOut: {
             /** Artifact Id */
             artifact_id: string;
+            /** Deputy Email */
+            deputy_email?: string | null;
+            /** Deputy Name */
+            deputy_name?: string | null;
             /** Deputy User Id */
             deputy_user_id: string;
             /**
@@ -69233,6 +69241,10 @@ export interface components {
             artifact_id: string;
             /** Latest Version */
             latest_version?: number | null;
+            /** Owner Email */
+            owner_email?: string | null;
+            /** Owner Name */
+            owner_name?: string | null;
             /** Owner User Id */
             owner_user_id?: string | null;
             /** Paused Reason */
@@ -69249,6 +69261,12 @@ export interface components {
         WorkflowListResponse: {
             /** Data */
             data: components["schemas"]["WorkflowListItem"][];
+            /**
+             * Truncated
+             * @description True when the list may be incomplete: the limit or the scan budget was reached.
+             * @default false
+             */
+            truncated: boolean;
         };
         /** WorkflowPauseOut */
         WorkflowPauseOut: {
@@ -69297,6 +69315,8 @@ export interface components {
         };
         /** WorkflowShow */
         WorkflowShow: {
+            /** Active Authority Epoch */
+            active_authority_epoch?: number | null;
             /** Active Version */
             active_version?: number | null;
             /** Artifact Id */
@@ -69305,6 +69325,20 @@ export interface components {
             artifact_status?: string | null;
             /** Authority Epoch */
             authority_epoch: number;
+            /**
+             * Deputy View
+             * @default false
+             */
+            deputy_view: boolean;
+            /**
+             * Needs Reactivation
+             * @default false
+             */
+            needs_reactivation: boolean;
+            /** Owner Email */
+            owner_email?: string | null;
+            /** Owner Name */
+            owner_name?: string | null;
             /** Owner User Id */
             owner_user_id?: string | null;
             paused?: components["schemas"]["PausedOut"] | null;

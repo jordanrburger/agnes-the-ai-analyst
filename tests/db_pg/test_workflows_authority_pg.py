@@ -1331,3 +1331,49 @@ def test_the_mutating_tool_must_be_one_enabled_passthrough_row_found_by_its_orig
         "VALUES ('t-twin', 'src-slack', 'slack_send_message', 'twin', 'passthrough', TRUE)",
     )
     assert red() == {"mutating_tool_not_granted"}
+
+
+def test_a_deputy_sees_the_workflow_reduced_and_a_lender_only_their_own_consent(api, switch, monkeypatch):
+    monkeypatch.setattr(readiness_mod, "default_prober", Prober())
+    c, owner = api.client, api.tokens[OWNER]
+    aid = c.post("/api/workflows", json={"definition": _definition(consent=True)}, headers=owner).json()["artifact_id"]
+    path = f"/api/workflows/{aid}"
+    until = (datetime.now(UTC) + timedelta(days=2)).isoformat()
+    assert c.put(f"{path}/deputies/{DEPUTY}", json={"ends_at": until}, headers=owner).status_code == 200
+
+    deputy = api.tokens[DEPUTY]
+    assert [row["artifact_id"] for row in c.get("/api/workflows", headers=deputy).json()["data"]] == [aid]
+    assert c.get("/api/workflows", headers=api.tokens[STRANGER]).json()["data"] == []
+    seen = c.get(path, headers=deputy).json()
+    assert seen["deputy_view"] is True and seen["version"] is None and seen["versions"] == []
+    assert c.get(path, headers=api.tokens[STRANGER]).status_code == 404
+
+    assert c.delete(f"/api/artifacts/{aid}", headers=owner).status_code in (200, 204)
+    assert c.get(path, headers=deputy).status_code == 404
+    assert c.get("/api/workflows", headers=deputy).json()["data"] == []
+    assert c.post(f"/api/artifacts/{aid}/restore", headers=owner).status_code == 200
+
+    c.patch(f"/api/artifacts/{aid}", json={"instance_audience": "everyone"}, headers=owner)
+    _grant(aid)
+    mine = c.get(f"{path}/consents", headers=api.tokens[LENDER])
+    assert mine.status_code == 200 and [row["person_user_id"] for row in mine.json()["data"]] == [LENDER]
+    assert c.get(f"{path}/consents", headers=api.tokens[STRANGER]).json()["data"] == []
+    assert len(c.get(f"{path}/consents", headers=owner).json()["data"]) == 1
+
+
+def test_a_changed_authority_epoch_asks_for_a_new_activation(api, switch, monkeypatch):
+    monkeypatch.setattr(readiness_mod, "default_prober", Prober())
+    c, owner = api.client, api.tokens[OWNER]
+    aid = c.post("/api/workflows", json={"definition": _definition()}, headers=owner).json()["artifact_id"]
+    path = f"/api/workflows/{aid}"
+    pair = c.get(f"{path}/readiness", headers=owner).json()["disclosure"]["acknowledgements_required"][0]["pair_id"]
+    assert c.post(f"{path}/activation", json={"acknowledged": [pair]}, headers=owner).status_code == 200
+    first = c.get(path, headers=owner).json()
+    assert first["needs_reactivation"] is False and first["active_authority_epoch"] == first["authority_epoch"]
+    from src.repositories import workflows_repo
+
+    with workflows_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE workflows SET authority_epoch = authority_epoch + 1 WHERE artifact_id = :a"), {"a": aid}
+        )
+    assert c.get(path, headers=owner).json()["needs_reactivation"] is True

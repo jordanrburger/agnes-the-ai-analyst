@@ -375,6 +375,15 @@ class ArtifactsPgRepository:
     def get(self, artifact_id: str) -> dict[str, Any] | None:
         return self._one("id = :v", artifact_id)
 
+    def get_many(self, artifact_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not artifact_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(f"SELECT {_PUB_COLS} FROM artifacts WHERE id = ANY(:ids)"), {"ids": list(artifact_ids)}
+            ).mappings()
+            return {r["id"]: _row(r) for r in rows}
+
     def get_in(self, conn: Connection, artifact_id: str, *, for_update: bool = False) -> dict[str, Any] | None:
         """:meth:`get`, in the caller's transaction.
 
