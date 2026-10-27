@@ -861,6 +861,7 @@ class CorpusChunksPgRepository:
             f"SELECT cf.id AS file_id, ({matched_terms}) AS matched "
             f"FROM {readable_files.text} "
             "WHERE (" + " OR ".join(clauses) + ") "
+            "AND EXISTS (SELECT 1 FROM corpus_chunks x WHERE x.file_id = cf.id) "
             f"{scope_sql} "
             "ORDER BY matched DESC, cf.id LIMIT :limit"
             ") "
