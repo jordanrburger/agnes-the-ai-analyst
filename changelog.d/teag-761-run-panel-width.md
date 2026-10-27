@@ -7,3 +7,5 @@
 ### Fixed
 
 - On /agents, clicking a run in the side panel's Runs list did nothing for the agent's owner since the new chat. It now scrolls the conversation to that run, and when the run is not in the conversation it opens the run's details in the panel.
+- On /agents, the Agent panel button in the chat header opens the page's side panel again. It had opened a second panel inside the chat that said the agent wasn't available.
+- The chat header's actions (Agent panel, Files, Copy transcript) are icons only at every width; their names stay available to screen readers.

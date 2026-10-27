@@ -40,6 +40,7 @@ import { useVoiceFrames } from './useVoiceFrames'
 import { useVoiceRefresh } from './useVoiceRefresh'
 import { VoiceCallBar } from './VoiceCallBar'
 import { callTarget } from './voiceAgent'
+import { useParentPanel } from './useParentPanel'
 import { useRunCards } from './useRunCards'
 import { useShowRunRequests } from './useShowRunRequests'
 import { useCitationPane } from './useCitationPane'
@@ -396,6 +397,8 @@ export const ChatPage = ({
   const panelAgent =
     agentId && !isDefault && !row?.agent_deleted && !isArtifactBound(row) ? agentId : null
   const conversationAgent = panelAgent && !isTopic && threadKnown ? agentRef : null
+  const parentPanel = useParentPanel(embeddedAgent !== null && window.parent !== window)
+  const panelInParent = embeddedAgent !== null && window.parent !== window
   const conversation = useAgentConversation(client, conversationAgent, chatId, true)
   const earlier = conversation.readOnly
   const openRunDetails = useCallback(
@@ -977,14 +980,24 @@ export const ChatPage = ({
                 memoryOff={memory.headerOff}
                 presence={<CoPresence participants={participants.participants} />}
                 menu={menu}
-                onOpenAgent={panelAgent ? () => sidePane.open('agent') : null}
+                onOpenAgent={
+                  panelAgent
+                    ? panelInParent
+                      ? parentPanel.show
+                      : () => sidePane.open('agent')
+                    : null
+                }
                 secondaryAction={
                   chatId ? (
                     <>
                       {panelAgent && (
                         <AgentPanelButton
-                          open={sidePane.isOpen('agent')}
-                          onClick={() => sidePane.set('agent', !sidePane.isOpen('agent'))}
+                          open={panelInParent ? parentPanel.open : sidePane.isOpen('agent')}
+                          onClick={
+                            panelInParent
+                              ? parentPanel.toggle
+                              : () => sidePane.set('agent', !sidePane.isOpen('agent'))
+                          }
                         />
                       )}
                       <FilesButton
