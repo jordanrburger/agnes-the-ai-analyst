@@ -66208,6 +66208,35 @@
         "title": "OwnRunBody",
         "type": "object"
       },
+      "OwnRunOut": {
+        "additionalProperties": true,
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "schedule_id": {
+            "title": "Schedule Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schedule_id",
+          "name",
+          "created",
+          "message"
+        ],
+        "title": "OwnRunOut",
+        "type": "object"
+      },
       "OwnScheduleBody": {
         "properties": {
           "enabled": {
@@ -66268,6 +66297,182 @@
           "prompt"
         ],
         "title": "OwnScheduleItem",
+        "type": "object"
+      },
+      "OwnScheduleListOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "timezone"
+        ],
+        "title": "OwnScheduleListOut",
+        "type": "object"
+      },
+      "OwnScheduleOut": {
+        "additionalProperties": true,
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "schedule": {
+            "title": "Schedule",
+            "type": "string"
+          },
+          "schedule_local": {
+            "title": "Schedule Local",
+            "type": "string"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "schedule",
+          "schedule_local",
+          "timezone",
+          "created"
+        ],
+        "title": "OwnScheduleOut",
+        "type": "object"
+      },
+      "OwnSettingsOut": {
+        "additionalProperties": true,
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "changed": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed"
+          },
+          "connections": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Connections",
+            "type": "array"
+          },
+          "instructions": {
+            "title": "Instructions",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "person_connections": {
+            "additionalProperties": true,
+            "title": "Person Connections",
+            "type": "object"
+          },
+          "previous_version": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Version"
+          },
+          "priorities": {
+            "title": "Priorities",
+            "type": "string"
+          },
+          "restored": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restored"
+          },
+          "schedules": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Schedules",
+            "type": "array"
+          },
+          "standing_instructions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Standing Instructions",
+            "type": "array"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          },
+          "tone": {
+            "title": "Tone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "instructions",
+          "tone",
+          "priorities",
+          "timezone",
+          "schedules",
+          "connections",
+          "person_connections",
+          "standing_instructions"
+        ],
+        "title": "OwnSettingsOut",
         "type": "object"
       },
       "OwnSettingsPatch": {
@@ -198790,7 +198995,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/OwnScheduleListOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -198919,7 +199126,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/OwnScheduleOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -198992,7 +199201,9 @@
           "202": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/OwnRunOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -199046,7 +199257,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/OwnSettingsOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -199108,7 +199321,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/OwnSettingsOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -199162,7 +199377,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/OwnSettingsOut"
+                }
               }
             },
             "description": "Successful Response"

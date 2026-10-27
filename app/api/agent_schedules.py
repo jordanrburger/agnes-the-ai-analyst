@@ -36,7 +36,7 @@ from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import exc as sa_exc
 
 from app.api.agent_topics import require_posting_session
@@ -762,6 +762,31 @@ own_router = APIRouter(
 )
 
 
+class OwnScheduleListOut(BaseModel):
+    data: list[dict[str, Any]]
+    timezone: str
+
+
+class OwnScheduleOut(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    name: str
+    schedule: str
+    schedule_local: str
+    timezone: str
+    created: bool
+
+
+class OwnRunOut(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    schedule_id: str
+    name: str
+    created: bool
+    message: str
+
+
 class OwnScheduleBody(BaseModel):
     schedule: str
     prompt: str
@@ -803,7 +828,7 @@ def _own_serialize(row: dict[str, Any], zone_name: str, zone: Any, now: datetime
     return out
 
 
-@own_router.get("")
+@own_router.get("", response_model=OwnScheduleListOut)
 def list_own_schedules(principal: tuple[str, str, str] = Depends(require_posting_session)):
     """The schedules of the agent the calling session belongs to, for the agent itself: each row carries the stored UTC cadence and `schedule_local` in the owner's time zone (`timezone`). Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`)."""
     agent, owner_id = _own_agent(principal)
@@ -813,7 +838,7 @@ def list_own_schedules(principal: tuple[str, str, str] = Depends(require_posting
     return {"data": [_own_serialize(r, zone_name, zone, now) for r in rows], "timezone": zone_name}
 
 
-@own_router.put("/{name}")
+@own_router.put("/{name}", response_model=OwnScheduleOut)
 def set_own_schedule(
     name: str, payload: OwnScheduleBody, principal: tuple[str, str, str] = Depends(require_posting_session)
 ):
@@ -950,7 +975,9 @@ def _own_run_routine(agent: dict[str, Any], name: str, goal: str) -> tuple[str, 
     return schedule_id, True
 
 
-@own_router.post("/{name}/runs", status_code=202, dependencies=[Depends(_require_autonomous_agent)])
+@own_router.post(
+    "/{name}/runs", status_code=202, response_model=OwnRunOut, dependencies=[Depends(_require_autonomous_agent)]
+)
 def run_own_schedule(
     name: str, payload: OwnRunBody, principal: tuple[str, str, str] = Depends(require_posting_session)
 ):

@@ -56,6 +56,7 @@ EXCLUDED_FROM_SWEEP = {
     "chat_durable_turns": "changes how every chat turn runs while the other tests chat",
     "agent_job_durable_runs": "changes how every agent run executes while the other tests run agents",
     "personal_artifact_agent": "its per-minute sweep provisions personal agents for people who have none while it is on",
+    "chief_of_staff": "a sign-in while it is on makes a personal agent for that person and upgrades their artifact agent",
     "agent_glass_avatars": "a page read while it is on stores avatar looks and queues paid model refinement",
     "standing_instructions": "a personal-agent turn while it is on copies legacy rules into standing instructions",
     "corporate_memory_v2": "a scheduler reconciliation while it is on registers the memory jobs",

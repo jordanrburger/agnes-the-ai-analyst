@@ -57115,6 +57115,19 @@ export interface components {
             /** Goal */
             goal?: string | null;
         };
+        /** OwnRunOut */
+        OwnRunOut: {
+            /** Created */
+            created: boolean;
+            /** Message */
+            message: string;
+            /** Name */
+            name: string;
+            /** Schedule Id */
+            schedule_id: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** OwnScheduleBody */
         OwnScheduleBody: {
             /**
@@ -57142,6 +57155,73 @@ export interface components {
             prompt: string;
             /** Schedule Local */
             schedule_local: string;
+        };
+        /** OwnScheduleListOut */
+        OwnScheduleListOut: {
+            /** Data */
+            data: {
+                [key: string]: unknown;
+            }[];
+            /** Timezone */
+            timezone: string;
+        };
+        /** OwnScheduleOut */
+        OwnScheduleOut: {
+            /** Created */
+            created: boolean;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Schedule */
+            schedule: string;
+            /** Schedule Local */
+            schedule_local: string;
+            /** Timezone */
+            timezone: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** OwnSettingsOut */
+        OwnSettingsOut: {
+            /** Agent Id */
+            agent_id: string;
+            /** Changed */
+            changed?: string[] | null;
+            /** Connections */
+            connections: {
+                [key: string]: unknown;
+            }[];
+            /** Instructions */
+            instructions: string;
+            /** Name */
+            name?: string | null;
+            /** Person Connections */
+            person_connections: {
+                [key: string]: unknown;
+            };
+            /** Previous Version */
+            previous_version?: {
+                [key: string]: unknown;
+            } | null;
+            /** Priorities */
+            priorities: string;
+            /** Restored */
+            restored?: boolean | null;
+            /** Schedules */
+            schedules: {
+                [key: string]: unknown;
+            }[];
+            /** Standing Instructions */
+            standing_instructions: {
+                [key: string]: unknown;
+            }[];
+            /** Timezone */
+            timezone: string;
+            /** Tone */
+            tone: string;
+        } & {
+            [key: string]: unknown;
         };
         /** OwnSettingsPatch */
         OwnSettingsPatch: {
@@ -133492,7 +133572,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OwnScheduleListOut"];
                 };
             };
             /** @description Not authenticated */
@@ -133543,7 +133623,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OwnScheduleOut"];
                 };
             };
             /** @description Not authenticated */
@@ -133639,7 +133719,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OwnRunOut"];
                 };
             };
             /** @description Not authenticated */
@@ -133684,7 +133764,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OwnSettingsOut"];
                 };
             };
             /** @description Not authenticated */
@@ -133733,7 +133813,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OwnSettingsOut"];
                 };
             };
             /** @description Not authenticated */
@@ -133778,7 +133858,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OwnSettingsOut"];
                 };
             };
             /** @description Not authenticated */

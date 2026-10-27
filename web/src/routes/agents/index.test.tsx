@@ -70,6 +70,7 @@ function agent(overrides: Partial<AgentIndexRow>): AgentIndexRow {
     editable: true,
     deletable: true,
     voice_enabled: false,
+    personal_agent: false,
     updated_at: '2026-10-09T10:00:00Z',
     counts: { knowledge: 1, tools: 0, schedules: 0 },
     ownership: {

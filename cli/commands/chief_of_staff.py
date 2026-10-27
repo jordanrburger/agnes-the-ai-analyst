@@ -104,7 +104,10 @@ def rule(
     text: str | None = typer.Argument(None, help="The rule; read from stdin when left out or given as '-'"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Add a standing rule your Chief of Staff keeps in every conversation, such as "never nudge my manager"."""
+    """Add a standing rule your Chief of Staff keeps in every conversation.
+
+    For example "never nudge my manager".
+    """
     resp = api_post(RULES_PATH, json={"text": _text(text)})
     if resp.status_code != 201:
         fail(resp)
@@ -132,7 +135,7 @@ def rules(as_json: bool = typer.Option(False, "--json")):
 
 @cos_app.command("import-guide")
 def import_guide():
-    """Print the guide Claude Code follows to give your Chief of Staff what your laptop knows about you.
+    """Print the steps for Claude Code to import what this laptop knows about you.
 
     Ask Claude Code: "run `agnes cos import-guide` and follow it".
     """

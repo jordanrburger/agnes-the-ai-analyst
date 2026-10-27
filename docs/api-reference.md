@@ -11058,6 +11058,36 @@ Delivery and lifecycle, shared by the routes above and `POST /api/v1/agent-posts
 - /api/v1/agent-tasks/{task_id}/cancel
 - /api/v1/agent-tasks/{task_id}/retry
 
+### `/api/v1/agent-tasks/wait` — pause a task until a later time
+
+`POST /api/v1/agent-tasks/wait` — `{until, note?}` → `200 {task_id, state, until, until_local, timezone, note, replayed, message}`. Pauses the task the calling unattended run holds until `until`: an ISO time (a naive one is read in the owner's time zone), a relative value (`2h`, `3d`), a clock time (`tomorrow 09:00`) or a weekday (`monday 09:00`), at most `autonomous_agent.task_wait_max_days` ahead. `note` is kept for the run that continues the task. The run then yields. Needs `chief_of_staff` and `autonomous_agent` (`404 chief_of_staff_disabled`). Errors: `409 wait_requires_task`, `409 task_already_delivered`, `409 task_not_running`, `403 agent_paused`, `422 until_required|until_invalid|until_in_past|until_too_far`. MCP `task_wait`.
+
+### `/api/v1/me/chief-of-staff` — your Chief of Staff
+
+Behind the `chief_of_staff` switch (`404 chief_of_staff_disabled` while off). Self-service: the caller's own Chief of Staff, with the session or the token `agnes auth login` stores; refused from a chat or agent sandbox (`403 sandbox_credential_not_allowed`). `409 chief_of_staff_not_available` for a service account or a person outside the personal agent audience.
+
+- `GET /api/v1/me/chief-of-staff` → `200 {id, slug, name, about, instructions}`. Makes it on first use, or upgrades the caller's artifact agent into it. CLI `agnes cos show`.
+- `PUT /api/v1/me/chief-of-staff/about` — `{about}` → the same shape. Replaces the About section it reads at the start of every conversation. Audited as `chief_of_staff.about.update`. CLI `agnes cos about`.
+- `GET /api/v1/me/chief-of-staff/memories?status=` and `POST /api/v1/me/chief-of-staff/memories` — `{content}`: its memory notebook, as `/api/v1/agents/{agent_id}/memories`. CLI `agnes cos memories`, `agnes cos remember`.
+- `GET /api/v1/me/chief-of-staff/rules` and `POST /api/v1/me/chief-of-staff/rules` — `{text}`: the caller's standing instructions for it (`409 standing_instructions_disabled`). CLI `agnes cos rules`, `agnes cos rule`.
+
+### `/api/v1/own-schedules` — an agent's own routines
+
+Behind the `chief_of_staff` switch. Only from a live session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`); the agent comes from the session. Clock times are read in the owner's time zone (or `timezone`) and stored in UTC.
+
+- `GET /api/v1/own-schedules` → `200 {agent_id, timezone, data}`: each routine with `schedule_local`. MCP `my_schedules_list`.
+- `PUT /api/v1/own-schedules/{name}` — `{schedule, prompt, enabled?, timezone?}`: creates or replaces one routine. `400 invalid_schedule`. MCP `my_schedule_set`.
+- `DELETE /api/v1/own-schedules/{name}`: deletes one routine. MCP `my_schedule_delete`.
+- `POST /api/v1/own-schedules/{name}/runs` — `{goal?}` → `202`: with a goal, makes the routine paused with that goal as its prompt and starts it now as the owner; without one, runs the routine as it is. Also needs `autonomous_agent`. `409 own_run_inside_unattended_run`, `409 own_run_name_taken`, `409 run_in_progress`. Audited as `agent_schedules.self_run`. MCP `my_task_start`.
+
+### `/api/v1/own-settings` — an agent's own setup
+
+Behind the `chief_of_staff` switch. Only from a live session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`).
+
+- `GET /api/v1/own-settings` → `200 {agent_id, name, instructions, tone, priorities, timezone, schedules, connections, person_connections, standing_instructions, previous_version}`. MCP `my_settings_get`.
+- `PATCH /api/v1/own-settings` — any of `{instructions, tone, priorities, schedules, timezone}`; `null` clears `instructions`, `tone` or `priorities`. Keeps the previous version for undo. `400 nothing_to_change`, `400 invalid_*`. Audited as `agent.self_setup.update`. MCP `my_settings_update`.
+- `POST /api/v1/own-settings/undo`: restores the kept previous version. `404 own_settings_no_previous_version`. Audited as `agent.self_setup.undo`. MCP `my_settings_undo`.
+
 ### `/api/v1/agent-questions` — questions an agent asks a person
 
 An agent that cannot finish a task without a person can ask one of its **contacts** and wait. Behind the `autonomous_agent` switch; Postgres only. A question is `open`, `answered`, `expired` or `cancelled`; a task has at most one open question, at most `autonomous_agent.max_questions_per_task` (default 3) questions in all, and while one is open the task is `waiting_for_answer` and no run works on it.
