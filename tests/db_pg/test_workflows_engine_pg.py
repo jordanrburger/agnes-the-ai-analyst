@@ -12,7 +12,7 @@ from src.workflows import service as workflows
 from src.workflows.canonical import parse_definition_text
 from src.workflows.engine.coordinator import Coordinator
 from src.workflows.engine.deterministic import Scripted, ScriptedGate, SimulatedCrash, scripted_registry
-from src.workflows.engine.executors import ApprovalState, StepDone, StepFailed, StepWaiting
+from src.workflows.engine.executors import ApprovalState, SendResult, StepDone, StepFailed, StepWaiting
 from src.workflows.fence import Fence, LeaseLost
 from src.workflows.locks import lock_root
 from tests.artifacts.fakes import FakeObjectStore
@@ -222,7 +222,10 @@ def test_a_test_run_reads_live_and_simulates_writes(svc):
     from src.repositories import workflow_engine_repo
 
     assert [i["contract_name"] for i in workflow_engine_repo().invocations_for_root(root)] == ["linear.read_comments"]
-    report = paths_report(parse_definition_text(BASIC), list(_steps(root).values()), "test")
+    from src.repositories import workflow_engine_repo as engine_repo
+
+    tree = engine_repo().tree(root)
+    report = paths_report(tree, {root: parse_definition_text(BASIC)}, list(_steps(root).values()), "test")
     assert report["simulated_writes"] == ["notify"] and report["not_exercised"] == []
 
 
@@ -1228,3 +1231,103 @@ def test_the_engine_runs_the_real_claim_check_inside_the_claim_transaction(svc, 
 
     invocation = workflow_engine_repo().invocations_for_root(root)[0]
     assert invocation["attempts"] == [] and invocation["state"] == "planned"
+
+
+def test_a_write_reconciled_as_accepted_keeps_the_output_the_next_step_reads(svc):
+    from src.repositories import workflow_dispatch_repo, workflow_engine_repo
+
+    definition = BASIC.replace(
+        "                approval: none\n        - default: end",
+        '                approval: none\n            - after: {agent: $bindings.reviewer, task: "z", input: {n: $notify.output.n}, output_schema: {ok: bool}}\n        - default: end',
+    )
+    _, activation = _save(svc, definition)
+    root = _root(activation)
+    seen: list = []
+    scripted = Scripted(
+        outputs={"read": READ_OUT, "assess": {"problem": True}, "after": {"ok": True}},
+        sends={"notify": [SendResult("unknown", output={"n": 3}, error="timeout")]},
+    )
+    run = scripted.run
+
+    def spy(ctx):
+        if ctx.step_name == "after":
+            seen.append(ctx.resolved["input"])
+        return run(ctx)
+
+    scripted.run = spy
+    assert _tick(root, scripted).state == "outcome_unknown"
+    notify = next(
+        i for i in workflow_engine_repo().invocations_for_root(root) if i["contract_name"] == "slack.post_message"
+    )
+    workflow_dispatch_repo().reconcile(
+        notify["receipts"][0]["id"], "reconciled_accepted", actor_user_id=OWNER, note="seen in Slack"
+    )
+    assert _tick(root, scripted).state == "succeeded"
+    assert _steps(root)["notify"]["output"]["n"] == 3
+    assert seen == [{"n": 3}]
+
+
+def test_the_latest_missed_cron_slot_is_found_after_a_long_outage():
+    from src.workflows.engine import jobs
+
+    activated = datetime(2026, 10, 10, 8, 0, tzinfo=UTC)
+    now = datetime(2026, 10, 30, 12, 0, tzinfo=UTC)
+    assert jobs.latest_slot("cron 0 9 * * 1", activated, now) == datetime(2026, 10, 26, 9, 0, tzinfo=UTC)
+    assert jobs.latest_slot("cron 0 9 * * 1", datetime(2026, 10, 28, 8, 0, tzinfo=UTC), now) is None
+
+
+def test_the_person_who_started_a_run_may_inspect_it_with_reader_rights(svc, monkeypatch):
+    from src.repositories import workflow_runs_repo
+    from src.workflows.engine import runs as engine_runs
+
+    _, activation = _save(svc, BASIC)
+    run, _created = workflow_runs_repo().create_root_run(
+        activation_id=activation["id"], initiator_user_id=OTHER, trigger_kind="manual", trigger_key=None
+    )
+    monkeypatch.setattr(engine_runs, "_level", lambda user, artifact_id: "read")
+    assert engine_runs.inspect_run(user={"id": OTHER}, caller_user_id=OTHER, run_id=run["id"])["run"]["id"] == run["id"]
+    with pytest.raises(engine_runs.RunRefused):
+        engine_runs.inspect_run(user={"id": "someone-else"}, caller_user_id="someone-else", run_id=run["id"])
+
+
+def test_paths_are_reported_per_workflow_when_step_names_collide(svc):
+    from src.repositories import workflows_repo
+    from src.workflows.engine import runs as engine_runs
+
+    child, _ = _save(svc, CHILD_TEXT)
+    digest = workflows_repo().get_version(child["artifact_id"], 1)["digest"]
+    text = f"""
+workflow: collide-parent
+goal: "g"
+trigger: {{manual: true}}
+bindings:
+  reviewer: {{agent: reviewer}}
+do:
+  - sub: {{workflow: "{child["artifact_id"]}", digest: "{digest}"}}
+  - gate:
+      switch:
+        - when: false
+          do:
+            - inner: {{agent: $bindings.reviewer, task: "p", output_schema: {{ok: bool}}}}
+        - default: end
+"""
+    _, activation = _save(svc, text)
+    root = _root(activation)
+    assert _drive(root, Scripted(outputs={"inner": {"n": 1}})).state == "succeeded"
+    paths = engine_runs.inspect_run(user={"id": OWNER}, caller_user_id=OWNER, run_id=root)["paths"]
+    assert "inner" in paths["not_exercised"]
+    assert f"{child['artifact_id']}:inner" in paths["exercised"]
+
+
+def test_a_dedupe_step_reports_new_and_unchanged_keys_only(svc):
+    definition = BASIC.replace(
+        "  - route:",
+        "  - seen: {by: $assess.output.ids, scope: workflow}\n  - route:",
+    ).replace("output_schema: {problem: bool}", "output_schema: {problem: bool, ids: [string]}")
+    _, activation = _save(svc, definition)
+    outputs = {"read": READ_OUT, "assess": {"problem": False, "ids": ["c1"]}}
+    first, second = _root(activation), _root(activation)
+    assert _drive(first, Scripted(outputs=outputs)).state == "succeeded"
+    assert _drive(second, Scripted(outputs=outputs)).state == "succeeded"
+    assert _steps(first)["seen"]["output"] == {"keys": ["c1"], "new": ["c1"], "unchanged": []}
+    assert _steps(second)["seen"]["output"] == {"keys": ["c1"], "new": [], "unchanged": ["c1"]}

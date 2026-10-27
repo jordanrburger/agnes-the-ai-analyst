@@ -225,19 +225,25 @@ def inspect_run(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, Any
     snapshot = engine.snapshot(root_id)
     tree = snapshot["tree"]
     seen = {r["id"] for r in tree}
-    for artifact_id in {r["artifact_id"] for r in tree}:
+    for artifact_id in {r["artifact_id"] for r in tree} - {tree[0]["artifact_id"]}:
         if not at_least(_level(user, artifact_id), "manage"):
             raise RunRefused("insufficient_level", "this run includes a workflow you may not open as an Editor", 403)
     steps = [s for s in snapshot["steps"] if s["run_id"] in seen]
     invocations = [i for i in snapshot["invocations"] if i["run_id"] in seen]
-    definition_row = snapshot["definition"]
-    definition = (definition_row or {}).get("definition") or {}
+    definitions = {}
+    for tree_run in tree:
+        row = (
+            snapshot["definition"]
+            if tree_run["id"] == tree[0]["id"]
+            else engine.definition_for(tree_run["activation_id"])
+        )
+        definitions[tree_run["id"]] = (row or {}).get("definition") or {}
     return {
         "run": _summary(tree[0]),
         "runs": [_summary(r) | {"parent_run_id": r["parent_run_id"], "depth": r["depth"]} for r in tree],
         "steps": [_step_view(s) for s in steps if not _internal(s["step_path"])],
         "invocations": invocations,
-        "paths": paths_report(definition, steps, tree[0]["mode"]),
+        "paths": paths_report(tree, definitions, steps, tree[0]["mode"]),
     }
 
 
@@ -266,19 +272,33 @@ def _step_view(step: dict[str, Any]) -> dict[str, Any]:
     return {k: step.get(k) for k in keys}
 
 
-def paths_report(definition: dict[str, Any], steps: list[dict[str, Any]], mode: str) -> dict[str, Any]:
-    names = set(step_names(definition)) if definition else set()
-    ran = {s["step_path"] for s in steps if not _internal(s["step_path"]) and s["state"] != "pending"}
-    simulated = sorted({s["step_path"] for s in steps if (s["decision"] or {}).get("simulated")})
-    seeded = sorted({s["step_path"] for s in steps if (s["decision"] or {}).get("seeded")})
-    deduped = sorted({s["step_path"] for s in steps if (s["decision"] or {}).get("deduped")})
+def paths_report(
+    runs: list[dict[str, Any]], definitions: dict[str, dict[str, Any]], steps: list[dict[str, Any]], mode: str
+) -> dict[str, Any]:
+    owners = {r["id"]: r for r in runs}
+
+    def label(run_id: str, name: str) -> str:
+        run = owners[run_id]
+        return name if run["depth"] == 0 else f"{run['artifact_id']}:{name}"
+
+    names = {
+        label(run["id"], name)
+        for run in runs
+        for name in (step_names(definitions.get(run["id"]) or {}) if definitions.get(run["id"]) else [])
+    }
+    shown = [s for s in steps if not _internal(s["step_path"]) and s["run_id"] in owners]
+    ran = {label(s["run_id"], s["step_path"]) for s in shown if s["state"] != "pending"}
+
+    def flagged(key: str) -> list[str]:
+        return sorted({label(s["run_id"], s["step_path"]) for s in shown if (s["decision"] or {}).get(key)})
+
     return {
         "mode": mode,
         "exercised": sorted(ran & names),
         "not_exercised": sorted(names - ran),
-        "simulated_writes": simulated,
-        "seeded": seeded,
-        "deduped": deduped,
+        "simulated_writes": flagged("simulated"),
+        "seeded": flagged("seeded"),
+        "deduped": flagged("deduped"),
     }
 
 
