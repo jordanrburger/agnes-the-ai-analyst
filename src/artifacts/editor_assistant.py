@@ -82,7 +82,7 @@ OUTPUT_SCHEMA: dict = {
 }
 
 _OWN_TAG = re.compile(
-    r"<(/?)(selection|context|request|comment|quote|outline|document|placement|history|conversation|turn|asked|answered|proposed|outcome)\b",
+    r"<(/?)(selection|context|request|comment|quote|outline|document|block|placement|history|conversation|turn|asked|answered|proposed|outcome)\b",
     re.IGNORECASE,
 )
 _DATA_DESTINATION = re.compile(r"\]\(\s*<?\s*data:|^\s*\[[^\]]*\]:\s*<?\s*data:", re.IGNORECASE | re.MULTILINE)
