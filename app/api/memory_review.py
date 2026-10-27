@@ -1277,6 +1277,18 @@ def _in_status(row_status: str, status: str | None) -> bool:
     return row_status in OPEN_STATUSES if status == "open" else row_status == status
 
 
+def _requested_facets(
+    action: list[str] | None, domain_id: list[str] | None, check: list[str] | None
+) -> ProposalFacets:
+    from app.services.improvement_waiting import one_count_on
+
+    if not one_count_on():
+        return ProposalFacets(actions=tuple(action or ())[:1])
+    return ProposalFacets(
+        actions=tuple(action or ()), domain_ids=tuple(domain_id or ()), check_kinds=tuple(check or ())
+    )
+
+
 @dataclass(frozen=True)
 class _ProposalPage:
     rows: list[dict[str, Any]]
@@ -1308,10 +1320,13 @@ def _owner_page(
     marker = _decode_cursor(cursor)
     wanted = [r for r in in_status if _after(r, marker)]
     page = wanted[:limit]
+    from app.services.improvement_waiting import one_count_on
+
+    counted = in_status if one_count_on() else []
     facets = ProposalFacetCounts(
-        action=_tally([r["action"] for r in in_status]),
-        domain={"none": len(in_status)} if in_status else {},
-        check={"not_checked": len(in_status)} if in_status else {},
+        action=_tally([r["action"] for r in counted]),
+        domain={"none": len(counted)} if counted else {},
+        check={"not_checked": len(counted)} if counted else {},
     )
     next_cursor = _encode_cursor(page[-1]) if len(wanted) > limit else None
     return _ProposalPage(page, counts, len(in_status), facets, next_cursor)
@@ -1330,13 +1345,16 @@ def _proposal_page(
     repo = improvement_proposals_repo()
     rows = repo.list(status=status, limit=limit + 1, after=_decode_cursor(cursor), **scope)
     page = rows[:limit]
+    from app.services.improvement_waiting import one_count_on
+
     counts = repo.count_by_status(**scope)
     facet_scope = {key: value for key, value in scope.items() if key != "action"}
+    facets = repo.facet_counts(status=status, **facet_scope) if one_count_on() else ProposalFacetCounts({}, {}, {})
     return _ProposalPage(
         page,
         counts,
         _status_total(counts, status),
-        repo.facet_counts(status=status, **facet_scope),
+        facets,
         _encode_cursor(page[-1]) if len(rows) > limit else None,
     )
 
@@ -1382,9 +1400,7 @@ def list_memory_proposals(
         "metric_ids": sorted(reviewer.owned) if owner_list else None,
         "reader": MemoryReader.organisation(),
         "query": q.strip() if q and q.strip() else None,
-        "facets": ProposalFacets(
-            actions=tuple(action or ()), domain_ids=tuple(domain_id or ()), check_kinds=tuple(check or ())
-        ),
+        "facets": _requested_facets(action, domain_id, check),
     }
     listed = _proposal_page(reviewer, owner_list, scope, status, limit, cursor)
     rows, status_counts, next_cursor = listed.rows, listed.status_counts, listed.next_cursor

@@ -246,7 +246,9 @@ def _resolve_semantic_findings() -> Optional[Signal]:
     from src.corporate_memory.delivery import delivery_enabled
     from src.semantic.effective import annotations_enabled
 
-    if not delivery_enabled() or not annotations_enabled():
+    from app.services.improvement_waiting import one_count_on
+
+    if not delivery_enabled() or not annotations_enabled() or one_count_on():
         return None
     total = _waiting_count("semantic_findings")
     if not total:

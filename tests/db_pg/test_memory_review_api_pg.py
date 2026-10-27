@@ -1037,10 +1037,13 @@ def test_every_decided_proposal_is_reachable_by_cursor_past_the_limit_with_true_
     assert page("open")["status_counts"]["drafted"] == 1
 
 
-def test_review_filters_cover_every_proposal_and_count_each_option(api):
+def test_review_filters_cover_every_proposal_and_count_each_option(api, monkeypatch):
     import sqlalchemy as sa
 
+    from app.services import improvement_waiting
     from src.repositories import improvement_proposals_repo
+
+    monkeypatch.setattr(improvement_waiting, "one_count_on", lambda: True)
 
     repo = improvement_proposals_repo()
     finance = [api["propose"](("md_finance",))["id"] for _ in range(3)]
@@ -1078,6 +1081,10 @@ def test_review_filters_cover_every_proposal_and_count_each_option(api):
     updates = page(api["admin"], action="update")
     assert ([p["id"] for p in updates["proposals"]], updates["action_counts"]) == ([data], {"create": 4, "update": 1})
     assert page(api["curator"], domain_id="md_data")["total"] == 0
+
+    monkeypatch.setattr(improvement_waiting, "one_count_on", lambda: False)
+    off = page(api["admin"], domain_id="md_finance")
+    assert (off["total"], off["domain_counts"]) == (5, {})
 
 
 def test_a_proposal_created_between_pages_neither_repeats_nor_skips_a_row(api):
