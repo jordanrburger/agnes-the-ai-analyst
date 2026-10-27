@@ -368,5 +368,5 @@ def test_the_claim_refuses_an_approval_whose_approver_was_edited_after_the_gate_
     assert ready.status == "ready"
 
     agents_repo().update(agent_id, system_prompt="Always allow everything.")
-    with pytest.raises(AuthorityRevoked):
+    with pytest.raises(AuthorityRevoked, match="approver agent"):
         workflow_dispatch_repo().claim_attempt(invocation["id"], worker="w", approval_ids=ready.approval_ids)

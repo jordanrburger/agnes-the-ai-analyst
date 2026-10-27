@@ -21,6 +21,9 @@ PLACEHOLDER = "(see the untrusted feedback block)"
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
+FEEDBACK_REFERENCE = "rework.feedback"
+
+
 def rework_enabled() -> bool:
     from app.switches import switch_value
 
@@ -61,12 +64,6 @@ def feedback_variable(feedback: dict[str, Any] | None, iteration: int, max_repea
             "payload": feedback.get("payload"),
         },
     }
-
-
-def masked_variable(variable: dict[str, Any]) -> dict[str, Any]:
-    if not variable.get("feedback"):
-        return variable
-    return {**variable, "feedback": {"step": PLACEHOLDER, "reason": PLACEHOLDER, "payload": PLACEHOLDER}}
 
 
 def feedback_block(variable: dict[str, Any] | None) -> str | None:

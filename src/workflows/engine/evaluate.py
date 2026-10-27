@@ -25,11 +25,16 @@ class Scope:
     run: Mapping[str, Any] = field(default_factory=dict)
     steps: dict[str, Any] = field(default_factory=dict)
     variables: dict[str, Any] = field(default_factory=dict)
+    masked: tuple[str, ...] = ()
+    mask_text: str = ""
 
     def child(self) -> Scope:
-        return Scope(self.bindings, self.run, dict(self.steps), dict(self.variables))
+        return Scope(self.bindings, self.run, dict(self.steps), dict(self.variables), self.masked, self.mask_text)
 
     def lookup(self, ref: Reference) -> Any:
+        dotted = ".".join((ref.root, *ref.path))
+        if any(dotted == prefix or dotted.startswith(prefix + ".") for prefix in self.masked):
+            return self.mask_text
         if ref.root == "bindings":
             if not ref.path:
                 return None

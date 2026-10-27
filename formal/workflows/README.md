@@ -145,7 +145,7 @@ once) and adds the rounds. Two steps stand for the block's writes: `r`, a repeat
 | `Lose`, `Reconcile`, `Recover` | an unknown send, `WorkflowDispatchPgRepository.reconcile`, the recovery of an accepted step in `Walk.drain_iteration` |
 | `StaleReopen` | a stale worker finishing `WorkflowApprovalGate._open_escalated`; `WorkflowApprovalsPgRepository.request` returns the existing row |
 | `SwitchOff`, `EditApprover`, `InvalidateApproval` | `rework_enabled` read at every advance and claim; `WorkflowApprovalGate._approver_drift` |
-| `Crash`, `CrashRetiring` | a restart; the escalation is read from the stored approval rows and the retiring marker from the block's step |
+| `Crash`, `CrashRetiring`, `RestartRetiring` | a restart; the escalation is read from the stored approval rows and the retiring marker from the block's step. `RestartRetiring` is the successful one: the marker survives, the cleanup runs again from its start and is idempotent |
 
 | Property | Meaning |
 |---|---|

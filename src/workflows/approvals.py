@@ -403,13 +403,21 @@ class WorkflowApprovalGate:
         from src.repositories import agents_repo
         from src.workflows.rights import agent_digest
 
+        if not rework_rules.rework_enabled():
+            return None
         pinned = ctx.execution_snapshot.get("approvers") or {}
         for spec in plan.approvals:
             pin = pinned.get(spec.approver_binding) if spec.policy == "agent" and spec.approver_binding else None
             if not isinstance(pin, Mapping):
                 continue
             agent = agents_repo().get_by_id(str(pin.get("agent_id")))
-            if agent is None or agent.get("deleted_at") is not None or agent_digest(dict(agent)) != pin.get("digest"):
+            selected = _agent_id(ctx, spec.approver_binding)
+            if (
+                agent is None
+                or agent.get("deleted_at") is not None
+                or selected != pin.get("agent_id")
+                or agent_digest(dict(agent)) != pin.get("digest")
+            ):
                 repo.cancel_agent_rows(invocation["id"])
                 return "the approver agent changed since the workflow was activated; reactivate the workflow"
         return None

@@ -15,6 +15,7 @@ from typing import Any, Literal
 from src.workflows import contracts as contract_registry
 from src.workflows import definition_view as view
 from src.workflows import rights
+from src.workflows.rework import rework_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -265,7 +266,8 @@ def _evaluate(
     _disclosure_checks(run, report, validated.disclosure, acknowledged, definition)
     report.pins["agents"] = {slug: data["agent_id"] for slug, data in agents.items()}
     report.execution_snapshot["agents"] = _snapshot_agents(definition, agents)
-    report.execution_snapshot["approvers"] = _approver_checks(run, definition, owner)
+    if rework_enabled():
+        report.execution_snapshot["approvers"] = _approver_checks(run, definition, owner)
     if probe:
         _probe_checks(run, report, connection_sources, prober)
 

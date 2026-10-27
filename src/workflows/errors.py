@@ -96,3 +96,7 @@ SWITCH_OFF_ERROR = "workflows are switched off"
 
 class IterationRetired(WorkflowError):
     code = "iteration_retired"
+
+
+class ReworkSwitchedOff(WorkflowError):
+    code = "rework_switched_off"

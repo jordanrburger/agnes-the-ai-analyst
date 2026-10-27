@@ -321,6 +321,12 @@ CrashRetiring ==
   /\ phase' = "run" /\ vd' = FALSE /\ clear' = FALSE
   /\ UNCHANGED <<it, cancelled, switchOn, apChanged, rejSeen, slots, sends, acc, bkey, losses, ghosts>>
 
+RestartRetiring ==
+  /\ PersistRetiring /\ phase = "retiring" /\ crashes < MaxCrashes
+  /\ crashes' = crashes + 1
+  /\ vd' = FALSE /\ clear' = FALSE
+  /\ UNCHANGED <<it, phase, cancelled, switchOn, apChanged, rejSeen, slots, sends, acc, bkey, losses, ghosts>>
+
 -----------------------------------------------------------------------------
 
 Engine ==
@@ -333,7 +339,7 @@ Engine ==
 
 Env ==
   \/ \E k \in Ks, s \in Steps : PersonAnswer(k, s) \/ Lose(k, s) \/ Reconcile(k, s)
-  \/ Cancel \/ SwitchOff \/ EditApprover \/ Crash \/ CrashRetiring
+  \/ Cancel \/ SwitchOff \/ EditApprover \/ Crash \/ CrashRetiring \/ RestartRetiring
 
 Next == Engine \/ Env
 

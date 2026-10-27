@@ -371,7 +371,9 @@ Decisions worth knowing:
   read.
 - The approver uses the agent's own model (it must be a Claude model the server's provider can run, otherwise the
   check denies; `approver_agent_problem` is what readiness should flag) and the agent's system prompt is added
-  after the fixed policy, where it can only make the check stricter. The verdict is stored on the approver run in
+  after the fixed policy. The approver is advisory: its prompt is not enforced to be stricter than the fixed
+  policy, so an approver's allow is a model's judgement, never the only stage for mail, and its denial rate should be
+  reviewed before broad use. The verdict is stored on the approver run in
   the same update that finishes it, and recovery uses that stored verdict.
 - Upstream failures keep the connector's scrubbed diagnosis (error class, HTTP status, scrubbed message).
 - A nested workflow that fails validation or calls a contract that no longer exists is an unidentifiable source.
@@ -429,7 +431,9 @@ a run that already holds one waits (`blocked`) until the switch is on again.
   round is refused (`iteration_retired`, `workflow_step_round_retired`). Open agent steps are asked to stop first and
   the engine waits until the agent run is really terminal (`confirm_stopped`), then waits while a send of the round is
   in flight or its outcome is unknown (settle it first). A step whose send was reconciled as accepted is closed
-  `succeeded` with its recovered output, so the next round carries it forward instead of sending it again. Advancing
+  `succeeded` with its recovered output, so the next round carries it forward instead of sending it again. A stopped agent is
+  recognised by its run having ended; an ended run whose sandbox may still be shutting down cannot produce a late
+  effect, because every claim, agent request and result of the retired round is refused by the fences above. Advancing
   to round k+1 is one conditional update that checks the cancel flag in the same transaction, so a cancel always wins
   over starting the next round. `workflow_rework_loops` is read again at every advance, before an agent step starts
   and before a send is claimed, also after an approver call.

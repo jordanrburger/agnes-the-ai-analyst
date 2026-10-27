@@ -577,14 +577,19 @@ class Coordinator:
             logger.warning("workflow step %s: the stop could not be confirmed", step["step_path"], exc_info=True)
             return False
 
-    def seed_block_iteration(self, run: dict[str, Any], name: str, branch: str) -> int:
+    def seed_decision(self, run: dict[str, Any], name: str, branch: str, iteration: int) -> dict[str, Any]:
         source = self.engine.get_run(run["seeded_from_run_id"])
         if source is None:
-            return 0
+            return {}
         for step in self.engine.steps_for_root(source["root_run_id"]):
-            if step["run_id"] == source["id"] and step["step_path"] == name and step["branch"] == branch:
-                return int((step["decision"] or {}).get("iteration", 0))
-        return 0
+            if (
+                step["run_id"] == source["id"]
+                and step["step_path"] == name
+                and step["branch"] == branch
+                and step["iteration"] == iteration
+            ):
+                return dict(step["decision"] or {})
+        return {}
 
     def load_for_cancel(self, step: dict[str, Any]) -> RunInfo | None:
         row = self.engine.definition_for(step["activation_id"])

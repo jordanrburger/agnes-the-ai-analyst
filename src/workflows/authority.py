@@ -371,6 +371,35 @@ def claim_precheck(inv: Any) -> None:
         raise AuthorityRevoked(access.message)
 
 
+def _check_approver_pins(conn: Any, inv: dict[str, Any], head: Any) -> None:
+    from sqlalchemy import text
+
+    from src.workflows.errors import AuthorityRevoked
+    from src.workflows.rework import rework_enabled
+
+    pinned = (head["execution_snapshot"] or {}).get("approvers") or {}
+    if not pinned or not rework_enabled():
+        return
+    by_agent = {pin.get("agent_id"): pin for pin in pinned.values() if isinstance(pin, dict)}
+    rows = conn.execute(
+        text(
+            "SELECT DISTINCT approver_agent_id FROM workflow_approvals WHERE invocation_id = :id "
+            "AND policy = 'agent' AND state IN ('approved', 'consumed')"
+        ),
+        {"id": inv["id"]},
+    ).scalars()
+    for agent_id in rows:
+        pin = by_agent.get(agent_id)
+        agent = conn.execute(text("SELECT * FROM agents WHERE id = :id"), {"id": agent_id}).mappings().first()
+        if (
+            pin is None
+            or agent is None
+            or agent["deleted_at"] is not None
+            or rights.agent_digest(dict(agent)) != pin.get("digest")
+        ):
+            raise AuthorityRevoked("the approver agent is not the one pinned at activation, or it changed")
+
+
 def claim_check(conn: Any, inv: Any) -> None:
     from sqlalchemy import text
 
@@ -397,6 +426,7 @@ def claim_check(conn: Any, inv: Any) -> None:
     if head is None or head["owner_user_id"] is None:
         raise AuthorityRevoked("the run's workflow is gone or has no owner")
     pins = head["pins"] or {}
+    _check_approver_pins(conn, inv, head)
     if (pins.get("contracts") or {}).get(contract.name) != contract.fingerprint():
         raise AuthorityRevoked(f"{contract.name} is not part of the activation as it is now")
     permitted, pin = _permitted(pins, contract, head["owner_user_id"])

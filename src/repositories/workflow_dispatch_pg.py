@@ -7,7 +7,11 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.repositories.workflow_approvals_pg import consume_in
-from src.repositories.workflow_engine_pg import iteration_retiring_in, settle_pending_in
+from src.repositories.workflow_engine_pg import (
+    iteration_retiring_in,
+    require_rework_switch,
+    settle_pending_in,
+)
 from src.workflows.errors import (
     ActivationInactive,
     AlreadyCompleted,
@@ -36,6 +40,24 @@ from src.workflows.locks import (
 _RESULT_STATES = {"accepted": "succeeded", "rejected": "failed", "unknown": "outcome_unknown"}
 _RECONCILED_STATES = {"reconciled_accepted": "succeeded", "reconciled_not_sent": "failed"}
 _UNKEYED_ATTEMPTS = 1
+
+
+def rework_scoped_in(conn: Any, invocation_id: str, step_run_id: str) -> bool:
+    from src.workflows.rework import in_rework_branch
+
+    branch = conn.execute(sa.text("SELECT branch FROM workflow_step_runs WHERE id = :id"), {"id": step_run_id}).scalar()
+    if in_rework_branch(branch):
+        return True
+    return bool(
+        conn.execute(
+            sa.text(
+                "SELECT 1 FROM workflow_approvals WHERE invocation_id = :id AND escalated_from IS NOT NULL LIMIT 1"
+            ),
+            {"id": invocation_id},
+        ).first()
+    )
+
+
 _RETRYABLE_ATTEMPTS = 3
 
 
@@ -191,6 +213,8 @@ class WorkflowDispatchPgRepository:
                 raise DryRunWrite("a test run sends nothing")
             if inv["step_run_id"] is not None and iteration_retiring_in(conn, inv["step_run_id"]):
                 raise IterationRetired("the round of this invocation is being retired")
+            if inv["step_run_id"] is not None and rework_scoped_in(conn, inv["id"], inv["step_run_id"]):
+                require_rework_switch()
             if inv["state"] in ("claimed", "sent"):
                 raise AlreadyInFlight("an attempt of this invocation is already in flight")
             if inv["state"] == "succeeded":
