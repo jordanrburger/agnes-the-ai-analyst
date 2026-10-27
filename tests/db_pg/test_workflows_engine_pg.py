@@ -124,7 +124,7 @@ def _tick(root: str, scripted: Scripted, *, clock: Clock | None = None, gate=Non
         fence=fence or _fence(),
         clock=clock,
         executors=scripted_registry(scripted, gate),
-        switch=switch,
+        switch=switch or (lambda: True),
         **extra,
     )
     return co.tick(root)
@@ -273,7 +273,9 @@ def test_a_commit_whose_reply_was_lost_does_not_send_again(svc):
 
     scripted.send = arm
     dispatcher.record_result = lost_reply
-    first = Coordinator(fence=_fence(), executors=scripted_registry(scripted), dispatcher=dispatcher)
+    first = Coordinator(
+        fence=_fence(), executors=scripted_registry(scripted), dispatcher=dispatcher, switch=lambda: True
+    )
     with pytest.raises(SimulatedCrash):
         first.tick(root)
     dispatcher.record_result = original
@@ -451,7 +453,9 @@ def test_a_cancel_that_wins_the_lock_stops_the_claim(svc, pg_engine):
     outcome: list = []
 
     def run_tick():
-        co = Coordinator(fence=_fence(), executors=scripted_registry(scripted), dispatcher=dispatcher)
+        co = Coordinator(
+            fence=_fence(), executors=scripted_registry(scripted), dispatcher=dispatcher, switch=lambda: True
+        )
         try:
             outcome.append(co.tick(root))
         except BaseException as exc:  # noqa: BLE001
