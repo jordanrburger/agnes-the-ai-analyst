@@ -535,7 +535,7 @@ do:
     clock.advance_to(clock.now + timedelta(minutes=3))
     result = _tick(root, scripted, clock=clock)
     assert result.state == "failed" and "time budget" in (_steps(root)["slow"]["decision"]["error"])
-    assert scripted.cancelled == ["slow"]
+    assert scripted.cancelled == ["slow"], _steps(root)
 
 
 APPROVED = BASIC.replace("approval: none", "approval: person")
@@ -740,7 +740,7 @@ def test_a_test_run_never_returns_or_kicks_a_live_run(svc):
 
 
 def test_a_call_waiting_for_approval_still_has_a_deadline(svc):
-    text = APPROVED.replace("approval: person", "approval: person\n                budget: {minutes: 1}")
+    text = APPROVED.replace("trigger: {manual: true}", "trigger: {manual: true}\nbudget: {minutes: 1}")
     _, activation = _save(svc, text)
     root = _root(activation)
     clock = Clock()
@@ -762,10 +762,20 @@ def test_two_runs_cannot_both_send_the_same_event(svc):
     with pytest.raises(SimulatedCrash):
         _tick(first, crashing)
     other = Scripted(outputs=outputs)
+    waiting = _tick(second, other)
+    assert not waiting.done and "notify" not in [name for name, _ in other.delivered]
+    assert _drive(first, Scripted(outputs=outputs)).state == "outcome_unknown"
+    from src.repositories import workflow_dispatch_repo, workflow_engine_repo
+
+    unknown = next(
+        i for i in workflow_engine_repo().invocations_for_root(first) if i["contract_name"] == "slack.post_message"
+    )
+    workflow_dispatch_repo().reconcile(
+        unknown["receipts"][0]["id"], "reconciled_accepted", actor_user_id=OWNER, note="seen in Slack"
+    )
     assert _drive(second, other).state == "succeeded"
     assert "notify" not in [name for name, _ in other.delivered]
     assert _steps(second)["notify"]["decision"]["deduped"]
-    assert _drive(first, Scripted(outputs=outputs)).state == "outcome_unknown"
 
 
 def test_an_unkeyed_write_lost_between_claim_and_send_asks_for_a_person(svc):
@@ -791,7 +801,13 @@ def test_an_unkeyed_write_lost_between_claim_and_send_asks_for_a_person(svc):
     dispatcher.mark_sent = original
     resumed = _scripted()
     result = _tick(root, resumed)
-    assert result.state == "outcome_unknown" and "not sent" in _run_error(root)
+    assert result.state == "outcome_unknown"
+    from src.repositories import workflow_engine_repo
+
+    notify = next(
+        i for i in workflow_engine_repo().invocations_for_root(root) if i["contract_name"] == "slack.post_message"
+    )
+    assert "not sent" in (notify["attempts"][0]["error"] or "")
     assert resumed.delivered == []
 
 
