@@ -713,6 +713,12 @@ to the hostname you are leaving and Caddy serves it too, with its own cert:
   itself — issuer, token endpoint, every URL inside the discovery documents —
   stays canonical on both hostnames; only the *resource* identifier follows
   whichever hostname the client dialled.
+- **Session telemetry** (`/api/otlp/*`) is passed to the app as well. The
+  OTLP exporters in Claude Code and Codex do not follow redirects, so a 308
+  would drop every batch from a machine still configured with the old address.
+  Repoint `OTEL_EXPORTER_OTLP_ENDPOINT` (and Codex's `endpoint`) at `DOMAIN`
+  anyway: the alias keeps telemetry arriving until then, it does not replace
+  the change.
 - **Everything else** — other API clients, the CLI, `agnes pull` — gets a
   **308** (permanent, method- and body-preserving; a 301 would turn a `POST`
   into a `GET` with the body dropped, breaking `agnes push`).
