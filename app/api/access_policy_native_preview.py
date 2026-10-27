@@ -400,6 +400,7 @@ class NativePolicyPreview:
         if not candidates:
             raise _WindowUnavailable("sampling_unsupported")
         dry_runs = 0
+        over_budget = False
 
         def day_bytes(column: Any, day: date) -> int | None:
             nonlocal dry_runs
@@ -450,7 +451,8 @@ class NativePolicyPreview:
                 if len(chosen) >= _MAX_WINDOW_DAYS:
                     break
             if not chosen:
-                raise _WindowUnavailable("window_too_expensive")
+                over_budget = True
+                continue
             chosen.sort()
             sql, params = self._day_window_sql(column, chosen)
             try:
@@ -460,7 +462,7 @@ class NativePolicyPreview:
             return _Window(
                 sql, params, estimated, "partition_days", column=column.name, days=[d.isoformat() for d in chosen]
             )
-        raise _WindowUnavailable("no_partitioned_window")
+        raise _WindowUnavailable("window_too_expensive" if over_budget else "no_partitioned_window")
 
     def _plan_window(
         self,

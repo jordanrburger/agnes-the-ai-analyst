@@ -16740,7 +16740,9 @@ def _preview_table_policy_matrix_native(
         )
     else:
         union_coverage, pairwise_overlap = None, None
-        no_op = bool(entries) and all(e["rows_visible"] == e["rows_total"] for e in entries)
+        no_op = (
+            bool(entries) and all(e["rows_visible"] == e["rows_total"] for e in entries) if outcome.rows_total else None
+        )
 
     log_safe(
         user_id=user.get("id"),

@@ -2398,6 +2398,7 @@ class _FakeBqClient:
         metadata=True,
         blind=False,
         require_filter=False,
+        costly_column=None,
     ):
         self.rows = rows
         self.full_bytes = full_bytes
@@ -2414,6 +2415,7 @@ class _FakeBqClient:
         self.metadata = metadata
         self.blind = blind
         self.require_filter = require_filter
+        self.costly_column = costly_column
         self.calls = []
         self._jobs = 0
 
@@ -2464,6 +2466,8 @@ class _FakeBqClient:
         self.calls.append((sql, job_config))
         dry = bool(getattr(job_config, "dry_run", False))
         extra = (SchemaField(self.date_column, self.date_type),) if self.date_column else ()
+        if self.costly_column:
+            extra = (SchemaField(self.costly_column, "DATE"), *extra)
         windowed = any(k.startswith(DAY_PARAMETER) for k in params)
         schema = (SchemaField("id", "STRING"), SchemaField("unit", "STRING"), *extra)
         base_schema = (*schema, SchemaField("secret", "STRING"))
@@ -2487,7 +2491,8 @@ class _FakeBqClient:
             if windowed and self.partitioned:
                 days = self._days(params)
                 hits = {self._day_of(r) for r in self.rows} & days
-                return self._dry_job(self.day_bytes * len(hits), base_schema)
+                per_day = self.day_bytes * (100 if self.costly_column and f"`{self.costly_column}`" in sql else 1)
+                return self._dry_job(per_day * len(hits), base_schema)
             return self._dry_job(self.full_bytes, base_schema)
         self._jobs += 1
         job_id = f"job-{self._jobs}"
@@ -2646,6 +2651,9 @@ class TestPolicyPreviewNativeBigQuery:
         if date_type == "DATETIME":
             for r in rows:
                 r["booked_on"] = datetime.combine(r["booked_on"], time(13, 30))
+        if kwargs.get("costly_column"):
+            for r in rows:
+                r[kwargs["costly_column"]] = today - timedelta(days=int(r["id"]))
         kwargs.setdefault("view", True)
         client = _FakeBqClient(rows, date_column="booked_on", date_type=date_type, **kwargs)
         _override_bq_access(seeded, client)
@@ -2687,9 +2695,17 @@ class TestPolicyPreviewNativeBigQuery:
         assert single.json()["base_sample_rows"] == [] and single.json()["base_sample_comparable"] is False
 
     @pytest.mark.parametrize(
-        ("date_type", "table_type"), [("DATE", "VIEW"), ("DATETIME", "VIEW"), ("DATE", "MATERIALIZED_VIEW")]
+        ("date_type", "table_type", "costly_column"),
+        [
+            ("DATE", "VIEW", None),
+            ("DATETIME", "VIEW", None),
+            ("DATE", "MATERIALIZED_VIEW", None),
+            ("DATE", "VIEW", "opened_on"),
+        ],
     )
-    def test_partitioned_view_samples_random_days(self, native_bq_preview, monkeypatch, date_type, table_type):
+    def test_partitioned_view_samples_random_days(
+        self, native_bq_preview, monkeypatch, date_type, table_type, costly_column
+    ):
         from app.api import access_policy_native_preview as native_mod
 
         monkeypatch.setattr(native_mod, "preview_caps", lambda: (10, 20 * 2**30))
@@ -2698,6 +2714,7 @@ class TestPolicyPreviewNativeBigQuery:
             seeded,
             date_type=date_type,
             table_type=table_type,
+            costly_column=costly_column,
             full_bytes=1300 * 2**30,
             count_bytes=2**20,
             partitioned=True,
