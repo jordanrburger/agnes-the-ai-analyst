@@ -294,7 +294,7 @@ def collection_sources_from_connections(
     return {cid: _describe(cid, members, hidden) for cid, members in scope_index(connections).items()}
 
 
-def collection_sources(reader: ReadScope | None = None) -> dict[str, dict[str, Any]]:
+def collection_sources(reader: ReadScope | None) -> dict[str, dict[str, Any]]:
     """Every sourced collection on this instance, one repository read;
     ``{}`` when the connections table cannot be read (DISPLAY read — a
     missing label, never a broken page; see :func:`_read_connections`)."""
@@ -307,7 +307,7 @@ def collection_sources(reader: ReadScope | None = None) -> dict[str, dict[str, A
     return collection_sources_from_connections(connections, hidden)
 
 
-def collection_source(collection_id: str, reader: ReadScope | None = None) -> dict[str, Any] | None:
+def collection_source(collection_id: str, reader: ReadScope | None) -> dict[str, Any] | None:
     """The descriptor for one collection, or ``None`` for an ordinary one."""
     if not collection_id:
         return None

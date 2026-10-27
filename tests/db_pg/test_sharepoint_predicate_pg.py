@@ -304,9 +304,7 @@ def test_collections_without_a_readable_document_are_hidden(store, monkeypatch, 
     chunks_rule = scope.readable_chunks("c")
     with get_engine().connect() as conn:
         listed = {r[0] for r in conn.execute(sa.text(f"SELECT f.id FROM {files.text}"), files.params)}
-        chunk_files = {
-            r[0] for r in conn.execute(sa.text(f"SELECT c.file_id FROM {chunks_rule.text}"), chunks_rule.params)
-        }
+        chunk_files = {r[0] for r in conn.execute(sa.text(f"SELECT c.file_id FROM {chunks_rule.text}"), chunks_rule.params)}
     if mode == "document":
         assert listed & set(FILES) == _readable_files(user_id)
     assert chunk_files == listed
@@ -365,6 +363,51 @@ def test_source_paths_name_only_the_scopes_a_reader_can_open(store, monkeypatch,
     assert source["paths"] == expected
     assert collection_source("col_a", reader) == source
     assert not any(path in source["label"] for path in {"Finance/Public", "Finance/Payroll"} - set(expected))
+
+
+def test_source_path_probe_is_literal_and_ignores_collections_the_reader_cannot_open(store, monkeypatch):
+    import dataclasses
+
+    from src.collection_sources import collection_sources
+    from src.repositories import source_connections_repo, users_repo
+    from src.sharepoint_access import read_model
+    from src.sharepoint_access.scope import read_scope_for_user
+
+    _exec("UPDATE corpus_files SET path = 'Finance/QX1/direct.docx' WHERE id = 'f_direct'")
+    scopes = [
+        {
+            "source_scope_id": "item-underscore",
+            "drive_id": "d_ok",
+            "rel_root": "Finance/Q_1",
+            "display_path": "Finance/Q_1",
+            "collection_id": "col_a",
+        },
+        {
+            "source_scope_id": "item-plain",
+            "drive_id": "d_ok",
+            "rel_root": "Finance/QX1",
+            "display_path": "Finance/QX1",
+            "collection_id": "col_a",
+        },
+        {
+            "source_scope_id": "item-unrooted",
+            "drive_id": "d_ok",
+            "display_path": "Finance/Unrooted",
+            "collection_id": "col_a",
+        },
+        {"source_scope_id": "host,site,web", "display_path": "Whole site", "collection_id": "col_a"},
+    ]
+    source_connections_repo().create(id=CONN, name="Corp", source_type="sharepoint", config={"scopes": scopes})
+    monkeypatch.setattr(read_model, "current", lambda: "document")
+    reader = dataclasses.replace(
+        read_scope_for_user(users_repo().get_by_id("u_direct")),
+        known_readable={"col_a", "col_b", "col_empty", "col_up"},
+    )
+
+    blind = dataclasses.replace(reader, known_readable=set())
+
+    assert collection_sources(blind)["col_a"]["paths"] == []
+    assert collection_sources(reader)["col_a"]["paths"] == ["Finance/QX1"]
 
 
 def test_folder_gate_and_shared_job_counts_follow_each_readers_acl_sets(store):

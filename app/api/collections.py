@@ -216,7 +216,7 @@ def _auto_slug(name: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _collection_out(row: dict, *, sources: dict[str, dict] | None = None, reader: ReadScope | None = None) -> dict:
+def _collection_out(row: dict, source: dict | None) -> dict:
     """The wire shape of one collection.
 
     ``source`` names the connected system this collection MIRRORS —
@@ -227,15 +227,7 @@ def _collection_out(row: dict, *, sources: dict[str, dict] | None = None, reader
     Present on every surface that shows a collection so an agent asked for
     "the SOW in SharePoint" can see that ``00_Customers`` IS the SharePoint
     mirror instead of hunting for a mount (TEAG-21).
-
-    ``sources`` is the precomputed ``collection_id -> descriptor`` map for a
-    caller projecting many rows (the list endpoint); a single-row caller
-    leaves it ``None`` and pays one connections read.
     """
-    if sources is None:
-        source = collection_source(row["id"], reader)
-    else:
-        source = sources.get(row["id"])
     return {
         "id": row["id"],
         "slug": row["slug"],
@@ -407,7 +399,7 @@ async def create_collection(
     # starts here — the Library's upload flow creates the collection first, then
     # posts the files into it.
     mark_journey(user.get("id"), catalog_discovered=True)
-    out = _collection_out(row)
+    out = _collection_out(row, None)
     out["visibility"] = _maybe_auto_share_admin_upload(corpus_id, user)
     return out
 
@@ -437,7 +429,7 @@ def list_collections(
     allowed = reader.accessible_collection_ids
     rows = [r for r in file_corpora_repo().list_all() if allowed is None or r["id"] in allowed]
     sources = collection_sources(reader)
-    return {"items": [_collection_out(r, sources=sources) for r in rows]}
+    return {"items": [_collection_out(r, sources.get(r["id"])) for r in rows]}
 
 
 def _empty_search_hint(searched: int, corpus_id: str | None) -> str:
@@ -711,7 +703,7 @@ def collection_detail_payload(collection_id: str, user: dict, conn) -> dict | No
     files = cf_repo.list_for_corpus(collection_id, limit=DEFAULT_FILE_LIST_LIMIT, scope=scope)
     files_total = cf_repo.count_for_corpus(collection_id, scope=scope)
     return {
-        **_collection_out(row, reader=scope),
+        **_collection_out(row, collection_source(row["id"], scope)),
         "files": _files_out(files, scope),
         "files_total": files_total,
         "files_truncated": files_total > len(files),
@@ -1089,7 +1081,7 @@ async def update_collection(
     # A concurrent delete between the write and this read would make `fresh`
     # None: the patch really did happen, so answer from what we know rather
     # than 500 on a missing row.
-    return _collection_out(fresh or {**row, **fields}, reader=read_scope_for_request(user))
+    return _collection_out(fresh or {**row, **fields}, collection_source(collection_id, read_scope_for_request(user)))
 
 
 @router.delete("/{collection_id}", status_code=204)
