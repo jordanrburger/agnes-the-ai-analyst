@@ -835,7 +835,8 @@ class ImprovementProposalsPgRepository:
 
     def _domain_ids_array(self):
         domains = self._proposals.c.payload["domain_ids"]
-        return sa.case((sa.func.jsonb_typeof(domains) == "array", domains), else_=sa.cast("[]", JSONB))
+        empty = sa.literal_column("'[]'::jsonb", JSONB)
+        return sa.case((sa.func.jsonb_typeof(domains) == "array", domains), else_=empty)
 
     def _domain_clause(self, domain_ids: Sequence[str]):
         domains = self._domain_ids_array()
