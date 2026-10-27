@@ -1228,3 +1228,34 @@ describe('block edit fixes, second round', () => {
     expect(removed).toHaveTextContent('Two')
   })
 })
+
+describe('block edits and an erased conversation', () => {
+  it('never offers an edit made under a generation the delayed clear erased and reports it rejected once', async () => {
+    const editor = open(paragraphs(3))
+    const delayed = deferred<{ generation: number }>()
+    const assistOutcome = vi.fn(async () => undefined)
+    const assistMessage = vi.fn(async () => editTurn([{ kind: 'delete', block: 1 }]))
+    const { ctx, store } = storeCtx(editor, {
+      assistChat: vi.fn(async () => ({ generation: 4, turns: [] })),
+      clearAssistChat: vi.fn(() => delayed.promise),
+      assistMessage,
+      assistOutcome,
+    })
+    store.loadChat(ctx)
+    await vi.waitFor(() => expect(store.get().chatStatus).toBe('ready'))
+    const clearing = store.newConversation(ctx)
+    store.sendRouted(ctx, { message: 'delete the middle one' })
+    await vi.waitFor(() => expect(assistMessage).toHaveBeenCalled())
+    await vi.waitFor(() => expect(store.get().phase).toBe('edit'))
+    delayed.resolve({ generation: 5 })
+    await clearing
+    expect(store.get().phase).toBe('idle')
+    const before = JSON.stringify(editor.getJSON())
+    store.accept(ctx)
+    expect(JSON.stringify(editor.getJSON())).toBe(before)
+    await vi.waitFor(() =>
+      expect(assistOutcome).toHaveBeenCalledWith('wc', 't-edit', 'rejected', 4),
+    )
+    expect(assistOutcome).toHaveBeenCalledTimes(1)
+  })
+})
