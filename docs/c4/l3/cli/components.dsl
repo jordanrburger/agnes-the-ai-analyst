@@ -20,7 +20,7 @@ group "Workspace convergence" {
 group "Content" {
     cliStack = component "Stack, library and marketplace commands" "agnes stack, library, marketplace, my-stack, store and refresh-marketplace: browse and subscribe the user's stack and keep a per-profile git clone of the RBAC-filtered marketplace registered in Claude Code. The PAT reaches git only through an environment-fed credential helper, never argv; the helper is scoped to the configured marketplace host and unscoped only when no host is configured." "Python"
     cliAgents = component "Agents, chat and wallet commands" "agnes agent (profiles, execution profile, triggers, memories, runs, schedules), agnes chat (interactive and --jsonl) and agnes wallet. Calls the /api/v1 agent and session API plus /api/chat for chat sessions, uploads and skills; no privileged back channel." "Python"
-    cliPublish = component "Publishing commands" "agnes artifact (versions, access requests, decisions, watches), design-system, content-system and agnes app for hosted data apps. REST clients only; authorization stays on the server." "Python"
+    cliPublish = component "Publishing commands" "agnes artifact (versions, access requests, decisions, watches), agnes workflow (dsl, validate, list, show, create, update), design-system, content-system and agnes app for hosted data apps. REST clients only; authorization stays on the server." "Python"
 }
 
 group "Admin" {

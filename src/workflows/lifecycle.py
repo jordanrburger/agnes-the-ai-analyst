@@ -1,0 +1,63 @@
+from __future__ import annotations
+
+from typing import Any
+
+from sqlalchemy.engine import Connection
+
+from src.artifacts.errors import InvalidState
+
+
+def _repo() -> Any:
+    from src.repositories import RequiresPostgresBackend, use_pg, workflows_repo
+
+    if not use_pg():
+        return None
+    try:
+        return workflows_repo()
+    except RequiresPostgresBackend:
+        return None
+
+
+def refuse_delete_of_pinned_version(artifact_id: str, number: int) -> None:
+    repo = _repo()
+    if repo is not None and repo.version_pinned(artifact_id, number):
+        raise InvalidState(
+            f"v{number} is pinned by a workflow activation",
+            hint="activate another version first; a version that was ever activated is kept as evidence",
+        )
+
+
+def refuse_purge_of_activated_workflow(artifact_id: str) -> None:
+    repo = _repo()
+    if repo is not None and repo.has_activations(artifact_id):
+        raise InvalidState(
+            "this workflow was activated; its definition is kept as evidence of what ran",
+            hint="leave it in the bin",
+        )
+
+
+def refuse_generic_publish(artifact_id: str) -> None:
+    repo = _repo()
+    if repo is not None and repo.is_workflow(artifact_id):
+        raise InvalidState(
+            "this artifact is a workflow; its versions are saved with the workflow API",
+            hint="use agnes workflow update, so the definition is validated",
+        )
+
+
+def pause_on_trash(artifact_id: str) -> None:
+    repo = _repo()
+    if repo is not None:
+        repo.pause(artifact_id, "trashed")
+
+
+def pause_on_trash_in(conn: Connection, artifact_id: str) -> None:
+    repo = _repo()
+    if repo is not None:
+        repo.pause_in(conn, artifact_id, "trashed")
+
+
+def handover_in(conn: Connection, artifact_id: str, new_owner_user_id: str) -> None:
+    repo = _repo()
+    if repo is not None:
+        repo.handover_in(conn, artifact_id, new_owner_user_id)

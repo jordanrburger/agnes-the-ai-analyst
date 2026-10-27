@@ -132,6 +132,9 @@ def transfer_ownership(
             repo.update_settings_in(conn, artifact_id, owner_user_id=new_owner, expiry_reminder_agent_id=None)
             repo.remove_user_grant(conn, artifact_id, new_owner)
             repo.bump_share_generation(conn, artifact_id)
+            from src.workflows.lifecycle import handover_in
+
+            handover_in(conn, artifact_id, new_owner)
     updated = repo.get(artifact_id)
     # `log()` has no dedicated "acting as admin" column, so the spec's
     # `actor_is_admin=true` lands in `params` instead — a kwarg `log()`

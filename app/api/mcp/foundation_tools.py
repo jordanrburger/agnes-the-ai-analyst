@@ -1368,6 +1368,12 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_decision_update",
     "artifact_decision_delete",
     "artifact_decision_suggest",
+    "workflow_dsl",
+    "workflow_validate",
+    "workflow_list",
+    "workflow_show",
+    "workflow_create",
+    "workflow_update",
     "artifact_webhook_list",
     "artifact_webhook_remove",
     "artifact_tag_list",
@@ -1690,6 +1696,10 @@ DECISION_TOOL_NAMES: frozenset[str] = frozenset(
     {"decisions_list", "decision_get", "decision_requests_list", "decision_request_file"}
 )
 
+WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
+    {"workflow_dsl", "workflow_validate", "workflow_list", "workflow_show", "workflow_create", "workflow_update"}
+)
+
 ARTIFACT_TOOL_NAMES: frozenset[str] = frozenset(
     n for n in FOUNDATION_TOOL_NAMES if n.startswith(("artifact_", "design_system_", "admin_artifacts_"))
 )
@@ -1855,6 +1865,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
     if not memory_available:
         hidden |= CHAT_SESSION_TOOL_NAMES
         hidden |= PERSONAL_HISTORY_TOOL_NAMES
+    try:
+        from app.switches import switch_value
+
+        workflows_on = bool(switch_value("agent_workflows"))
+    except Exception:  # noqa: BLE001
+        workflows_on = False
+    if not workflows_on:
+        hidden |= WORKFLOW_TOOL_NAMES
     try:
         from app.switches import switch_value
 
@@ -13884,6 +13902,116 @@ def register_foundation_tools(
             f"/api/artifacts/access-requests/{_path_segment(request_id)}/decision",
             json={"decision": decision},
         )
+
+    @tool(read_only=True, title="Read The Workflow Language")
+    async def workflow_dsl() -> dict:
+        """Read the workflow language before writing a workflow: its JSON Schema and the action contracts.
+
+        A workflow is a process written as data: a goal, a trigger, bindings, and steps (agent, call, human,
+        nested workflow) joined by do, switch, fork and for. A `call` step may use only an action contract
+        listed here; each names its effect (read or write), the fields that choose its destination (these
+        are always bound, never taken from a step's output) and how it may be retried.
+
+        Returns ``{"dsl_version", "json_schema", "contracts": [{"name", "effect", "retry", "destinations",
+        "inputs", "fingerprint", ...}]}``. Mirrors ``GET /api/workflows/dsl`` and ``agnes workflow dsl``.
+        """
+        return await _artifact_call("get", "/api/workflows/dsl")
+
+    @tool(read_only=True, title="Check A Workflow Definition")
+    async def workflow_validate(definition: dict[str, Any] | None = None, yaml: str | None = None) -> dict:
+        """Check a workflow definition without saving it; every problem comes back with a code and a path.
+
+        Send the definition as an object or as YAML text, not both. Nothing is stored and nothing runs.
+
+        Args:
+            definition: The workflow as an object.
+            yaml:       The workflow as YAML text.
+
+        Returns ``{"valid", "errors": [{"code", "path", "message"}], "warnings", "digest", "contracts",
+        "nested", "disclosure", "normalized"}``. Mirrors ``POST /api/workflows/validate`` and
+        ``agnes workflow validate``.
+        """
+        payload = {k: v for k, v in {"definition": definition, "yaml": yaml}.items() if v is not None}
+        return await _artifact_call("post", "/api/workflows/validate", json=payload)
+
+    @tool(read_only=True, title="List Workflows")
+    async def workflow_list(limit: int = 100) -> dict:
+        """List the workflows you can open, newest change first.
+
+        Args:
+            limit: At most this many (1 to 200).
+
+        Returns ``{"data": [{"artifact_id", "title", "owner_user_id", "latest_version", "active_version",
+        "paused_reason", "updated_at"}]}``. Mirrors ``GET /api/workflows`` and ``agnes workflow list``.
+        """
+        return await _artifact_call("get", f"/api/workflows?limit={int(limit)}")
+
+    @tool(read_only=True, title="Show A Workflow")
+    async def workflow_show(
+        artifact_id: str, version: int | None = None, versions_before: int | None = None
+    ) -> dict:
+        """Read a workflow: its versions, whether it is paused, and one version's definition as YAML.
+
+        Args:
+            artifact_id: The workflow's artifact id, share id, or reader link.
+            version:     A version number; the latest when omitted. An unknown number is an error.
+            versions_before: Page the version list (50 per page): only versions below this number; the
+                         response names the next page in ``versions_next_before``.
+
+        Returns ``{"artifact_id", "title", "owner_user_id", "paused", "active_version", "versions": [...],
+        "version": {"version_number", "digest", "definition", "yaml", "contract_drift"}}``. Mirrors
+        ``GET /api/workflows/{id}`` and ``agnes workflow show``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        query = {k: int(v) for k, v in {"version": version, "versions_before": versions_before}.items() if v is not None}
+        suffix = f"?{urlencode(query)}" if query else ""
+        return await _artifact_call("get", f"/api/workflows/{_path_segment(artifact_id)}{suffix}")
+
+    @tool(read_only=False, title="Create A Workflow")
+    async def workflow_create(
+        definition: dict[str, Any] | None = None, yaml: str | None = None, title: str | None = None
+    ) -> dict:
+        """Save a new workflow as an Artifact. The definition is validated first; nothing is activated or run.
+
+        Validate with ``workflow_validate`` first. A definition with problems is refused with every problem.
+
+        Args:
+            definition: The workflow as an object.
+            yaml:       The workflow as YAML text.
+            title:      The artifact's title; the workflow's name when omitted.
+
+        Returns ``{"artifact_id", "version_number", "digest", "warnings"}``. Mirrors ``POST /api/workflows``
+        and ``agnes workflow create``.
+        """
+        payload = {k: v for k, v in {"definition": definition, "yaml": yaml, "title": title}.items() if v is not None}
+        return await _artifact_call("post", "/api/workflows", json=payload)
+
+    @tool(read_only=False, title="Update A Workflow")
+    async def workflow_update(
+        artifact_id: str,
+        base_version: int,
+        definition: dict[str, Any] | None = None,
+        yaml: str | None = None,
+        note: str | None = None,
+    ) -> dict:
+        """Save a new version of a workflow — Editors only. Nothing is activated.
+
+        Args:
+            artifact_id:  The workflow's artifact id, share id, or reader link.
+            base_version: The version your change was written against; a newer head refuses it.
+            definition:   The workflow as an object.
+            yaml:         The workflow as YAML text.
+            note:         What changed.
+
+        Returns ``{"artifact_id", "version_number", "digest", "warnings"}``. Mirrors
+        ``POST /api/workflows/{id}/versions`` and ``agnes workflow update``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        payload: dict[str, Any] = {"base_version": base_version}
+        payload.update(
+            {k: v for k, v in {"definition": definition, "yaml": yaml, "note": note}.items() if v is not None}
+        )
+        return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/versions", json=payload)
 
     @tool(read_only=True, title="List Artifact Decisions")
     async def artifact_decisions(artifact_id: str) -> dict:
