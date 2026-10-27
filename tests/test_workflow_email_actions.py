@@ -5,8 +5,9 @@ from types import SimpleNamespace
 import pytest
 
 from src.workflows import mail_send
+from src.workflows import reply_mailbox as rm
 from src.workflows.actions import email
-from src.workflows.actions.errors import ActionBlocked
+from src.workflows.actions.errors import ActionBlocked, ActionRefused
 from src.workflows.engine.executors import AttemptRef, EffectPlan
 
 MESSAGE_ID = "<wf-" + "a" * 32 + "@agnes.invalid>"
@@ -117,18 +118,86 @@ def test_authority_lost_before_data_is_blocked_not_rejected(send_ready, monkeypa
         send_ready.send(_ctx(), _plan(), ATTEMPT)
 
 
-def test_a_simulated_send_feeds_find_replies_in_a_test_run(monkeypatch):
-    simulated = email.EmailSend().simulate(_ctx(), _plan())
-    assert email._MESSAGE_ID.match(simulated["message_id"])
-    assert simulated["ref"] == simulated["message_id"]
+REPLY = "agnes-replies+abcdefghijklmnopqrst@agnes.invalid"
+OUTPUT = {
+    "ref": MESSAGE_ID,
+    "message_id": MESSAGE_ID,
+    "reply_address": REPLY,
+    "mailbox": "bot@imap.agnes.invalid",
+    "recipients": ["a@example.invalid"],
+    "send_started_at": "2026-10-27T12:00:00+00:00",
+}
 
-    finder = email.EmailFindReplies()
+
+def _row(name="note", run="run1", state="succeeded", output=None, branch="", iteration=0):
+    return {
+        "run_id": run,
+        "step_path": f"do[0].{name}",
+        "state": state,
+        "branch": branch,
+        "iteration": iteration,
+        "output": OUTPUT if output is None else output,
+    }
+
+
+def _resolve(rows, rendered=None, mode="live"):
+    return email.resolve_send(
+        rows,
+        run_id="run1",
+        branch="",
+        iteration=0,
+        step_name="note",
+        rendered=OUTPUT if rendered is None else rendered,
+        mode=mode,
+    )
+
+
+def test_find_replies_resolves_the_real_send_of_this_run():
+    record = _resolve([_row()])
+    assert record.message_id == MESSAGE_ID and record.reply_address == REPLY
+    assert record.recipients == ("a@example.invalid",)
+    assert record.simulated is False
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [],
+        [_row(run="run2")],
+        [_row(name="other")],
+        [_row(state="blocked")],
+        [_row(state="failed")],
+        [_row(branch="b1")],
+    ],
+)
+def test_find_replies_refuses_a_send_that_is_not_an_accepted_send_of_this_run(rows):
+    with pytest.raises(ActionRefused):
+        _resolve(rows)
+
+
+def test_find_replies_refuses_a_copied_or_edited_object():
+    edited = {**OUTPUT, "recipients": ["mallory@example.invalid"]}
+    with pytest.raises(ActionRefused):
+        _resolve([_row()], rendered=edited)
+    other_conversation = {**OUTPUT, "message_id": "<wf-" + "c" * 32 + "@agnes.invalid>"}
+    with pytest.raises(ActionRefused):
+        _resolve([_row()], rendered=other_conversation)
+
+
+def test_a_simulated_send_resolves_only_in_a_test_run():
+    simulated = {**OUTPUT, "simulated": True}
+    assert _resolve([_row(output=simulated)], rendered=simulated, mode="test").simulated is True
+    with pytest.raises(ActionRefused):
+        _resolve([_row(output=simulated)], rendered=simulated, mode="live")
+
+
+def _finder(monkeypatch, send_output, mode="live"):
     plan = EffectPlan(
         contract_name="email.find_replies",
         effect="read",
         retry="safe",
-        payload={"input": {"from": ["a@example.invalid"], "message_id": simulated["message_id"], "since": "0"}},
-        destination={"from": ["a@example.invalid"], "connection": "c", "tool": "t"},
+        payload={"contract": "email.find_replies", "input": {"send": send_output}},
+        destination={},
     )
     monkeypatch.setattr(email.EmailFindReplies, "plan", lambda self, ctx: plan)
     monkeypatch.setattr(
@@ -137,55 +206,60 @@ def test_a_simulated_send_feeds_find_replies_in_a_test_run(monkeypatch):
         lambda self, p, ctx: SimpleNamespace(allowed=True, credential_subject_user_id="u"),
     )
     monkeypatch.setattr(email, "reauthorize", lambda p, ctx, decision: "u")
-    monkeypatch.setattr(email, "find_connection", lambda ctx, provider: {"id": "c"})
+    return email.EmailFindReplies(), plan, _ctx(mode)
 
-    def never(*args, **kwargs):
-        raise AssertionError("a simulated id must not search a mailbox")
 
-    monkeypatch.setattr(email, "call_connected_tool", never)
-    result = finder.send(_ctx("test"), plan, ATTEMPT)
+def test_a_simulated_send_never_opens_the_mailbox(monkeypatch):
+    def explode(*args, **kwargs):
+        raise AssertionError("a simulated send must not touch IMAP")
+
+    monkeypatch.setattr(rm, "open_mailbox", explode)
+    monkeypatch.setattr(rm, "load_secret", explode)
+    finder, plan, ctx = _finder(monkeypatch, {**OUTPUT, "simulated": True}, "test")
+    result = finder.send(ctx, plan, ATTEMPT)
     assert result.outcome == "accepted"
-    assert result.output == {"replies": []}
+    assert result.output["replies"] == [] and result.output["complete"] is True
 
 
-def _finder(monkeypatch, message_id):
-    plan = EffectPlan(
-        contract_name="email.find_replies",
-        effect="read",
-        retry="safe",
-        payload={"input": {"from": ["a@example.invalid"], "message_id": message_id, "since": "0"}},
-        destination={"from": ["a@example.invalid"], "connection": "c", "tool": "t"},
-    )
-    monkeypatch.setattr(email.EmailFindReplies, "plan", lambda self, ctx: plan)
-    monkeypatch.setattr(
-        email.EmailFindReplies,
-        "authorize",
-        lambda self, p, ctx: SimpleNamespace(allowed=True, credential_subject_user_id="u"),
-    )
-    monkeypatch.setattr(email, "reauthorize", lambda p, ctx, decision: "u")
-    monkeypatch.setattr(email, "find_connection", lambda ctx, provider: {"id": "c"})
-    calls = []
+class _EmptyMailbox:
+    closed = False
 
-    def search(*args, **kwargs):
-        calls.append(args[1])
-        return SimpleNamespace(is_error=False, error_text=None, data={}, digest="d")
+    def candidates(self, reply_address, since):
+        return []
 
-    monkeypatch.setattr(email, "call_connected_tool", search)
-    return email.EmailFindReplies(), plan, calls
+    def close(self):
+        self.closed = True
 
 
-def test_a_live_id_on_the_simulated_domain_still_reads_the_mailbox(monkeypatch):
-    finder, plan, calls = _finder(monkeypatch, "<wf-" + "b" * 32 + "@simulated.invalid>")
-    result = finder.send(_ctx("live"), plan, ATTEMPT)
-    assert result.outcome == "accepted"
-    assert calls
+def test_a_live_send_reads_the_configured_mailbox_and_closes_it(monkeypatch):
+    box = _EmptyMailbox()
+    secret = rm.MailboxSecret("imap.agnes.invalid", 993, "bot", "pw", "INBOX")
+    monkeypatch.setattr(rm, "load_secret", lambda: secret)
+    monkeypatch.setattr(rm, "open_mailbox", lambda s: box)
+    monkeypatch.setattr(rm, "trusted_authserv_id", lambda: "mx.agnes.invalid")
+    finder, plan, ctx = _finder(monkeypatch, OUTPUT)
+    result = finder.send(ctx, plan, ATTEMPT)
+    assert result.outcome == "accepted" and result.output["replies"] == []
+    assert box.closed
 
 
-def test_a_simulated_id_in_a_live_run_still_reads_the_mailbox(monkeypatch):
-    simulated = email.EmailSend().simulate(_ctx("test"), _plan())["message_id"]
-    finder, plan, calls = _finder(monkeypatch, simulated)
-    finder.send(_ctx("live"), plan, ATTEMPT)
-    assert calls
+def test_a_mailbox_changed_since_the_send_is_not_read(monkeypatch):
+    changed = rm.MailboxSecret("imap.agnes.invalid", 993, "someone-else", "pw", "INBOX")
+    monkeypatch.setattr(rm, "load_secret", lambda: changed)
+
+    def explode(secret):
+        raise AssertionError("the changed mailbox must not be opened")
+
+    monkeypatch.setattr(rm, "open_mailbox", explode)
+    finder, plan, ctx = _finder(monkeypatch, OUTPUT)
+    result = finder.send(ctx, plan, ATTEMPT)
+    assert result.outcome == "rejected" and "mailbox" in result.error
+
+
+def test_find_replies_is_refused_while_its_switch_is_off(monkeypatch):
+    monkeypatch.setattr("app.switches.switch_value", lambda name: name == "agent_workflows")
+    with pytest.raises(ActionBlocked):
+        email.EmailFindReplies().plan(_ctx())
 
 
 def test_a_recovered_send_gets_its_message_id_from_the_plan():

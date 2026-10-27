@@ -176,3 +176,37 @@ def test_a_grant_reviewed_on_version_a_is_refused_after_version_b_is_saved(svc):
     )
     assert row["scope"]["recipients"] == ["mallory@example.com"]
     assert row["scope"]["definition_version"] == 2
+
+
+def test_the_sender_consent_covers_the_domain_that_receives_replies(svc, monkeypatch):  # noqa: F811
+    from datetime import UTC, datetime
+
+    from src.repositories import workflow_authority_repo
+    from src.workflows import reply_mailbox as rm
+
+    monkeypatch.setattr(rm, "reply_address_template", lambda: "agnes-replies+{token}@replies.example.com")
+    definition = _definition(["$bindings.partner"])
+    saved = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=definition, artifacts_service=svc)
+    artifact_id = saved["artifact_id"]
+    req = _requirement(artifact_id, definition)
+    assert req.reply_domain == "replies.example.com"
+    row = consent_rules.grant_consent(
+        person_user_id=OTHER,
+        artifact_id=artifact_id,
+        connection=si.SENDER_CONNECTION,
+        operations=["email.send"],
+        resources=list(req.recipients),
+        outputs=None,
+        expires_at=None,
+        succession_allowed=False,
+        disclosure_digest=req.disclosure_digest,
+        contract_fingerprint=req.contract_fingerprint,
+        definition_version=1,
+    )
+    assert row["scope"]["reply_domain"] == "replies.example.com"
+    live = workflow_authority_repo().live_consents(artifact_id, datetime.now(UTC))
+    assert si.live_sender_row(live, req) is not None
+
+    monkeypatch.setattr(rm, "reply_address_template", lambda: "agnes-replies+{token}@elsewhere.example.com")
+    moved = _requirement(artifact_id, definition)
+    assert si.live_sender_row(live, moved) is None

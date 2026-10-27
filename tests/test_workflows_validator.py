@@ -455,25 +455,39 @@ def test_an_address_in_to_and_cc_is_refused(email_on):
     assert "recipient_duplicate" in _codes(raw)
 
 
-def test_reply_sources_resolve_every_address_in_the_list_field(email_on):
+def _replies_definition(send_ref="$note.output"):
+    raw = _mail_definition(approval="person($bindings.sender_person)", to=["$bindings.partner", "$bindings.other"])
+    raw["do"].append({"replies": {"call": "email.find_replies", "input": {"send": send_ref}}})
+    return raw
+
+
+def test_find_replies_takes_the_output_of_an_email_send_step(email_on):
+    assert _codes(_replies_definition()) == []
+
+
+@pytest.mark.parametrize(
+    "send_ref",
+    ["$bindings.partner", "$note.output.message_id", "$missing.output", "plain text", "$run.id"],
+)
+def test_find_replies_refuses_anything_but_a_direct_send_reference(email_on, send_ref):
+    assert "send_reference_invalid" in _codes(_replies_definition(send_ref))
+
+
+def test_find_replies_refuses_a_step_that_is_not_an_email_send(email_on):
+    raw = _replies_definition("$reader.output")
+    raw["do"].insert(0, {"reader": {"agent": "writer-agent", "task": "x"}})
+    assert "send_reference_invalid" in _codes(raw)
+
+
+def test_find_replies_is_unknown_while_the_switch_is_off():
+    assert "unknown_action" in _codes(_replies_definition())
+
+
+def test_reply_sources_are_the_recipients_of_the_referenced_send(email_on):
     from src.workflows.actions.disclosure import read_sources_of
 
-    raw = _mail_definition(approval="person($bindings.sender_person)")
-    raw["do"].append(
-        {
-            "replies": {
-                "call": "email.find_replies",
-                "input": {
-                    "from": ["$bindings.partner", "$bindings.other", "literal@example.com"],
-                    "message_id": "$note.output.message_id",
-                    "since": "2026-01-01T00:00:00+00:00",
-                },
-            }
-        }
-    )
-    sources = read_sources_of(raw)
+    sources = read_sources_of(_replies_definition())
     assert sources == [
         {"kind": "email_reply", "value": "p@example.com"},
         {"kind": "email_reply", "value": "o@example.com"},
-        {"kind": "email_reply", "value": "literal@example.com"},
     ]

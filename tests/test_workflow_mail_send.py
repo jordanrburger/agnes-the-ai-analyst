@@ -215,3 +215,11 @@ def test_before_data_hook_that_allows_still_sends(relay):
 def test_only_250_counts_as_accepted(relay):
     relay.script = {"final": (251, b"forwarded")}
     assert _deliver().status != "accepted"
+
+
+def test_the_reply_to_header_lists_the_sender_and_the_reply_address(relay):
+    message = _message(reply_to=["ann@example.invalid", "agnes-replies+abc@agnes.invalid"])
+    assert [a.addr_spec for a in message["Reply-To"].addresses] == [
+        "ann@example.invalid",
+        "agnes-replies+abc@agnes.invalid",
+    ]
