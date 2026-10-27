@@ -5,6 +5,13 @@ export function DialogHost({ children }: { host?: HTMLElement | null; children: 
   return <>{children}</>
 }
 
+export function dialogOpener(): HTMLElement | null {
+  const active = document.activeElement
+  if (!(active instanceof HTMLElement)) return null
+  const menu = active.closest('[role="menu"]')?.getAttribute('aria-labelledby')
+  return (menu && document.getElementById(menu)) || active
+}
+
 export interface DialogShellProps {
   open: boolean
   title: string
@@ -48,8 +55,7 @@ export function DialogShell({
         ref={content}
         onOpenAutoFocus={(event) => {
           event.preventDefault()
-          opener.current =
-            document.activeElement instanceof HTMLElement ? document.activeElement : null
+          opener.current = dialogOpener()
           const field = initialFocusId ? document.getElementById(initialFocusId) : null
           ;(field ?? content.current?.querySelector<HTMLElement>('.modal-actions button'))?.focus()
         }}

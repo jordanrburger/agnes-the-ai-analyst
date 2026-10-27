@@ -199,6 +199,7 @@ class AnthropicExtractor:
             LLMFormatError: Response is not valid JSON.
             LLMRefusalError: Model refused to respond.
         """
+        self.last_usage = None
         last_exception: Exception | None = None
         # Truncation retries bump max_tokens; transient retries bump
         # backoff. Accounted separately so a verbose response under
@@ -282,6 +283,15 @@ class AnthropicExtractor:
 
         raise last_exception  # type: ignore[misc]
 
+    last_usage: dict[str, int] | None = None
+
+    def _add_usage(self, usage: Any) -> None:
+        if usage is None:
+            return
+        names = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+        previous = self.last_usage or {}
+        self.last_usage = {name: previous.get(name, 0) + int(getattr(usage, name, 0) or 0) for name in names}
+
     def _attempt_extraction(
         self,
         prompt: str,
@@ -355,6 +365,7 @@ class AnthropicExtractor:
                     )
                 else:
                     response = client.messages.create(**create_kwargs)
+                self._add_usage(getattr(response, "usage", None))
                 _trace.set_output_from_anthropic(response)
                 if response.stop_reason == "max_tokens":
                     raise LLMTruncatedError(f"Response truncated (max_tokens) for schema {schema_name}")

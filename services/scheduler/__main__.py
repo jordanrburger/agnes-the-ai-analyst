@@ -659,6 +659,18 @@ def _agent_task_sweep_schedule() -> "str | None":
     return "every 1m"
 
 
+def _workflow_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no workflow-sweep row")
+        return None
+    return "every 1m"
+
+
 def _artifact_follow_maintenance_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1158,6 +1170,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "agent-task-sweep": {
         "kind": "agent-task-sweep",
         "idempotency_key": "agent-task-sweep",
+    },
+    "workflow-sweep": {
+        "kind": "workflow-sweep",
+        "idempotency_key": "workflow-sweep",
     },
     "certified-queries-check": {
         "kind": "certified-queries-check",
@@ -1825,6 +1841,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["agent-task-sweep"],
+            )
+        )
+
+    workflow_sweep_sched = _workflow_sweep_schedule()
+    if workflow_sweep_sched is not None:
+        jobs.append(
+            (
+                "workflow-sweep",
+                workflow_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["workflow-sweep"],
             )
         )
 

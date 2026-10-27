@@ -88,6 +88,7 @@ class InternalTable:
     transcript_derived_rows: str | None = None
     private_rows: str | None = None
     transcript_derived_columns: tuple[str, ...] = ()
+    columns: tuple[str, ...] = ()
 
 
 _RESTRICTED_ISSUE_PAGES = restricted_page_sql((TRANSCRIPT_RIGHT, AUDIT_RIGHT))
@@ -125,16 +126,9 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         description=(
             "One row per Claude Code or chat session with activity counters and "
             "summed token usage. You see your own sessions only (an admin sees all from the browser or `agnes init --as-admin`). "
-            "With the `usage_visible_to_everyone` switch on, every signed-in person also sees other people's sessions, "
-            "except the ones their owner marked private. "
             "Server-side only — query with `agnes query`; there is no local copy."
         ),
         legacy_username_column="username",
-        private_rows=(
-            "EXISTS (SELECT 1 FROM private_client_sessions WHERE private_client_sessions.client_session_id IN "
-            "(usage_session_summary.session_id, "
-            "regexp_replace(regexp_replace(usage_session_summary.session_file, '^.*/', ''), '[.]jsonl$', '')))"
-        ),
         column_descriptions={
             "session_file": "Storage key of the session transcript (`<dir>/<file>.jsonl`; chat sessions use `chat-<id>.jsonl`). Joins to agnes_turns.session_file by basename.",
             "session_id": "The session's UUID as assigned by Claude Code / the chat runtime.",
@@ -162,6 +156,76 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "processor_version": "Version of the usage processor that produced this row (bumps trigger reprocessing).",
             "extracted_at": "When the usage processor last (re)computed this row.",
             "uploaded_at": "When the session file arrived on the server (upload or collector).",
+        },
+    ),
+    InternalTable(
+        registry_id="agnes_sessions_everyone",
+        source_table="usage_session_summary",
+        filter_column="user_id",
+        filter_kind="user_id",
+        display_name="Agnes sessions of everyone",
+        description=(
+            "Everyone's Claude Code and chat sessions on this instance, one row per session: who ran it, when, "
+            "active time, message and tool counts, main model and summed tokens. Sessions their owner marked "
+            "private are left out, except your own. Available only while the `usage_visible_to_everyone` switch "
+            "is on; `agnes_sessions` stays your own sessions. "
+            "Server-side only — query with `agnes query`; there is no local copy."
+        ),
+        legacy_username_column="username",
+        private_rows=(
+            "EXISTS (SELECT 1 FROM private_client_sessions WHERE private_client_sessions.client_session_id IN "
+            "(usage_session_summary.session_id, "
+            "regexp_replace(regexp_replace(usage_session_summary.session_file, '^.*/', ''), '[.]jsonl$', '')))"
+        ),
+        columns=(
+            "session_id",
+            "user_id",
+            "username",
+            "origin",
+            "started_at",
+            "ended_at",
+            "active_seconds",
+            "wall_seconds",
+            "user_messages",
+            "assistant_messages",
+            "tool_calls",
+            "tool_errors",
+            "skill_invocations",
+            "subagent_dispatches",
+            "mcp_calls",
+            "slash_commands",
+            "distinct_tools",
+            "distinct_skills",
+            "primary_model",
+            "input_tokens",
+            "output_tokens",
+            "cache_read_tokens",
+            "cache_creation_tokens",
+        ),
+        column_descriptions={
+            "session_id": "The session's UUID as assigned by Claude Code / the chat runtime.",
+            "username": "Display identity — the user's full email (legacy rows may carry other key forms). For joins and filters prefer user_id.",
+            "user_id": "Who ran the session (users.id). Group and join on this.",
+            "origin": "Where the session ran: claude_code, web, slack, …",
+            "started_at": "Timestamp of the first event in the session.",
+            "ended_at": "Timestamp of the last event in the session.",
+            "active_seconds": "Seconds with actual activity (gaps between events capped), i.e. hands-on time.",
+            "wall_seconds": "ended_at minus started_at — elapsed wall-clock time including idle gaps.",
+            "user_messages": "Count of user prompts in the session.",
+            "assistant_messages": "Count of assistant turns.",
+            "tool_calls": "Total tool invocations.",
+            "tool_errors": "Tool invocations that returned an error.",
+            "skill_invocations": "Skill (slash-command package) invocations.",
+            "subagent_dispatches": "Sub-agent (Task tool) dispatches.",
+            "mcp_calls": "MCP tool calls.",
+            "slash_commands": "Slash-command invocations.",
+            "distinct_tools": "Number of distinct tools used.",
+            "distinct_skills": "Number of distinct skills used.",
+            "primary_model": "Model that served most of the session's turns.",
+            "input_tokens": "Summed uncached input tokens across assistant turns (excludes cache reads/writes).",
+            "output_tokens": "Summed output tokens across assistant turns.",
+            "cache_read_tokens": "Summed prompt-cache READ tokens (input served from cache; billed far below input_tokens).",
+            "cache_creation_tokens": "Summed prompt-cache WRITE tokens (input written into cache; billed above input_tokens).",
         },
     ),
     InternalTable(
@@ -1048,7 +1112,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
 
 INTERNAL_TABLES_BY_ID: dict[str, InternalTable] = {t.registry_id: t for t in INTERNAL_TABLES}
 
-SHARED_USAGE_TABLE_IDS: frozenset[str] = frozenset({"agnes_sessions"})
+SHARED_USAGE_TABLE_IDS: frozenset[str] = frozenset({"agnes_sessions_everyone"})
 
 
 def is_internal_table(table_id: str) -> bool:
@@ -1060,8 +1124,25 @@ def is_aggregate_table(table_id: str) -> bool:
     return table is not None and table.filter_kind == "aggregate"
 
 
+def is_switch_gated(table_id: str) -> bool:
+    return is_aggregate_table(table_id) or table_id in SHARED_USAGE_TABLE_IDS
+
+
 def internal_table_ids() -> tuple[str, ...]:
     return tuple(INTERNAL_TABLES_BY_ID)
+
+
+def _visible_columns(table: InternalTable, physical_columns: list[str]) -> list[str]:
+    if not table.columns:
+        return physical_columns
+    visible = [column for column in physical_columns if column in table.columns]
+    if not visible:
+        raise InternalAccessError(f"{table.registry_id!r} has none of its columns on this backend")
+    return visible
+
+
+def _local_table(table: InternalTable) -> str:
+    return f"{table.registry_id}_rows"
 
 
 # ---------------------------------------------------------------------------
@@ -1211,15 +1292,21 @@ def sample_internal_rows(table: InternalTable, where_clause: str, n: int) -> lis
         from src.db_pg import get_engine
 
         with get_engine().connect() as conn:
-            return [dict(r) for r in conn.exec_driver_sql(sql).mappings().all()]
+            return _rows_in_visible_columns(table, [dict(r) for r in conn.exec_driver_sql(sql).mappings().all()])
 
     from src.db import get_system_db
 
     cur = get_system_db().cursor()
     try:
-        return cur.execute(sql).fetchdf().to_dict(orient="records")
+        return _rows_in_visible_columns(table, cur.execute(sql).fetchdf().to_dict(orient="records"))
     finally:
         cur.close()
+
+
+def _rows_in_visible_columns(table: InternalTable, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not table.columns:
+        return rows
+    return [{key: value for key, value in row.items() if key in table.columns} for row in rows]
 
 
 # ---------------------------------------------------------------------------
@@ -1428,7 +1515,9 @@ def _materialized_internal_duckdb(
                     ).fetchall()
                 ]
                 masks = (column_masks or {}).get(table_id)
-                select_list = _select_list_with_json_as_text(table.source_table, phys_cols, masks)
+                select_list = _select_list_with_json_as_text(
+                    table.source_table, _visible_columns(table, phys_cols), masks
+                )
                 q = (
                     f"SELECT {select_list} FROM {quote_ident(table.source_table)} "
                     f"{where_clause} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1}"
@@ -1446,7 +1535,7 @@ def _materialized_internal_duckdb(
                 # references still resolve (COUNT/GROUP BY return empty).
                 src_df = pd.DataFrame(list(fetched)) if fetched else pd.DataFrame(columns=col_names)
                 conn.register("_pg_src_df", src_df)
-                conn.execute(f"CREATE TABLE {quote_ident(table.source_table)} AS SELECT * FROM _pg_src_df")
+                conn.execute(f"CREATE TABLE {quote_ident(_local_table(table))} AS SELECT * FROM _pg_src_df")
                 conn.unregister("_pg_src_df")
         return conn, conn.close
     except Exception:
@@ -1494,7 +1583,7 @@ def _materialized_internal_duckdb_from_duckdb(
                 ).fetchall()
             ]
             masks = (column_masks or {}).get(table_id)
-            select_list = _select_list_with_json_as_text(table.source_table, phys_cols, masks)
+            select_list = _select_list_with_json_as_text(table.source_table, _visible_columns(table, phys_cols), masks)
             q = f"SELECT {select_list} FROM {table.source_table} {where_clause} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1}"
             src_df = src.execute(q).fetch_df()
             if len(src_df) > _PG_MATERIALIZE_ROW_CAP:
@@ -1504,7 +1593,7 @@ def _materialized_internal_duckdb_from_duckdb(
                     f"add a more selective WHERE clause"
                 )
             mem.register("_src_df", src_df)
-            mem.execute(f"CREATE TABLE {quote_ident(table.source_table)} AS SELECT * FROM _src_df")
+            mem.execute(f"CREATE TABLE {quote_ident(_local_table(table))} AS SELECT * FROM _src_df")
             mem.unregister("_src_df")
         return mem, mem.close
     except Exception:
@@ -1618,6 +1707,7 @@ def execute_internal_query(
     # raw rows, and the filter clause is empty for them anyway.
     if unscoped_tables is None:
         unscoped_tables = frozenset(refs) if is_admin else frozenset()
+    unscoped_tables = unscoped_tables - SHARED_USAGE_TABLE_IDS
     column_masks = (
         {table_id: transcript_column_masks(INTERNAL_TABLES_BY_ID[table_id], user) for table_id in refs}
         if withhold_transcript_columns
@@ -1646,11 +1736,12 @@ def execute_internal_query(
     for table_id in refs:
         table = INTERNAL_TABLES_BY_ID[table_id]
         where_clause = "" if pg or table_id in shared_tables else where_clauses[table_id]
+        source = quote_ident(_local_table(table)) if pg or restricted else table.source_table
         # Identical on both backends: the agnes_* alias selects from the source
         # table. On PG that table is a per-request DuckDB copy holding only the
         # caller's RBAC-filtered rows (built by _materialized_internal_duckdb),
         # so the boundary is the materialisation, not this CTE.
-        cte_parts.append(f"{table.registry_id} AS (SELECT * FROM {table.source_table} {where_clause})")
+        cte_parts.append(f"{table.registry_id} AS (SELECT * FROM {source} {where_clause})")
     cte_prefix = "WITH " + ", ".join(cte_parts)
     # `terminate_subquery_body` guards a trailing line comment (left behind
     # once the `;` above is stripped) from swallowing the closing paren.
@@ -1754,7 +1845,9 @@ def get_schema(system_db_path: str, table_id: str) -> list[dict]:
                 ),
                 {"t": table.source_table},
             ).fetchall()
-        return [{"name": r[0], "type": r[1], "nullable": r[2] == "YES"} for r in rows]
+        return _schema_in_visible_columns(
+            table, [{"name": r[0], "type": r[1], "nullable": r[2] == "YES"} for r in rows]
+        )
 
     from src.db import get_system_db
 
@@ -1766,9 +1859,17 @@ def get_schema(system_db_path: str, table_id: str) -> list[dict]:
             "WHERE table_name = ? ORDER BY ordinal_position",
             [table.source_table],
         ).fetchall()
-        return [{"name": r[0], "type": r[1], "nullable": r[2] == "YES"} for r in rows]
+        return _schema_in_visible_columns(
+            table, [{"name": r[0], "type": r[1], "nullable": r[2] == "YES"} for r in rows]
+        )
     finally:
         try:
             cursor.close()
         except Exception:
             pass
+
+
+def _schema_in_visible_columns(table: InternalTable, columns: list[dict]) -> list[dict]:
+    if not table.columns:
+        return columns
+    return [column for column in columns if column["name"] in table.columns]

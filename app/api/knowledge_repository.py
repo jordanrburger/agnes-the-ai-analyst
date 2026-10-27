@@ -35,6 +35,10 @@ router = APIRouter(prefix="/api/me/knowledge-repository", tags=["knowledge-repos
 admin_router = APIRouter(prefix="/api/admin", tags=["admin-knowledge-repository"])
 
 _NOT_FOUND = {"code": "knowledge_repository_not_found", "message": "You have no Personal Knowledge Repository"}
+_DISABLED = {
+    "code": "knowledge_repository_disabled",
+    "message": "Personal Knowledge Repositories are not turned on on this instance (knowledge_repository switch)",
+}
 
 
 class RepositoryStatus(BaseModel):
@@ -109,7 +113,7 @@ class LeaseRequest(BaseModel):
 
 def own_person(request: Request, user=Depends(get_current_user)) -> dict:
     if not settings.feature_enabled():
-        raise HTTPException(status_code=404, detail=_NOT_FOUND)
+        raise HTTPException(status_code=404, detail=_DISABLED)
     payload = getattr(request.state, "token_payload", None)
     if not is_own_person(user, payload):
         raise HTTPException(status_code=404, detail=_NOT_FOUND)
@@ -379,7 +383,7 @@ def _session_not_private(user_id: str | None, session_id: str) -> SourceAccessRe
 
 def repository_content_reader(request: Request, user=Depends(get_current_user)) -> RepositoryReader:
     if not settings.feature_enabled():
-        raise HTTPException(status_code=404, detail=_NOT_FOUND)
+        raise HTTPException(status_code=404, detail=_DISABLED)
     if isinstance(user, DataAppViewerPrincipal) or is_mcp_connector_credential(request) or is_view_as(user):
         raise HTTPException(status_code=404, detail=_NOT_FOUND)
     session_id = request_chat_session_id(request, user)

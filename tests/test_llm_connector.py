@@ -1588,6 +1588,12 @@ class TestInProcessRuntime:
         record = next(r for r in caplog.records if r.getMessage() == "llm generation")
         tokens = (record.input_tokens, record.cache_read_tokens, record.cache_creation_tokens, record.output_tokens)
         assert (record.provider, tokens) == ("anthropic", (100, 1000, 300, 20))
+        assert extractor.last_usage == {
+            "input_tokens": 100,
+            "output_tokens": 20,
+            "cache_read_input_tokens": 1000,
+            "cache_creation_input_tokens": 300,
+        }
 
     @pytest.mark.parametrize(
         ("runtime", "config", "message"),

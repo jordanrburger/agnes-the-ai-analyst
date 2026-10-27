@@ -76,10 +76,11 @@ from app.instance_config import (
 from app.services.admin_queue_notify import refreshes_admin_queue
 from app.services.journey import mark_journey
 from app.utils import get_store_dir
+from src import skill_pitch
 from src.audit_helpers import log_safe
 from src.content_systems.schema import content_kind, selection_description
-from src import skill_pitch
 from src.db import get_system_db
+from src.filenames import NAME_MAX_BYTES, bounded_suffix, fit_filename, truncate_utf8
 from src.images.variants import ALLOWED_WIDTHS, coerce_width, variant_path
 from src.repositories import (
     audit_repo,
@@ -6176,11 +6177,12 @@ async def _save_docs(docs: list[UploadFile], entity_id: str) -> list[str]:
         safe_name = Path(upload.filename).name
         if not safe_name or safe_name.startswith("."):
             continue
+        safe_name = fit_filename(safe_name)
         target = _unique_doc_path(docs_dir, safe_name)
         tmp, _ = await _stream_to_temp(
             upload,
             MAX_DOC_SIZE,
-            suffix=Path(safe_name).suffix or ".tmp",
+            suffix=bounded_suffix(safe_name) or ".tmp",
         )
         try:
             tmp.close()
@@ -6219,7 +6221,8 @@ def _unique_doc_path(docs_dir: Path, filename: str) -> Path:
     suffix = target.suffix
     i = 2
     while True:
-        candidate = docs_dir / f"{stem}-{i}{suffix}"
+        tail = f"-{i}{suffix}"
+        candidate = docs_dir / f"{truncate_utf8(stem, NAME_MAX_BYTES - len(tail.encode('utf-8')))}{tail}"
         if not candidate.exists():
             return candidate
         i += 1

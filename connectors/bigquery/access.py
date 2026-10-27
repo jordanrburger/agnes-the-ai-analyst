@@ -277,6 +277,97 @@ def bq_query_parameters_from_policy_params(params: dict) -> list:
     return query_parameters
 
 
+_ROW_PARAMETER_SCALAR_TYPES = {
+    "STRING": "STRING",
+    "BYTES": "BYTES",
+    "INTEGER": "INT64",
+    "INT64": "INT64",
+    "FLOAT": "FLOAT64",
+    "FLOAT64": "FLOAT64",
+    "NUMERIC": "NUMERIC",
+    "BIGNUMERIC": "BIGNUMERIC",
+    "BOOLEAN": "BOOL",
+    "BOOL": "BOOL",
+    "DATE": "DATE",
+    "DATETIME": "DATETIME",
+    "TIME": "TIME",
+    "TIMESTAMP": "TIMESTAMP",
+    "GEOGRAPHY": "GEOGRAPHY",
+    "JSON": "JSON",
+}
+
+
+class BqRowsUnencodable(Exception):
+    pass
+
+
+def _row_parameter_scalar_type(field_obj: Any) -> str | None:
+    return _ROW_PARAMETER_SCALAR_TYPES.get(str(getattr(field_obj, "field_type", "") or "").upper())
+
+
+def _row_parameter_is_struct(field_obj: Any) -> bool:
+    return str(getattr(field_obj, "field_type", "") or "").upper() in ("RECORD", "STRUCT")
+
+
+def _row_parameter_repeated(field_obj: Any) -> bool:
+    return str(getattr(field_obj, "mode", "") or "").upper() == "REPEATED"
+
+
+def _row_parameter_type(field_obj: Any):
+    from google.cloud.bigquery.query import (
+        ArrayQueryParameterType,
+        ScalarQueryParameterType,
+        StructQueryParameterType,
+    )
+
+    name = field_obj.name
+    if _row_parameter_is_struct(field_obj):
+        inner = StructQueryParameterType(*[_row_parameter_type(f) for f in field_obj.fields], name=name)
+        return ArrayQueryParameterType(inner, name=name) if _row_parameter_repeated(field_obj) else inner
+    scalar = _row_parameter_scalar_type(field_obj)
+    if scalar is None:
+        raise BqRowsUnencodable(name)
+    if _row_parameter_repeated(field_obj):
+        return ArrayQueryParameterType(ScalarQueryParameterType(scalar), name=name)
+    return ScalarQueryParameterType(scalar, name=name)
+
+
+def _row_parameter_value(field_obj: Any, value: Any):
+    from google.cloud import bigquery
+
+    name = field_obj.name
+    if _row_parameter_is_struct(field_obj):
+        if _row_parameter_repeated(field_obj):
+            return bigquery.ArrayQueryParameter(
+                name, "STRUCT", [_row_parameter_struct(field_obj.fields, v, None) for v in (value or [])]
+            )
+        return _row_parameter_struct(field_obj.fields, value or {}, name)
+    scalar = _row_parameter_scalar_type(field_obj)
+    if scalar is None:
+        raise BqRowsUnencodable(name)
+    if _row_parameter_repeated(field_obj):
+        return bigquery.ArrayQueryParameter(name, scalar, list(value or []))
+    return bigquery.ScalarQueryParameter(name, scalar, value)
+
+
+def _row_parameter_struct(fields: Any, row: dict, name: str | None):
+    from google.cloud import bigquery
+
+    return bigquery.StructQueryParameter(name, *[_row_parameter_value(f, row.get(f.name)) for f in fields])
+
+
+def bq_rows_query_parameter(name: str, schema: Any, rows: list[dict]) -> Any:
+    from google.cloud import bigquery
+    from google.cloud.bigquery.query import StructQueryParameterType
+
+    fields = list(schema or [])
+    if not fields:
+        raise BqRowsUnencodable("no schema")
+    struct_type = StructQueryParameterType(*[_row_parameter_type(f) for f in fields])
+    values = [_row_parameter_struct(fields, r, None) for r in rows]
+    return bigquery.ArrayQueryParameter(name, struct_type, values)
+
+
 def run_bq_query_to_arrow(
     bq: BqAccess,
     sql: str,
@@ -399,11 +490,19 @@ def _is_storage_read_denied(exc: BaseException) -> bool:
     return "readsessions" in str(exc) or "PERMISSION_DENIED" in str(exc)
 
 
+def _translating_batches(batches, projects):
+    try:
+        yield from batches
+    except Exception as e:
+        raise translate_bq_error(e, projects, bad_request_status="client_error")
+
+
 def run_bq_query_to_arrow_stream(
     bq: BqAccess,
     sql: str,
     *,
     labels: dict[str, str] | None = None,
+    query_parameters: list | None = None,
 ) -> tuple[pa.Table | pa.RecordBatchReader, dict]:
     """Like :func:`run_bq_query_to_arrow`, but hand the result back as a
     ``RecordBatchReader`` that downloads batch by batch.
@@ -423,7 +522,7 @@ def run_bq_query_to_arrow_stream(
     from google.cloud import bigquery
 
     client = bq.client()  # raises BqAccessError(bq_lib_missing/auth_failed) — propagates
-    job_config = bigquery.QueryJobConfig(labels=labels or {})
+    job_config = bigquery.QueryJobConfig(labels=labels or {}, query_parameters=query_parameters or [])
     try:
         job = client.query(sql, job_config=job_config)
         rows = job.result()
@@ -439,7 +538,9 @@ def run_bq_query_to_arrow_stream(
         if first is None:
             result: pa.Table | pa.RecordBatchReader = job.to_arrow(create_bqstorage_client=False)
         else:
-            result = pa.RecordBatchReader.from_batches(first.schema, itertools.chain([first], batches))
+            result = pa.RecordBatchReader.from_batches(
+                first.schema, _translating_batches(itertools.chain([first], batches), bq.projects)
+            )
     except Exception as e:
         raise translate_bq_error(e, bq.projects, bad_request_status="client_error")
 

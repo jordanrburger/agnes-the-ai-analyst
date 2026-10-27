@@ -1,0 +1,797 @@
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+from collections.abc import Callable
+from datetime import datetime
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Connection, Engine
+
+from src.workflows.errors import SWITCH_OFF_ERROR, WorkflowError, new_id
+from src.workflows.fence import Fence, assert_fence
+from src.workflows.locks import chain_gates, chain_problem, lock_root, run_chain_ids
+
+TERMINAL = ("rejected", "failed", "cancelled", "succeeded")
+OPEN_RUN_STATES = ("queued", "running", "waiting_for_approval", "blocked", "outcome_unknown")
+WATCHED_STATES = ("failed", "blocked", "outcome_unknown")
+CHANGED_WATCH_ITEM = (
+    "(workflow_watch_items.outcome <> EXCLUDED.outcome OR workflow_watch_items.seen_error <> EXCLUDED.seen_error "
+    "OR (workflow_watch_items.handled_at IS NOT NULL "
+    "AND workflow_watch_items.last_seen_at < CURRENT_TIMESTAMP - interval '10 minutes'))"
+)
+REOPEN_WATCH_ITEM = (
+    "(workflow_watch_items.outcome <> EXCLUDED.outcome OR (workflow_watch_items.handled_at IS NOT NULL AND "
+    "(workflow_watch_items.last_seen_at < CURRENT_TIMESTAMP - interval '10 minutes' "
+    "OR workflow_watch_items.seen_error <> EXCLUDED.seen_error)))"
+)
+
+
+def _rows(result: Any) -> list[dict[str, Any]]:
+    return [dict(r) for r in result.mappings()]
+
+
+def _row(mapping: Any) -> dict[str, Any] | None:
+    return dict(mapping) if mapping is not None else None
+
+
+def canonical(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+
+def digest_of(value: Any) -> str:
+    return "sha256:" + hashlib.sha256(canonical(value).encode("utf-8")).hexdigest()
+
+
+def finish_step_in(
+    conn: Connection, step_run_id: str, state: str, decision: dict[str, Any] | None, output: Any
+) -> bool:
+    result = conn.execute(
+        sa.text(
+            "UPDATE workflow_step_runs SET state = :state, decision = CAST(:decision AS jsonb), "
+            "output = CAST(:output AS jsonb), output_digest = :digest, finished_at = CURRENT_TIMESTAMP, "
+            "started_at = COALESCE(started_at, CURRENT_TIMESTAMP) WHERE id = :id AND finished_at IS NULL"
+        ),
+        {
+            "id": step_run_id,
+            "state": state,
+            "decision": json.dumps(decision) if decision is not None else None,
+            "output": json.dumps(output) if output is not None else None,
+            "digest": digest_of(output) if output is not None else None,
+        },
+    )
+    return bool(result.rowcount)
+
+
+class CancelPending(WorkflowError):
+    code = "cancel_pending"
+
+
+class AlreadyNotified(WorkflowError):
+    code = "already_notified"
+
+
+def cancel_requested_in(conn: Connection, root_run_id: str) -> bool:
+    return (
+        conn.execute(
+            sa.text("SELECT cancel_requested_at IS NOT NULL FROM workflow_runs WHERE id = :id"), {"id": root_run_id}
+        ).scalar()
+        is True
+    )
+
+
+class EventsBusy(WorkflowError):
+    code = "events_busy"
+
+
+class EventsPartial(WorkflowError):
+    code = "events_partial"
+
+
+class OpenRunExists(WorkflowError):
+    code = "open_run_exists"
+
+
+PENDING = "pending"
+EVENT_LOCK_CLASS = 0x5746454B
+
+
+def lock_event(conn: Connection, artifact_id: str, source: str, key: str) -> None:
+    conn.execute(
+        sa.text("SELECT pg_advisory_xact_lock(:class_id, hashtext(CAST(:key AS TEXT)))"),
+        {"class_id": EVENT_LOCK_CLASS, "key": f"{artifact_id}|{source}|{key}"},
+    )
+
+
+def claim_events_in(conn: Connection, artifact_id: str, source: str, keys: list[str], owner: str) -> list[str]:
+    mine: list[str] = []
+    done: list[str] = []
+    foreign: list[str] = []
+    for key in sorted(set(keys)):
+        params = {"a": artifact_id, "s": source, "k": key, "owner": owner, "p": PENDING}
+        lock_event(conn, artifact_id, source, key)
+        notified = conn.execute(
+            sa.text(
+                "SELECT notified_at IS NOT NULL FROM workflow_event_revisions WHERE artifact_id = :a "
+                "AND source = :s AND event_key = :k AND revision = ''"
+            ),
+            params,
+        ).scalar()
+        if notified:
+            done.append(key)
+            continue
+        inserted = conn.execute(
+            sa.text(
+                "INSERT INTO workflow_event_revisions (artifact_id, source, event_key, revision, first_run_id) "
+                "VALUES (:a, :s, :k, :p, :owner) ON CONFLICT (artifact_id, source, event_key, revision) "
+                "DO NOTHING RETURNING event_key"
+            ),
+            params,
+        ).first()
+        holder: str | None = owner
+        if inserted is None:
+            holder = conn.execute(
+                sa.text(
+                    "SELECT first_run_id FROM workflow_event_revisions WHERE artifact_id = :a AND source = :s "
+                    "AND event_key = :k AND revision = :p"
+                ),
+                params,
+            ).scalar()
+        (mine if holder == owner else foreign).append(key)
+    if keys and len(mine) == len(set(keys)):
+        return mine
+    if foreign:
+        raise EventsBusy("another run is notifying some of these events")
+    if done and not mine:
+        raise AlreadyNotified("every event of this step was already notified")
+    raise EventsPartial(f"{len(done)} of these events were already notified by another run")
+
+
+def settle_pending_in(conn: Connection, owner: str, notified: bool) -> None:
+    held = conn.execute(
+        sa.text(
+            "SELECT artifact_id, source, event_key FROM workflow_event_revisions "
+            "WHERE revision = :p AND first_run_id = :owner ORDER BY artifact_id, source, event_key"
+        ),
+        {"p": PENDING, "owner": owner},
+    ).all()
+    for artifact_id, source, event_key in sorted(tuple(r) for r in held):
+        lock_event(conn, artifact_id, source, event_key)
+    rows = conn.execute(
+        sa.text(
+            "DELETE FROM workflow_event_revisions WHERE revision = :p AND first_run_id = :owner "
+            "RETURNING artifact_id, source, event_key"
+        ),
+        {"p": PENDING, "owner": owner},
+    ).all()
+    if not notified:
+        return
+    for artifact_id, source, event_key in rows:
+        conn.execute(
+            sa.text(
+                "INSERT INTO workflow_event_revisions (artifact_id, source, event_key, revision, first_run_id, "
+                "notified_at) VALUES (:a, :s, :k, '', :owner, CURRENT_TIMESTAMP) "
+                "ON CONFLICT (artifact_id, source, event_key, revision) DO UPDATE SET "
+                "notified_at = COALESCE(workflow_event_revisions.notified_at, CURRENT_TIMESTAMP)"
+            ),
+            {"a": artifact_id, "s": source, "k": event_key, "owner": owner},
+        )
+
+
+class _Pinned:
+    def __init__(self, conn: Connection):
+        self._conn = conn
+
+    def connect(self) -> Any:
+        return contextlib.nullcontext(self._conn)
+
+
+class WorkflowEnginePgRepository:
+    def __init__(self, engine: Engine):
+        self._engine = engine
+
+    @property
+    def engine(self) -> Engine:
+        return self._engine
+
+    def snapshot(self, root_run_id: str) -> dict[str, Any]:
+        with self._engine.connect() as raw:
+            conn = raw.execution_options(isolation_level="REPEATABLE READ")
+            pinned = WorkflowEnginePgRepository(_Pinned(conn))  # type: ignore[arg-type]
+            tree = pinned.tree(root_run_id)
+            return {
+                "tree": tree,
+                "steps": pinned.steps_for_root(root_run_id),
+                "invocations": pinned.invocations_for_root(root_run_id),
+                "definition": pinned.definition_for(tree[0]["activation_id"]) if tree else None,
+            }
+
+    def get_run(self, run_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            return _row(
+                conn.execute(sa.text("SELECT * FROM workflow_runs WHERE id = :id"), {"id": run_id}).mappings().first()
+            )
+
+    def tree(self, root_run_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            return _rows(
+                conn.execute(
+                    sa.text("SELECT * FROM workflow_runs WHERE root_run_id = :root ORDER BY depth, created_at, id"),
+                    {"root": root_run_id},
+                )
+            )
+
+    def steps_for_root(self, root_run_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            return _rows(
+                conn.execute(
+                    sa.text(
+                        "SELECT s.* FROM workflow_step_runs s JOIN workflow_runs r ON r.id = s.run_id "
+                        "WHERE r.root_run_id = :root ORDER BY r.depth, s.started_at NULLS LAST, s.id"
+                    ),
+                    {"root": root_run_id},
+                )
+            )
+
+    def open_step_runs(self, root_run_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            return _rows(
+                conn.execute(
+                    sa.text(
+                        "SELECT s.*, r.mode, r.artifact_id, r.activation_id, r.owner_user_id, r.initiator_user_id, "
+                        "r.authority_epoch, r.depth FROM workflow_step_runs s JOIN workflow_runs r ON r.id = s.run_id "
+                        "WHERE r.root_run_id = :root AND s.finished_at IS NULL AND s.started_at IS NOT NULL"
+                    ),
+                    {"root": root_run_id},
+                )
+            )
+
+    def definition_for(self, activation_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT a.id AS activation_id, a.artifact_id, a.version_number, a.definition_digest, "
+                        "a.state AS activation_state, a.authority_epoch AS activation_epoch, a.execution_snapshot, "
+                        "a.owner_user_id, v.definition, v.digest AS version_digest, v.contract_fingerprints, "
+                        "w.authority_epoch AS current_epoch, w.paused_at, w.paused_reason "
+                        "FROM workflow_activations a JOIN workflow_versions v "
+                        "ON v.artifact_id = a.artifact_id AND v.version_number = a.version_number "
+                        "JOIN workflows w ON w.artifact_id = a.artifact_id WHERE a.id = :id"
+                    ),
+                    {"id": activation_id},
+                )
+                .mappings()
+                .first()
+            )
+        return _row(row)
+
+    def previous_success_at(self, artifact_id: str, started_at: datetime, exclude_run_id: str) -> datetime | None:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "SELECT MAX(finished_at) FROM workflow_runs WHERE artifact_id = :a AND parent_run_id IS NULL "
+                    "AND mode = 'live' AND state = 'succeeded' AND id <> :ex AND finished_at <= :started"
+                ),
+                {"a": artifact_id, "ex": exclude_run_id, "started": started_at},
+            ).scalar()
+
+    def cancelling_roots(self, limit: int = 500) -> list[str]:
+        with self._engine.connect() as conn:
+            return list(
+                conn.execute(
+                    sa.text(
+                        "SELECT id FROM workflow_runs WHERE parent_run_id IS NULL AND cancel_requested_at IS NOT NULL "
+                        "AND state = ANY(CAST(:states AS VARCHAR[])) ORDER BY created_at LIMIT :limit"
+                    ),
+                    {"states": list(OPEN_RUN_STATES), "limit": limit},
+                )
+                .scalars()
+                .all()
+            )
+
+    def wake_job(self, idempotency_key: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE jobs SET run_after = NULL WHERE idempotency_key = :key AND status = 'queued' "
+                    "AND run_after IS NOT NULL"
+                ),
+                {"key": idempotency_key},
+            )
+        return bool(result.rowcount)
+
+    def open_roots(self, page: int = 500) -> list[str]:
+        found: list[str] = []
+        after = ""
+        while True:
+            with self._engine.connect() as conn:
+                batch = list(
+                    conn.execute(
+                        sa.text(
+                            "SELECT r.id FROM workflow_runs r WHERE r.parent_run_id IS NULL AND r.id > :after "
+                            "AND r.state = ANY(CAST(:states AS VARCHAR[])) AND (r.state <> 'outcome_unknown' OR "
+                            "EXISTS (SELECT 1 FROM workflow_invocations i JOIN workflow_step_runs s "
+                            "ON s.id = i.step_run_id WHERE i.root_run_id = r.id "
+                            "AND i.state IN ('succeeded', 'failed') AND s.finished_at IS NULL)) "
+                            "ORDER BY r.id LIMIT :limit"
+                        ),
+                        {"states": list(OPEN_RUN_STATES), "limit": page, "after": after},
+                    )
+                    .scalars()
+                    .all()
+                )
+            found.extend(batch)
+            if len(batch) < page:
+                return found
+            after = batch[-1]
+
+    def proceed_problem(self, root_run_id: str, run_id: str, *, fence: Fence | None) -> str | None:
+        with self._engine.begin() as conn:
+            lock_root(conn, root_run_id)
+            assert_fence(conn, fence)
+            return chain_problem(chain_gates(conn, run_chain_ids(conn, run_id)))
+
+    def observe_and_finish(
+        self,
+        root_run_id: str,
+        step_run_id: str,
+        *,
+        artifact_id: str,
+        source: str,
+        keys: list[str],
+        run_id: str,
+        fence: Fence | None,
+    ) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            lock_root(conn, root_run_id)
+            assert_fence(conn, fence)
+            if cancel_requested_in(conn, root_run_id):
+                raise CancelPending("a cancel is pending")
+            existing = conn.execute(
+                sa.text("SELECT finished_at, output FROM workflow_step_runs WHERE id = :id"), {"id": step_run_id}
+            ).first()
+            if existing is not None and existing[0] is not None:
+                return dict(existing[1] or {})
+            fresh: list[str] = []
+            unchanged: list[str] = []
+            for key in sorted(set(keys)):
+                params = {"a": artifact_id, "s": source, "k": key, "run": run_id}
+                inserted = conn.execute(
+                    sa.text(
+                        "INSERT INTO workflow_event_keys (artifact_id, source, event_key, revision, first_run_id, "
+                        "last_run_id) VALUES (:a, :s, :k, '', :run, :run) ON CONFLICT DO NOTHING RETURNING event_key"
+                    ),
+                    params,
+                ).first()
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO workflow_event_revisions (artifact_id, source, event_key, revision, first_run_id) "
+                        "VALUES (:a, :s, :k, '', :run) ON CONFLICT DO NOTHING"
+                    ),
+                    params,
+                )
+                conn.execute(
+                    sa.text(
+                        "UPDATE workflow_event_keys SET last_seen_at = CURRENT_TIMESTAMP, last_run_id = :run "
+                        "WHERE artifact_id = :a AND source = :s AND event_key = :k"
+                    ),
+                    params,
+                )
+                (fresh if inserted is not None else unchanged).append(key)
+            output = {"keys": sorted(set(keys)), "new": fresh, "unchanged": unchanged}
+            finish_step_in(conn, step_run_id, "succeeded", {"observed": len(keys)}, output)
+        return output
+
+    def schedule_candidates(self) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            return _rows(
+                conn.execute(
+                    sa.text(
+                        "SELECT a.id AS activation_id, a.artifact_id, a.activated_at, a.owner_user_id, "
+                        "v.definition->'trigger'->>'schedule' AS schedule, v.definition->'budget'->>'usd' AS budget_usd "
+                        "FROM workflow_activations a "
+                        "JOIN workflows w ON w.artifact_id = a.artifact_id "
+                        "JOIN workflow_versions v ON v.artifact_id = a.artifact_id "
+                        "AND v.version_number = a.version_number WHERE a.state = 'active' AND w.paused_at IS NULL "
+                        "AND v.definition->'trigger'->>'schedule' IS NOT NULL ORDER BY a.activated_at"
+                    )
+                )
+            )
+
+    def has_open_run(self, activation_id: str, trigger_kind: str) -> bool:
+        with self._engine.connect() as conn:
+            return (
+                conn.execute(
+                    sa.text(
+                        "SELECT 1 FROM workflow_runs WHERE activation_id = :a AND trigger_kind = :k "
+                        "AND parent_run_id IS NULL AND state = ANY(CAST(:states AS VARCHAR[])) LIMIT 1"
+                    ),
+                    {"a": activation_id, "k": trigger_kind, "states": list(OPEN_RUN_STATES)},
+                ).first()
+                is not None
+            )
+
+    def inflight_attempts(self, root_run_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            return _rows(
+                conn.execute(
+                    sa.text(
+                        "SELECT a.id, a.state, a.invocation_id, a.worker, i.invocation_key, i.effect, i.retry "
+                        "FROM workflow_attempts a JOIN workflow_invocations i ON i.id = a.invocation_id "
+                        "WHERE i.root_run_id = :root AND a.state IN ('claimed', 'sent') ORDER BY a.claimed_at"
+                    ),
+                    {"root": root_run_id},
+                )
+            )
+
+    def open_reservations(self, root_run_id: str) -> list[str]:
+        with self._engine.connect() as conn:
+            return list(
+                conn.execute(
+                    sa.text(
+                        "SELECT id FROM workflow_budget_reservations WHERE root_run_id = :root AND state = 'reserved'"
+                    ),
+                    {"root": root_run_id},
+                )
+                .scalars()
+                .all()
+            )
+
+    def reservation_state(self, reservation_id: str) -> str | None:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text("SELECT state FROM workflow_budget_reservations WHERE id = :id"), {"id": reservation_id}
+            ).scalar()
+
+    def event_status(self, artifact_id: str, source: str, event_key: str, revision: str) -> dict[str, bool]:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT notified_at IS NOT NULL FROM workflow_event_revisions WHERE artifact_id = :a "
+                    "AND source = :s AND event_key = :k AND revision = :r"
+                ),
+                {"a": artifact_id, "s": source, "k": event_key, "r": revision},
+            ).first()
+        return {"seen": row is not None, "notified": bool(row[0]) if row else False}
+
+    def invocations_for_root(self, root_run_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            invocations = _rows(
+                conn.execute(
+                    sa.text("SELECT * FROM workflow_invocations WHERE root_run_id = :root ORDER BY created_at, id"),
+                    {"root": root_run_id},
+                )
+            )
+            attempts = _rows(
+                conn.execute(
+                    sa.text(
+                        "SELECT a.* FROM workflow_attempts a JOIN workflow_invocations i ON i.id = a.invocation_id "
+                        "WHERE i.root_run_id = :root ORDER BY a.invocation_id, a.attempt_no"
+                    ),
+                    {"root": root_run_id},
+                )
+            )
+            receipts = _rows(
+                conn.execute(
+                    sa.text(
+                        "SELECT q.* FROM workflow_receipts q JOIN workflow_invocations i ON i.id = q.invocation_id "
+                        "WHERE i.root_run_id = :root ORDER BY q.recorded_at, q.id"
+                    ),
+                    {"root": root_run_id},
+                )
+            )
+            events = _rows(
+                conn.execute(
+                    sa.text(
+                        "SELECT e.* FROM workflow_receipt_events e JOIN workflow_receipts q ON q.id = e.receipt_id "
+                        "JOIN workflow_invocations i ON i.id = q.invocation_id WHERE i.root_run_id = :root "
+                        "ORDER BY e.receipt_id, e.seq"
+                    ),
+                    {"root": root_run_id},
+                )
+            )
+        by_receipt: dict[str, list[dict[str, Any]]] = {}
+        for event in events:
+            by_receipt.setdefault(event["receipt_id"], []).append(event)
+        for receipt in receipts:
+            receipt["history"] = by_receipt.get(receipt["id"], [])
+        by_invocation: dict[str, dict[str, Any]] = {}
+        for inv in invocations:
+            inv["attempts"] = []
+            inv["receipts"] = []
+            by_invocation[inv["id"]] = inv
+        for attempt in attempts:
+            by_invocation[attempt["invocation_id"]]["attempts"].append(attempt)
+        for receipt in receipts:
+            by_invocation[receipt["invocation_id"]]["receipts"].append(receipt)
+        return invocations
+
+    def settle_pending(self, owner: str, notified: bool, *, fence: Fence | None) -> None:
+        with self._engine.begin() as conn:
+            assert_fence(conn, fence)
+            settle_pending_in(conn, owner, notified)
+
+    def invocation_exists(self, root_run_id: str, invocation_key: str) -> bool:
+        with self._engine.connect() as conn:
+            return (
+                conn.execute(
+                    sa.text("SELECT 1 FROM workflow_invocations WHERE root_run_id = :r AND invocation_key = :k"),
+                    {"r": root_run_id, "k": invocation_key},
+                ).first()
+                is not None
+            )
+
+    def unconfirmed_stops(self, root_run_id: str) -> bool:
+        with self._engine.connect() as conn:
+            return (
+                conn.execute(
+                    sa.text(
+                        "SELECT 1 FROM workflow_step_runs s JOIN workflow_runs r ON r.id = s.run_id "
+                        "WHERE r.root_run_id = :r AND s.decision->>'stop_unconfirmed' = 'true' LIMIT 1"
+                    ),
+                    {"r": root_run_id},
+                ).first()
+                is not None
+            )
+
+    def withdraw_attempt(self, root_run_id: str, attempt_id: str, *, fence: Fence | None) -> bool:
+        with self._engine.begin() as conn:
+            lock_root(conn, root_run_id)
+            assert_fence(conn, fence)
+            attempt = (
+                conn.execute(
+                    sa.text(
+                        "SELECT a.invocation_id FROM workflow_attempts a WHERE a.id = :id "
+                        "AND a.state IN ('claimed', 'sent') AND NOT EXISTS "
+                        "(SELECT 1 FROM workflow_receipts q WHERE q.attempt_id = a.id) FOR UPDATE"
+                    ),
+                    {"id": attempt_id},
+                )
+                .mappings()
+                .first()
+            )
+            if attempt is None:
+                return False
+            conn.execute(
+                sa.text(
+                    "UPDATE workflow_approvals SET state = 'approved', consumed_at = NULL, "
+                    "consumed_by_attempt_id = NULL WHERE consumed_by_attempt_id = :id AND state = 'consumed'"
+                ),
+                {"id": attempt_id},
+            )
+            conn.execute(sa.text("DELETE FROM workflow_attempts WHERE id = :id"), {"id": attempt_id})
+            conn.execute(
+                sa.text(
+                    "UPDATE workflow_step_runs SET attempts = GREATEST(attempts - 1, 0) WHERE id = "
+                    "(SELECT step_run_id FROM workflow_invocations WHERE id = :inv)"
+                ),
+                {"inv": attempt["invocation_id"]},
+            )
+            conn.execute(
+                sa.text(
+                    "UPDATE workflow_invocations SET state = 'planned', updated_at = CURRENT_TIMESTAMP WHERE id = :id"
+                ),
+                {"id": attempt["invocation_id"]},
+            )
+            settle_pending_in(conn, attempt["invocation_id"], False)
+        return True
+
+    def any_run(self) -> bool:
+        with self._engine.connect() as conn:
+            return conn.execute(sa.text("SELECT 1 FROM workflow_runs LIMIT 1")).first() is not None
+
+    def set_run_state(
+        self,
+        root_run_id: str,
+        run_id: str,
+        from_states: tuple[str, ...],
+        to_state: str,
+        *,
+        error: str | None = None,
+        clear_error: bool = False,
+        fence: Fence | None = None,
+    ) -> bool:
+        with self._engine.begin() as conn:
+            lock_root(conn, root_run_id)
+            assert_fence(conn, fence)
+            result = conn.execute(
+                sa.text(
+                    "UPDATE workflow_runs SET state = CAST(:to AS VARCHAR), "
+                    "error = CASE WHEN CAST(:clear AS BOOLEAN) THEN CAST(:error AS TEXT) "
+                    "ELSE COALESCE(CAST(:error AS TEXT), error) END, "
+                    "started_at = CASE WHEN CAST(:to AS VARCHAR) = 'running' THEN COALESCE(started_at, CURRENT_TIMESTAMP) "
+                    "ELSE started_at END, "
+                    "finished_at = CASE WHEN CAST(:to AS VARCHAR) = ANY(CAST(:terminal AS VARCHAR[])) "
+                    "THEN CURRENT_TIMESTAMP ELSE finished_at END "
+                    "WHERE id = :id AND state = ANY(CAST(:from AS VARCHAR[])) "
+                    "AND (CAST(:to AS VARCHAR) NOT IN ('running', 'succeeded', 'failed', 'rejected') "
+                    "OR cancel_requested_at IS NULL)"
+                ),
+                {
+                    "id": run_id,
+                    "to": to_state,
+                    "error": error,
+                    "clear": clear_error,
+                    "from": list(from_states),
+                    "terminal": list(TERMINAL),
+                },
+            )
+            if (
+                result.rowcount
+                and run_id == root_run_id
+                and to_state in WATCHED_STATES
+                and not (to_state == "blocked" and error == SWITCH_OFF_ERROR)
+            ):
+                conn.execute(
+                    sa.text(
+                        (
+                            "INSERT INTO workflow_watch_items (run_id, artifact_id, outcome, last_seen_at, seen_error) "
+                            "SELECT id, artifact_id, CAST(:outcome AS VARCHAR), CURRENT_TIMESTAMP, "
+                            "md5(COALESCE(error, '')) FROM workflow_runs WHERE id = :id AND mode = 'live' "
+                            "ON CONFLICT (run_id) DO UPDATE SET outcome = EXCLUDED.outcome, "
+                            "handled_at = CASE WHEN {reopen} THEN NULL ELSE workflow_watch_items.handled_at END, "
+                            "batch_key = CASE WHEN {reopen} THEN NULL ELSE workflow_watch_items.batch_key END, "
+                            "created_at = CASE WHEN {reopen} THEN CURRENT_TIMESTAMP "
+                            "ELSE workflow_watch_items.created_at END, "
+                            "generation = workflow_watch_items.generation + CASE WHEN {changed} THEN 1 ELSE 0 END, "
+                            "last_seen_at = CURRENT_TIMESTAMP, seen_error = EXCLUDED.seen_error"
+                        ).replace("{reopen}", REOPEN_WATCH_ITEM).replace("{changed}", CHANGED_WATCH_ITEM)
+                    ),
+                    {"id": run_id, "outcome": to_state},
+                )
+        return bool(result.rowcount)
+
+    def ensure_step(
+        self,
+        root_run_id: str,
+        run_id: str,
+        step_path: str,
+        branch: str,
+        iteration: int,
+        max_attempts: int,
+        *,
+        fence: Fence | None,
+    ) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            lock_root(conn, root_run_id)
+            assert_fence(conn, fence)
+            conn.execute(
+                sa.text(
+                    "INSERT INTO workflow_step_runs (id, run_id, step_path, invocation_key, branch, iteration, "
+                    "max_attempts) VALUES (:id, :run, :path, :key, :branch, :iteration, :max_attempts) "
+                    "ON CONFLICT (run_id, step_path, branch, iteration) DO NOTHING"
+                ),
+                {
+                    "id": new_id("wfs"),
+                    "run": run_id,
+                    "path": step_path,
+                    "key": f"{step_path}#{branch}#{iteration}",
+                    "branch": branch,
+                    "iteration": iteration,
+                    "max_attempts": max_attempts,
+                },
+            )
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM workflow_step_runs WHERE run_id = :run AND step_path = :path "
+                        "AND branch = :branch AND iteration = :iteration"
+                    ),
+                    {"run": run_id, "path": step_path, "branch": branch, "iteration": iteration},
+                )
+                .mappings()
+                .one()
+            )
+        return dict(row)
+
+    def update_step(
+        self,
+        root_run_id: str,
+        step_run_id: str,
+        *,
+        fence: Fence | None,
+        state: str | None = None,
+        decision: dict[str, Any] | None = None,
+        keep_decision: bool = False,
+        agent_run_id: str | None = None,
+        deadline_at: datetime | None = None,
+        set_deadline: bool = False,
+        attempts_delta: int = 0,
+    ) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            lock_root(conn, root_run_id)
+            assert_fence(conn, fence)
+            row = (
+                conn.execute(
+                    sa.text(
+                        "UPDATE workflow_step_runs SET state = COALESCE(CAST(:state AS VARCHAR), state), "
+                        "decision = CASE WHEN CAST(:keep AS BOOLEAN) THEN decision ELSE CAST(:decision AS jsonb) END, "
+                        "agent_run_id = COALESCE(CAST(:agent AS VARCHAR), agent_run_id), "
+                        "deadline_at = CASE WHEN CAST(:set_deadline AS BOOLEAN) THEN CAST(:deadline AS TIMESTAMPTZ) "
+                        "ELSE deadline_at END, attempts = attempts + :delta, "
+                        "started_at = COALESCE(started_at, CURRENT_TIMESTAMP) "
+                        "WHERE id = :id AND finished_at IS NULL AND (:delta = 0 OR attempts < max_attempts) "
+                        "RETURNING *"
+                    ),
+                    {
+                        "id": step_run_id,
+                        "state": state,
+                        "keep": keep_decision,
+                        "decision": json.dumps(decision) if decision is not None else None,
+                        "agent": agent_run_id,
+                        "set_deadline": set_deadline,
+                        "deadline": deadline_at,
+                        "delta": attempts_delta,
+                    },
+                )
+                .mappings()
+                .first()
+            )
+        return _row(row)
+
+    def finish_step(
+        self,
+        root_run_id: str,
+        step_run_id: str,
+        state: str,
+        decision: dict[str, Any] | None,
+        output: Any,
+        *,
+        fence: Fence | None,
+        in_txn: Callable[[Connection], None] | None = None,
+        respect_cancel: bool = True,
+    ) -> bool:
+        with self._engine.begin() as conn:
+            lock_root(conn, root_run_id)
+            assert_fence(conn, fence)
+            if respect_cancel and cancel_requested_in(conn, root_run_id):
+                raise CancelPending("a cancel is pending")
+            done = finish_step_in(conn, step_run_id, state, decision, output)
+            if done and in_txn is not None:
+                in_txn(conn)
+        return done
+
+    def get_step(self, step_run_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            return _row(
+                conn.execute(sa.text("SELECT * FROM workflow_step_runs WHERE id = :id"), {"id": step_run_id})
+                .mappings()
+                .first()
+            )
+
+    def finalize_cancel(self, root_run_id: str, *, fence: Fence | None) -> list[str]:
+        with self._engine.begin() as conn:
+            lock_root(conn, root_run_id)
+            assert_fence(conn, fence)
+            ids = list(
+                conn.execute(
+                    sa.text(
+                        "UPDATE workflow_runs SET state = 'cancelled', finished_at = CURRENT_TIMESTAMP, "
+                        "error = COALESCE(error, 'cancelled') WHERE root_run_id = :root "
+                        "AND state <> ALL(CAST(:terminal AS VARCHAR[])) RETURNING id"
+                    ),
+                    {"root": root_run_id, "terminal": list(TERMINAL)},
+                )
+                .scalars()
+                .all()
+            )
+            conn.execute(
+                sa.text(
+                    "UPDATE workflow_step_runs s SET state = CASE WHEN s.started_at IS NULL THEN 'skipped' "
+                    "ELSE 'failed' END, decision = COALESCE(s.decision, CAST('{}' AS jsonb)) || "
+                    "CAST('{\"cancelled\": true}' AS jsonb), finished_at = CURRENT_TIMESTAMP "
+                    "FROM workflow_runs r WHERE r.id = s.run_id AND r.root_run_id = :root AND s.finished_at IS NULL"
+                ),
+                {"root": root_run_id},
+            )
+            conn.execute(
+                sa.text(
+                    "UPDATE workflow_invocations SET state = 'cancelled', updated_at = CURRENT_TIMESTAMP "
+                    "WHERE root_run_id = :root AND state = 'planned'"
+                ),
+                {"root": root_run_id},
+            )
+        return ids

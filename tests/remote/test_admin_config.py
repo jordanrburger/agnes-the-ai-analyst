@@ -49,6 +49,7 @@ EXCLUDED_FROM_SWEEP = {
     "session_analysis_clustering": "turning it on starts embedding and topic-clustering jobs over the analyzed history",
     "wallet": "grants new spending authority and starts an hourly sync of the external x402 catalog",
     "data_app_query_cost": "its surface is a section and a route of one existing hosted app, and the shared instance has none",
+    "data_app_discuss_chat": "its surface is a header menu item of one existing hosted app, and the shared instance has none",
     "product_events": "turning it on records every action and sends batches to the external events receiver",
     "ops_export": "turning it on writes the instance's operating aggregates to an external Storage bucket",
     "push_notifications": "turning it on delivers APNs pushes to real devices",
@@ -67,8 +68,9 @@ EXCLUDED_FROM_SWEEP = {
     "chat_data_overview": "a chat session prepared while it is on keeps the overview files in its workspace",
     "chat_user_memory": "a chat session prepared while it is on keeps the person's notes in its workspace",
     "company_decisions": "a chat session prepared while it is on keeps the decisions in its rule files",
-    "usage_visible_to_everyone": "changes whose agnes_sessions rows each persona reads, which the RBAC tests assert",
+    "usage_visible_to_everyone": "decides whether agnes_sessions_everyone exists, which the RBAC tests assert",
     "admin_pause_covers_reads": "changes which rows a paused admin reads, which the RBAC tests assert",
+    "access_policy_remote_surfaces": "its surfaces need a policied live BigQuery or Databricks table, and the shared instance has none",
     "inprocess_llm_runtime": "changes the client every server-side LLM call runs through while the other tests make them",
 }
 
@@ -117,6 +119,7 @@ class SweptFlag:
 
 
 SWEEP: dict[str, SweptFlag] = {
+    "access_policy_native_preview": SweptFlag(("access_policies", "native_preview_enabled")),
     "issue_reports": SweptFlag(
         ("features", "issue_reports_enabled"),
         (
@@ -247,6 +250,11 @@ SWEEP: dict[str, SweptFlag] = {
         (StatusProbe("analyst_a", "/api/v1/agent-runs/recent?since=2026-01-01T00:00:00Z", (404,), (200,)),),
         surface_needs_on=("agent_profiles",),
     ),
+    "agent_workflows": SweptFlag(
+        ("features", "agent_workflows"),
+        (StatusProbe("analyst_a", "/api/workflows/{slug_prefix}none", (404,), (404,), off_code="feature_disabled"),),
+        surface_needs_on=("artifacts",),
+    ),
     "agnes_features": SweptFlag(
         ("features", "agnes_features"),
         (StatusProbe("analyst_a", "/api/agnes-features", (404,), (200,)),),
@@ -286,11 +294,20 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "knowledge_repository": SweptFlag(
         ("knowledge_repository", "enabled"),
-        (StatusProbe("analyst_a", "/api/me/knowledge-repository", (404,), (200, 403)),),
+        (
+            StatusProbe(
+                "analyst_a",
+                "/api/me/knowledge-repository",
+                (404,),
+                (200, 403),
+                off_code="knowledge_repository_disabled",
+            ),
+        ),
     ),
     "issue_reply_follow_up": SweptFlag(("features", "issue_reply_follow_up")),
     "knowledge_search_relevance_floor": SweptFlag(("features", "knowledge_search_relevance_floor")),
     "library_knowledge_map": SweptFlag(("features", "library_knowledge_map")),
+    "marketplace_manifest_dir": SweptFlag(("features", "marketplace_manifest_dir")),
     "mcp_passthrough_cap": SweptFlag(("features", "mcp_passthrough_cap")),
     "memory_proposal_merge": SweptFlag(
         ("corporate_memory_v2", "proposal_merge"), inert_while_off=("corporate_memory_v2",)

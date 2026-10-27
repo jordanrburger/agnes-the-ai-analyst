@@ -63,6 +63,7 @@ from app.instance_config import (
     get_agnes_features_enabled,
     get_artifacts_apps_merged_enabled,
     get_contribute_skill_enabled,
+    get_data_app_discuss_chat_enabled,
     get_instance_brand,
     get_instance_brand_short,
     get_instance_logo_svg,
@@ -98,6 +99,7 @@ from app.web.router import (
     _voice_enabled,
     _voice_page_state,
     _web_journey_metrics_enabled,
+    _workflows_available,
     access_view_target,
     instance_initialized,
     templates,
@@ -239,6 +241,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "data_apps": _data_apps_nav_enabled,
     "sharepoint": _sharepoint_available,
     "chat_channels": _chat_channels_available,
+    "agent_workflows": _workflows_available,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "chat": _chat_page_available,
@@ -253,6 +256,7 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "password_login",
         "email_login",
         "data_apps",
+        "agent_workflows",
         "password_provider",
         "password_change",
     }
@@ -774,6 +778,22 @@ def _data_app_denied(slug: str, user: dict[str, Any]) -> str | None:
     return f"not_shared:data app:{slug}"
 
 
+def _workflow_readable(artifact_id: str, user: dict[str, Any]) -> bool:
+    from datetime import UTC, datetime
+
+    from app.artifacts.access import effective_level
+    from src.repositories import artifacts_repo, workflow_authority_repo, workflows_repo
+
+    artifact = artifacts_repo().get(artifact_id)
+    if artifact is None or workflows_repo().get(artifact_id) is None:
+        return False
+    if effective_level(user, artifact) is not None:
+        return True
+    if artifact.get("status") == "trashed":
+        return False
+    return workflow_authority_repo().is_active_deputy(artifact_id, str(user["id"]), datetime.now(UTC))
+
+
 def _chat_channel_member(channel_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import RequiresPostgresBackend, chat_channel_repo
 
@@ -988,6 +1008,7 @@ ENTITIES: dict[str, EntityLookup] = {
     ),
     "decision_request": EntityLookup(exists=_decision_request_readable, not_found="request_not_found"),
     "schedule_proposal": EntityLookup(exists=_schedule_proposal_owned, not_found="proposal_not_found"),
+    "workflow": EntityLookup(exists=_workflow_readable, not_found="workflow_not_found"),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found", denied=_data_app_denied),
     "chat_channel": EntityLookup(exists=_chat_channel_member, not_found="channel_not_found"),
     "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),
@@ -1518,6 +1539,7 @@ def build_bootstrap(
     switches = {
         "plugins_destination": get_plugins_destination_enabled(),
         "agents_inbox_next": get_agents_inbox_next_enabled(),
+        "data_app_discuss_chat": get_data_app_discuss_chat_enabled(),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches
@@ -1546,6 +1568,8 @@ def build_bootstrap(
         bootstrap["news"] = True
     if _graph_enabled():
         bootstrap["graph"] = True
+    if _quiet_telemetry_enabled():
+        bootstrap["quiet_telemetry"] = True
     if route.path.startswith("/admin/improvement") and uid is not None:
         bootstrap["memory_review"] = _memory_review_roles(user)
     if route.guard == "password_change" and uid is not None:
@@ -1572,6 +1596,12 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, bool]:
 
 def _graph_enabled() -> bool:
     return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
+
+
+def _quiet_telemetry_enabled() -> bool:
+    from src.session_telemetry.quiet import enabled
+
+    return enabled()
 
 
 def _chat_user_memory(user: dict) -> dict[str, Any]:
@@ -1623,7 +1653,6 @@ def _editor_assistant_settings() -> dict[str, bool]:
     if not bool(switch_value("artifact_web_editor")):
         return {"enabled": False, "configured": False}
     from connectors.llm.factory import llm_configured
-
     from src.artifacts.editor_assistant_summary import MAX_DOCUMENT_CHARS
 
     return {"enabled": True, "configured": llm_configured(), "max_document_chars": MAX_DOCUMENT_CHARS}

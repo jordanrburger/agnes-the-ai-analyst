@@ -1,0 +1,179 @@
+import { useQuery } from '@tanstack/react-query'
+import { createFileRoute } from '@tanstack/react-router'
+import { useEffect, useMemo } from 'react'
+import { DEPUTIES_KEY, SHOW_KEY } from '../../features/workflows/keys'
+import { workflowsApi } from '../../features/workflows/api'
+import { DefinitionTab } from '../../features/workflows/DefinitionTab'
+import { DiagramTab } from '../../features/workflows/DiagramTab'
+import { ownerOf } from '../../features/workflows/columns'
+import { workflowState } from '../../features/workflows/present'
+import { ReadinessTab } from '../../features/workflows/ReadinessTab'
+import { SettingsTab } from '../../features/workflows/SettingsTab'
+import type { Viewer, WorkflowListItem, WorkflowShow } from '../../features/workflows/types'
+import { pausedNote, useWorkflowControls, type Role } from '../../features/workflows/useControls'
+import { DetailPage, IconButton, Note, StateView, UrlTabs } from '../../patterns'
+
+export const Route = createFileRoute('/workflows/$artifact_id')({
+  component: WorkflowRoute,
+})
+
+function WorkflowRoute() {
+  const { artifact_id: id } = Route.useParams()
+  const { api, bootstrap } = Route.useRouteContext()
+  const client = useMemo(() => workflowsApi(api), [api])
+  const viewer = useMemo<Viewer>(
+    () => ({
+      id: bootstrap.user.id,
+      email: bootstrap.user.email,
+      isAdmin: bootstrap.user.is_admin,
+    }),
+    [bootstrap.user],
+  )
+  const query = useQuery({ queryKey: SHOW_KEY(id), queryFn: () => client.show(id) })
+  const show = query.data
+  const deputies = useQuery({
+    queryKey: DEPUTIES_KEY(id),
+    queryFn: () => client.deputies(id),
+    enabled: show !== undefined && show.deputy_view !== true,
+    retry: false,
+  })
+  const role: Role =
+    show?.owner_user_id && show.owner_user_id === viewer.id
+      ? 'owner'
+      : show?.deputy_view || deputies.data?.deputies.some((row) => row.deputy_user_id === viewer.id)
+        ? 'deputy'
+        : 'none'
+  const state = workflowState(show ?? {})
+  const controls = useWorkflowControls(api, show, state, role)
+
+  useEffect(() => {
+    if (show)
+      document.title = `${show.title ?? 'Workflow'} — Workflows — ${bootstrap.instance.name}`
+  }, [show, bootstrap.instance.name])
+
+  const latest = show?.versions[0]?.version_number ?? null
+
+  return (
+    <DetailPage<WorkflowShow>
+      query={query}
+      header={(workflow) => ({
+        eyebrow: 'Workflow',
+        title: workflow.title?.trim() || 'Untitled workflow',
+        back: { href: '/workflows', label: 'All workflows' },
+        status: { label: state.label, tone: state.tone },
+        facts: [
+          {
+            label: 'Owner',
+            value: ownerOf(
+              {
+                owner_user_id: workflow.owner_user_id,
+                owner_name: workflow.owner_name,
+                owner_email: workflow.owner_email,
+              } as WorkflowListItem,
+              viewer,
+            ),
+          },
+          {
+            label: 'Version',
+            value: workflow.active_version
+              ? `Version ${workflow.active_version} is active`
+              : latest
+                ? `Version ${latest}, not active`
+                : 'None saved',
+          },
+        ],
+        primaryAction: controls.canActivate ? (
+          <IconButton variant="primary" label={controls.activateLabel} onClick={controls.activate}>
+            {controls.activateLabel}
+          </IconButton>
+        ) : undefined,
+        menu: [
+          ...(controls.canPause
+            ? [{ label: 'Pause', disabled: controls.busy, onSelect: controls.pause }]
+            : []),
+          ...(controls.canDeactivate
+            ? [{ label: 'Deactivate…', danger: true, onSelect: controls.deactivate }]
+            : []),
+        ],
+      })}
+      notes={(workflow) => {
+        const text = pausedNote(workflow)
+        return (
+          <>
+            {text && (
+              <Note
+                tone="warn"
+                heading="This workflow is paused"
+                action={
+                  controls.canResume ? { label: 'Resume', onClick: controls.resume } : undefined
+                }
+              >
+                {text}
+              </Note>
+            )}
+            {workflow.needs_reactivation && !text && (
+              <Note tone="warn" heading="Its authority changed">
+                A consent, a deputy or the owner changed since this version was activated. The owner
+                activates it again before it runs.
+              </Note>
+            )}
+          </>
+        )
+      }}
+      sections={() => []}
+      loading="Loading workflow…"
+      failed={<StateView state="failed" message="Failed to load this workflow." />}
+      notFound={
+        <StateView
+          state="not_found"
+          message="This workflow does not exist or is not shared with you."
+        />
+      }
+    >
+      {show && (
+        <UrlTabs
+          label="Workflow"
+          source={{ param: 'tab' }}
+          defaultTab="diagram"
+          tabs={
+            show.deputy_view
+              ? [
+                  {
+                    id: 'readiness',
+                    title: 'Readiness',
+                    content: <ReadinessTab api={api} show={show} reduced />,
+                  },
+                ]
+              : [
+                  { id: 'diagram', title: 'Diagram', content: <DiagramTab show={show} /> },
+                  {
+                    id: 'readiness',
+                    title: 'Readiness',
+                    content: <ReadinessTab api={api} show={show} />,
+                  },
+                  {
+                    id: 'definition',
+                    title: 'Definition',
+                    content: <DefinitionTab api={api} show={show} />,
+                  },
+                  {
+                    id: 'settings',
+                    title: 'Settings',
+                    content: (
+                      <SettingsTab
+                        api={api}
+                        show={show}
+                        state={state}
+                        role={role}
+                        viewer={viewer}
+                      />
+                    ),
+                  },
+                ]
+          }
+        />
+      )}
+      {controls.dialogs}
+    </DetailPage>
+  )
+}
