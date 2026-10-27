@@ -237,7 +237,7 @@ def test_a_stale_worker_cannot_reopen_a_person_stage_that_the_person_rejected(ru
     monkeypatch.setattr(WorkflowApprovalsPgRepository, "for_invocation", stale_once)
     state = A.WorkflowApprovalGate(runner=unsure).evaluate(ctx, invocation, plan)
     assert state.status == "denied" and state.detail["reason"] == "no, not this"
-    monkeypatch.undo()
+    monkeypatch.setattr(WorkflowApprovalsPgRepository, "for_invocation", original)
     assert len(_rows(invocation)) == 2
     assert A.WorkflowApprovalGate(runner=unsure).evaluate(ctx, invocation, plan).status == "denied"
 

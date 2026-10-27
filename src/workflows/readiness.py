@@ -265,6 +265,7 @@ def _evaluate(
     _disclosure_checks(run, report, validated.disclosure, acknowledged, definition)
     report.pins["agents"] = {slug: data["agent_id"] for slug, data in agents.items()}
     report.execution_snapshot["agents"] = _snapshot_agents(definition, agents)
+    report.execution_snapshot["approvers"] = _approver_checks(run, definition, owner)
     if probe:
         _probe_checks(run, report, connection_sources, prober)
 
@@ -394,6 +395,30 @@ def _agent_checks(
             "profile": load_effective_profile(agent["id"]),
         }
     return found
+
+
+def _approver_checks(run: _Run, definition: dict[str, Any], owner: str) -> dict[str, dict[str, Any]]:
+    from src.workflows.approval_policy import parse_policy
+    from src.workflows.validator import iter_steps
+
+    bindings = definition.get("bindings") or {}
+    pins: dict[str, dict[str, Any]] = {}
+    for name, body in iter_steps(definition.get("do") or []):
+        if not isinstance(body, dict) or "approval" not in body:
+            continue
+        for stage in parse_policy(body["approval"]):
+            binding = stage.binding if stage.mode == "agent" else None
+            slug = (bindings.get(binding) or {}).get("agent") if binding else None
+            if not slug or binding in pins:
+                continue
+            path = f"do.{name}.approval"
+            result, agent = rights.agent_rights(owner, slug)
+            if not result.ok or agent is None:
+                run.red(result.code, result.message, path=path, subject=slug)
+                continue
+            run.ok("approver_ready", f"approver agent {slug} is ready", path=path, subject=slug)
+            pins[binding] = {"agent_id": agent["id"], "slug": slug, "digest": rights.agent_digest(agent)}
+    return pins
 
 
 def _snapshot_agents(definition: dict[str, Any], agents: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
