@@ -29,7 +29,6 @@ import pyarrow.parquet as pq
 from connectors.keboola.exact_decimals import (
     decimal_layout_mismatch,
     has_decimal_column,
-    resolve_exact_decimals,
 )
 from connectors.keboola.parquet_io import (
     apply_schema_to_table,
@@ -223,6 +222,26 @@ def _reread_decimal_columns(new_csv: Path, delta_df: pd.DataFrame, columns: List
     return delta_df
 
 
+def _require_storable_decimal_keys(csv_path: Path, schema: Optional[pa.Schema], primary_key: List[str]) -> None:
+    if schema is None or not primary_key:
+        return
+    header = set(pd.read_csv(csv_path, dtype=str, nrows=0).columns)
+    targets = {
+        f.name: f.type for f in schema if pa.types.is_decimal(f.type) and f.name in primary_key and f.name in header
+    }
+    if not targets:
+        return
+    raw = pd.read_csv(csv_path, dtype=str, usecols=list(targets), keep_default_na=False, na_values=[""])
+    for col, target in targets.items():
+        _, invalid = normalise_decimal_values(raw[col].tolist(), target)
+        if invalid:
+            raise RuntimeError(
+                f"incremental: PK column {col!r} holds {len(invalid)} value(s) that cannot be stored as {target}; "
+                f"refusing to publish. Fix the upstream Keboola data quality issue or change sync_strategy "
+                f"to full_refresh."
+            )
+
+
 def _publish_empty(parquet_path: Path, schema: pa.Schema, table_id: str) -> int:
     empty = schema.empty_table().replace_schema_metadata({b"table_id": table_id.encode()})
     with atomic_publish(parquet_path) as tmp_path:
@@ -287,20 +306,14 @@ def extract_incremental(
 
     client = KeboolaClient(token=keboola_token, url=keboola_url)
 
-    exact_decimals = resolve_exact_decimals(table_config)
-
     try:
-        pyarrow_schema = client.get_pyarrow_schema(table_id, **({"exact": True} if exact_decimals else {}))
+        pyarrow_schema = client.get_pyarrow_schema(table_id)
     except Exception as e:
         logger.warning("Schema unavailable for %s: %s", table_id, e)
         pyarrow_schema = None
 
     try:
-        dtypes = (
-            client.get_pandas_dtypes(table_id, **({"pyarrow_schema": pyarrow_schema} if exact_decimals else {}))
-            if pyarrow_schema
-            else {}
-        )
+        dtypes = client.get_pandas_dtypes(table_id, pyarrow_schema=pyarrow_schema) if pyarrow_schema else {}
     except Exception:
         dtypes = {}
 
@@ -337,6 +350,7 @@ def extract_incremental(
                 assert pyarrow_schema is not None
                 rebuilt_rows = _publish_empty(parquet_path, pyarrow_schema, table_id)
             else:
+                _require_storable_decimal_keys(csv_path, pyarrow_schema, primary_key)
                 rebuilt_rows = csv_to_parquet(
                     csv_path=csv_path,
                     parquet_path=parquet_path,
@@ -384,6 +398,7 @@ def extract_incremental(
                 "changed_since_used": changed_since,
             }
         else:
+            _require_storable_decimal_keys(csv_path, pyarrow_schema, primary_key)
             csv_to_parquet(
                 csv_path=csv_path,
                 parquet_path=parquet_path,

@@ -71,7 +71,6 @@ EXCLUDED_FROM_SWEEP = {
     "usage_visible_to_everyone": "decides whether agnes_sessions_everyone exists, which the RBAC tests assert",
     "admin_pause_covers_reads": "changes which rows a paused admin reads, which the RBAC tests assert",
     "access_policy_remote_surfaces": "its surfaces need a policied live BigQuery or Databricks table, and the shared instance has none",
-    "keboola_exact_decimals": "changes the stored type of Keboola numeric columns on the next extraction, which the data tests read",
     "inprocess_llm_runtime": "changes the client every server-side LLM call runs through while the other tests make them",
 }
 

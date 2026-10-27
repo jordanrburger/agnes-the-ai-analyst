@@ -6947,16 +6947,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "default. Off: every workflow surface answers 404. Read on every request."
             ),
         },
-        "keboola_exact_decimals": {
-            "kind": "bool",
-            "default": _flag_default("features", "keboola_exact_decimals", False),
-            "hint": (
-                "Exact Keboola decimals: NUMBER, NUMERIC and DECIMAL columns with a declared precision "
-                "and scale are stored as exact decimals instead of floating-point numbers, for tables "
-                "that are fully re-extracted each sync. OFF by default. Changing it re-extracts each "
-                "Keboola table once. Read on every extraction."
-            ),
-        },
         "desktop_app_download": {
             "kind": "bool",
             "default": _flag_default("features", "desktop_app_download", False),
@@ -9512,6 +9502,10 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("features", "artifact_editor_message_routing"): (
         "it is ignored; the message box in the browser editor is covered by features.artifact_web_editor. "
         "Send null to remove a leftover value."
+    ),
+    ("features", "keboola_exact_decimals"): (
+        "it is ignored; Keboola numeric columns with a declared precision and scale are always stored as exact "
+        "decimals. Send null to remove a leftover value."
     ),
     ("data_source", "bigquery", "enforcement_mode"): (
         "it is ignored; BigQuery enforcement is set on each BigQuery source connection and, per table, "

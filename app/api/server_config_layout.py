@@ -2063,15 +2063,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Pages that explain what Agnes can do and what is new, reached from the Help menu. Off by default.",
         "control": "toggle",
     },
-    "features.keboola_exact_decimals": {
-        "label": "Exact Keboola decimals",
-        "area": "data",
-        "group": "Keboola",
-        "tier": "advanced",
-        "help": "Stores Keboola NUMBER, NUMERIC and DECIMAL columns that declare a precision and scale as exact "
-        "decimals, so long numeric keys keep every digit. Re-extracts each Keboola table once when changed. "
-        "Off by default.",
-    },
     "features.agent_workflows": {
         "label": "Agentic workflows",
         "area": "server",

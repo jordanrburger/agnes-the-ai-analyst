@@ -1,11 +1,16 @@
-### Changed
-- **Exact Keboola decimals now cover incremental tables.** With the
-  `keboola_exact_decimals` switch on, incremental Keboola tables store numeric
-  columns that declare a precision and scale as exact decimals, so 19-digit keys
-  keep every digit through merges. Turning the switch on or off downloads each
-  incremental table in full once on its next sync (`max_history_days` is
-  ignored for that download) and rewrites it with the new column types; if that
-  download fails the previous data stays in place and the next sync tries
-  again. An incremental table whose decimal primary key receives a value that
-  cannot be stored fails the sync instead of merging. Partitioned tables still
-  keep floating-point numbers and log a warning.
+### Fixed
+- **Keboola numeric keys keep every digit.** A Keboola NUMBER, NUMERIC or
+  DECIMAL column whose Storage metadata declares a precision and scale (up to 38
+  digits) is now stored as an exact decimal instead of a floating-point number,
+  so a 19-digit key such as `1234567890123456789` is no longer rounded to
+  `1234567890123456768`. This covers tables downloaded in full and incremental
+  tables. After the upgrade every Keboola table is re-extracted once, and each
+  incremental table is downloaded in full once (`max_history_days` is ignored
+  for that download); if that download fails the previous data stays in place
+  and the next sync tries again. An incremental table whose decimal primary key
+  receives a value that cannot be stored fails the sync instead of publishing
+  it. A column without usable precision metadata keeps its type and the sync
+  logs one warning per table naming it. Exact decimal columns come back as
+  strings in JSON query results, as DECIMAL columns already do. Partitioned
+  tables still keep floating-point numbers and log a warning (follow-up in
+  #5723).
