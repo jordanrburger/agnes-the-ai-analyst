@@ -9994,6 +9994,12 @@ def update_server_config(
         if product_events_patch.get("enabled") is True:
             _product_events_sink.mark_live()
 
+    features_patch = request.sections.get("features")
+    if isinstance(features_patch, dict) and "improvement_review_counts" in features_patch:
+        from app.services.admin_queue_notify import refresh_waiting_counts
+
+        refresh_waiting_counts()
+
     # Audit entry — diff is computed on RAW values then `_diff_dicts`
     # redacts each row whose leaf key matches `_is_secret_key`. Pre-
     # masking the inputs would collapse a secret rotation into "no

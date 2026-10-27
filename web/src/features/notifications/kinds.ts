@@ -213,8 +213,22 @@ export function queueArea(url: string | null | undefined): string {
   return hit ? hit[1] : 'Admin queue'
 }
 
-export function kindLabel(item: { kind: string; target_type?: string | null }): string {
-  return kindStyle(item.kind, item.target_type).label
+export function namedQueueTitle(item: {
+  kind: string
+  target_type?: string | null
+  title?: string
+  body?: string | null
+}): string | null {
+  return isRolledUp(item) && item.body && item.title ? item.title : null
+}
+
+export function kindLabel(item: {
+  kind: string
+  target_type?: string | null
+  title?: string
+  body?: string | null
+}): string {
+  return namedQueueTitle(item) ?? kindStyle(item.kind, item.target_type).label
 }
 
 export function backlogCount(item: { title: string }): number | null {
