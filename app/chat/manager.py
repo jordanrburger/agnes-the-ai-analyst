@@ -6375,6 +6375,10 @@ class ChatManager:
                 env["AGNES_GIT_BROKER"] = "1"
         if not foundation_mcp_enabled():
             env["AGNES_FOUNDATION_MCP"] = "0"
+        from app.chat.tool_search import tool_search_enabled
+
+        if tool_search_enabled():
+            env["AGNES_TOOL_SEARCH"] = "1"
         if is_action_mode_session(session):
             require_enforcing_provider(self._provider)
             validate_action_session(session)

@@ -3963,6 +3963,8 @@ async def _real_agent_loop(
         "BASH_MAX_TIMEOUT_MS": timeout_ms,
         "MCP_TOOL_TIMEOUT": timeout_ms,
     }
+    if os.environ.get("AGNES_TOOL_SEARCH", "").strip() == "1":
+        timeout_env["ENABLE_TOOL_SEARCH"] = "true"
     timeout_stop_failure = asyncio.get_running_loop().create_future()
     options_kwargs: dict = {
         "permission_mode": "bypassPermissions",

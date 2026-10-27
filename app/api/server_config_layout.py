@@ -3883,6 +3883,23 @@ FIELDS: dict[str, _Field] = {
         "unit": "days",
         "help": "Older records are deleted every hour.",
     },
+    "features.chat_tool_search": {
+        "label": "Load chat tools on demand",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Chat sends the AI only the names of most tools and loads a tool's full description when "
+        "it needs it, so each answer starts with less to read. The data tools stay loaded. New chats "
+        "pick it up.",
+        "control": "toggle",
+    },
+    "chat.tool_search_always_load": {
+        "label": "Tools that stay loaded",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Extra tool names chat keeps loaded when tools load on demand, on top of the built-in everyday set.",
+    },
     "features.chat_pdf_conversion": {
         "label": "Convert unreadable uploads to PDF",
         "area": "chat",
@@ -4487,6 +4504,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         {"key": "features.chat_durable_turns", "values": [True]},
     ),
     (("chat.pdf_conversion.",), {"key": "features.chat_pdf_conversion", "values": [True]}),
+    (("chat.tool_search_always_load",), {"key": "features.chat_tool_search", "values": [True]}),
     (
         ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),
         {"key": "features.agent_run_cancel", "values": [True]},
