@@ -2606,6 +2606,8 @@ def test_an_excluded_path_is_skipped_only_while_the_switch_is_on(pg_env, monkeyp
     from connectors.sharepoint.facts_extraction import count_pending_documents
 
     assert count_pending_documents(CONNECTION_ID) == 0
+    _set_exclude_paths([])
+    assert count_pending_documents(CONNECTION_ID) == 1
 
 
 def test_prune_removes_excluded_evidence_and_sweeps_what_it_orphaned(pg_env, monkeypatch):
@@ -2647,6 +2649,27 @@ def test_exclude_globs_treat_brackets_as_literal_text():
     assert path_is_excluded("Acme/[Orbit] Data Room/a.md", ["*/[orbit] data room/*"])
     assert not path_is_excluded("Acme/Notes/a.md", ["*/data room/*"])
     assert glob_to_like("*/50%_off/*") == "%/50\\%\\_off/%"
+
+
+def test_an_excluded_document_in_a_submitted_batch_keeps_its_ledger_entry(monkeypatch):
+    from types import SimpleNamespace
+
+    from connectors.sharepoint.facts_exclusions import EXCLUDED_STATUS, included_files
+
+    monkeypatch.setattr("connectors.sharepoint.facts_exclusions.exclude_paths_enabled", lambda: True)
+    connection = {"config": {"extraction": {"facts": {"exclude_paths": ["*/data room/*"]}}}}
+    docs_state = {"in_batch": {"status": "batch-submitted"}, "done_before": {"status": "done"}}
+    rows = [
+        {"id": "in_batch", "path": "A/Data Room/x.md"},
+        {"id": "done_before", "path": "A/Data Room/y.md"},
+        {"id": "kept", "path": "A/Notes/z.md"},
+    ]
+    report = SimpleNamespace(docs_skipped_excluded=0)
+
+    assert [r["id"] for r in included_files(rows, connection, report, None, docs_state)] == ["kept"]
+    assert report.docs_skipped_excluded == 2
+    assert docs_state["in_batch"]["status"] == "batch-submitted"
+    assert docs_state["done_before"]["status"] == EXCLUDED_STATUS
 
 
 def test_prune_leaves_a_collection_another_connection_shares(pg_env, monkeypatch):

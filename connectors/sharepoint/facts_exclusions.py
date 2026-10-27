@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import functools
-import re
 from collections.abc import Iterable, Iterator, Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -80,10 +78,33 @@ def resolve_exclude_paths(connection: dict[str, Any] | None) -> list[str]:
     return stored_exclude_paths(connection)
 
 
-@functools.lru_cache(maxsize=1024)
-def _glob_regex(pattern: str) -> re.Pattern[str]:
-    parts = [".*" if ch == "*" else "." if ch == "?" else re.escape(ch) for ch in pattern]
-    return re.compile("".join(parts), re.IGNORECASE | re.DOTALL)
+def _segment_at(text: str, segment: str, pos: int) -> bool:
+    return all(ch == "?" or ch == text[pos + i] for i, ch in enumerate(segment))
+
+
+def _find_segment(text: str, segment: str, start: int, stop: int) -> int:
+    for pos in range(start, stop - len(segment) + 1):
+        if _segment_at(text, segment, pos):
+            return pos
+    return -1
+
+
+def glob_match(text: str, pattern: str) -> bool:
+    text, parts = text.lower(), pattern.lower().split("*")
+    head, tail = parts[0], parts[-1]
+    if len(parts) == 1:
+        return len(text) == len(head) and _segment_at(text, head, 0)
+    if len(head) + len(tail) > len(text):
+        return False
+    if not (_segment_at(text, head, 0) and _segment_at(text, tail, len(text) - len(tail))):
+        return False
+    pos, stop = len(head), len(text) - len(tail)
+    for segment in parts[1:-1]:
+        found = _find_segment(text, segment, pos, stop)
+        if found < 0:
+            return False
+        pos = found + len(segment)
+    return True
 
 
 def glob_to_like(pattern: str) -> str:
@@ -103,7 +124,7 @@ def glob_to_like(pattern: str) -> str:
 def path_is_excluded(path: str | None, patterns: Sequence[str]) -> bool:
     if not path or not patterns:
         return False
-    return any(_glob_regex(pattern).fullmatch(path) for pattern in patterns)
+    return any(glob_match(path, pattern) for pattern in patterns)
 
 
 def included_files(
@@ -124,8 +145,8 @@ def included_files(
         if partition is not None and partition[1] > 1 and _partition_of(file_id, partition[1]) != partition[0]:
             continue
         report.docs_skipped_excluded += 1
-        entry = docs_state.get(file_id)
-        if not (isinstance(entry, dict) and entry.get("status") == EXCLUDED_STATUS):
+        status = (docs_state.get(file_id) or {}).get("status")
+        if status not in (EXCLUDED_STATUS, "batch-submitted"):
             docs_state[file_id] = {"status": EXCLUDED_STATUS, "at": datetime.now(UTC).isoformat()}
 
 
@@ -158,6 +179,20 @@ def _count_excluded(conn: Any, params: dict[str, Any]) -> dict[str, int]:
         params,
     ).one()
     return {"files_excluded": int(row[0]), "files_with_claims": int(row[1]), "claims": int(row[2])}
+
+
+def currently_excluded_file_ids(connection: dict[str, Any]) -> set[str]:
+    from src.db_pg import get_engine
+
+    patterns = resolve_exclude_paths(connection)
+    if not patterns:
+        return set()
+    with get_engine().connect() as conn:
+        rows = conn.execute(
+            sa.text(f"SELECT f.id FROM corpus_files f WHERE {_EXCLUDED_WHERE}"),
+            _excluded_params(collection_ids_for(connection), patterns),
+        ).all()
+    return {str(r[0]) for r in rows}
 
 
 def _next_files_with_claims(conn: Any, params: dict[str, Any], limit: int) -> list[str]:
