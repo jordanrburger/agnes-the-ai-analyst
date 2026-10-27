@@ -80,7 +80,8 @@ class WorkflowEventsPgRepository:
         conn.execute(
             sa.text(
                 "INSERT INTO workflow_event_revisions (artifact_id, source, event_key, revision, first_run_id, "
-                "notified_at) SELECT :a, :s, :k, :rev, :run, CURRENT_TIMESTAMP WHERE NOT EXISTS (SELECT 1 FROM "
+                "notified_at) SELECT CAST(:a AS VARCHAR), CAST(:s AS VARCHAR), CAST(:k AS VARCHAR), CAST(:rev AS VARCHAR), "
+                "CAST(:run AS VARCHAR), CURRENT_TIMESTAMP WHERE NOT EXISTS (SELECT 1 FROM "
                 "workflow_event_revisions WHERE artifact_id = :a AND source = :s AND event_key = :k) "
                 "ON CONFLICT DO NOTHING"
             ),
