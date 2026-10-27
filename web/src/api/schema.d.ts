@@ -918,9 +918,7 @@ export interface paths {
          *
          *     ``cost_usd`` prices the window's tokens through the shared read model
          *     (``app.services.usage_stats``), so the figure here is the same one
-         *     /me/activity shows its owner. It is ``null`` — not zero — when it cannot be
-         *     computed: an instance-wide per-model split needs the Postgres-only
-         *     ``usage_turns`` table, and a DuckDB-backed instance has no equivalent.
+         *     /me/activity shows its owner.
          */
         get: operations["adoption_kpis_api_admin_adoption_kpis_get"];
         put?: never;
@@ -984,23 +982,6 @@ export interface paths {
          *     path that could disagree with the card above the table. It is `None` when
          *     the cost cannot be computed — which the UI must render as "unknown", never
          *     as zero.
-         *
-         *     The whole page is priced in ONE read per grain
-         *     (`usage_stats.costs_for_users`). It used to call `cost_usd_for_user` per
-         *     row, and each of those did three reads — one a Python fold over that
-         *     user's entire session list — so a `limit=100` page issued hundreds of
-         *     sequential queries.
-         *
-         *     The bulk path keeps the drill-down's GRAIN as well as its arithmetic: a
-         *     user whose `usage_turns` rows account for exactly the tokens the
-         *     summaries report is priced from the finer turn split, and only a user
-         *     whose ledger does not reconcile falls back to the summaries' single
-         *     `primary_model` per session. Without that the two surfaces would disagree
-         *     for any session spanning two models, which is what the cross-check test
-         *     beside this endpoint exists to catch. The reconciliation is the
-         *     drill-down's, warts and all — it compares aggregates windowed on
-         *     different columns — because making this side stricter on its own is what
-         *     would put the two figures back out of step.
          */
         get: operations["adoption_top_users_api_admin_adoption_top_users_get"];
         put?: never;
@@ -117354,7 +117335,7 @@ export interface operations {
             query?: {
                 limit?: number;
                 offset?: number;
-                /** @description Only sessions started in the last N days */
+                /** @description Only sessions started or ended in the last N calendar days (UTC) */
                 days?: number | null;
             };
             header?: {

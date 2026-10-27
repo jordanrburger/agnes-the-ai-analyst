@@ -118,7 +118,7 @@ def usage_both(seeded_app_both):
 
     repo.upsert_summary(_summary(cli_file, "s-cli", ANALYST_ID, ANALYST_EMAIL, CLI_TOKENS), processor_version=1)
     repo.upsert_summary(
-        _summary(f"{ANALYST_ID}/{chat_file}", f"chat-{CHAT_ID}", ANALYST_ID, ANALYST_EMAIL, CHAT_TOKENS),
+        _summary(f"{ANALYST_ID}/{chat_file}", CHAT_ID, ANALYST_ID, ANALYST_EMAIL, CHAT_TOKENS),
         processor_version=1,
     )
     repo.upsert_summary(
@@ -214,7 +214,7 @@ def test_a_backfill_gap_falls_back_instead_of_underpricing(usage_both, state_bac
         processor_version=1,
     )
     result = usage_stats.token_totals(ANALYST_ID, 30)
-    assert result["tokens_source"] == "summaries"
+    assert result["tokens_source"] == "mixed"
     assert result["input"] == EXPECTED["input"] + CLI_TOKENS["input"]
     assert sum(r["cost_usd"] for r in result["by_model"]) == pytest.approx(result["cost_usd"], abs=USD)
 
