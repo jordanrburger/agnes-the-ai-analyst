@@ -445,3 +445,40 @@ def test_a_person_saying_not_sent_ends_a_keyed_action_for_good(svc):
     assert "a person marked it as not sent" in str(steps["write"]["decision"])
     assert len(_receipts(write["id"])) == 1
     assert _reconcile(write, OWNER, "not_sent")["already_decided"] is True
+
+
+def test_the_lender_gets_a_minimal_notice_with_the_reduced_view_link_and_nobody_else_does(svc, pg_engine):
+    from datetime import UTC, datetime
+
+    from src.workflows import watcher
+
+    artifact_id, root, notify, _, _ = _unknown(svc)
+    _lend(notify, artifact_id)
+    item = {
+        "title": "Engine demo",
+        "outcome": "outcome_unknown",
+        "run_id": root,
+        "artifact_id": artifact_id,
+        "generation": 1,
+        "paused_reason": None,
+        "error": "secret step detail",
+        "run_state": "outcome_unknown",
+    }
+    assert watcher._deliver(OWNER, "b1", [item], {}, [], datetime.now(UTC)) == 2
+
+    def inbox(user):
+        with pg_engine.connect() as conn:
+            return [
+                dict(r)
+                for r in conn.execute(
+                    sa.text("SELECT * FROM notifications WHERE user_id = :u AND kind = 'workflow_watch'"), {"u": user}
+                ).mappings()
+            ]
+
+    mine = inbox(LENDER)
+    assert len(mine) == 1
+    assert mine[0]["url"] == f"/workflows/{artifact_id}?tab=runs&run={root}"
+    assert "secret step detail" not in mine[0]["body"]
+    assert inbox(STRANGER) == [] and inbox(DEPUTY) == []
+    again = watcher._deliver(OWNER, "b1", [item], {}, [], datetime.now(UTC))
+    assert again == 2 and len(inbox(LENDER)) == 1

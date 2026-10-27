@@ -128,6 +128,26 @@ def _recipients(artifact_id: str, owner: str, now: datetime) -> list[str]:
     return people
 
 
+def _lenders(item: dict[str, Any], already: set[str]) -> list[str]:
+    from src.repositories import workflow_engine_repo
+
+    if item["outcome"] != "outcome_unknown":
+        return []
+    found: list[str] = []
+    for invocation in workflow_engine_repo().invocations_for_root(str(item["run_id"])):
+        person = invocation.get("credential_subject_user_id")
+        if (
+            invocation["state"] == "outcome_unknown"
+            and invocation.get("consent_id")
+            and person
+            and person not in already
+            and person not in found
+            and _active_user(person)
+        ):
+            found.append(str(person))
+    return found
+
+
 def _actionable(item: dict[str, Any]) -> bool:
     from src.workflows.errors import SWITCH_OFF_ERROR
 
@@ -431,6 +451,16 @@ def _deliver(
             by_person.setdefault(person, []).append(item)
     budget = (INBOX_BODY_MAX - (PER_NOTICE - 1)) // PER_NOTICE
     sent = 0
+    for item in live:
+        for lender in _lenders(item, set(by_person)):
+            link = f"/workflows/{item['artifact_id']}?tab=runs&run={item['run_id']}"
+            key = f"workflow-watch:{batch_key}:{lender}:lender:{item['run_id']}:{item['generation']}"
+            body = f"{_clip(item['title'], 60)} sent something through your connection and its result is not known. Check it, then say whether it was sent."
+            if not _send(
+                lender, key, "An action needs your answer", body[:INBOX_BODY_MAX], str(item["artifact_id"]), link
+            ):
+                return None
+            sent += 1
     for person, mine in by_person.items():
         for index in range(0, len(mine), PER_NOTICE):
             chunk = mine[index : index + PER_NOTICE]
