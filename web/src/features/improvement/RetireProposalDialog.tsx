@@ -23,10 +23,11 @@ export function RetireProposalDialog({
 }: RetireProposalDialogProps) {
   const [note, setNote] = useState('')
   const reach = describeReach(proposal.shared_with, domains).text
+  const itemTitle = proposal.effects?.retires[0]?.title ?? proposal.title
   return (
     <ConfirmAction
       open={open}
-      title={`Retire “${proposal.title}”?`}
+      title={`Retire “${itemTitle}”?`}
       body={`It stops reaching ${reach}. Its history, evidence and checks stay.`}
       confirmLabel="Retire"
       busyLabel="Retiring…"

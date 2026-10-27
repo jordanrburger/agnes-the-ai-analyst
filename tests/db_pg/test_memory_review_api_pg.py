@@ -2015,7 +2015,9 @@ def test_decisions_state_their_effect_and_leave_a_record(api, monkeypatch):
     loser = api["approve"](("md_finance",))
     resolve = api["propose"](("md_finance",), action="resolve_conflict", target_id=mine, conflicts=(loser,))
     before = c.get(f"/api/memory/proposals/{resolve['id']}", headers=admin).json()["effects"]
-    assert before["retires"] == [{"id": loser, "title": "definition of bench", "active": True}]
+    assert before["retires"] == [
+        {"id": loser, "title": "definition of bench", "active": True, "retired_by_this": False}
+    ]
     assert before["result"] is None
     decided = _decide_as_curator(api, resolve["id"])
     assert decided.json()["proposal"]["effects"]["result"] == {"item_id": mine, "revision": 2}

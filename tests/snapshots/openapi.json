@@ -59159,6 +59159,11 @@
             "description": "The item's id; null when it sits in a domain the reader cannot see.",
             "title": "Id"
           },
+          "retired_by_this": {
+            "description": "Whether this proposal's approval is what retired the item.",
+            "title": "Retired By This",
+            "type": "boolean"
+          },
           "title": {
             "anyOf": [
               {
@@ -59175,7 +59180,8 @@
         "required": [
           "id",
           "title",
-          "active"
+          "active",
+          "retired_by_this"
         ],
         "title": "MemoryRetiredItemOut",
         "type": "object"

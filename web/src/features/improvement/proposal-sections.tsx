@@ -418,7 +418,9 @@ function effectFacts(proposal: Proposal) {
   const effects = proposal.effects
   if (!effects) return []
   const retires =
-    proposal.status === 'applied' ? effects.retires : effects.retires.filter((i) => i.active)
+    proposal.status === 'applied'
+      ? effects.retires.filter((i) => i.retired_by_this)
+      : effects.retires.filter((i) => i.active)
   const result = effects.result
   return [
     ...(retires.length > 0

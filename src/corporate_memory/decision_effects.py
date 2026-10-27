@@ -49,12 +49,15 @@ def _result(row: Mapping[str, Any], revisions: Mapping[str, Mapping[str, Any]]) 
     return None
 
 
-def _retired(item_id: str, item: Mapping[str, Any] | None, sees: Callable[[Sequence[str]], bool]) -> dict[str, Any]:
+def _retired(
+    proposal_id: str, item_id: str, item: Mapping[str, Any] | None, sees: Callable[[Sequence[str]], bool]
+) -> dict[str, Any]:
     visible = item is not None and sees(list(item.get("domain_ids") or []))
     return {
         "id": item_id if visible else None,
         "title": str(item["title"]) if visible and item is not None else None,
         "active": item is not None and item.get("status") == "active",
+        "retired_by_this": item is not None and item.get("retired_by_proposal_id") == proposal_id,
     }
 
 
@@ -74,7 +77,7 @@ def decision_effects(
     for row in relevant:
         moved = moved_to(row)
         out[str(row["id"])] = {
-            "retires": [_retired(i, items.get(i), sees) for i in retired_item_ids(row)],
+            "retires": [_retired(str(row["id"]), i, items.get(i), sees) for i in retired_item_ids(row)],
             "reason": (row.get("payload") or {}).get("reason") if row.get("action") == "retire" else None,
             "result": _result(row, revisions),
             "moved_to_memory": moved is not None,

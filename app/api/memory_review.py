@@ -206,6 +206,7 @@ class MemoryRetiredItemOut(BaseModel):
     id: str | None = Field(description="The item's id; null when it sits in a domain the reader cannot see.")
     title: str | None = Field(description="The item's title; null when it sits in a domain the reader cannot see.")
     active: bool = Field(description="Whether the item is still active, so approving would retire it now.")
+    retired_by_this: bool = Field(description="Whether this proposal's approval is what retired the item.")
 
 
 class MemoryDecisionResultOut(BaseModel):
@@ -1249,13 +1250,18 @@ def _retirement(
 ) -> MemoryRetirementOut | None:
     if row.get("status") == "active" or not decision_effects_on():
         return None
-    proposal_id = row.get("retired_by_proposal_id")
-    hidden = _hidden_proposals(reviewer, [proposal_id])
     return MemoryRetirementOut(
         retired_by_name=names.get(row.get("retired_by") or ""),
         note=row.get("retired_note"),
-        proposal_id=None if proposal_id in hidden else proposal_id,
+        proposal_id=_openable_proposal(row.get("retired_by_proposal_id"), reviewer),
     )
+
+
+def _openable_proposal(proposal_id: str | None, reviewer: _Reviewer) -> str | None:
+    if not proposal_id or proposal_id in _hidden_proposals(reviewer, [proposal_id]):
+        return None
+    proposal = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
+    return proposal_id if proposal is not None and reviewer.sees_proposal(proposal) else None
 
 
 def _open_proposals(item_id: str, reviewer: _Reviewer) -> list[MemoryItemOpenProposalOut]:

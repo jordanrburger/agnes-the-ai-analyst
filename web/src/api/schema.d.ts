@@ -54618,6 +54618,11 @@ export interface components {
              */
             id: string | null;
             /**
+             * Retired By This
+             * @description Whether this proposal's approval is what retired the item.
+             */
+            retired_by_this: boolean;
+            /**
              * Title
              * @description The item's title; null when it sits in a domain the reader cannot see.
              */

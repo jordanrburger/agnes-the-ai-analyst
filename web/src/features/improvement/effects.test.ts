@@ -1,14 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { approvedText, retiresText } from './effects'
+import { itemsRetired, skipsChecks } from './effects'
 import type { ProposalSummary } from './types'
 
 type Effects = NonNullable<ProposalSummary['effects']>
-
-const proposal = (effects: Effects | null, statement = 'Quotas follow the calendar year.') => ({
-  effects,
-  statement,
-  target_kind: 'memory',
-})
 
 const effects = (retires: Effects['retires']): Effects => ({
   retires,
@@ -18,29 +12,29 @@ const effects = (retires: Effects['retires']): Effects => ({
   moved_to: null,
 })
 
+const proposal = (fx: Effects | null) => ({
+  effects: fx,
+  statement: 'Quotas follow the calendar year.',
+  target_kind: 'memory',
+})
+
 describe('decision effects', () => {
-  it('names the active items an approval retires, hiding ones outside the reviewer’s domains', () => {
-    const conflict = proposal(
-      effects([
-        { id: 'mem_1', title: 'Quota attainment period', active: true },
-        { id: null, title: null, active: true },
-        { id: 'mem_2', title: 'Already gone', active: false },
-      ]),
+  it('counts only the items an approval would still retire', () => {
+    const retired = itemsRetired(
+      proposal(
+        effects([
+          { id: 'mem_1', title: 'Quota attainment period', active: true, retired_by_this: false },
+          { id: null, title: null, active: true, retired_by_this: false },
+          { id: 'mem_2', title: 'Already gone', active: false, retired_by_this: false },
+        ]),
+      ),
     )
-    expect(retiresText(conflict)).toBe('“Quota attainment period”, an item outside your domains')
+    expect(retired.map((item) => item.id)).toEqual(['mem_1', null])
   })
 
-  it('says an edited statement was approved without checks, only while effects are on', () => {
-    const edited = { decision: 'approve' as const, statement: 'Quotas follow the fiscal year.' }
-    expect(approvedText(proposal(effects([])), edited)).toBe(
-      'Approved without checks: the item is Not verified.',
-    )
-    expect(approvedText(proposal(null), edited)).toBe('Approved and applied.')
-    expect(
-      approvedText(proposal(effects([])), {
-        decision: 'approve',
-        statement: ' Quotas follow  the calendar year. ',
-      }),
-    ).toBe('Approved and applied.')
+  it('treats only a changed statement as skipping the checks, and only while effects are on', () => {
+    expect(skipsChecks(proposal(effects([])), 'Quotas follow the fiscal year.')).toBe(true)
+    expect(skipsChecks(proposal(effects([])), ' Quotas follow  the calendar year. ')).toBe(false)
+    expect(skipsChecks(proposal(null), 'Quotas follow the fiscal year.')).toBe(false)
   })
 })
