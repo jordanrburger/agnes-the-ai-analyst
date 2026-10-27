@@ -2996,6 +2996,27 @@ SWITCHES: tuple[Switch, ...] = (
             "Live, read on every call."
         ),
     ),
+    Switch(
+        name="facts_exclude_paths",
+        purpose="rollout",
+        issue=5803,
+        introduced="2026-10-27",
+        config_keys=("features", "facts_exclude_paths"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Fact-extraction path exclusions: a SharePoint connection's `exclude_paths` (case-insensitive "
+            "globs, set with `agnes admin sharepoint facts-config --exclude-path`) keeps matching documents "
+            "out of every facts-extraction pass, counted as `docs_skipped_excluded`, and "
+            "`agnes admin sharepoint facts-prune-excluded` removes the claims those documents already "
+            "contributed, then sweeps the nodes and edges left without evidence. Off: the setting is "
+            "refused, ignored if already stored, and the prune route answers 404. Live, read on every call."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

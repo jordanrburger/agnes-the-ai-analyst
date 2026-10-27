@@ -1253,6 +1253,22 @@ facts-extraction pass — chained or standalone — holds the connection's
 facts-pass lock, since that pass upserts the whole ledger payload on its
 own schedule.
 
+**Keeping folders out of the fact graph.** Some folders hold documents
+that are not the organization's own, such as a diligence data room, whose
+customer lists and contracts would otherwise turn into clients, people and
+tools. With the `facts_exclude_paths` switch on, `agnes admin sharepoint
+facts-config <connection_id> --exclude-path '*/data room/*'` (repeatable;
+the list replaces the stored one, `--clear-exclude-paths` removes it) keeps
+every matching document out of fact extraction; the documents stay
+searchable as text. Patterns are globs matched case-insensitively against
+the whole stored path, so `*` crosses folders; on a collection marked
+anonymize that is the anonymized path. Excluded documents are counted as
+`docs_skipped_excluded` in the pass report. A new exclusion does not remove
+what those documents already contributed: `agnes admin sharepoint
+facts-prune-excluded <connection_id> --dry-run` counts it, and the same
+command without `--dry-run` deletes those claims in batches, then removes
+the nodes and edges left without evidence. It can be stopped and run again.
+
 ## Verifying completeness
 
 "Did we really get everything?" is a live Graph Search count compared

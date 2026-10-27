@@ -2553,3 +2553,83 @@ def test_a_multi_partition_pass_sweeps_orphans_only_once_the_last_partition_fini
 
     _run(_ScriptedExtractor([]), concurrency=1, partition=(1, count))
     assert sweep_calls == ["swept"]
+
+
+def _seed_two_documents_one_in_a_data_room() -> None:
+    _seed_collection()
+    _seed_connection()
+    _seed_ontology()
+    _seed_document(file_id="cf_own", doc_id="doc_own", text="The Northwind rollout began in March.", path="Acme/Notes/a.md")
+    _seed_document(
+        file_id="cf_room", doc_id="doc_room", text="Customer list: Contoso renewed in May.", path="Acme/Data Room/b.md"
+    )
+
+
+def _set_exclude_paths(patterns: list[str]) -> None:
+    from src.repositories import source_connections_repo
+
+    source_connections_repo().config_patch(CONNECTION_ID, {"extraction": {"facts": {"exclude_paths": patterns}}})
+
+
+_OWN_NODE = {
+    "id": "engagement:northwind-rollout",
+    "type": "engagement",
+    "attrs": {},
+    "evidence": [{"doc_id": "doc_own", "quote": "rollout began in March"}],
+}
+_ROOM_NODE = {
+    "id": "client:contoso",
+    "type": "client",
+    "attrs": {},
+    "evidence": [{"doc_id": "doc_room", "quote": "Contoso renewed in May"}],
+}
+
+
+def test_an_excluded_path_is_skipped_only_while_the_switch_is_on(pg_env, monkeypatch):
+    _seed_two_documents_one_in_a_data_room()
+    _set_exclude_paths(["*/data room/*"])
+
+    monkeypatch.setattr("connectors.sharepoint.facts_exclusions.exclude_paths_enabled", lambda: False)
+    off = StubExtractor([_stream(_OWN_NODE), _stream(_ROOM_NODE)])
+    assert _run(off)["docs_extracted"] == 2
+
+    from connectors.sharepoint.facts_extraction import save_state
+
+    save_state(CONNECTION_ID, {"version": 1, "docs": {}})
+    monkeypatch.setattr("connectors.sharepoint.facts_exclusions.exclude_paths_enabled", lambda: True)
+    on = StubExtractor([_stream(_OWN_NODE)])
+    report = _run(on)
+    assert report["docs_extracted"] == 1
+    assert report["docs_skipped_excluded"] == 1
+    assert all("Contoso" not in message for message in on.seen)
+
+
+def test_prune_removes_excluded_evidence_and_sweeps_what_it_orphaned(pg_env, monkeypatch):
+    _seed_two_documents_one_in_a_data_room()
+    monkeypatch.setattr("connectors.sharepoint.facts_exclusions.exclude_paths_enabled", lambda: True)
+    assert _run(StubExtractor([_stream(_OWN_NODE), _stream(_ROOM_NODE)]))["docs_extracted"] == 2
+    _set_exclude_paths(["*/DATA ROOM/*"])
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("UPDATE nodes SET created_at = now() - interval '1 day'"))
+
+    from connectors.sharepoint.facts_exclusions import prune_excluded_evidence
+    from src.repositories import source_connections_repo
+
+    connection = source_connections_repo().get(CONNECTION_ID)
+    dry = prune_excluded_evidence(connection, dry_run=True, max_files=10, sweep_limit=100)
+    assert (dry["files_excluded"], dry["files_with_claims"], dry["claims"]) == (1, 1, 1)
+
+    results = []
+    for _ in range(5):
+        results.append(prune_excluded_evidence(connection, dry_run=False, max_files=10, sweep_limit=100))
+        if results[-1]["done"]:
+            break
+    assert results[-1]["done"]
+    assert sum(r["claims_deleted"] for r in results) == 1
+    assert sum(r["nodes_swept"] for r in results) == 1
+
+    with pg_env.connect() as conn:
+        remaining = conn.execute(sa.text("SELECT corpus_file_id FROM claims")).scalars().all()
+        aliases = conn.execute(sa.text("SELECT natural_key FROM node_aliases ORDER BY 1")).scalars().all()
+    assert remaining == ["cf_own"]
+    assert not any("contoso" in key for key in aliases)

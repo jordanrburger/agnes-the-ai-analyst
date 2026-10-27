@@ -102,10 +102,10 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Deque, Dict, List, Optional, Tuple, Union
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.admin_sharepoint import _require_sharepoint_enabled
-from app.auth.access import require_admin
+from app.auth.access import require_admin, require_graph_enabled
 from src.audit_helpers import log_safe
 
 logger = logging.getLogger(__name__)
@@ -863,6 +863,7 @@ _EMPTY_FLEET_FACTS: Dict[str, Any] = {
     "docs_skipped_tabular": None,
     "docs_skipped_no_text": None,
     "docs_skipped_not_indexed": None,
+    "docs_skipped_excluded": None,
     "docs_skipped_garbled_text": None,
     "docs_skipped_too_large_tabular": None,
     "facts_failed": None,
@@ -1027,6 +1028,7 @@ def _fleet_facts(
             out["docs_skipped_tabular"] = final_facts.get("docs_skipped_tabular")
             out["docs_skipped_no_text"] = final_facts.get("docs_skipped_no_text")
             out["docs_skipped_not_indexed"] = final_facts.get("docs_skipped_not_indexed")
+            out["docs_skipped_excluded"] = final_facts.get("docs_skipped_excluded")
             out["docs_skipped_garbled_text"] = final_facts.get("docs_skipped_garbled_text")
             out["docs_skipped_too_large_tabular"] = final_facts.get("docs_skipped_too_large_tabular")
             out["facts_failed"] = final_facts.get("facts_failed")
@@ -2386,6 +2388,7 @@ class FactsConfigPatch(BaseModel):
     #: paid per document and the 0.1x read only on a retried one, so it
     #: pays exactly on a connection whose own retry rate clears 27.8%.
     cache_user_turn: Optional[bool] = None
+    exclude_paths: Optional[List[str]] = None
 
 
 @router.patch("/connections/{connection_id}/extraction/facts-config")
@@ -2510,6 +2513,25 @@ def patch_extraction_facts_config(
                 ),
             )
 
+    exclude_paths_given = "exclude_paths" in body.model_fields_set
+    exclude_paths_value: Optional[List[str]] = None
+    if exclude_paths_given:
+        from connectors.sharepoint.facts_exclusions import exclude_paths_enabled, normalize_exclude_paths
+
+        if not exclude_paths_enabled():
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "facts_exclude_paths_disabled",
+                    "message": "Path exclusions are off on this instance; turn on features.facts_exclude_paths.",
+                },
+            )
+        if body.exclude_paths is not None:
+            try:
+                exclude_paths_value = normalize_exclude_paths(body.exclude_paths)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     from src.repositories import source_connections_repo
 
     repo = source_connections_repo()
@@ -2539,6 +2561,11 @@ def patch_extraction_facts_config(
             facts_cfg.pop("vertex_region", None)
         else:
             facts_cfg["vertex_region"] = body.vertex_region.strip().lower()
+    if exclude_paths_given:
+        if exclude_paths_value:
+            facts_cfg["exclude_paths"] = exclude_paths_value
+        else:
+            facts_cfg.pop("exclude_paths", None)
     if facts_cfg:
         extraction["facts"] = facts_cfg
     else:
@@ -2593,10 +2620,11 @@ def patch_extraction_facts_config(
             "vertex_region": body.vertex_region if vertex_region_given else "(untouched)",
             "vertex_region_resolved": vertex_region_value,
             "vertex_region_source": vertex_region_source,
+            "exclude_paths": len(exclude_paths_value or []) if exclude_paths_given else "(untouched)",
         },
     )
 
-    return {
+    response: Dict[str, Any] = {
         "connection_id": connection_id,
         "retry_mode": {"value": mode, "source": source},
         "transport": {"value": transport_value, "source": transport_source},
@@ -2609,6 +2637,113 @@ def patch_extraction_facts_config(
         "vertex_region": {"value": vertex_region_value, "source": vertex_region_source},
         "cache_user_turn": {"value": cache_user_turn_value, "source": cache_user_turn_source},
     }
+    from connectors.sharepoint.facts_exclusions import exclude_paths_enabled, stored_exclude_paths
+
+    if exclude_paths_enabled():
+        response["exclude_paths"] = stored_exclude_paths(updated)
+    return response
+
+
+class FactsPruneExcludedRequest(BaseModel):
+    """Body for ``POST …/facts/prune-excluded``. ``dry_run`` counts without
+    writing; ``max_files`` bounds how many files' claims one call deletes;
+    ``sweep_limit`` bounds how many orphaned edges and nodes one call
+    removes once no excluded file has claims left."""
+
+    dry_run: bool = False
+    max_files: int = Field(default=2000, ge=1, le=20000)
+    sweep_limit: int = Field(default=20000, ge=1, le=200000)
+
+
+class FactsPruneExcludedResult(BaseModel):
+    """What one ``POST …/facts/prune-excluded`` call found and did. The
+    counts after ``claims`` are absent on a dry run."""
+
+    connection_id: Optional[str] = None
+    dry_run: bool
+    patterns: int
+    files_excluded: int
+    files_with_claims: int
+    claims: int
+    files_pruned: Optional[int] = None
+    claims_deleted: Optional[int] = None
+    files_with_claims_remaining: Optional[int] = None
+    edges_swept: Optional[int] = None
+    nodes_swept: Optional[int] = None
+    sweep_skipped: Optional[bool] = None
+    done: Optional[bool] = None
+
+
+@router.post(
+    "/connections/{connection_id}/facts/prune-excluded",
+    dependencies=[Depends(require_graph_enabled)],
+    response_model=FactsPruneExcludedResult,
+    response_model_exclude_none=True,
+)
+def prune_excluded_facts(
+    connection_id: str,
+    body: Optional[FactsPruneExcludedRequest] = None,
+    user: dict = Depends(require_admin),
+):
+    """Remove the fact-graph evidence of documents this connection's
+    ``exclude_paths`` now keeps out of fact extraction, in bounded chunks.
+
+    Each call deletes the claims of up to ``max_files`` excluded files that
+    still carry claims. Once none are left, each call instead removes up to
+    ``sweep_limit`` edges and nodes left with no evidence, using the same
+    rule and 15-minute grace period as the end-of-pass orphan sweep. Call it
+    repeatedly until ``done`` is true; ``agnes admin sharepoint
+    facts-prune-excluded`` does that loop. ``dry_run`` returns the counts
+    (``files_excluded``, ``files_with_claims``, ``claims``) and writes
+    nothing.
+
+    ``404`` when the ``facts_exclude_paths`` switch is off or the connection
+    is unknown; ``409 facts_exclude_paths_empty`` when the connection has no
+    ``exclude_paths``.
+    """
+    from connectors.sharepoint.facts_exclusions import (
+        exclude_paths_enabled,
+        prune_excluded_evidence,
+        resolve_exclude_paths,
+    )
+
+    if not exclude_paths_enabled():
+        raise HTTPException(status_code=404, detail="Not found")
+    connection = _sharepoint_connection_or_404(connection_id)
+    if not resolve_exclude_paths(connection):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "facts_exclude_paths_empty",
+                "message": "This connection has no exclude_paths; set them with facts-config first.",
+            },
+        )
+    options = body or FactsPruneExcludedRequest()
+    result = prune_excluded_evidence(
+        connection, dry_run=options.dry_run, max_files=options.max_files, sweep_limit=options.sweep_limit
+    )
+    log_safe(
+        user_id=user.get("id"),
+        action="sharepoint_connection.facts_prune_excluded",
+        resource=f"source_connection:{connection_id}",
+        params={
+            key: result.get(key)
+            for key in (
+                "dry_run",
+                "patterns",
+                "files_excluded",
+                "files_with_claims",
+                "claims",
+                "files_pruned",
+                "claims_deleted",
+                "edges_swept",
+                "nodes_swept",
+                "done",
+            )
+        },
+        result="success",
+    )
+    return result
 
 
 class CrawlConfigPatch(BaseModel):
