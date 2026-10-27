@@ -5,6 +5,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any
 
 from .anthropic_provider import MAX_RETRIES, AnthropicExtractor, _strict_json_schema
@@ -133,6 +134,14 @@ class PydanticAIExtractor(AnthropicExtractor):
                     raise
                 raise mapped from exc
             tokens = ledger_usage(outcome.usage)
+            self._add_usage(
+                SimpleNamespace(
+                    input_tokens=tokens["input_tokens"],
+                    output_tokens=tokens["output_tokens"],
+                    cache_read_input_tokens=tokens["cache_read_tokens"],
+                    cache_creation_input_tokens=tokens["cache_creation_tokens"],
+                )
+            )
             trace.set_tokens(
                 tokens["input_tokens"],
                 tokens["output_tokens"],
