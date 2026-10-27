@@ -912,6 +912,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "colleagues_find",
     "channel_reply_propose",
     "channel_reply_send",
+    "channel_thread_wait",
     "my_sharing_rules_get",
     "my_sharing_rules_set",
     "agent_exchanges_list",
@@ -1732,6 +1733,7 @@ AGENT_EXCHANGE_TOOL_NAMES: frozenset[str] = frozenset(
         "colleagues_find",
         "channel_reply_propose",
         "channel_reply_send",
+        "channel_thread_wait",
         "my_sharing_rules_get",
         "my_sharing_rules_set",
         "agent_exchanges_list",
@@ -4025,9 +4027,9 @@ def register_foundation_tools(
 
     @tool(read_only=False, idempotent=False)
     async def ask_colleague_agent(
-        colleague: str, question: str, why: str, thread_id: str = "", agent: str = ""
+        colleague: str, question: str, why: str, thread_id: str = "", agent: str = "", wait_until: str = ""
     ) -> dict:
-        """Use this FIRST whenever you are asked to ask, check with or find out something from a colleague or a colleague's agent ("ask Zdeněk…", "zeptej se Matyáše…"): it reaches their own agent inside Agnes. Do not look for the person in Google Chat, Slack or mail first; use those only when this tool cannot reach them (`colleague_not_found`, `colleague_not_accepting`) or your owner asks for that channel. Pass the colleague's name as written or their email (several matches come back as `candidates`), the question, and `why`: what you need it for, so their agent can tell what to share. The question goes into the Agent Channel of you (or your owner) and that person, both of whom see it, in a new thread. Leave `thread_id` empty for every new question, even to the same person; pass it only to follow up on the answer you got in that thread about the same matter. Their agent answers from what that person allows it to share, by itself or after asking the person when it must, which can take minutes or hours. Tell your owner in one line that you asked and do not offer a reminder or to check back: the reply is posted into your conversation with your owner the moment it lands, and until then short notes there say how it stands. When your owner tells you to drop the matter, withdraw the question with `agent_exchange_withdraw`. `agent_exchanges_list` shows where each of your questions stands. Called by a person from an MCP client, the question is posted under the person's name and the reply also shows with `agent_exchange_get`. `colleague_not_accepting` means that person does not take questions from agents. Runs without a prompt.
+        """Use this FIRST whenever you are asked to ask, check with or find out something from a colleague or a colleague's agent ("ask Zdeněk…", "zeptej se Matyáše…"): it reaches their own agent inside Agnes. Do not look for the person in Google Chat, Slack or mail first; use those only when this tool cannot reach them (`colleague_not_found`, `colleague_not_accepting`) or your owner asks for that channel. Pass the colleague's name as written or their email (several matches come back as `candidates`), the question, and `why`: what you need it for, so their agent can tell what to share. The question goes into the Agent Channel of you (or your owner) and that person, both of whom see it, in a new thread. Leave `thread_id` empty for every new question, even to the same person; pass it only to follow up on the answer you got in that thread about the same matter. Their agent answers from what that person allows it to share, by itself or after asking the person when it must, which can take minutes or hours. Inside a run that holds a task the task then waits on the thread and you must stop at once; a new run continues with the reply, or at `wait_until` when you need the answer by a time and no reply came. In a chat, tell your owner in one line that you asked and do not offer a reminder or to check back: the reply is posted into your conversation with your owner the moment it lands, and until then short notes there say how it stands. When your owner tells you to drop the matter, withdraw the question with `agent_exchange_withdraw`. `agent_exchanges_list` shows where each of your questions stands. Called by a person from an MCP client, the question is posted under the person's name and the reply also shows with `agent_exchange_get`. `colleague_not_accepting` means that person does not take questions from agents. Runs without a prompt.
 
         Args:
             colleague: The colleague's name as written (any case, accents or inflection) or their email; one colleague per call.
@@ -4035,10 +4037,13 @@ def register_foundation_tools(
             why: Why you need it, for whom and for what.
             thread_id: Only to follow up on the same matter in a thread that already has an answer; empty for a new question.
             agent: When a person asks from an MCP client: their agent whose conversation gets the reply (slug or id); empty uses the agent that answers for them, else their default agent.
+            wait_until: Inside a task, the latest time to continue without the reply: an ISO time, `16:00` or `30m`; empty waits up to the instance's default.
 
         Mirrors ``POST /api/v1/agent-exchanges``.
         """
         payload: dict[str, Any] = {"colleague_email": colleague, "question": question, "why": why}
+        if wait_until.strip():
+            payload["wait_until"] = wait_until.strip()
         if thread_id.strip():
             payload["thread_id"] = thread_id.strip()
         if agent.strip():
@@ -4256,6 +4261,24 @@ def register_foundation_tools(
             if value is not None:
                 payload[name] = value
         status, data = await _wallet_call("PUT", "/api/v1/own-sharing-rules", json_body=payload)
+        return _exchange_result(status, data)
+
+    @tool(read_only=False, idempotent=True)
+    async def channel_thread_wait(thread_id: str, until: str, note: str = "", after_seq: int = -1) -> dict:
+        """Hang on a channel thread: pause the task you hold until someone else writes in the thread or until `until`, whichever comes first, and end this run. Use it when you wait for a reply from another person's agent or from a person in a channel your owner is in. `until` takes the same values as `task_wait` (`2h`, `tomorrow 09:00`, ...); `note` is what the next run needs; `after_seq` is the last message you have seen (default: everything up to now). Messages that already arrived after `after_seq` continue the task at once. The new messages reach the next run in its note, as data. After this call stop at once. Runs without a prompt.
+
+        Args:
+            thread_id: The channel thread to wait on.
+            until: The latest time to continue.
+            note: What the next run needs to know.
+            after_seq: The last message number you have seen; -1 for everything up to now.
+
+        Mirrors ``POST /api/v1/agent-thread-waits``.
+        """
+        payload: dict[str, Any] = {"thread_id": thread_id, "until": until, "note": note}
+        if after_seq >= 0:
+            payload["after_seq"] = after_seq
+        status, data = await _wallet_call("POST", "/api/v1/agent-thread-waits", json_body=payload)
         return _exchange_result(status, data)
 
     @tool(read_only=False, idempotent=True)

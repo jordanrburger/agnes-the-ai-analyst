@@ -4633,6 +4633,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "autonomous_agent": {
+        "task_wait_max_days": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Longest an agent task may wait for a reply from another person's agent or for work it handed off, in days. Read on every call.",
+        },
         "task_max_attempts": {
             "kind": "int",
             "default": 3,
@@ -4710,6 +4715,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 20,
             "hint": "Handoffs one agent may start in 24 hours. Read on every call.",
+        },
+        "wait_hours": {
+            "kind": "int",
+            "default": 12,
+            "hint": "Hours a task that handed work off waits for the result before it continues without it. Read on every call.",
         },
     },
     "chat_channels": {

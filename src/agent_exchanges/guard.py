@@ -15,6 +15,8 @@ ALLOWED_TOOLS = frozenset(
     {
         "channel_reply_propose",
         "channel_reply_send",
+        "channel_thread_wait",
+        "task_wait",
         "task_continue",
         "agent_task_list",
         "my_sharing_rules_get",
@@ -25,7 +27,8 @@ _ALLOWED_POST_PATHS = (
     re.compile(r"^/api/query(/[A-Za-z0-9_-]+)?$"),
     re.compile(r"^/api/v1/agents/[^/]+/delegate$"),
     re.compile(r"^/api/v1/agent-exchanges/(propose|send)$"),
-    re.compile(r"^/api/v1/agent-tasks/continue$"),
+    re.compile(r"^/api/v1/agent-thread-waits$"),
+    re.compile(r"^/api/v1/agent-tasks/(wait|continue)$"),
 )
 _CACHE_SECONDS = 20.0
 _cache: dict[str, tuple[float, bool]] = {}

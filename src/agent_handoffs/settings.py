@@ -5,8 +5,10 @@ from typing import Any
 SWITCH = "agent_handoffs"
 DISABLED_CODE = "agent_handoffs_disabled"
 SUBJECT_PREFIX = "handoff:"
+WAIT_SUBJECT_PREFIX = "handoff-wait:"
 DEFAULT_MAX_OPEN = 3
 DEFAULT_MAX_PER_DAY = 20
+DEFAULT_WAIT_HOURS = 12
 
 
 def enabled() -> bool:
@@ -38,6 +40,10 @@ def max_open() -> int:
 
 def max_per_day() -> int:
     return _setting("max_per_day", DEFAULT_MAX_PER_DAY)
+
+
+def wait_hours() -> int:
+    return _setting("wait_hours", DEFAULT_WAIT_HOURS)
 
 
 def is_handoff_subject(subject_id: str | None) -> bool:

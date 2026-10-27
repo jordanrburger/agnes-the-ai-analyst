@@ -4244,6 +4244,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Handoffs one agent may start in 24 hours.",
     },
+    "agent_handoffs.wait_hours": {
+        "label": "Hours a task waits for handed-off work",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Hours a task that handed work off waits for the result before it continues without it.",
+    },
     "chat_channels.max_members": {
         "label": "People per channel",
         "area": "server",
@@ -4292,6 +4299,13 @@ FIELDS: dict[str, _Field] = {
         "group": "AI",
         "tier": "advanced",
         "help": "Besides the main conversation a person can keep topics with an agent, and the agent can post into a topic. Needs agent conversations. Off by default.",
+    },
+    "autonomous_agent.task_wait_max_days": {
+        "label": "Days an agent task may wait",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Longest an agent task may wait for a reply from another person's agent or for work it handed off.",
     },
     "autonomous_agent.task_max_attempts": {
         "label": "Attempts per agent task",

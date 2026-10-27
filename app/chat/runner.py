@@ -580,6 +580,7 @@ _POSTING_TOOLS = frozenset(
         "agent_schedule_propose",
         "channel_reply_propose",
         "channel_reply_send",
+        "channel_thread_wait",
     )
 )
 

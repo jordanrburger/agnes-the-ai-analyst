@@ -17,6 +17,7 @@ GOAL_MAX_CHARS = 4000
 CONTEXT_MAX_CHARS = 4000
 LABEL_MAX_CHARS = 110
 DELIVERY_BATCH = 50
+RESULT_NOTE_CHARS = 6000
 INTERACTIVE_TRIGGERS = frozenset({"chat", "manual"})
 
 
@@ -201,9 +202,37 @@ def _parent_session(conn: Any, *, owner: dict[str, Any], agent_id: str, session_
     return str(target)
 
 
+def _hold_unattended(opened: dict[str, Any], caller_user_id: str, handoff_id: str, label: str) -> dict[str, Any] | None:
+    from src.agent_tasks.commands import continue_task
+
+    link = opened.get("link")
+    task = opened.get("task")
+    if link is not None and link.get("yielded_at") is None and task is not None:
+        return task
+    if link is not None:
+        return None
+    view = continue_task(
+        run_id=str(opened["run"]["id"]),
+        caller_user_id=caller_user_id,
+        subject_id=f"{settings.WAIT_SUBJECT_PREFIX}{handoff_id}",
+        label=label,
+    )
+    if not view.get("bound"):
+        return None
+    return _held_task(str(opened["run"]["id"]))
+
+
+def _held_task(run_id: str) -> dict[str, Any] | None:
+    from src.repositories import agent_tasks_pg as store
+
+    with _engine().connect() as conn:
+        link = store.task_run_on(conn, run_id)
+        return store.get_on(conn, link["task_id"]) if link is not None else None
+
+
 def hand_off(*, session_id: str, caller_user_id: str, agent_ref: str, goal: str, context: str = "") -> dict[str, Any]:
     require_enabled()
-    from src.agent_tasks.commands import _conversations, kick_sweep
+    from src.agent_tasks.commands import _conversations, kick_sweep, wait_task
     from src.repositories import agent_tasks_pg as store
     from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX
     from src.repositories.agent_handoffs_pg import AgentHandoffsPgRepository
@@ -243,7 +272,10 @@ def hand_off(*, session_id: str, caller_user_id: str, agent_ref: str, goal: str,
     to_name = agent_label(target)
     from_name = agent_label(from_agent)
     label = _short(f"{to_name}: {goal_text}", LABEL_MAX_CHARS)
-    parent_hint = session_id if origin == "chat" else None
+    waiting_task = None
+    if origin == "unattended" and opened is not None:
+        waiting_task = _hold_unattended(opened, caller_user_id, handoff_id, f"Waiting for {label}")
+    parent_hint = str(waiting_task["topic_session_id"]) if waiting_task else (session_id if origin == "chat" else None)
     now = _now()
     with _engine().begin() as conn:
         parent = _parent_session(conn, owner=owner, agent_id=str(from_agent["id"]), session_id=parent_hint)
@@ -283,7 +315,7 @@ def hand_off(*, session_id: str, caller_user_id: str, agent_ref: str, goal: str,
             context=context_text,
             parent_session_id=parent,
             from_run_id=str(run["id"]) if run else None,
-            from_task_id=None,
+            from_task_id=str(waiting_task["id"]) if waiting_task else None,
             to_task_id=str(task["id"]),
             topic_session_id=parent,
         )
@@ -297,6 +329,7 @@ def hand_off(*, session_id: str, caller_user_id: str, agent_ref: str, goal: str,
             "to_agent_id": target["id"],
             "to_task_id": task["id"],
             "origin": origin,
+            "waiting_task_id": waiting_task["id"] if waiting_task else None,
         },
     )
     result: dict[str, Any] = {
@@ -305,6 +338,19 @@ def hand_off(*, session_id: str, caller_user_id: str, agent_ref: str, goal: str,
         "agent": to_name,
         "session_id": parent,
     }
+    if waiting_task is not None and run is not None:
+        wait_task(
+            run_id=str(run["id"]),
+            caller_user_id=caller_user_id,
+            until=f"{settings.wait_hours()}h",
+            note=f"Waiting for {to_name}, which I handed this to: {goal_text}",
+        )
+        result["waiting"] = True
+        result["message"] = (
+            f"Handed to {to_name}. Your task now waits for its result; stop now and take no further action in this "
+            "run. A new run continues with the result."
+        )
+        return result
     result["waiting"] = False
     where = (
         "this conversation"
@@ -332,12 +378,14 @@ def result_post_text(task: dict[str, Any], content: str) -> str:
 def deliver_finished(now: datetime | None = None) -> int:
     if not settings.enabled():
         return 0
-    from src.agent_tasks.commands import _conversations
+    from src.agent_tasks.commands import _conversations, kick_sweep
+    from src.repositories import agent_tasks_pg as store
     from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX, TopicClosed
     from src.repositories.agent_handoffs_pg import AgentHandoffsPgRepository
 
     when = now or _now()
     delivered: list[dict[str, Any]] = []
+    kick = False
     with _engine().begin() as conn:
         for row in AgentHandoffsPgRepository.finished_on(conn, limit=DELIVERY_BATCH):
             try:
@@ -345,8 +393,16 @@ def deliver_finished(now: datetime | None = None) -> int:
                     to_name = agent_label(_agent(row["to_agent_id"]))
                     goal = _short(row["goal"], 200)
                     state = "done" if row["task_state"] == "done" else row["task_state"]
+                    reason = str(row.get("task_end_code") or state)
+                    if state == "done":
+                        note = prompts.RESULT_NOTE.format(
+                            to_agent=to_name,
+                            goal=prompts.quoted(goal),
+                            result=prompts.quoted(str(row.get("result_text") or "")[:RESULT_NOTE_CHARS]),
+                        )
+                    else:
+                        note = prompts.FAILED_NOTE.format(to_agent=to_name, goal=prompts.quoted(goal), reason=reason)
                     if state != "done" and row.get("parent_session_id"):
-                        reason = str(row.get("task_end_code") or state)
                         try:
                             with conn.begin_nested():
                                 _conversations().lock_thread_on(conn, row["parent_session_id"])
@@ -364,6 +420,9 @@ def deliver_finished(now: datetime | None = None) -> int:
                                 )
                         except TopicClosed:
                             logger.info("agent handoff: topic of %s is closed, failure not posted", row["id"])
+                    if row.get("from_task_id"):
+                        resumed = store.append_note_and_resume_on(conn, str(row["from_task_id"]), note, now=when)
+                        kick = kick or resumed == "queued"
                     AgentHandoffsPgRepository.update_on(
                         conn,
                         row["id"],
@@ -379,8 +438,10 @@ def deliver_finished(now: datetime | None = None) -> int:
             str(row["owner_user_id"]),
             "agent.handoff.deliver",
             f"agent:{row['from_agent_id']}",
-            {"handoff_id": row["id"], "state": row["state"]},
+            {"handoff_id": row["id"], "state": row["state"], "resumed_task_id": row.get("from_task_id")},
         )
+    if kick:
+        kick_sweep()
     return len(delivered)
 
 

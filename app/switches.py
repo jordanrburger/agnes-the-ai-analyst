@@ -2281,7 +2281,8 @@ SWITCHES: tuple[Switch, ...] = (
             "asker, and only reads: the broker refuses its writes. Every reply waits for the owner's OK unless the "
             "owner chose `approval: when_needed`; the owner answers in the card or by telling the agent "
             "(`agent_exchange_reply`). The asker gets the reply in its owner's conversation and short status notes "
-            "meanwhile. Limits in `agent_exchanges.*`. Needs `chat_channels` and `autonomous_agent`. Off (the "
+            "meanwhile; a run that holds a task sleeps on the thread (`channel_thread_wait`) and wakes when someone "
+            "else writes. Limits in `agent_exchanges.*`. Needs `chat_channels` and `autonomous_agent`. Off (the "
             "default): the routes answer 404 `agent_exchanges_disabled` and the tools are hidden. Postgres only. "
             "Read on every request."
         ),
@@ -2302,7 +2303,7 @@ SWITCHES: tuple[Switch, ...] = (
             "Background handoffs between one person's own agents: an agent hands work to another agent of the same "
             "owner with `hand_off_to_agent` (`POST /api/v1/agent-handoffs`) and carries on. The other agent works on "
             "it as a task, as the owner, and its result is posted into the conversation where the work was handed "
-            "off. Only the owner can hand work off (`403 handoff_owner_only`); handed-off work cannot be handed on "
+            "off; a handing run that holds a task waits and continues with the result. Only the owner can hand work off (`403 handoff_owner_only`); handed-off work cannot be handed on "
             "(`409 handoff_depth_exceeded`); limits in `agent_handoffs.*` and the agents' token budgets. Needs "
             "`autonomous_agent`. Off (the default): the routes answer 404 `agent_handoffs_disabled` and the tools "
             "are hidden. Postgres only. Read on every request."

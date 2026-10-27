@@ -38,7 +38,7 @@ def require_asking_principal(request: Request, user: Any = Depends(get_current_u
     try:
         return require_posting_session(request, user)
     except HTTPException as exc:
-        detail = exc.detail if isinstance(exc.detail, dict) else {}
+        detail: dict[str, Any] = exc.detail if isinstance(exc.detail, dict) else {}
         if detail.get("code") != "post_requires_agent_session":
             raise
     person = require_human_credential(request, user)
@@ -89,6 +89,7 @@ class ExchangeAskBody(BaseModel):
     why: str = Field(min_length=1, max_length=2000)
     thread_id: str = Field(default="", max_length=100)
     agent: str | None = Field(default=None, max_length=200)
+    wait_until: str = Field(default="", max_length=64)
 
 
 class ExchangeAskOut(BaseModel):
@@ -127,6 +128,29 @@ class SendOut(BaseModel):
     status: Literal["sent"]
     exchange_id: str
     message: str
+
+
+class ThreadWaitBody(BaseModel):
+    thread_id: str = Field(min_length=1, max_length=100)
+    until: str = Field(min_length=1, max_length=100)
+    note: str = Field(default="", max_length=4000)
+    after_seq: int | None = Field(default=None, ge=0)
+
+
+class ThreadWaitOut(BaseModel):
+    task_id: str
+    until: str
+    until_local: str
+    timezone: str
+    note: str
+    resumed_at_once: bool = False
+    state: str
+    replayed: bool
+    message: str
+    thread_id: str
+    arrived: int = Field(
+        description="Messages that already arrived after `after_seq`; the task then continues at once."
+    )
 
 
 class ColleagueOut(BaseModel):
@@ -287,7 +311,7 @@ def put_own_sharing_rules(
 def ask_colleague_agent(
     body: ExchangeAskBody, principal: tuple[str | None, str, str] = Depends(require_asking_principal)
 ) -> dict:
-    """Ask another person's agent a question (`colleague_email` takes their email or their name as written, such as "Zdeněk" or "Matyáše"; `409 colleague_ambiguous` lists `candidates`): from a live session of the asking agent's owner, or as a person with your own sign-in or personal access token (the CLI, an MCP client). From an agent session the question and `why` are posted under the agent's name; as a person they are posted under your own name, and the reply reaches your conversation with `agent` (a slug or id of your agent; default the agent that answers for you, else your default agent). Either way they go into the Agent Channel of the two people (created on first use, both are members), in a new thread or in `thread_id`. The other person's answering agent answers as its own owner within their Sharing Rules, by itself or, when it must or its owner chose `approval: always`, only after its owner answers ok. The reply is posted into the owner's conversation with the agent the moment it lands, and until then a short note there says how it stands, first after `agent_exchanges.checkin_minutes`, then less often. `404 colleague_not_found|thread_not_found`, `409 colleague_not_accepting|colleague_agent_unavailable|exchange_pending_in_thread|exchange_thread_limit|exchange_from_answer_run`, `403 colleague_not_accepting_from_you|exchange_owner_only`, `429 exchange_daily_limit|colleague_agent_budget_exhausted`, `422 question_required|why_required|colleague_is_you`."""
+    """Ask another person's agent a question (`colleague_email` takes their email or their name as written, such as "Zdeněk" or "Matyáše"; `409 colleague_ambiguous` lists `candidates`): from a live session of the asking agent's owner, or as a person with your own sign-in or personal access token (the CLI, an MCP client). From an agent session the question and `why` are posted under the agent's name; as a person they are posted under your own name, and the reply reaches your conversation with `agent` (a slug or id of your agent; default the agent that answers for you, else your default agent). Either way they go into the Agent Channel of the two people (created on first use, both are members), in a new thread or in `thread_id`. The other person's answering agent answers as its own owner within their Sharing Rules, by itself or, when it must or its owner chose `approval: always`, only after its owner answers ok. From a run that holds a task the task waits on the thread and this run must stop (`waiting: true`), until the reply or `wait_until` (an ISO time or `16:00`, `30m`), whichever comes first, else `agent_exchanges.wait_days`; otherwise the reply is posted into the owner's conversation with the agent the moment it lands, and until then a short note there says how it stands, first after `agent_exchanges.checkin_minutes`, then less often. `404 colleague_not_found|thread_not_found`, `409 colleague_not_accepting|colleague_agent_unavailable|exchange_pending_in_thread|exchange_thread_limit|exchange_from_answer_run`, `403 colleague_not_accepting_from_you|exchange_owner_only`, `429 exchange_daily_limit|colleague_agent_budget_exhausted`, `422 question_required|why_required|colleague_is_you`."""
     session_id, caller_user_id, _email = principal
     try:
         return service.ask(
@@ -298,6 +322,7 @@ def ask_colleague_agent(
             why=body.why,
             thread_id=body.thread_id,
             agent_ref=body.agent,
+            wait_until=body.wait_until,
         )
     except TaskRefusal as exc:
         raise _refuse(exc) from exc
@@ -402,6 +427,25 @@ def propose_reply(body: ProposeBody, principal: tuple[str, str, str] = Depends(r
             reasoning=body.reasoning,
             decision=body.decision,
             options=body.options,
+        )
+    except TaskRefusal as exc:
+        raise _refuse(exc) from exc
+
+
+@router.post("/agent-thread-waits", response_model=ThreadWaitOut)
+def wait_on_thread(
+    body: ThreadWaitBody, principal: tuple[str, str, str] = Depends(require_posting_session)
+) -> dict[str, Any]:
+    """Pause the task this run holds until `until` or until someone else writes in the channel thread, whichever comes first, and end this run. Messages that already arrived after `after_seq` resume it at once. The owner must be a member of the thread's channel (`404 thread_not_found`); `409 wait_requires_task`, `422 until_*` as for `task_wait`."""
+    session_id, caller_user_id, _email = principal
+    try:
+        return service.thread_wait(
+            session_id=session_id,
+            caller_user_id=caller_user_id,
+            thread_id=body.thread_id,
+            until=body.until,
+            note=body.note,
+            after_seq=body.after_seq,
         )
     except TaskRefusal as exc:
         raise _refuse(exc) from exc

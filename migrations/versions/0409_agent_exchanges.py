@@ -20,6 +20,13 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
+    op.execute("ALTER TABLE agent_tasks ADD COLUMN IF NOT EXISTS resume_note TEXT")
+    op.execute("ALTER TABLE agent_task_runs DROP CONSTRAINT IF EXISTS ck_agent_task_runs_yield")
+    op.create_check_constraint(
+        "ck_agent_task_runs_yield",
+        "agent_task_runs",
+        "yield_kind IS NULL OR yield_kind IN ('ask', 'deliver', 'wait')",
+    )
     op.add_column("chat_channel_messages", sa.Column("agent_id", sa.String(), nullable=True))
     op.create_table(
         "agent_exchange_policies",
@@ -139,6 +146,14 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("UPDATE agent_task_runs SET yield_kind = 'deliver' WHERE yield_kind = 'wait'")
+    op.drop_constraint("ck_agent_task_runs_yield", "agent_task_runs", type_="check")
+    op.create_check_constraint(
+        "ck_agent_task_runs_yield",
+        "agent_task_runs",
+        "yield_kind IS NULL OR yield_kind IN ('ask', 'deliver')",
+    )
+    op.execute("ALTER TABLE agent_tasks DROP COLUMN IF EXISTS resume_note")
     op.drop_index("ix_agent_handoffs_working", table_name="agent_handoffs")
     op.drop_index("ix_agent_handoffs_owner", table_name="agent_handoffs")
     op.drop_index("ix_agent_handoffs_from_agent", table_name="agent_handoffs")

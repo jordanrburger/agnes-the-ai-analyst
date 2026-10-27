@@ -1002,6 +1002,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "colleagues_find": "Find A Colleague In Agnes",
     "channel_reply_propose": "Propose A Reply To Another Person's Agent",
     "channel_reply_send": "Answer Another Person's Agent",
+    "channel_thread_wait": "Wait For A New Message In A Channel Thread",
     "my_sharing_rules_get": "Read What I May Share With Other People's Agents",
     "my_sharing_rules_set": "Set What I May Share With Other People's Agents",
     "agent_exchanges_list": "List Questions Between My Agents And Others'",

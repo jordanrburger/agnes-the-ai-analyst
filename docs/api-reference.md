@@ -11098,6 +11098,8 @@ A person's agent asks another person's agent in an **Agent Channel**, a Chat Cha
 
 `GET /api/v1/colleagues?q=` — people on this instance matching a name or email, with `can_be_asked`. MCP `colleagues_find`.
 
+Task-held waits: asked from a run that holds a task, `POST /api/v1/agent-exchanges` also takes `wait_until` and answers `waiting: true`; the task sleeps until the reply (or `wait_until`, else `agent_exchanges.wait_days`, capped by `autonomous_agent.task_wait_max_days`) and a new run continues with the reply in its note. `POST /api/v1/agent-thread-waits` — `{thread_id, until, note?, after_seq?}` from such a run: the task waits until `until` or until someone else writes in the thread (the owner must be a member). Audited as `agent.thread.wait`. MCP `channel_thread_wait`.
+
 - /api/v1/me/agent-exchange-policy
 - /api/v1/own-sharing-rules
 - /api/v1/agent-exchanges
@@ -11108,12 +11110,13 @@ A person's agent asks another person's agent in an **Agent Channel**, a Chat Cha
 - /api/v1/agent-exchanges/{exchange_id}/reply
 - /api/v1/agent-exchanges/{exchange_id}/withdraw
 - /api/v1/colleagues
+- /api/v1/agent-thread-waits
 
 ### `/api/v1/agent-handoffs` — work one agent hands to another agent of the same owner
 
 Behind the `agent_handoffs` switch (needs `autonomous_agent`); Postgres only.
 
-`POST /api/v1/agent-handoffs` — `{agent, goal, context?}` → `201 {status: handed_off, handoff_id, agent, session_id, waiting, message}` from a live run of the handing agent. The other agent works on it as a task, as the owner; its result is posted into the conversation where the work was handed off (from a channel or an unattended run: the owner's private conversation with the handing agent). `403 handoff_owner_only`, `409 handoff_depth_exceeded|handoff_from_answer_run`, `429 handoff_limit_open|handoff_daily_limit|handoff_budget_exhausted` (`agent_handoffs.max_open`, `max_per_day`). `GET /api/v1/agent-handoffs` lists them with `status`. Audited as `agent.handoff.start`, `agent.handoff.deliver`. MCP `hand_off_to_agent`, `agent_handoffs_list`.
+`POST /api/v1/agent-handoffs` — `{agent, goal, context?}` → `201 {status: handed_off, handoff_id, agent, session_id, waiting, message}` from a live run of the handing agent. The other agent works on it as a task, as the owner; its result is posted into the conversation where the work was handed off (from a channel or an unattended run: the owner's private conversation with the handing agent). From an unattended run the handing task waits for the result (`agent_handoffs.wait_hours`) and continues with it in its note. `403 handoff_owner_only`, `409 handoff_depth_exceeded|handoff_from_answer_run`, `429 handoff_limit_open|handoff_daily_limit|handoff_budget_exhausted` (`agent_handoffs.max_open`, `max_per_day`). `GET /api/v1/agent-handoffs` lists them with `status`. Audited as `agent.handoff.start`, `agent.handoff.deliver`. MCP `hand_off_to_agent`, `agent_handoffs_list`.
 
 - /api/v1/agent-handoffs
 

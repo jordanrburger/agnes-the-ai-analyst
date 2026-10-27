@@ -3038,6 +3038,7 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agent-exchanges/send": _AGENT_EXCHANGE_RUN_REASON,
     "/api/v1/agent-exchanges/{exchange_id}/reply": _AGENT_EXCHANGE_RUN_REASON,
     "/api/v1/agent-handoffs": _AGENT_EXCHANGE_RUN_REASON,
+    "/api/v1/agent-thread-waits": _AGENT_EXCHANGE_RUN_REASON,
     "/api/v1/colleagues": _AGENT_EXCHANGE_RUN_REASON,
     "/api/v1/own-sharing-rules": _AGENT_EXCHANGE_RUN_REASON,
     "/api/v1/me/agent-exchange-policy": _EXCHANGE_POLICY_REASON,

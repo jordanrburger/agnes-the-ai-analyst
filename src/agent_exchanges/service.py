@@ -464,8 +464,16 @@ def _open_answer_task(
     with _tasks_engine().begin() as conn:
         lock_agent_shared_on(conn, agent_id)
         store.lock_agent_tasks_on(conn, agent_id)
-        if store.open_for_subject_on(conn, agent_id, subject) is not None:
-            raise TaskRefusal(409, "exchange_pending_in_thread")
+        existing = store.open_for_subject_on(conn, agent_id, subject)
+        if existing is not None:
+            note = prompts.FOLLOW_UP_NOTE.format(
+                asker=person_label(asker),
+                question=prompts.quoted(exchange["question"]),
+                why=prompts.quoted(exchange["why"]),
+            )
+            state = store.append_note_and_resume_on(conn, existing["id"], note, now=now)
+            kick = state == "queued"
+            task_id = str(existing["id"])
         else:
             main = _conversations().ensure_main_on(
                 conn, session_id=new_thread_session_id(), user_email=str(colleague["email"]), agent_id=agent_id
@@ -489,15 +497,51 @@ def _open_answer_task(
     return task_id
 
 
-def _watch_reply(*, agent: dict[str, Any], owner_user_id: str, thread: dict[str, Any], after_seq: int) -> None:
+def _hold_asker(
+    opened: dict[str, Any] | None,
+    *,
+    caller_user_id: str,
+    agent: dict[str, Any],
+    owner_user_id: str,
+    thread: dict[str, Any],
+    after_seq: int,
+    note: str,
+    deadline: datetime | None = None,
+) -> dict[str, Any] | None:
+    from src.agent_tasks.commands import wait_task
+
+    expires = _now() + timedelta(days=settings.wait_days())
+    if deadline is not None and deadline < expires:
+        expires = deadline
+    if opened is None or opened.get("link") is None or opened["link"].get("yielded_at") is not None:
+        _repo().add_watch(
+            thread_id=thread["id"],
+            agent_id=str(agent["id"]),
+            owner_user_id=owner_user_id,
+            task_id=None,
+            after_seq=after_seq,
+            expires_at=expires,
+        )
+        return None
     _repo().add_watch(
         thread_id=thread["id"],
         agent_id=str(agent["id"]),
         owner_user_id=owner_user_id,
-        task_id=None,
+        task_id=str(opened["link"]["task_id"]),
         after_seq=after_seq,
-        expires_at=_now() + timedelta(days=settings.wait_days()),
+        expires_at=expires,
     )
+    until = expires.isoformat() if deadline is not None else f"{settings.wait_days()}d"
+    return wait_task(run_id=str(opened["run"]["id"]), caller_user_id=caller_user_id, until=until, note=note)
+
+
+def _deadline(wait_until: str, owner_user_id: str) -> datetime | None:
+    if not str(wait_until or "").strip():
+        return None
+    from src.agent_tasks.when import parse_until, user_timezone
+    from src.agent_tasks.working_days import zone_of
+
+    return parse_until(wait_until, zone_of(user_timezone(owner_user_id)), _now())
 
 
 class ColleagueAmbiguous(TaskRefusal):
@@ -652,6 +696,7 @@ def ask(
     why: str,
     thread_id: str = "",
     agent_ref: str | None = None,
+    wait_until: str = "",
 ) -> dict[str, Any]:
     require_enabled()
     from app.auth.run_identity import agent_run_block
@@ -670,6 +715,7 @@ def ask(
     asker = _user(caller_user_id if in_person else agent.get("owner_user_id"))
     if asker is None or asker.get("active") is False:
         raise TaskRefusal(403, "agent_owner_deactivated")
+    deadline = _deadline(wait_until, str(asker["id"]))
     colleague = users_repo().get_by_email_ci(str(colleague_email or "").strip())
     if colleague is None or colleague.get("active") is False:
         colleague = resolve_colleague(colleague_email)
@@ -775,7 +821,21 @@ def ask(
         "answering_agent": agent_label(answering),
         "thread_title": str(thread.get("title") or ""),
     }
-    _watch_reply(agent=agent, owner_user_id=str(asker["id"]), thread=thread, after_seq=int(message["seq"]))
+    note = (
+        f"I asked {person_label(colleague)}'s agent in our Agent Channel, thread '{thread['title']}' "
+        f"(thread_id {thread['id']}): {question_text} The reply arrives in this note when "
+        f"{first_name(colleague)}'s agent answers; then continue the work."
+    )
+    receipt = _hold_asker(
+        opened,
+        caller_user_id=caller_user_id,
+        agent=agent,
+        owner_user_id=str(asker["id"]),
+        thread=thread,
+        after_seq=int(message["seq"]),
+        note=note,
+        deadline=deadline,
+    )
     who = first_name(colleague)
     how = (
         f"{who}'s agent answers itself, or asks {who} first when it must"
@@ -789,6 +849,12 @@ def ask(
             f"Asked. {how}. The reply appears in the Agent Channel thread and in your conversation with "
             f"{agent_label(agent)} as soon as it lands, with a short note there on how it stands after {first_note} "
             f"minutes if it has not; `agnes agent exchange show {exchange['id']}` shows it too."
+        )
+    elif receipt is not None:
+        result["waiting"] = True
+        result["message"] = (
+            f"Asked. {how}. Your task now waits on the thread; stop now and take no further action in this run. "
+            "A new run continues with the reply."
         )
     else:
         result["waiting"] = False
@@ -1276,6 +1342,69 @@ def _finish_task_on(conn: Any, task_id: str, *, now: datetime) -> None:
     )
 
 
+def thread_wait(
+    *, session_id: str, caller_user_id: str, thread_id: str, until: str, note: str, after_seq: int | None = None
+) -> dict[str, Any]:
+    require_enabled()
+    from src.agent_tasks.commands import wait_task
+    from src.agent_tasks.when import parse_until, user_timezone
+    from src.agent_tasks.working_days import zone_of
+
+    _session, agent = _session_agent(session_id)
+    _require_acts_for(agent, caller_user_id)
+    opened = _open_run(session_id)
+    if opened is None or opened.get("link") is None:
+        raise TaskRefusal(409, "wait_requires_task")
+    owner_id = str(opened["run"]["owner_user_id"])
+    channels = _channels()
+    thread = channels.get_thread(str(thread_id or "").strip())
+    if thread is None or channels.get_member(thread["channel_id"], owner_id) is None:
+        raise TaskRefusal(404, "thread_not_found")
+    member = channels.get_member(thread["channel_id"], owner_id) or {}
+    if member.get("left_at") is not None:
+        raise TaskRefusal(404, "thread_not_found")
+    seen = int(after_seq) if after_seq is not None and after_seq >= 0 else int(thread["message_seq"])
+    arrived = [
+        _reply_note(thread, m)
+        for m in channels.list_messages(thread["id"], after_seq=seen, limit=20)
+        if str(m.get("agent_id") or "") != str(agent["id"]) and str(m.get("author_user_id") or "") != owner_id
+    ]
+    zone = zone_of(user_timezone(owner_id))
+    expires = parse_until(until, zone, _now())
+    _repo().add_watch(
+        thread_id=thread["id"],
+        agent_id=str(agent["id"]),
+        owner_user_id=owner_id,
+        task_id=str(opened["link"]["task_id"]),
+        after_seq=max(seen, int(thread["message_seq"])),
+        expires_at=expires,
+    )
+    receipt = wait_task(
+        run_id=str(opened["run"]["id"]),
+        caller_user_id=caller_user_id,
+        until=until,
+        note=note,
+        arrived_extra=arrived,
+    )
+    _audit(
+        caller_user_id,
+        "agent.thread.wait",
+        f"agent:{agent['id']}",
+        {"thread_id": thread["id"], "arrived": len(arrived)},
+    )
+    return {**receipt, "thread_id": thread["id"], "arrived": len(arrived)}
+
+
+def _reply_note(thread: dict[str, Any], message: dict[str, Any]) -> str:
+    return prompts.REPLY_NOTE.format(
+        title=thread.get("title") or "",
+        thread_id=thread["id"],
+        seq=message.get("seq"),
+        author=_message_author(message),
+        body=prompts.quoted(str(message.get("body") or "")[:NOTE_BODY_CHARS]),
+    )
+
+
 def _quiet(thread_id: str, message: dict[str, Any]) -> None:
     try:
         channels = _channels()
@@ -1340,7 +1469,9 @@ def fire_watches(
 ) -> int:
     if not settings.enabled():
         return 0
+    from src.agent_tasks.commands import kick_sweep
     from src.repositories import agent_exchanges_pg
+    from src.repositories import agent_tasks_pg as store
 
     thread = _channels().get_thread(thread_id)
     if thread is None:
@@ -1348,7 +1479,9 @@ def fire_watches(
     seq = int(message.get("seq") or 0)
     now = _now()
     deliveries: list[dict[str, Any]] = []
+    kick = False
     fired = 0
+    note = _reply_note(thread, message)
     with _tasks_engine().begin() as conn:
         for watch in agent_exchanges_pg.AgentExchangesPgRepository.open_watches_on(conn, thread_id, now=now):
             if seq <= int(watch["after_seq"]):
@@ -1357,7 +1490,11 @@ def fire_watches(
                 continue
             if writer_user_id and str(writer_user_id) == str(watch["owner_user_id"]):
                 continue
-            deliveries.append(watch)
+            if watch["task_id"]:
+                state = store.append_note_and_resume_on(conn, str(watch["task_id"]), note, now=now)
+                kick = kick or state == "queued"
+            else:
+                deliveries.append(watch)
             agent_exchanges_pg.AgentExchangesPgRepository.fire_watch_on(conn, watch["id"], now=now)
             fired += 1
     for watch in deliveries:
@@ -1365,6 +1502,8 @@ def fire_watches(
             _deliver_to_conversation(watch, thread, message)
         except Exception:
             logger.warning("agent exchange: delivering reply to %s failed", watch["owner_user_id"], exc_info=True)
+    if kick:
+        kick_sweep()
     return fired
 
 
@@ -1804,9 +1943,18 @@ def _withdraw(row: dict[str, Any], owner_id: str, *, actor_user_id: str, via: st
             )
             questions._mirror(conn, task, f"exchange_withdrawn:{row['id']}", mirror)
             _finish_task_on(conn, str(task["id"]), now=now)
+        note = "Your owner withdrew this question, so no answer will come; continue without it."
+        kick = False
         for watch in exchanges.open_watches_on(conn, str(locked["thread_id"]), now=now):
-            if str(watch["agent_id"]) == str(locked["asker_agent_id"]):
-                exchanges.fire_watch_on(conn, watch["id"], now=now)
+            if str(watch["agent_id"]) != str(locked["asker_agent_id"]):
+                continue
+            if watch["task_id"]:
+                kick = store.append_note_and_resume_on(conn, str(watch["task_id"]), note, now=now) == "queued" or kick
+            exchanges.fire_watch_on(conn, watch["id"], now=now)
+    if kick:
+        from src.agent_tasks.commands import kick_sweep
+
+        kick_sweep()
     if locked.get("approval_question_id"):
         questions._resolve_question_notice(str(locked["approval_question_id"]), "Withdrawn")
     asker_lang = person_language(owner_id)

@@ -27358,7 +27358,7 @@ export interface paths {
         put?: never;
         /**
          * Ask Colleague Agent
-         * @description Ask another person's agent a question (`colleague_email` takes their email or their name as written, such as "Zdeněk" or "Matyáše"; `409 colleague_ambiguous` lists `candidates`): from a live session of the asking agent's owner, or as a person with your own sign-in or personal access token (the CLI, an MCP client). From an agent session the question and `why` are posted under the agent's name; as a person they are posted under your own name, and the reply reaches your conversation with `agent` (a slug or id of your agent; default the agent that answers for you, else your default agent). Either way they go into the Agent Channel of the two people (created on first use, both are members), in a new thread or in `thread_id`. The other person's answering agent answers as its own owner within their Sharing Rules, by itself or, when it must or its owner chose `approval: always`, only after its owner answers ok. The reply is posted into the owner's conversation with the agent the moment it lands, and until then a short note there says how it stands, first after `agent_exchanges.checkin_minutes`, then less often. `404 colleague_not_found|thread_not_found`, `409 colleague_not_accepting|colleague_agent_unavailable|exchange_pending_in_thread|exchange_thread_limit|exchange_from_answer_run`, `403 colleague_not_accepting_from_you|exchange_owner_only`, `429 exchange_daily_limit|colleague_agent_budget_exhausted`, `422 question_required|why_required|colleague_is_you`.
+         * @description Ask another person's agent a question (`colleague_email` takes their email or their name as written, such as "Zdeněk" or "Matyáše"; `409 colleague_ambiguous` lists `candidates`): from a live session of the asking agent's owner, or as a person with your own sign-in or personal access token (the CLI, an MCP client). From an agent session the question and `why` are posted under the agent's name; as a person they are posted under your own name, and the reply reaches your conversation with `agent` (a slug or id of your agent; default the agent that answers for you, else your default agent). Either way they go into the Agent Channel of the two people (created on first use, both are members), in a new thread or in `thread_id`. The other person's answering agent answers as its own owner within their Sharing Rules, by itself or, when it must or its owner chose `approval: always`, only after its owner answers ok. From a run that holds a task the task waits on the thread and this run must stop (`waiting: true`), until the reply or `wait_until` (an ISO time or `16:00`, `30m`), whichever comes first, else `agent_exchanges.wait_days`; otherwise the reply is posted into the owner's conversation with the agent the moment it lands, and until then a short note there says how it stands, first after `agent_exchanges.checkin_minutes`, then less often. `404 colleague_not_found|thread_not_found`, `409 colleague_not_accepting|colleague_agent_unavailable|exchange_pending_in_thread|exchange_thread_limit|exchange_from_answer_run`, `403 colleague_not_accepting_from_you|exchange_owner_only`, `429 exchange_daily_limit|colleague_agent_budget_exhausted`, `422 question_required|why_required|colleague_is_you`.
          */
         post: operations["ask_colleague_agent_api_v1_agent_exchanges_post"];
         delete?: never;
@@ -27936,6 +27936,26 @@ export interface paths {
          *     change.
          */
         post: operations["update_agent_template_from_agent_api_v1_agent_templates__template_id__update_from_agent_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-thread-waits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Wait On Thread
+         * @description Pause the task this run holds until `until` or until someone else writes in the channel thread, whichever comes first, and end this run. Messages that already arrived after `after_seq` resume it at once. The owner must be a member of the thread's channel (`404 thread_not_found`); `409 wait_requires_task`, `422 until_*` as for `task_wait`.
+         */
+        post: operations["wait_on_thread_api_v1_agent_thread_waits_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -47791,6 +47811,11 @@ export interface components {
              * @default
              */
             thread_id: string;
+            /**
+             * Wait Until
+             * @default
+             */
+            wait_until: string;
             /** Why */
             why: string;
         };
@@ -66978,6 +67003,51 @@ export interface components {
             title?: string | null;
             /** Unread */
             unread: boolean;
+        };
+        /** ThreadWaitBody */
+        ThreadWaitBody: {
+            /** After Seq */
+            after_seq?: number | null;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /** Thread Id */
+            thread_id: string;
+            /** Until */
+            until: string;
+        };
+        /** ThreadWaitOut */
+        ThreadWaitOut: {
+            /**
+             * Arrived
+             * @description Messages that already arrived after `after_seq`; the task then continues at once.
+             */
+            arrived: number;
+            /** Message */
+            message: string;
+            /** Note */
+            note: string;
+            /** Replayed */
+            replayed: boolean;
+            /**
+             * Resumed At Once
+             * @default false
+             */
+            resumed_at_once: boolean;
+            /** State */
+            state: string;
+            /** Task Id */
+            task_id: string;
+            /** Thread Id */
+            thread_id: string;
+            /** Timezone */
+            timezone: string;
+            /** Until */
+            until: string;
+            /** Until Local */
+            until_local: string;
         };
         /** TileCandidate */
         TileCandidate: {
@@ -128284,6 +128354,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentTemplateItem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    wait_on_thread_api_v1_agent_thread_waits_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ThreadWaitBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadWaitOut"];
                 };
             };
             /** @description Not authenticated */

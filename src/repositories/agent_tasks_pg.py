@@ -14,7 +14,7 @@ ALL_STATES = (*OPEN_STATES, *TERMINAL_STATES)
 
 _COLUMNS = (
     "id, agent_id, owner_user_id, subject_id, subject_label, topic_session_id, state, origin_prompt, failures, "
-    "dispatch_generation, next_attempt_at, result_message_id, end_code, created_at, updated_at, finished_at"
+    "dispatch_generation, next_attempt_at, resume_note, result_message_id, end_code, created_at, updated_at, finished_at"
 )
 _RUN_COLUMNS = "run_id, task_id, generation, bound_at, yielded_at, yield_kind, yield_receipt"
 _ACTIVE_RUN_STATUSES = "('queued', 'running')"
@@ -233,6 +233,29 @@ def finish_on(
                 conn, "agent_question", "agent_question", withdrawn, resolution="Withdrawn"
             )
     return finished
+
+
+def hold_on(conn: Connection, task_id: str, *, until: datetime, note: str, now: datetime) -> bool:
+    res = conn.execute(
+        sa.text(
+            "UPDATE agent_tasks SET state = 'queued', next_attempt_at = :until, resume_note = :note, updated_at = :now "
+            "WHERE id = :id AND state = 'running'"
+        ),
+        {"until": until, "note": note or None, "now": now, "id": task_id},
+    )
+    return bool(res.rowcount)
+
+
+def append_note_and_resume_on(conn: Connection, task_id: str, text: str, *, now: datetime) -> str | None:
+    row = conn.execute(
+        sa.text(
+            "UPDATE agent_tasks SET resume_note = left(concat_ws(E'\\n', resume_note, CAST(:text AS TEXT)), 4000), "
+            "next_attempt_at = CASE WHEN state = 'queued' THEN :now ELSE next_attempt_at END, updated_at = :now "
+            "WHERE id = :id AND state IN ('queued', 'running') RETURNING state"
+        ),
+        {"text": text, "now": now, "id": task_id},
+    ).first()
+    return None if row is None else str(row[0])
 
 
 def set_waiting_on(conn: Connection, task_id: str, *, now: datetime) -> bool:

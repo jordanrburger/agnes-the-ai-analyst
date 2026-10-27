@@ -1022,6 +1022,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A person changed whether and on which terms other people's agents may ask their agent.",
     ),
+    "agent.thread.wait": AuditEvent(
+        "agent.thread.wait",
+        "mutation",
+        "A running unattended agent paused its task until someone writes in a channel thread or a later time.",
+    ),
     "agent.handoff.start": AuditEvent(
         "agent.handoff.start",
         "mutation",

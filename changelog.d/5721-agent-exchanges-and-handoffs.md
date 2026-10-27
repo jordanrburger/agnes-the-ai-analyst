@@ -5,7 +5,9 @@
   who set Sharing Rules can be asked. Their agent prepares the answer with its own owner's access and only reads; every
   reply waits for the owner's OK in a decision brief in their language with one-click answers, unless the owner lets
   the agent answer alone. The asker gets the reply in its conversation and short status notes meanwhile, and can
-  withdraw the question. With the `agent_handoffs` switch on, `hand_off_to_agent` (`POST /api/v1/agent-handoffs`) gives
-  work to another agent of the same owner and posts its result back into the same conversation. Both switches are off
+  withdraw the question. Work running as a task waits on the thread (`channel_thread_wait`) and continues when the
+  reply arrives. With the `agent_handoffs` switch on, `hand_off_to_agent` (`POST /api/v1/agent-handoffs`) gives
+  work to another agent of the same owner and posts its result back into the same conversation; a handing task waits
+  for the result and continues with it. Both switches are off
   by default and need Postgres. See the user docs *When your agent asks someone else's agent* and *When your agent
   hands work to another of your agents*.
