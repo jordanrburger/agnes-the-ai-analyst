@@ -1126,22 +1126,18 @@ def test_an_ordinary_session_refusal_is_never_recorded_as_a_step_refusal(session
     assert noted == []
 
 
-def test_the_latch_is_written_only_for_a_step_session_and_only_when_a_run_is_open(sessions, monkeypatch):
+def test_the_latch_is_written_by_session_only_for_a_step_session(sessions, monkeypatch):
     latched: list[tuple] = []
-    runs = {"chat1": "run1"}
-    repo = types.SimpleNamespace(
-        open_run_id_for_session=runs.get, latch_step_refusal=lambda rid, refusal: latched.append((rid, refusal))
-    )
+    repo = types.SimpleNamespace(latch_step_refusal=lambda sid, refusal: latched.append((sid, refusal)))
     monkeypatch.setattr("src.repositories.agent_runs_repo", lambda: repo)
     sessions["chat1"] = _session()
     sessions["plain"] = _session(profile=None, session_id="plain")
-    runs["plain"] = "run2"
     agent_claims.note_step_refusal("plain", "x", "t")
     agent_claims.note_step_refusal("missing", "x", "t")
     agent_claims.note_step_refusal(None, "x", "t")
     assert latched == []
     agent_claims.note_step_refusal("chat1", "tool_not_in_policy", "t1")
-    assert latched == [("run1", {"code": "tool_not_in_policy", "tool": "t1"})]
+    assert latched == [("chat1", {"code": "tool_not_in_policy", "tool": "t1"})]
 
 
 def test_a_failing_latch_write_never_breaks_the_refusal_itself(sessions, monkeypatch):
@@ -1244,3 +1240,29 @@ def test_the_broker_records_a_paused_agent_and_a_scope_mismatch_for_a_step(sessi
     with pytest.raises(HTTPException):
         broker._require_scope(row, "mcp")
     assert [code for _, code, _ in noted] == ["agent_paused", "ticket_scope_mismatch"]
+
+
+def test_listing_tools_never_latches_a_refusal(sessions, state, monkeypatch, noted):
+    sessions["chat1"] = _session()
+    authority = _authority(is_admin=True)
+    monkeypatch.setattr("src.wallet.access_classify.is_purchased_source", lambda source_id: False)
+    monkeypatch.setattr(mcp_policy, "agent_tool_policy", lambda agent_id: {"linear_issues": {}})
+    state["workflow_paused"] = True
+    rows = [{"tool_id": "linear_issues"}]
+    assert mcp_policy.filter_by_agent_tool_policy(rows, authority) == []
+    verdict = mcp_policy.passthrough_access_verdict({"tool_id": "unrelated", "mutating": False}, authority)
+    assert verdict is not None
+    assert noted == []
+
+
+def test_one_refusal_is_recorded_once_through_the_shared_gate(sessions, state, monkeypatch, noted):
+    sessions["chat1"] = _session()
+    monkeypatch.setattr(mcp_policy, "agent_tool_policy", lambda agent_id: {"linear_issues": {}})
+    monkeypatch.setattr(mcp_policy, "connection_scope_ids", lambda authority: None)
+    monkeypatch.setattr(mcp_policy, "check_mutating", lambda *a, **kw: None)
+    monkeypatch.setattr(mcp_policy, "mcp_source_is_visible_to", lambda *a, **kw: True)
+    monkeypatch.setattr("src.wallet.access_classify.is_purchased_source", lambda source_id: False)
+    authority = _authority(is_admin=True)
+    with pytest.raises(mcp_policy.ToolNotInActionPolicy):
+        mcp_policy._enforce_access_gates({"tool_id": "unrelated", "mutating": False}, authority)
+    assert noted == [("chat1", "tool_not_in_policy", "unrelated")]

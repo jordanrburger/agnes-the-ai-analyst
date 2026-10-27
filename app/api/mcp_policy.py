@@ -36,9 +36,11 @@ import re
 import threading
 import time
 from collections import deque
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 from app.instance_config import get_public_url
@@ -501,7 +503,8 @@ def _enforce_access_gates(tool: Dict[str, Any], authority: CallerAuthority, *, i
     try:
         _run_access_gates(tool, authority, include_mutating=include_mutating)
     except (GrantDenied, MutatingNotAllowed) as exc:
-        note_denial(authority, tool, type(exc).__name__)
+        if not getattr(exc, "step_recorded", False):
+            note_denial(authority, tool, type(exc).__name__)
         raise
 
 
@@ -589,8 +592,20 @@ def authority_policy(
     return agent_tool_policy(authority.agent_id), None
 
 
+_record_denials: ContextVar[bool] = ContextVar("record_step_denials", default=True)
+
+
+@contextmanager
+def discovery_only() -> Iterator[None]:
+    token = _record_denials.set(False)
+    try:
+        yield
+    finally:
+        _record_denials.reset(token)
+
+
 def note_denial(authority: CallerAuthority, tool: Dict[str, Any], code: str) -> None:
-    if authority.action_mode and authority.session_id:
+    if _record_denials.get() and authority.action_mode and authority.session_id:
         from src.workflows.agent_claims import note_step_refusal
 
         note_step_refusal(authority.session_id, code, str(tool.get("tool_id") or "") or None)
@@ -598,6 +613,7 @@ def note_denial(authority: CallerAuthority, tool: Dict[str, Any], code: str) -> 
 
 def _refused(authority: CallerAuthority, tool: Dict[str, Any], code: str, exc: GrantDenied) -> GrantDenied:
     note_denial(authority, tool, code)
+    exc.step_recorded = True  # type: ignore[attr-defined]
     return exc
 
 
@@ -638,7 +654,8 @@ def filter_by_agent_tool_policy(rows: List[Dict[str, Any]], authority: CallerAut
     if not authority.agent_id:
         return rows
     try:
-        policy, _step = authority_policy(authority)
+        with discovery_only():
+            policy, _step = authority_policy(authority)
     except (ActionPolicyUnavailable, ToolNotInActionPolicy):
         return []
     if policy is None:
@@ -1059,7 +1076,8 @@ def passthrough_access_verdict(
     tool: Dict[str, Any], authority: CallerAuthority, *, include_mutating: bool = True
 ) -> Optional[Refusal]:
     try:
-        _enforce_access_gates(tool, authority, include_mutating=include_mutating)
+        with discovery_only():
+            _enforce_access_gates(tool, authority, include_mutating=include_mutating)
     except ConnectionNotInScope as exc:
         return Refusal("not_in_scope", exc)
     except SourceNotGranted as exc:
@@ -1098,7 +1116,8 @@ def passthrough_forward_verdict(
     except SourceUrlRefused as exc:
         return Refusal("source_url_refused", exc)
     try:
-        forward_user_id = enforce_personal_sign_in(tool, source, authority)
+        with discovery_only():
+            forward_user_id = enforce_personal_sign_in(tool, source, authority)
     except OwnerLoginNotLent as exc:
         return Refusal("owner_only", exc)
     except SignInUnavailable as exc:

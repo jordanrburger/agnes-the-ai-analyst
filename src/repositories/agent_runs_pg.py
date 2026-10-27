@@ -985,7 +985,7 @@ class AgentRunsPgRepository:
             )
         return bool(res.rowcount)
 
-    def latch_step_refusal(self, id: str, refusal: dict[str, Any]) -> bool:
+    def latch_step_refusal(self, session_id: str, refusal: dict[str, Any]) -> bool:
         with self._engine.begin() as conn:
             res = conn.execute(
                 sa.text(
@@ -997,13 +997,13 @@ class AgentRunsPgRepository:
                          ELSE jsonb_build_object('value', CAST(outcome_json AS JSONB))
                        END) || jsonb_build_object('step_refusal', CAST(:refusal AS JSONB))
                       AS JSON)
-                    WHERE id = :id
+                    WHERE session_id = :sid
                       AND (outcome_json IS NULL
                            OR jsonb_typeof(CAST(outcome_json AS JSONB)) <> 'object'
                            OR (CAST(outcome_json AS JSONB) -> 'step_refusal') IS NULL)
                     """
                 ),
-                {"id": id, "refusal": json.dumps(refusal)},
+                {"sid": session_id, "refusal": json.dumps(refusal)},
             )
         return bool(res.rowcount)
 

@@ -182,10 +182,7 @@ def note_step_refusal(session_id: str | None, code: str, tool: str | None = None
             return
         from src.repositories import agent_runs_repo
 
-        repo = agent_runs_repo()
-        run_id = repo.open_run_id_for_session(session_id)
-        if run_id:
-            repo.latch_step_refusal(run_id, {"code": code, "tool": tool})
+        agent_runs_repo().latch_step_refusal(session_id, {"code": code, "tool": tool})
     except Exception:
         logger.warning("workflow step: a refused tool call could not be recorded", exc_info=True)
 
