@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0405_workflow_watcher"
+  ],
+  "stamp": "0406_mcp_source_instructions"
+}

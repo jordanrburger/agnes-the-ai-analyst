@@ -6,7 +6,8 @@
     "0401_open_counts_for_every_item",
     "0402_marketplace_manifest_dir",
     "0403_agent_workflows",
-    "0404_workflows_updated_at_index"
+    "0404_workflows_updated_at_index",
+    "0405_workflow_watcher"
   ],
-  "stamp": "0405_mcp_source_instructions"
+  "stamp": "0406_mcp_source_instructions"
 }
