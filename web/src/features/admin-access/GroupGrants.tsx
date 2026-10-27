@@ -1,4 +1,5 @@
 import { ToggleGroup } from '@keboola/design'
+import { useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 import {
   ConfirmAction,
@@ -14,6 +15,7 @@ import {
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import type { AccessApi, AccessOverview, OverviewGroup } from './api'
+import { curatedDomainName, warnUnreachedCuration } from './curationWarning'
 import { notRequirable, pickerKinds, unavailableFor, type GroupGrant } from './groups'
 import { groupName, isTiered, kindGlyph, resourceKey } from './model'
 
@@ -170,6 +172,7 @@ export function GrantPicker({
   refresh: () => Promise<unknown>
   onClose: () => void
 }) {
+  const navigate = useNavigate()
   const [tier, setTier] = useState<GrantTier>('available')
   const name = groupName(group)
   const search = async (type: string, term: string): Promise<PickerItem[]> =>
@@ -234,6 +237,11 @@ export function GrantPicker({
             `${name} now gets ${what}. The grants are saved, but ${result.follow_up_failed.length === 1 ? '1 follow-up step' : `${result.follow_up_failed.length} follow-up steps`} did not finish; members pick them up on their next sync.${note}`,
           )
         else toast.success(`${name} now gets ${what}.${note}`)
+        warnUnreachedCuration(
+          result.created,
+          (id) => curatedDomainName(chosen.find((item) => item.id === id)?.name),
+          (href) => void navigate({ href }),
+        )
         setTier('available')
       }}
       onDismiss={onClose}

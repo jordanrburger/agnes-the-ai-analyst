@@ -41,7 +41,7 @@ function truncate(text: string, max: number): string {
 
 const VERDICT_LABELS: Record<string, string> = {
   approved: 'Approved',
-  overridden: 'Published by override',
+  overridden: 'Approved by override',
   blocked_inline: 'Blocked by checks',
   blocked_llm: 'Blocked by review',
   review_error: 'Review failed',
@@ -49,6 +49,10 @@ const VERDICT_LABELS: Record<string, string> = {
   pending_llm: 'In review',
   unpublished: 'Unpublished',
   deleted: 'Deleted',
+}
+
+function keptPrivate(d: StoreSubmissionDetailResponse): boolean {
+  return d.entity_visibility_status === 'hidden'
 }
 
 function verdictStatus(d: StoreSubmissionDetailResponse): PageHeaderStatus {
@@ -79,9 +83,12 @@ function verdictSubtitle(d: StoreSubmissionDetailResponse): string | undefined {
       return 'Passed every check.'
     case 'overridden': {
       const who = d.override_email || sub.override_by || 'an admin'
+      const outcome = keptPrivate(d)
+        ? `Approved by ${who} despite the checks; the item stays private to its owner`
+        : `Published by ${who} despite the checks`
       return sub.override_reason
-        ? `Published by ${who} despite the checks: ${truncate(sub.override_reason, 160)}`
-        : `Published by ${who} despite the checks.`
+        ? `${outcome}: ${truncate(sub.override_reason, 160)}`
+        : `${outcome}.`
     }
     case 'blocked_inline': {
       const failed = failedChecks(sub)

@@ -1,10 +1,19 @@
 from __future__ import annotations
 
 import json
+import os
+import random
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any, ClassVar
 
 import pytest
 import sqlalchemy as sa
+from hypothesis import HealthCheck, example, given, settings
+from hypothesis import strategies as st
 
+from services.session_processors.usage_lib import USAGE_PROCESSOR_VERSION, MarketplaceItemLookup
+from src.session_telemetry.events import SessionEvent, make_event
 from src.session_telemetry.ingest import ingest
 from tests.session_telemetry_fixtures import batches
 
@@ -301,3 +310,357 @@ def test_a_private_mark_queues_one_batch_purge_that_the_worker_runs(pg_factories
 
     assert run_private_batch_purge(json.loads(payload))["deleted"] > 0
     assert _all(pg_factories, "select count(*) from telemetry_batches") == [(0,)]
+
+
+_T0 = datetime(2026, 10, 26, 8, 0, tzinfo=UTC)
+_OTHER_FILE = "telemetry/0-other-holder.jsonl"
+_COMPARED = {
+    "usage_turns": ("id", "extracted_at"),
+    "usage_events": ("extracted_at",),
+    "usage_session_summary": ("extracted_at",),
+    "usage_turn_days": (),
+}
+
+
+def _stream(rng: random.Random, csid: str) -> list[SessionEvent]:
+    out: list[tuple[float, int, SessionEvent]] = []
+
+    def emit(arrival: float, event: SessionEvent) -> None:
+        out.append((arrival, len(out), event))
+
+    clock = 0.0
+    requests: list[str] = []
+    for turn in range(rng.randint(4, 14)):
+        clock += rng.choice([5.0, 40.0, 200.0, 700.0, 1500.0])
+        at = _T0 + timedelta(seconds=clock)
+        command = {"command_name": rng.choice(["review", "x:y"])} if rng.random() < 0.15 else {}
+        emit(clock, make_event("claude_code", csid, f"p:{csid}-{turn}", "prompt", at, content="hi", attrs=command))
+        for step in range(rng.randint(1, 3)):
+            agent = rng.choice([None, None, "agent-1", "agent-2"])
+            named = {"agent-1": "explorer", "agent-2": "planner"}.get(agent or "") if rng.random() < 0.4 else agent
+            start = at + timedelta(seconds=rng.uniform(0, 60))
+            end = start + timedelta(seconds=rng.uniform(1, 90))
+            request = f"req-{csid}-{turn}-{step}" if rng.random() < 0.85 else None
+            counts = [rng.randint(0, 50) for _ in range(4)]
+            key = f"u:{request}" if request else f"u:h:{csid}-{turn}-{step}"
+            reported = clock + (end - at).total_seconds() + rng.uniform(0, 20)
+            emit(
+                reported,
+                make_event(
+                    "claude_code",
+                    csid,
+                    key,
+                    "usage",
+                    start,
+                    model=rng.choice(["m1", "m2"]),
+                    input_tokens=counts[0],
+                    output_tokens=counts[1],
+                    cache_read_tokens=counts[2],
+                    cache_write_tokens=counts[3],
+                    agent=named,
+                    ref=request,
+                ),
+            )
+            if request:
+                requests.append(request)
+            if rng.random() < 0.7:
+                kind = rng.choice(["response", "response", "thinking"])
+                ref = request if rng.random() < 0.8 else f"turn-{turn}"
+                emit(
+                    reported + rng.uniform(0, 5),
+                    make_event(
+                        "claude_code", csid, f"m:{csid}-{turn}-{step}", kind, end, content="ok", ref=ref, agent=named
+                    ),
+                )
+            if requests and rng.random() < 0.1:
+                emit(
+                    reported + rng.uniform(0, 5),
+                    make_event(
+                        "claude_code",
+                        csid,
+                        f"m:{csid}-{turn}-{step}-late",
+                        "thinking",
+                        end,
+                        content="aside",
+                        ref=rng.choice(requests),
+                        agent=rng.choice([named, "agent-3"]),
+                    ),
+                )
+            for call in range(rng.randint(0, 3)):
+                tool = rng.choice(["Bash", "Read", "Skill", "Task", "mcp__x__y"])
+                tool_id = f"tu-{csid}-{turn}-{step}-{call}"
+                tool_start = end + timedelta(seconds=rng.uniform(0, 5))
+                tool_end = tool_start + timedelta(seconds=rng.choice([0.5, 30.0, 400.0, 1200.0]))
+                content = None
+                if tool == "Skill":
+                    content = json.dumps(
+                        {"skill": rng.choice(["s1", "x:y"]), **({"name": "nul\x00name"} if rng.random() < 0.2 else {})}
+                    )
+                elif tool == "Task":
+                    content = json.dumps({"subagent_type": rng.choice(["explorer", "planner"])})
+                failed = rng.random() < 0.2
+                done = reported + (tool_end - end).total_seconds()
+                emit(
+                    done + rng.uniform(0, 10),
+                    make_event(
+                        "claude_code",
+                        csid,
+                        f"t:{tool_id}",
+                        "tool_call",
+                        tool_start,
+                        tool_name=tool,
+                        ref=tool_id,
+                        content=content,
+                        is_error=failed,
+                    ),
+                )
+                emit(
+                    done + rng.uniform(0, 10),
+                    make_event(
+                        "claude_code",
+                        csid,
+                        f"r:{tool_id}",
+                        "tool_result",
+                        tool_end,
+                        tool_name=tool,
+                        ref=tool_id,
+                        is_error=failed,
+                    ),
+                )
+                if rng.random() < 0.7:
+                    marker = {"agent_id": agent} if agent else {}
+                    span_agent = named if rng.random() < 0.5 else agent
+                    span_at = done + rng.uniform(0, 30)
+                    emit(
+                        span_at,
+                        make_event(
+                            "claude_code",
+                            csid,
+                            f"t:{tool_id}",
+                            "tool_call",
+                            tool_start,
+                            tool_name=tool,
+                            ref=tool_id,
+                            agent=span_agent,
+                            attrs=marker,
+                        ),
+                    )
+                    emit(
+                        span_at,
+                        make_event(
+                            "claude_code",
+                            csid,
+                            f"r:{tool_id}",
+                            "tool_result",
+                            tool_end + timedelta(seconds=1),
+                            tool_name=tool,
+                            ref=tool_id,
+                            agent=span_agent,
+                            content="out",
+                            is_error=failed if rng.random() < 0.8 else None,
+                            attrs=marker,
+                        ),
+                    )
+            if rng.random() < 0.05:
+                emit(clock, make_event("claude_code", csid, f"e:{csid}-{turn}-{step}", "error", at, content="boom"))
+    return [event for _arrival, _order, event in sorted(out, key=lambda item: item[:2])]
+
+
+def _rows(engine, session_file: str) -> dict[str, list[tuple]]:
+    snapshot = {}
+    with engine.connect() as conn:
+        for table, skipped in _COMPARED.items():
+            rows = conn.execute(sa.text(f"select * from {table} where session_file = :f"), {"f": session_file})
+            snapshot[table] = sorted(
+                (tuple((k, repr(v)) for k, v in row.items() if k not in skipped) for row in rows.mappings()),
+            )
+    return snapshot
+
+
+class _Lookup(MarketplaceItemLookup):
+    plugins: ClassVar[set[str]] = set()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._curated_plugins = self._curated_plugins | type(self).plugins
+
+
+_ACTIONS = (
+    *["deliver"] * 6,
+    *["deliver_and_project"] * 8,
+    "verify_owner",
+    "assign_identity",
+    "mark_private",
+    "reprocess",
+    "toggle_lookup",
+    "hold_elsewhere",
+    "release_elsewhere",
+    "merge_upload",
+)
+
+
+class _Scenario:
+    def __init__(self, engine: Any, switch: dict[str, bool], seed: int, owner: str) -> None:
+        from src.repositories import client_sessions_repo
+        from src.repositories.client_sessions_pg import Owner
+
+        self.engine, self.switch, self.store = engine, switch, client_sessions_repo()
+        self.rng = random.Random(seed)
+        self.csid = f"prop-{uuid.uuid4().hex[:12]}"
+        self.pending = _stream(self.rng, self.csid)
+        self.session_id: str | None = None
+        self.paths: list[tuple[str, str | None]] = []
+        self.identity = f"ident-{self.csid}" if owner == "identity" else None
+        if self.identity:
+            with engine.begin() as conn:
+                conn.execute(
+                    sa.text(
+                        "insert into client_identities (id, kind, value, first_seen_at, last_seen_at) "
+                        "values (:id, 'email', :v, now(), now())"
+                    ),
+                    {"id": self.identity, "v": f"{self.csid}@example.com"},
+                )
+            self.owner = Owner(None, None, self.identity)
+        else:
+            self.owner = Owner("u-anna", "token" if owner == "verified" else "client")
+        _Lookup.plugins = set()
+
+    def deliver(self) -> None:
+        size = self.rng.choice([1, 2, 4, 8, 16, 30])
+        batch, self.pending = self.pending[:size], self.pending[size:]
+        if batch:
+            skew = timedelta(seconds=self.rng.choice([-3600, 0, 30, 600]))
+            received_at = max(event.occurred_at for event in batch) + skew
+            [result] = self.store.append(batch, source="telemetry", owner=self.owner, received_at=received_at)
+            self.session_id = result.session_id
+
+    def deliver_and_project(self) -> None:
+        self.deliver()
+        self.project()
+
+    def project(self) -> None:
+        from src.session_telemetry.projection import project_session
+
+        if self.session_id is None:
+            return
+        self.switch["on"] = True
+        result = project_session(self.session_id)
+        if result["skipped"]:
+            return
+        self.paths.append((result["projection"], result["fallback"]))
+        session_file = self.store.get(self.session_id)["legacy_key"]
+        got = _rows(self.engine, session_file)
+        self.switch["on"] = False
+        with self.engine.begin() as conn:
+            conn.execute(
+                sa.text("update client_sessions set projected_revision = null where id = :id"), {"id": self.session_id}
+            )
+        project_session(self.session_id)
+        assert _rows(self.engine, session_file) == got, result
+
+    def verify_owner(self) -> None:
+        from src.repositories.client_sessions_pg import Owner
+
+        if self.owner.source == "client":
+            self.owner = Owner("u-anna", "upload")
+
+    def assign_identity(self) -> None:
+        from src.repositories.client_sessions_pg import Owner
+
+        if self.identity and self.owner.identity_id:
+            self.store.assign_identity_sessions(self.identity, "u-anna", "u-anna")
+            self.owner = Owner(None, None, None)
+
+    def mark_private(self) -> None:
+        owner = self.store.get(self.session_id)["owner_user_id"] if self.session_id else None
+        if owner:
+            self.store.mark_private(self.csid, owner)
+
+    def reprocess(self) -> None:
+        self.store.forget_projections()
+
+    def toggle_lookup(self) -> None:
+        _Lookup.plugins = set() if _Lookup.plugins else {"x"}
+
+    def merge_upload(self) -> None:
+        if self.session_id:
+            event = make_event("claude_code", self.csid, f"p:file-{self.csid}", "prompt", _T0, content="from file")
+            self.store.append([event], source="file")
+
+    def hold_elsewhere(self) -> None:
+        from src.repositories import usage_turns_repo
+
+        keys = [event.event_key for event in self.pending if event.kind == "usage"]
+        if self.session_id:
+            keys += [r["event_key"] for r in self.store.events(self.session_id) if r["kind"] == "usage"]
+        if keys:
+            turn = self.rng.choice(keys)
+            usage_turns_repo().supersede_for_session_file(
+                _OTHER_FILE,
+                [{"session_file": _OTHER_FILE, "turn_uuid": turn, "user_id": "u-anna", "input_tokens": 1}],
+                surface="claude_code",
+                processor_version=USAGE_PROCESSOR_VERSION,
+                user_id="u-anna",
+            )
+
+    def release_elsewhere(self) -> None:
+        from src.repositories import usage_turns_repo
+
+        usage_turns_repo().delete_for_session_files([_OTHER_FILE])
+
+
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("margin", [timedelta(minutes=15), timedelta(0)], ids=["15min", "zero"])
+def test_an_incremental_projection_leaves_the_rows_a_full_projection_writes(pg_factories, monkeypatch, margin):
+    import app.switches
+    from src.session_telemetry import projection
+
+    real = app.switches.switch_value
+    switch = {"on": False}
+    monkeypatch.setattr(
+        app.switches,
+        "switch_value",
+        lambda name: switch["on"] if name == "session_projection_incremental" else real(name),
+    )
+    monkeypatch.setattr(projection, "MarketplaceItemLookup", _Lookup)
+    monkeypatch.setattr(projection, "CHECKPOINT_MARGIN", margin)
+    paths: list[tuple[str, str | None]] = []
+
+    @example(
+        seed=6,
+        owner="verified",
+        actions=["hold_elsewhere", *["deliver_and_project"] * 4, "release_elsewhere", *["deliver_and_project"] * 3],
+    )
+    @given(
+        seed=st.integers(0, 2**32 - 1),
+        owner=st.sampled_from(["verified", "claimed", "identity"]),
+        actions=st.lists(st.sampled_from(_ACTIONS), min_size=5, max_size=60),
+    )
+    @settings(
+        max_examples=int(os.environ.get("AGNES_STATEFUL_EXAMPLES", "25")),
+        deadline=None,
+        database=None,
+        derandomize=bool(os.environ.get("CI")),
+        suppress_health_check=list(HealthCheck),
+    )
+    def run(seed, owner, actions):
+        scenario = _Scenario(pg_factories, switch, seed, owner)
+        for action in actions:
+            getattr(scenario, action)()
+        while scenario.pending:
+            scenario.deliver_and_project()
+        scenario.project()
+        paths.extend(scenario.paths)
+
+    run()
+    assert {"incremental", "full"} <= {path for path, _reason in paths}, paths
+    assert not margin or "elsewhere_changed" in {reason for _path, reason in paths}, paths
+
+
+def test_with_the_switch_off_a_projection_keeps_no_checkpoint(pg_factories):
+    from src.session_telemetry.projection import project_session
+
+    sid = _ingest(pg_factories, "claude_rich", PERSON)
+    result = project_session(sid)
+    assert set(result) == {"session_file", "turns", "events", "skipped"}
+    assert _all(pg_factories, "select count(*) from client_session_projections") == [(0,)]
