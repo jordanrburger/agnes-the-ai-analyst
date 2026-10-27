@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { OverflowMenuItem } from '../../patterns'
 import { canChangeLook } from '../agents-list/AgentLookDialog'
 import { builderHref, isRecipient, type AgentIndexRow } from '../agents-list/model'
+import type { ScheduleRow } from '../agent-schedules/types'
 import {
   AGENT_CONTEXT_MESSAGE,
   DELETE_MESSAGE,
@@ -11,6 +12,7 @@ import {
   PANEL_READY_MESSAGE,
   PANEL_STATE_MESSAGE,
   SAVE_TEMPLATE_MESSAGE,
+  SESSION_MESSAGE,
   SHARE_MESSAGE,
 } from '../agent-conversation/model'
 
@@ -46,6 +48,7 @@ export function agentPageMenu(
 export function useAgentPage(enabled: boolean) {
   const [open, setOpen] = useState(false)
   const [agent, setAgent] = useState<AgentIndexRow | null>(null)
+  const [schedules, setSchedules] = useState<ScheduleRow[]>([])
   useEffect(() => {
     if (!enabled) return
     const onMessage = (event: MessageEvent) => {
@@ -56,8 +59,11 @@ export function useAgentPage(enabled: boolean) {
       if (type === PANEL_STATE_MESSAGE) setOpen(Reflect.get(data, 'open') === true)
       else if (type === AGENT_CONTEXT_MESSAGE) {
         const row: unknown = Reflect.get(data, 'agent')
-        if (row && typeof row === 'object' && typeof Reflect.get(row, 'id') === 'string')
+        if (row && typeof row === 'object' && typeof Reflect.get(row, 'id') === 'string') {
           setAgent(row as AgentIndexRow)
+          const rows: unknown = Reflect.get(data, 'schedules')
+          setSchedules(Array.isArray(rows) ? (rows as ScheduleRow[]) : [])
+        }
       }
     }
     window.addEventListener('message', onMessage)
@@ -68,5 +74,10 @@ export function useAgentPage(enabled: boolean) {
   const show = useCallback(() => tellParent({ type: PANEL_MESSAGE, open: true }), [])
   const goTo = useCallback((href: string) => window.parent.location.assign(href), [])
   const menu = agent && enabled ? agentPageMenu(agent, tellParent, goTo) : []
-  return { open, toggle, show, menu }
+  const tellSession = useCallback(
+    (agentId: string, sessionId: string, pinned: boolean) =>
+      tellParent({ type: SESSION_MESSAGE, agentId, sessionId, pinned }),
+    [],
+  )
+  return { open, toggle, show, menu, agent: enabled ? agent : null, schedules, tellSession }
 }

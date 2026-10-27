@@ -117,7 +117,10 @@ import { landingApi } from './landingApi'
 import { useViewportRest } from './useViewportRest'
 import { AutoNoted } from './AutoNoted'
 import { flushDeletes } from './userNotes'
-import { RUN_DETAILS_MESSAGE } from '../agent-conversation/model'
+import { RUN_DETAILS_MESSAGE, statusLine } from '../agent-conversation/model'
+import { isRecipient, rowStatus } from '../agents-list/model'
+import { StatusMark } from '../../patterns'
+import { ConversationHistory } from './ConversationHistory'
 import type { Bootstrap } from '../../bootstrap'
 import { waitingOn } from './waitingOn'
 
@@ -399,6 +402,17 @@ export const ChatPage = ({
   const conversationAgent = panelAgent && !isTopic && threadKnown ? agentRef : null
   const parentPanel = useAgentPage(embeddedAgent !== null && window.parent !== window)
   const panelInParent = embeddedAgent !== null && window.parent !== window
+  const pageAgent = parentPanel.agent
+  const pageLine =
+    pageAgent && !isTopic ? statusLine(pageAgent, parentPanel.schedules, new Date(), false) : null
+  const pageLoud = pageAgent && !isRecipient(pageAgent) ? rowStatus(pageAgent) : null
+  const pageStatus = pageLine ? (
+    <>
+      {pageLoud ? <StatusMark tone={pageLoud.tone} bare /> : null}
+      {pageLoud ? ' ' : null}
+      {pageLine}
+    </>
+  ) : null
   const conversation = useAgentConversation(client, conversationAgent, chatId, true)
   const earlier = conversation.readOnly
   const openRunDetails = useCallback(
@@ -997,9 +1011,20 @@ export const ChatPage = ({
                       : () => sidePane.open('agent')
                     : null
                 }
+                status={panelInParent ? pageStatus : undefined}
                 secondaryAction={
                   chatId ? (
                     <>
+                      {panelInParent && panelAgent && (
+                        <ConversationHistory
+                          agentId={panelAgent}
+                          currentId={chatId}
+                          onPick={(item) => {
+                            parentPanel.tellSession(panelAgent, item.id, !item.live)
+                            onOpen(item.id)
+                          }}
+                        />
+                      )}
                       {panelAgent && (
                         <AgentPanelButton
                           open={panelInParent ? parentPanel.open : sidePane.isOpen('agent')}

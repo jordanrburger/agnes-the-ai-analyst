@@ -10,3 +10,4 @@
 - On /agents, the Agent panel button in the chat header opens the page's side panel again. It had opened a second panel inside the chat that said the agent wasn't available.
 - The chat header's actions (Agent panel, Files, Copy transcript) are icons only at every width; their names stay available to screen readers.
 - On /agents, the chat's ⋯ menu offers the agent's actions again: Share…, Edit agent, Change look…, Save as template…, Duplicate and Delete…, each only to the people who may use it, and each opening on the agents page. They had been missing since the new chat.
+- On /agents, the chat header shows the agent's status line again (for example "Needs you · Next run tomorrow 7:00 AM"), and a Conversation history icon when you have more than one conversation with the agent.
