@@ -1,5 +1,6 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
+import { refreshRail } from './railRefresh'
 import type {
   Check,
   CheckDetail,
@@ -33,6 +34,7 @@ import type {
 
 export function improvementApi(api: ApiClient) {
   return {
+    refreshRail: (): Promise<void> => refreshRail(api),
     proposalPage: (params: ProposalListParams = {}): Promise<ProposalPage> =>
       unwrap(api.GET('/api/memory/proposals', { params: { query: { limit: 200, ...params } } })),
     proposals: async (params: ProposalListParams = {}): Promise<ProposalSummary[]> =>

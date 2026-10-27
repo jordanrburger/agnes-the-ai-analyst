@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import quote, urlencode
 
 import duckdb
 import jinja2
@@ -1003,16 +1003,12 @@ templates.env.globals["admin_nav_holder_entries"] = _admin_nav_holder_entries
 @jinja2.pass_context
 def _admin_nav_attention(ctx) -> dict[str, int]:
     try:
-        from app.services.admin_dashboard import resolve_waiting_decisions
+        from app.services.admin_dashboard import nav_signals, resolve_waiting_decisions
 
         resolved = ctx.get("needs_you")
         if resolved is None:
             resolved = resolve_waiting_decisions()
-        return attention_counts(
-            (urlsplit(item.signal.href).path, item.count)
-            for item in resolved
-            if item.signal is not None and not item.failed and item.severity == "action"
-        )
+        return attention_counts((item.path, item.count) for item in nav_signals(resolved))
     except Exception:
         logger.warning("rail: admin attention counts unavailable", exc_info=True)
         return {}
@@ -1024,23 +1020,31 @@ templates.env.globals["admin_nav_attention"] = _admin_nav_attention
 @jinja2.pass_context
 def _admin_nav_attention_hints(ctx) -> dict[str, str]:
     try:
-        from app.services.admin_dashboard import resolve_waiting_decisions
-        from app.services.admin_queue_notify import waiting_phrase
+        from app.services.admin_dashboard import nav_signals, resolve_waiting_decisions
 
         resolved = ctx.get("needs_you")
         if resolved is None:
             resolved = resolve_waiting_decisions()
-        return attention_hints(
-            (urlsplit(item.signal.href).path, waiting_phrase(item.key, item.count, item.title))
-            for item in resolved
-            if item.signal is not None and not item.failed and item.severity == "action"
-        )
+        return attention_hints((item.path, item.phrase) for item in nav_signals(resolved))
     except Exception:
         logger.warning("rail: admin attention hints unavailable", exc_info=True)
         return {}
 
 
 templates.env.globals["admin_nav_attention_hints"] = _admin_nav_attention_hints
+
+
+def _admin_nav_labelled() -> bool:
+    try:
+        from app.services.improvement_waiting import one_count_on
+
+        return one_count_on()
+    except Exception:
+        logger.warning("rail: admin attention labels unavailable", exc_info=True)
+        return False
+
+
+templates.env.globals["admin_nav_labelled"] = _admin_nav_labelled
 
 
 @jinja2.pass_context

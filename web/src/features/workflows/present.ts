@@ -1,12 +1,12 @@
 import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
 import type { Definition, WorkflowCheck, WorkflowConsent, WorkflowStateKind, Viewer } from './types'
 
-type Obj = Record<string, unknown>
+export type Obj = Record<string, unknown>
 
-const isObj = (value: unknown): value is Obj =>
+export const isObj = (value: unknown): value is Obj =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
-const str = (value: unknown): string => (typeof value === 'string' ? value : '')
-const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
+export const str = (value: unknown): string => (typeof value === 'string' ? value : '')
+export const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
 
 export const DEPUTY_RESUMABLE = ['owner_request', 'failure_threshold'] as const
 export const MAX_DEPUTY_DAYS = 366
@@ -75,12 +75,12 @@ function bindingValue(definition: Definition, ref: string): string {
   return ref
 }
 
-function resolve(definition: Definition, value: unknown): string {
+export function resolve(definition: Definition, value: unknown): string {
   const text = str(value)
   return text.startsWith('$bindings.') ? bindingValue(definition, text) : text
 }
 
-function clip(text: string, max: number): string {
+export function clip(text: string, max: number): string {
   const flat = text.replace(/\s+/g, ' ').trim()
   return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat
 }
@@ -103,35 +103,13 @@ export type StepKind =
   | 'rework'
   | 'group'
 
-export type Lane = 'people' | 'agents' | 'checks' | 'actions'
-
-export const LANES: readonly { id: Lane; title: string }[] = [
-  { id: 'people', title: 'People' },
-  { id: 'agents', title: 'Agents' },
-  { id: 'checks', title: 'Checks' },
-  { id: 'actions', title: 'Actions' },
-]
-
-const KIND_LANE: Record<StepKind, Lane> = {
-  agent: 'agents',
-  call: 'actions',
-  human: 'people',
-  workflow: 'actions',
-  dedupe: 'checks',
-  switch: 'checks',
-  fork: 'checks',
-  loop: 'checks',
-  rework: 'checks',
-  group: 'checks',
-}
-
 export interface StepSummary {
   path: string
   kind: StepKind
   text: string
 }
 
-function stepKind(body: Obj): StepKind {
+export function stepKind(body: Obj): StepKind {
   if ('agent' in body) return 'agent'
   if ('call' in body || 'action' in body) return 'call'
   if ('human' in body) return 'human'
@@ -178,7 +156,7 @@ function describe(definition: Definition, kind: StepKind, body: Obj): string {
   }
 }
 
-function items(steps: unknown): [string, Obj][] {
+export function items(steps: unknown): [string, Obj][] {
   const out: [string, Obj][] = []
   for (const item of list(steps)) {
     if (!isObj(item)) continue
@@ -236,150 +214,6 @@ export function countSteps(summary: readonly StepSummary[]): FlowCounts {
     actions: count(['call', 'workflow']),
     people: count(['human']),
   }
-}
-
-export interface FlowNode {
-  id: string
-  lane: Lane
-  label: string
-  shape: 'box' | 'round' | 'diamond'
-}
-
-export interface FlowEdge {
-  from: string
-  to: string
-  label?: string
-  dashed?: boolean
-}
-
-interface Link {
-  id: string
-  label?: string
-}
-
-const LABEL_MAX = 44
-
-function safe(text: string): string {
-  return clip(
-    text
-      .replace(/["`]/g, "'")
-      .replace(/[<>[\]{}()|#;\\]/g, ' ')
-      .replace(/\$/g, ''),
-    LABEL_MAX,
-  )
-}
-
-export function flowGraph(definition: Definition): { nodes: FlowNode[]; edges: FlowEdge[] } {
-  const nodes: FlowNode[] = []
-  const edges: FlowEdge[] = []
-  let counter = 0
-  const node = (lane: Lane, label: string, shape: FlowNode['shape'] = 'box'): string => {
-    const id = `n${counter++}`
-    nodes.push({ id, lane, label: safe(label), shape })
-    return id
-  }
-  const join = (from: Link[], to: string) => {
-    for (const link of from) edges.push({ from: link.id, to, label: link.label })
-  }
-
-  const walk = (entries: [string, Obj][], prevs: Link[]): Link[] => {
-    let current = prevs
-    for (const [name, body] of entries) {
-      const kind = stepKind(body)
-      if (kind === 'group') {
-        current = walk(items(body.do), current)
-        continue
-      }
-      if (kind === 'switch') {
-        const decision = node('checks', `${humanize(name)}?`, 'diamond')
-        join(current, decision)
-        const exits: Link[] = []
-        let endsHere = false
-        for (const [index, entry] of list(body.switch).entries()) {
-          if (!isObj(entry)) continue
-          if (Array.isArray(entry.do)) {
-            const when = typeof entry.when === 'string' ? entry.when : `case ${index + 1}`
-            exits.push(...walk(items(entry.do), [{ id: decision, label: safe(when) }]))
-          }
-          if ('default' in entry) {
-            if (Array.isArray(entry.default))
-              exits.push(...walk(items(entry.default), [{ id: decision, label: 'otherwise' }]))
-            else endsHere = true
-          }
-        }
-        const hasDefault = list(body.switch).some((entry) => isObj(entry) && 'default' in entry)
-        if (endsHere || !hasDefault) {
-          const end = node('checks', 'End', 'round')
-          edges.push({ from: decision, to: end, label: 'otherwise' })
-        }
-        current = exits
-        continue
-      }
-      if (kind === 'fork') {
-        const start = node('checks', `${humanize(name)}: at the same time`, 'round')
-        join(current, start)
-        const exits: Link[] = []
-        for (const [branch, branchBody] of Object.entries(isObj(body.fork) ? body.fork : {})) {
-          if (isObj(branchBody)) exits.push(...walk([[branch, branchBody]], [{ id: start }]))
-        }
-        current = exits
-        continue
-      }
-      if (kind === 'loop') {
-        const loop = isObj(body.for) ? body.for : {}
-        const max = typeof loop.max_iterations === 'number' ? loop.max_iterations : '?'
-        const head = node('checks', `${humanize(name)}: repeat up to ${max} times`, 'round')
-        join(current, head)
-        const exits = walk(items(loop.do), [{ id: head }])
-        for (const exit of exits) edges.push({ from: exit.id, to: head, dashed: true })
-        current = [{ id: head, label: 'when done' }]
-        continue
-      }
-      if (kind === 'rework') {
-        const block = isObj(body.rework) ? body.rework : {}
-        const max = typeof block.max_repeats === 'number' ? block.max_repeats : '?'
-        const head = node('checks', `${humanize(name)}: rework up to ${max} times`, 'round')
-        join(current, head)
-        const exits = walk(items(block.do), [{ id: head }])
-        for (const exit of exits) edges.push({ from: exit.id, to: head, label: 'rejected', dashed: true })
-        current = exits.length > 0 ? exits : [{ id: head }]
-        continue
-      }
-      const id = node(KIND_LANE[kind], humanize(name))
-      join(current, id)
-      current = [{ id }]
-    }
-    return current
-  }
-
-  const start = node('people', triggerText(definition), 'round')
-  walk(items(definition.do), [{ id: start }])
-  return { nodes, edges }
-}
-
-export function buildFlow(definition: Definition): string {
-  const { nodes, edges } = flowGraph(definition)
-  const lines = ['flowchart LR']
-  for (const lane of LANES) {
-    const inLane = nodes.filter((n) => n.lane === lane.id)
-    if (inLane.length === 0) continue
-    lines.push(`  subgraph ${lane.id}["${lane.title}"]`)
-    for (const n of inLane) {
-      const open = n.shape === 'diamond' ? '{"' : n.shape === 'round' ? '(["' : '["'
-      const close = n.shape === 'diamond' ? '"}' : n.shape === 'round' ? '"])' : '"]'
-      lines.push(`    ${n.id}${open}${n.label}${close}`)
-    }
-    lines.push('  end')
-  }
-  for (const edge of edges) {
-    const arrow = edge.dashed ? '-.->' : '-->'
-    lines.push(
-      edge.label
-        ? `  ${edge.from} ${edge.dashed ? '-. ' : '-- '}"${edge.label}"${edge.dashed ? ' .->' : ' -->'} ${edge.to}`
-        : `  ${edge.from} ${arrow} ${edge.to}`,
-    )
-  }
-  return lines.join('\n')
 }
 
 export interface CheckStats {

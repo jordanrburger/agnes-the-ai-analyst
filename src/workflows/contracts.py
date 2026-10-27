@@ -46,6 +46,7 @@ class ActionContract:
     mcp_tool: str | None = None
     mcp_destination_args: tuple[tuple[str, str], ...] = ()
     mcp_forbidden_args: tuple[str, ...] = ()
+    switch: str | None = None
 
     def definition(self) -> dict[str, Any]:
         return {
@@ -113,6 +114,38 @@ _LINEAR_ISSUES = {
         }
     },
     "required": ["issues"],
+}
+
+_QUERY_RESULT = {
+    "type": "object",
+    "properties": {
+        "columns": {"type": "array", "items": {"type": "string"}},
+        "rows": {"type": "array", "items": {"type": "array"}},
+        "row_count": {"type": "integer"},
+        "truncated": {"type": "boolean"},
+        "sources": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["columns", "rows", "row_count", "truncated", "sources"],
+}
+
+_SEARCH_RESULT = {
+    "type": "object",
+    "properties": {
+        "results": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string"},
+                    "filename": {"type": ["string", "null"]},
+                    "score": {"type": "number"},
+                },
+                "required": ["text"],
+            },
+        },
+        "sources": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["results", "sources"],
 }
 
 _ACK = {
@@ -226,6 +259,36 @@ _CONTRACTS: tuple[ActionContract, ...] = (
         audience_kind="artifact",
     ),
     ActionContract(
+        name="agnes.query",
+        title="Agnes data: run a fixed query",
+        provider="agnes",
+        effect="read",
+        credential_source="owner_service",
+        retry="safe",
+        destinations=(),
+        inputs=(InputField("sql"),),
+        output_schema=_QUERY_RESULT,
+        source_label="agnes_table",
+        switch="workflow_data_reads",
+    ),
+    ActionContract(
+        name="agnes.search_collection",
+        title="Agnes data: search a collection",
+        provider="agnes",
+        effect="read",
+        credential_source="owner_service",
+        retry="safe",
+        destinations=(DestinationField("collection", ("collection",), allow_literal=False),),
+        inputs=(
+            InputField("collection", destination=True),
+            InputField("query"),
+            InputField("top_k", required=False, schema="integer"),
+        ),
+        output_schema=_SEARCH_RESULT,
+        source_label="collection",
+        switch="workflow_data_reads",
+    ),
+    ActionContract(
         name="agent.start",
         title="Agent: start a run",
         provider="agnes",
@@ -249,6 +312,11 @@ def _available(name: str) -> bool:
         from app.instance_config import get_workflow_jira_actions_enabled
 
         return get_workflow_jira_actions_enabled()
+    contract = REGISTRY.get(name)
+    if contract is not None and contract.switch is not None:
+        from app.switches import switch_value
+
+        return bool(switch_value(contract.switch))
     return True
 
 

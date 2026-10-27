@@ -53,7 +53,7 @@ Serverless Workflow 1.0 so import and export can follow.
 |---|---|
 | `workflow`, `goal` | The name and the one sentence the workflow always heads for |
 | `trigger` | `manual`, or `schedule: every <N>m\|h` (at least 15 minutes) or `cron <5 fields>` |
-| `bindings` | Named links to an `agent`, `person`, `slack_channel`, `linear_project`, `linear_issue`, `jira_project`, `email`, `phone`, `artifact` or `connection` |
+| `bindings` | Named links to an `agent`, `person`, `slack_channel`, `linear_project`, `linear_issue`, `jira_project`, `email`, `phone`, `artifact`, `collection` (only with `workflow_data_reads`) or `connection` |
 | `bindings` of kind `connection` | A binding named after the provider (`linear`, `slack`) holds a connection's id or its name; the id wins, then an exact name, then a name that differs only by case when exactly one source matches. Readiness and the executor resolve it the same way |
 | `consents` | Permissions other people give the workflow to use their own connection |
 | `budget` | `usd`, `tokens`, `minutes` for the whole run, nested runs included |
@@ -160,10 +160,49 @@ releases refuse to activate or dispatch it.
 | `jira.create_issue` (switch `workflow_jira_actions`) | write | once | `project`, a `jira_project` binding only |
 | `artifact.update` | write | keyed | `artifact` |
 | `agent.start` | write | once | `agent`; written as an `agent` step |
+| `agnes.query` | read | safe | none: the tables it reads are pinned at activation; needs `workflow_data_reads` |
+| `agnes.search_collection` | read | safe | `collection`, a `collection` binding; needs `workflow_data_reads` |
 
 Retry classes: `safe` reads may be retried; `keyed` writes carry a key the
 service honours; `once` writes get at most one attempt, and a lost reply is an
 unknown outcome that a person or a reconciliation settles.
+
+### Data for agents
+
+With the `workflow_data_reads` switch on, two read contracts give a workflow Agnes's own data. An agent step has no
+data tool of its own: the data reaches it as the `input` of the step, produced by a `call` step before it. Naming
+either contract in an agent step's `tools` is refused at save (`tool_not_agent_readable`).
+
+**`agnes.query`.** The input is one `sql` string written in the definition. It takes no value from a step, a binding or
+the run, and is checked at save by the same SELECT-only gate `POST /api/query` applies (one statement, no DML, no
+file or catalog sources, at most 20,000 characters). At execution it runs as the workflow's owner through the same
+code as `POST /api/query` (`run_catalog_query`), so catalog access, access policies and the BigQuery and Databricks
+caps apply to the owner exactly as they would to the owner typing it. The answer holds `columns`, `rows`
+(arrays), `row_count`, `truncated` and `sources`, at most 1000 rows and 2 MB; a cut sets `truncated`. Values become
+plain JSON: decimals and times become text, binary becomes hex, `NaN` becomes `null`.
+
+**Tables are pinned by identity.** Readiness resolves every table the query reads to its registry id and the time it was
+registered, and checks that the owner can read it; activation pins that list per step. A table dropped and registered
+again under the same id, or a name that now means another table, is a different identity. Before the query runs, the
+tables resolve again on the same catalog snapshot the query then runs on, and any difference refuses the step
+(`tables_changed`) until the workflow is activated again. Retry class `safe`; a test run runs it live.
+
+**BigQuery SQL.** A query the local engine cannot parse (a backtick BigQuery path) is accepted only when every table
+reference is a full dataset path (`` `project.dataset.table` `` or `` `dataset.table` ``) that resolves to a registered
+table; each resolved table is pinned. A bare table name, any CTE (`WITH`), and a correlated array join without
+`UNNEST` are refused with "For BigQuery tables in a workflow, write full dataset paths; use UNNEST for arrays; CTEs
+are not supported".
+
+**`agnes.search_collection`.** `collection` is a `collection` binding (never a literal and never taken from a step);
+`query` is text and may come from an earlier step's output; `top_k` is 1 to 20 (default 5). The search runs as the
+owner over that one collection: a collection the owner cannot read answers nothing, and a tiered collection whose text
+the owner may not see returns no passages. Readiness pins the binding's collection id and checks the owner can read it.
+The answer holds `results` (`text`, `filename`, `score`, `source_url`) and `sources`.
+
+**Disclosure.** Each table is a source `agnes_table:<id>` and each collection a source `collection:<id>`. Like any
+read source, each pair of source and destination the workflow can reach (a Slack channel, a Linear issue, an
+artifact) needs the owner's acknowledgement at activation. A query whose tables cannot be identified at that moment
+is an unknown source and blocks the destination.
 
 ## Contracts of the data model
 
@@ -525,5 +564,5 @@ Deactivating, pausing and withdrawing a consent only reduce authority and keep w
 
 ## The web pages
 
-`/workflows` lists the workflows the signed-in person can open (name, owner, state, saved version) and `/workflows/{id}` is one workflow, in tabs. Diagram draws the saved definition in four lanes (people, agents, checks, actions) from the definition alone and lists each step in words. Readiness shows the readiness check with a reason for every item and a button that asks the connections. Definition shows a version's YAML, the version list and a line comparison of two versions. Settings holds the owner's activation controls, the consents (the person a workflow asks lends it there), deputies with a required end date and the handover. The pages only call the `/api/workflows` routes above; the left-menu entry and both pages exist only while `agent_workflows` is on (the pages answer `404` otherwise).
+`/workflows` lists the workflows the signed-in person can open (name, owner, state, saved version) and `/workflows/{id}` is one workflow, in tabs. Diagram draws the saved definition from the definition alone with React Flow, laid out by elkjs (loaded only when the tab opens): a card per step, a decision pill with labelled branches, an approval as a gate card, a group for each fork and loop, and a plain sentence per step in a list below it that a click on a card scrolls to; the renderer takes a status per step for a run overlay. Readiness shows the readiness check with a reason for every item and a button that asks the connections. Definition shows a version's YAML, the version list and a line comparison of two versions. Settings holds the owner's activation controls, the consents (the person a workflow asks lends it there), deputies with a required end date and the handover. The pages only call the `/api/workflows` routes above; the left-menu entry and both pages exist only while `agent_workflows` is on (the pages answer `404` otherwise).
 
