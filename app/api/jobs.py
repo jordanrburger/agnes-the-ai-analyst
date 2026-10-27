@@ -167,6 +167,11 @@ async def enqueue_job(
     """
     from app.worker.registry import CHAT_BOUND_JOB_KINDS, JOB_KINDS
 
+    from src.agents_managed import is_managed
+
+    if isinstance(payload.payload, dict) and is_managed(payload.payload.get("agent_id")):
+        raise HTTPException(status_code=400, detail="agent_managed: a managed copy of an agent cannot be started here")
+
     if payload.kind == DURABLE_AGENT_JOB_KIND:
         raise HTTPException(
             status_code=400,
@@ -182,10 +187,6 @@ async def enqueue_job(
             detail=f"unknown_job_kind: {payload.kind!r}. Accepted kinds: {accepted}",
         )
 
-    from src.agents_managed import is_managed
-
-    if isinstance(payload.payload, dict) and is_managed(payload.payload.get("agent_id")):
-        raise HTTPException(status_code=400, detail="agent_managed: a managed copy of an agent cannot be started here")
     if payload.kind in PERSON_BOUND_JOB_KINDS and not admin_reaches_private_content(user, conn):
         _refuse_foreign_target(payload.payload, user)
     job = jobs_repo().enqueue(
