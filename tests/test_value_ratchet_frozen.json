@@ -519,7 +519,7 @@
     "tests/test_rail_topbar_mode.py": 4,
     "tests/test_rail_unread_refresh_js.py": 2,
     "tests/test_scheduler_job_routes.py": 2,
-    "tests/test_schedules_ui_real_user_fixes.py": 9,
+    "tests/test_schedules_ui_real_user_fixes.py": 8,
     "tests/test_session_tool_call_totals.py": 1,
     "tests/test_setup_cta_partial.py": 1,
     "tests/test_shared_agent_chat_identity.py": 1,
