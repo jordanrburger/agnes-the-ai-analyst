@@ -196,7 +196,7 @@ from app.auth.public_url import public_base_url
 from app.resource_types import ResourceType
 from src.collection_sources import SPLIT_PART_NAME_RE
 from src.audit_helpers import log_safe
-from connectors.sharepoint.access.gates import CONTENT_MANAGED_SKIP, all_drives_content_managed
+from connectors.sharepoint.access.gates import ExtractionOutcome, all_drives_content_managed
 from connectors.sharepoint.acl_sync import ACL_SYNC_SENTINEL, acl_snapshot_kind, aggregate_acl_snapshot, zone_rows
 from connectors.sharepoint.graph_client import (
     SharePointGraphError,
@@ -1323,7 +1323,7 @@ def _extraction_schedule_config() -> Optional[str]:
     return raw or None
 
 
-def _dispatch_extraction_if_due(row: Dict[str, Any], schedule: str, now: datetime) -> str | None:
+def _dispatch_extraction_if_due(row: Dict[str, Any], schedule: str, now: datetime) -> ExtractionOutcome | None:
     """Evaluate one SharePoint connection against the extraction cadence
     and, if due, enqueue ``corpus-extraction`` for it.
 
@@ -1357,7 +1357,7 @@ def _dispatch_extraction_if_due(row: Dict[str, Any], schedule: str, now: datetim
         return None
 
     if all_drives_content_managed(row):
-        return CONTENT_MANAGED_SKIP
+        return ExtractionOutcome.CONTENT_MANAGED
 
     from app.worker.registry import job_max_attempts
     from src.repositories import jobs_repo
@@ -1376,7 +1376,7 @@ def _dispatch_extraction_if_due(row: Dict[str, Any], schedule: str, now: datetim
             job["id"],
         )
     _record_extraction_dispatch(row, job["id"])
-    return "dispatched"
+    return ExtractionOutcome.DISPATCHED
 
 
 # ---------------------------------------------------------------------------
@@ -5111,10 +5111,10 @@ async def run_due_extraction(
     for row in source_connections_repo().list(source_type="sharepoint"):
         try:
             outcome = _dispatch_extraction_if_due(row, schedule, now)
-            if outcome == "dispatched":
+            if outcome is ExtractionOutcome.DISPATCHED:
                 dispatched.append(row["id"])
-            elif outcome == CONTENT_MANAGED_SKIP:
-                skipped.append({"connection_id": row["id"], "reason": outcome})
+            elif outcome is ExtractionOutcome.CONTENT_MANAGED:
+                skipped.append({"connection_id": row["id"], "reason": outcome.value})
         except Exception:
             # Never let one bad connection abort the sweep — mirrors
             # app/api/agent_schedules.py::run_due_agent_schedules.
