@@ -73,3 +73,34 @@ def test_exact_precedent_keys_on_tool_id_arguments_and_rails_and_binds_mutating_
         is None
     )
     assert gate.arguments_hash({"owner": "keboola", "repo": "agnes", "title": "x" * 20000}) != digest
+    refused_by_classifier = [
+        {
+            "key": "tool-1",
+            "decision": "refuse",
+            "arguments_hash": digest,
+            "rails_hash": rails_digest,
+            "decided_by": gate.DECIDED_BY_CLASSIFIER,
+            "asking_message": "Cancel the event e1",
+        }
+    ]
+    assert gate._exact_precedent(
+        refused_by_classifier,
+        "tool-1",
+        digest,
+        rails_digest,
+        mutating=True,
+        asker_user_id="u-ana",
+        asking_message="Cancel the event e1",
+    )
+    assert (
+        gate._exact_precedent(
+            refused_by_classifier,
+            "tool-1",
+            digest,
+            rails_digest,
+            mutating=True,
+            asker_user_id="u-ana",
+            asking_message="Cancel the check event e1 this session created",
+        )
+        is None
+    )

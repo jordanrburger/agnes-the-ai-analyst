@@ -147,6 +147,7 @@ def _precedents(channel_id: str, lender_id: str) -> list[dict]:
                 "arguments_hash": request.get("arguments_hash"),
                 "rails_hash": request.get("rails_hash"),
                 "decided_by": request.get("decided_by"),
+                "asking_message": request.get("asking_message"),
                 "asker_user_id": row.get("asker_user_id"),
             }
         )
@@ -154,12 +155,24 @@ def _precedents(channel_id: str, lender_id: str) -> list[dict]:
 
 
 def _exact_precedent(
-    precedents: list[dict], key: str, args_digest: str, rails_digest: str, *, mutating: bool, asker_user_id: str | None
+    precedents: list[dict],
+    key: str,
+    args_digest: str,
+    rails_digest: str,
+    *,
+    mutating: bool,
+    asker_user_id: str | None,
+    asking_message: str = "",
 ) -> dict | None:
     for p in precedents:
         if p.get("key") != key or p.get("arguments_hash") != args_digest or p.get("rails_hash") != rails_digest:
             continue
         if mutating and p["decision"] == DECISION_ALLOW and p.get("asker_user_id") != asker_user_id:
+            continue
+        if (
+            p.get("decided_by") == DECIDED_BY_CLASSIFIER
+            and (p.get("asking_message") or "") != asking_message[:SUMMARY_MAX_CHARS]
+        ):
             continue
         return p
     return None
@@ -254,7 +267,13 @@ def decide(
     rails_digest = rails_hash(rails)
     key = precedent_key or tool
     match = _exact_precedent(
-        precedents, key, args_digest, rails_digest, mutating=mutating, asker_user_id=principal.actor_user_id
+        precedents,
+        key,
+        args_digest,
+        rails_digest,
+        mutating=mutating,
+        asker_user_id=principal.actor_user_id,
+        asking_message=asking_message,
     )
     if match is not None:
         who = (
