@@ -1145,12 +1145,16 @@ def test_the_latch_is_written_only_for_a_step_session_and_only_when_a_run_is_ope
 
 
 def test_a_failing_latch_write_never_breaks_the_refusal_itself(sessions, monkeypatch):
+    attempts = []
+
     def boom():
+        attempts.append(1)
         raise RuntimeError("down")
 
     monkeypatch.setattr("src.repositories.agent_runs_repo", boom)
     sessions["chat1"] = _session()
-    agent_claims.note_step_refusal("chat1", "x", "t")
+    assert agent_claims.note_step_refusal("chat1", "x", "t") is None
+    assert attempts == [1]
 
 
 def test_the_broker_records_a_step_refusal_on_a_forbidden_path_and_a_dead_step(sessions, state, monkeypatch, noted):
