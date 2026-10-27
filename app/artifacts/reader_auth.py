@@ -518,18 +518,6 @@ _AGENT_DRIVEN_CREDENTIAL_KINDS = frozenset({"a chat-session credential", "an MCP
 
 
 def origin_credential(request: Request) -> dict | None:
-    """The main-origin credential ``request`` authenticated with, as the
-    binding a handoff or embed code (and the reader session it produces)
-    carries: ``{"k": "session", "iat", "exp"}`` for a session JWT,
-    ``{"k": "pat", "jti", "anc"}`` for a PAT, ``{"k": "dev"}`` on a
-    ``LOCAL_DEV_MODE`` stack, where no credential exists at all.
-
-    Same precedence as ``app.auth.dependencies.get_current_user``: the
-    ``Authorization`` header first, then the ``access_token`` cookie.
-    ``None`` for anything else (a restricted principal's token, a service
-    token, a Storage API header) — such a caller is not handed a reader
-    session.
-    """
     from app.auth.dependencies import is_local_dev_mode, non_interactive_credential_kind
 
     if is_local_dev_mode():
@@ -613,8 +601,6 @@ def _pat_ancestry_field(payload: dict) -> dict | None:
 
 
 def _pat_live(jti: str, subject: str, ancestry: Any = None) -> bool:
-    """The PAT ``jti`` still exists for ``subject``, unrevoked and unexpired,
-    and so does every token it was minted from (``ancestry``)."""
     from app.auth.pat_resolver import lineage_refusal, pat_is_expired
     from src.repositories import access_token_repo
 
@@ -755,12 +741,6 @@ def _viewer_user(request: Request, host: str) -> Any:
 
 
 def _pat_user(request: Request) -> tuple[Any, dict | None]:
-    """``(user, binding)`` an ``Authorization: Bearer`` PAT resolves to, or ``(None, None)``.
-
-    A ``typ="pat"`` token only — see the module docstring. Everything else
-    that the shared signing key can produce is refused before the resolver
-    is asked, this host's own ``artdata`` data token first of all.
-    """
     header = request.headers.get("authorization") or ""
     if not header.lower().startswith("bearer "):
         return None, None
