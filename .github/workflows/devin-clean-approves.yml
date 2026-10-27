@@ -219,7 +219,11 @@ jobs:
                 and .status == "completed" and .conclusion == "success")]
               | if length == 1 then .[0].id else empty end') || return 1
             [[ "$job_id" =~ ^[0-9]+$ ]] || return 1
-            logs=$(GH_TOKEN="$ACTIONS_TOKEN" gh api "repos/$REPO/actions/jobs/$job_id/logs" --allow-escape-sequences) || return 1
+            local log_help
+            local -a log_args=(api "repos/$REPO/actions/jobs/$job_id/logs")
+            log_help=$(gh api --help) || return 1
+            if [[ "$log_help" == *"--allow-escape-sequences"* ]]; then log_args+=(--allow-escape-sequences); fi
+            logs=$(GH_TOKEN="$ACTIONS_TOKEN" gh "${log_args[@]}") || return 1
             expected=$(jq -c --argjson review_id "$ours" '. + {review_id:$review_id}' <<<"$provenance") || return 1
             printf '%s\n' "$logs" | python3 -c '
           import json, re, sys

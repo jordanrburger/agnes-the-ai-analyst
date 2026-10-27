@@ -37,6 +37,10 @@ while [ $# -gt 0 ]; do
   esac
 done
 all="${args[*]}"
+if [ "$FAKE_GH_ESCAPE_FLAG" = "false" ] && [[ "$all" == *"--allow-escape-sequences"* ]]; then
+  echo 'unknown flag: --allow-escape-sequences' >&2
+  exit 1
+fi
 emit() { if [ -n "$jq_expr" ]; then jq -r "$jq_expr"; else cat; fi; }
 if [ "$method" = "POST" ] && [[ "$all" =~ pulls/([0-9]+)/reviews ]]; then
   [[ "$all" == *"commit_id=$FAKE_HEAD"* ]] || { echo "fake gh: approval not pinned to the head" >&2; exit 3; }
@@ -45,12 +49,14 @@ if [ "$method" = "POST" ] && [[ "$all" =~ pulls/([0-9]+)/reviews ]]; then
   exit 0
 fi
 case "$all" in
+  "api --help")
+    if [ "$FAKE_GH_ESCAPE_FLAG" = "true" ]; then echo '--allow-escape-sequences'; else echo 'gh api options'; fi ;;
   "api user"*) exit 1 ;;
   *actions/runs/*/attempts/*/jobs*) cat "$FAKE_DIR/proof_jobs.json" | emit ;;
   *actions/runs/*/attempts/*) cat "$FAKE_DIR/proof_attempt.json" | emit ;;
   *actions/runs/*) cat "$FAKE_DIR/proof_run.json" | emit ;;
   *actions/jobs/*/logs*)
-    if [[ "$all" != *"--allow-escape-sequences"* ]] && LC_ALL=C grep -q $'\033' "$FAKE_DIR/proof_logs.txt"; then
+    if [ "$FAKE_GH_ESCAPE_FLAG" = "true" ] && [[ "$all" != *"--allow-escape-sequences"* ]] && LC_ALL=C grep -q $'\033' "$FAKE_DIR/proof_logs.txt"; then
       echo 'the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway' >&2
       exit 1
     fi
@@ -159,6 +165,7 @@ def run_bridge(
     threads_after: list[dict] | None = None,
     switch_at_thread_call: int = 0,
     approval_proof: dict | None = None,
+    gh_escape_flag_supported: bool = True,
 ) -> list[str]:
     fake_dir = tmp_path / "fake"
     fake_bin = tmp_path / "bin"
@@ -231,6 +238,7 @@ def run_bridge(
         "FAKE_DIR": str(fake_dir),
         "FAKE_LOG": str(log),
         "FAKE_HEAD": HEAD,
+        "FAKE_GH_ESCAPE_FLAG": str(gh_escape_flag_supported).lower(),
         "GH_TOKEN": "fake",
         "ACTIONS_TOKEN": "fake",
         "TOKEN_KIND": token_kind,
@@ -662,6 +670,8 @@ def runtime_prior_approval(verdict: dict) -> tuple[dict, dict]:
     [
         "valid",
         "ansi-log",
+        "legacy-plain-log",
+        "legacy-ansi-log",
         "running-attempt",
         "new-verdict",
         "edited-verdict",
@@ -676,7 +686,7 @@ def runtime_prior_approval(verdict: dict) -> tuple[dict, dict]:
 def test_runtime_reuses_only_a_current_verifiable_receipt(tmp_path: Path, proof_change: str) -> None:
     verdict = devin_review(VERDICT_ID, CLEAN, HEAD)
     previous, proof = runtime_prior_approval(verdict)
-    if proof_change == "ansi-log":
+    if proof_change in {"ansi-log", "legacy-ansi-log"}:
         proof["logs"] = "2026-10-27T05:59:59Z \x1b[36;1mworkflow source\x1b[0m\n" + proof["logs"]
     elif proof_change == "running-attempt":
         proof["run"] = {**proof["run"], "status": "in_progress", "conclusion": None}
@@ -696,9 +706,17 @@ def test_runtime_reuses_only_a_current_verifiable_receipt(tmp_path: Path, proof_
         proof["logs"] = proof["logs"].replace('"review_id": 777', '"review_id": 888')
     elif proof_change == "wrong-source":
         proof["source"] = {"sha": "e" * 40}
-    actions = run_runtime_bridge(tmp_path, reviews=[verdict, previous], threads=[], approval_proof=proof)
+    actions = run_runtime_bridge(
+        tmp_path,
+        reviews=[verdict, previous],
+        threads=[],
+        approval_proof=proof,
+        gh_escape_flag_supported=not proof_change.startswith("legacy-"),
+    )
     assert actions == (
-        [] if proof_change in {"valid", "ansi-log", "running-attempt"} else ["DISMISS", "777", "APPROVE", "7"]
+        []
+        if proof_change in {"valid", "ansi-log", "legacy-plain-log", "legacy-ansi-log", "running-attempt"}
+        else ["DISMISS", "777", "APPROVE", "7"]
     )
 
 
