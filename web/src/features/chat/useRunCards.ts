@@ -193,17 +193,27 @@ export const useRunCards = ({
     [client, refetch, stopping],
   )
 
-  const showRun = useCallback((runId: string) => {
-    if (!runId) return
-    looked.current = null
-    setPendingRun(runId)
-  }, [])
+  const showRun = useCallback(
+    (runId: string) => {
+      if (!runId) return
+      if (!agentRef) {
+        onDetails(runId)
+        return
+      }
+      looked.current = null
+      setPendingRun(runId)
+    },
+    [agentRef, onDetails],
+  )
 
   useEffect(() => {
     if (!pendingRun) return
-    const timer = window.setTimeout(() => setPendingRun(null), RUN_PENDING_GIVE_UP_MS)
+    const timer = window.setTimeout(() => {
+      setPendingRun(null)
+      onDetails(pendingRun)
+    }, RUN_PENDING_GIVE_UP_MS)
     return () => window.clearTimeout(timer)
-  }, [pendingRun])
+  }, [pendingRun, onDetails])
 
   useEffect(() => {
     if (!pendingRun || !agentRef || !query.isSuccess || query.isFetching) return
@@ -232,8 +242,10 @@ export const useRunCards = ({
       }
     }
     const key = `${sessionId ?? ''}:${pendingRun}`
+    const missing = pendingRun
     if (looked.current === key) {
       setPendingRun(null)
+      onDetails(missing)
       return
     }
     looked.current = key
@@ -242,7 +254,10 @@ export const useRunCards = ({
         if (found.session_id !== sessionId) onOpenConversation(found.session_id)
         else void refetch()
       },
-      () => setPendingRun(null),
+      () => {
+        setPendingRun(null)
+        onDetails(missing)
+      },
     )
   }, [
     pendingRun,
@@ -253,6 +268,7 @@ export const useRunCards = ({
     sessionId,
     client,
     onOpenConversation,
+    onDetails,
     refetch,
   ])
 

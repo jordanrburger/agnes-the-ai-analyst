@@ -212,10 +212,8 @@ export function ConversationPane({
 
   const showRef = useRef(show)
   const showRun = useCallback((target: MessageEventSource | null, id: string) => {
-    ;(target as Window | null)?.postMessage(
-      { type: SHOW_RUN_MESSAGE, runId: id },
-      window.location.origin,
-    )
+    const frame = (target as Window | null) ?? root.current?.querySelector('iframe')?.contentWindow
+    frame?.postMessage({ type: SHOW_RUN_MESSAGE, runId: id }, window.location.origin)
   }, [])
   useEffect(() => {
     showRef.current = show
