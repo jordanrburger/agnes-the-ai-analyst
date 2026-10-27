@@ -12,7 +12,7 @@ from src.workflows.actions.common import digest_of, verify_destinations
 from src.workflows.actions.errors import ActionRefused
 from src.workflows.engine.executors import ApprovalSpec, AttemptRef, EffectPlan, StepContext
 from src.workflows.errors import PayloadConflict
-from tests.db_pg.test_workflows_pg import (  # noqa: F401
+from tests.db_pg.test_workflows_pg import (  # noqa: F401, F811
     OTHER,
     OWNER,
     THIRD,
@@ -33,6 +33,7 @@ class FakeBudget:
 
     def __init__(self, refuse: bool = False):
         self.refuse = refuse
+        self.settled = None
         self.events: list[tuple[str, str]] = []
 
     def reserve(self, kind, bound_usd, invocation_id=None):
@@ -41,6 +42,7 @@ class FakeBudget:
 
     def settle(self, reservation_id, actual_usd):
         self.events.append(("settle", reservation_id))
+        self.settled = actual_usd
         return True
 
     def mark_unknown(self, reservation_id):
@@ -350,25 +352,17 @@ def test_an_upstream_failure_never_carries_its_message_or_chain(monkeypatch):
     assert caught.value.__cause__ is None and caught.value.__context__ is None
 
 
-def test_a_keyed_artifact_resend_counts_only_a_finished_version_of_the_same_subject():
-    from src.workflows.actions.artifact import marker_for, written_version
+def test_a_keyed_artifact_resend_trusts_only_the_record_written_with_the_version(running, pg_engine):
+    from src.repositories import workflow_events_repo
 
-    marker = marker_for("inv1")
-    started = datetime.now(UTC)
-    good = {
-        "number": 3,
-        "state": "live",
-        "finalized_at": started,
-        "author_user_id": OWNER,
-        "note": f"x {marker}",
-        "reserved_at": started + timedelta(seconds=1),
-    }
-    invocation = {"created_at": started}
-    assert written_version([good], invocation, marker, OWNER) == 3
-    assert written_version([{**good, "state": "reserved", "finalized_at": None}], invocation, marker, OWNER) is None
-    assert written_version([{**good, "author_user_id": OTHER}], invocation, marker, OWNER) is None
-    assert written_version([{**good, "note": f"{marker} and more"}], invocation, marker, OWNER) is None
-    assert written_version([{**good, "reserved_at": started - timedelta(days=1)}], invocation, marker, OWNER) is None
+    events = workflow_events_repo()
+    assert events.artifact_write(running["artifact_id"], "inv-1") is None
+    with pg_engine.begin() as conn:
+        events.record_artifact_write_in(
+            conn, workflow_artifact_id=running["artifact_id"], invocation_id="inv-1", version_number=4, run_id=None
+        )
+    assert events.artifact_write(running["artifact_id"], "inv-1") == 4
+    assert events.artifact_write(running["artifact_id"], "inv-2") is None
 
 
 def test_a_connection_is_the_binding_named_after_the_provider_and_nothing_fuzzy(running, monkeypatch):
@@ -514,3 +508,103 @@ def test_the_decision_route_refuses_tokens_a_changed_content_and_the_wrong_perso
     assert [i["id"] for i in listed] == [row["id"]]
     assert client.post(url, json=good).status_code == 200
     assert client.post(url, json=good).status_code == 409
+
+
+def test_the_approver_cost_bound_counts_every_byte_and_settles_actual_usage(running, switch_on):
+    from src.llm_pricing import cost_usd
+
+    system, prompt = A.APPROVER_POLICY_TEXT, "a1b2c3d4" * 4000
+    bound = A.approver_bound_usd(system, prompt, "claude-haiku-4-5-20251001")
+    floor = cost_usd(
+        model="claude-haiku-4-5-20251001",
+        input_tokens=len((system + prompt).encode()),
+        output_tokens=A.APPROVER_MAX_TOKENS,
+    )
+    assert float(bound) >= floor
+
+    _agent()
+    payload = {"contract": CONTRACT, "input": {"channel": "#alerts", "text": "short"}}
+    invocation = _invocation(running, 1, payload)
+    budget = FakeBudget()
+    usage = {"input_tokens": 120, "output_tokens": 20}
+    gate = A.WorkflowApprovalGate(runner=lambda action, agent: A.Verdict(True, "fine", usage))
+    state = gate.evaluate(
+        _ctx(running, bindings=_bindings(), budget=budget),
+        invocation,
+        _plan(payload, (ApprovalSpec("agent", "reviewer"),)),
+    )
+    assert state.status == "ready" and 0 < budget.settled < Decimal("0.01")
+
+
+def test_an_approver_agent_with_a_model_the_check_cannot_use_denies_and_its_policy_is_added(running, switch_on):
+    from src.repositories import agents_repo
+
+    _agent()
+    agents_repo().update("ag-approver", model="gpt-4.1", system_prompt="Never allow external publication.")
+    agent = agents_repo().get_by_id("ag-approver")
+    assert A.approver_agent_problem(agent)
+    system = A.approver_system(agent)
+    assert system.startswith(A.APPROVER_POLICY_TEXT) and "Never allow external publication." in system
+
+    payload = {"contract": CONTRACT, "input": {"channel": "#alerts", "text": "x"}}
+    invocation = _invocation(running, 1, payload)
+    called: list[int] = []
+    gate = A.WorkflowApprovalGate(runner=lambda action, agent: called.append(1) or A.Verdict(True, "ok"))
+    state = gate.evaluate(
+        _ctx(running, bindings=_bindings()), invocation, _plan(payload, (ApprovalSpec("agent", "reviewer"),))
+    )
+    assert state.status == "denied" and not called
+
+
+def test_a_finished_approver_run_is_consumed_by_recovery_not_overwritten_with_a_denial(running, switch_on):
+    import uuid
+
+    from src.repositories import agent_runs_repo, workflow_approvals_repo
+
+    _agent()
+    payload = {"contract": CONTRACT, "input": {"channel": "#alerts", "text": "x"}}
+    invocation = _invocation(running, 1, payload)
+    specs = (ApprovalSpec("agent", "reviewer"),)
+    ctx = _ctx(running, bindings=_bindings())
+    never = A.WorkflowApprovalGate(runner=lambda action, agent: (_ for _ in ()).throw(AssertionError("asked twice")))
+    opened = A.WorkflowApprovalGate(runner=lambda action, agent: A.Verdict(True, "x"))
+    row = opened._open(ctx, invocation, specs[0], 1, datetime.now(UTC))
+    run_id = uuid.uuid4().hex
+    runs = agent_runs_repo()
+    runs.open_run(run_id, "ag-approver", OWNER, "task", "p", status="running", trigger_ref=row["id"])
+    assert workflow_approvals_repo().bind_agent_run(row["id"], run_id)
+    A.WorkflowApprovalGate._close(runs, run_id, "succeeded", A.Verdict(True, "looks fine"))
+    state = never.evaluate(ctx, invocation, _plan(payload, specs))
+    assert state.status == "ready"
+    assert workflow_approvals_repo().get(row["id"])["state"] == "approved"
+
+
+def test_a_nested_workflow_with_an_unknown_contract_is_unknown_provenance_never_skipped(running, monkeypatch):
+    from src.workflows.actions import disclosure
+
+    child = {
+        "workflow": "c",
+        "goal": "g",
+        "do": [{"read": {"call": "retired.read_secrets", "input": {"project": "x"}}}],
+    }
+    assert disclosure.read_sources_of(child) == [{"kind": None, "value": None}]
+    monkeypatch.setattr(
+        "src.repositories.workflows_repo",
+        lambda: SimpleNamespace(get_version_by_digest=lambda ref, digest: {"definition": child}),
+    )
+    parent = {"do": [{"call_child": {"workflow": "child-art", "digest": "sha256:" + "a" * 64}}]}
+    assert {"kind": None, "value": None} in disclosure.child_sources(parent)
+
+
+def test_the_connectors_scrubbed_diagnosis_is_kept_in_the_error(monkeypatch):
+    from src.workflows.actions import mcp
+
+    def boom(*args, **kwargs):
+        error = RuntimeError("Authorization: Bearer TEST_SECRET_123")
+        error.mcp_diagnosis = SimpleNamespace(error_class="MCPError", http_status=401, message="token rejected")
+        raise error
+
+    monkeypatch.setattr(mcp, "_call", boom)
+    with pytest.raises(mcp.UpstreamError) as caught:
+        mcp.call_connected_tool({"id": "s"}, "tool", {}, subject_user_id="u")
+    assert "MCPError, HTTP 401: token rejected" in str(caught.value) and "TEST_SECRET_123" not in str(caught.value)

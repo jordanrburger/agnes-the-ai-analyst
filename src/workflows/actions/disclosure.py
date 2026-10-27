@@ -75,6 +75,10 @@ def child_sources(definition: Mapping[str, Any]) -> list[dict[str, Any]]:
             if not isinstance(child, dict):
                 found.append({"kind": None, "value": None})
                 continue
+            checked = validate_definition(child, ValidationContext())
+            if not checked.valid:
+                found.append({"kind": None, "value": None})
+                continue
             found.extend(read_sources_of(child))
             visit(child, depth + 1)
 
@@ -93,7 +97,10 @@ def read_sources_of(definition: Mapping[str, Any]) -> list[dict[str, Any]]:
         names += list(body.get("tools") or []) if isinstance(body.get("tools"), list) else []
         for tool in names:
             contract = contract_registry.get_contract(tool) if isinstance(tool, str) else None
-            if contract is None or contract.effect != "read" or contract.source_label is None:
+            if contract is None:
+                out.append({"kind": None, "value": None})
+                continue
+            if contract.effect != "read" or contract.source_label is None:
                 continue
             raw = (body.get("input") or {}).get(contract.destinations[0].path) if contract.destinations else None
             match = _REF.match(raw) if isinstance(raw, str) else None

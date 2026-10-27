@@ -33,6 +33,19 @@ def _call(source: dict[str, Any], tool: str, arguments: dict[str, Any], subject_
     return call_tool(source, tool, arguments, caller_user_id=subject_user_id)
 
 
+def _diagnosis(exc: BaseException) -> str:
+    diag = getattr(exc, "mcp_diagnosis", None)
+    if diag is None:
+        return type(exc).__name__
+    parts = [str(getattr(diag, "error_class", None) or type(exc).__name__)]
+    status = getattr(diag, "http_status", None)
+    if status:
+        parts.append(f"HTTP {status}")
+    message = getattr(diag, "message", None)
+    text = ", ".join(parts)
+    return f"{text}: {message}" if message else text
+
+
 def call_connected_tool(
     source: dict[str, Any], tool: str, arguments: dict[str, Any], *, subject_user_id: str | None
 ) -> McpReply:
@@ -51,7 +64,7 @@ def call_connected_tool(
     except FutureTimeout:
         timed_out = True
     except Exception as exc:  # noqa: BLE001
-        failure = type(exc).__name__
+        failure = _diagnosis(exc)
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
     if not_sent:
@@ -59,7 +72,7 @@ def call_connected_tool(
     if timed_out:
         raise TimeoutError(f"{tool} did not answer within {CALL_TIMEOUT_SECONDS} seconds")
     if failure is not None:
-        raise UpstreamError(f"the connected source failed ({failure})")
+        raise UpstreamError(f"the connected source failed: {failure}")
     text = getattr(result, "text", "") or ""
     data = getattr(result, "data", None)
     body = json.dumps(data, sort_keys=True, default=str) if data is not None else text

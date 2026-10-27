@@ -282,6 +282,15 @@ class AnthropicExtractor:
 
         raise last_exception  # type: ignore[misc]
 
+    last_usage: dict[str, int] | None = None
+
+    def _add_usage(self, usage: Any) -> None:
+        if usage is None:
+            return
+        names = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+        previous = self.last_usage or {}
+        self.last_usage = {name: previous.get(name, 0) + int(getattr(usage, name, 0) or 0) for name in names}
+
     def _attempt_extraction(
         self,
         prompt: str,
@@ -396,6 +405,7 @@ class AnthropicExtractor:
             # that says WHICH part it disliked.
             raise LLMUnsupportedError(f"request rejected by the provider: {e}") from e
 
+        self._add_usage(getattr(response, "usage", None))
         if response.stop_reason == "refusal":
             raise LLMRefusalError(f"Model declined the request (stop_reason=refusal) for schema {schema_name}")
 

@@ -21,27 +21,6 @@ from src.workflows.engine.executors import AttemptRef, EffectPlan, SendResult, S
 
 MAX_MARKDOWN_CHARS = 500000
 MAX_NOTE_CHARS = 200
-NOTE_MARKER = "[workflow:"
-
-
-def marker_for(invocation_id: str) -> str:
-    return f"{NOTE_MARKER}{invocation_id}]"
-
-
-def written_version(
-    versions: list[dict[str, Any]], invocation: Mapping[str, Any] | None, marker: str, subject: str
-) -> int | None:
-    for version in versions:
-        if version.get("state") != "live" or version.get("finalized_at") is None:
-            continue
-        if version.get("author_user_id") != subject or not str(version.get("note") or "").endswith(marker):
-            continue
-        started = invocation.get("created_at") if invocation else None
-        reserved = version.get("reserved_at")
-        if started is not None and reserved is not None and reserved < started:
-            continue
-        return int(version["number"])
-    return None
 
 
 class ArtifactUpdate:
@@ -64,7 +43,7 @@ class ArtifactUpdate:
 
     def send(self, ctx: StepContext, plan: EffectPlan, attempt: AttemptRef) -> SendResult:
         from src.artifacts.service import service
-        from src.repositories import artifacts_repo, workflow_dispatch_repo
+        from src.repositories import artifacts_repo, workflow_events_repo
         from src.workflows.lifecycle import refuse_generic_publish
 
         try:
@@ -78,35 +57,41 @@ class ArtifactUpdate:
             return SendResult("rejected", error=exc.message)
         content = plan.payload["input"]
         artifact_id = content["artifact"]
-        marker = marker_for(attempt.invocation_id)
-        versions = artifacts_repo().list_versions(artifact_id, states=("live", "reserved"))
-        done = written_version(
-            versions, workflow_dispatch_repo().get_invocation(attempt.invocation_id), marker, subject
-        )
-        if done is not None:
+        events = workflow_events_repo()
+        recorded = events.artifact_write(ctx.artifact_id, attempt.invocation_id)
+        if recorded is not None:
             return SendResult(
                 "accepted",
-                output={"version": done},
-                provider_ref=f"{artifact_id}:{done}",
-                response_digest=digest_of({"artifact": artifact_id, "version": done}),
+                output={"version": recorded},
+                provider_ref=f"{artifact_id}:{recorded}",
+                response_digest=digest_of({"artifact": artifact_id, "version": recorded}),
             )
-        if any(marker in str(v.get("note") or "") for v in versions):
-            return SendResult("unknown", error="an earlier attempt left a version that is not finished")
+        versions = artifacts_repo().list_versions(artifact_id, states=("live", "reserved"))
         newest = max((int(v["number"]) for v in versions), default=None)
         if newest is None:
             return SendResult("rejected", error="the artifact has no version to build on")
-        note = " ".join(part for part in (content.get("note"), marker) if part)
+
+        def remember(conn: Any, written_artifact_id: str, number: int) -> None:
+            events.record_artifact_write_in(
+                conn,
+                workflow_artifact_id=ctx.artifact_id,
+                invocation_id=attempt.invocation_id,
+                version_number=number,
+                run_id=ctx.run_id,
+            )
+
         try:
             refuse_generic_publish(artifact_id)
             written = service().submit_version(
                 actor={"id": subject},
                 artifact_id=artifact_id,
                 content={"markdown": content["markdown"]},
-                note=note,
+                note=content.get("note"),
                 base_version=newest,
                 title=None,
                 design_system_ref=None,
                 require_head=True,
+                in_version_txn=remember,
             )
         except ArtifactError as exc:
             return SendResult("rejected", error=f"{exc.__class__.__name__}: {str(exc)[:300]}")

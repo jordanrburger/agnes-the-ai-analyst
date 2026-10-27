@@ -221,8 +221,9 @@ content taken from the waiting step. Approving and rejecting are interactive-ses
 
 Settings (`/admin/server-config`, read on every use): `workflows.approval_ttl_hours` (default 72, 1 to 720) is how
 long an approval stays open; `workflows.approver_budget_usd` (default 0.05) is the most one approver check may
-cost. The cost bound is computed from the action's size and the approver agent's model price; a longer action is
-denied without asking. The extractor reports no token usage, so the reservation is settled at the bound.
+cost. The cost bound counts one input token per byte of the approver's whole request, plus fixed framing, at the
+approver agent's model price; a longer action is denied without asking. The reservation is settled at the usage
+the model reports, or at the bound when none is reported.
 
 Decisions worth knowing:
 
@@ -239,8 +240,15 @@ Decisions worth knowing:
 - An upstream failure is reported by type only, never with the raw message.
 - Disclosure also follows nested workflows: every source a nested workflow reads counts as a source of the
   parent's destinations, and one that cannot be identified blocks.
-- A keyed artifact resend counts only a finished live version written by the same credential subject whose
-  note ends with the invocation marker; an unfinished one makes the outcome unknown.
+- A keyed artifact resend trusts only a record written in the same transaction as the version it created
+  (`workflow_event_revisions`, source `agnes:artifact.update`, keyed by the invocation); no text in a version is
+  read.
+- The approver uses the agent's own model (it must be a Claude model the server's provider can run, otherwise the
+  check denies; `approver_agent_problem` is what readiness should flag) and the agent's system prompt is added
+  after the fixed policy, where it can only make the check stricter. The verdict is stored on the approver run in
+  the same update that finishes it, and recovery uses that stored verdict.
+- Upstream failures keep the connector's scrubbed diagnosis (error class, HTTP status, scrubbed message).
+- A nested workflow that fails validation or calls a contract that no longer exists is an unidentifiable source.
 - Upstream tool names: Linear `list_issues`, `list_comments`, `save_comment`; Slack `slack_send_message`.
 
 ## Not built yet
