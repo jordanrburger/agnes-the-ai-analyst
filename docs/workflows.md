@@ -56,6 +56,7 @@ Serverless Workflow 1.0 so import and export can follow.
 | `bindings` | Named links to an `agent`, `person`, `slack_channel`, `linear_project`, `linear_issue`, `email`, `phone`, `artifact` or `connection` |
 | `consents` | Permissions other people give the workflow to use their own connection |
 | `budget` | `usd`, `tokens`, `minutes` for the whole run, nested runs included |
+| `watch` | `max_failures` (1 to 20, default 3): the number of live runs failed in a row after which the workflow pauses itself |
 | `do` | An ordered list of `{name: body}` steps; names are unique and become references |
 | step `agent` | A named agent works on a `task` with read-only `tools`, a typed `output_schema`, an optional `profile` and `sandbox` |
 | step `call` | One outside action from the action contract registry, with `input` and an `approval` policy; `action` is accepted as an alias |
@@ -162,7 +163,7 @@ unknown outcome that a person or a reconciliation settles.
 
 ## Contracts of the data model
 
-The tables exist in the Alembic revision `0403_agent_workflows` (plus `0404_workflows_updated_at_index`, the recency index the list pages by); the engine,
+The tables exist in the Alembic revision `0403_agent_workflows` (plus `0404_workflows_updated_at_index`, the recency index the list pages by, and `0405_workflow_watcher`, the watcher's queue and failure counter); the engine,
 approval, consent and activation surfaces that use them arrive in later
 releases. The rules below are what those releases rely on and what the
 repositories already enforce.
@@ -281,6 +282,20 @@ The executor protocol lives in `src/workflows/engine/executors.py`: `StepExecuto
 
 Runs end `succeeded`, `failed`, `rejected` (an approval was refused or expired), `cancelled`, or stop in `blocked`, `waiting_for_approval` or `outcome_unknown` until someone acts.
 
+## The workflow watcher
+
+One watcher per person, built on the personal artifact agent (its binding, model policy, spend ledger and batch window; no second engine). It watches the workflows the person owns and, for notifications, the ones they are an active deputy of.
+
+| Part | Rule |
+|---|---|
+| Inputs | When a live root run reaches `failed`, `blocked` or `outcome_unknown`, the engine writes a watch item in the same transaction as the state change. Test runs and nested runs are not queued. A blocked run of a paused workflow, or a run that has moved on by the time the batch is handled, is dropped without a notice. |
+| Counter | After a run fails, and again on every `workflow-sweep`, the workflow lock is taken and the consecutive `failed` live root runs are counted back from the newest, ignoring cancelled and rejected runs and open ones; a `succeeded` run ends the count, so a workflow pauses after N consecutive failed runs with no successful run after them. At `watch.max_failures` (default 3) the workflow is paused with reason `failure_threshold`, which an owner or an active deputy may resume. The count starts again after a pause (`failure_streak_reset_at`). A failing counter never fails the run; the sweep repeats it. |
+| Batching | The sweep queues one `workflow-watch` job per owner once their oldest open item is older than the personal agent `batch_window_minutes`. The job handles up to ten items and marks them handled only after the notices went out; an item older than three days is dropped. |
+| Explanation | Needs an active personal agent whose switch, audience and model policy allow it; otherwise the notice carries the recorded error only. One Messages call with no tools, after a spend reservation on the owner personal agent budget. The run records are sent inside `<untrusted_run_data>` and the reply is parsed as data: only text for known run ids is kept, clipped, and sent as plain text. |
+| Notice | One inbox item per person and batch (owner and deputies still active at that moment), keyed by the batch contents so a repeat does not toast twice. |
+| Draft | The reply may carry a full corrected definition for one failed workflow. Code saves it as a new version through the normal update path only if it validates, differs from the head and is identical to it once the agent steps' `task` and `input` and every `description` are set aside, so bindings, consents, trigger, budget, watch, control flow and every call step stay as they are. The watcher never activates, approves, resumes, reruns, resolves an unknown outcome, changes a consent or calls a tool. |
+| Switch off | Nothing is counted, queued or sent; open items are dropped once they are three days old. |
+
 ## Call actions and approvals
 
 A `call` step is run by an action executor per contract (`src/workflows/actions/`). Planning renders the input,
@@ -340,7 +355,7 @@ Decisions worth knowing:
 
 ## Not built yet
 
-The agent executor, the workflow watcher and the history of decided approvals on the Approvals tab. The Runs tab lists runs and opens one with its steps, attempts, receipts and paths report; it starts test runs and cancels open runs. They land one release at a time behind the
+The agent executor and the history of decided approvals on the Approvals tab. The Runs tab lists runs and opens one with its steps, attempts, receipts and paths report; it starts test runs and cancels open runs. They land one release at a time behind the
 same switch.
 
 ## Authority: readiness, activation, consents, deputies, handover

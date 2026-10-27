@@ -134,11 +134,9 @@ The scheduler runs the query through the DuckDB BigQuery extension on each tick 
 ## Development Setup
 
 ```bash
-# Create and activate virtual environment
-python3 -m venv .venv && source .venv/bin/activate
-
-# Install dependencies
-uv pip install ".[dev,server,extraction,session-analysis]"
+# Create .venv from uv.lock (the exact locked set) and activate it
+uv sync --frozen --extra dev --extra server --extra extraction --extra session-analysis
+source .venv/bin/activate
 
 # Run FastAPI locally with hot reload
 uvicorn app.main:app --reload

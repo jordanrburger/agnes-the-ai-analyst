@@ -182,7 +182,7 @@ class WorkflowsPgRepository:
 
     def handover_in(
         self, conn: Connection, artifact_id: str, new_owner_user_id: str, expected_owner: str | None = None
-    ) -> bool:
+    ) -> int | None:
         lock_workflow(conn, artifact_id)
         if expected_owner is not None:
             current = conn.execute(
@@ -197,11 +197,11 @@ class WorkflowsPgRepository:
                 "UPDATE workflows SET owner_user_id = :owner, authority_epoch = authority_epoch + 1, "
                 "paused_at = COALESCE(paused_at, CURRENT_TIMESTAMP), "
                 "paused_reason = COALESCE(paused_reason, 'ownership_transfer'), updated_at = CURRENT_TIMESTAMP "
-                "WHERE artifact_id = :id"
+                "WHERE artifact_id = :id RETURNING authority_epoch"
             ),
             {"id": artifact_id, "owner": new_owner_user_id},
-        )
-        return bool(result.rowcount)
+        ).first()
+        return int(result[0]) if result else None
 
     def bump_epoch_in(self, conn: Connection, artifact_id: str) -> int | None:
         lock_workflow(conn, artifact_id)
