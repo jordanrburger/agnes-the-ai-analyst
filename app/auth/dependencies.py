@@ -592,6 +592,12 @@ def request_credential_anchor_claims(request: Request) -> dict[str, Any]:
     return credential_anchor_claims(authenticated_payload, request_credential_token(request))
 
 
+def request_credential_lineage_claims(request: Request) -> dict[str, Any]:
+    from app.auth.pat_resolver import lineage_claims
+
+    return lineage_claims(getattr(request.state, "token_payload", None) or {})
+
+
 def request_credential_token(request: Request) -> str | None:
     token, _payload = _request_credential(request)
     return token

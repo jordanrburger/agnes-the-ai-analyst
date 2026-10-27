@@ -105,3 +105,24 @@ def test_the_rescoped_token_ends_with_the_pat_that_asked_for_it(admin_client, ho
     _end(verify_token(parent)["jti"], how)
 
     assert client.get("/api/me", headers=child).status_code == 401
+
+
+def test_a_token_rescoped_from_a_rescoped_token_ends_with_the_first_pat(admin_client):
+    from app.auth.jwt import verify_token
+
+    client, admin = admin_client
+    client.cookies.clear()
+    first = _mint_pat(admin, "cli-login")
+    tokens = [first]
+    for _ in range(2):
+        resp = client.post("/cli/auth/rescope-surface", json={}, headers={"Authorization": f"Bearer {tokens[-1]}"})
+        assert resp.status_code == 200, resp.text
+        tokens.append(resp.json()["token"])
+
+    _end(verify_token(first)["jti"], "revoke")
+
+    assert [client.get("/api/me", headers={"Authorization": f"Bearer {t}"}).status_code for t in tokens] == [
+        401,
+        401,
+        401,
+    ]

@@ -1,8 +1,12 @@
 ### Fixed
-- **Revoking a personal access token now also ends the tokens minted with it.**
-  The `surface=all` token `agnes init --as-admin` mints (`POST
-  /cli/auth/rescope-surface`) stops working when the token that asked for it is
-  revoked, deleted or expires, and the telemetry token `agnes telemetry enable`
-  mints (`POST /auth/tokens/telemetry`) stops working when that token is
-  revoked or deleted. A telemetry token still outlives the expiry of the token
-  it came from, and one minted from a browser session is not bound to it.
+- **Revoking a personal access token now also ends the tokens minted with it,
+  and the tokens minted with those.** The `surface=all` token `agnes init
+  --as-admin` mints (`POST /cli/auth/rescope-surface`) stops working when the
+  token that asked for it, or any token that one was minted from, is revoked,
+  deleted or expires, and its expiry date is never later than that token's.
+  The telemetry token `agnes telemetry enable` mints (`POST
+  /auth/tokens/telemetry`) stops working when any token in that chain is
+  revoked or deleted. Data-app git credentials, preview tokens and file links
+  minted from such a token follow the whole chain too. A telemetry token still
+  outlives the expiry of the tokens it came from, and one minted from a browser
+  session is not bound to it.

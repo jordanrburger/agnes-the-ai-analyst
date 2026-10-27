@@ -83,6 +83,7 @@ from app.auth.dependencies import (
     is_mcp_connector_credential,
     reject_keboola_header_credential,
     request_credential_anchor_claims,
+    request_credential_lineage_claims,
     revocable_credential_id,
 )
 from app.auth.jwt import create_access_token
@@ -1516,7 +1517,7 @@ def credential_due(row: dict) -> bool:
 _GIT_CREDENTIAL_TTL = timedelta(hours=24)
 
 
-def mint_git_token(row: dict, *, parent_token_id: str | None = None, for_user: dict | None = None) -> tuple[str, str]:
+def mint_git_token(row: dict, *, lineage: dict | None = None, for_user: dict | None = None) -> tuple[str, str]:
     """Mint the raw `data-app-git:<slug>` PAT that `_mint_git_credential`
     embeds, and return ``(token_id, jwt)``.
 
@@ -1527,11 +1528,12 @@ def mint_git_token(row: dict, *, parent_token_id: str | None = None, for_user: d
     that caller can revoke it the moment the request is done — a per-request
     credential that outlived the request would pile up rows for nothing.
 
-    ``parent_token_id`` binds the minted credential's life to the credential
-    that asked for it (`pat_resolver.PARENT_TOKEN_ID_CLAIM`): revoking that
-    one revokes this one, checked in `resolve_token_to_user`. Pass it whenever
-    the mint is driven by a caller holding a revocable credential — i.e. a
-    PAT, via `app.auth.dependencies.revocable_credential_id`. Without it a
+    ``lineage`` binds the minted credential's life to the credential that
+    asked for it and to every credential that one was minted from
+    (`pat_resolver.lineage_claims`): revoking any of them revokes this one,
+    checked in `resolve_token_to_user`. Pass it whenever the mint is driven
+    by a caller holding a revocable credential — i.e. a PAT, via
+    `app.auth.dependencies.request_credential_lineage_claims`. Without it a
     leaked PAT's 24-hour successors survived the revocation of the PAT itself,
     on every data app its owner owned, silently.
 
@@ -1552,11 +1554,7 @@ def mint_git_token(row: dict, *, parent_token_id: str | None = None, for_user: d
         token_id=token_id,
         typ="pat",
         expires_delta=_GIT_CREDENTIAL_TTL,
-        extra_claims=(
-            {"scope": f"data-app-git:{slug}", PARENT_TOKEN_ID_CLAIM: parent_token_id}
-            if parent_token_id
-            else {"scope": f"data-app-git:{slug}"}
-        ),
+        extra_claims={"scope": f"data-app-git:{slug}", **(lineage or {})},
     )
     access_token_repo().create(
         id=token_id,
@@ -1603,7 +1601,7 @@ def _git_base_url() -> str:
     return base
 
 
-def _mint_git_credential(row: dict, *, parent_token_id: str | None = None, for_user: dict | None = None) -> str:
+def _mint_git_credential(row: dict, *, lineage: dict | None = None, for_user: dict | None = None) -> str:
     """Mint a PAT scoped `data-app-git:<slug>` for this app's owner and
     return a clone URL with it embedded as `agnes:<jwt>@` basic-auth.
 
@@ -1630,7 +1628,7 @@ def _mint_git_credential(row: dict, *, parent_token_id: str | None = None, for_u
     container's config.json, which only ever runs in-cluster.
     """
     _require_owner_can_author(row, for_user)
-    _token_id, jwt_token = mint_git_token(row, parent_token_id=parent_token_id, for_user=for_user)
+    _token_id, jwt_token = mint_git_token(row, lineage=lineage, for_user=for_user)
     return _clone_url_with_credential(_git_base_url(), jwt_token, row["slug"])
 
 
@@ -1642,7 +1640,7 @@ def _git_url_for_caller(row: dict, request: Request, user: dict | None = None) -
     if is_mcp_connector_credential(request):
         _require_owner_can_author(row, for_user)
         return f"{_git_base_url()}/data-apps.git/{row['slug']}"
-    return _mint_git_credential(row, parent_token_id=revocable_credential_id(request), for_user=for_user)
+    return _mint_git_credential(row, lineage=request_credential_lineage_claims(request), for_user=for_user)
 
 
 def _clone_url_with_credential(base: str, jwt_token: str, slug: str) -> str:

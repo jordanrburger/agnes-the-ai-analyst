@@ -257,3 +257,41 @@ def test_a_telemetry_token_ends_with_a_revoked_or_deleted_pat_but_not_an_expired
     assert otlp(tokens["expire"][1]) == 200
     assert otlp(tokens["keep"][1]) == 200
     assert otlp(session.json()["token"]) == 200
+
+
+def test_a_telemetry_token_minted_by_a_successor_ends_with_the_first_pat(seeded_app):
+    import hashlib
+    import uuid
+
+    from app.auth.jwt import create_access_token
+    from app.auth.pat_resolver import PARENT_TOKEN_ID_CLAIM
+
+    client = seeded_app["client"]
+    first = _cli_login_pat(seeded_app)
+    successor_id = str(uuid.uuid4())
+    successor = create_access_token(
+        user_id="analyst1",
+        email="analyst@test.com",
+        token_id=successor_id,
+        typ="pat",
+        extra_claims={"scope": "cli-login", PARENT_TOKEN_ID_CLAIM: verify_token(first)["jti"]},
+    )
+    access_token_repo().create(
+        id=successor_id,
+        user_id="analyst1",
+        name="cli successor",
+        token_hash=hashlib.sha256(successor.encode()).hexdigest(),
+        prefix=successor_id.replace("-", "")[:8],
+        surface="all",
+    )
+    r = client.post("/auth/tokens/telemetry", json={"device": "laptop"}, headers=_bearer(successor))
+    assert r.status_code == 201, r.text
+
+    access_token_repo().revoke(verify_token(first)["jti"])
+
+    otlp = client.post(
+        "/api/otlp/v1/logs",
+        content=b"",
+        headers={**_bearer(r.json()["token"]), "Content-Type": "application/x-protobuf"},
+    )
+    assert otlp.status_code == 401
