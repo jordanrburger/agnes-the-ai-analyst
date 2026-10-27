@@ -193,7 +193,10 @@ def consent_grant(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Lend your own connection to a workflow that asks for it, or agree to send email in your name (--connection agnes-mail)."""
+    """Lend your own connection to a workflow that asks for it.
+
+    With --connection agnes-mail you agree instead to let the workflow send email in your name.
+    """
     payload: dict[str, Any] = {
         "connection": connection,
         "operations": list(operation),
