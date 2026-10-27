@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any
 
+from src.workflows.actions.common import digest_of
 from src.workflows.actions.connected import JIRA_CREATE_ISSUE, _Base, _reply_error
 from src.workflows.actions.errors import ActionRefused
 from src.workflows.actions.mcp import NotSent, as_list, call_connected_tool, first_value
@@ -66,9 +67,16 @@ def extra_required_fields(meta: Any) -> list[str] | None:
     return extra
 
 
+def description_required(meta: Any) -> bool:
+    for entry in _field_entries(meta) or []:
+        if first_value(entry, "fieldId", "key", "id") == "description":
+            return entry.get("required") is True and not entry.get("hasDefaultValue")
+    return False
+
+
 def fetch_required_fields(
     source: dict[str, Any], subject: str, site: str, project: str, issue_type: str
-) -> list[str] | None:
+) -> tuple[list[str], bool] | None:
     listing = call_connected_tool(
         source, JIRA_ISSUE_TYPES, {"cloudId": site, "projectIdOrKey": project}, subject_user_id=subject
     )
@@ -92,10 +100,15 @@ def fetch_required_fields(
     )
     if meta.is_error:
         raise RuntimeError(_reply_error(meta))
-    return extra_required_fields(meta.data)
+    extra = extra_required_fields(meta.data)
+    return None if extra is None else (extra, description_required(meta.data))
 
 
 class JiraCreateIssue(_Base):
+    def simulate(self, ctx: StepContext, plan: EffectPlan) -> Mapping[str, Any]:
+        key = "SIM-" + str(int(digest_of(plan.payload)[7:15], 16) % 100000 + 1)
+        return {"ref": key, "key": key}
+
     def send(self, ctx: StepContext, plan: EffectPlan, attempt: AttemptRef) -> SendResult:
         try:
             source, subject = self._prepare(ctx, plan)
@@ -105,6 +118,17 @@ class JiraCreateIssue(_Base):
             return SendResult("rejected", error=exc.message)
         except ValueError as exc:
             return SendResult("rejected", error=str(exc))
+        if "description" not in content:
+            try:
+                needed = fetch_required_fields(source, subject, site, project, issue_type)
+            except NotSent as exc:
+                return SendResult("rejected", error=str(exc))
+            except Exception:  # noqa: BLE001
+                return SendResult("rejected", error="could not check whether the issue type requires a description")
+            if needed is None:
+                return SendResult("rejected", error="could not check whether the issue type requires a description")
+            if needed[1]:
+                return SendResult("rejected", error=f"issue type {issue_type} requires a description")
         arguments: dict[str, Any] = {
             "cloudId": site,
             "projectKey": project,

@@ -611,15 +611,28 @@ def _mutation_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
                 run.red("mutating_tool_not_granted", gap, subject=operation)
 
 
-def _jira_projects(definition: dict[str, Any]) -> dict[str, str]:
-    found: dict[str, str] = {}
+def _jira_projects(definition: dict[str, Any]) -> dict[str, tuple[str, bool]]:
+    found: dict[str, tuple[str, bool]] = {}
     for step, contract, call_input in view.call_steps(definition):
-        if contract != "jira.create_issue":
+        if contract != "jira.create_issue" or not isinstance(call_input, dict):
             continue
-        value = view.resolve_value(definition, call_input.get("project") if isinstance(call_input, dict) else None)
-        if isinstance(value, str):
-            found.setdefault(value, step)
+        value = view.resolve_value(definition, call_input.get("project"))
+        if not isinstance(value, str):
+            continue
+        description = call_input.get("description")
+        provided = description is not None and not (isinstance(description, str) and description.strip() == "")
+        first_step, all_provide = found.get(value, (step, True))
+        found[value] = (first_step, all_provide and provided)
     return found
+
+
+def _jira_subject(definition: dict[str, Any], owner: str) -> str:
+    from src.workflows.consents import operation_matches, required_consents
+
+    for req in required_consents(definition):
+        if req.connection == "jira" and req.person_user_id and operation_matches(req.operations, "jira.create_issue"):
+            return req.person_user_id
+    return owner
 
 
 def _jira_checks(run: _Run, definition: dict[str, Any], owner: str, probe: bool) -> None:
@@ -629,7 +642,8 @@ def _jira_checks(run: _Run, definition: dict[str, Any], owner: str, probe: bool)
     if not projects:
         return
     source = rights.find_connection(view.connection_ref(definition, "jira"))
-    for project, step in sorted(projects.items()):
+    subject = _jira_subject(definition, owner)
+    for project, (step, provides_description) in sorted(projects.items()):
         try:
             site, key, issue_type = jira.parse_project(project)
         except ValueError as exc:
@@ -638,7 +652,7 @@ def _jira_checks(run: _Run, definition: dict[str, Any], owner: str, probe: bool)
         if not probe or source is None:
             continue
         try:
-            extra = jira.fetch_required_fields(source, owner, site, key, issue_type)
+            fetched = jira.fetch_required_fields(source, subject, site, key, issue_type)
         except Exception as exc:  # noqa: BLE001
             run.unknown(
                 "jira_issue_type_unchecked",
@@ -646,15 +660,23 @@ def _jira_checks(run: _Run, definition: dict[str, Any], owner: str, probe: bool)
                 subject=step,
             )
             continue
-        if extra is None:
+        if fetched is None:
             run.unknown(
                 "jira_issue_type_unchecked", f"the fields of {issue_type} in {key} were not understood", subject=step
             )
-        elif extra:
+            continue
+        extra, needs_description = fetched
+        if extra:
             run.red(
                 "jira_required_fields",
                 f"issue type {issue_type} in {key} also requires {', '.join(extra)}; pick an issue type that needs "
                 "only a summary and a description",
+                subject=step,
+            )
+        elif needs_description and not provides_description:
+            run.red(
+                "jira_description_required",
+                f"issue type {issue_type} in {key} requires a description; give the step a non-blank description",
                 subject=step,
             )
         else:
