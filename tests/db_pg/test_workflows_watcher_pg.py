@@ -383,10 +383,13 @@ def test_an_unreadable_model_reply_still_notifies(svc, pg_engine, model):
 
 
 def _break_counter(monkeypatch):
+    original = watcher.check_streak
+
     def broken(artifact_id):
         raise RuntimeError("counter down")
 
     monkeypatch.setattr(watcher, "check_streak", broken)
+    return original
 
 
 def test_the_automatic_pause_writes_the_same_audit_event_as_a_human_pause(svc, pg_engine):
@@ -394,14 +397,15 @@ def test_the_automatic_pause_writes_the_same_audit_event_as_a_human_pause(svc, p
     _count_runs(activation, 3)
     rows = _rows(pg_engine, "SELECT * FROM audit_log WHERE action = 'workflow.pause'")
     assert len(rows) == 1 and rows[0]["resource"] == saved["artifact_id"] and rows[0]["user_id"] is None
-    assert json.loads(rows[0]["params"])["by"] == "watcher"
+    assert rows[0]["params"]["by"] == "watcher"
 
 
 def test_a_crash_before_the_inline_check_is_recovered_by_the_sweep_even_after_other_runs(svc, monkeypatch):
     saved, activation = _workflow(svc)
-    _break_counter(monkeypatch)
+    original = _break_counter(monkeypatch)
     _count_runs(activation, 3)
     assert _paused(saved["artifact_id"]) is None
+    monkeypatch.setattr(watcher, "check_streak", original)
     assert watcher.sweep(datetime.now(UTC))["paused"] == 1
     assert _paused(saved["artifact_id"]) == "failure_threshold"
 
@@ -421,12 +425,12 @@ def test_workflows_with_an_old_failure_and_a_success_do_not_starve_one_over_the_
 
 def test_a_run_that_started_before_the_reset_does_not_count(svc, pg_engine, monkeypatch):
     saved, activation = _workflow(svc)
-    _break_counter(monkeypatch)
+    original = _break_counter(monkeypatch)
     _count_runs(activation, 3)
     with pg_engine.begin() as conn:
         conn.execute(sa.text("UPDATE workflow_runs SET created_at = created_at - interval '1 hour'"))
         conn.execute(sa.text("UPDATE workflows SET failure_streak_reset_at = CURRENT_TIMESTAMP - interval '30 minutes'"))
-    monkeypatch.undo()
+    monkeypatch.setattr(watcher, "check_streak", original)
     assert watcher.check_streak(saved["artifact_id"]) is False
     assert watcher.sweep(datetime.now(UTC))["paused"] == 0
 
@@ -487,9 +491,10 @@ def test_a_crash_before_marking_handled_does_not_duplicate_the_delivered_batch(s
     assert len(_inbox(pg_engine, OWNER)) == 2
 
 
-def test_no_item_is_lost_to_the_inbox_body_limit(svc, pg_engine, model):
+def test_no_item_is_lost_to_the_inbox_body_limit(svc, pg_engine, model, monkeypatch):
     from app.notifications import INBOX_BODY_MAX
 
+    _break_counter(monkeypatch)
     _, activation = _workflow(svc)
     runs = [_run(activation, Scripted(steps={"assess": [StepFailed("x" * 400)]}))[0] for _ in range(5)]
     _age_items(pg_engine)
