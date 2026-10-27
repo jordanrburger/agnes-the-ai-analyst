@@ -68,6 +68,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/workflows/{artifact_id}/test-runs": ("workflow test-run", "workflow_test_run"),
     "/api/workflow-runs/{run_id}": ("workflow run-show", "workflow_run_show"),
     "/api/workflow-runs/{run_id}/cancel": ("workflow cancel", "workflow_cancel_run"),
+    "/api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile": ("workflow reconcile", "workflow_reconcile"),
     "/api/workflows/{artifact_id}/readiness": ("workflow readiness", "workflow_readiness"),
     "/api/workflows/{artifact_id}/activation": ("workflow activate", "workflow_activate"),
     "/api/workflows/{artifact_id}/pause": ("workflow pause", "workflow_pause"),
@@ -202,6 +203,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/telemetry/identities": ("admin telemetry identities", "admin_telemetry_identities"),
     "/api/admin/telemetry/required": ("admin telemetry required", "admin_telemetry_required"),
     "/api/admin/telemetry/quiet": ("admin telemetry quiet", "admin_telemetry_quiet"),
+    "/api/admin/telemetry/health": ("admin telemetry health", "admin_telemetry_health"),
     "/api/me/telemetry": ("telemetry status", "telemetry_status"),
     "/api/admin/telemetry/identities/{identity_id}": ("admin telemetry assign", "admin_telemetry_identity_assign"),
     # Cross-domain, cross-source completeness (F4.1) — deliberately a

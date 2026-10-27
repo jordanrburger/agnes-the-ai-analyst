@@ -71,6 +71,7 @@ EXCLUDED_FROM_SWEEP = {
     "usage_visible_to_everyone": "decides whether agnes_sessions_everyone exists, which the RBAC tests assert",
     "admin_pause_covers_reads": "changes which rows a paused admin reads, which the RBAC tests assert",
     "access_policy_remote_surfaces": "its surfaces need a policied live BigQuery or Databricks table, and the shared instance has none",
+    "workflow_jira_actions": "adds no route and needs a connected Atlassian source; its effects are covered by the workflow unit tests",
     "keboola_exact_decimals": "changes the stored type of Keboola numeric columns on the next extraction, which the data tests read",
     "inprocess_llm_runtime": "changes the client every server-side LLM call runs through while the other tests make them",
 }
@@ -306,6 +307,7 @@ SWEEP: dict[str, SweptFlag] = {
             ),
         ),
     ),
+    "admin_queue_skips_linked_reports": SweptFlag(("features", "admin_queue_skips_linked_reports")),
     "issue_reply_follow_up": SweptFlag(("features", "issue_reply_follow_up")),
     "review_status_column": SweptFlag(("features", "review_status_column")),
     "knowledge_search_relevance_floor": SweptFlag(("features", "knowledge_search_relevance_floor")),
@@ -333,6 +335,10 @@ SWEEP: dict[str, SweptFlag] = {
             StatusProbe("analyst_a", "/api/me/telemetry", (404,), (200,)),
             StatusProbe("admin", "/api/admin/telemetry/quiet", (404,), (200,)),
         ),
+    ),
+    "telemetry_health": SweptFlag(
+        ("features", "telemetry_health"),
+        (StatusProbe("admin", "/api/admin/telemetry/health", (404,), (200,)),),
     ),
     "report_actions": SweptFlag(("features", "report_actions_enabled")),
     "session_analysis_failure_issues": SweptFlag(

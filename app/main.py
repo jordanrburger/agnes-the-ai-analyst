@@ -672,6 +672,7 @@ from app.api.admin_source_connections import router as source_connections_admin_
 from app.api.admin_source_discovery import router as source_discovery_admin_router
 from app.api.admin_sso import router as admin_sso_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
+from app.api.admin_telemetry_health import router as admin_telemetry_health_router
 from app.api.admin_telemetry_ingest import router as admin_telemetry_ingest_router
 from app.api.admin_upgrade_freeze import router as admin_upgrade_freeze_router
 from app.api.admin_usage import router as admin_usage_router
@@ -2806,6 +2807,10 @@ async def lifespan(app):
 
     _restart_watch_task = asyncio.create_task(restart_watch_loop(), name="process-restart-watch")
 
+    from src.session_telemetry.ledger import flush_loop as otlp_ledger_flush_loop
+
+    _otlp_ledger_task = asyncio.create_task(otlp_ledger_flush_loop(), name="otlp-outcome-ledger")
+
     # Worker runtime loop (wave-2B job queue, spec §3.3) — claims and runs
     # jobs off the `jobs` table (src/repositories/jobs.py) via heavy/light
     # lanes (app/worker/runtime.py). Role-gated like the seeds/rebuild-on-boot
@@ -2862,6 +2867,9 @@ async def lifespan(app):
         _restart_watch_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await _restart_watch_task
+        _otlp_ledger_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await _otlp_ledger_task
         # Drain cloud-chat sessions (#2480): pause them (on_detach='pause')
         # so they survive the restart with memory + running processes
         # intact, or kill them with a user-facing "server restarting" notice
@@ -4061,6 +4069,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_sessions_router)
     app.include_router(otlp_router)
     app.include_router(admin_telemetry_ingest_router)
+    app.include_router(admin_telemetry_health_router)
     app.include_router(admin_session_analysis_router)
     app.include_router(admin_session_taxonomy_router)
     app.include_router(admin_session_taxonomy_health_router)
