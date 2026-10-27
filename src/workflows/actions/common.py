@@ -170,6 +170,24 @@ def authorize_plan(plan: EffectPlan, ctx: StepContext, *, connection: str | None
     )
 
 
+def authorize_resources(
+    plan: EffectPlan, ctx: StepContext, *, connection: str | None, resources: tuple[str, ...]
+) -> Any:
+    from src.workflows.authority import Operation, authorize_operation
+
+    return authorize_operation(
+        Operation(
+            run_id=ctx.run_id,
+            contract=plan.contract_name,
+            operation=plan.contract_name,
+            connection=connection,
+            resources=resources,
+            outputs=None,
+            step=ctx.step_name,
+        )
+    )
+
+
 def reauthorize(plan: EffectPlan, ctx: StepContext, decision: Any) -> str:
     if not decision.allowed:
         raise ActionBlocked(decision.message or decision.code, code=decision.code)

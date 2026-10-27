@@ -5476,6 +5476,7 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/admin/artifacts/code-review/models — `GET` (admin) → `{provider, default_model, current_model, models: [{id, label}], source: provider|curated}`: the options of the security check's model picker on `/admin/server-config` (`artifacts.code_review.model`). Listed live from the provider where it can list (`anthropic`, `openai_compat`); for `vertex`, or when listing fails, the current Claude models, newest first (`connectors/llm/factory.py::CURRENT_CLAUDE_MODELS`, `source: curated`) — never a 500. `provider`/`default_model` are `null` when no AI provider is configured. `?via=chat` lists what the chat model access (`chat.llm`) can call instead, for the personal agent model picker (`personal_agent.model`). Provider and model names only, never a key.
 - /api/admin/artifacts/code-review/test — `POST {model}` (admin; empty = the model in the AI settings) → `{ok, provider, model, latency_ms, reason, detail}`: one tiny structured-output call through the exact client path the security check uses (30 s budget). `reason` is `not_configured` / `setup_failed` / `model_not_found` / `auth` / `quota` / `rate_limited` / `timeout` / `unsupported` / `bad_answer` / `error`, `detail` a plain-language sentence. Always `200`. Audited as `artifact.code_review.model_probe`. The same probe guards `POST /api/admin/server-config`: a changed, non-empty `artifacts.code_review.model` that fails it is refused with `422` and nothing is written (empty and unchanged values are not probed).
 - /api/admin/artifacts/{artifact_id}/transfer-ownership
+- /api/admin/workflows/reply-mailbox — the IMAP credentials of the mailbox that receives replies to workflow emails, a write-only vault secret (`workflows/reply_mailbox`). `GET` → `{has_value}` (presence only), `PUT {host, port, username, password, folder}` → `204` (`422` incomplete settings, `409 vault_key_not_configured`), `DELETE` → `204`. Super admin writes; `404 feature_disabled` while `workflow_email_send` is off. The value is never returned or audited. CLI `agnes workflow reply-mailbox set|check|clear`; no MCP tool (vault writes are never MCP-exposed).
 - /api/admin/artifacts/usage-telemetry/headers — the collector's auth headers for workspace usage telemetry, a write-only vault secret (`artifacts/usage_telemetry_headers`, `k1=v1,k2=v2` like `OTEL_EXPORTER_OTLP_HEADERS`). `GET` → `{has_value}` (presence only), `PUT {value}` → `204` (`400` empty, `422` a key or value that is not a safe HTTP header, `409 vault_key_not_configured`), `DELETE` → `204`. The value is never returned or audited. CLI `agnes admin artifacts telemetry-headers set|clear|status`; no MCP tool (vault writes are never MCP-exposed).
 - /api/admin/artifacts/store-credentials — the artifact object store's S3 access key and secret key, a write-only vault secret (rows `artifacts/object_store_access_key` and `artifacts/object_store_secret_key`). `GET` → `{access_key_set, secret_key_set, source}` where `source` is the credential source the store uses now: `vault` (both rows set), `legacy_env` (the legacy `access_key_env`/`secret_key_env` indirection), `default_chain` (no key pair) or `invalid` (only one vault row set, or the vault is unreadable; the store refuses to start a client). `PUT {access_key, secret_key}` → `200` with the same status (`400` either value empty, `409 vault_key_not_configured`), `DELETE` → `204`. The vault pair wins over the environment, and the next store call uses it with no restart. Values are never returned or audited. CLI `agnes admin artifacts store-credentials set|clear|status`; no MCP tool (vault writes are never MCP-exposed).
 - /api/admin/observability/otlp-headers — the OTLP trace collector's auth headers, a write-only vault secret (`otlp/headers`, `k1=v1,k2=v2`). The collector itself is `observability.otlp.endpoint` in `/admin/server-config`. `GET` → `{has_value}` (presence only), `PUT {value}` → `204` (`400` empty, `422` no `key=value` pair, or a key or value that is not a safe HTTP header, `409 vault_key_not_configured`), `DELETE` → `204`. Read per export batch, so a change needs no restart. The value is never returned or audited. CLI `agnes admin telemetry otlp-headers set|clear|status`; no MCP tool (vault writes are never MCP-exposed).
@@ -10279,7 +10280,7 @@ scope and token issuance, remain interactive-session-only. CLI:
 `[--tone TEXT] [--greeting TEXT] [--status draft|ready]`
 `[--memory-write-mode off|propose|auto] [--plugins-mode all|selected]`
 `[--connections-mode all|selected] [--tables-mode all|selected]`
-`[--memory-mode all|selected] [--graph-mode all|none] [--json]`. An empty description clears it;
+`[--memory-mode all|selected] [--graph-mode all|none] [--runtime sandbox|tools] [--json]`. An empty description clears it;
 `--clear-model` restores the server default and `--clear-budget` removes the
 budget limit. A git-bound prompt edit returns `409 source_owned`.
 
@@ -10313,7 +10314,21 @@ token carrying the session's `chat_session_id`) is
 `403 {"detail": {"error": "graph_disabled_for_agent"}}`. The instance's
 `graph` switch still wins: `all` grants nothing while it is off. Every agent
 row carries `graph_mode`; on the frozen DuckDB app-state backend it reads `all`
-and setting `none` is `501 requires_postgres_backend`. Create and update both read a prompt from stdin with
+and setting `none` is `501 requires_postgres_backend`.
+
+`runtime` (create and update, `sandbox` or `tools`, default `sandbox`; any
+other value is `400 invalid_mode`) is where the agent's unattended runs (this
+agent API, schedules, triggers, delegation) execute: `sandbox` starts a chat
+sandbox per run, `tools` runs inside the Agnes process with only the agent's
+Agnes MCP tools (see [`agents.md`](agents.md#agent-runtime-sandbox-or-tools)). Changing it to
+`tools` is `409 tools_runtime_unavailable` while the `inprocess_llm_runtime`
+switch or `chat.foundation_mcp_enabled` is off; sending the value an agent
+already has is accepted either way, and an explicit `null` is `400 invalid_mode`.
+Every agent row carries `runtime` and `effective_runtime`, the runtime its runs
+use right now (`sandbox` whenever `tools` is set but cannot apply). On the
+frozen DuckDB app-state backend `runtime` reads `sandbox` and setting `tools`
+is `501 requires_postgres_backend`. `agnes agent create|update --runtime` sets
+it and `agnes agent show` prints it. Create and update both read a prompt from stdin with
 `--prompt-file -`. `agnes agent show` displays status, role, tone, greeting,
 the system prompt and any template-repo prompt binding.
 
