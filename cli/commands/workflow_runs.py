@@ -20,7 +20,7 @@ def _show(body: dict[str, Any], as_json: bool, line: str) -> None:
         typer.echo(line)
 
 
-@workflow_app.command("run")
+@workflow_app.command("run", rich_help_panel="Run and own")
 def workflow_run(
     artifact_id: str = _WORKFLOW,
     key: str | None = typer.Option(None, "--key", help="The same key again returns the same run."),
@@ -34,7 +34,7 @@ def workflow_run(
     _show(body, as_json, f"Started run {body['id']} ({body['state']})")
 
 
-@workflow_app.command("test-run")
+@workflow_app.command("test-run", rich_help_panel="Run and own")
 def workflow_test_run(
     artifact_id: str = _WORKFLOW,
     from_step: str | None = typer.Option(None, "--from-step", help="Start at this step; needs --seed-run."),
@@ -51,7 +51,7 @@ def workflow_test_run(
     _show(body, as_json, f"Started test run {body['id']} ({body['state']})")
 
 
-@workflow_app.command("runs")
+@workflow_app.command("runs", rich_help_panel="Read")
 def workflow_runs(
     artifact_id: str = _WORKFLOW,
     limit: int = typer.Option(50, "--limit", min=1, max=200),
@@ -71,7 +71,7 @@ def workflow_runs(
         typer.echo("No runs yet.")
 
 
-@workflow_app.command("run-show")
+@workflow_app.command("run-show", rich_help_panel="Read")
 def workflow_run_show(run_id: str = typer.Argument(..., metavar="RUN"), as_json: bool = typer.Option(False, "--json")):
     """Show a run: steps, attempts, receipts and the paths it exercised."""
     resp = api_get(f"/api/workflow-runs/{run_id}")
@@ -95,7 +95,7 @@ def workflow_run_show(run_id: str = typer.Argument(..., metavar="RUN"), as_json:
         typer.echo(f"Simulated writes: {', '.join(paths['simulated_writes'])}")
 
 
-@workflow_app.command("cancel")
+@workflow_app.command("cancel", rich_help_panel="Run and own")
 def workflow_cancel(run_id: str = typer.Argument(..., metavar="RUN"), as_json: bool = typer.Option(False, "--json")):
     """Stop a run and every run nested in it."""
     resp = api_post(f"/api/workflow-runs/{run_id}/cancel", json={})
