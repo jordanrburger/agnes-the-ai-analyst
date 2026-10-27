@@ -1,6 +1,3 @@
-"""Auth commands — agnes auth login, agnes auth logout, agnes auth status,
-agnes whoami, agnes super-admins, agnes auth import-token."""
-
 import json
 import socket
 
