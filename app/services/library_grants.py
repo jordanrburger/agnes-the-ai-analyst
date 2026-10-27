@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Dict, List
+from typing import Any
 
 from app.resource_types import ResourceType
 
@@ -55,7 +55,7 @@ class GrantedItem:
     requirement: str = "available"
     in_stack: bool = False
     materialized: bool = False
-    row: Dict[str, Any] = field(default_factory=dict)
+    row: dict[str, Any] = field(default_factory=dict)
 
 
 def _granted_ids(user_id: str, resource_type: ResourceType) -> set:
@@ -65,7 +65,7 @@ def _granted_ids(user_id: str, resource_type: ResourceType) -> set:
     return set(resource_grants_repo().list_resource_ids_for_user(user_id, resource_type.value))
 
 
-def granted_plugins(user_id: str) -> List[GrantedItem]:
+def granted_plugins(user_id: str) -> list[GrantedItem]:
     """Curated marketplace plugins the person's groups reach.
 
     A plugin is the one granted kind whose membership is NOT automatic: the
@@ -91,7 +91,7 @@ def granted_plugins(user_id: str) -> List[GrantedItem]:
     # class on a Postgres instance.
     in_stack_keys, required_keys = _curated_stack_sets(None, user_id)
 
-    items: List[GrantedItem] = []
+    items: list[GrantedItem] = []
     for row in marketplace_plugins_repo().list_all():
         if plugin_hidden_on_this_instance(row):
             continue
@@ -119,7 +119,7 @@ def granted_plugins(user_id: str) -> List[GrantedItem]:
     return items
 
 
-def granted_recipes(user_id: str) -> List[GrantedItem]:
+def granted_recipes(user_id: str) -> list[GrantedItem]:
     """Recipes the person's groups reach.
 
     A recipe has no tier and no subscription — analysts use a recipe, they
@@ -130,12 +130,16 @@ def granted_recipes(user_id: str) -> List[GrantedItem]:
     if not ids:
         return []
 
-    from app.auth.access import _user_group_ids
+    from app.auth.access import _reaches_everyone_scope, _user_group_ids
     from src.repositories import recipes_repo, resource_grants_repo
 
     required_ids = {
         g["resource_id"]
-        for g in resource_grants_repo().list_for_groups(list(_user_group_ids(user_id)), ResourceType.RECIPE.value)
+        for g in resource_grants_repo().list_for_groups(
+            list(_user_group_ids(user_id)),
+            ResourceType.RECIPE.value,
+            include_everyone=_reaches_everyone_scope(user_id),
+        )
         if g.get("requirement") == "required"
     }
 
