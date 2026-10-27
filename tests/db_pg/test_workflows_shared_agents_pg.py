@@ -549,3 +549,21 @@ def test_a_rework_approval_by_a_lent_agent_or_the_owner_runs_under_the_borrower(
     claimable, ids = _claimable(lent_run, "rw4")
     assert workflow_dispatch_repo().claim_attempt(claimable, worker="w1", approval_ids=ids)
     assert subject
+
+
+def test_a_lent_approver_in_an_agent_or_person_stage_needs_the_consent_for_that_step(world, shared, monkeypatch):  # noqa: F811
+    import copy
+
+    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
+    raw = _lent_definition()
+    for name, body in iter_steps(raw["do"]):
+        if name == "route":
+            case = body["switch"][0]["do"]
+            second = copy.deepcopy(case[0])
+            second["notify2"] = second.pop("notify")
+            second["notify2"]["approval"] = "agent($bindings.cos) or person($bindings.lender)"
+            case.append(second)
+    from src.workflows import shared_agents
+
+    uses = shared_agents.agent_uses(raw)
+    assert uses["cos"] == {"approve:notify", "approve:notify2"}
