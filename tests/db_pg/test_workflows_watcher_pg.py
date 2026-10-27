@@ -972,3 +972,35 @@ def test_a_reason_written_while_the_earlier_one_is_being_delivered_is_not_lost(s
     assert watcher.run_watch_job({"owner_user_id": OWNER})["notified"] == 1
     bodies = [n["body"] for n in _inbox(pg_engine, OWNER)]
     assert len(bodies) == 2 and any("reason B" in b for b in bodies)
+
+
+def test_a_second_draft_for_the_same_workflow_is_announced_too(svc, pg_engine, model, monkeypatch):
+    from src.repositories import workflows_repo
+
+    saved, activation = _workflow(svc)
+    _run(activation)
+    _age_items(pg_engine)
+    cls = type(__import__("src.repositories", fromlist=["notifications_inbox_repo"]).notifications_inbox_repo())
+    original = cls.add
+    state = {"fail_once": True}
+
+    def flaky(self, *args, **kwargs):
+        if kwargs.get("title") == "A fix was drafted" and state["fail_once"]:
+            state["fail_once"] = False
+            raise RuntimeError("inbox down")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(cls, "add", flaky)
+    head = workflows_repo().latest_version(saved["artifact_id"])["definition"]
+    replies = []
+    for task in ("judge once", "judge twice"):
+        better = json.loads(json.dumps(head))
+        better["do"][0]["assess"]["task"] = task
+        replies.append(
+            _reply({"explanations": {}, "draft": {"artifact_id": saved["artifact_id"], "note": "n", "definition": better}})
+        )
+    model.replies = replies
+    assert watcher.run_watch_job({"owner_user_id": OWNER})["pending"] is True
+    assert watcher.run_watch_job({"owner_user_id": OWNER}).get("pending") is None
+    bodies = [n["body"] for n in _inbox(pg_engine, OWNER) if n["title"] == "A fix was drafted"]
+    assert any("version 3" in b for b in bodies)

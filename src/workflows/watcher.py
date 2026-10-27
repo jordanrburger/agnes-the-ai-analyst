@@ -221,7 +221,7 @@ def _head_for_draft(live: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[st
 
 def _explain(
     owner: str, live: list[dict[str, Any]], steps: dict[str, list[dict[str, Any]]]
-) -> tuple[dict[str, str], list[tuple[str, str]]]:
+) -> tuple[dict[str, str], list[tuple[str, int, str]]]:
     chosen = _model_for(owner)
     if chosen is None:
         return {}, []
@@ -244,12 +244,12 @@ def _explain(
         for run_id, text in raw.items():
             if str(run_id) in known and isinstance(text, str) and text.strip():
                 explanations[str(run_id)] = _clip(text, EXPLANATION_CHARS)
-    lines: list[tuple[str, str]] = []
+    lines: list[tuple[str, int, str]] = []
     draft = reply.get("draft")
     if candidate is not None and isinstance(draft, dict):
         outcome = propose_draft(owner, candidate[0], candidate[1], draft)
         if outcome is not None:
-            lines.append((str(candidate[0]["artifact_id"]), outcome))
+            lines.append((str(candidate[0]["artifact_id"]), outcome[0], outcome[1]))
     return explanations, lines
 
 
@@ -352,7 +352,9 @@ def _without_free_text(definition: Any) -> Any:
     return out
 
 
-def propose_draft(owner: str, item: dict[str, Any], head: dict[str, Any], draft: dict[str, Any]) -> str | None:
+def propose_draft(
+    owner: str, item: dict[str, Any], head: dict[str, Any], draft: dict[str, Any]
+) -> tuple[int, str] | None:
     from src.artifacts.service import service
 
     artifact_id = str(item["artifact_id"])
@@ -381,7 +383,8 @@ def propose_draft(owner: str, item: dict[str, Any], head: dict[str, Any], draft:
     except Exception:
         logger.warning("workflow watcher: draft for %s was not saved", artifact_id, exc_info=True)
         return None
-    return f"{_clip(item['title'], 120)}: a draft fix was saved as version {saved['version_number']}; it is not active."
+    version = int(saved["version_number"])
+    return version, f"{_clip(item['title'], 120)}: a draft fix was saved as version {version}; it is not active."
 
 
 def _line(item: dict[str, Any], explanation: str | None, budget: int) -> str:
@@ -417,7 +420,7 @@ def _deliver(
     batch_key: str,
     live: list[dict[str, Any]],
     explanations: dict[str, str],
-    draft_lines: list[tuple[str, str]],
+    draft_lines: list[tuple[str, int, str]],
     now: datetime,
 ) -> int | None:
     from app.notifications import INBOX_BODY_MAX
@@ -439,8 +442,8 @@ def _deliver(
                 return None
             sent += 1
         if person == owner:
-            for artifact_id, line in draft_lines:
-                key = f"workflow-watch:{batch_key}:{person}:draft:{artifact_id}"
+            for artifact_id, version, line in draft_lines:
+                key = f"workflow-watch:{batch_key}:{person}:draft:{artifact_id}:{version}"
                 if not _send(person, key, "A fix was drafted", line[:INBOX_BODY_MAX], artifact_id):
                     return None
                 sent += 1
