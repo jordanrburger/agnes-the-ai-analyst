@@ -1360,6 +1360,7 @@ class ChatChannelsPgRepository:
                 author_user_id=None,
                 body=body,
                 turn_id=turn_id,
+                agent_id=channel["agent_id"],
             )
             conn.execute(
                 sa.text("UPDATE chat_channel_turns SET status = 'done', ended_at = now() WHERE id = :id"),
