@@ -252,6 +252,7 @@ def _evaluate(
     report.pins["contracts"] = contract_registry.fingerprints_for(contracts_used)
     borrowed = _borrowed_connections(definition)
     _binding_checks(run, definition, owner, borrowed)
+    _data_read_checks(run, report, definition, owner)
     agents = _agent_checks(run, report, definition, owner)
     _sandbox_checks(run, definition)
     connection_sources = _connection_checks(run, definition, owner)
@@ -348,10 +349,63 @@ def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed:
                 run.ok("binding_connection", f"connection {value} is available to the owner", path=path)
             else:
                 run.red("binding_connection", result.message, path=path)
-        elif kind == "agent":
+        elif kind in ("agent", "collection"):
             continue
         else:
             run.ok("binding_resolves", f"{kind} {value} is fixed in the definition", path=path)
+
+
+def _data_read_checks(run: _Run, report: ReadinessReport, definition: dict[str, Any], owner: str) -> None:
+    from src.workflows import data_sources
+    from src.workflows.actions.errors import ActionRefused
+
+    if not data_sources.enabled():
+        return
+    tables: dict[str, list[str]] = {}
+    for name, contract_name, call_input in view.call_steps(definition):
+        if contract_name != data_sources.QUERY:
+            continue
+        where = f"do.{name}.input.sql"
+        sql = call_input.get("sql") if isinstance(call_input, dict) else None
+        problem = data_sources.static_sql_problem(sql)
+        if problem is not None:
+            run.red("data_sql_invalid", problem, path=where, subject=name)
+            continue
+        try:
+            found = data_sources.table_identities(str(sql))
+        except ActionRefused as exc:
+            run.red("data_tables_unresolved", exc.message, path=where, subject=name)
+            continue
+        except Exception:
+            logger.warning("workflow readiness: the tables of step %s could not be read", name, exc_info=True)
+            run.red("data_tables_unresolved", "the tables this query reads could not be looked up", path=where)
+            continue
+        denied = sorted(table for table in found if not data_sources.owner_can_read_table(owner, table))
+        if denied:
+            run.red(
+                "data_table_access",
+                f"the workflow's owner cannot read {', '.join(denied)}",
+                path=where,
+                subject=name,
+            )
+            continue
+        tables[name] = sorted(found.values())
+        run.ok(
+            "data_tables_pinned", f"{name} reads {len(found)} table(s), pinned by identity", path=where, subject=name
+        )
+    collections: dict[str, str] = {}
+    for binding, entry in (definition.get("bindings") or {}).items():
+        if not isinstance(entry, dict) or "collection" not in entry:
+            continue
+        collection = str(entry["collection"])
+        path = f"bindings.{binding}"
+        if data_sources.owner_can_read_collection(owner, collection):
+            collections[binding] = collection
+            run.ok("binding_collection", f"the owner can read collection {collection}", path=path)
+        else:
+            run.red("binding_collection", f"the owner cannot read collection {collection}", path=path)
+    report.pins["tables"] = tables
+    report.pins["collections"] = collections
 
 
 def _agent_owner(definition: dict[str, Any], step: view.AgentStep, owner: str) -> tuple[str | None, str | None]:

@@ -6959,6 +6959,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "default. Off: every workflow surface answers 404. Read on every request."
             ),
         },
+        "workflow_data_reads": {
+            "kind": "bool",
+            "default": _flag_default("features", "workflow_data_reads", False),
+            "hint": (
+                "Data for workflow agents: the agnes.query and agnes.search_collection actions, whose "
+                "results reach an agent step as input. Needs agentic workflows. OFF by default. Off: "
+                "workflows cannot use them. Read on every call."
+            ),
+        },
         "workflow_jira_actions": {
             "kind": "bool",
             "default": _flag_default("features", "workflow_jira_actions", False),

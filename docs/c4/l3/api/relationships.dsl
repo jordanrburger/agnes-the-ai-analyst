@@ -289,6 +289,8 @@ apiWorkflows -> apiNotify "Tells owners, deputies and new owners about consents,
 apiWorkflows -> apiMcpSources "Reads whether a connection is enabled, granted and connected, and probes it before activation" "in-process"
 apiArtifactsService -> apiWorkflows "Pauses a trashed workflow and refuses to delete or purge what an activation pins" "in-process"
 apiWorkflows -> apiMcpConnector "Sends workflow call actions (Linear, Slack) through the connected MCP source with the credential subject the authority check names" "in-process"
+apiWorkflows -> apiQuery "Runs a workflow's fixed agnes.query statement as the workflow owner through the same catalog query path as POST /api/query, after comparing the tables it reads with the identities pinned at activation" "in-process"
+apiWorkflows -> apiKnowledgeSearch "Searches one pinned collection as the workflow owner for agnes.search_collection, under the owner's read scope" "in-process"
 apiArtifacts -> wkArtifactsJobs "Queues an admin-triggered GC" "job queue"
 apiArtifacts -> otlpCollector "Usage telemetry test send" "HTTPS"
 apiArtifacts -> appState "Artifacts tables, and the editor assistant's per-day spend reservations" "SQL"

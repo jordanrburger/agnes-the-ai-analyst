@@ -2357,6 +2357,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="workflow_data_reads",
+        purpose="rollout",
+        issue=5670,
+        introduced="2026-10-27",
+        config_keys=("features", "workflow_data_reads"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Data for workflow agents: the `agnes.query` action (a fixed SELECT over tables pinned at "
+            "activation, run as the workflow owner) and the `agnes.search_collection` action (a search over a "
+            "collection bound to the workflow), whose results reach an agent step as input. Needs "
+            "`features.agent_workflows`. Off by default. Off: both actions are unknown to workflows, a "
+            "`collection` binding is refused and a run that reaches one of these steps stops. Read on every "
+            "call."
+        ),
+    ),
+    Switch(
         name="workflow_jira_actions",
         purpose="rollout",
         issue=5670,
