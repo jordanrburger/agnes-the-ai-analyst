@@ -1,7 +1,7 @@
 """usage_turn_days: split each day by model, so cost can be priced from the rollup.
 
-Revision ID: 0407_usage_turn_days_model
-Revises: 0406_workflow_budget_checked_at
+Revision ID: 0408_usage_turn_days_model
+Revises: 0407_memory_item_retired_by
 Create Date: 2026-10-26
 """
 
@@ -13,8 +13,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0407_usage_turn_days_model"
-down_revision: str | Sequence[str] | None = "0406_workflow_budget_checked_at"
+revision: str = "0408_usage_turn_days_model"
+down_revision: str | Sequence[str] | None = "0407_memory_item_retired_by"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
