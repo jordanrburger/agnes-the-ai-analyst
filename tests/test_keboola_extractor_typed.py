@@ -242,7 +242,7 @@ def test_legacy_path_keeps_decimals_exact_from_one_switch_read(tmp_path, monkeyp
     assert pq.read_table(off_path).schema.field("exact_key").type == pa.float64()
 
 
-def test_incremental_keeps_float_policy_when_the_switch_is_on(tmp_path, monkeypatch):
+def test_incremental_stores_exact_decimals_when_the_switch_is_on(tmp_path, monkeypatch):
     from datetime import datetime, timezone
 
     from connectors.keboola.client import KeboolaClient
@@ -274,4 +274,4 @@ def test_incremental_keeps_float_policy_when_the_switch_is_on(tmp_path, monkeypa
         now=datetime(2026, 5, 7, tzinfo=timezone.utc),
     )
 
-    assert pq.read_table(pq_path).schema.field("exact_key").type == pa.float64()
+    assert pq.read_table(pq_path).schema.field("exact_key").type == pa.decimal128(19, 0)
