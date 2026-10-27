@@ -137,7 +137,9 @@ class Coordinator:
         events: Any = None,
         activations: Any = None,
         switch: Callable[[], bool] | None = None,
+        authorizer: Callable[[dict[str, Any]], Any] | None = None,
     ):
+        self._authorizer = authorizer
         self.fence = fence
         self._clock = clock or (lambda: datetime.now(UTC))
         self._executors = executors
@@ -227,6 +229,15 @@ class Coordinator:
         from app.instance_config import get_agent_workflows_enabled
 
         return get_agent_workflows_enabled()
+
+    def authorize(self, **fields: Any) -> Any:
+        if self._authorizer is not None:
+            return self._authorizer(fields)
+        try:
+            from src.workflows.authority import Operation, authorize_operation
+        except ImportError:
+            return None
+        return authorize_operation(Operation(**fields))
 
     def budget_port(self, run: dict[str, Any]) -> RunBudget:
         return RunBudget(self.budgets, run["root_run_id"], run["id"])

@@ -954,7 +954,6 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 # Shared by both MCP surfaces (HTTP foundation + CLI stdio) so a tool cannot be
 # titled two different ways depending on how you connected.
 TITLE_OVERRIDES: dict[str, str] = {
-    "workflow_test_run": "Test-Run A Workflow",
     "admin_data_app_transfer": "Update App Owner",
     "admin_data_apps_gc": "List Or Delete Idle Apps",
     "directory_person": "Read A Person's Place In The Directory",

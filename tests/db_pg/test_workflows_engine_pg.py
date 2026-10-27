@@ -394,7 +394,6 @@ do:
     from src.repositories import workflows_repo
 
     digest = workflows_repo().get_version(child["artifact_id"], 1)["digest"]
-    _activate(child)
     parent_text = f"""
 workflow: parent-demo
 goal: "g"
@@ -514,7 +513,7 @@ def test_an_ownership_handover_mid_run_stops_the_run(svc):
     with workflows_repo().engine.begin() as conn:
         workflows_repo().handover_in(conn, saved["artifact_id"], OTHER)
     result = _tick(root, scripted)
-    assert result.state == "failed" and _state(root) == "failed"
+    assert result.state == "blocked" and _state(root) == "blocked"
     assert scripted.delivered == [("read", scripted.delivered[0][1])]
 
 
@@ -599,3 +598,26 @@ def test_the_job_handler_hands_the_wake_time_back_to_the_queue(svc):
     fence = _fence()
     handled = run_workflow_job({"root_run_id": root}, ClaimContext(job_id=fence.job_id, lease_token=fence.lease_token))
     assert isinstance(handled, (Deferred, dict))
+
+
+def test_a_denied_authority_check_stops_the_write_before_the_claim(svc):
+    from types import SimpleNamespace
+
+    _, activation = _save(svc, BASIC)
+    root = _root(activation)
+    scripted = _scripted()
+
+    def verdict(fields):
+        if fields["contract"] == "slack.post_message":
+            return SimpleNamespace(allowed=False, message="consent revoked", limits={})
+        return SimpleNamespace(allowed=True, message="", limits={}, credential_subject_user_id=OWNER, consent_id=None)
+
+    result = _tick(root, scripted, authorizer=verdict)
+    assert not result.done and _state(root) == "blocked"
+    assert [name for name, _ in scripted.delivered] == ["read"]
+    from src.repositories import workflow_engine_repo
+
+    reads = [
+        i for i in workflow_engine_repo().invocations_for_root(root) if i["contract_name"] == "linear.read_comments"
+    ]
+    assert reads[0]["credential_subject_user_id"] == OWNER

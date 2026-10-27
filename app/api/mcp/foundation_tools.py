@@ -14059,7 +14059,7 @@ def register_foundation_tools(
         payload = {"idempotency_key": idempotency_key} if idempotency_key else {}
         return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/runs", json=payload)
 
-    @tool(read_only=False, title="Test-Run A Workflow")
+    @tool(read_only=False, title="Run A Workflow Test")
     async def workflow_test_run(
         artifact_id: str,
         from_step: str | None = None,
