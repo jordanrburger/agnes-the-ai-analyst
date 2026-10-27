@@ -78,19 +78,28 @@ dig +short artifacts.agnes.example.com @1.1.1.1
 
 ## 3. Register the new name with your sign-in provider
 
-If people sign in with Google, Microsoft or another single sign-on provider,
-whoever manages that provider's app registration adds a redirect address for
-the new name before the switch:
+If people sign in with Google, Microsoft, Keboola or another single sign-on
+provider, whoever manages that provider's app registration adds a redirect
+address for the new name before the switch:
 
 | Sign-in | Redirect address to add |
 |---|---|
 | Google | `https://agnes.example.com/auth/google/callback` |
 | Microsoft | `https://agnes.example.com/auth/microsoft/callback` |
+| Keboola | `https://agnes.example.com/auth/keboola/callback` |
 | Single sign-on | `https://agnes.example.com/auth/sso/callback` |
 
 Keep the old redirect address too, so that going back stays possible. Without
 the new one, every sign-in through that provider fails after the switch with a
 redirect mismatch error, while sign-in by email link keeps working.
+
+Two more for Google:
+
+- If your domain is new to the Google client, list it among the consent
+  screen's authorized domains first, or Google refuses the redirect address.
+- If people [connect their own Google account](/documentation/connect-bigquery-account)
+  to query BigQuery, add `https://agnes.example.com/api/source-credentials/callback`
+  to the same client as well.
 
 ## 4. Switch the instance
 
@@ -113,9 +122,13 @@ certificate authority allows only a few failed attempts per name per hour.
 
 ### For an operator running the instance (technical)
 
-On a self-hosted deployment the switch is `DOMAIN=<new name>` with
-`DOMAIN_ALIAS=<old name>` and `SERVER_URL=https://<new name>` in the
-instance's environment, followed by restarting the stack. The deployment guide
+On a self-hosted deployment the switch is `DOMAIN=<new name>` and
+`SERVER_URL=https://<new name>` (and `AGNES_BASE_URL`, if set) in the
+instance's environment, followed by restarting the stack. With public
+certificates, the default, also set `DOMAIN_ALIAS=<old name>` so the old
+address keeps answering. On a deployment with certificates from your own
+certificate authority, leave `DOMAIN_ALIAS` unset and put both names on one
+certificate instead. The deployment guide
 in the {{ brand }} repository, under *Custom domain: when someone else holds
 the DNS zone*, covers the details, including the data-app cookie scope.
 
@@ -133,7 +146,10 @@ the DNS zone*, covers the details, including the data-app cookie scope.
   they keep working if the old address is retired later.
 - **The CLI should be pointed at the new address.** Ask people who use the
   [CLI](/documentation/cli-and-claude-code) to run
-  `agnes auth login --server https://agnes.example.com --replace`.
+  `agnes auth login --server https://agnes.example.com --replace`, then
+  `agnes init` once in each folder they set up as a workspace. Until they do,
+  commands in those folders stop with a message that the workspace was set up
+  for the old address.
 - **Links already shared to artifacts and data apps stop working** when those
   are served on names under the old address, which is how a hosted instance
   serves them. Those links carry the address they were shared from, and the
