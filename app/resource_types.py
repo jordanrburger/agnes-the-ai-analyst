@@ -493,7 +493,7 @@ def _memory_domain_curation_blocks() -> list[Block]:
                     "resource_id": r["id"],
                     "name": f"Curate {r['name']}",
                     "category": "memory_domain_curation",
-                    "description": "Decide memory proposals and retire items in this domain.",
+                    "description": "Review memory proposals and retire items in this domain.",
                     "slug": r.get("slug"),
                 }
                 for r in rows
