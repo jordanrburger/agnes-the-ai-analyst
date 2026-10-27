@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
 
-from src.product_events import backfill
+from src.product_events import backfill, unfinished_turns
 from src.product_events.active import ACTIVE_WEEK_SQL, active_people_by_week
 from src.product_events.backfill import BackfillRefused
 from src.product_events.emit import person_id_for
@@ -222,3 +223,70 @@ def test_backfill_refuses_past_live_since(seeded):
     with pytest.raises(BackfillRefused) as early:
         backfill.run(SINCE, now=NOW)
     assert early.value.code == "not_live_yet"
+
+
+def _ask(engine, session_id, turn_id, at, *, answered_after=None):
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO chat_sessions (id, user_email, surface, started_at) VALUES (:id, :email, 'web', :at)"),
+            {"id": session_id, "email": HUMAN, "at": at},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_messages (id, session_id, role, content, turn_id, created_at) "
+                "VALUES (:id, :sid, 'user', 'a question', :turn, :at)"
+            ),
+            {"id": f"{session_id}-user", "sid": session_id, "turn": turn_id, "at": at},
+        )
+        if answered_after is not None:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO chat_messages (id, session_id, role, content, turn_id, created_at) "
+                    "VALUES (:id, :sid, 'assistant', 'an answer', :turn, :at)"
+                ),
+                {"id": f"{session_id}-assistant", "sid": session_id, "turn": turn_id, "at": at + answered_after},
+            )
+
+
+def _answer_ended(turn_id):
+    from src.repositories import product_events_repo
+
+    rows = product_events_repo().export_rows(since=SINCE, until=datetime.now(UTC) + timedelta(days=1))
+    return [r for r in rows if r["event"] == "chat.answer_ended" and r["attrs"].get("turn_id") == turn_id]
+
+
+def test_unfinished_turns_are_recorded_once_and_a_late_answer_replaces_them(seeded):
+    from app.chat.manager import ChatManager
+
+    with seeded.begin() as conn:
+        conn.execute(sa.text("UPDATE product_events_state SET live_since = :at"), {"at": NOW - timedelta(days=2)})
+    _ask(seeded, "s3", "t3", NOW - timedelta(minutes=40))
+    _ask(seeded, "s4", "t4", NOW - timedelta(minutes=10))
+    _ask(seeded, "s5", "t5", NOW - timedelta(minutes=45), answered_after=timedelta(seconds=30))
+
+    assert unfinished_turns.run(now=NOW) == {"written": 1}
+    (row,) = _answer_ended("t3")
+    assert row["ok"] is False and row["error_type"] == "not_answered" and row["attrs"]["outcome"] == "not_answered"
+    assert _answer_ended("t4") == [] and _answer_ended("t5") == []
+    assert unfinished_turns.run(now=NOW) == {"written": 0}
+
+    manager = ChatManager.__new__(ChatManager)
+    manager._push = SimpleNamespace(answer_completed=lambda *args: None)
+    manager._record_answer_ended(
+        SimpleNamespace(
+            chat_id="s3",
+            user_email=HUMAN,
+            participant_emails=[],
+            surface="web",
+            turn_outcome="completed",
+            turn_last_assistant=None,
+            turn_sender_email=None,
+            turn_opened_at=None,
+            turn_first_token_ms=1234,
+            turn_error_kind=None,
+        ),
+        "t3",
+    )
+    (replaced,) = _answer_ended("t3")
+    assert replaced["ok"] is True and replaced["attrs"]["outcome"] == "completed"
+    assert replaced["attrs"]["first_token_ms"] == 1234

@@ -153,7 +153,7 @@ def _chat_messages(conn: Connection, start: datetime, end: datetime) -> Iterator
     rows = _rows(
         conn,
         f"""
-        SELECT m.id, m.session_id, m.created_at, length(m.content) AS chars, s.surface,
+        SELECT m.id, m.session_id, m.turn_id, m.created_at, length(m.content) AS chars, s.surface,
                coalesce(nullif(m.sender_email, ''), s.user_email) AS email, u.kind
         FROM chat_messages m
         JOIN chat_sessions s ON s.id = m.session_id
@@ -171,12 +171,12 @@ def _chat_messages(conn: Connection, start: datetime, end: datetime) -> Iterator
             "object_id": row["session_id"],
             "client_kind": client_kind_for_surface(row["surface"]),
             "source_ref": ("chat_message", row["id"]),
-            "attrs": _attrs(chat_surface=row["surface"], chars=row["chars"]),
+            "attrs": _attrs(chat_surface=row["surface"], chars=row["chars"], turn_id=row["turn_id"]),
             **_person(row["email"], row["kind"]),
         }
 
 
-def _chat_answers(conn: Connection, start: datetime, end: datetime) -> Iterator[Event]:
+def chat_answers(conn: Connection, start: datetime, end: datetime) -> Iterator[Event]:
     rows = _rows(
         conn,
         f"""
@@ -249,7 +249,7 @@ def _chat_answers(conn: Connection, start: datetime, end: datetime) -> Iterator[
 
 def chat_builder(conn: Connection, start: datetime, end: datetime) -> Iterator[Event]:
     yield from _chat_messages(conn, start, end)
-    yield from _chat_answers(conn, start, end)
+    yield from chat_answers(conn, start, end)
 
 
 def chat_feedback_builder(conn: Connection, start: datetime, end: datetime) -> Iterator[Event]:
