@@ -5,7 +5,7 @@ import {
   backlogQueue,
   isBacklog,
   isQueueItem,
-  isRolledUp,
+  namedQueueTitle,
   kindLabel,
   QUEUE_GROUP_LABELS,
 } from './kinds'
@@ -125,10 +125,8 @@ function sortRows(
 
 export const FOR_YOU = 'For you'
 
-const queueLabel = (queue: string, rows: readonly NotificationItem[]): string => {
-  const named = rows.find((item) => isRolledUp(item) && item.body)
-  return named?.title ?? QUEUE_GROUP_LABELS[queue] ?? queue
-}
+const queueLabel = (queue: string, rows: readonly NotificationItem[]): string =>
+  rows.map(namedQueueTitle).find((title) => title !== null) ?? QUEUE_GROUP_LABELS[queue] ?? queue
 
 function sectionGroups(sorted: NotificationItem[], display: InboxDisplay): InboxGroup[] {
   const backlogs = new Map<string, NotificationItem>()
