@@ -10,7 +10,6 @@ from dataclasses import dataclass, field
 from typing import Any, Self
 
 import httpx2
-from mcp import ClientSession
 from mcp import types as mcp_types
 from mcp.client.streamable_http import streamable_http_client
 from pydantic_ai import Agent, ModelRequestContext, ModelResponse, RunContext
@@ -23,6 +22,7 @@ from pydantic_ai.toolsets.abstract import ToolsetTool
 from pydantic_core import SchemaValidator, core_schema
 
 from connectors.llm.runtime import ModelSpec, as_llm_error, ledger_usage, opened_model, run_coroutine
+from connectors.mcp.bounded_session import BoundedClientSession
 
 logger = logging.getLogger(__name__)
 
@@ -158,7 +158,7 @@ class AgnesToolset(AbstractToolset[None]):
         self._url = url
         self._session_id = session_id
         self._stack: AsyncExitStack | None = None
-        self._session: ClientSession | None = None
+        self._session: BoundedClientSession | None = None
         self._entered = 0
         self._tools: list[mcp_types.Tool] | None = None
 
@@ -178,7 +178,7 @@ class AgnesToolset(AbstractToolset[None]):
             read, write = await stack.enter_async_context(
                 streamable_http_client(self._url, http_client=http, max_sse_event_size=None)
             )
-            session = await stack.enter_async_context(ClientSession(read, write))
+            session = await stack.enter_async_context(BoundedClientSession(read, write))
             await session.initialize()
         except BaseException:
             self._entered -= 1
