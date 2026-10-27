@@ -6,6 +6,7 @@ from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
+from src.chat_channels.context_cache import invalidates_context
 
 KIND_COLLABORATIVE = "collaborative_session"
 INVITATION_PENDING = "pending"
@@ -135,6 +136,7 @@ class CollaborativeSessionsPgRepository:
             )
         return _row(row) if row else None
 
+    @invalidates_context
     def put_member_guard_rails(self, channel_id: str, user_id: str, markdown: str) -> dict:
         with self._engine.begin() as conn:
             row = (

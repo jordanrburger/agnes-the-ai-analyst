@@ -7,6 +7,7 @@ from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
+from src.chat_channels.context_cache import invalidates_context
 
 STATUS_PENDING = "pending"
 STATUS_ACTIVE = "active"
@@ -99,6 +100,7 @@ class ChatChannelContributionsPgRepository:
             ).first()
         return str(row[0]) if row else None
 
+    @invalidates_context
     def set_channel_mode(self, channel_id: str, mode: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(
@@ -127,6 +129,7 @@ class ChatChannelContributionsPgRepository:
             )
         return _policy(row, channel_id)
 
+    @invalidates_context
     def put_policy(
         self,
         channel_id: str,
@@ -170,6 +173,7 @@ class ChatChannelContributionsPgRepository:
             )
         return [dict(r) for r in rows]
 
+    @invalidates_context
     def add_block(self, channel_id: str, *, kind: str, ref_id: str, reason: str | None, by_user_id: str) -> list[dict]:
         with self._engine.begin() as conn:
             conn.execute(
@@ -195,6 +199,7 @@ class ChatChannelContributionsPgRepository:
             )
         return [_contribution(r) for r in rows]
 
+    @invalidates_context
     def remove_block(self, channel_id: str, *, kind: str, ref_id: str) -> bool:
         with self._engine.begin() as conn:
             result = conn.execute(
@@ -215,6 +220,7 @@ class ChatChannelContributionsPgRepository:
             ).first()
         return row is not None
 
+    @invalidates_context
     def add(
         self,
         channel_id: str,
@@ -239,6 +245,7 @@ class ChatChannelContributionsPgRepository:
         )
         return rows[0]
 
+    @invalidates_context
     def add_many(
         self,
         channel_id: str,
@@ -327,6 +334,7 @@ class ChatChannelContributionsPgRepository:
                 },
             )
 
+    @invalidates_context
     def set_contribution_guard_rails(self, contribution_id: str, rails: list[dict]) -> None:
         with self._engine.begin() as conn:
             row = conn.execute(
@@ -422,6 +430,7 @@ class ChatChannelContributionsPgRepository:
         assert found is not None
         return found
 
+    @invalidates_context
     def update_guard_rail(self, rail_id: str, *, text: str | None, enforce: list[str] | None) -> dict:
         with self._engine.begin() as conn:
             conn.execute(
@@ -436,6 +445,7 @@ class ChatChannelContributionsPgRepository:
         assert found is not None
         return found
 
+    @invalidates_context
     def retire_guard_rail(self, rail_id: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(
@@ -687,6 +697,7 @@ class ChatChannelContributionsPgRepository:
             rows = conn.execute(sa.text(sql), {"c": channel_id}).mappings().all()
         return [_contribution(r) for r in rows]
 
+    @invalidates_context
     def update_options(
         self, contribution_id: str, *, title: str | None, body: str | None, options: dict | None
     ) -> dict:
@@ -716,6 +727,7 @@ class ChatChannelContributionsPgRepository:
         assert found is not None
         return found
 
+    @invalidates_context
     def set_status(
         self,
         contribution_id: str,
@@ -745,6 +757,7 @@ class ChatChannelContributionsPgRepository:
         assert found is not None
         return found
 
+    @invalidates_context
     def end_for_contributor(self, channel_id: str, user_id: str, *, reason: str, by_user_id: str | None) -> list[dict]:
         with self._engine.begin() as conn:
             rows = (
@@ -762,6 +775,7 @@ class ChatChannelContributionsPgRepository:
             )
         return [_contribution(r) for r in rows]
 
+    @invalidates_context
     def end_kind(self, channel_id: str, kinds: Iterable[str], *, reason: str, by_user_id: str | None) -> list[dict]:
         wanted = sorted(set(kinds))
         if not wanted:

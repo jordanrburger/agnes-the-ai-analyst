@@ -7,6 +7,7 @@ from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
+from src.chat_channels.context_cache import invalidates_context
 
 CHANNEL_SEAT_EMAIL_PREFIX = "channel:"
 ROLE_OWNER = "owner"
@@ -328,6 +329,7 @@ class ChatChannelsPgRepository:
         assert channel is not None
         return channel
 
+    @invalidates_context
     def archive_channel(self, channel_id: str) -> tuple[dict, list[dict]]:
         with self._engine.begin() as conn:
             self._lock_channel(conn, channel_id)
@@ -343,6 +345,7 @@ class ChatChannelsPgRepository:
         assert channel is not None
         return channel, cancelled
 
+    @invalidates_context
     def delete_channel(self, channel_id: str) -> list[str]:
         with self._engine.begin() as conn:
             self._lock_channel(conn, channel_id)
@@ -372,6 +375,7 @@ class ChatChannelsPgRepository:
             conn.execute(sa.text("DELETE FROM chat_channels WHERE id = :id"), {"id": channel_id})
         return seat_ids
 
+    @invalidates_context
     def set_state(
         self, channel_id: str, *, sealed_reason: str | None, agent_gap: str | None
     ) -> tuple[dict, list[dict]]:
@@ -394,6 +398,7 @@ class ChatChannelsPgRepository:
         assert channel is not None
         return channel, cancelled
 
+    @invalidates_context
     def bump_epoch(self, channel_id: str) -> int:
         with self._engine.begin() as conn:
             self._lock_channel(conn, channel_id)
@@ -433,6 +438,7 @@ class ChatChannelsPgRepository:
             )
         return dict(row) if row else None
 
+    @invalidates_context
     def add_member(
         self,
         channel_id: str,
@@ -487,6 +493,7 @@ class ChatChannelsPgRepository:
         assert member is not None
         return member
 
+    @invalidates_context
     def set_member_role(self, channel_id: str, user_id: str, role: str) -> dict:
         with self._engine.begin() as conn:
             self._lock_channel(conn, channel_id)
@@ -505,6 +512,7 @@ class ChatChannelsPgRepository:
         assert member is not None
         return member
 
+    @invalidates_context
     def remove_member(self, channel_id: str, user_id: str) -> list[dict]:
         with self._engine.begin() as conn:
             self._lock_channel(conn, channel_id)

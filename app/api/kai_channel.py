@@ -153,7 +153,7 @@ def _after_data_tool(session_id: str, channel: dict, name: str, arguments: Any, 
                 result=text,
             )
         if name in ("catalog", "collections_list"):
-            note = cc.data_provenance_note(cc.effective_context(channel))
+            note = cc.data_provenance_note(cc.cached_context(channel))
             if note:
                 return f"{text}\n\n{note}"
     return text

@@ -457,9 +457,11 @@ def _build_prompt(turn: dict) -> tuple[str, int]:
     channel = repo.get_channel(turn["channel_id"])
     members = repo.list_members(turn["channel_id"])
     names: dict[str, str] = {}
-    for member in members:
-        names[member["user_id"]] = _display_name(users_repo().get_by_id(member["user_id"]))
-    actor_name = names.get(turn["actor_user_id"]) or _display_name(users_repo().get_by_id(turn["actor_user_id"]))
+    wanted = sorted({m["user_id"] for m in members} | {turn["actor_user_id"]})
+    infos = users_repo().get_info_by_ids(wanted)
+    for uid in wanted:
+        names[uid] = _display_name(infos.get(uid))
+    actor_name = names[turn["actor_user_id"]]
     fed = int(thread["seat_fed_seq"])
     trigger = repo.get_message(turn["message_id"]) if turn.get("message_id") else None
     upto = int(trigger["seq"]) if trigger is not None else int(thread["message_seq"])
@@ -624,7 +626,7 @@ def _contributed_context_block(channel: dict | None) -> str:
     if not cc.is_contributed(channel) or not shared_context_enabled():
         return ""
     try:
-        return cc.prompt_block(cc.effective_context(channel)) or "Channel context: nothing usable is contributed yet."
+        return cc.prompt_block(cc.cached_context(channel)) or "Channel context: nothing usable is contributed yet."
     except Exception:
         logger.warning("channel context for %s unavailable", (channel or {}).get("id"), exc_info=True)
         return ""

@@ -525,7 +525,7 @@ def gate_data_tool(user: Any, tool: str, arguments: dict, *, description: str) -
     channel = chat_channel_repo().get_channel(user.channel_id)
     if channel is None or not cc.is_collaborative(channel):
         return
-    ctx = cc.effective_context(channel)
+    ctx = cc.cached_context(channel)
     if tool == "query":
         lenders = lenders_for_query(ctx, str(arguments.get("sql") or ""), user.actor_user_id)
         if lenders is None:

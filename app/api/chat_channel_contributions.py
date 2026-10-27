@@ -708,7 +708,7 @@ def _seat(user: Any = Depends(get_current_user)) -> tuple[Any, dict]:
 def _seat_item(
     principal: Any, channel: dict, contribution_id: str, tool: str, arguments: dict | None = None
 ) -> cc.Resolved:
-    ctx = cc.effective_context(channel)
+    ctx = cc.cached_context(channel)
     r = ctx.find(contribution_id)
     if r is None:
         row = chat_channel_contributions_repo().get(contribution_id)
@@ -740,7 +740,7 @@ def _seat_item(
 def seat_context(seat: tuple[Any, dict] = Depends(_seat)) -> dict:
     """For the channel's agent only (a seat token): the contributions it may use in this turn, each with its contributor, and the live ones it may not use with the reason. Checked at this moment."""
     _principal, channel = seat
-    ctx = cc.effective_context(channel)
+    ctx = cc.cached_context(channel)
     return {
         "source": "server",
         "channel_id": channel["id"],

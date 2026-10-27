@@ -624,8 +624,14 @@ def rails_with_doc(contribution: dict, rails: list[dict], docs: dict[str, str]) 
     return [{"guard_rail_id": None, "text": doc, "enforce": [], "document": True}, *rails]
 
 
+def cached_context(channel: dict) -> ChannelContext:
+    from src.chat_channels import context_cache
+
+    return context_cache.get_or_build(channel, False, lambda: effective_context(channel))
+
+
 def contributed_reach(channel: dict) -> dict[str, frozenset[str]]:
-    return effective_context(channel).data_reach()
+    return cached_context(channel).data_reach()
 
 
 def _clean(text: str) -> str:
@@ -1373,7 +1379,7 @@ def record_data_call(
 ) -> list[Resolved]:
     if not is_contributed(channel):
         return []
-    ctx = effective_context(channel)
+    ctx = cached_context(channel)
     used = data_uses(ctx, tool, arguments)
     for r in used:
         record_use(r, turn_id=turn_id, actor_user_id=actor_user_id, channel_id=channel["id"], how=f"data:{tool}")
