@@ -47,13 +47,19 @@ describe('ResourcesBody', () => {
     render(<ResourcesBody resources={resources(0.08, 'warning')} />)
     expect(screen.getByText('Data disk is under 10% free')).toBeInTheDocument()
     expect(screen.getByText(/ask whoever runs Agnes to grow the data disk/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Open tables' })).toHaveAttribute('href', '/admin/tables')
+    expect(screen.getByRole('link', { name: 'Open tables' })).toHaveAttribute(
+      'href',
+      '/admin/tables',
+    )
   })
 
   it('goes red below 5% free', () => {
     render(<ResourcesBody resources={resources(0.03, 'critical')} />)
     expect(screen.getByText('Data disk is almost full')).toBeInTheDocument()
     expect(screen.getByText(/3.0% is free/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Open tables' })).toHaveAttribute('href', '/admin/tables')
+    expect(screen.getByRole('link', { name: 'Open tables' })).toHaveAttribute(
+      'href',
+      '/admin/tables',
+    )
   })
 })
