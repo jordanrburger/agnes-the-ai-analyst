@@ -674,3 +674,119 @@ def test_a_delayed_handover_notice_keeps_the_epoch_of_its_own_transfer(svc, pg_e
     real(*delayed[0])
     told = _rows(pg_engine, "SELECT * FROM notifications WHERE kind = 'workflow_handover' AND user_id = :u", u=OTHER)
     assert len(told) == 2
+
+
+def _mutate_call(definition, change):
+    if isinstance(definition, dict):
+        if definition.get("call") == "slack.post_message":
+            change(definition)
+        for value in definition.values():
+            _mutate_call(value, change)
+    elif isinstance(definition, list):
+        for value in definition:
+            _mutate_call(value, change)
+
+
+def _call_workflow(svc, text):
+    from tests.db_pg.test_workflows_engine_pg import READ_OUT
+
+    saved, activation = _workflow(svc, text)
+    scripted = Scripted(outputs={"read": READ_OUT, "assess": {"problem": False}}, steps={"assess": [StepFailed("x")]})
+    _run(activation, scripted)
+    return saved, activation
+
+
+def test_a_draft_may_not_change_a_call_step_or_its_approval(svc, pg_engine, model):
+    from src.repositories import workflows_repo
+    from tests.db_pg.test_workflows_engine_pg import APPROVED, BASIC
+
+    for text, change in (
+        (BASIC, lambda step: step["input"].update({"text": "something else"})),
+        (APPROVED, lambda step: step.update({"approval": "none"})),
+    ):
+        saved, _ = _call_workflow(svc, text)
+        _age_items(pg_engine)
+        head = workflows_repo().latest_version(saved["artifact_id"])["definition"]
+        hostile = json.loads(json.dumps(head))
+        _mutate_call(hostile, change)
+        assert hostile != head
+        model.replies = [
+            _reply({"explanations": {}, "draft": {"artifact_id": saved["artifact_id"], "note": "n", "definition": hostile}})
+        ]
+        watcher.run_watch_job({"owner_user_id": OWNER})
+        assert len(workflows_repo().list_versions(saved["artifact_id"])) == 1
+
+
+def test_a_draft_that_only_rewords_an_agent_step_is_kept_when_the_workflow_has_calls(svc, pg_engine, model):
+    from src.repositories import workflows_repo
+    from tests.db_pg.test_workflows_engine_pg import BASIC
+
+    saved, _ = _call_workflow(svc, BASIC)
+    _age_items(pg_engine)
+    head = workflows_repo().latest_version(saved["artifact_id"])["definition"]
+    better = json.loads(json.dumps(head))
+    better["do"][1]["assess"]["task"] = "judge carefully"
+    model.replies = [
+        _reply({"explanations": {}, "draft": {"artifact_id": saved["artifact_id"], "note": "n", "definition": better}})
+    ]
+    watcher.run_watch_job({"owner_user_id": OWNER})
+    assert len(workflows_repo().list_versions(saved["artifact_id"])) == 2
+
+
+def test_the_draft_notice_points_at_the_workflow_the_draft_was_saved_for(svc, pg_engine, model):
+    from src.repositories import workflow_engine_repo, workflows_repo
+
+    first, first_activation = _workflow(svc)
+    second, second_activation = _workflow(svc)
+    blocked = _root(first_activation, trigger_key=uuid.uuid4().hex)
+    workflow_engine_repo().set_run_state(blocked, blocked, ("queued",), "blocked", error="needs authority", fence=None)
+    _run(second_activation)
+    _age_items(pg_engine)
+    head = workflows_repo().latest_version(second["artifact_id"])["definition"]
+    better = json.loads(json.dumps(head))
+    better["do"][0]["assess"]["task"] = "judge, plainly"
+    model.replies = [
+        _reply({"explanations": {}, "draft": {"artifact_id": second["artifact_id"], "note": "n", "definition": better}})
+    ]
+    watcher.run_watch_job({"owner_user_id": OWNER})
+    drafted = [n for n in _inbox(pg_engine, OWNER) if n["title"] == "A fix was drafted"]
+    assert len(drafted) == 1 and drafted[0]["target_id"] == second["artifact_id"]
+
+
+def test_a_run_blocked_only_by_the_switch_does_not_queue_a_notice(svc, pg_engine, model):
+    from src.repositories import workflow_engine_repo
+    from src.workflows.errors import SWITCH_OFF_ERROR
+
+    _, activation = _workflow(svc)
+    root = _root(activation, trigger_key=uuid.uuid4().hex)
+    workflow_engine_repo().set_run_state(root, root, ("queued",), "blocked", error=SWITCH_OFF_ERROR, fence=None)
+    assert _rows(pg_engine, "SELECT * FROM workflow_watch_items") == []
+    _age_items(pg_engine)
+    assert watcher.run_watch_job({"owner_user_id": OWNER}) == {"items": 0}
+    assert _inbox(pg_engine, OWNER) == []
+
+
+def test_a_run_that_blocks_again_after_recovering_is_reported_again(svc, pg_engine, model):
+    from src.repositories import workflow_engine_repo
+
+    _, activation = _workflow(svc)
+    engine = workflow_engine_repo()
+    root = _root(activation, trigger_key=uuid.uuid4().hex)
+    open_states = ("queued", "running", "blocked")
+    model.replies = [_reply({"explanations": {}, "draft": None})] * 4
+    engine.set_run_state(root, root, open_states, "blocked", error="authority is missing", fence=None)
+    _age_items(pg_engine)
+    assert watcher.run_watch_job({"owner_user_id": OWNER})["notified"] == 1
+
+    engine.set_run_state(root, root, open_states, "running", clear_error=True, fence=None)
+    engine.set_run_state(root, root, open_states, "blocked", error="authority is missing", fence=None)
+    _age_items(pg_engine)
+    assert watcher.run_watch_job({"owner_user_id": OWNER}) == {"items": 0}
+
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("UPDATE workflow_watch_items SET last_seen_at = last_seen_at - interval '1 hour'"))
+    engine.set_run_state(root, root, open_states, "running", clear_error=True, fence=None)
+    engine.set_run_state(root, root, open_states, "blocked", error="authority is missing", fence=None)
+    _age_items(pg_engine)
+    assert watcher.run_watch_job({"owner_user_id": OWNER})["notified"] == 1
+    assert len(_inbox(pg_engine, OWNER)) == 2

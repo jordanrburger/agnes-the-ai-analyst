@@ -609,6 +609,10 @@ class WorkflowWatchItem(Base):
     handled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     batch_key: Mapped[str | None] = mapped_column(String, nullable=True)
     last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    seen_error: Mapped[str] = mapped_column(String, nullable=False, server_default="")
 
     __table_args__ = (
         CheckConstraint(_in("outcome", WATCH_OUTCOMES), name="ck_workflow_watch_items_outcome"),

@@ -23,6 +23,7 @@ from src.workflows.engine.executors import (
 )
 from src.workflows.engine.walk import Ctx, Walk
 from src.workflows.errors import (
+    SWITCH_OFF_ERROR,
     ActivationInactive,
     NestingTooDeep,
     RunCancelled,
@@ -325,7 +326,7 @@ class Coordinator:
                 root_run_id,
                 OPEN_STATES,
                 "blocked",
-                error="workflows are switched off",
+                error=SWITCH_OFF_ERROR,
                 fence=self.fence,
             )
             return TickResult(False, self.after(S.SWITCH_OFF_RECHECK_SECONDS), "blocked")

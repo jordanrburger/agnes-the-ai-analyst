@@ -218,7 +218,7 @@ def _head_for_draft(live: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[st
 
 def _explain(
     owner: str, live: list[dict[str, Any]], steps: dict[str, list[dict[str, Any]]]
-) -> tuple[dict[str, str], list[str]]:
+) -> tuple[dict[str, str], list[tuple[str, str]]]:
     chosen = _model_for(owner)
     if chosen is None:
         return {}, []
@@ -241,12 +241,12 @@ def _explain(
         for run_id, text in raw.items():
             if str(run_id) in known and isinstance(text, str) and text.strip():
                 explanations[str(run_id)] = _clip(text, EXPLANATION_CHARS)
-    lines: list[str] = []
+    lines: list[tuple[str, str]] = []
     draft = reply.get("draft")
     if candidate is not None and isinstance(draft, dict):
         outcome = propose_draft(owner, candidate[0], candidate[1], draft)
         if outcome is not None:
-            lines.append(outcome)
+            lines.append((str(candidate[0]["artifact_id"]), outcome))
     return explanations, lines
 
 
@@ -302,6 +302,19 @@ def _parse(response: Any) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
+def _call_steps(node: Any) -> list[str]:
+    found: list[str] = []
+    if isinstance(node, dict):
+        if "call" in node:
+            found.append(json.dumps(node, sort_keys=True, default=str))
+        for value in node.values():
+            found.extend(_call_steps(value))
+    elif isinstance(node, list):
+        for value in node:
+            found.extend(_call_steps(value))
+    return sorted(found)
+
+
 def propose_draft(owner: str, item: dict[str, Any], head: dict[str, Any], draft: dict[str, Any]) -> str | None:
     from src.artifacts.service import service
 
@@ -320,6 +333,8 @@ def propose_draft(owner: str, item: dict[str, Any], head: dict[str, Any], draft:
         if any(checked.normalized.get(key) != current.get(key) for key in GUARDED_KEYS):
             return None
         if not set(checked.contracts or {}) <= set(head.get("contract_fingerprints") or {}):
+            return None
+        if _call_steps(checked.normalized) != _call_steps(current):
             return None
         note = f"Proposed by your workflow watcher after run {item['run_id']}: {_clip(draft.get('note'), NOTE_CHARS)}"
         saved = workflows.add_version(
@@ -369,7 +384,7 @@ def _deliver(
     batch_key: str,
     live: list[dict[str, Any]],
     explanations: dict[str, str],
-    draft_lines: list[str],
+    draft_lines: list[tuple[str, str]],
     now: datetime,
 ) -> int | None:
     from app.notifications import INBOX_BODY_MAX
@@ -390,9 +405,10 @@ def _deliver(
             if not _send(person, key, title, body, str(chunk[0]["artifact_id"])):
                 return None
             sent += 1
-        if person == owner and draft_lines:
-            body = "\n".join(line[:INBOX_BODY_MAX] for line in draft_lines)[:INBOX_BODY_MAX]
-            if not _send(person, f"workflow-watch:{batch_key}:{person}:draft", "A fix was drafted", body, str(live[0]["artifact_id"])):
-                return None
-            sent += 1
+        if person == owner:
+            for artifact_id, line in draft_lines:
+                key = f"workflow-watch:{batch_key}:{person}:draft:{artifact_id}"
+                if not _send(person, key, "A fix was drafted", line[:INBOX_BODY_MAX], artifact_id):
+                    return None
+                sent += 1
     return sent
