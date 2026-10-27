@@ -6,7 +6,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.repositories.workflow_locks import lock_workflow
+from src.workflows.locks import lock_workflow
 
 
 def _row(mapping: Any) -> dict[str, Any] | None:

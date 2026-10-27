@@ -7,7 +7,6 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
-from src.repositories.workflow_locks import lock_workflow
 from src.workflows.errors import (
     ActivationConflict,
     EpochMismatch,
@@ -16,6 +15,7 @@ from src.workflows.errors import (
     WorkflowPaused,
     new_id,
 )
+from src.workflows.locks import lock_workflow
 
 
 def _row(mapping: Any) -> dict[str, Any] | None:
