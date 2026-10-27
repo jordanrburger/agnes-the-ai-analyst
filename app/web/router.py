@@ -7990,6 +7990,17 @@ def _chat_landing(request: Request, user: dict, conn: duckdb.DuckDBPyConnection 
     return ctx
 
 
+def _chat_pin_to_home_enabled() -> bool:
+    from app.instance_config import artifacts_config, get_home_dashboard_enabled
+    from src.repositories import use_pg
+
+    try:
+        return bool(get_home_dashboard_enabled() and artifacts_config().get("enabled") and use_pg())
+    except Exception:
+        logger.warning("chat: could not resolve Pin to Home availability", exc_info=True)
+        return False
+
+
 def _artifact_public_links_enabled() -> bool:
     from app.instance_config import artifacts_config
 
