@@ -5,6 +5,7 @@ import re
 from typing import Any
 
 _ERROR_CODE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+SCRATCH_NOTE_MAX_CHARS = 120
 
 
 class ChannelSeatRefused(RuntimeError):
@@ -22,24 +23,44 @@ class ChannelBufferSink:
         self.error_code: str | None = None
         self.done = asyncio.Event()
         self.completed = False
+        self._segment = ""
+        self._scratch: list[str] = []
 
     async def send_json(self, frame: dict[str, Any]) -> None:
         kind = frame.get("type")
-        if kind not in ("assistant_message", "error", "done"):
-            return
         frame_turn = frame.get("turn_id")
         if frame_turn not in (None, self.turn_id):
+            return
+        if kind == "token":
+            self._segment += str(frame.get("text") or "")
+            return
+        if kind == "tool_call":
+            note = self._segment.strip()
+            if note and "\n" not in note and len(note) <= SCRATCH_NOTE_MAX_CHARS:
+                self._scratch.append(note)
+            self._segment = ""
+            return
+        if kind not in ("assistant_message", "error", "done"):
             return
         if kind == "assistant_message":
             content = frame.get("content")
             if isinstance(content, str) and content:
-                self.answer = content
+                self.answer = self._without_scratch(content)
         elif kind == "error":
             code = str(frame.get("kind") or "")
             self.error_code = code if _ERROR_CODE.fullmatch(code) else "turn_error"
         else:
             self.completed = True
             self.done.set()
+
+    def _without_scratch(self, content: str) -> str:
+        kept = content
+        for note in self._scratch:
+            for joined in (note + "\n\n", "\n\n" + note):
+                if joined in kept:
+                    kept = kept.replace(joined, "", 1)
+                    break
+        return kept.strip() or content
 
     async def close(self) -> None:
         self.done.set()
