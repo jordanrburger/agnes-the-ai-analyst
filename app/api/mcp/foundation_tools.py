@@ -1379,6 +1379,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "workflow_run",
     "workflow_test_run",
     "workflow_cancel_run",
+    "workflow_reconcile",
     "workflow_runs",
     "workflow_run_show",
     "workflow_readiness",
@@ -1742,7 +1743,9 @@ WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
 
 WORKFLOW_RUN_START_TOOL_NAMES: frozenset[str] = frozenset({"workflow_run", "workflow_test_run"})
 
-WORKFLOW_RUN_VIEW_TOOL_NAMES: frozenset[str] = frozenset({"workflow_cancel_run", "workflow_runs", "workflow_run_show"})
+WORKFLOW_RUN_VIEW_TOOL_NAMES: frozenset[str] = frozenset(
+    {"workflow_cancel_run", "workflow_reconcile", "workflow_runs", "workflow_run_show"}
+)
 
 ARTIFACT_TOOL_NAMES: frozenset[str] = frozenset(
     n for n in FOUNDATION_TOOL_NAMES if n.startswith(("artifact_", "design_system_", "admin_artifacts_"))
@@ -14241,6 +14244,26 @@ def register_foundation_tools(
         Mirrors ``POST /api/workflow-runs/{id}/cancel`` and ``agnes workflow cancel``.
         """
         return await _artifact_call("post", f"/api/workflow-runs/{_path_segment(run_id)}/cancel", json={})
+
+    @tool(read_only=False, title="Set A Workflow Action Outcome")
+    async def workflow_reconcile(run_id: str, invocation_id: str, outcome: str, note: str | None = None) -> dict:
+        """Say whether a workflow action whose outcome is unknown was sent. Only the workflow's owner, an active deputy, or the person whose connection made the send may; check the outside service first.
+
+        Args:
+            run_id:        The run id.
+            invocation_id: The action's id, from ``workflow_run_show`` (state ``outcome_unknown``, ``can_reconcile`` true).
+            outcome:       ``accepted`` when the outside service did take it, ``not_sent`` when nothing was sent.
+            note:          What you checked, kept with the receipt (at most 500 characters).
+
+        The run then carries on. Sending the same answer again returns it with ``already_decided`` true; the opposite answer is refused.
+        Mirrors ``POST /api/workflow-runs/{id}/invocations/{id}/reconcile`` and ``agnes workflow reconcile``.
+        """
+        payload = {"outcome": outcome, **({"note": note} if note else {})}
+        return await _artifact_call(
+            "post",
+            f"/api/workflow-runs/{_path_segment(run_id)}/invocations/{_path_segment(invocation_id)}/reconcile",
+            json=payload,
+        )
 
     @tool(read_only=True, title="Check A Workflow Is Ready")
     async def workflow_readiness(

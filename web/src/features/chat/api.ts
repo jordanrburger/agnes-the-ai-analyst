@@ -44,6 +44,7 @@ const PickerAgentSchema = z.object({
   name: z.string().nullish(),
   slug: z.string().nullish(),
   role: z.string().nullish(),
+  greeting: z.string().nullish(),
   status: z.string().nullish(),
   is_default: z.boolean().nullish(),
   mine: z.boolean().nullish(),

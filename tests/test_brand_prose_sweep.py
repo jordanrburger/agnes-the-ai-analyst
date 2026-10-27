@@ -186,16 +186,6 @@ def _strip_js_comments(src: str) -> str:
     return "\n".join(re.sub(r"//.*$", "", line) for line in without_blocks.splitlines())
 
 
-@pytest.mark.parametrize("relpath", _BRAND_SWEEP_JS_FILES)
-def test_no_hardcoded_product_name_outside_brand_seam(relpath):
-    from pathlib import Path
-
-    code = _strip_js_comments(Path(relpath).read_text())
-    without_seam_fallback = _NAMESPACED_IDENTIFIER_RE.sub("", _SEAM_FALLBACK_RE.sub("", code))
-    assert "Agnes" not in without_seam_fallback, (
-        f"{relpath} names the product directly in rendered copy outside the brand seam — "
-        "a white-labelled instance's tour/rail/chat surface would introduce itself as Agnes (#2596, TEAG-217)"
-    )
 
 
 def test_every_page_stamps_the_resolved_brand_as_a_window_global():

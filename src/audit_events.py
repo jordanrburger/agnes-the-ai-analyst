@@ -3649,6 +3649,13 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A workflow run and every run nested in it were asked to stop; an attempt in flight became outcome-unknown.",
     ),
+    "workflow.invocation.reconcile": AuditEvent(
+        "workflow.invocation.reconcile",
+        "mutation",
+        "A person settled a workflow action whose outcome was unknown as sent or not sent, as the owner, an "
+        "active deputy or the person whose connection made the send; the note is kept with the receipt, "
+        "never in the audit row.",
+    ),
     "workflow.run.read": AuditEvent(
         "workflow.run.read",
         "read",
