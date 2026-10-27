@@ -382,7 +382,7 @@ class AgentStepExecutor:
             "agent_id": prepared.agent["id"],
             "owner_user_id": prepared.agent["owner_user_id"],
             "trigger_kind": TRIGGER_KIND,
-            "trigger_ref": f"workflow:{ctx.root_run_id}",
+            "trigger_ref": f"workflow:{ctx.root_run_id}:{ctx.run_id}",
             "prompt": ctx.step_name,
             "triggered_by_user_id": ctx.initiator_user_id,
         }

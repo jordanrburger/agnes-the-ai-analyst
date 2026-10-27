@@ -175,21 +175,17 @@ def authorize_run(user: Any, run: dict[str, Any], caller_user_id: str, *, whole_
     return root
 
 
-def authorize_agent_run(user: Any, caller_user_id: str, root_run_id: str, agent_run_id: str) -> None:
-    import sqlalchemy as sa
-
+def authorize_agent_run(user: Any, caller_user_id: str, ref: str) -> None:
     from app.artifacts.access import PRINCIPAL_TYPES, at_least
-    from src.repositories import workflows_repo
 
-    root = run_for(root_run_id)
-    with workflows_repo().engine.connect() as conn:
-        owning = conn.execute(
-            sa.text("SELECT run_id FROM workflow_step_runs WHERE agent_run_id = :a LIMIT 1"), {"a": agent_run_id}
-        ).scalar()
-    if owning is None:
-        authorize_run(user, root, caller_user_id, whole_tree=True)
+    root_id, _, run_id = ref.partition(":")
+    if not run_id:
+        authorize_run(user, run_for(root_id), caller_user_id, whole_tree=True)
         return
-    run = run_for(str(owning))
+    run = run_for(run_id)
+    if run["root_run_id"] != root_id:
+        raise RunRefused("run_not_found", "no such run", 404)
+    root = run_for(run["root_run_id"])
     authorize_run(user, root, caller_user_id)
     if run["id"] == root["id"]:
         return

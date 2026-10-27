@@ -1666,7 +1666,7 @@ def _workflow_content_blocked(run: dict[str, Any], user: dict[str, Any]) -> bool
     try:
         from src.workflows.engine.runs import authorize_agent_run
 
-        authorize_agent_run(user, user["id"], ref[len("workflow:") :], str(run["id"]))
+        authorize_agent_run(user, user["id"], ref[len("workflow:") :])
     except Exception:
         return True
     return False
