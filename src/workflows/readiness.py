@@ -415,9 +415,7 @@ def _agent_key(slug: str, agent_owner: str, owner: str) -> str:
 
 
 def _approver_checks(run: _Run, definition: dict[str, Any], owner: str) -> dict[str, dict[str, Any]]:
-    from connectors.llm.factory import _load_ai_config_or_none
     from src.repositories import workflow_authority_repo
-    from src.workflows.approvals import approver_agent_problem
 
     pins: dict[str, dict[str, Any]] = {}
     requirements = shared_agents.lent_requirements(definition, owner)
@@ -446,9 +444,10 @@ def _approver_checks(run: _Run, definition: dict[str, Any], owner: str) -> dict[
         if not result.ok or agent is None:
             run.red(result.code, f"{req.person_label}: {result.message}", path=path, subject=req.slug)
             continue
-        problem = approver_agent_problem(agent, _load_ai_config_or_none())
-        if problem:
-            run.red("approver_agent_unusable", problem, path=path, subject=req.slug)
+        try:
+            snapshot = shared_agents.approver_snapshot(agent)
+        except shared_agents.ApproverUnavailable as exc:
+            run.red("approver_agent_unusable", str(exc), path=path, subject=req.slug)
             continue
         row = next(
             (
@@ -459,7 +458,7 @@ def _approver_checks(run: _Run, definition: dict[str, Any], owner: str) -> dict[
             ),
             None,
         )
-        code = "approver_consent_missing" if row is None else shared_agents.consent_problem(row, agent, req)
+        code = "approver_consent_missing" if row is None else shared_agents.consent_problem(row, agent, req, snapshot.digest)
         if row is None or code == "approver_consent_missing":
             run.red(
                 "approver_consent_missing",
@@ -478,7 +477,7 @@ def _approver_checks(run: _Run, definition: dict[str, Any], owner: str) -> dict[
             run.ok("approver_agent_lent", f"{req.person_label} lent agent {req.slug} as an approver", path=path)
             pins[req.binding] = {
                 "agent_id": agent["id"],
-                "agent_digest": rights.approver_digest(agent),
+                "agent_digest": snapshot.digest,
                 "owner_user_id": req.person_user_id,
                 "consent_id": row["id"],
                 "steps": list(req.steps),

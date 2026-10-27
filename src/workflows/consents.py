@@ -256,29 +256,28 @@ def _grant_lent_agent(
 
     if not shared_agents.enabled():
         raise ConsentNotRequested("lending an agent to a workflow is switched off")
-    match = next(
-        (
+    asked: tuple[str, ...] = ()
+    for definition in _candidate_definitions(artifact_id):
+        found = [
             req
-            for definition in _candidate_definitions(artifact_id)
             for req in shared_agents.lent_requirements(definition, workflow["owner_user_id"])
             if req.person_user_id == person_user_id and req.slug == slug
-        ),
-        None,
-    )
-    if match is None:
+        ]
+        if found:
+            asked = tuple(sorted({op for req in found for op in req.operations}))
+            break
+    if not asked:
         raise ConsentNotRequested("this workflow does not ask you to lend that agent")
     for op in operations:
-        if not shared_agents.covers(match.operations, op):
+        if not shared_agents.covers(asked, op):
             raise ConsentInvalid(f"the workflow does not ask the agent to approve {op}")
     result, agent = rights.agent_rights(person_user_id, slug)
     if not result.ok or agent is None:
         raise ConsentConnectionUnavailable(result.message)
-    from connectors.llm.factory import _load_ai_config_or_none
-    from src.workflows.approvals import approver_agent_problem
-
-    problem = approver_agent_problem(agent, _load_ai_config_or_none())
-    if problem:
-        raise ConsentConnectionUnavailable(problem)
+    try:
+        snapshot = shared_agents.approver_snapshot(agent)
+    except shared_agents.ApproverUnavailable as exc:
+        raise ConsentConnectionUnavailable(str(exc)) from exc
     expiry = expires_at
     if expiry is not None and expiry.tzinfo is None:
         expiry = expiry.replace(tzinfo=UTC)
@@ -288,7 +287,7 @@ def _grant_lent_agent(
         "kind": shared_agents.CONSENT_KIND,
         "operations": list(operations),
         "agent_id": agent["id"],
-        "agent_digest": rights.approver_digest(agent),
+        "agent_digest": snapshot.digest,
     }
     row = workflow_authority_repo().grant_consent(
         artifact_id=artifact_id,

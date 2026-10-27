@@ -326,6 +326,7 @@ class AgentStepExecutor:
             instructions=instructions,
             tool_constraints=tool_constraints,
             tool_forbidden=tool_forbidden,
+            agent_owner_user_id=agent_owner if agent_owner != str(ctx.owner_user_id) else None,
         )
         return Prepared(claim, compose_prompt(ctx, response_format), response_format, bound, dict(subject), dict(agent))
 

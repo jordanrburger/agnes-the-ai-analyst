@@ -180,15 +180,6 @@ def agent_digest(agent: dict[str, Any]) -> str:
     return "sha256:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def approver_digest(agent: dict[str, Any]) -> str:
-    fields: dict[str, Any] = {"system_prompt": agent.get("system_prompt"), "model": agent.get("model")}
-    source = _instruction_source(agent)
-    if source is not None:
-        fields["instructions"] = source
-    payload = json.dumps(fields, sort_keys=True, separators=(",", ":"), default=str)
-    return "sha256:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
-
-
 def agent_shared_with(user_id: str, agent_id: str) -> bool:
     from src.repositories import resource_grants_repo
 

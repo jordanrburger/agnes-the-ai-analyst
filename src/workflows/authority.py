@@ -429,6 +429,7 @@ def claim_check(conn: Any, inv: Any) -> None:
         ).first()
         if live is None:
             raise AuthorityRevoked("the consent was revoked or has expired")
+    _lent_approvals_check(conn, inv, head, pins)
     if contract.credential_source != "owner_service":
         source_id = (pins.get("connections") or {}).get(rights.norm_connection(contract.provider))
         source = (
@@ -502,6 +503,57 @@ def claim_check(conn: Any, inv: Any) -> None:
             if snap.get("agent_owner_user_id") and snap["agent_owner_user_id"] != head["owner_user_id"]:
                 if not shared_agents.enabled() or not _agent_shared_in(conn, snap["agent_id"], head["owner_user_id"]):
                     raise AuthorityRevoked(f"agent {snap.get('slug')} is no longer shared with the workflow's owner")
+
+
+def _lent_approvals_check(conn: Any, inv: Any, head: Any, pins: dict[str, Any]) -> None:
+    from sqlalchemy import text
+
+    from src.workflows.errors import AuthorityRevoked
+
+    agent_ids = (
+        conn.execute(
+            text(
+                "SELECT DISTINCT approver_agent_id FROM workflow_approvals WHERE invocation_id = :i "
+                "AND approver_agent_id IS NOT NULL AND state IN ('approved', 'consumed')"
+            ),
+            {"i": inv["id"]},
+        )
+        .scalars()
+        .all()
+    )
+    for agent_id in agent_ids:
+        agent = conn.execute(text("SELECT * FROM agents WHERE id = :id"), {"id": agent_id}).mappings().first()
+        if agent is not None and agent["owner_user_id"] == head["owner_user_id"]:
+            continue
+        pin = next(
+            (p for p in (pins.get("approver_agents") or {}).values() if p.get("agent_id") == agent_id),
+            None,
+        )
+        if pin is None:
+            raise AuthorityRevoked("the lent approver agent is not part of the activation")
+        consent = (
+            conn.execute(
+                text(
+                    "SELECT id, person_user_id, scope FROM workflow_consents WHERE id = :id AND revoked_at IS NULL "
+                    "AND (expires_at IS NULL OR expires_at > clock_timestamp())"
+                ),
+                {"id": pin["consent_id"]},
+            )
+            .mappings()
+            .first()
+        )
+        paused = conn.execute(text("SELECT 1 FROM agent_pauses WHERE agent_id = :id"), {"id": agent_id}).first()
+        lender = conn.execute(text("SELECT active FROM users WHERE id = :u"), {"u": pin["owner_user_id"]}).scalar()
+        problem, _snapshot = shared_agents.pin_problem(
+            pin=pin,
+            agent=dict(agent) if agent is not None else None,
+            paused=paused is not None,
+            lender_active=lender is True,
+            consent=dict(consent) if consent is not None else None,
+            steps=list(pin.get("steps") or []),
+        )
+        if problem:
+            raise AuthorityRevoked(problem)
 
 
 def _agent_shared_in(conn: Any, agent_id: str, user_id: str) -> bool:

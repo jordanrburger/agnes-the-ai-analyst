@@ -191,7 +191,7 @@ def model_verdict(action: dict[str, Any], agent: dict[str, Any]) -> Verdict:
     from connectors.llm.factory import _load_ai_config_or_none
 
     ai_config = _load_ai_config_or_none()
-    model = approver_model(agent, ai_config)
+    model = agent.get("_effective_model") or approver_model(agent, ai_config)
     if ai_config and agent.get("model"):
         ai_config = {**ai_config, "model": model}
     extractor = create_extractor_from_env_or_config(ai_config, model=model)
@@ -289,6 +289,11 @@ class WorkflowApprovalGate:
                     _lent_notice(ctx, exc.reason)
                 return ApprovalState("denied", detail={"reason": exc.reason})
             state = row["state"]
+            if state in ("approved", "consumed") and row.get("approver_agent_id"):
+                problem = _lent_problem(ctx, _agent_row(row["approver_agent_id"]))
+                if problem:
+                    _lent_notice(ctx, problem)
+                    return ApprovalState("denied", detail={"reason": problem})
             if state == "denied":
                 return ApprovalState("denied", detail={"approval_id": row["id"], "stage": stage})
             if state in ("expired", "cancelled") or (state in ("pending", "approved") and row["expires_at"] <= now):
@@ -353,9 +358,11 @@ class WorkflowApprovalGate:
         agent = agents_repo().get_by_id(row["approver_agent_id"])
         if agent is None:
             raise _Refused("the approver agent no longer exists")
-        problem = _lent_problem(ctx, agent)
+        problem, snapshot = _lent_check(ctx, agent)
         if problem:
             raise _Refused(problem, notify=True)
+        if snapshot is not None:
+            agent = snapshot.agent
         if row.get("approver_agent_run_id"):
             return self._resume(ctx, repo, runs, row, now)
         run_id = uuid.uuid4().hex
@@ -504,7 +511,23 @@ def _person_id(ctx: StepContext, binding: str) -> str | None:
     return str(user["id"]) if user else None
 
 
+def _agent_row(agent_id: str) -> dict[str, Any] | None:
+    from src.repositories import agents_repo
+
+    return agents_repo().get_by_id(agent_id)
+
+
+def _activation_pin(ctx: StepContext, binding: str) -> dict[str, Any] | None:
+    from src.repositories import workflow_activations_repo
+
+    activation = workflow_activations_repo().get(ctx.activation_id)
+    pin = (((activation or {}).get("pins") or {}).get("approver_agents") or {}).get(binding)
+    return pin or None
+
+
 def _approver_agent_id(ctx: StepContext, binding: str) -> str:
+    if _activation_pin(ctx, binding) is not None:
+        return _lent_agent_id(ctx, binding)
     owner_ref = (ctx.bindings.get(binding) or {}).get("owner")
     if isinstance(owner_ref, str) and owner_ref.startswith("$bindings."):
         lender = _person_id(ctx, owner_ref.split(".", 1)[1])
@@ -519,35 +542,44 @@ def _approver_agent_id(ctx: StepContext, binding: str) -> str:
 
 
 def _lent_agent_id(ctx: StepContext, binding: str) -> str:
-    from src.repositories import workflow_activations_repo
-    from src.workflows import shared_agents
-
-    activation = workflow_activations_repo().get(ctx.activation_id)
-    pin = (((activation or {}).get("pins") or {}).get("approver_agents") or {}).get(binding)
-    if not pin:
+    pin = _activation_pin(ctx, binding)
+    if pin is None:
         raise _Refused(f"the approver agent {binding!r} was not lent to this workflow when it was activated")
-    problem = shared_agents.lent_agent_problem(
-        artifact_id=ctx.artifact_id,
-        activation_id=ctx.activation_id,
-        agent_id=str(pin["agent_id"]),
-        step_name=ctx.step_name,
-    )
+    agent = _agent_row(str(pin["agent_id"]))
+    if agent is None:
+        raise _Refused("the lent approver agent is gone", notify=True)
+    problem, _snapshot = _lent_check(ctx, agent)
     if problem:
         raise _Refused(problem, notify=True)
     return str(pin["agent_id"])
 
 
-def _lent_problem(ctx: StepContext, agent: Mapping[str, Any] | None) -> str | None:
-    if agent is None or str(agent.get("owner_user_id")) == str(ctx.owner_user_id):
-        return None
+def _lent_check(ctx: StepContext, agent: Mapping[str, Any] | None) -> tuple[str | None, Any]:
+    if agent is None:
+        return None, None
     from src.workflows import shared_agents
 
+    pinned = _activation_agent_ids(ctx)
+    if str(agent.get("owner_user_id")) == str(ctx.owner_user_id) and str(agent["id"]) not in pinned:
+        return None, None
     return shared_agents.lent_agent_problem(
         artifact_id=ctx.artifact_id,
         activation_id=ctx.activation_id,
-        agent_id=str(agent["id"]),
+        agent=dict(agent),
         step_name=ctx.step_name,
     )
+
+
+def _activation_agent_ids(ctx: StepContext) -> set[str]:
+    from src.repositories import workflow_activations_repo
+
+    activation = workflow_activations_repo().get(ctx.activation_id)
+    pins = ((activation or {}).get("pins") or {}).get("approver_agents") or {}
+    return {str(p.get("agent_id")) for p in pins.values()}
+
+
+def _lent_problem(ctx: StepContext, agent: Mapping[str, Any] | None) -> str | None:
+    return _lent_check(ctx, agent)[0]
 
 
 def _lent_notice(ctx: StepContext, reason: str) -> None:
