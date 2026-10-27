@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence
 
+from src.corpus_allowlist import SWITCHED_TIER1_EXTENSIONS, library_refusal, switched_formats_enabled
 from src.ingest.chunking import chunk_text
 from src.ingest.collection_lock import (
     CollectionIngestBusy,
@@ -255,6 +256,10 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
         return _set_unsearchable_status(cf_repo, row, status="rejected", detail={"reason": "no_storage_path"})
 
     ext = _ext_of(filename, file_type)
+    if ext in SWITCHED_TIER1_EXTENSIONS and not switched_formats_enabled():
+        return _set_unsearchable_status(
+            cf_repo, row, status="rejected", detail={"reason": "format_disabled", "note": library_refusal(filename)}
+        )
 
     try:
         if ext == "zip":

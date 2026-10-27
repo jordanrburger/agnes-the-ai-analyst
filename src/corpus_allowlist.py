@@ -109,7 +109,7 @@ MAX_UPLOAD_BYTES: int = 100 * 1024 * 1024
 # ---------------------------------------------------------------------------
 
 
-def _switched_formats_enabled() -> bool:
+def switched_formats_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("library_xlsm_and_visio"))
@@ -140,7 +140,7 @@ def classify(filename: str) -> Optional[str]:
         return None
     if ext in TIER1_EXTENSIONS:
         return "tier1"
-    if ext in SWITCHED_TIER1_EXTENSIONS and _switched_formats_enabled():
+    if ext in SWITCHED_TIER1_EXTENSIONS and switched_formats_enabled():
         return "tier1"
     if ext in TIER2_EXTENSIONS:
         return "tier2"

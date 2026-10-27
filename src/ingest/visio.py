@@ -14,6 +14,7 @@ _PAGES_RELS_PART = "visio/pages/_rels/pages.xml.rels"
 _PAGE_PART = re.compile(r"^visio/pages/page(\d+)\.xml$")
 _MAX_PART_BYTES = 64 * 1024 * 1024
 _CONNECTOR_CELLS = {"BeginX": "begin", "EndX": "end"}
+_DTD_MARKERS = (b"<!DOCTYPE", b"<!ENTITY")
 
 
 class VisioUnreadable(Exception):
@@ -52,8 +53,11 @@ def _parse(archive: zipfile.ZipFile, part: str) -> ElementTree.Element:
         raise VisioUnreadable(f"missing part {part}") from exc
     if info.file_size > _MAX_PART_BYTES:
         raise VisioUnreadable(f"part {part} is larger than {_MAX_PART_BYTES // (1024 * 1024)} MiB")
+    data = archive.read(info)
+    if any(marker in data for marker in _DTD_MARKERS):
+        raise VisioUnreadable(f"part {part} declares a DTD, which a Visio diagram never does")
     try:
-        return ElementTree.fromstring(archive.read(info))
+        return ElementTree.fromstring(data)
     except ElementTree.ParseError as exc:
         raise VisioUnreadable(f"part {part} is not well-formed XML: {exc}") from exc
 
@@ -128,8 +132,9 @@ def _page_content(root: ElementTree.Element) -> _PageContent:
     return content
 
 
-def _connection_lines(content: _PageContent) -> list[str]:
+def _connection_lines(content: _PageContent) -> tuple[list[str], set[str]]:
     lines: list[str] = []
+    drawn: set[str] = set()
     for connector, ends in content.ends.items():
         begin = content.texts.get(ends.get("begin", ""))
         end = content.texts.get(ends.get("end", ""))
@@ -137,13 +142,13 @@ def _connection_lines(content: _PageContent) -> list[str]:
             continue
         label = content.texts.get(connector)
         lines.append(f"- {begin} → {end}" + (f" ({label})" if label else ""))
-    return lines
+        drawn.add(connector)
+    return lines, drawn
 
 
 def _render_page(page: _Page, content: _PageContent) -> str:
-    connector_ids = set(content.ends)
-    shape_lines = [f"- {content.texts[sid]}" for sid in content.order if sid not in connector_ids]
-    connection_lines = _connection_lines(content)
+    connection_lines, drawn = _connection_lines(content)
+    shape_lines = [f"- {content.texts[sid]}" for sid in content.order if sid not in drawn]
     if not shape_lines and not connection_lines:
         return ""
     heading = f"## {page.name}" + (" (background page)" if page.background else "")

@@ -505,3 +505,33 @@ def test_broken_vsdx_rejects_without_blaming_a_missing_extra(tmp_path):
         extract_text(str(path), "vsdx")
 
     assert "vsdx" in str(exc.value) and "built without" not in str(exc.value)
+
+
+def _single_page_vsdx(tmp_path, page_xml: str) -> str:
+    path = tmp_path / "one.vsdx"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("visio/pages/page1.xml", page_xml)
+    return str(path)
+
+
+def test_vsdx_keeps_the_label_of_a_connector_glued_at_one_end(tmp_path, stdlib_only):
+    path = _single_page_vsdx(
+        tmp_path,
+        '<PageContents xmlns="http://schemas.microsoft.com/office/visio/2012/main"><Shapes>'
+        '<Shape ID="1"><Text>Intake</Text></Shape><Shape ID="3"><Text>Escalate</Text></Shape>'
+        '</Shapes><Connects><Connect FromSheet="3" FromCell="BeginX" ToSheet="1"/></Connects></PageContents>',
+    )
+
+    text = extract_text(path, "vsdx").full_text
+
+    assert "- Escalate" in text and "→" not in text
+
+
+def test_vsdx_part_declaring_a_dtd_is_refused(tmp_path, stdlib_only):
+    path = _single_page_vsdx(
+        tmp_path,
+        '<!DOCTYPE p [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;&a;">]><PageContents><Shapes/></PageContents>',
+    )
+
+    with pytest.raises(UnsupportedDocument, match="DTD"):
+        extract_text(path, "vsdx")
