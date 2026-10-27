@@ -390,3 +390,21 @@ def test_a_registered_bigquery_backtick_path_is_ready_and_pinned(world):
     report = readiness(_save(world, raw), 1, probe=False)
     assert report.ready, _red(report)
     assert report.pins["tables"]["orders_q"][0].startswith("bq_orders@")
+
+
+def test_a_backtick_query_that_also_reads_a_missing_table_is_red(world):
+    from src.repositories import table_registry_repo
+
+    table_registry_repo().register(
+        id="bq_orders",
+        name="bq_orders",
+        source_type="bigquery",
+        bucket="sales",
+        source_table="orders",
+        query_mode="remote",
+    )
+    raw = _definition(world.collection)
+    raw["do"][0]["orders_q"]["input"]["sql"] = (
+        "select count(*) from `my-project.sales.orders` as o cross join definitely_missing_table as m"
+    )
+    assert "data_tables_unresolved" in _red(readiness(_save(world, raw), 1, probe=False))

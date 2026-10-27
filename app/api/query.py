@@ -4646,7 +4646,34 @@ def resolve_table_dependencies(sql: str, *, catalog=None, require_resolved: bool
         for m in _THREE_PART_PATH.finditer(masked):
             if m.group(1).strip('"') not in _PATH_PREFIXES:
                 raise UnresolvedTableDependency(m.group(0))
+        if require_resolved:
+            _require_bigquery_relations_resolved(text, ids, rows, repo)
     return ids
+
+
+def _require_bigquery_relations_resolved(text: str, ids: list[str], rows: list[dict], repo) -> None:
+    import sqlglot
+    from sqlglot import exp
+
+    try:
+        statements = [t for t in sqlglot.parse(text, read="bigquery") if t is not None]
+    except sqlglot.errors.SqlglotError:
+        raise UnresolvedTableDependency("query cannot be verified") from None
+    if len(statements) != 1:
+        raise UnresolvedTableDependency("query cannot be verified")
+    tree = statements[0]
+    ctes = {str(cte.alias).lower() for cte in tree.find_all(exp.CTE) if cte.alias}
+    known = {i.lower() for i in ids}
+    known |= {str(r.get("name") or "").lower() for r in rows if str(r.get("id") or "") in ids}
+    for table in tree.find_all(exp.Table):
+        name = table.name
+        if not name:
+            raise UnresolvedTableDependency("query cannot be verified")
+        if table.db or table.catalog:
+            if repo.find_by_bq_path(table.db or table.catalog, name) is None:
+                raise UnresolvedTableDependency(".".join(p for p in (table.catalog, table.db, name) if p))
+        elif name.lower() not in ctes and name.lower() not in known:
+            raise UnresolvedTableDependency(name)
 
 
 class _PolicyResolutionFailed(Exception):
