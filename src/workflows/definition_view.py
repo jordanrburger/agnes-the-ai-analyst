@@ -101,10 +101,6 @@ def owner_connections(definition: dict[str, Any]) -> dict[str, str]:
         contract = contract_registry.get_contract(name)
         if contract is not None and contract.credential_source == "owner_connection":
             out[contract.provider] = connection_ref(definition, contract.provider)
-    referenced = set(out.values())
-    for entry in (definition.get("bindings") or {}).values():
-        if isinstance(entry, dict) and "connection" in entry and entry["connection"] not in referenced:
-            out[entry["connection"]] = entry["connection"]
     return out
 
 

@@ -88,14 +88,14 @@ Prober = Callable[[dict[str, Any], str], Awaitable[ProbeResult]]
 
 
 def probe_failure_reason(exc: BaseException) -> str:
-    from src.redaction import scrub
+    from src.mcp_source_health import diagnose, failure_leaf
 
-    leaf = exc
-    while isinstance(leaf, BaseExceptionGroup) and leaf.exceptions:
-        leaf = leaf.exceptions[0]
-    text = scrub(str(leaf), limit=160)
-    name = type(leaf).__name__
-    return f"{name}: {text}" if text else name
+    diag = diagnose(exc)
+    if diag is not None:
+        status = f", HTTP {diag.http_status}" if diag.http_status else ""
+        return f"{diag.error_class}{status}"
+    leaf = failure_leaf(exc)
+    return type(leaf).__name__ if leaf is not None else "Error"
 
 
 async def default_prober(source: dict[str, Any], user_id: str) -> ProbeResult:
@@ -539,12 +539,12 @@ def _consent_checks(
                     subject=req.person_label,
                 )
                 continue
-        access = rights.connection_rights(req.person_user_id, req.connection)
+        access = rights.connection_rights(req.person_user_id, req.connection_ref or req.connection)
         if not access.ok:
             run.red(access.code, f"{req.person_label}: {access.message}", path=path, subject=req.person_label)
             continue
         run.ok("consent_given", f"{req.person_label} agreed to lend {req.connection}", path=path)
-        source = rights.find_connection(req.connection)
+        source = rights.find_connection(req.connection_ref or req.connection)
         if source is not None:
             sources[(req.person_user_id, req.connection)] = source
         pins.append(

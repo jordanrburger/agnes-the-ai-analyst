@@ -65,7 +65,9 @@ describe('Workflow detail', () => {
           activated_at: '2026-10-27T10:00:00Z',
         }),
     })
-    fireEvent.click(await screen.findByRole('button', { name: 'Activate version 2' }))
+    const activateButton = await screen.findByRole('button', { name: 'Activate version 2' })
+    await waitFor(() => expect(activateButton).toBeEnabled())
+    fireEvent.click(activateButton)
     const dialog = await screen.findByRole('dialog')
     const confirm = within(dialog).getByRole('button', { name: 'Activate version 2' })
     await within(dialog).findByText('Support Desk comments reach #support-alerts')
@@ -103,6 +105,7 @@ describe('Workflow detail', () => {
     })
     const button = await screen.findByRole('button', { name: 'Activate version 2' })
     await waitFor(() => expect(button).toBeDisabled())
+    expect(await screen.findByText(/no connection named slack is set up/)).toBeInTheDocument()
   })
 
   it('gives a reader no controls and says why readiness is hidden', async () => {

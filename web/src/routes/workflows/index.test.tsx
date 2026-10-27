@@ -17,7 +17,7 @@ describe('Workflows list', () => {
     await screen.findByText('Support watch')
     const active = rowOf('Support watch')
     expect(active.getByText('You')).toBeInTheDocument()
-    expect(active.getByText('Active')).toBeInTheDocument()
+    expect(active.queryByText('Active')).toBeNull()
     expect(active.getByText('Version 1 is active, 2 is saved')).toBeInTheDocument()
     const draft = rowOf('Weekly digest')
     expect(draft.getByText('Omar Other')).toBeInTheDocument()

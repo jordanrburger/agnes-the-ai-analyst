@@ -55,13 +55,48 @@ def test_a_provider_bound_by_source_id_is_checked_through_the_binding(sources):
     assert rights.find_connection(refs["slack"])["id"] == "s-ok"
 
 
-def test_a_probe_failure_names_the_first_real_cause_without_secrets():
+def test_an_auxiliary_connection_binding_never_replaces_the_provider_pin(sources):
+    definition = parse_definition_text(FIXTURE.read_text(encoding="utf-8"))
+    definition["bindings"]["linear"] = {"connection": "lin-1"}
+    definition["bindings"]["slack"] = {"connection": "s-ok"}
+    definition["bindings"]["spare"] = {"connection": "Linear"}
+    refs = view.owner_connections(definition)
+    assert refs == {"linear": "lin-1", "slack": "s-ok"}
+
+
+def test_a_consent_keeps_the_source_the_bound_connection_resolves_to(monkeypatch):
+    from src.workflows.consents import required_consents
+
+    rows = {
+        "s-A": {"id": "s-A", "name": "Linear", "enabled": True},
+        "s-B": {"id": "s-B", "name": "linear", "enabled": True},
+    }
+    repo = SimpleNamespace(
+        get=lambda v: rows.get(v),
+        get_by_name=lambda v: next((r for r in rows.values() if r["name"] == v), None),
+        list_all=lambda: list(rows.values()),
+    )
+    monkeypatch.setattr("src.repositories.mcp_sources_repo", lambda: repo)
+    definition = {
+        "bindings": {"linear": {"connection": "Linear"}},
+        "consents": [{"person": "someone", "connection": "Linear", "operations": ["linear.read_comments"]}],
+    }
+    [req] = required_consents(definition)
+    assert req.connection == "linear"
+    assert rights.find_connection(req.connection_ref)["id"] == "s-A"
+    assert rights.find_connection(req.connection)["id"] == "s-B"
+
+
+def test_a_probe_failure_names_only_the_error_class_never_the_message():
     from src.workflows.readiness import probe_failure_reason
 
-    inner = ConnectionError("connect to https://user:hunter2@example.test/mcp refused, Authorization: Bearer abc123")
+    class Illegal(Exception):
+        pass
+
+    inner = Illegal("Illegal header value b'Bearer SECRET123\\n' at https://user:hunter2@example.test/mcp")
     group = BaseExceptionGroup("unhandled errors in a TaskGroup", [ExceptionGroup("nested", [inner])])
     reason = probe_failure_reason(group)
-    assert reason.startswith("ConnectionError: connect to")
-    assert "ExceptionGroup" not in reason
+    assert "SECRET123" not in reason
     assert "hunter2" not in reason
-    assert "abc123" not in reason
+    assert "ExceptionGroup" not in reason
+    assert reason == "Other" or reason == "Illegal"
