@@ -143,7 +143,7 @@ export function byUrgency(items: NoteItem[]): NoteItem[] {
   return [...items].sort((a, b) => TONE_ORDER[a.tone] - TONE_ORDER[b.tone])
 }
 
-function NoteList({ id, heading, dismissLabel, items, children }: NoteListProps) {
+function NoteList({ id, role, heading, dismissLabel, items, children }: NoteListProps) {
   const tone = listTone(items)
   const root = useRef<HTMLDivElement>(null)
   const dismissing = useRef<{ id: string; index: number; last: boolean } | null>(null)
@@ -177,7 +177,7 @@ function NoteList({ id, heading, dismissLabel, items, children }: NoteListProps)
   }, [])
 
   return (
-    <div className={`note note--${tone} note--list`} id={id} ref={root} tabIndex={-1}>
+    <div className={`note note--${tone} note--list`} id={id} role={role} ref={root} tabIndex={-1}>
       {heading ? <p className="note__heading note__list-heading">{heading}</p> : null}
       <ul className="note__items">
         {items.map((item, index) => {
