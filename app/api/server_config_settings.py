@@ -140,6 +140,14 @@ def _walk_registry(known: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return leaves
 
 
+def _ai_provider_options(options: list[str]) -> list[str]:
+    from connectors.llm.runtime import RUNTIME_ONLY_PROVIDERS, runtime_enabled
+
+    if not runtime_enabled():
+        return options
+    return [*options, *sorted(RUNTIME_ONLY_PROVIDERS - set(options))]
+
+
 def _option_values(options: Any) -> list[str] | None:
     if not options:
         return None
@@ -248,6 +256,8 @@ def build_settings_response() -> ServerConfigSettingsResponse:
             options = list(switch.options) or None
         elif key in _UNREGISTERED_KINDS:
             kind, options = _UNREGISTERED_KINDS[key]
+            if key == "ai.provider":
+                options = _ai_provider_options(options or [])
         else:
             kind = _kind_from_value(raw_value) if raw_value is not _MISSING else "text"
 

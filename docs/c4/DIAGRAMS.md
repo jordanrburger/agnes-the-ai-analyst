@@ -31,6 +31,8 @@ flowchart TB
   e_oidcIdp["OIDC identity provider<br/>[Software System]"]
   e_anthropic["Anthropic API<br/>[Software System]"]
   e_vertex["Google Vertex AI<br/>[Software System]"]
+  e_geminiApi["Google Gemini API<br/>[Software System]"]
+  e_openaiApi["OpenAI API<br/>[Software System]"]
   e_openaiCompat["OpenAI-compatible endpoint<br/>[Software System]"]
   e_llmDispatcher["LLM dispatcher<br/>[Software System]"]
   e_geminiLive["Gemini Live API<br/>[Software System]"]
@@ -87,6 +89,8 @@ flowchart TB
   e_agnes -->|"Sends prompts through the broker and server-side components"| e_anthropic
   e_agnes -->|"Sends prompts, keyless"| e_vertex
   e_agnes -->|"Sends prompts to a configured base URL"| e_openaiCompat
+  e_agnes -->|"Sends prompts with the AI key"| e_geminiApi
+  e_agnes -->|"Sends prompts with the AI key"| e_openaiApi
   e_agnes -->|"Optionally forwards model calls"| e_llmDispatcher
   e_agnes -->|"Realtime voice sessions"| e_geminiLive
   e_agnes -->|"Downloads model weights not baked into the image"| e_huggingFaceHub
@@ -117,7 +121,7 @@ flowchart TB
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef person fill:#08427b,stroke:#052e56,color:#ffffff
   classDef system fill:#1168bd,stroke:#0b4884,color:#ffffff
-  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_openaiCompat,e_llmDispatcher,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_cdnjs,e_gravatar,e_huggingFaceHub,e_packageIndex,e_externalMcpServers,e_slack,e_telegram,e_twilio,e_apns,e_smtpRelay,e_webhookReceivers,e_supportTracker,e_otlpCollector,e_usageReceiver,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
+  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat,e_llmDispatcher,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_cdnjs,e_gravatar,e_huggingFaceHub,e_packageIndex,e_externalMcpServers,e_slack,e_telegram,e_twilio,e_apns,e_smtpRelay,e_webhookReceivers,e_supportTracker,e_otlpCollector,e_usageReceiver,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
   class e_analyst,e_businessUser,e_administrator person
   class e_agnes,e_workstation system
 ```
@@ -1461,7 +1465,7 @@ flowchart LR
   e_apiLlmObservability["LLM observability and cost<br/>[Component in role: api: Python]"]
   e_apiProductEvents["Product events<br/>[Component in role: api: Python]"]
   e_apiWalletAccess["Paid access adapters<br/>[Component in role: api: Python]"]
-  e_apiChatClient["Chat browser client<br/>[Component in role: api: JavaScript]"]
+  e_apiChatClient["Chat browser client<br/>[Component in role: api: TypeScript (React)]"]
   e_gwAgentSessions["Agent sessions API<br/>[Component in role: gateway: FastAPI, SSE]"]
   e_gwChatManager["ChatManager<br/>[Component in role: gateway: Python]"]
   e_gwChatChannels["Chat Channels<br/>[Component in role: gateway: FastAPI, Python]"]
@@ -1614,7 +1618,7 @@ flowchart LR
   e_apiNotify["Notifications and operator mirrors<br/>[Component in role: api: Python]"]
   e_apiVoice["Voice calls<br/>[Component in role: api: Python]"]
   e_apiWeb["Web pages<br/>[Component in role: api: Jinja2, FastAPI]"]
-  e_apiChatClient["Chat browser client<br/>[Component in role: api: JavaScript]"]
+  e_apiChatClient["Chat browser client<br/>[Component in role: api: TypeScript (React)]"]
   e_gwChatApi["Chat API<br/>[Component in role: gateway: FastAPI, WebSocket]"]
   e_gwArtifactChat["Ask Agnes in artifacts<br/>[Component in role: gateway: Python]"]
   e_wkRuntime["Job runtime<br/>[Component in role: worker: Python]"]
@@ -1763,7 +1767,7 @@ flowchart LR
   e_apiProductEvents["Product events<br/>[Component in role: api: Python]"]
   e_apiNotify["Notifications and operator mirrors<br/>[Component in role: api: Python]"]
   e_apiWeb["Web pages<br/>[Component in role: api: Jinja2, FastAPI]"]
-  e_apiChatClient["Chat browser client<br/>[Component in role: api: JavaScript]"]
+  e_apiChatClient["Chat browser client<br/>[Component in role: api: TypeScript (React)]"]
   e_gwWorkspace["Workspace and profile staging<br/>[Component in role: gateway: Python]"]
   e_wkLlmClient["LLM extraction client<br/>[Component in role: worker: Python]"]
   e_wkMarketplaceSync["Marketplace sync<br/>[Component in role: worker: Python, git]"]
@@ -1952,7 +1956,7 @@ flowchart LR
   e_apiWalletPayments["Agent wallet payments<br/>[Component in role: api: Python, x402]"]
   e_apiVoice["Voice calls<br/>[Component in role: api: Python]"]
   e_apiWeb["Web pages<br/>[Component in role: api: Jinja2, FastAPI]"]
-  e_apiChatClient["Chat browser client<br/>[Component in role: api: JavaScript]"]
+  e_apiChatClient["Chat browser client<br/>[Component in role: api: TypeScript (React)]"]
   e_apiWebAssets["Web UI static assets<br/>[Component in role: api: JavaScript, CSS]"]
   e_gwChatApi["Chat API<br/>[Component in role: gateway: FastAPI, WebSocket]"]
   e_gwChatManager["ChatManager<br/>[Component in role: gateway: Python]"]
@@ -2271,7 +2275,7 @@ flowchart LR
     subgraph b1["role: api"]
       subgraph b3["Web UI"]
         e_apiWeb["Web pages<br/>[Component: Jinja2, FastAPI]"]
-        e_apiChatClient["Chat browser client<br/>[Component: JavaScript]"]
+        e_apiChatClient["Chat browser client<br/>[Component: TypeScript (React)]"]
         e_apiWebAssets["Web UI static assets<br/>[Component: JavaScript, CSS]"]
       end
     end
@@ -2288,7 +2292,6 @@ flowchart LR
   e_apiWeb -->|"/admin/prompts links the CodeMirror editor the browser loads [HTTPS]"| e_cdnjs
   e_apiChatClient -->|"Chat WebSocket with last_seq; chat REST; per-user status stream [WebSocket…"| e_gwChatApi
   e_apiChatClient -->|"Voice call WebSocket [WebSocket]"| e_gwVoice
-  e_apiChatClient -->|"Sanitizes markdown through markdown_safe.js [in-process]"| e_apiWebAssets
   e_apiChatClient -->|"Posts web-chat journey timings; loads admin session transcripts [HTTPS]"| e_apiUsage
   e_apiChatClient -->|"Runnable agents and agent memories [HTTPS]"| e_apiAgentsApi
   e_apiChatClient -->|"Artifact picker and comment folds [HTTPS]"| e_apiArtifacts
@@ -2332,7 +2335,7 @@ flowchart LR
   e_apiSessionPipeline["Session pipeline<br/>[Component in role: api: Python]"]
   e_apiProductEvents["Product events<br/>[Component in role: api: Python]"]
   e_apiNotify["Notifications and operator mirrors<br/>[Component in role: api: Python]"]
-  e_apiChatClient["Chat browser client<br/>[Component in role: api: JavaScript]"]
+  e_apiChatClient["Chat browser client<br/>[Component in role: api: TypeScript (React)]"]
   e_gwProvider["Sandbox providers<br/>[Component in role: gateway: Python]"]
   e_gwWorkspace["Workspace and profile staging<br/>[Component in role: gateway: Python]"]
   e_gwFileIntake["File intake and previews<br/>[Component in role: gateway: Python]"]
@@ -2599,7 +2602,7 @@ flowchart LR
   e_slack["Slack<br/>[Software System]"]
   e_twilio["Twilio<br/>[Software System]"]
   e_apiVoice["Voice calls<br/>[Component in role: api: Python]"]
-  e_apiChatClient["Chat browser client<br/>[Component in role: api: JavaScript]"]
+  e_apiChatClient["Chat browser client<br/>[Component in role: api: TypeScript (React)]"]
   e_gwChatApi["Chat API<br/>[Component in role: gateway: FastAPI, WebSocket]"]
   e_gwChatManager["ChatManager<br/>[Component in role: gateway: Python]"]
   e_coordination["Coordination backend<br/>[Container in Agnes: Redis #124; in-process]"]

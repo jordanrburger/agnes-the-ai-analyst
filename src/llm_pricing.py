@@ -31,6 +31,8 @@ approximation — the relative shape (cached vs uncached) still holds.
 from __future__ import annotations
 
 import difflib
+import functools
+import logging
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -93,6 +95,34 @@ PRICES: dict[str, ModelPrice] = {
 #: naming it, so it is not the safe default for an unknown string.)
 DEFAULT_PRICE = PRICES["claude-opus-5"]
 
+_MTOK = 1_000_000
+
+logger = logging.getLogger(__name__)
+
+
+@functools.lru_cache(maxsize=256)
+def _external_price(model: str) -> ModelPrice | None:
+    if not model or model.startswith(("claude", "anthropic")):
+        return None
+    try:
+        from genai_prices import Usage, calc_price
+
+        base = calc_price(Usage(input_tokens=_MTOK, output_tokens=_MTOK), model_ref=model)
+        read = calc_price(Usage(input_tokens=_MTOK, cache_read_tokens=_MTOK), model_ref=model)
+        write = calc_price(Usage(input_tokens=_MTOK, cache_write_tokens=_MTOK), model_ref=model)
+    except Exception:
+        logger.debug("no external price for model %s", model, exc_info=True)
+        return None
+    input_rate = float(base.input_price)
+    if input_rate <= 0:
+        return None
+    return ModelPrice(
+        input_rate,
+        float(base.output_price),
+        cache_write_multiplier=float(write.input_price) / input_rate,
+        cache_read_multiplier=float(read.input_price) / input_rate,
+    )
+
 
 def _resolve(model: str | None) -> tuple[str | None, ModelPrice]:
     """``(the PRICES key that matched, its rates)`` — ``(None, DEFAULT_PRICE)``
@@ -111,6 +141,16 @@ def _resolve(model: str | None) -> tuple[str | None, ModelPrice]:
         if key.startswith(known):
             return known, PRICES[known]
     return None, DEFAULT_PRICE
+
+
+def _priced(model: str | None, external_rates: bool) -> tuple[str | None, ModelPrice]:
+    key, price = _resolve(model)
+    if external_rates and key is None and model:
+        external_key = model.strip().lower()
+        external = _external_price(external_key)
+        if external is not None:
+            return external_key, external
+    return key, price
 
 
 def known_model(model: str | None) -> bool:
@@ -145,7 +185,7 @@ def unknown_claude_model_warning(model: Any) -> str | None:
     return f"{candidate} isn't a known model id{hint} If the provider does not serve it, every call that uses it fails."
 
 
-def resolve_price(model: str | None) -> ModelPrice:
+def resolve_price(model: str | None, *, external_rates: bool = False) -> ModelPrice:
     """Rates for ``model`` — exact match, else longest known prefix, else
     :data:`DEFAULT_PRICE`.
 
@@ -155,15 +195,15 @@ def resolve_price(model: str | None) -> ModelPrice:
     ``claude-opus-4-8`` cannot be captured by a shorter ``claude-opus-4``
     style key if one is ever added.
     """
-    return _resolve(model)[1]
+    return _priced(model, external_rates)[1]
 
 
-def resolve_price_key(model: str | None) -> str | None:
+def resolve_price_key(model: str | None, *, external_rates: bool = False) -> str | None:
     """The ``PRICES`` key ``model`` resolved to, or ``None`` when it priced at
     :data:`DEFAULT_PRICE` — so a stored ``priced_as`` can say "this figure is
     a guess at the most expensive general-purpose tier", not pass as a
     measurement."""
-    return _resolve(model)[0]
+    return _priced(model, external_rates)[0]
 
 
 def cost_usd(
@@ -174,6 +214,7 @@ def cost_usd(
     cache_read_tokens: int = 0,
     cache_creation_tokens: int = 0,
     batch: bool = False,
+    external_rates: bool = False,
 ) -> float:
     """USD cost of one call (or a summed set of calls) on ``model``.
 
@@ -187,7 +228,7 @@ def cost_usd(
     pass whose corrective retry fell back to a sync call) prices each
     portion of its usage separately and sums the two costs.
     """
-    p = resolve_price(model)
+    p = resolve_price(model, external_rates=external_rates)
     prompt_tokens = input_tokens + cache_read_tokens + cache_creation_tokens
     if p.long_prompt_price is not None and p.long_prompt_tokens is not None and prompt_tokens > p.long_prompt_tokens:
         p = p.long_prompt_price
