@@ -27,7 +27,20 @@
     "0399_client_sessions_folder",
     "0400_issue_external_key_history",
     "0401_open_counts_for_every_item",
-    "0402_marketplace_manifest_dir"
+    "0402_marketplace_manifest_dir",
+    "0403_agent_workflows",
+    "0404_workflows_updated_at_index",
+    "0405_workflow_watcher",
+    "0406_workflow_budget_checked_at",
+    "0407_memory_item_retired_by",
+    "0408_session_events_ref_idx",
+    "0409_usage_turn_days_model",
+    "0410_otlp_outcome_ledger",
+    "0411_client_session_projections",
+    "0412_projection_dirty_trigger",
+    "0413_workflow_human_tasks",
+    "0414_agents_runtime",
+    "0415_artifact_working_copy_chat"
   ],
-  "stamp": "0404_memory_item_links"
+  "stamp": "0417_memory_item_links"
 }
