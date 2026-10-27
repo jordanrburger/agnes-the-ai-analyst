@@ -89,7 +89,14 @@ def workflow_run_show(run_id: str = typer.Argument(..., metavar="RUN"), as_json:
     for step in body["steps"]:
         typer.echo(f"  {step['step_path']}  {step['state']}  attempts {step['attempts']}")
     for inv in body["invocations"]:
-        typer.echo(f"  action {inv['contract_name']}  {inv['state']}  attempts {len(inv['attempts'])}")
+        hint = (
+            f"  settle it: agnes workflow reconcile {run['id']} {inv['id']} --sent|--not-sent"
+            if inv.get("can_reconcile")
+            else ""
+        )
+        typer.echo(
+            f"  action {inv['contract_name']}  {inv['state']}  attempts {len(inv['attempts'])}  id {inv['id']}{hint}"
+        )
     paths = body["paths"]
     typer.echo(f"Exercised: {', '.join(paths['exercised']) or 'none'}")
     if paths["not_exercised"]:
@@ -106,3 +113,27 @@ def workflow_cancel(run_id: str = typer.Argument(..., metavar="RUN"), as_json: b
         _fail(resp)
     body = resp.json()
     _show(body, as_json, "Already finished." if body["already_finished"] else f"Cancelling run {body['run_id']}")
+
+
+@workflow_app.command("reconcile", rich_help_panel="Run and own")
+def workflow_reconcile(
+    run_id: str = typer.Argument(..., metavar="RUN"),
+    invocation_id: str = typer.Argument(..., metavar="ACTION", help="The action's id from `workflow run-show`."),
+    sent: bool = typer.Option(False, "--sent", help="The outside service did take it."),
+    not_sent: bool = typer.Option(False, "--not-sent", help="Nothing was sent."),
+    note: str | None = typer.Option(None, "--note", help="What you checked, kept with the receipt."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Say whether an action whose outcome is unknown was sent (owner, active deputy, or the lender of the connection). Check the outside service first."""
+    if sent == not_sent:
+        typer.echo("Give exactly one of --sent or --not-sent.", err=True)
+        raise typer.Exit(2)
+    payload: dict[str, Any] = {"outcome": "accepted" if sent else "not_sent"}
+    if note:
+        payload["note"] = note
+    resp = api_post(f"/api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile", json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    done = "Already settled" if body["already_decided"] else "Settled"
+    _show(body, as_json, f"{done}: the action is {body['state']}; the run carries on.")

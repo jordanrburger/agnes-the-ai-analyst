@@ -155,6 +155,19 @@ def test_the_owner_settles_an_unknown_send_as_accepted_and_the_run_carries_on(sv
     assert _tick(root, scripted).state == "succeeded"
 
 
+def test_a_failed_wake_after_the_commit_does_not_undo_or_fail_the_answer(svc, monkeypatch):
+    _, root, notify, _, scripted = _unknown(svc)
+
+    def broken(_root: str) -> None:
+        raise RuntimeError("queue unavailable")
+
+    monkeypatch.setattr("src.workflows.engine.jobs.kick_run", broken)
+    result = _reconcile(notify, OWNER, "accepted")
+    assert result["already_decided"] is False
+    assert _states(notify["id"]) == ("succeeded", ["reconciled_accepted"])
+    assert _tick(root, scripted).state == "succeeded"
+
+
 def test_not_sent_fails_the_invocation_exactly_as_the_engine_reconcile_does(svc):
     _, _, notify, _, _ = _unknown(svc)
     result = _reconcile(notify, OWNER, "not_sent")
@@ -232,7 +245,7 @@ def test_a_lender_cannot_settle_a_send_made_without_their_consent(svc):
 def test_an_invocation_that_is_not_unknown_is_refused(svc):
     from src.workflows import reconcile
 
-    _, _, notify, read, _ = _unknown(svc)
+    _, _, _, read, _ = _unknown(svc)
     with pytest.raises(reconcile.ReconcileRefused) as on_read:
         _reconcile(read, OWNER, "accepted")
     assert (on_read.value.status, on_read.value.code) == (409, "not_unknown")
@@ -291,7 +304,7 @@ def test_two_different_decisions_at_once_settle_it_exactly_once(svc, pg_engine):
     )
     assert errors == []
     assert sorted(outcomes) == ["already_decided_differently", "settled"]
-    assert [e["to_state"] for e in _history(notify["id"])][0] == "unknown"
+    assert [e["to_state"] for e in _history(notify["id"])][0:1] == ["unknown"]
     assert len(_history(notify["id"])) == 2
 
 

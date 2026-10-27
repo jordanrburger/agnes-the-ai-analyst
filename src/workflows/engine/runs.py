@@ -215,8 +215,9 @@ def _summary(run: dict[str, Any]) -> dict[str, Any]:
 
 
 def inspect_run(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, Any]:
-    from app.artifacts.access import at_least
+    from app.artifacts.access import PRINCIPAL_TYPES, at_least
     from src.repositories import workflow_engine_repo
+    from src.workflows.reconcile import can_reconcile
 
     run = run_for(run_id)
     authorize_run(user, run, caller_user_id)
@@ -229,7 +230,13 @@ def inspect_run(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, Any
         if not at_least(_level(user, artifact_id), "manage"):
             raise RunRefused("insufficient_level", "this run includes a workflow you may not open as an Editor", 403)
     steps = [s for s in snapshot["steps"] if s["run_id"] in seen]
-    invocations = [i for i in snapshot["invocations"] if i["run_id"] in seen]
+    artifacts = {r["id"]: r["artifact_id"] for r in tree}
+    is_person = not isinstance(user, PRINCIPAL_TYPES)
+    invocations = [
+        i | {"can_reconcile": is_person and can_reconcile(caller_user_id, artifacts[i["run_id"]], i)}
+        for i in snapshot["invocations"]
+        if i["run_id"] in seen
+    ]
     definitions = {}
     for tree_run in tree:
         row = (

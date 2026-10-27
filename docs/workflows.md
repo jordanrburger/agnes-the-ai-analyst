@@ -211,7 +211,11 @@ repositories already enforce.
    run rows, so a claim either happens before it or sees it. The attempt then
    moves claimed, sent, and ends accepted, rejected or unknown; the receipt keeps
    an append-only history, and an unknown outcome is settled only by an explicit
-   reconciliation (`reconciled_accepted` or `reconciled_not_sent`).
+   reconciliation (`reconciled_accepted` or `reconciled_not_sent`). A person asks for it
+   through `POST /api/workflow-runs/{run}/invocations/{invocation}/reconcile`: the workflow's owner, an active
+   deputy (re-checked in the reconcile transaction) or, for a write made with a lent connection, the lender. Under the
+   root-run lock the unknown receipt moves once; the same answer again reports `already_decided`, the opposite one is
+   refused, and the run is woken.
 7. **Budget.** One reservation row per model call, approver or child, under the
    root-run lock: a reservation is refused when settled amounts plus
    outstanding reservations plus the new upper bound would pass the root run's
