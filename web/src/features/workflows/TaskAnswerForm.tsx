@@ -25,7 +25,7 @@ function FieldInput({
 }) {
   const id = useId()
   const label = field.required ? field.label : `${field.label} (optional)`
-  if (field.kind === 'boolean') {
+  if (field.kind === 'boolean' && field.required) {
     return (
       <Checkbox
         checked={value === true}
@@ -39,12 +39,17 @@ function FieldInput({
   return (
     <FormGroup>
       <Label htmlFor={id}>{label}</Label>
-      {field.kind === 'choice' ? (
+      {field.kind === 'choice' || field.kind === 'boolean' ? (
         <Select
           id={id}
           items={[
-            { value: '', label: 'Choose an answer' },
-            ...field.choices.map((c) => ({ value: c, label: c })),
+            { value: '', label: field.kind === 'boolean' ? 'Not answered' : 'Choose an answer' },
+            ...(field.kind === 'boolean'
+              ? [
+                  { value: 'yes', label: 'Yes' },
+                  { value: 'no', label: 'No' },
+                ]
+              : field.choices.map((c) => ({ value: c, label: c }))),
           ]}
           value={String(value)}
           disabled={disabled}

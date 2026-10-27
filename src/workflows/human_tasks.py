@@ -157,22 +157,22 @@ class HumanStepExecutor:
 
 
 def notify_assignee(ctx: StepContext, task: Mapping[str, Any]) -> None:
-    try:
-        from src.repositories import notifications_inbox_repo
+    from src.workflows.notify import deliver
 
-        label = " (test run)" if ctx.mode == "test" else ""
-        notifications_inbox_repo().add(
-            user_id=task["assignee_user_id"],
-            kind=TASK_KIND,
-            title=f"A workflow step waits for your answer{label}",
-            body=f"Step {task['step_name']}",
-            url=f"/workflow-tasks/{task['id']}",
-            event_key=f"workflow-task:{task['id']}:open",
-            target_type=TASK_TARGET,
-            target_id=str(task["id"]),
-        )
-    except Exception:
-        logger.warning("the person could not be told about a workflow task", exc_info=True)
+    label = " (test run)" if ctx.mode == "test" else ""
+    if not deliver(
+        task["assignee_user_id"],
+        {
+            "kind": TASK_KIND,
+            "title": f"A workflow step waits for your answer{label}",
+            "body": f"Step {task['step_name']}",
+            "url": f"/workflow-tasks/{task['id']}",
+            "event_key": f"workflow-task:{task['id']}:open",
+            "target_type": TASK_TARGET,
+            "target_id": str(task["id"]),
+        },
+    ):
+        logger.warning("the person could not be told about workflow task %s", task["id"])
 
 
 def install_human_executor() -> None:

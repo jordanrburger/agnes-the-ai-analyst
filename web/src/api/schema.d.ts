@@ -31780,6 +31780,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reconcile Invocation
+         * @description Say whether an action whose outcome is unknown was sent. The owner, an active deputy or the person whose connection made the send. The run then carries on; sending the same answer again is harmless.
+         */
+        post: operations["reconcile_invocation_api_workflow_runs__run_id__invocations__invocation_id__reconcile_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflow-tasks": {
         parameters: {
             query?: never;
@@ -59179,6 +59199,33 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** ReconcileBody */
+        ReconcileBody: {
+            /**
+             * Note
+             * @description What you checked, kept with the receipt.
+             */
+            note?: string | null;
+            /**
+             * Outcome
+             * @description accepted: the outside service did take it. not_sent: nothing was sent.
+             * @enum {string}
+             */
+            outcome: "accepted" | "not_sent";
+        };
+        /** ReconcileOut */
+        ReconcileOut: {
+            /** Already Decided */
+            already_decided: boolean;
+            /** Invocation Id */
+            invocation_id: string;
+            /** Receipt State */
+            receipt_state: string;
+            /** Run Id */
+            run_id: string;
+            /** State */
+            state: string;
+        };
         /** ReconciliationBridge */
         ReconciliationBridge: {
             /** Reserved Before Settled In Usd */
@@ -60333,6 +60380,12 @@ export interface components {
             paths: {
                 [key: string]: unknown;
             };
+            /**
+             * Reduced
+             * @description True when you may only settle actions of unknown outcome: nothing else of the run is shown.
+             * @default false
+             */
+            reduced: boolean;
             run: components["schemas"]["RunOut"];
             /** Runs */
             runs: {
@@ -137416,6 +137469,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CancelOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reconcile_invocation_api_workflow_runs__run_id__invocations__invocation_id__reconcile_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+                invocation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReconcileBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReconcileOut"];
                 };
             };
             /** @description Not authenticated */

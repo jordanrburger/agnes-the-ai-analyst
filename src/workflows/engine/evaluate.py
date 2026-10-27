@@ -72,7 +72,7 @@ def stringify(value: Any) -> str:
 TRUSTED_ROOTS = frozenset({"bindings", "run"})
 
 
-def resolve_template(text: str, scope: Scope) -> tuple[str, list[str]]:
+def resolve_untrusted(value: Any, scope: Scope) -> tuple[Any, list[str]]:
     values: list[str] = []
 
     def place(match: re.Match[str]) -> str:
@@ -83,7 +83,21 @@ def resolve_template(text: str, scope: Scope) -> tuple[str, list[str]]:
         values.append(found)
         return f"[value {len(values)}]"
 
-    return REFERENCE_PATTERN.sub(place, text), values
+    def walk(item: Any) -> Any:
+        if isinstance(item, str):
+            return REFERENCE_PATTERN.sub(place, item)
+        if isinstance(item, dict):
+            return {key: walk(inner) for key, inner in item.items()}
+        if isinstance(item, list):
+            return [walk(inner) for inner in item]
+        return item
+
+    return walk(value), values
+
+
+def resolve_template(text: str, scope: Scope) -> tuple[str, list[str]]:
+    resolved, values = resolve_untrusted(text, scope)
+    return resolved, values
 
 
 def resolve(value: Any, scope: Scope) -> Any:

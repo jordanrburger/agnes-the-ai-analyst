@@ -54,7 +54,9 @@ export function taskFields(schema: Record<string, unknown>): TaskField[] {
 }
 
 export function initialValues(fields: TaskField[]): Record<string, TaskValue> {
-  return Object.fromEntries(fields.map((f) => [f.name, f.kind === 'boolean' ? false : '']))
+  return Object.fromEntries(
+    fields.map((f) => [f.name, f.kind === 'boolean' && f.required ? false : '']),
+  )
 }
 
 export type BuiltAnswer = { answer: Record<string, unknown> } | { problem: string; field: string }
@@ -63,7 +65,7 @@ export function buildAnswer(fields: TaskField[], values: Record<string, TaskValu
   const answer: Record<string, unknown> = {}
   for (const field of fields) {
     const raw = values[field.name]
-    if (field.kind === 'boolean') {
+    if (field.kind === 'boolean' && field.required) {
       answer[field.name] = raw === true
       continue
     }
@@ -72,7 +74,9 @@ export function buildAnswer(fields: TaskField[], values: Record<string, TaskValu
       if (field.required) return { problem: `${field.label} needs an answer.`, field: field.name }
       continue
     }
-    if (field.kind === 'text' || field.kind === 'choice') {
+    if (field.kind === 'boolean') {
+      answer[field.name] = text === 'yes'
+    } else if (field.kind === 'text' || field.kind === 'choice') {
       answer[field.name] = typeof raw === 'string' ? raw : text
     } else if (field.kind === 'number' || field.kind === 'integer') {
       const parsed = Number(text)

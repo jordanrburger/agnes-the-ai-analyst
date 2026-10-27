@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { buildAnswer, taskFields } from './taskAnswer'
+import { buildAnswer, initialValues, taskFields } from './taskAnswer'
 import { WF_ID } from './testing/fixtures'
 import { bodyOf, json, renderAt, requestsTo, stubFetch } from './testing/harness'
 
@@ -46,6 +46,32 @@ describe('Workflow tasks', () => {
     expect(buildAnswer(fields, { verdict: 'yes', note: '', count: '3' })).toEqual({
       answer: { verdict: 'yes', count: 3 },
     })
+  })
+
+  it('leaves an optional yes/no field out until it is answered', () => {
+    const fields = taskFields({
+      type: 'object',
+      properties: { urgent: { type: 'boolean' }, agreed: { type: 'boolean' } },
+      required: ['agreed'],
+    })
+    expect(initialValues(fields)).toEqual({ urgent: '', agreed: false })
+    expect(buildAnswer(fields, { urgent: '', agreed: false })).toEqual({
+      answer: { agreed: false },
+    })
+    expect(buildAnswer(fields, { urgent: 'no', agreed: true })).toEqual({
+      answer: { urgent: false, agreed: true },
+    })
+  })
+
+  it('offers a filter once more than six questions wait', async () => {
+    const many = Array.from({ length: 7 }, (_, n) => ({
+      ...TASK,
+      id: `wht-${n}`,
+      step: `step_${n}`,
+      task: `Question number ${n}`,
+    }))
+    renderAt(TAB, { 'GET /api/workflow-tasks': () => json({ data: many }) })
+    expect(await screen.findByRole('searchbox', { name: 'Filter questions' })).toBeInTheDocument()
   })
 
   it('shows the question and sends the answer', async () => {

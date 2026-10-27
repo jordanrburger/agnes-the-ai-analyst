@@ -72277,6 +72277,70 @@
         "title": "RecipeRelatedTable",
         "type": "object"
       },
+      "ReconcileBody": {
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What you checked, kept with the receipt.",
+            "title": "Note"
+          },
+          "outcome": {
+            "description": "accepted: the outside service did take it. not_sent: nothing was sent.",
+            "enum": [
+              "accepted",
+              "not_sent"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "title": "ReconcileBody",
+        "type": "object"
+      },
+      "ReconcileOut": {
+        "properties": {
+          "already_decided": {
+            "title": "Already Decided",
+            "type": "boolean"
+          },
+          "invocation_id": {
+            "title": "Invocation Id",
+            "type": "string"
+          },
+          "receipt_state": {
+            "title": "Receipt State",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "invocation_id",
+          "state",
+          "receipt_state",
+          "already_decided"
+        ],
+        "title": "ReconcileOut",
+        "type": "object"
+      },
       "ReconciliationBridge": {
         "properties": {
           "reserved_before_settled_in_usd": {
@@ -75681,6 +75745,12 @@
             "additionalProperties": true,
             "title": "Paths",
             "type": "object"
+          },
+          "reduced": {
+            "default": false,
+            "description": "True when you may only settle actions of unknown outcome: nothing else of the run is shown.",
+            "title": "Reduced",
+            "type": "boolean"
           },
           "run": {
             "$ref": "#/components/schemas/RunOut"
@@ -205362,6 +205432,90 @@
           }
         },
         "summary": "Cancel Run",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile": {
+      "post": {
+        "description": "Say whether an action whose outcome is unknown was sent. The owner, an active deputy or the person whose connection made the send. The run then carries on; sending the same answer again is harmless.",
+        "operationId": "reconcile_invocation_api_workflow_runs__run_id__invocations__invocation_id__reconcile_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "invocation_id",
+            "required": true,
+            "schema": {
+              "title": "Invocation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReconcileBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReconcileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reconcile Invocation",
         "tags": [
           "workflows"
         ]
