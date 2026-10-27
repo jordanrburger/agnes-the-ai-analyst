@@ -765,6 +765,38 @@ def test_an_agent_edited_after_activation_blocks_the_step(world, monkeypatch):
     assert isinstance(world.executor().run(_ctx(execution_snapshot=snapshot)), StepBlocked)
 
 
+def _shared_snapshot() -> dict:
+    return {
+        "agents": {
+            "assess": {
+                "agent_id": "ag1",
+                "slug": "reviewer",
+                "agent_digest": "sha256:pinned",
+                "agent_owner_user_id": "u2",
+                "profile": {"max_turns": 5},
+            }
+        }
+    }
+
+
+def test_a_shared_agent_of_another_person_runs_only_while_it_is_shared_with_the_owner(world, monkeypatch):
+    world.agent = {"id": "ag1", "owner_user_id": "u2", "deleted_at": None}
+    assert isinstance(world.executor().run(_ctx()), StepBlocked) and not world.created
+
+    shared_problem = {"value": None}
+    monkeypatch.setattr(agent_steps, "shared_agent_problem", lambda user_id, agent: shared_problem["value"])
+    ctx = _ctx(execution_snapshot=_shared_snapshot())
+    assert isinstance(world.executor().run(ctx), StepWaiting) and len(world.created) == 1
+    claim = StepClaim.from_context(world.created[0]["payload"]["workflow_step"])
+    assert claim.owner_user_id == "u1"
+    assert world.created[0]["run"]["owner_user_id"] == "u2" and world.created[0]["run"]["triggered_by_user_id"] == "u1"
+
+    world.created.clear()
+    world.jobs.clear()
+    shared_problem["value"] = "the agent is not shared with the workflow's owner"
+    assert isinstance(world.executor().run(ctx), StepBlocked) and not world.created
+
+
 def test_dispatch_intersects_the_stored_claim_with_the_current_restrictions(monkeypatch, state):
     claim = _claim(profile={"max_turns": 100, "run_budget_usd": 10}, bound_usd="10", agent_digest="sha256:pinned")
     monkeypatch.setattr(agent_steps, "_switch_on", lambda: True)
