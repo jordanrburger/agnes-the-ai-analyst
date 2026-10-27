@@ -69,41 +69,36 @@ def test_sender_consent_is_bound_to_recipients_and_revocation(svc):  # noqa: F81
     assert req.recipients == ("p@example.com", "q@example.com")
     assert req.sender_user_id == OTHER
 
-    with pytest.raises(consent_rules.ConsentInvalid):
-        consent_rules.grant_consent(
-            person_user_id=OTHER,
-            artifact_id=artifact_id,
-            connection=si.SENDER_CONNECTION,
-            operations=["email.send"],
-            resources=None,
-            outputs=None,
-            expires_at=None,
-            succession_allowed=False,
-            disclosure_digest="sha256:wrong",
-        )
+    def grant(person=OTHER, **over):
+        args = {
+            "person_user_id": person,
+            "artifact_id": artifact_id,
+            "connection": si.SENDER_CONNECTION,
+            "operations": ["email.send"],
+            "resources": list(req.recipients),
+            "outputs": None,
+            "expires_at": None,
+            "succession_allowed": False,
+            "disclosure_digest": req.disclosure_digest,
+            "contract_fingerprint": req.contract_fingerprint,
+            "definition_version": 1,
+        }
+        args.update(over)
+        return consent_rules.grant_consent(**args)
+
+    for bad in (
+        {"disclosure_digest": "sha256:wrong"},
+        {"contract_fingerprint": "sha256:wrong"},
+        {"resources": ["p@example.com"]},
+        {"resources": None},
+        {"definition_version": None},
+        {"definition_version": 7},
+    ):
+        with pytest.raises(consent_rules.ConsentInvalid):
+            grant(**bad)
     with pytest.raises(consent_rules.ConsentNotRequested):
-        consent_rules.grant_consent(
-            person_user_id=THIRD,
-            artifact_id=artifact_id,
-            connection=si.SENDER_CONNECTION,
-            operations=["email.send"],
-            resources=None,
-            outputs=None,
-            expires_at=None,
-            succession_allowed=False,
-            disclosure_digest=req.disclosure_digest,
-        )
-    row = consent_rules.grant_consent(
-        person_user_id=OTHER,
-        artifact_id=artifact_id,
-        connection=si.SENDER_CONNECTION,
-        operations=["email.send"],
-        resources=None,
-        outputs=None,
-        expires_at=None,
-        succession_allowed=False,
-        disclosure_digest=req.disclosure_digest,
-    )
+        grant(person=THIRD)
+    row = grant()
     assert row["scope"]["recipients"] == ["p@example.com", "q@example.com"]
 
     live = workflow_authority_repo().live_consents(artifact_id, datetime.now(UTC))
@@ -131,3 +126,53 @@ def test_the_owner_sending_in_their_own_name_needs_no_consent(svc):  # noqa: F81
     definition["bindings"]["sender_person"] = {"person": f"{OWNER}@example.com"}
     saved = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=definition, artifacts_service=svc)
     assert si.authorize_problem(_activation(saved["artifact_id"], None), definition, OWNER, [], ()) is None
+
+
+def test_a_grant_reviewed_on_version_a_is_refused_after_version_b_is_saved(svc):  # noqa: F811
+    first = _definition(["$bindings.partner"])
+    saved = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=first, artifacts_service=svc)
+    artifact_id = saved["artifact_id"]
+    reviewed = _requirement(artifact_id, first)
+
+    second = _definition(["$bindings.partner"])
+    second["bindings"]["partner"] = {"email": "mallory@example.com"}
+    workflows.add_version(
+        actor={"id": OWNER},
+        artifact_id=artifact_id,
+        raw=second,
+        base_version=1,
+        note=None,
+        artifacts_service=svc,
+    )
+
+    with pytest.raises(consent_rules.ConsentInvalid):
+        consent_rules.grant_consent(
+            person_user_id=OTHER,
+            artifact_id=artifact_id,
+            connection=si.SENDER_CONNECTION,
+            operations=["email.send"],
+            resources=list(reviewed.recipients),
+            outputs=None,
+            expires_at=None,
+            succession_allowed=False,
+            disclosure_digest=reviewed.disclosure_digest,
+            contract_fingerprint=reviewed.contract_fingerprint,
+            definition_version=1,
+        )
+
+    current = _requirement(artifact_id, second)
+    row = consent_rules.grant_consent(
+        person_user_id=OTHER,
+        artifact_id=artifact_id,
+        connection=si.SENDER_CONNECTION,
+        operations=["email.send"],
+        resources=list(current.recipients),
+        outputs=None,
+        expires_at=None,
+        succession_allowed=False,
+        disclosure_digest=current.disclosure_digest,
+        contract_fingerprint=current.contract_fingerprint,
+        definition_version=2,
+    )
+    assert row["scope"]["recipients"] == ["mallory@example.com"]
+    assert row["scope"]["definition_version"] == 2

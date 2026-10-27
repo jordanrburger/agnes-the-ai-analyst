@@ -32,6 +32,9 @@ class FakeSmtp:
 
     def rcpt(self, recipient):
         self.calls.append(f"rcpt:{recipient}")
+        hook = self.script.get("on_rcpt")
+        if hook:
+            hook()
         refused = self.script.get("refuse", ())
         return (550, b"no") if recipient in refused else (250, b"ok")
 
@@ -150,3 +153,33 @@ def test_message_id_is_stable_per_invocation():
     first = mail_send.message_id_for("root", "inv", "noreply@agnes.invalid")
     assert first == mail_send.message_id_for("root", "inv", "noreply@agnes.invalid")
     assert first != mail_send.message_id_for("root", "inv2", "noreply@agnes.invalid")
+
+
+def test_authority_revoked_during_rcpt_stops_before_data(relay):
+    state = {"revoked": False}
+    relay.script = {"on_rcpt": lambda: state.update(revoked=True)}
+    outcome = mail_send.deliver(
+        _message(),
+        envelope_from="noreply@agnes.invalid",
+        recipients=["a@example.invalid", "b@example.invalid"],
+        before_data=lambda: "consent revoked" if state["revoked"] else None,
+    )
+    smtp = relay.instances[0]
+    assert outcome.status == "blocked"
+    assert "DATA" not in smtp.calls and "body" not in smtp.calls
+    assert "rset" in smtp.calls and "quit" in smtp.calls
+
+
+def test_before_data_hook_that_allows_still_sends(relay):
+    outcome = mail_send.deliver(
+        _message(),
+        envelope_from="noreply@agnes.invalid",
+        recipients=["a@example.invalid"],
+        before_data=lambda: None,
+    )
+    assert outcome.status == "accepted"
+
+
+def test_only_250_counts_as_accepted(relay):
+    relay.script = {"final": (251, b"forwarded")}
+    assert _deliver().status != "accepted"
