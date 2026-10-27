@@ -1664,9 +1664,9 @@ def _workflow_content_blocked(run: dict[str, Any], user: dict[str, Any]) -> bool
     if not ref.startswith("workflow:"):
         return False
     try:
-        from src.workflows.engine.runs import authorize_agent_run
+        from src.workflows.engine.runs import authorize_run, run_for
 
-        authorize_agent_run(user, user["id"], ref[len("workflow:") :], str(run["id"]))
+        authorize_run(user, run_for(ref[len("workflow:") :]), user["id"])
     except Exception:
         return True
     return False

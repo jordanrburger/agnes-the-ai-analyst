@@ -175,33 +175,6 @@ def authorize_run(user: Any, run: dict[str, Any], caller_user_id: str, *, whole_
     return root
 
 
-def authorize_agent_run(user: Any, caller_user_id: str, root_run_id: str, agent_run_id: str) -> None:
-    import sqlalchemy as sa
-
-    from app.artifacts.access import PRINCIPAL_TYPES, at_least
-    from src.repositories import workflows_repo
-
-    root = run_for(root_run_id)
-    with workflows_repo().engine.connect() as conn:
-        owning = conn.execute(
-            sa.text("SELECT run_id FROM workflow_step_runs WHERE agent_run_id = :a LIMIT 1"), {"a": agent_run_id}
-        ).scalar()
-    if owning is None:
-        authorize_run(user, root, caller_user_id, whole_tree=True)
-        return
-    run = run_for(str(owning))
-    authorize_run(user, root, caller_user_id)
-    if run["id"] == root["id"]:
-        return
-    is_person = not isinstance(user, PRINCIPAL_TYPES)
-    if at_least(_level(user, run["artifact_id"]), "manage"):
-        return
-    if is_person and root["initiator_user_id"] is not None and caller_user_id == root["initiator_user_id"]:
-        if _level(user, run["artifact_id"]) is not None:
-            return
-    raise RunRefused("insufficient_level", "this run includes a workflow you may not open as an Editor", 403)
-
-
 def cancel_run(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, Any]:
     from src.repositories import workflow_runs_repo
 
