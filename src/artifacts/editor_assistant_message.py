@@ -352,7 +352,7 @@ def route(
             selection_markdown=selection_markdown,
             context_markdown=nearby_context[-diagram.MAX_CONTEXT_CHARS :],
             conversation=earlier,
-            document=document_markdown,
+            document=edit.document_text(blocks) if blocks is not None else document_markdown or "",
         )
     stored = str(svc.owned(user_id, working_copy_id, body=True).get("markdown") or "")
     from src.artifacts.builder import slides_mode

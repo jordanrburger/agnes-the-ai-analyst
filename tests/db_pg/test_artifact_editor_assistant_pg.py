@@ -2624,3 +2624,19 @@ def test_the_whole_document_guidance_stays_in_the_prompt_unless_the_document_is_
     assert "select the part" in message.system_prompt([], outlined=False)
     assert "select the part" not in message.system_prompt([], outlined=True)
     assert "kind `edit`" in message.system_prompt([], outlined=True)
+
+
+def test_a_drawing_request_with_blocks_gives_the_fast_drawing_the_document_text(env):
+    blocks = [
+        {"type": "heading", "replaceable": True, "markdown": "# Plan"},
+        {"type": "paragraph", "replaceable": True, "markdown": "Collect the data, then check it, then ship it."},
+        {"type": "drawing", "replaceable": False, "label": "Diagram: Old sketch"},
+    ]
+    extractor = FakeExtractor(DRAWN)
+    env["holder"]["extractor"] = extractor
+    answer = _outline(env, "draw the workflow described in the introduction", blocks=blocks)
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["kind"] == "diagram" and extractor.calls == 1
+    prompt = extractor.prompts[0]
+    assert "Collect the data, then check it, then ship it." in prompt
+    assert "Diagram: Old sketch" in prompt

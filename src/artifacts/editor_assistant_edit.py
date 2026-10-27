@@ -45,6 +45,10 @@ def check_blocks(blocks: list[dict[str, Any]], limit: int) -> None:
         raise _too_long()
 
 
+def document_text(blocks: list[dict[str, Any]]) -> str:
+    return "\n\n".join(text for text in (block_text(block) for block in blocks) if text)
+
+
 def render(blocks: list[dict[str, Any]]) -> str:
     parts = []
     for index, block in enumerate(blocks):
