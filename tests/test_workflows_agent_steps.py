@@ -8,6 +8,14 @@ from typing import Any
 import pytest
 from fastapi import HTTPException
 
+import app.agent_execution_policy  # noqa: F401
+import app.api.broker  # noqa: F401
+import app.api.data_apps  # noqa: F401
+import app.auth.run_identity  # noqa: F401
+import app.chat.agent_jobs  # noqa: F401
+import app.chat.agent_run_cancel  # noqa: F401
+import app.chat.channel_turns  # noqa: F401
+import app.chat.structured_output  # noqa: F401
 from app.api import mcp_policy
 from src.agent_action_policy import WORKFLOW_STEP_PROFILE, is_action_mode_session
 from src.workflows import agent_claims, agent_steps
@@ -522,3 +530,32 @@ def test_resolving_tools_needs_a_read_contract_and_a_non_mutating_registered_too
     assert agent_steps.resolve_tool_ids(["linear.create_comment"])[1]
     assert agent_steps.resolve_tool_ids(["linear.read_comments"])[1]
     assert agent_steps.resolve_tool_ids(["nope"])[1]
+
+
+def test_the_executor_builds_the_agent_start_operation_by_step_name(world, monkeypatch):
+    seen = {}
+
+    def fake(operation):
+        seen["op"] = operation
+        return "decision"
+
+    monkeypatch.setattr(agent_steps, "authorize_operation_for", fake)
+    assert world.executor().authorize(None, _ctx(step_path="loop/assess")) == "decision"
+    assert seen["op"] == {
+        "run_id": "r1",
+        "contract": "agent.start",
+        "agent_slug": "reviewer",
+        "step": "assess",
+    }
+
+
+def test_cancel_asks_the_agent_run_to_stop_and_keeps_the_charge_uncertain(world, monkeypatch):
+    stopped = []
+    monkeypatch.setattr("app.chat.agent_run_cancel.request_cancel", lambda run_id, user: stopped.append((run_id, user)))
+    world.executor().cancel(_ctx())
+    assert stopped == []
+    world.executor().run(_ctx())
+    world.reservation = {"id": "res1", "state": "reserved", "reserved_usd": Decimal("5")}
+    budget = Budget()
+    world.executor().cancel(_ctx(budget))
+    assert stopped == [(world.created[0]["run"]["id"], "u1")] and budget.unknown == ["res1"]

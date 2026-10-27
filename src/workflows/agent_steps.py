@@ -105,7 +105,24 @@ def provenance_label(ctx: StepContext) -> dict[str, Any]:
     return {"step": ctx.step_name, "tools": sorted(tools), "sources": sources}
 
 
+def authorize_operation_for(operation: Mapping[str, Any]) -> Any:
+    from src.workflows.authority import Operation, authorize_operation
+
+    return authorize_operation(Operation(**operation))
+
+
 class AgentStepExecutor:
+    def authorize(self, plan: Any, ctx: StepContext) -> Any:
+        snapshot = (ctx.execution_snapshot.get("agents") or {}).get(ctx.step_name) or {}
+        return authorize_operation_for(
+            {
+                "run_id": ctx.run_id,
+                "contract": "agent.start",
+                "agent_slug": str(snapshot.get("slug") or ""),
+                "step": ctx.step_name,
+            }
+        )
+
     def run(self, ctx: StepContext) -> StepOutcome:
         if ctx.kind != "agent":
             return StepFailed(error=f"the agent executor cannot run a {ctx.kind} step")
@@ -124,14 +141,10 @@ class AgentStepExecutor:
             return
         from app.chat.agent_run_cancel import request_cancel
 
-        run_id = agent_run_id_for(key)
-        try:
-            request_cancel(run_id, ctx.owner_user_id)
-        except Exception:
-            logger.warning("workflow step %s: cancelling agent run %s failed", ctx.step_path, run_id, exc_info=True)
         reservation = self._reservation(ctx)
         if reservation is not None and reservation["state"] == "reserved":
             ctx.budget.mark_unknown(reservation["id"])
+        request_cancel(agent_run_id_for(key), ctx.owner_user_id)
 
     @staticmethod
     def _find_job(key: str) -> dict[str, Any] | None:
