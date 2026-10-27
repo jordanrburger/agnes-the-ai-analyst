@@ -244,11 +244,14 @@ def agent_fingerprint_in(conn: Any, agent_id: str) -> dict[str, Any]:
     artifact_id = conn.execute(
         text("SELECT artifact_id FROM agent_instruction_artifacts WHERE agent_id = :a"), {"a": agent_id}
     ).scalar()
-    head = (
-        conn.execute(text("SELECT head_version FROM artifacts WHERE id = :a"), {"a": artifact_id}).scalar()
+    artifact = (
+        conn.execute(text("SELECT head_version, status FROM artifacts WHERE id = :a"), {"a": artifact_id})
+        .mappings()
+        .first()
         if artifact_id
         else None
     )
+    head = dict(artifact) if artifact is not None else None
     return {
         "agent": {k: str(v) for k, v in dict(row).items()} if row is not None else None,
         "mode": mode,
@@ -282,6 +285,8 @@ def verify_lent_approvals(inv: dict[str, Any]) -> dict[str, dict[str, Any]]:
         pin = next((p for p in pins.values() if p.get("agent_id") == agent_id), None)
         if pin is None:
             continue
+        with workflows_repo().engine.connect() as conn:
+            before = agent_fingerprint_in(conn, agent_id)
         agent = agents_repo().get_by_id(agent_id)
         if agent is None:
             continue
@@ -292,6 +297,8 @@ def verify_lent_approvals(inv: dict[str, Any]) -> dict[str, dict[str, Any]]:
             digest = None
         with workflows_repo().engine.connect() as conn:
             fingerprint = agent_fingerprint_in(conn, agent_id)
+        if fingerprint != before:
+            raise AuthorityRevoked("the lent approver agent changed while the claim was prepared; try again")
         if digest is not None and digest != pin["agent_digest"]:
             raise AuthorityRevoked(
                 "the lent approver agent was changed after the workflow was activated; reactivate the workflow"
