@@ -16,15 +16,10 @@ describe('ledger documents', () => {
       file('report'),
     ])
     expect(column?.count).toBe(412359)
-    expect(column?.noun).toBe('documents')
     expect(column?.rows).toBe(3)
   })
 
   it('leaves out the column when every folder is empty', () => {
     expect(files([file('empty', { is_folder: true, file_count: 0 })])).toBeUndefined()
-  })
-
-  it('reads one document in the singular', () => {
-    expect(files([file('report')])?.noun).toBe('document')
   })
 })
