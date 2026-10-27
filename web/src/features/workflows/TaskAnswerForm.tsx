@@ -14,11 +14,13 @@ function FieldInput({
   field,
   value,
   disabled,
+  error,
   onChange,
 }: {
   field: TaskField
   value: TaskValue
   disabled: boolean
+  error: string | undefined
   onChange: (next: TaskValue) => void
 }) {
   const id = useId()
@@ -46,6 +48,7 @@ function FieldInput({
           ]}
           value={String(value)}
           disabled={disabled}
+          aria-invalid={error ? true : undefined}
           onValueChange={onChange}
         />
       ) : field.kind === 'json' ? (
@@ -54,6 +57,7 @@ function FieldInput({
           value={String(value)}
           disabled={disabled}
           maxLength={50000}
+          aria-invalid={error ? true : undefined}
           onValueChange={onChange}
         />
       ) : (
@@ -64,11 +68,12 @@ function FieldInput({
           value={String(value)}
           disabled={disabled}
           maxLength={10000}
+          aria-invalid={error ? true : undefined}
           onValueChange={onChange}
         />
       )}
       {field.hint && <FormGroup.Help>{field.hint}</FormGroup.Help>}
-      {field.hint && <FormGroup.Help>{field.hint}</FormGroup.Help>}
+      {error && <FormGroup.Error>{error}</FormGroup.Error>}
     </FormGroup>
   )
 }
@@ -86,7 +91,7 @@ export function TaskAnswerForm({
 }) {
   const fields = useMemo(() => taskFields(task.answer_schema), [task.answer_schema])
   const [values, setValues] = useState<Record<string, TaskValue>>(() => initialValues(fields))
-  const [local, setLocal] = useState<string | undefined>()
+  const [local, setLocal] = useState<{ field: string; text: string } | undefined>()
   const facts: Fact[] = [
     { label: 'Waits since', value: <Timestamp value={task.created_at} /> },
     { label: 'Expires', value: <Timestamp value={task.expires_at} /> },
@@ -95,7 +100,7 @@ export function TaskAnswerForm({
   const submit = () => {
     const built = buildAnswer(fields, values)
     if ('problem' in built) {
-      setLocal(built.problem)
+      setLocal({ field: built.field, text: built.problem })
       return
     }
     setLocal(undefined)
@@ -111,12 +116,13 @@ export function TaskAnswerForm({
           field={field}
           value={values[field.name] ?? ''}
           disabled={busy}
+          error={local?.field === field.name ? local.text : undefined}
           onChange={(next) => setValues((current) => ({ ...current, [field.name]: next }))}
         />
       ))}
-      {(local ?? problem) && (
+      {problem && (
         <Note tone="warn" heading="The answer was not sent">
-          {local ?? `${problem} Try again.`}
+          {`${problem} Try again.`}
         </Note>
       )}
       <div className="tw:flex tw:gap-2">

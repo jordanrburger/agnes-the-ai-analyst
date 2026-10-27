@@ -69,13 +69,16 @@ def stringify(value: Any) -> str:
     return json.dumps(value, sort_keys=True, ensure_ascii=False, default=str)
 
 
+TRUSTED_ROOTS = frozenset({"bindings", "run"})
+
+
 def resolve_template(text: str, scope: Scope) -> tuple[str, list[str]]:
     values: list[str] = []
 
     def place(match: re.Match[str]) -> str:
         reference = parse_reference(match.group(0))
         found = stringify(scope.lookup(reference))
-        if reference.root == "bindings":
+        if reference.root in TRUSTED_ROOTS:
             return found
         values.append(found)
         return f"[value {len(values)}]"

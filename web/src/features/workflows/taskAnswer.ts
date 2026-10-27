@@ -57,7 +57,7 @@ export function initialValues(fields: TaskField[]): Record<string, TaskValue> {
   return Object.fromEntries(fields.map((f) => [f.name, f.kind === 'boolean' ? false : '']))
 }
 
-export type BuiltAnswer = { answer: Record<string, unknown> } | { problem: string }
+export type BuiltAnswer = { answer: Record<string, unknown> } | { problem: string; field: string }
 
 export function buildAnswer(fields: TaskField[], values: Record<string, TaskValue>): BuiltAnswer {
   const answer: Record<string, unknown> = {}
@@ -69,7 +69,7 @@ export function buildAnswer(fields: TaskField[], values: Record<string, TaskValu
     }
     const text = typeof raw === 'string' ? raw.trim() : ''
     if (text === '') {
-      if (field.required) return { problem: `${field.label} needs an answer.` }
+      if (field.required) return { problem: `${field.label} needs an answer.`, field: field.name }
       continue
     }
     if (field.kind === 'text' || field.kind === 'choice') {
@@ -79,6 +79,7 @@ export function buildAnswer(fields: TaskField[], values: Record<string, TaskValu
       if (!Number.isFinite(parsed) || (field.kind === 'integer' && !Number.isInteger(parsed))) {
         return {
           problem: `${field.label} must be ${field.kind === 'integer' ? 'a whole number' : 'a number'}.`,
+          field: field.name,
         }
       }
       answer[field.name] = parsed
@@ -86,7 +87,10 @@ export function buildAnswer(fields: TaskField[], values: Record<string, TaskValu
       try {
         answer[field.name] = JSON.parse(text)
       } catch {
-        return { problem: `Enter ${field.label} as JSON. ${field.hint ?? ''}`.trim() }
+        return {
+          problem: `Enter ${field.label} as JSON. ${field.hint ?? ''}`.trim(),
+          field: field.name,
+        }
       }
     }
   }

@@ -356,6 +356,14 @@ second concurrent answer gets `task_closed`. The run is kicked after the commit.
 (`void_open_tasks_in`, same locks as approvals) and the sweep's expiry close open rows; expiry also ends the
 step.
 
+Trust in an agent step's `task`: a reference to `$bindings.*` or `$run.input.*` is written into the
+instruction as authored or as supplied by whoever started the run. Any step output (`$<step>.output...`: a
+person's answer, another agent's result, an action or provider result, a nested workflow's output) is never
+written into the instruction; the task shows `[value N]` and the values follow in a block marked as content,
+never instructions, as `input` does. A person's answer also adds `person:<user id>` to the step's provenance
+sources. Downstream actions (Slack, Linear, artifacts) send step outputs as written: sending that text is the
+purpose of the step.
+
 Settings (`/admin/server-config`, read on every use): `workflows.approval_ttl_hours` (default 72, 1 to 720) is how
 long an approval stays open; `workflows.approver_budget_usd` (default 0.05) is the most one approver check may
 cost. The cost bound counts one input token per byte of the approver's whole request, plus fixed framing, at the
