@@ -37,7 +37,7 @@ def test_first_sync_chunked_writes_per_partition_files(tmp_path, monkeypatch):
 
     monkeypatch.setattr(KeboolaClient, "__init__", lambda self, **kw: None)
     monkeypatch.setattr(KeboolaClient, "export_table", fake_export)
-    monkeypatch.setattr(KeboolaClient, "get_pyarrow_schema", lambda self, tid: fake_schema)
+    monkeypatch.setattr(KeboolaClient, "get_pyarrow_schema", lambda self, tid, **kw: fake_schema)
     monkeypatch.setattr(KeboolaClient, "get_pandas_dtypes", lambda self, tid: {"id": "Int64"})
     monkeypatch.setattr(KeboolaClient, "get_date_columns", lambda self, tid: ["date"])
     monkeypatch.setattr("app.switches.switch_value", lambda name: True)
@@ -98,7 +98,7 @@ def test_incremental_partitioned_merges_only_affected(tmp_path, monkeypatch):
 
     monkeypatch.setattr(KeboolaClient, "__init__", lambda self, **kw: None)
     monkeypatch.setattr(KeboolaClient, "export_table", fake_export)
-    monkeypatch.setattr(KeboolaClient, "get_pyarrow_schema", lambda self, tid: schema)
+    monkeypatch.setattr(KeboolaClient, "get_pyarrow_schema", lambda self, tid, **kw: schema)
     monkeypatch.setattr(KeboolaClient, "get_pandas_dtypes",
                         lambda self, tid: {"id": "Int64", "v": "Int64"})
     monkeypatch.setattr(KeboolaClient, "get_date_columns", lambda self, tid: ["date"])
@@ -147,7 +147,7 @@ def test_zero_delta_is_noop_for_partitioned(tmp_path, monkeypatch):
 
     monkeypatch.setattr(KeboolaClient, "__init__", lambda self, **kw: None)
     monkeypatch.setattr(KeboolaClient, "export_table", fake_export)
-    monkeypatch.setattr(KeboolaClient, "get_pyarrow_schema", lambda self, tid: schema)
+    monkeypatch.setattr(KeboolaClient, "get_pyarrow_schema", lambda self, tid, **kw: schema)
     monkeypatch.setattr(KeboolaClient, "get_pandas_dtypes", lambda self, tid: {"id": "Int64"})
     monkeypatch.setattr(KeboolaClient, "get_date_columns", lambda self, tid: ["date"])
 
@@ -210,7 +210,7 @@ def test_legacy_bucket_prefixed_source_table_is_not_doubled(tmp_path, monkeypatc
 
     monkeypatch.setattr(KeboolaClient, "__init__", lambda self, **kw: None)
     monkeypatch.setattr(KeboolaClient, "export_table", fake_export)
-    monkeypatch.setattr(KeboolaClient, "get_pyarrow_schema", lambda self, tid: fake_schema)
+    monkeypatch.setattr(KeboolaClient, "get_pyarrow_schema", lambda self, tid, **kw: fake_schema)
     monkeypatch.setattr(KeboolaClient, "get_pandas_dtypes", lambda self, tid: {"id": "Int64"})
     monkeypatch.setattr(KeboolaClient, "get_date_columns", lambda self, tid: ["date"])
 
@@ -233,3 +233,43 @@ def test_legacy_bucket_prefixed_source_table_is_not_doubled(tmp_path, monkeypatc
 
     assert seen_ids, "export was never called"
     assert set(seen_ids) == {"in.c-sales.orders"}, seen_ids
+
+
+def test_partitioned_keeps_floating_point_and_warns_about_decimal_columns(tmp_path, monkeypatch, caplog):
+    import logging
+
+    from connectors.keboola.client import KeboolaClient
+    from connectors.keboola.partitioned import extract_partitioned
+
+    schema = pa.schema([pa.field("id", pa.int64()), pa.field("date", pa.date32())])
+    out_dir = tmp_path / "data" / "sales"
+    out_dir.mkdir(parents=True)
+    exact_requests = []
+
+    def fake_schema(self, tid, **kw):
+        exact_requests.append(kw)
+        return schema
+
+    monkeypatch.setattr(KeboolaClient, "__init__", lambda self, **kw: None)
+    monkeypatch.setattr(KeboolaClient, "exact_decimal_columns", lambda self, tid: ["amount"])
+    monkeypatch.setattr(KeboolaClient, "export_table", lambda self, tid, out, **kw: (Path(out).write_text("id,date\n"), {"exported_rows": 0})[1])
+    monkeypatch.setattr(KeboolaClient, "get_pyarrow_schema", fake_schema)
+    monkeypatch.setattr(KeboolaClient, "get_pandas_dtypes", lambda self, tid: {"id": "Int64"})
+    monkeypatch.setattr(KeboolaClient, "get_date_columns", lambda self, tid: ["date"])
+
+    with caplog.at_level(logging.WARNING):
+        extract_partitioned(
+            table_config={
+                "id": "in.c-sales.orders", "name": "orders",
+                "bucket": "in.c-sales", "source_table": "orders",
+                "primary_key": ["id"], "partition_by": "date",
+                "partition_granularity": "month", "incremental_window_days": 1,
+                "initial_load_chunk_days": 30,
+            },
+            output_dir=out_dir,
+            last_sync=datetime(2026, 5, 6, tzinfo=timezone.utc),
+            keboola_url="https://kbc.example", keboola_token="tok",
+            now=datetime(2026, 5, 7, tzinfo=timezone.utc),
+        )
+    assert exact_requests == [{"exact": False}]
+    assert "keep floating-point storage" in caplog.text

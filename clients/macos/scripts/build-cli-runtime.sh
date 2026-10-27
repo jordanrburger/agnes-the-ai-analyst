@@ -7,7 +7,7 @@ repo_dir="$(cd "$client_dir/../.." && pwd)"
 pin_file="$client_dir/cli-runtime.json"
 cache_dir="$client_dir/.build/cli-runtime-cache"
 
-excluded_distributions=(duckdb pyarrow numpy pillow anthropic openai)
+excluded_distributions=(duckdb pyarrow numpy pillow anthropic openai pydantic-ai-slim)
 root_distribution="agnes-the-ai-analyst"
 
 out_dir=""

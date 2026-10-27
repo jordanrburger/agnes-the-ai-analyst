@@ -137,6 +137,8 @@ class TestAGrantIsAccess:
         client.post(f"/api/store/entities/{eid}/install", cookies=member)
         from src.repositories import user_store_installs_repo
 
+        detail = client.get(f"/api/marketplace/flea/{eid}/detail", cookies=member)
+        assert detail.json()["installable"] is True, detail.text
         served = user_store_installs_repo().list_for_user(mid, [eid])
         assert eid in [row["id"] for row in served], "installed, and served to nobody"
         # ...and the same call without the grant set serves nothing, which is

@@ -11809,9 +11809,11 @@ export interface paths {
          * @description Force-publish a previously-blocked submission.
          *
          *     Flips the submission to ``status='overridden'`` and the linked
-         *     store_entities row to ``visibility_status='approved'``. Audit row
-         *     captures who, why, and the verdict that was overridden so the next
-         *     time this submission shows up, the trail is intact.
+         *     store_entities row to ``visibility_status='approved'``, except a
+         *     ``hidden`` row, which is Private and stays Private: the override clears
+         *     the verdict, it does not choose the audience. Audit row captures who,
+         *     why, and the verdict that was overridden so the next time this
+         *     submission shows up, the trail is intact.
          */
         post: operations["admin_override_store_submission_api_admin_store_submissions__submission_id__override_post"];
         delete?: never;
@@ -11841,9 +11843,12 @@ export interface paths {
          *
          *     Effects:
          *       * inline checks run sync; verdict written to ``inline_checks``
-         *       * on inline fail → ``status='blocked_inline'``, entity hidden
+         *       * on inline fail → ``status='blocked_inline'``, entity held at
+         *         ``pending`` (a ``hidden`` Private entity stays ``hidden``)
          *       * on inline pass → ``status='pending_llm'``, LLM call scheduled,
          *         entity visibility flipped to ``pending`` until verdict lands
+         *         (a ``hidden`` Private entity stays ``hidden``; the runner still
+         *         promotes the version when it passes)
          *       * audit_log entry recorded for both outcomes — admin sees the
          *         rescan in the detail-page activity timeline
          *       * audit row recorded
@@ -11851,6 +11856,11 @@ export interface paths {
          *     Requires the bundle to still be on disk. Inline-blocked submissions
          *     whose bundle was rolled back (no ``entity_id``) cannot be rescanned —
          *     nothing to scan.
+         *
+         *     Refused with 409 ``review_would_serve_blocked_bundle`` when the verdict
+         *     is what keeps a Private item's live bundle quarantined: the rescan would
+         *     reopen it to its owner and groups while the review runs. Override the
+         *     verdict, or have the owner upload a fixed version.
          */
         post: operations["admin_rescan_store_submission_api_admin_store_submissions__submission_id__rescan_post"];
         delete?: never;
@@ -11891,6 +11901,9 @@ export interface paths {
          *
          *     Only valid when the original submission's plugin tree is still on
          *     disk — for inline-blocked rows the bundle was deleted at POST time.
+         *
+         *     Refused with 409 ``review_would_serve_blocked_bundle`` when the verdict
+         *     is what keeps a Private item's live bundle quarantined, as for rescan.
          */
         post: operations["admin_retry_store_submission_api_admin_store_submissions__submission_id__retry_post"];
         delete?: never;
@@ -12183,6 +12196,26 @@ export interface paths {
          *     Postgres-backed instances only (typed 501 otherwise).
          */
         get: operations["feedback_api_admin_telemetry_feedback_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/telemetry/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Telemetry Health
+         * @description Session telemetry health for one period: whether the OTLP receiver refused requests, how close its slots are to the limit, how far the usage reports are behind what was received, and who is covered. Every figure covers the same minutes (`period`) except `freshness`, which is the state now. `verdict.loss_measured` is false until event completeness is measured, so `ok` never means nothing was lost. Answers 404 while the telemetry health switch is off.
+         */
+        get: operations["telemetry_health_api_admin_telemetry_health_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -31780,6 +31813,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reconcile Invocation
+         * @description Say whether an action whose outcome is unknown was sent. The owner, an active deputy or the person whose connection made the send. The run then carries on; sending the same answer again is harmless.
+         */
+        post: operations["reconcile_invocation_api_workflow_runs__run_id__invocations__invocation_id__reconcile_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflows": {
         parameters: {
             query?: never;
@@ -39795,6 +39848,13 @@ export interface components {
         BindResult: {
             /** Ok */
             ok: boolean;
+        };
+        /** BlindSpot */
+        BlindSpot: {
+            /** Text */
+            text: string;
+            /** Title */
+            title: string;
         };
         /** Body_chat_upload_api_chat_uploads_post */
         Body_chat_upload_api_chat_uploads_post: {
@@ -48996,6 +49056,11 @@ export interface components {
             /** Until Epoch */
             until_epoch?: number | null;
         };
+        /** FreshnessThresholds */
+        FreshnessThresholds: {
+            /** Overdue Seconds */
+            overdue_seconds: number;
+        };
         /** FullPermissionRefresh */
         FullPermissionRefresh: {
             /** Ancestor Folders */
@@ -49556,6 +49621,160 @@ export interface components {
             mode: "latest" | "pinned";
             /** Number */
             number?: number | null;
+        };
+        /** HeadroomThresholds */
+        HeadroomThresholds: {
+            /** Minutes */
+            minutes: number;
+            /** Utilisation */
+            utilisation: number;
+            /** Wait Ms */
+            wait_ms: number;
+        };
+        /** HeadroomTiming */
+        HeadroomTiming: {
+            /** Max Ms */
+            max_ms: number | null;
+            /** Mean Ms */
+            mean_ms: number | null;
+            /** Measured */
+            measured: number;
+            /** P95 Ms */
+            p95_ms: number | null;
+            /** P95 Over */
+            p95_over: boolean;
+        };
+        /** HeadroomWeek */
+        HeadroomWeek: {
+            /** Ingest Ms Max */
+            ingest_ms_max: number;
+            /** Requests Per Minute Peak */
+            requests_per_minute_peak: number;
+            /** Utilisation Peak */
+            utilisation_peak: number;
+            /** Wait Ms Max */
+            wait_ms_max: number;
+        };
+        /** HealthCoverage */
+        HealthCoverage: {
+            rejected: components["schemas"]["RejectedTokens"];
+            required: components["schemas"]["RequiredCoverage"];
+            senders: components["schemas"]["SenderCounts"];
+            sessions_without_account: components["schemas"]["SessionsWithoutAccount"];
+        };
+        /** HealthFreshness */
+        HealthFreshness: {
+            /** Behind */
+            behind: boolean;
+            /** Failed Jobs In Period */
+            failed_jobs_in_period: number;
+            /** Lag Seconds */
+            lag_seconds: number;
+            /** Oldest Behind Received At */
+            oldest_behind_received_at: string | null;
+            /** Overdue Seconds */
+            overdue_seconds: number;
+            /** Queued Jobs */
+            queued_jobs: number;
+            /**
+             * Reports Current Until
+             * Format: date-time
+             */
+            reports_current_until: string;
+            /** Running Jobs */
+            running_jobs: number;
+            /** Sessions Behind */
+            sessions_behind: number;
+            thresholds: components["schemas"]["FreshnessThresholds"];
+        };
+        /** HealthHeadroom */
+        HealthHeadroom: {
+            /** Busy Share */
+            busy_share: number;
+            /** Hot Minutes */
+            hot_minutes: number;
+            ingest: components["schemas"]["HeadroomTiming"];
+            lock_waits: components["schemas"]["LockWaits"];
+            requests_per_minute: components["schemas"]["RequestRate"];
+            /** Slots Per Process */
+            slots_per_process: number;
+            thresholds: components["schemas"]["HeadroomThresholds"];
+            utilisation: components["schemas"]["SlotUtilisation"];
+            wait: components["schemas"]["HeadroomTiming"];
+            /** Wait Limit Ms */
+            wait_limit_ms: number;
+            week: components["schemas"]["HeadroomWeek"];
+        };
+        /** HealthLedger */
+        HealthLedger: {
+            /** Counting Since */
+            counting_since: string | null;
+            /** Covers Period */
+            covers_period: boolean;
+            /** Flush Interval Seconds */
+            flush_interval_seconds: number;
+            /** Retention Days */
+            retention_days: number;
+        };
+        /** HealthPeriod */
+        HealthPeriod: {
+            /** Minutes */
+            minutes: number;
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            /**
+             * Until
+             * Format: date-time
+             */
+            until: string;
+        };
+        /** HealthPoint */
+        HealthPoint: {
+            /**
+             * Bucket
+             * Format: date-time
+             */
+            bucket: string;
+            /** Lock Waiters */
+            lock_waiters: number;
+            /** Outcomes */
+            outcomes: {
+                [key: string]: number;
+            };
+            /** Utilisation */
+            utilisation: number;
+            /** Wait Ms Max */
+            wait_ms_max: number;
+        };
+        /** HealthRequests */
+        HealthRequests: {
+            /** By Outcome */
+            by_outcome: components["schemas"]["OutcomeCount"][];
+            /** By Signal */
+            by_signal: components["schemas"]["SignalCount"][];
+            /** Refused */
+            refused: number;
+            /** Total */
+            total: number;
+        };
+        /** HealthVerdict */
+        HealthVerdict: {
+            /** Detail */
+            detail: string;
+            /** Evidence */
+            evidence: components["schemas"]["VerdictEvidence"][];
+            /** Headline */
+            headline: string;
+            /** Loss Measured */
+            loss_measured: boolean;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "refusing" | "missing_events" | "near_limit" | "ok";
         };
         /**
          * HistoryChange
@@ -52145,6 +52364,17 @@ export interface components {
             local_only_paths: string[];
             /** Removed From Head */
             removed_from_head: string[];
+        };
+        /** LockWaits */
+        LockWaits: {
+            /** Longest Ms */
+            longest_ms: number;
+            /** Minutes */
+            minutes: number;
+            /** Peak At */
+            peak_at: string | null;
+            /** Peak Waiters */
+            peak_waiters: number;
         };
         /** LockedGroupOut */
         LockedGroupOut: {
@@ -56723,6 +56953,15 @@ export interface components {
             /** Status Code */
             status_code: number | null;
         };
+        /** OutcomeCount */
+        OutcomeCount: {
+            /** Outcome */
+            outcome: string;
+            /** Requests */
+            requests: number;
+            /** Share */
+            share: number;
+        };
         /** OverviewDelivery */
         OverviewDelivery: {
             /** Auto People */
@@ -59119,6 +59358,33 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** ReconcileBody */
+        ReconcileBody: {
+            /**
+             * Note
+             * @description What you checked, kept with the receipt.
+             */
+            note?: string | null;
+            /**
+             * Outcome
+             * @description accepted: the outside service did take it. not_sent: nothing was sent.
+             * @enum {string}
+             */
+            outcome: "accepted" | "not_sent";
+        };
+        /** ReconcileOut */
+        ReconcileOut: {
+            /** Already Decided */
+            already_decided: boolean;
+            /** Invocation Id */
+            invocation_id: string;
+            /** Receipt State */
+            receipt_state: string;
+            /** Run Id */
+            run_id: string;
+            /** State */
+            state: string;
+        };
         /** ReconciliationBridge */
         ReconciliationBridge: {
             /** Reserved Before Settled In Usd */
@@ -59522,6 +59788,42 @@ export interface components {
             /** Ws Url */
             ws_url: string;
         };
+        /** RejectedToken */
+        RejectedToken: {
+            /**
+             * First Seen At
+             * Format: date-time
+             */
+            first_seen_at: string;
+            /**
+             * Last Seen At
+             * Format: date-time
+             */
+            last_seen_at: string;
+            /** Reason */
+            reason: string;
+            /** Reason Text */
+            reason_text: string;
+            /** Requests */
+            requests: number;
+            /** Token Id */
+            token_id: string | null;
+            /** Token Name */
+            token_name: string | null;
+            /** User Email */
+            user_email: string | null;
+            /** User Id */
+            user_id: string | null;
+        };
+        /** RejectedTokens */
+        RejectedTokens: {
+            /** Anonymous Requests */
+            anonymous_requests: number;
+            /** Identified Requests */
+            identified_requests: number;
+            /** Tokens */
+            tokens: components["schemas"]["RejectedToken"][];
+        };
         /** RejectionDoc */
         RejectionDoc: {
             /** Collection */
@@ -59806,6 +60108,43 @@ export interface components {
              */
             size_bytes: number;
         };
+        /** RequestRate */
+        RequestRate: {
+            /** Mean */
+            mean: number;
+            /** Peak */
+            peak: number;
+        };
+        /** RequiredCoverage */
+        RequiredCoverage: {
+            /** Configured */
+            configured: boolean;
+            /** Groups */
+            groups: components["schemas"]["RequiredGroup"][];
+            /** Never Sent */
+            never_sent: number;
+            /** Never Sent People */
+            never_sent_people: components["schemas"]["RequiredPerson"][];
+            /** People */
+            people: number;
+            /** Quiet */
+            quiet: number;
+            /** Quiet People */
+            quiet_people: components["schemas"]["RequiredPerson"][];
+            /** Sent */
+            sent: number;
+            /** Setting */
+            setting: string;
+        };
+        /** RequiredGroup */
+        RequiredGroup: {
+            /** Found */
+            found: boolean;
+            /** Members */
+            members: number;
+            /** Name */
+            name: string;
+        };
         /** RequiredGroupRow */
         RequiredGroupRow: {
             /** Found */
@@ -59829,6 +60168,17 @@ export interface components {
             stale: boolean;
             /** Telemetry Token */
             telemetry_token: boolean;
+            /** User Id */
+            user_id: string;
+        };
+        /** RequiredPerson */
+        RequiredPerson: {
+            /** Email */
+            email: string;
+            /** Last Telemetry At */
+            last_telemetry_at?: string | null;
+            /** Name */
+            name?: string | null;
             /** User Id */
             user_id: string;
         };
@@ -60273,6 +60623,12 @@ export interface components {
             paths: {
                 [key: string]: unknown;
             };
+            /**
+             * Reduced
+             * @description True when you may only settle actions of unknown outcome: nothing else of the run is shown.
+             * @default false
+             */
+            reduced: boolean;
             run: components["schemas"]["RunOut"];
             /** Runs */
             runs: {
@@ -62113,6 +62469,13 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /** SenderCounts */
+        SenderCounts: {
+            /** New Senders */
+            new_senders: number;
+            /** Sent */
+            sent: number;
+        };
         /** SentimentRow */
         SentimentRow: {
             /** Total */
@@ -62887,6 +63250,17 @@ export interface components {
              */
             tool_errors: number;
         };
+        /** SessionsWithoutAccount */
+        SessionsWithoutAccount: {
+            /** Identities */
+            identities: components["schemas"]["UnassignedIdentity"][];
+            /** Sessions In Period */
+            sessions_in_period: number;
+            /** Sessions In Period Without Identity */
+            sessions_in_period_without_identity: number;
+            /** Sessions Total */
+            sessions_total: number;
+        };
         /** SetCollaboratorsRequest */
         SetCollaboratorsRequest: {
             /**
@@ -63614,6 +63988,13 @@ export interface components {
              */
             truncated: boolean;
         };
+        /** SignalCount */
+        SignalCount: {
+            /** Requests */
+            requests: number;
+            /** Signal */
+            signal: string;
+        };
         /** SignalVolumeOut */
         SignalVolumeOut: {
             /** By Kind */
@@ -63796,6 +64177,13 @@ export interface components {
             slides: number;
             /** Turn Id */
             turn_id: string;
+        };
+        /** SlotUtilisation */
+        SlotUtilisation: {
+            /** Peak */
+            peak: number;
+            /** Peak At */
+            peak_at: string | null;
         };
         /** SourceCertificate */
         SourceCertificate: {
@@ -66048,6 +66436,30 @@ export interface components {
             /** Has Value */
             has_value: boolean;
         };
+        /** TelemetryHealthResponse */
+        TelemetryHealthResponse: {
+            /** Blind Spots */
+            blind_spots: components["schemas"]["BlindSpot"][];
+            coverage: components["schemas"]["HealthCoverage"];
+            freshness: components["schemas"]["HealthFreshness"];
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            headroom: components["schemas"]["HealthHeadroom"];
+            ledger: components["schemas"]["HealthLedger"];
+            period: components["schemas"]["HealthPeriod"];
+            requests: components["schemas"]["HealthRequests"];
+            /** Series */
+            series: components["schemas"]["HealthPoint"][];
+            verdict: components["schemas"]["HealthVerdict"];
+            /**
+             * Window
+             * @enum {string}
+             */
+            window: "1h" | "24h" | "7d" | "30d";
+        };
         /** TelemetryStatus */
         TelemetryStatus: {
             /** Backlog */
@@ -67284,6 +67696,22 @@ export interface components {
             /** Visitors */
             visitors: number;
         };
+        /** UnassignedIdentity */
+        UnassignedIdentity: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Last Seen At
+             * Format: date-time
+             */
+            last_seen_at: string;
+            /** Sessions */
+            sessions: number;
+            /** Value */
+            value: string;
+        };
         /** UnbackedEvidenceOut */
         UnbackedEvidenceOut: {
             /**
@@ -68209,6 +68637,15 @@ export interface components {
             valid: boolean;
             /** Warnings */
             warnings: components["schemas"]["IssueOut"][];
+        };
+        /** VerdictEvidence */
+        VerdictEvidence: {
+            /** Code */
+            code: string;
+            /** Count */
+            count: number;
+            /** Text */
+            text: string;
         };
         /** VerificationUpdateRequest */
         VerificationUpdateRequest: {
@@ -93907,6 +94344,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    telemetry_health_api_admin_telemetry_health_get: {
+        parameters: {
+            query?: {
+                window?: "1h" | "24h" | "7d" | "30d";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelemetryHealthResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -137293,6 +137777,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CancelOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reconcile_invocation_api_workflow_runs__run_id__invocations__invocation_id__reconcile_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+                invocation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReconcileBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReconcileOut"];
                 };
             };
             /** @description Not authenticated */

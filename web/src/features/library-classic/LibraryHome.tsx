@@ -78,6 +78,7 @@ export interface LedgerColumn {
   view: ViewId
   count: number
   of?: number
+  rows?: number
   label: string
   noun: string
   items: LedgerItem[]
@@ -86,6 +87,10 @@ export interface LedgerColumn {
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
 }
+
+const NUMBER = new Intl.NumberFormat('en-US')
+
+const documentsIn = (entry: Entry) => (isFolder(entry) ? entry.page.file_count : 1)
 
 export function ledger(entries: readonly Entry[]): LedgerColumn[] {
   const top = entries.filter((e) => !isChild(e))
@@ -97,6 +102,7 @@ export function ledger(entries: readonly Entry[]): LedgerColumn[] {
   )
   const data = inView('data')
   const files = inView('files')
+  const documents = files.reduce((sum, e) => sum + documentsIn(e), 0)
   const connections = inView('connections')
   const ready = connections.filter((e) => cardAttention(e) === '')
   const apps = inView('apps')
@@ -110,9 +116,10 @@ export function ledger(entries: readonly Entry[]): LedgerColumn[] {
     },
     {
       view: 'files',
-      count: files.length,
-      label: files.length === 1 ? 'Document' : 'Documents',
-      noun: files.length === 1 ? 'document' : 'documents',
+      count: documents,
+      rows: files.length,
+      label: documents === 1 ? 'Document' : 'Documents',
+      noun: documents === 1 ? 'document' : 'documents',
       items: names(files),
     },
     {
@@ -275,7 +282,7 @@ function SummaryCard({
       <div className="library-home__card-head">
         {look ? <KindTile kind={look.kind} tone={look.tone} size={28} /> : null}
         <span className="library-home__card-title">
-          {c.count} {c.noun}
+          {NUMBER.format(c.count)} {c.noun}
           {waiting > 0 && <span className="library-home__card-wait"> · {waiting} waiting</span>}
         </span>
       </div>
@@ -308,7 +315,7 @@ function SummaryCard({
         className="library-home__card-link"
         onClick={go(c.view)}
       >
-        See all {total} in {TAB_NAME[c.view] ?? 'the Library'} →
+        See all {NUMBER.format(c.rows ?? total)} in {TAB_NAME[c.view] ?? 'the Library'} →
       </AppLink>
     </div>
   )
@@ -367,7 +374,7 @@ function Count({ value }: { value: number }) {
   }, [value])
   return (
     <span key={changes} className={changes > 0 ? 'library-home__count--roll' : undefined}>
-      {value}
+      {NUMBER.format(value)}
     </span>
   )
 }

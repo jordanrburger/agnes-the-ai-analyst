@@ -35,11 +35,13 @@ items on the first pass, then apply to matching tool_use events.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections import Counter
-from collections.abc import Iterator
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from functools import cached_property
 from typing import Any
 
 from src.marketplace_item_index import BareNameIndex, load_bare_name_index_from_repos, lookup_bare_name
@@ -87,7 +89,7 @@ from src.repositories import marketplace_plugins_repo, store_entities_repo
 # attribution and usage_events.source / ref_id are populated per-event from
 # the live marketplace_plugins + store_entities tables.)
 # (v4: #293 user_id column; v3: #303 <command-name> slash extraction.)
-USAGE_PROCESSOR_VERSION = 14
+USAGE_PROCESSOR_VERSION = 15
 
 #: The event_types that are a tool invocation by the model — one Anthropic
 #: `tool_use` block each. `slash_command` is excluded: it is a user action,
@@ -123,6 +125,44 @@ def _user_text_parts(content: Any) -> list[str]:
             if isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str)
         ]
     return []
+
+
+_INJECTED_PROMPT_PREFIXES = (
+    "<task-notification>",
+    "<local-command-stdout>",
+    "<local-command-stderr>",
+    "<local-command-caveat>",
+    "<bash-stdout>",
+    "<bash-stderr>",
+    "<ci-monitor-event>",
+    "<side-sessions-event>",
+    "<cross-session-message",
+    "<scheduled-task",
+    "<environment_context>",
+    "<user_instructions>",
+    "<recommended_plugins>",
+    "<turn_aborted>",
+    "# AGENTS.md instructions",
+    "[Request interrupted by user",
+    "This session is being continued from a previous conversation",
+)
+_LEADING_SYSTEM_REMINDERS = re.compile(r"^\s*(?:<system-reminder>.*?</system-reminder>\s*)+", re.DOTALL)
+
+
+def is_typed_prompt(turn: dict) -> bool:
+    if turn.get("type") != "user" or turn.get("isMeta") is True or turn.get("isCompactSummary") is True:
+        return False
+    msg = turn.get("message")
+    if not isinstance(msg, dict) or msg.get("role", "user") != "user":
+        return False
+    parts = _user_text_parts(msg.get("content"))
+    if not parts:
+        return False
+    origin = turn.get("origin")
+    if isinstance(origin, dict):
+        return origin.get("kind", "human") == "human"
+    text = _LEADING_SYSTEM_REMINDERS.sub("", "\n".join(parts)).lstrip()
+    return not text.startswith(_INJECTED_PROMPT_PREFIXES)
 
 
 def _typed_chat_command(text_parts: list[str]) -> str | None:
@@ -195,7 +235,7 @@ def _parse_ts(ts_str: str | None) -> datetime | None:
         return None
 
 
-def _collect_error_map(turns: list[dict]) -> dict[str, bool]:
+def collect_error_map(turns: list[dict]) -> dict[str, bool]:
     """First-pass: collect tool_use_id → is_error from all tool_result items.
 
     Tool results appear in two places:
@@ -227,7 +267,9 @@ def _collect_error_map(turns: list[dict]) -> dict[str, bool]:
     return errors
 
 
-def iter_events(turns: list[dict], *, chat_origin: bool = False) -> Iterator[ParsedEvent]:
+def iter_events(
+    turns: list[dict], *, chat_origin: bool = False, known_errors: Mapping[str, bool] | None = None
+) -> Iterator[ParsedEvent]:
     """Walk parsed JSONL turns and yield ParsedEvent for each observable event.
 
     Recognises:
@@ -241,7 +283,7 @@ def iter_events(turns: list[dict], *, chat_origin: bool = False) -> Iterator[Par
 
     Skips: system, summary, file-history-snapshot, queue-operation, progress.
     """
-    error_map = _collect_error_map(turns)
+    error_map = {**(known_errors or {}), **collect_error_map(turns)}
 
     for index, turn in enumerate(turns):
         turn_type = turn.get("type", "")
@@ -418,6 +460,17 @@ class MarketplaceItemLookup:
             synthetic for synthetic, ent_type in self._flea_entities.items() if ent_type == "plugin"
         }
 
+    @cached_property
+    def fingerprint(self) -> str:
+        bare = None
+        if self._bare_index is not None:
+            bare = [
+                self._bare_index.complete,
+                sorted([list(key), sorted(map(repr, targets))] for key, targets in self._bare_index.targets.items()),
+            ]
+        material = json.dumps([sorted(self._curated_plugins), sorted(self._flea_entities.items()), bare])
+        return hashlib.sha256(material.encode()).hexdigest()
+
     def resolve(self, event: ParsedEvent) -> tuple[str, str, str | None, str | None]:
         """Return ``(source, parent_plugin, name, type)``.
 
@@ -506,25 +559,6 @@ def usage_event_rows(
             }
         )
     return rows
-
-
-def compute_active_seconds(timestamps: list[datetime]) -> int:
-    """Sum of intra-block durations. Gap >10 minutes = new block."""
-    if not timestamps:
-        return 0
-    timestamps = sorted(timestamps)
-    GAP = 600  # 10 minutes
-    blocks = []
-    block_start = timestamps[0]
-    prev = timestamps[0]
-    for ts in timestamps[1:]:
-        gap = (ts - prev).total_seconds()
-        if gap > GAP:
-            blocks.append((block_start, prev))
-            block_start = ts
-        prev = ts
-    blocks.append((block_start, prev))
-    return int(sum((end - start).total_seconds() for start, end in blocks))
 
 
 #: ``message.usage`` key -> the column every usage surface stores it under.
@@ -660,90 +694,141 @@ def iter_turn_usage(turns: list[dict]) -> Iterator[dict]:
         }
 
 
+_ACTIVE_GAP_SECONDS = 600
+_EVENT_COUNTERS: dict[str, Callable[[dict], bool]] = {
+    "tool_calls": lambda e: e["event_type"] in TOOL_EVENT_TYPES,
+    "tool_errors": lambda e: bool(e.get("is_error")),
+    "skill_invocations": lambda e: bool(e.get("skill_name")),
+    "subagent_dispatches": lambda e: e["event_type"] == "subagent",
+    "mcp_calls": lambda e: e["event_type"] == "mcp_call",
+    "slash_commands": lambda e: e["event_type"] == "slash_command",
+}
+
+
+@dataclass
+class SummaryFold:
+    started_at: datetime | None = None
+    ended_at: datetime | None = None
+    block_start: datetime | None = None
+    closed_blocks: list[float] = field(default_factory=list)
+    user_messages: int = 0
+    assistant_messages: int = 0
+    models: dict[str, int] = field(default_factory=dict)
+    tokens: dict[str, int] = field(default_factory=lambda: dict.fromkeys(TOKEN_COLUMNS, 0))
+    counters: dict[str, int] = field(default_factory=lambda: dict.fromkeys(_EVENT_COUNTERS, 0))
+    tools: set[str] = field(default_factory=set)
+    skills: set[str] = field(default_factory=set)
+    prompts: set[str] = field(default_factory=set)
+
+    def add_lines(self, turns: list[dict]) -> None:
+        timestamps = sorted(ts for t in turns if (ts := _parse_ts(t.get("timestamp"))))
+        if timestamps and self.ended_at is not None and timestamps[0] < self.ended_at:
+            raise ValueError("lines added to a summary fold must not precede the lines already in it")
+        for ts in timestamps:
+            if self.ended_at is None or self.block_start is None:
+                self.started_at = self.block_start = self.ended_at = ts
+                continue
+            if (ts - self.ended_at).total_seconds() > _ACTIVE_GAP_SECONDS:
+                self.closed_blocks.append((self.ended_at - self.block_start).total_seconds())
+                self.block_start = ts
+            self.ended_at = ts
+        counted: set[tuple[str, str]] = set()
+        for t in turns:
+            turn_type = t.get("type", "")
+            if turn_type == "user":
+                if is_typed_prompt(t):
+                    prompt_id = _non_empty_str(t.get("promptId"))
+                    if prompt_id is None or prompt_id not in self.prompts:
+                        self.user_messages += 1
+                    if prompt_id is not None:
+                        self.prompts.add(prompt_id)
+            elif turn_type == "assistant":
+                msg = t.get("message", {}) or {}
+                if not _is_first_line_of_its_message(t, msg, counted):
+                    continue
+                self.assistant_messages += 1
+                model = msg.get("model")
+                if model:
+                    self.models[model] = self.models.get(model, 0) + 1
+        for usage in iter_message_usage(turns):
+            for column in TOKEN_COLUMNS:
+                self.tokens[column] += usage.counts[column]
+
+    def add_events(self, events: list[dict]) -> None:
+        for name, counts in _EVENT_COUNTERS.items():
+            self.counters[name] += sum(1 for e in events if counts(e))
+        self.tools.update(e["tool_name"] for e in events if e.get("tool_name"))
+        self.skills.update(e["skill_name"] for e in events if e.get("skill_name"))
+
+    def finish(self) -> dict:
+        blocks = list(self.closed_blocks)
+        if self.ended_at is not None and self.block_start is not None:
+            blocks.append((self.ended_at - self.block_start).total_seconds())
+        started_at, ended_at = self.started_at, self.ended_at
+        model_counter = Counter(self.models)
+        return {
+            "started_at": started_at,
+            "ended_at": ended_at,
+            "active_seconds": int(sum(blocks)),
+            "wall_seconds": int((ended_at - started_at).total_seconds()) if started_at and ended_at else 0,
+            "user_messages": self.user_messages,
+            "assistant_messages": self.assistant_messages,
+            **self.counters,
+            "distinct_tools": len(self.tools),
+            "distinct_skills": len(self.skills),
+            "primary_model": model_counter.most_common(1)[0][0] if model_counter else None,
+            **self.tokens,
+            "processor_version": USAGE_PROCESSOR_VERSION,
+        }
+
+    def to_state(self) -> dict:
+        return {
+            "started_at": self.started_at.isoformat() if self.started_at else None,
+            "ended_at": self.ended_at.isoformat() if self.ended_at else None,
+            "block_start": self.block_start.isoformat() if self.block_start else None,
+            "closed_blocks": [duration.hex() for duration in self.closed_blocks],
+            "user_messages": self.user_messages,
+            "assistant_messages": self.assistant_messages,
+            "models": [[model, count] for model, count in self.models.items()],
+            "tokens": dict(self.tokens),
+            "counters": dict(self.counters),
+            "tools": sorted(self.tools),
+            "skills": sorted(self.skills),
+            "prompts": sorted(self.prompts),
+        }
+
+    @classmethod
+    def from_state(cls, state: Mapping[str, Any]) -> SummaryFold:
+        def moment(value: str | None) -> datetime | None:
+            return datetime.fromisoformat(value) if value else None
+
+        return cls(
+            started_at=moment(state["started_at"]),
+            ended_at=moment(state["ended_at"]),
+            block_start=moment(state["block_start"]),
+            closed_blocks=[float.fromhex(duration) for duration in state["closed_blocks"]],
+            user_messages=state["user_messages"],
+            assistant_messages=state["assistant_messages"],
+            models={model: count for model, count in state["models"]},
+            tokens=dict(state["tokens"]),
+            counters=dict(state["counters"]),
+            tools=set(state["tools"]),
+            skills=set(state["skills"]),
+            prompts=set(state["prompts"]),
+        )
+
+
 def compute_summary(turns: list[dict], events: list[dict]) -> dict:
     """Build the usage_session_summary row dict from parsed turns and event rows.
 
     Caller must fill in 'session_file' and 'username' after calling this.
     events is a list of dicts (as produced by UsageProcessor, not ParsedEvent).
     """
-    # session_id: first turn with a sessionId field
-    session_id = None
-    for t in turns:
-        sid = t.get("sessionId")
-        if sid:
-            session_id = sid
-            break
-
-    # Timestamps from all turns that have one
-    timestamps: list[datetime] = []
-    user_messages = 0
-    assistant_messages = 0
-    model_counter: Counter = Counter()
-    counted_messages: set[tuple[str, str]] = set()
-
-    for t in turns:
-        ts = _parse_ts(t.get("timestamp"))
-        if ts:
-            timestamps.append(ts)
-        turn_type = t.get("type", "")
-        if turn_type == "user":
-            user_messages += 1
-        elif turn_type == "assistant":
-            msg = t.get("message", {}) or {}
-            if not _is_first_line_of_its_message(t, msg, counted_messages):
-                continue
-            assistant_messages += 1
-            m = msg.get("model")
-            if m:
-                model_counter[m] += 1
-
-    token_totals: Counter = Counter()
-    for usage in iter_message_usage(turns):
-        token_totals.update(usage.counts)
-
-    started_at = min(timestamps) if timestamps else None
-    ended_at = max(timestamps) if timestamps else None
-    wall_seconds = int((ended_at - started_at).total_seconds()) if started_at and ended_at else 0
-    active_seconds = compute_active_seconds(timestamps)
-
-    # Aggregate counts from events. `tool_calls` counts every tool
-    # invocation (tool_use + mcp_call + subagent) — the same population
-    # `tool_errors` has always drawn from, and the number an operator can
-    # verify against the transcript's tool cards. `mcp_calls` /
-    # `subagent_dispatches` below are breakdowns of it, not siblings.
-    tool_calls = sum(1 for e in events if e["event_type"] in TOOL_EVENT_TYPES)
-    tool_errors = sum(1 for e in events if e.get("is_error"))
-    skill_invocations = sum(1 for e in events if e.get("skill_name"))
-    subagent_dispatches = sum(1 for e in events if e["event_type"] == "subagent")
-    mcp_calls = sum(1 for e in events if e["event_type"] == "mcp_call")
-    slash_commands = sum(1 for e in events if e["event_type"] == "slash_command")
-    distinct_tools = len({e["tool_name"] for e in events if e.get("tool_name")})
-    distinct_skills = len({e["skill_name"] for e in events if e.get("skill_name")})
-    primary_model = model_counter.most_common(1)[0][0] if model_counter else None
-
-    return {
-        "session_id": session_id or "",
-        "started_at": started_at,
-        "ended_at": ended_at,
-        "active_seconds": active_seconds,
-        "wall_seconds": wall_seconds,
-        "user_messages": user_messages,
-        "assistant_messages": assistant_messages,
-        "tool_calls": tool_calls,
-        "tool_errors": tool_errors,
-        "skill_invocations": skill_invocations,
-        "subagent_dispatches": subagent_dispatches,
-        "mcp_calls": mcp_calls,
-        "slash_commands": slash_commands,
-        "distinct_tools": distinct_tools,
-        "distinct_skills": distinct_skills,
-        "primary_model": primary_model,
-        "input_tokens": token_totals["input_tokens"],
-        "output_tokens": token_totals["output_tokens"],
-        "cache_read_tokens": token_totals["cache_read_tokens"],
-        "cache_creation_tokens": token_totals["cache_creation_tokens"],
-        "processor_version": USAGE_PROCESSOR_VERSION,
-    }
+    session_id = next((t.get("sessionId") for t in turns if t.get("sessionId")), None)
+    fold = SummaryFold()
+    fold.add_lines(turns)
+    fold.add_events(events)
+    return {"session_id": session_id or "", **fold.finish()}
 
 
 # Refresh interval for the 30-day window snapshot. The daily fact + 7d window

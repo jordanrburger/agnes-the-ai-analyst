@@ -1,0 +1,19 @@
+{
+  "path": "/admin/telemetry/health",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Telemetry health",
+    "chrome": "admin",
+    "admin": true,
+    "legacy": false,
+    "guard": "telemetry_health"
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Postgres-only page behind the telemetry_health rollout switch: the gate server is DuckDB-backed with the switch off, so it answers 404; covered by web/src/routes/admin/telemetry_.health.test.tsx."
+  }
+}
