@@ -1350,28 +1350,13 @@ class _RowsEngine:
         self.rows = rows
         self.connects = 0
 
-    def connect(self):
+    def run_span_rows(self, _ids):
         self.connects += 1
-        engine = self
+        return self.rows
 
-        class _Conn:
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *exc):
-                return False
-
-            def execute(self, *_a, **_k):
-                class _Result:
-                    def mappings(self):
-                        return iter(engine.rows)
-
-                    def first(self):
-                        return None
-
-                return _Result()
-
-        return _Conn()
+    def step_span_rows(self, _ids):
+        self.connects += 1
+        return self.rows
 
 
 def _workflow_run_row(**over):
@@ -1446,6 +1431,21 @@ def test_a_run_cancelled_before_it_started_is_a_zero_length_span(otel_exporter, 
     assert span.attributes["agnes.workflow.state"] == "cancelled"
     assert span.attributes["agnes.workflow.duration_ms"] == 0
     assert span.status.status_code.name == "OK"
+
+
+def test_internal_marker_steps_emit_no_span(otel_exporter, workflows_on):
+    from src.workflows.engine import telemetry
+
+    base = {**_workflow_run_row(), "run_id": "wfr_1", "attempts": 1, "agent_run_id": None}
+    rows = [
+        {**base, "id": "wfs_1", "step_path": "__input"},
+        {**base, "id": "wfs_2", "step_path": "round:iter"},
+        {**base, "id": "wfs_3", "step_path": "draft"},
+    ]
+    telemetry.steps_finished(_RowsEngine(rows), ["wfs_1", "wfs_2", "wfs_3"])
+    (span,) = otel_exporter.get_finished_spans()
+    assert span.name == "workflow.step"
+    assert span.attributes["agnes.workflow.step_path"] == "draft"
 
 
 def test_a_failing_exporter_never_breaks_the_workflow(otel_exporter, monkeypatch, workflows_on):

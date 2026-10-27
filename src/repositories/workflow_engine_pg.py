@@ -503,7 +503,7 @@ class WorkflowEnginePgRepository:
             output = {"keys": sorted(set(keys)), "new": fresh, "unchanged": unchanged}
             finished = finish_step_in(conn, step_run_id, "succeeded", {"observed": len(keys)}, output)
         if finished:
-            telemetry.steps_finished(self._engine, [step_run_id])
+            telemetry.steps_finished(self, [step_run_id])
         return output
 
     def schedule_candidates(self) -> list[dict[str, Any]]:
@@ -825,7 +825,7 @@ class WorkflowEnginePgRepository:
                     {"id": run_id, "outcome": to_state},
                 )
         if result.rowcount and to_state in TERMINAL:
-            telemetry.runs_finished(self._engine, [run_id])
+            telemetry.runs_finished(self, [run_id])
         return bool(result.rowcount)
 
     def ensure_step(
@@ -958,11 +958,40 @@ class WorkflowEnginePgRepository:
             if done and in_txn is not None:
                 in_txn(conn)
         if done:
-            telemetry.steps_finished(self._engine, [step_run_id])
+            telemetry.steps_finished(self, [step_run_id])
         return done
 
     def step_spans(self, step_run_ids: list[str]) -> None:
-        telemetry.steps_finished(self._engine, step_run_ids)
+        telemetry.steps_finished(self, step_run_ids)
+
+    def run_span_rows(self, run_ids: list[str]) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            return _rows(
+                conn.execute(
+                    sa.text(
+                        "SELECT r.id, r.root_run_id, r.parent_run_id, r.depth, r.artifact_id, r.trigger_kind, "
+                        "r.mode, r.state, r.started_at, r.finished_at, a.version_number FROM workflow_runs r "
+                        "LEFT JOIN workflow_activations a ON a.id = r.activation_id "
+                        "WHERE r.id = ANY(CAST(:ids AS VARCHAR[])) AND r.finished_at IS NOT NULL"
+                    ),
+                    {"ids": run_ids},
+                )
+            )
+
+    def step_span_rows(self, step_run_ids: list[str]) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            return _rows(
+                conn.execute(
+                    sa.text(
+                        "SELECT s.id, s.run_id, s.step_path, s.attempts, s.state, s.started_at, s.finished_at, "
+                        "s.agent_run_id, r.root_run_id, r.parent_run_id, r.depth, r.artifact_id, r.trigger_kind, "
+                        "r.mode, a.version_number FROM workflow_step_runs s JOIN workflow_runs r ON r.id = s.run_id "
+                        "LEFT JOIN workflow_activations a ON a.id = r.activation_id "
+                        "WHERE s.id = ANY(CAST(:ids AS VARCHAR[])) AND s.finished_at IS NOT NULL"
+                    ),
+                    {"ids": step_run_ids},
+                )
+            )
 
     def retire_iteration(
         self, root_run_id: str, run_id: str, branch_prefix: str, *, fence: Fence | None
@@ -1085,6 +1114,6 @@ class WorkflowEnginePgRepository:
                 ),
                 {"root": root_run_id},
             )
-        telemetry.steps_finished(self._engine, step_ids)
-        telemetry.runs_finished(self._engine, ids)
+        telemetry.steps_finished(self, step_ids)
+        telemetry.runs_finished(self, ids)
         return ids
