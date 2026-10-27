@@ -540,16 +540,6 @@ class Walk:
             except EvaluationError as exc:
                 return self.fail_step(sr, f"dedupe_by: {exc}")
         sctx = self.context(name, body, "call", ctx, sr, resolved)
-        deadline = self.deadline_for(body, self.now())
-        if deadline is not None and sr["deadline_at"] is None:
-            self.repo.update_step(
-                self.root_id,
-                sr["id"],
-                fence=self.co.fence,
-                keep_decision=True,
-                deadline_at=deadline,
-                set_deadline=True,
-            )
         try:
             plan = executor.plan(sctx)
         except LeaseLost:
