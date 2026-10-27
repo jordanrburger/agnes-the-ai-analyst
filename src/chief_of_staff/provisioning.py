@@ -17,6 +17,11 @@ SLUG = "chief-of-staff"
 NAME = "Chief of Staff"
 INSTRUCTIONS_PATH = Path(__file__).with_name("instructions.md")
 CHIEF_OF_STAFF_TOOLS: tuple[str, ...] = ("task_wait", "my_schedules_list", "my_schedule_set", "my_schedule_delete")
+PRESETS: dict[str, Any] = {
+    "sources": ["slack", "google-calendar", "google-chat", "asana", "github", "linear", "exa"],
+    "connection_mode": "owner",
+    "schedules": [],
+}
 GREETING = (
     "I am your Chief of Staff. Ask me about your data, your work and the people around you. "
     "Tell me how you want me to work, and I keep it."
@@ -96,7 +101,24 @@ def _create(owner: dict[str, Any]) -> dict[str, Any] | None:
         status="ready",
         revision=RevisionMeta(source="import"),
     )
+    apply_presets(agent_id, user_id)
     return repo.get_by_id(agent_id)
+
+
+def apply_presets(agent_id: str, owner_user_id: str) -> list[dict[str, Any]]:
+    from app.agent_template_presets import plan_presets
+    from src.repositories import agent_connection_sign_ins_repo
+
+    try:
+        plan = plan_presets(PRESETS, owner_user_id)
+        if plan["sign_in_modes"]:
+            repo = agent_connection_sign_ins_repo()
+            current = {str(k): v for k, v in (repo.modes_for_agent(agent_id) or {}).items()}
+            repo.replace(agent_id, {**plan["sign_in_modes"], **current}, owner_user_id)
+    except Exception:
+        log.warning("chief of staff: presets not applied to %s", agent_id, exc_info=True)
+        return []
+    return list(plan["applied"])
 
 
 def _artifact_defaults() -> tuple[str, frozenset[str]]:
@@ -123,6 +145,8 @@ def _upgrade(agent: dict[str, Any], owner: dict[str, Any]) -> dict[str, Any]:
         return agent
     revision = RevisionMeta(source="import") if "system_prompt" in fields else None
     agents_repo().update(str(agent["id"]), revision=revision, **fields)
+    if "name" in fields:
+        apply_presets(str(agent["id"]), str(owner["id"]))
     return agents_repo().get_by_id(str(agent["id"])) or agent
 
 
