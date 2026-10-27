@@ -15638,7 +15638,10 @@ class PolicyTranspiled(BaseModel):
 
 class PolicyNativeExecution(BaseModel):
     dialect: str
-    estimated_bytes: int
+    estimated_bytes: int | None
+    estimate_source: Literal["dry_run", "table_metadata", "unknown"] = "dry_run"
+    object_type: str | None = None
+    count_filter_column: str | None = None
     bytes_billed: int
     job_ids: list[str] = []
     sample_method: Literal["tablesample", "limit", "partition_days"] | None = None
@@ -15649,6 +15652,7 @@ class PolicyNativeExecution(BaseModel):
             "sampling_unsupported",
             "no_partitioned_window",
             "window_too_expensive",
+            "window_price_unknown",
             "window_failed",
         ]
         | None

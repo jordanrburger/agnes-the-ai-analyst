@@ -1533,6 +1533,7 @@ _POLICY_SAMPLE_SKIPPED = {
     "sampling_unsupported": "this object cannot be sampled and has no DATE, DATETIME or TIMESTAMP column to window by",
     "no_partitioned_window": "no date column prunes partitions, or no day with data was found",
     "window_too_expensive": "a sample window does not fit access_policies.native_preview_max_bytes after the counts",
+    "window_price_unknown": "the warehouse cannot price reads of this object in advance, so no sample is read",
     "window_failed": "the sample window job failed on the warehouse",
 }
 
@@ -1548,10 +1549,22 @@ def _echo_policy_preview_native_execution(body: dict) -> None:
         sample += f" {native['sample_percent']:g}%"
     if method == "partition_days":
         sample += f" of {native.get('sample_column')} ({', '.join(native.get('sample_days') or [])})"
+    estimated = native.get("estimated_bytes")
+    if estimated is None:
+        price = "price unknown in advance (each job capped)"
+    elif native.get("estimate_source") == "table_metadata":
+        price = f"~{estimated:,} bytes estimated from the table size"
+    else:
+        price = f"~{estimated:,} bytes estimated"
     typer.echo(
-        f"  ran on {native.get('dialect')}: ~{native.get('estimated_bytes', 0):,} bytes estimated, "
+        f"  ran on {native.get('dialect')}: {price}, "
         f"{native.get('bytes_billed', 0):,} bytes billed, {len(jobs)} job(s){sample}"
     )
+    if native.get("count_filter_column"):
+        typer.echo(
+            f"  counts exclude rows where {native['count_filter_column']} is null "
+            "(the table requires a partition filter)"
+        )
     skipped = native.get("sample_skipped_reason")
     if skipped:
         typer.echo(f"  no sample rows: {_POLICY_SAMPLE_SKIPPED.get(skipped, skipped)}")

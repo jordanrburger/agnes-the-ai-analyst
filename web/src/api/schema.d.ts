@@ -57725,15 +57725,25 @@ export interface components {
         PolicyNativeExecution: {
             /** Bytes Billed */
             bytes_billed: number;
+            /** Count Filter Column */
+            count_filter_column?: string | null;
             /** Dialect */
             dialect: string;
+            /**
+             * Estimate Source
+             * @default dry_run
+             * @enum {string}
+             */
+            estimate_source: "dry_run" | "table_metadata" | "unknown";
             /** Estimated Bytes */
-            estimated_bytes: number;
+            estimated_bytes: number | null;
             /**
              * Job Ids
              * @default []
              */
             job_ids: string[];
+            /** Object Type */
+            object_type?: string | null;
             /** Sample Column */
             sample_column?: string | null;
             /**
@@ -57746,7 +57756,7 @@ export interface components {
             /** Sample Percent */
             sample_percent?: number | null;
             /** Sample Skipped Reason */
-            sample_skipped_reason?: ("identity_only_policy" | "sampling_unsupported" | "no_partitioned_window" | "window_too_expensive" | "window_failed") | null;
+            sample_skipped_reason?: ("identity_only_policy" | "sampling_unsupported" | "no_partitioned_window" | "window_too_expensive" | "window_price_unknown" | "window_failed") | null;
         };
         /** PolicyPreviewColumn */
         PolicyPreviewColumn: {

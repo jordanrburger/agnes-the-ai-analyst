@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import math
 import random
+import re
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
@@ -24,11 +25,16 @@ _MAX_WINDOW_DAYS = 7
 _PRUNED_FRACTION = 0.1
 _HISTORY_PROBE_OFFSETS = (1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048)
 
+_MIB = 2**20
+_DAY_WINDOW_TYPES = ("VIEW", "MATERIALIZED_VIEW")
+_PARTITION_FILTER_ERROR = re.compile(r"without a filter over column\(s\) '([^']+)'")
+
 SAMPLE_SKIPPED_REASONS = (
     "identity_only_policy",
     "sampling_unsupported",
     "no_partitioned_window",
     "window_too_expensive",
+    "window_price_unknown",
     "window_failed",
 )
 
@@ -104,7 +110,7 @@ class NativePreviewResult:
     columns: list[dict[str, Any]]
     base_sample_rows: list[dict[str, Any]]
     personas: list[NativePersonaResult]
-    estimated_bytes: int
+    estimated_bytes: int | None
     bytes_billed: int
     job_ids: list[str]
     sample_method: str | None
@@ -112,6 +118,9 @@ class NativePreviewResult:
     sample_skipped_reason: str | None = None
     sample_column: str | None = None
     sample_days: list[str] = field(default_factory=list)
+    estimate_source: str = "dry_run"
+    object_type: str | None = None
+    count_filter_column: str | None = None
 
     @property
     def has_sample(self) -> bool:
@@ -120,7 +129,10 @@ class NativePreviewResult:
     def execution(self) -> dict[str, Any]:
         return {
             "dialect": "bigquery",
-            "estimated_bytes": int(self.estimated_bytes),
+            "estimated_bytes": None if self.estimated_bytes is None else int(self.estimated_bytes),
+            "estimate_source": self.estimate_source,
+            "object_type": self.object_type,
+            "count_filter_column": self.count_filter_column,
             "bytes_billed": int(self.bytes_billed),
             "job_ids": list(self.job_ids),
             "sample_method": self.sample_method,
@@ -219,6 +231,11 @@ class NativePolicyPreview:
                 f"table {self.table_id!r} has a name that cannot be addressed safely",
             )
         self.path = _physical_path(row, bq)
+        self.table_ref = self.path.strip("`")
+        self.filter_column: str | None = None
+        self.object_type: str | None = None
+        self.num_bytes = 0
+        self.price_source = "dry_run"
         self.transpiled_sql = transpile_policy_sql(policy_sql, table_id=self.table_id, dialect="bigquery")
 
         own_names = {self.view_name.lower(), *(a.lower() for a in self.alias_names)}
@@ -247,21 +264,40 @@ class NativePolicyPreview:
 
         return [*bq_query_parameters_from_policy_params(self._persona_params(persona)), *(extra or [])]
 
+    def _relation(self) -> tuple[str, str, str]:
+        if self.filter_column is None:
+            return "", self.native_sql, ""
+        quoted = f"`{self.filter_column}`"
+        if self.shadowed_sql is not None:
+            source = f"SELECT * FROM {self.path} WHERE {quoted} IS NOT NULL"
+            ctes = ", ".join(f"`{n}` AS ({source})" for n in (self.view_name, *self.alias_names))
+            return f"WITH {ctes} ", self.shadowed_sql, ""
+        return "", self.native_sql, f" WHERE {quoted} IS NOT NULL"
+
+    def _source_where(self) -> str:
+        return f" WHERE `{self.filter_column}` IS NOT NULL" if self.filter_column else ""
+
     def count_sql(self) -> str:
-        return f"SELECT COUNT(*) FROM ({self.native_sql}) AS __agnes_policy_preview__"
+        prefix, relation, where = self._relation()
+        return f"{prefix}SELECT COUNT(*) FROM ({relation}) AS __agnes_policy_preview__{where}"
 
     def probe_sql(self) -> str:
-        return f"SELECT * FROM ({self.native_sql}) AS __agnes_policy_preview__ LIMIT 0"
+        prefix, relation, where = self._relation()
+        return f"{prefix}SELECT * FROM ({relation}) AS __agnes_policy_preview__{where} LIMIT 0"
 
     def total_sql(self) -> str:
-        return f"SELECT COUNT(*) FROM {self.path}"
+        return f"SELECT COUNT(*) FROM {self.path}{self._source_where()}"
+
+    def full_probe_sql(self) -> str:
+        return f"SELECT * FROM {self.path}{self._source_where()}"
 
     def policied_sample_sql(self) -> str:
-        return f"SELECT * FROM ({self.native_sql}) AS __agnes_policy_preview__ LIMIT {int(self.sample_limit)}"
+        prefix, relation, where = self._relation()
+        return f"{prefix}SELECT * FROM ({relation}) AS __agnes_policy_preview__{where} LIMIT {int(self.sample_limit)}"
 
     def base_sample_sql(self, percent: float | None) -> str:
         sample = f" TABLESAMPLE SYSTEM ({percent:g} PERCENT)" if percent is not None else ""
-        return f"SELECT * FROM {self.path}{sample} LIMIT {int(self.sample_limit)}"
+        return f"SELECT * FROM {self.path}{sample}{self._source_where()} LIMIT {int(self.sample_limit)}"
 
     def shadowed_sample_sql(self) -> str:
         base = f"SELECT * FROM UNNEST(@{BASE_SAMPLE_PARAMETER})"
@@ -309,18 +345,27 @@ class NativePolicyPreview:
             return None
         return max(_MIN_SAMPLE_PERCENT, math.floor(100.0 * budget / full_bytes * 100) / 100)
 
+    def _priced(self, estimate: int | None) -> int:
+        if self.price_source == "table_metadata" and not estimate:
+            return self.num_bytes
+        return int(estimate or 0)
+
     def _block_window(self, full_bytes: int, budget: int) -> _Window | None:
         percent = self._sample_percent(full_bytes, budget)
         if percent is None:
             sql = self.base_sample_sql(None)
-            return _Window(sql, [], _bytes_of(self._dry_run(sql)), "limit")
+            return _Window(sql, [], self._priced(_estimate_of(self._dry_run(sql))), "limit")
+        if self.object_type in _DAY_WINDOW_TYPES:
+            return None
         sql = self.base_sample_sql(percent)
         try:
-            estimated = _bytes_of(self._dry_run(sql))
+            estimated = self._priced(_estimate_of(self._dry_run(sql)))
         except NativePreviewFailed:
             logger.info("access-policy native preview: TABLESAMPLE refused for %s", self.table_id)
             return None
-        return _Window(sql, [], estimated, "tablesample", max_bytes_billed=max(int(full_bytes), 1), percent=percent)
+        unsampled = max(int(full_bytes), self.num_bytes, 1)
+        limit = math.ceil(unsampled / _MIB) * _MIB
+        return _Window(sql, [], estimated, "tablesample", max_bytes_billed=limit, percent=percent)
 
     def _day_window_sql(self, column: Any, days: list[date]) -> tuple[str, list]:
         from connectors.bigquery.access import bq_date_array_parameter, bq_datetime_parameter, bq_timestamp_parameter
@@ -328,8 +373,13 @@ class NativePolicyPreview:
         quoted = f"`{column.name}`"
         tail = f"ORDER BY RAND() LIMIT {int(self.sample_limit)}"
         column_type = str(column.field_type).upper()
+        extra = (
+            f" AND `{self.filter_column}` IS NOT NULL"
+            if self.filter_column and self.filter_column != column.name
+            else ""
+        )
         if column_type == "DATE":
-            sql = f"SELECT * FROM {self.path} WHERE {quoted} IN UNNEST(@{DAY_PARAMETER}) {tail}"
+            sql = f"SELECT * FROM {self.path} WHERE {quoted} IN UNNEST(@{DAY_PARAMETER}){extra} {tail}"
             return sql, [bq_date_array_parameter(DAY_PARAMETER, days)]
         is_timestamp = column_type == "TIMESTAMP"
         parameter = bq_timestamp_parameter if is_timestamp else bq_datetime_parameter
@@ -340,7 +390,7 @@ class NativePolicyPreview:
             ranges.append(f"({quoted} >= @{DAY_PARAMETER}_{i}_start AND {quoted} < @{DAY_PARAMETER}_{i}_end)")
             params.append(parameter(f"{DAY_PARAMETER}_{i}_start", start))
             params.append(parameter(f"{DAY_PARAMETER}_{i}_end", start + timedelta(days=1)))
-        return f"SELECT * FROM {self.path} WHERE {' OR '.join(ranges)} {tail}", params
+        return f"SELECT * FROM {self.path} WHERE ({' OR '.join(ranges)}){extra} {tail}", params
 
     def _day_window(self, schema: Any, full_bytes: int, budget: int) -> _Window:
         from src.identifier_validation import validate_quoted_identifier
@@ -418,17 +468,19 @@ class NativePolicyPreview:
         raise _WindowUnavailable("no_partitioned_window")
 
     def _plan_window(
-        self, first: NativePersona, persona_count: int, max_bytes: int, counts_estimate: int
-    ) -> tuple[_Window, Any, Any, int]:
+        self,
+        first: NativePersona,
+        persona_count: int,
+        max_bytes: int,
+        counts_estimate: int,
+        full_bytes: int,
+        base_schema: Any,
+    ) -> tuple[_Window, Any, int]:
         from connectors.bigquery.access import BqRowsUnencodable, bq_rows_query_parameter
 
-        budget = (max_bytes or DEFAULT_MAX_BYTES) // _SAMPLE_BUDGET_DIVISOR
-        try:
-            full_probe = self._dry_run(f"SELECT * FROM {self.path}")
-        except NativePreviewFailed:
+        if not base_schema:
             raise _WindowUnavailable("sampling_unsupported")
-        full_bytes = _bytes_of(full_probe)
-        base_schema = getattr(full_probe, "schema", None)
+        budget = (max_bytes or DEFAULT_MAX_BYTES) // _SAMPLE_BUDGET_DIVISOR
         try:
             window = self._block_window(full_bytes, budget) or self._day_window(base_schema, full_bytes, budget)
         except NativePreviewFailed:
@@ -439,21 +491,57 @@ class NativePolicyPreview:
         if self.shadowed_sql is not None:
             try:
                 base_param = bq_rows_query_parameter(BASE_SAMPLE_PARAMETER, base_schema, [{}])
-                sample_bytes = _bytes_of(
+                shadowed = _estimate_of(
                     self._dry_run(self.shadowed_sample_sql(), self._query_parameters(first, [base_param]))
                 )
+                sample_bytes = self.num_bytes if shadowed is None else shadowed
             except (BqRowsUnencodable, NativePreviewFailed):
                 logger.info("access-policy native preview: base window not encodable for %s", self.table_id)
                 base_param = None
         if base_param is None:
             try:
-                sample_bytes = _bytes_of(self._dry_run(self.policied_sample_sql(), self._query_parameters(first)))
+                sample_bytes = self._priced(
+                    _estimate_of(self._dry_run(self.policied_sample_sql(), self._query_parameters(first)))
+                )
             except NativePreviewFailed:
                 raise _WindowUnavailable("sampling_unsupported")
         cost = window.estimated_bytes + persona_count * sample_bytes
         if max_bytes and counts_estimate + cost > max_bytes:
             raise _WindowUnavailable("window_too_expensive")
-        return window, base_param, base_schema, cost
+        return window, base_param, cost
+
+    def _require_filter(self, column: str | None) -> None:
+        from src.identifier_validation import validate_quoted_identifier
+
+        if not column or "," in column or not validate_quoted_identifier(column, "column"):
+            named = f" ({column})" if column else ""
+            raise NativePreviewRefused(
+                "policy_preview_partition_filter_required",
+                f"table {self.table_id!r} on bigquery answers only a query that filters its partition "
+                f"column{named}, and the preview cannot add that filter to its counts",
+            )
+        self.filter_column = column
+
+    def _price_counts(self, first: NativePersona) -> tuple[Any, int | None, int | None]:
+        for _attempt in range(2):
+            try:
+                probe = self._dry_run(self.probe_sql(), self._query_parameters(first))
+                count_estimate = _estimate_of(self._dry_run(self.count_sql(), self._query_parameters(first)))
+                total_estimate = _estimate_of(self._dry_run(self.total_sql()))
+                return probe, count_estimate, total_estimate
+            except NativePreviewFailed as exc:
+                required = _partition_filter_column(exc.cause)
+                if required is None:
+                    raise
+                if self.filter_column is not None:
+                    raise NativePreviewRefused(
+                        "policy_preview_partition_filter_required",
+                        f"table {self.table_id!r} on bigquery answers only a query that filters its partition "
+                        f"column ({required}); the preview counts rows where {self.filter_column} is not null, "
+                        "which this policy does not allow",
+                    ) from exc
+                self._require_filter(required)
+        raise AssertionError("unreachable")
 
     def _verdict(self, rows_visible: int | None, rows_total: int) -> str | None:
         if not self.identity_only or rows_visible is None:
@@ -493,7 +581,7 @@ class NativePolicyPreview:
     def run(
         self, personas: list[NativePersona], *, with_samples: bool = True, continue_on_persona_error: bool = False
     ) -> NativePreviewResult:
-        from connectors.bigquery.access import BqRowsUnencodable, bq_rows_query_parameter
+        from connectors.bigquery.access import BqRowsUnencodable, bq_rows_query_parameter, bq_table_metadata
 
         max_personas, max_bytes = preview_caps()
         if len(personas) > max_personas:
@@ -503,45 +591,68 @@ class NativePolicyPreview:
                 f"{len(personas)} persona(s), more than access_policies.native_preview_max_personas "
                 f"({max_personas}); narrow the persona set or raise the cap",
             )
+        metadata = bq_table_metadata(self.bq, self.table_ref) or {}
+        self.object_type = metadata.get("table_type")
+        self.num_bytes = int(metadata.get("num_bytes") or 0)
+        if metadata.get("require_partition_filter"):
+            self._require_filter(metadata.get("partition_field"))
+
         first = personas[0] if personas else NativePersona(label="")
-        probe = self._dry_run(self.probe_sql(), self._query_parameters(first))
+        probe, count_estimate, total_estimate = self._price_counts(first)
         columns = [
             {"name": f.name, "type": str(getattr(f, "field_type", "") or "")}
             for f in (getattr(probe, "schema", None) or [])
         ]
-        count_bytes = _bytes_of(self._dry_run(self.count_sql(), self._query_parameters(first)))
-        total_bytes = _bytes_of(self._dry_run(self.total_sql()))
-        estimated = total_bytes + len(personas) * count_bytes
-        if max_bytes and estimated > max_bytes:
-            raise NativePreviewRefused(
-                "policy_preview_too_expensive",
-                f"counting the rows each persona sees for table {self.table_id!r} natively on bigquery would "
-                f"process about {estimated} bytes, more than access_policies.native_preview_max_bytes "
-                f"({max_bytes}); narrow the persona set or raise the cap",
-            )
+        try:
+            full_probe = self._dry_run(self.full_probe_sql())
+            full_estimate = _estimate_of(full_probe)
+            base_schema = getattr(full_probe, "schema", None)
+        except NativePreviewFailed:
+            full_estimate, base_schema = None, None
+
+        blind = None in (count_estimate, total_estimate) or (bool(self.num_bytes) and not full_estimate)
+        if self.object_type == "EXTERNAL" or (blind and not self.num_bytes):
+            self.price_source = "unknown"
+        elif blind:
+            self.price_source = "table_metadata"
+        estimated: int | None = None
+        job_limit = max_bytes
+        if self.price_source == "unknown":
+            if max_bytes:
+                job_limit = max(1, max_bytes // (1 + len(personas)))
+        else:
+            estimated = self._priced(total_estimate) + len(personas) * self._priced(count_estimate)
+            if max_bytes and estimated > max_bytes:
+                raise NativePreviewRefused(
+                    "policy_preview_too_expensive",
+                    f"counting the rows each persona sees for table {self.table_id!r} natively on bigquery would "
+                    f"process about {estimated} bytes, more than access_policies.native_preview_max_bytes "
+                    f"({max_bytes}); narrow the persona set or raise the cap",
+                )
 
         window: _Window | None = None
         skipped: str | None = None
         base_param: Any = None
-        base_schema: Any = None
         if with_samples and self.identity_only:
             skipped = "identity_only_policy"
-        elif with_samples:
+        elif with_samples and estimated is None:
+            skipped = "window_price_unknown"
+        elif with_samples and estimated is not None:
             try:
-                window, base_param, base_schema, window_cost = self._plan_window(
-                    first, len(personas), max_bytes, estimated
+                window, base_param, window_cost = self._plan_window(
+                    first, len(personas), max_bytes, estimated, self._priced(full_estimate), base_schema
                 )
                 estimated += window_cost
             except _WindowUnavailable as exc:
                 skipped = exc.reason
 
         sink: dict[str, Any] = {"job_ids": [], "bytes_billed": 0}
-        rows_total = _count_of(self._run(self.total_sql(), [], max_bytes=max_bytes, sink=sink))
+        rows_total = _count_of(self._run(self.total_sql(), [], max_bytes=job_limit, sink=sink))
 
         base_rows: list[dict[str, Any]] = []
         comparable = False
         if window is not None:
-            window_limit = window.max_bytes_billed if (max_bytes and window.max_bytes_billed) else max_bytes
+            window_limit = window.max_bytes_billed if (max_bytes and window.max_bytes_billed) else job_limit
             try:
                 base_rows = _records(self._run(window.sql, window.query_parameters, max_bytes=window_limit, sink=sink))
             except NativePreviewFailed as exc:
@@ -565,7 +676,7 @@ class NativePolicyPreview:
         results: list[NativePersonaResult] = []
         for persona in personas:
             try:
-                result = self._run_persona(persona, window, base_param, comparable, max_bytes, sink)
+                result = self._run_persona(persona, window, base_param, comparable, job_limit, sink)
             except NativePreviewFailed as exc:
                 if not continue_on_persona_error:
                     raise
@@ -578,7 +689,7 @@ class NativePolicyPreview:
             columns=columns,
             base_sample_rows=base_rows,
             personas=results,
-            estimated_bytes=int(estimated),
+            estimated_bytes=estimated,
             bytes_billed=int(sink["bytes_billed"]),
             job_ids=list(sink["job_ids"]),
             sample_method=window.method if window is not None else None,
@@ -586,7 +697,25 @@ class NativePolicyPreview:
             sample_skipped_reason=skipped,
             sample_column=window.column if window is not None else None,
             sample_days=list(window.days) if window is not None else [],
+            estimate_source=self.price_source,
+            object_type=self.object_type,
+            count_filter_column=self.filter_column,
         )
+
+
+def _estimate_of(job: Any) -> int | None:
+    total = getattr(job, "total_bytes_processed", None)
+    if total is None:
+        return None
+    try:
+        return int(total)
+    except (TypeError, ValueError):
+        return None
+
+
+def _partition_filter_column(cause: Exception) -> str | None:
+    found = _PARTITION_FILTER_ERROR.search(str(cause))
+    return found.group(1) if found else None
 
 
 def _bytes_of(job: Any) -> int:

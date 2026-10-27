@@ -2394,6 +2394,10 @@ class _FakeBqClient:
         partitioned=False,
         day_bytes=0,
         visible=None,
+        table_type=None,
+        metadata=True,
+        blind=False,
+        require_filter=False,
     ):
         self.rows = rows
         self.full_bytes = full_bytes
@@ -2406,8 +2410,35 @@ class _FakeBqClient:
         self.partitioned = partitioned
         self.day_bytes = day_bytes
         self.visible = visible or (lambda row, groups: row["unit"] in groups)
+        self.table_type = table_type or ("VIEW" if view else "TABLE")
+        self.metadata = metadata
+        self.blind = blind
+        self.require_filter = require_filter
         self.calls = []
         self._jobs = 0
+
+    def get_table(self, ref):
+        from types import SimpleNamespace
+
+        from google.api_core.exceptions import NotFound
+
+        if not self.metadata:
+            raise NotFound(ref)
+        base = self.table_type in ("TABLE", "EXTERNAL")
+        field = self.date_column if base and (self.partitioned or self.require_filter) else None
+        return SimpleNamespace(
+            table_type=self.table_type,
+            num_bytes=self.full_bytes if self.table_type == "TABLE" else None,
+            time_partitioning=SimpleNamespace(field=field) if field else None,
+            require_partition_filter=self.require_filter and base,
+        )
+
+    def _dry_job(self, bytes_processed, schema=()):
+        if self.blind:
+            bytes_processed = None
+        elif self.table_type == "EXTERNAL":
+            bytes_processed = 0
+        return _FakeBqJob(bytes_processed=bytes_processed, schema=schema)
 
     def _policied(self, source, groups):
         return [{k: v for k, v in r.items() if k != "secret"} for r in source if self.visible(r, groups)]
@@ -2439,26 +2470,32 @@ class _FakeBqClient:
         groups = [v["value"] for v in params["user_groups"]["arrayValues"]] if "user_groups" in params else []
         if "TABLESAMPLE" in sql and self.view:
             raise BadRequest("TABLESAMPLE SYSTEM can only be applied directly to base tables")
+        if self.require_filter and "data-proj.fin.invoices" in sql and "IS NOT NULL" not in sql and not windowed:
+            raise BadRequest(
+                "Cannot query over table 'data-proj.fin.invoices' without a filter over column(s) "
+                f"'{self.date_column}' that can be used for partition elimination"
+            )
         if dry:
             if "TABLESAMPLE" in sql:
-                return _FakeBqJob(bytes_processed=self.sample_bytes, schema=base_schema)
+                return self._dry_job(self.sample_bytes, base_schema)
             if "LIMIT 0" in sql or f"@{BASE_SAMPLE_PARAMETER}" in sql:
-                return _FakeBqJob(bytes_processed=1024, schema=schema)
+                return self._dry_job(1024, schema)
             if "COUNT(*)" in sql and "__agnes_policy_preview__" in sql:
-                return _FakeBqJob(bytes_processed=self.count_bytes)
+                return self._dry_job(self.count_bytes)
             if "COUNT(*)" in sql:
-                return _FakeBqJob(bytes_processed=0)
+                return self._dry_job(0)
             if windowed and self.partitioned:
                 days = self._days(params)
                 hits = {self._day_of(r) for r in self.rows} & days
-                return _FakeBqJob(bytes_processed=self.day_bytes * len(hits), schema=base_schema)
-            return _FakeBqJob(bytes_processed=self.full_bytes, schema=base_schema)
+                return self._dry_job(self.day_bytes * len(hits), base_schema)
+            return self._dry_job(self.full_bytes, base_schema)
         self._jobs += 1
         job_id = f"job-{self._jobs}"
-        if "TABLESAMPLE" in sql and (job_config.maximum_bytes_billed or 0) < self.full_bytes:
+        required = -(-self.full_bytes // 2**20) * 2**20
+        if "TABLESAMPLE" in sql and (job_config.maximum_bytes_billed or 0) < required:
             raise BadRequest(
                 f"Query exceeded limit for bytes billed: {job_config.maximum_bytes_billed}. "
-                f"{self.full_bytes} or higher required."
+                f"{required} or higher required."
             )
         if f"@{BASE_SAMPLE_PARAMETER}" in sql:
             base = [
@@ -2609,7 +2646,8 @@ class TestPolicyPreviewNativeBigQuery:
         if date_type == "DATETIME":
             for r in rows:
                 r["booked_on"] = datetime.combine(r["booked_on"], time(13, 30))
-        client = _FakeBqClient(rows, view=True, date_column="booked_on", date_type=date_type, **kwargs)
+        kwargs.setdefault("view", True)
+        client = _FakeBqClient(rows, date_column="booked_on", date_type=date_type, **kwargs)
         _override_bq_access(seeded, client)
         return client
 
@@ -2648,8 +2686,10 @@ class TestPolicyPreviewNativeBigQuery:
         assert single.json()["row_verdict"] == "no_rows"
         assert single.json()["base_sample_rows"] == [] and single.json()["base_sample_comparable"] is False
 
-    @pytest.mark.parametrize("date_type", ["DATE", "DATETIME"])
-    def test_partitioned_view_samples_random_days(self, native_bq_preview, monkeypatch, date_type):
+    @pytest.mark.parametrize(
+        ("date_type", "table_type"), [("DATE", "VIEW"), ("DATETIME", "VIEW"), ("DATE", "MATERIALIZED_VIEW")]
+    )
+    def test_partitioned_view_samples_random_days(self, native_bq_preview, monkeypatch, date_type, table_type):
         from app.api import access_policy_native_preview as native_mod
 
         monkeypatch.setattr(native_mod, "preview_caps", lambda: (10, 20 * 2**30))
@@ -2657,6 +2697,7 @@ class TestPolicyPreviewNativeBigQuery:
         client = self._restricted_view(
             seeded,
             date_type=date_type,
+            table_type=table_type,
             full_bytes=1300 * 2**30,
             count_bytes=2**20,
             partitioned=True,
@@ -2690,6 +2731,79 @@ class TestPolicyPreviewNativeBigQuery:
         assert not any(day in sql for day in native["sample_days"])
         assert cfg.maximum_bytes_billed == 20 * 2**30
         assert sum(bool(cfg.dry_run) for _, cfg in client.calls) < 40
+
+    @pytest.mark.parametrize(
+        ("client_kwargs", "cap", "expected"),
+        [
+            pytest.param(
+                {"view": False, "full_bytes": 3_087_000_000, "sample_bytes": 30_870_000},
+                10 * 2**30,
+                {"sample_method": "tablesample", "estimate_source": "dry_run", "object_type": "TABLE"},
+                id="table-limit-rounded-to-mib",
+            ),
+            pytest.param(
+                {"view": False, "full_bytes": 3_087_000_000, "sample_bytes": 3_087_000_000},
+                2 * 2**30,
+                {"sample_method": None, "sample_skipped_reason": "window_too_expensive"},
+                id="single-block-table-priced-as-reported",
+            ),
+            pytest.param(
+                {"view": False, "full_bytes": 3_087_000_000, "blind": True},
+                10 * 2**30,
+                {"estimate_source": "table_metadata", "sample_skipped_reason": "window_too_expensive"},
+                id="row-access-policy-table-priced-from-metadata",
+            ),
+            pytest.param(
+                {"view": False, "full_bytes": 3_087_000_000, "table_type": "EXTERNAL"},
+                10 * 2**30,
+                {
+                    "estimated_bytes": None,
+                    "estimate_source": "unknown",
+                    "sample_skipped_reason": "window_price_unknown",
+                },
+                id="external-table-price-unknown",
+            ),
+            pytest.param(
+                {"view": False, "full_bytes": 3_087_000_000, "sample_bytes": 30_870_000, "require_filter": True},
+                10 * 2**30,
+                {"count_filter_column": "booked_on", "sample_method": "tablesample"},
+                id="table-requiring-partition-filter",
+            ),
+            pytest.param(
+                {"full_bytes": 1300 * 2**30, "require_filter": True},
+                10 * 2**30,
+                {"count_filter_column": "booked_on", "object_type": "VIEW"},
+                id="view-over-table-requiring-partition-filter",
+            ),
+        ],
+    )
+    def test_object_kinds_keep_counts_within_the_cap(
+        self, native_bq_preview, monkeypatch, client_kwargs, cap, expected
+    ):
+        from app.api import access_policy_native_preview as native_mod
+
+        monkeypatch.setattr(native_mod, "preview_caps", lambda: (10, cap))
+        seeded = native_bq_preview
+        client = self._restricted_view(seeded, count_bytes=0, **client_kwargs)
+
+        resp = seeded["client"].post(
+            "/api/admin/registry/preview_bq_invoices/policy/preview",
+            json={"as_groups": ["Finance"]},
+            headers=_auth(seeded["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert (body["rows_visible"], body["rows_total"]) == (2, 4)
+        native = body["native_execution"]
+        assert {k: native[k] for k in expected} == expected
+        real = [(sql, cfg) for sql, cfg in client.calls if not cfg.dry_run]
+        sampled = [cfg.maximum_bytes_billed for sql, cfg in real if "TABLESAMPLE" in sql]
+        if native["sample_method"] == "tablesample":
+            assert sampled == [3_087_007_744]
+        others = [cfg.maximum_bytes_billed for sql, cfg in real if "TABLESAMPLE" not in sql]
+        assert set(others) == {cap // 2 if native["estimate_source"] == "unknown" else cap}
+        if native["count_filter_column"]:
+            assert all("IS NOT NULL" in sql for sql, _ in real if "COUNT(*)" in sql)
 
     def test_unpartitioned_view_returns_counts_without_sample_rows(self, native_bq_preview):
         seeded = native_bq_preview

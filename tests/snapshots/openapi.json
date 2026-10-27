@@ -68438,13 +68438,41 @@
             "title": "Bytes Billed",
             "type": "integer"
           },
+          "count_filter_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count Filter Column"
+          },
           "dialect": {
             "title": "Dialect",
             "type": "string"
           },
+          "estimate_source": {
+            "default": "dry_run",
+            "enum": [
+              "dry_run",
+              "table_metadata",
+              "unknown"
+            ],
+            "title": "Estimate Source",
+            "type": "string"
+          },
           "estimated_bytes": {
-            "title": "Estimated Bytes",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Bytes"
           },
           "job_ids": {
             "default": [],
@@ -68453,6 +68481,17 @@
             },
             "title": "Job Ids",
             "type": "array"
+          },
+          "object_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Object Type"
           },
           "sample_column": {
             "anyOf": [
@@ -68508,6 +68547,7 @@
                   "sampling_unsupported",
                   "no_partitioned_window",
                   "window_too_expensive",
+                  "window_price_unknown",
                   "window_failed"
                 ],
                 "type": "string"
