@@ -1,0 +1,54 @@
+import { render, screen } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import type { ServerResources } from './api'
+import { ResourcesBody } from './resources'
+
+function resources(freeRatio: number, status: ServerResources['disk']['status']): ServerResources {
+  const total = 100 * 1024 ** 3
+  return {
+    disk: {
+      status,
+      state: null,
+      data: {
+        path: '/data',
+        total_bytes: total,
+        used_bytes: Math.round(total * (1 - freeRatio)),
+        free_bytes: Math.round(total * freeRatio),
+        free_ratio: freeRatio,
+      },
+    },
+    extracts: {
+      total_bytes: 3 * 1024 ** 3,
+      sources: [{ source: 'keboola', bytes: 3 * 1024 ** 3, files: 40 }],
+    },
+    memory: {
+      total_bytes: 16 * 1024 ** 3,
+      available_bytes: 8 * 1024 ** 3,
+      limit_bytes: null,
+      used_bytes: null,
+    },
+    cpu: { logical_count: 4, quota_cores: null, load_1m: 0.5, load_5m: 0.4, load_15m: 0.3 },
+  }
+}
+
+describe('ResourcesBody', () => {
+  it('shows disk, extracts, memory and CPU without a warning while the disk is healthy', () => {
+    render(<ResourcesBody resources={resources(0.5, 'ok')} />)
+    expect(screen.getByText('Synced extracts')).toBeInTheDocument()
+    expect(screen.getByText('keboola 3.0 GB')).toBeInTheDocument()
+    expect(screen.getByText('4 cores')).toBeInTheDocument()
+    expect(screen.queryByText(/grow the data disk/)).not.toBeInTheDocument()
+  })
+
+  it('warns below 10% free and says what to do', () => {
+    render(<ResourcesBody resources={resources(0.08, 'warning')} />)
+    expect(screen.getByText('Data disk is under 10% free')).toBeInTheDocument()
+    expect(screen.getByText(/Ask whoever runs Agnes to grow the data disk/)).toBeInTheDocument()
+  })
+
+  it('goes red below 5% free', () => {
+    render(<ResourcesBody resources={resources(0.03, 'critical')} />)
+    expect(screen.getByText('Data disk is almost full')).toBeInTheDocument()
+    expect(screen.getByText(/Only 3.0% is free/)).toBeInTheDocument()
+  })
+})

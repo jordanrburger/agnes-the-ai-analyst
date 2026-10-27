@@ -28542,6 +28542,67 @@
         "title": "CoverageTagCreate",
         "type": "object"
       },
+      "CpuResources": {
+        "properties": {
+          "load_15m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Load 15M"
+          },
+          "load_1m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Load 1M"
+          },
+          "load_5m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Load 5M"
+          },
+          "logical_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logical Count"
+          },
+          "quota_cores": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quota Cores"
+          }
+        },
+        "title": "CpuResources",
+        "type": "object"
+      },
       "CrawlConfigPatch": {
         "properties": {
           "min_modified": {
@@ -30954,6 +31015,11 @@
             },
             "title": "Needs You",
             "type": "array"
+          },
+          "server_resources": {
+            "default": false,
+            "title": "Server Resources",
+            "type": "boolean"
           },
           "setup": {
             "anyOf": [
@@ -37957,6 +38023,87 @@
         "title": "DiscoveryView",
         "type": "object"
       },
+      "DiskResources": {
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiskUsageModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiskUsageModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ok",
+                  "warning",
+                  "critical"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "title": "DiskResources",
+        "type": "object"
+      },
+      "DiskUsageModel": {
+        "properties": {
+          "free_bytes": {
+            "title": "Free Bytes",
+            "type": "integer"
+          },
+          "free_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Free Ratio"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "total_bytes": {
+            "title": "Total Bytes",
+            "type": "integer"
+          },
+          "used_bytes": {
+            "title": "Used Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "total_bytes",
+          "used_bytes",
+          "free_bytes"
+        ],
+        "title": "DiskUsageModel",
+        "type": "object"
+      },
       "DisplayNameRequest": {
         "properties": {
           "name": {
@@ -39820,6 +39967,29 @@
         "title": "ExposureView",
         "type": "object"
       },
+      "ExtractSourceSize": {
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "bytes",
+          "files"
+        ],
+        "title": "ExtractSourceSize",
+        "type": "object"
+      },
       "ExtractionBreakdownResponse": {
         "properties": {
           "as_of": {
@@ -41077,6 +41247,33 @@
           "as_of"
         ],
         "title": "ExtractionRunsResponse",
+        "type": "object"
+      },
+      "ExtractsResources": {
+        "properties": {
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/ExtractSourceSize"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "total_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Bytes"
+          }
+        },
+        "required": [
+          "sources"
+        ],
+        "title": "ExtractsResources",
         "type": "object"
       },
       "FacetPage": {
@@ -59658,6 +59855,56 @@
           "reaches_almost_no_one"
         ],
         "title": "MemoryReachPreviewOut",
+        "type": "object"
+      },
+      "MemoryResources": {
+        "properties": {
+          "available_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available Bytes"
+          },
+          "limit_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit Bytes"
+          },
+          "total_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Bytes"
+          },
+          "used_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used Bytes"
+          }
+        },
+        "title": "MemoryResources",
         "type": "object"
       },
       "MemoryRetargetIn": {
@@ -82624,6 +82871,30 @@
           "danger_fields"
         ],
         "title": "ServerConfigUpdateResponse",
+        "type": "object"
+      },
+      "ServerResourcesResponse": {
+        "properties": {
+          "cpu": {
+            "$ref": "#/components/schemas/CpuResources"
+          },
+          "disk": {
+            "$ref": "#/components/schemas/DiskResources"
+          },
+          "extracts": {
+            "$ref": "#/components/schemas/ExtractsResources"
+          },
+          "memory": {
+            "$ref": "#/components/schemas/MemoryResources"
+          }
+        },
+        "required": [
+          "disk",
+          "extracts",
+          "memory",
+          "cpu"
+        ],
+        "title": "ServerResourcesResponse",
         "type": "object"
       },
       "ServiceAccountResponse": {
@@ -113483,6 +113754,62 @@
           }
         },
         "summary": "Dashboard Overview",
+        "tags": [
+          "admin-dashboard"
+        ]
+      }
+    },
+    "/api/admin/dashboard/resources": {
+      "get": {
+        "description": "Server resources of this instance: the data disk, the size of the\nsynced extracts per source, memory and CPU.\n\nEvery field is best effort: what the host or container does not expose\ncomes back ``null``. The numbers are memoised for about 30 seconds.\nAnswers 404 while the ``admin_server_resources`` switch is off.",
+        "operationId": "dashboard_resources_api_admin_dashboard_resources_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerResourcesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dashboard Resources",
         "tags": [
           "admin-dashboard"
         ]

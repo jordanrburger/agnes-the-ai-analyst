@@ -20,6 +20,7 @@ import {
   type SetupChain,
   type SetupStep,
 } from './api'
+import { ServerResourcesCard } from './resources'
 
 function signalTile(signal: DashboardSignal, verb: string): KpiTile {
   if (signal.failed) {
@@ -187,5 +188,13 @@ export function overviewSections(overview: DashboardOverview, api: ApiClient): D
       body: <NeedsFixing api={api} />,
     },
   )
+  if (overview.server_resources) {
+    sections.push({
+      id: 'server-resources',
+      title: 'Server resources',
+      meta: 'Data disk, synced extracts, memory and CPU',
+      body: <ServerResourcesCard api={api} />,
+    })
+  }
   return sections
 }

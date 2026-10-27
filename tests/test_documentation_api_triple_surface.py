@@ -3415,6 +3415,13 @@ _EXEMPT: dict[str, str] = {
         "approval queues: every row is a count over a page an admin can already "
         "open, and exists to link there. `agnes admin` already reaches each queue."
     ),
+    "/api/admin/dashboard/resources": (
+        "Server resources (data disk, extracts size, memory, CPU) for the /admin dashboard card, "
+        "CLI-reachable via `agnes admin resources`, but deliberately never MCP-exposed per the "
+        "'operator security-posture diagnostics' standing exemption in CONTRIBUTING.md: host and "
+        "container sizing is infrastructure reconnaissance in a prompt-injected agent session, not "
+        "an agent affordance"
+    ),
     "/api/admin/dashboard/signals": (
         "Render-path split for the /admin dashboard's 'Needs fixing' zone, not a "
         "capability: every signal it returns is a count over a page an admin can "

@@ -29,7 +29,6 @@ import logging
 import os
 import platform
 import re
-import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Optional
@@ -252,10 +251,11 @@ def _collect_sync() -> dict:
 
 
 def _collect_disk() -> dict:
+    from app.services.server_resources import DISK_CRITICAL_RATIO, disk_usage
     from src.db import _get_data_dir, _get_state_dir
 
     data_dir = _get_data_dir()
-    usage = shutil.disk_usage(data_dir)
+    usage = disk_usage(data_dir)
 
     def _size(p: Path) -> int | None:
         try:
@@ -263,16 +263,12 @@ def _collect_disk() -> dict:
         except OSError:
             return None
 
-    free_ratio = usage.free / usage.total if usage.total else 0
     return {
-        # <5% free disk is the incident precursor worth flagging loudly.
-        "status": "ok" if free_ratio >= 0.05 else "warning",
-        "data_dir": str(data_dir),
-        "total_bytes": usage.total,
-        "used_bytes": usage.used,
-        "free_bytes": usage.free,
-        # The system DB honors a STATE_DIR override (see src.db._get_state_dir),
-        # so resolve it the same way src.db resolves the system DB path.
+        "status": "ok" if (usage["free_ratio"] or 0) >= DISK_CRITICAL_RATIO else "warning",
+        "data_dir": usage["path"],
+        "total_bytes": usage["total_bytes"],
+        "used_bytes": usage["used_bytes"],
+        "free_bytes": usage["free_bytes"],
         "system_db_bytes": _size(_get_state_dir() / "system.duckdb"),
         "analytics_db_bytes": _size(data_dir / "analytics" / "server.duckdb"),
     }

@@ -79,6 +79,16 @@ A source can hold thousands of tables. Only the ones you register are
 managed and synced, and appear in analysts' catalogs. That keeps sync time,
 storage and the catalog under control.
 
+Synced copies are stored as files on the instance's data disk. There is no
+per-table or per-source quota: the limit is the free space on that disk. When
+the `admin_server_resources` switch is on, the [admin dashboard](/admin) shows
+a **Server resources** card with the data disk (used and free), the size of the
+synced copies per source, memory and CPU. Below 10% free disk the card turns
+amber, and below 5% it turns red and **Data disk almost full** appears under
+Needs fixing. Ask whoever runs {{ brand }} to grow the data disk, or unregister
+tables you no longer need. `agnes admin resources` prints the same numbers, and
+`agnes diagnose` reports the free disk space.
+
 You can choose tables in the **+ Add source** flow, or open
 [Tables](/admin/tables) to see every registered table. On Tables you can
 register more, and set each table's query mode and sync schedule. There are

@@ -201,6 +201,28 @@ def _cached_db_schema() -> dict:
     return result
 
 
+def _check_data_disk() -> dict | None:
+    from app.services.server_resources import collect_disk
+    from app.switches import switch_value
+
+    if not switch_value("admin_server_resources"):
+        return None
+    disk = collect_disk()
+    data = disk["data"]
+    if data is None:
+        return {"status": "unknown", "detail": "data disk usage could not be read"}
+    free_pct = f"{data['free_ratio'] * 100:.1f}%" if data["free_ratio"] is not None else "?"
+    detail = f"{free_pct} of the data disk is free ({data['free_bytes'] // 2**30} GiB)"
+    if disk["status"] in ("warning", "critical"):
+        detail += ": ask whoever runs Agnes to grow the data disk"
+    return {
+        "status": "ok" if disk["status"] == "ok" else "warning",
+        "detail": detail,
+        "free_bytes": data["free_bytes"],
+        "free_ratio": data["free_ratio"],
+    }
+
+
 def _check_artifacts_store() -> dict | None:
     from app.instance_config import artifacts_config
 
@@ -323,6 +345,10 @@ async def health_check_detailed(
         checks["users"] = {"status": "ok", "count": user_count}
     except Exception as e:
         checks["users"] = {"status": "error", "detail": str(e)}
+
+    disk_check = await asyncio.to_thread(_check_data_disk)
+    if disk_check is not None:
+        checks["data_disk"] = disk_check
 
     # BigQuery billing-project sanity check (USER_PROJECT_DENIED footgun).
     bq_cfg = _check_bq_billing_project()

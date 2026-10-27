@@ -20,13 +20,15 @@ Resolution, per-signal error isolation, and the TTL cache all live in
 
 from __future__ import annotations
 
+import asyncio
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.services.admin_dashboard import resolve_journey, resolve_needs_fixing, resolve_needs_you
+from app.services.server_resources import collect_resources
 from app.web.admin_signals import ZONE_NEEDS_FIXING
 
 router = APIRouter(prefix="/api/admin/dashboard", tags=["admin-dashboard"])
@@ -94,6 +96,54 @@ class SetupChain(BaseModel):
 class DashboardOverviewResponse(BaseModel):
     needs_you: list[DashboardSignal]
     setup: Optional[SetupChain] = None
+    server_resources: bool = False
+
+
+class DiskUsageModel(BaseModel):
+    path: str
+    total_bytes: int
+    used_bytes: int
+    free_bytes: int
+    free_ratio: Optional[float] = None
+
+
+class DiskResources(BaseModel):
+    data: Optional[DiskUsageModel] = None
+    state: Optional[DiskUsageModel] = None
+    status: Optional[Literal["ok", "warning", "critical"]] = None
+
+
+class ExtractSourceSize(BaseModel):
+    source: str
+    bytes: int
+    files: int
+
+
+class ExtractsResources(BaseModel):
+    total_bytes: Optional[int] = None
+    sources: list[ExtractSourceSize]
+
+
+class MemoryResources(BaseModel):
+    total_bytes: Optional[int] = None
+    available_bytes: Optional[int] = None
+    limit_bytes: Optional[int] = None
+    used_bytes: Optional[int] = None
+
+
+class CpuResources(BaseModel):
+    logical_count: Optional[int] = None
+    quota_cores: Optional[float] = None
+    load_1m: Optional[float] = None
+    load_5m: Optional[float] = None
+    load_15m: Optional[float] = None
+
+
+class ServerResourcesResponse(BaseModel):
+    disk: DiskResources
+    extracts: ExtractsResources
+    memory: MemoryResources
+    cpu: CpuResources
 
 
 @router.get("/overview", response_model=DashboardOverviewResponse)
@@ -104,10 +154,29 @@ async def dashboard_overview(_admin: dict = Depends(require_admin)) -> dict:
     when the whole chain failed to build; a step whose area could not be read
     comes back with ``failed: true``.
     """
+    from app.switches import switch_value
+
     return {
         "needs_you": [r.as_dict() for r in resolve_needs_you()],
         "setup": resolve_journey().get("setup"),
+        "server_resources": bool(switch_value("admin_server_resources")),
     }
+
+
+@router.get("/resources", response_model=ServerResourcesResponse)
+async def dashboard_resources(_admin: dict = Depends(require_admin)) -> dict:
+    """Server resources of this instance: the data disk, the size of the
+    synced extracts per source, memory and CPU.
+
+    Every field is best effort: what the host or container does not expose
+    comes back ``null``. The numbers are memoised for about 30 seconds.
+    Answers 404 while the ``admin_server_resources`` switch is off.
+    """
+    from app.switches import switch_value
+
+    if not switch_value("admin_server_resources"):
+        raise HTTPException(status_code=404)
+    return await asyncio.to_thread(collect_resources)
 
 
 @router.get("/signals", response_model=DashboardSignalsResponse)

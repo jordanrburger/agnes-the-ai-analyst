@@ -1414,6 +1414,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/contributed-skills": "exempt:ui_support",
     # -- app.api.admin_dashboard --
     "GET /api/admin/dashboard/overview": "exempt:ui_support",
+    "GET /api/admin/dashboard/resources": "exempt:health",
     "GET /api/admin/dashboard/signals": "exempt:ui_support",
     # -- app.api.admin_datasource_secrets --
     "GET /api/admin/datasource-secrets": "datasource.secret.read",

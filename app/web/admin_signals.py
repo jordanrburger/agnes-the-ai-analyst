@@ -670,6 +670,27 @@ def _resolve_memory_check_budget() -> Optional[Signal]:
     return Signal(count=waiting, href="/admin/improvement/health", blurb=blurb)
 
 
+def _resolve_data_disk_low() -> Optional[Signal]:
+    from app.services.server_resources import collect_disk
+    from app.switches import switch_value
+
+    if not switch_value("admin_server_resources"):
+        return None
+    disk = collect_disk()
+    data = disk["data"]
+    if disk["status"] != "critical" or data is None:
+        return None
+    free_pct = f"{data['free_ratio'] * 100:.1f}%"
+    return Signal(
+        count=1,
+        href="/admin/tables",
+        blurb=(
+            f"only {free_pct} of the data disk is free. Ask whoever runs Agnes to grow the data disk, "
+            "or unregister tables you no longer need."
+        ),
+    )
+
+
 ADMIN_SIGNALS: list[SignalSpec] = [
     # --- Needs you ---------------------------------------------------------
     SignalSpec(
@@ -783,6 +804,13 @@ ADMIN_SIGNALS: list[SignalSpec] = [
         zone=ZONE_NEEDS_FIXING,
         severity="error",
         resolve=_resolve_vault_key_missing,
+    ),
+    SignalSpec(
+        key="data_disk_low",
+        title="Data disk almost full",
+        zone=ZONE_NEEDS_FIXING,
+        severity="error",
+        resolve=_resolve_data_disk_low,
     ),
     SignalSpec(
         key="sources_without_credential",

@@ -6670,6 +6670,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "a non-admin's preview or snapshot of a policied live table, as before."
             ),
         },
+        "admin_server_resources": {
+            "kind": "bool",
+            "default": _flag_default("features", "admin_server_resources", False),
+            "hint": (
+                "Show server resources to admins: the data disk, the size of the synced extracts, memory and CPU "
+                "on the /admin dashboard, in `agnes admin resources` and `agnes diagnose`, and a Needs fixing "
+                "row when the data disk is under 5% free. OFF by default: none of these exist."
+            ),
+        },
         "inprocess_llm_runtime_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "inprocess_llm_runtime_enabled", False),

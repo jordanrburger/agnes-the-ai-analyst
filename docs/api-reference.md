@@ -1562,6 +1562,20 @@ With super admin mode on, `facets`, `kpis` and `views` need Audit log access (`4
   state. A signal whose resolver raised comes back with `failed: true` so a
   broken check never reads as all-clear. Admin-only.
 
+- /api/admin/dashboard/resources
+
+  Server resources of the instance for the `/admin` dashboard's "Server
+  resources" card and `agnes admin resources`: the data disk (`disk.data`,
+  and `disk.state` when the state directory is on another filesystem) with
+  total, used and free bytes, the free ratio and a `status` (`ok`, `warning`
+  under 10% free, `critical` under 5%); the size of the synced parquet files
+  per source and in total (`extracts`); memory from `/proc/meminfo` plus the
+  container limit and usage from cgroup (`memory`); and logical CPU count,
+  container CPU quota and the 1, 5 and 15 minute load average (`cpu`). Every
+  field is best effort and comes back `null` when the host or container does
+  not expose it. Memoised in process for about 30 seconds. Answers 404 while
+  the `admin_server_resources` switch is off. Admin-only.
+
 ### `/api/admin/reports` — Marketplace usage digest (admin)
 
 - /api/admin/reports/marketplace-digest

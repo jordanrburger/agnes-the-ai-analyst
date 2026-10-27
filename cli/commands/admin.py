@@ -38,6 +38,7 @@ from cli.commands.admin_process import admin_process_app
 from cli.commands.admin_ops_export import admin_ops_export_app
 from cli.commands.admin_product_events import admin_product_events_app
 from cli.commands.admin_push import admin_push_secret_app
+from cli.commands.admin_resources import resources as admin_resources
 from cli.commands.admin_semantic import admin_semantic_app
 from cli.commands.admin_service_account import service_account_app as admin_service_account_app
 from cli.commands.admin_session_analysis import session_analysis_app
@@ -101,6 +102,11 @@ admin_app.command(
     help="Ask a natural-language question about telemetry.",
     rich_help_panel=_SECTION_MONITORING,
 )(admin_ask)
+admin_app.command(
+    "resources",
+    help="Show the data disk, synced extracts size, memory and CPU of the server.",
+    rich_help_panel=_SECTION_MONITORING,
+)(admin_resources)
 admin_app.add_typer(admin_metrics_app, name="metrics", rich_help_panel=_SECTION_DATA)
 admin_app.add_typer(
     admin_sessions_app,

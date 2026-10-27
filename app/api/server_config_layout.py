@@ -3153,6 +3153,15 @@ FIELDS: dict[str, _Field] = {
         "Databricks table instead of refusing it, and a snapshot estimate prices the filtered statement.",
         "control": "toggle",
     },
+    "features.admin_server_resources": {
+        "label": "Show server resources to admins",
+        "area": "server",
+        "group": "Server",
+        "tier": "advanced",
+        "help": "The data disk, the size of the synced extracts, memory and CPU on the admin dashboard, in "
+        "`agnes admin resources` and `agnes diagnose`, and a Needs fixing row when the data disk is under 5% free.",
+        "control": "toggle",
+    },
     "access_policies.max_bytes_per_auto_snapshot": {
         "label": "Auto-snapshot size cap",
         "area": "access",

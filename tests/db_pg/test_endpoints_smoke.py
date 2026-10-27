@@ -3252,6 +3252,31 @@ class TestAdminDashboardSmoke:
         assert body["setup"]["total"] == len(body["setup"]["steps"])
         assert seeded_app_both["client"].get("/api/admin/dashboard/overview").status_code in (401, 403)
 
+    def test_resources_gated_by_switch_and_shaped(self, seeded_app_both, monkeypatch):
+        from app import switches
+        from app.services.server_resources import invalidate_cache
+
+        client = seeded_app_both["client"]
+        headers = _admin_headers(seeded_app_both)
+        assert client.get("/api/admin/dashboard/resources", headers=headers).status_code == 404
+        assert client.get("/api/admin/dashboard/overview", headers=headers).json()["server_resources"] is False
+
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "admin_server_resources" or real(name))
+        invalidate_cache()
+        r = client.get("/api/admin/dashboard/resources", headers=headers)
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert set(body) == {"disk", "extracts", "memory", "cpu"}
+        assert body["disk"]["data"]["total_bytes"] > 0
+        assert body["disk"]["status"] in ("ok", "warning", "critical")
+        assert isinstance(body["extracts"]["sources"], list)
+        assert set(body["cpu"]) == {"logical_count", "quota_cores", "load_1m", "load_5m", "load_15m"}
+        assert client.get("/api/admin/dashboard/overview", headers=headers).json()["server_resources"] is True
+        assert client.get("/api/admin/dashboard/resources").status_code in (401, 403)
+        invalidate_cache()
+
+
 
 # ---------------------------------------------------------------------------
 # Reports (marketplace usage digest)
