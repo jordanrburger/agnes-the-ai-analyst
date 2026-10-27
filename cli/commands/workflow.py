@@ -263,7 +263,7 @@ def workflow_update(
     _issues("warning", body["warnings"])
 
 
-@workflow_app.command("approvals")
+@workflow_app.command("approvals", rich_help_panel="Run and own")
 def workflow_approvals(as_json: bool = typer.Option(False, "--json"), limit: int = typer.Option(100, "--limit")):
     """List the workflow actions waiting for your approval.
 
