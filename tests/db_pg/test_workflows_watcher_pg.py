@@ -502,8 +502,7 @@ def test_no_item_is_lost_to_the_inbox_body_limit(svc, pg_engine, model, monkeypa
     assert watcher.run_watch_job({"owner_user_id": OWNER}) == {"items": 5, "notified": 3}
     bodies = [n["body"] for n in _inbox(pg_engine, OWNER)]
     assert all(len(b) <= INBOX_BODY_MAX for b in bodies)
-    assert sum(len(b.split("\n")) for b in bodies) == 5
-    assert all("failed." in line for b in bodies for line in b.split("\n"))
+    assert sum(b.count("Watch demo failed.") for b in bodies) == 5
 
 
 def test_an_inactive_owner_does_not_hide_the_failure_from_an_active_deputy(svc, pg_engine, model):
