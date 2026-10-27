@@ -279,7 +279,7 @@ def test_a_genuine_dmarc_pass_is_accepted(auth):
         (None, f"<old@x.invalid>{MESSAGE_ID}"),
         (f"{MESSAGE_ID}(a comment)", None),
         (f"(note) {MESSAGE_ID}", None),
-        (None, f"<old@x.invalid>\r\n {MESSAGE_ID}"),
+        (None, f"<old@x.invalid> \t {MESSAGE_ID}"),
     ],
 )
 def test_message_ids_are_parsed_per_rfc_5322(in_reply_to, references):

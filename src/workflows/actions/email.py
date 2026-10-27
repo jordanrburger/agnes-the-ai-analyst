@@ -108,6 +108,30 @@ def instance_label() -> str:
         return ""
 
 
+def persist_send_record(ctx: StepContext, record: dict[str, Any]) -> None:
+    from src.repositories import workflow_engine_repo
+
+    repo = workflow_engine_repo()
+    try:
+        current = repo.get_step(ctx.step_run_id)
+        saved = (
+            repo.update_step(
+                ctx.root_run_id,
+                ctx.step_run_id,
+                fence=None,
+                decision={**((current or {}).get("decision") or {}), "send_record": record},
+            )
+            if current is not None
+            else None
+        )
+    except Exception as exc:
+        raise ActionBlocked(
+            f"the send record could not be saved ({type(exc).__name__}), so nothing was sent", code="record_failed"
+        ) from exc
+    if saved is None:
+        raise ActionBlocked("the send record could not be saved, so nothing was sent", code="record_failed")
+
+
 class EmailSend:
     def plan(self, ctx: StepContext) -> EffectPlan:
         from app.auth._common import smtp_configured, smtp_from_address
@@ -138,12 +162,11 @@ class EmailSend:
         if len(body) > MAX_BODY_CHARS or _BODY_FORBIDDEN.search(body):
             raise ActionRefused("the body is too long or holds control characters", code="invalid_input")
         sender = sender_of(ctx)
+        problem = rm.routing_problem()
         reply_address = rm.reply_address(rm.reply_token(ctx.root_run_id, ctx.invocation_key))
-        if rm.reply_address_template() and reply_address is None:
-            raise ActionBlocked(
-                "workflows.email_reply_address_template must contain {token} and form a valid address",
-                code="reply_template_invalid",
-            )
+        if problem is not None or reply_address is None:
+            raise ActionBlocked(problem or "no reply address could be made", code="reply_not_configured")
+        secret = rm.load_secret()
         instance = instance_label()
         from_address = smtp_from_address()
         if not mail_send.valid_address(from_address):
@@ -156,11 +179,10 @@ class EmailSend:
             "subject": subject.strip(),
             "body": body,
             "sender": sender["email"],
-            "reply_to": [sender["email"], *([reply_address] if reply_address else [])],
-            "reply_address": reply_address or "",
-            "footer": FOOTER.format(instance=instance or "Agnes", name=sender["name"] or sender["email"])
-            if reply_address
-            else "",
+            "reply_to": [sender["email"], reply_address],
+            "reply_address": reply_address,
+            "mailbox": secret.identity if secret else "",
+            "footer": FOOTER.format(instance=instance or "Agnes", name=sender["name"] or sender["email"]),
             "from_display": mail_send.display_name(sender["name"] or sender["email"], instance),
             "from_address": from_address,
             "message_id": mail_send.message_id_for(ctx.root_run_id, ctx.invocation_key, from_address),
@@ -173,7 +195,7 @@ class EmailSend:
             recovery_output={
                 "ref": known,
                 "message_id": known,
-                "reply_address": reply_address or "",
+                "reply_address": reply_address,
                 "recipients": recipients,
             },
         )
@@ -214,7 +236,7 @@ class EmailSend:
                 cc=content["cc"],
                 subject=content["subject"],
                 body=content["body"],
-                footer=content.get("footer", ""),
+                footer=content["footer"],
                 message_id=message_id,
                 workflow_id=ctx.artifact_id,
             )
@@ -228,20 +250,28 @@ class EmailSend:
                 return exc.message or "authority changed"
             return None
 
-        secret = rm.load_secret()
+        recipients = [*content["to"], *content["cc"]]
         known = {
             "ref": message_id,
             "message_id": message_id,
-            "reply_address": content.get("reply_address", ""),
-            "mailbox": secret.identity if secret else "",
-            "recipients": [*content["to"], *content["cc"]],
-            "send_started_at": datetime.now(UTC).isoformat(),
+            "reply_address": content["reply_address"],
+            "recipients": recipients,
         }
+        persist_send_record(
+            ctx,
+            {
+                "message_id": message_id,
+                "reply_address": content["reply_address"],
+                "mailbox": content["mailbox"],
+                "recipients": recipients,
+                "send_started_at": datetime.now(UTC).isoformat(),
+            },
+        )
         try:
             outcome = mail_send.deliver(
                 message,
                 envelope_from=content["from_address"],
-                recipients=[*content["to"], *content["cc"]],
+                recipients=recipients,
                 before_data=still_allowed,
             )
         except Exception as exc:  # noqa: BLE001
@@ -287,17 +317,23 @@ def resolve_send(
     if len(matches) != 1:
         raise ActionRefused("the send step has not run in this workflow run", code="send_not_found")
     row = matches[0]
-    if row["state"] != "succeeded" or not isinstance(row.get("output"), Mapping):
+    output = row.get("output")
+    if row["state"] != "succeeded" or not isinstance(output, Mapping):
         raise ActionRefused("only a send the relay accepted can have its replies read", code="send_not_accepted")
-    if digest_of(rendered) != digest_of(dict(row["output"])):
+    if digest_of(rendered) != digest_of(dict(output)):
         raise ActionRefused("send is not the recorded output of that send step", code="send_mismatch")
+    decision = row.get("decision") or {}
+    if output.get("simulated") is True and decision.get("simulated") is True:
+        if mode != "test":
+            raise ActionRefused("a simulated send has no replies to read", code="send_simulated")
+        return rm.SendRecord(str(output.get("message_id") or ""), "", "", (), rm.EPOCH, True)
+    stored = decision.get("send_record")
+    if not isinstance(stored, Mapping) or stored.get("message_id") != output.get("message_id"):
+        raise ActionRefused("this send has no durable record of its own", code="send_unrecorded")
     try:
-        record = rm.SendRecord.from_output(dict(row["output"]))
+        return rm.SendRecord.from_record(dict(stored))
     except ValueError as exc:
         raise ActionRefused(str(exc), code="send_unreadable") from exc
-    if record.simulated and mode != "test":
-        raise ActionRefused("a simulated send has no replies to read", code="send_simulated")
-    return record
 
 
 def load_step_rows(ctx: StepContext) -> list[dict[str, Any]]:
@@ -307,10 +343,7 @@ def load_step_rows(ctx: StepContext) -> list[dict[str, Any]]:
 
 
 class EmailFindReplies:
-    def plan(self, ctx: StepContext) -> EffectPlan:
-        require_switch()
-        require_email_switch()
-        contract = contract_for(ctx)
+    def _resolve(self, ctx: StepContext) -> tuple[rm.SendRecord, Any]:
         rendered = rendered_input(ctx)
         unknown = sorted(set(rendered) - {"send"})
         if unknown:
@@ -329,8 +362,18 @@ class EmailFindReplies:
             rendered=rendered.get("send"),
             mode=ctx.mode,
         )
+        return record, rendered["send"]
+
+    def record_for(self, ctx: StepContext, plan: EffectPlan) -> rm.SendRecord:
+        return self._resolve(ctx)[0]
+
+    def plan(self, ctx: StepContext) -> EffectPlan:
+        require_switch()
+        require_email_switch()
+        contract = contract_for(ctx)
+        record, send = self._resolve(ctx)
         destination = {"reply_address": record.reply_address, "mailbox": record.mailbox}
-        return build_plan(ctx, contract, content={"send": dict(rendered["send"])}, destination=destination)
+        return build_plan(ctx, contract, content={"send": dict(send)}, destination=destination)
 
     def authorize(self, plan: EffectPlan, ctx: StepContext) -> Any:
         from src.workflows.actions.common import authorize_resources
@@ -350,15 +393,12 @@ class EmailFindReplies:
             ):
                 raise ActionBlocked("the action changed between planning and sending", code="plan_changed")
             reauthorize(plan, ctx, self.authorize(plan, ctx))
+            record = self.record_for(ctx, plan)
         except ActionBlocked:
             raise
         except ActionRefused as exc:
             return SendResult("rejected", error=exc.message)
-        try:
-            record = rm.SendRecord.from_output(dict(plan.payload["input"]["send"]))
-        except ValueError as exc:
-            return SendResult("rejected", error=str(exc))
-        if record.simulated and ctx.mode == "test":
+        if record.simulated:
             empty = {"replies": [], "excluded": {}, "complete": True, "has_more": False}
             return SendResult("accepted", output=empty, response_digest=digest_of(empty))
         secret = rm.load_secret()

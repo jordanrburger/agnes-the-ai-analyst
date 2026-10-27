@@ -50,7 +50,9 @@ def finish_step_in(
 ) -> bool:
     result = conn.execute(
         sa.text(
-            "UPDATE workflow_step_runs SET state = :state, decision = CAST(:decision AS jsonb), "
+            "UPDATE workflow_step_runs SET state = :state, decision = CASE WHEN jsonb_exists(decision, 'send_record') "
+            "THEN COALESCE(CAST(:decision AS jsonb), '{}'::jsonb) || jsonb_build_object('send_record', "
+            "decision -> 'send_record') ELSE CAST(:decision AS jsonb) END, "
             "output = CAST(:output AS jsonb), output_digest = :digest, finished_at = CURRENT_TIMESTAMP, "
             "started_at = COALESCE(started_at, CURRENT_TIMESTAMP) WHERE id = :id AND finished_at IS NULL"
         ),
@@ -724,7 +726,9 @@ class WorkflowEnginePgRepository:
                             "ELSE workflow_watch_items.created_at END, "
                             "generation = workflow_watch_items.generation + CASE WHEN {changed} THEN 1 ELSE 0 END, "
                             "last_seen_at = CURRENT_TIMESTAMP, seen_error = EXCLUDED.seen_error"
-                        ).replace("{reopen}", REOPEN_WATCH_ITEM).replace("{changed}", CHANGED_WATCH_ITEM)
+                        )
+                        .replace("{reopen}", REOPEN_WATCH_ITEM)
+                        .replace("{changed}", CHANGED_WATCH_ITEM)
                     ),
                     {"id": run_id, "outcome": to_state},
                 )

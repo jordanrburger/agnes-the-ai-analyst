@@ -608,6 +608,13 @@ def _email_checks(
             run.ok("mail_relay_configured", "the instance has a mail relay")
         else:
             run.red("mail_not_configured", "the instance has no mail relay configured, so no email can be sent")
+        from src.workflows import reply_mailbox as routing
+
+        problem = routing.routing_problem()
+        if problem:
+            run.red("replies_template_invalid", problem)
+        else:
+            run.ok("replies_template_set", "every email carries a reply address that the reply mailbox can search")
     disclosure = getattr(validated, "disclosure", None) or {"acknowledgements_required": [], "blocked": []}
     email = si.sender_email(definition)
     user = rights.user_by_email(email) if email else None
@@ -628,7 +635,8 @@ def _email_checks(
             run.red(
                 "sender_consent_missing",
                 f"{email} has not agreed to send to {recipients}; with the consent the sender confirms workflow "
-                f"version {report.version_number}, the email action {req.contract_fingerprint} and the digest "
+                f"version {report.version_number}, the email action {req.contract_fingerprint}, that replies are "
+                f"received and processed by Agnes at {req.reply_domain or 'no reply domain'} and the digest "
                 f"{req.disclosure_digest} of the data that can reach the email",
                 subject=email,
             )
@@ -642,11 +650,9 @@ def _email_checks(
 def _reply_mailbox_checks(run: _Run, probe: bool) -> None:
     from src.workflows import reply_mailbox as rm
 
-    if rm.reply_address("a" * rm.TOKEN_CHARS) is None:
-        run.red(
-            "replies_template_invalid",
-            "workflows.email_reply_address_template must be set and contain {token}",
-        )
+    problem = rm.routing_problem()
+    if problem:
+        run.red("replies_template_invalid", problem)
     else:
         run.ok("replies_template_set", "replies are received at the configured reply address")
     if not rm.trusted_authserv_id():

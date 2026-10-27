@@ -5,6 +5,7 @@ import hashlib
 import os
 import re
 import smtplib
+import ssl
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -114,7 +115,7 @@ def deliver(
         phase = "session"
         smtp.ehlo()
         if os.environ.get("SMTP_USE_TLS", "true").lower() == "true":
-            smtp.starttls()
+            smtp.starttls(context=ssl.create_default_context())
             smtp.ehlo()
         user = os.environ.get("SMTP_USER")
         if user:

@@ -70,7 +70,12 @@ def disclosure_sources(definition: dict[str, Any], disclosure: dict[str, Any]) -
 
 
 def disclosure_digest(definition: dict[str, Any], disclosure: dict[str, Any]) -> str:
-    return _digest(disclosure_sources(definition, disclosure))
+    return _digest(
+        {
+            "sources": disclosure_sources(definition, disclosure),
+            "replies_received_at": reply_mailbox.reply_domain(),
+        }
+    )
 
 
 def requirement(definition: dict[str, Any], disclosure: dict[str, Any]) -> SenderRequirement | None:
@@ -139,9 +144,7 @@ def pin_for(req: SenderRequirement, row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def candidate_requirements(
-    artifact_id: str, owner_user_id: str
-) -> list[tuple[int, dict[str, Any], SenderRequirement]]:
+def candidate_requirements(artifact_id: str, owner_user_id: str) -> list[tuple[int, dict[str, Any], SenderRequirement]]:
     from src.repositories import workflow_activations_repo, workflows_repo
     from src.workflows import service
 

@@ -14,6 +14,11 @@ consent_app = typer.Typer(
 deputy_app = typer.Typer(help="Name, list and remove a workflow's deputies.", no_args_is_help=True)
 workflow_app.add_typer(consent_app, name="consent", rich_help_panel="People")
 workflow_app.add_typer(deputy_app, name="deputy", rich_help_panel="People")
+reply_mailbox_app = typer.Typer(
+    help="Set, check and clear the mailbox that receives replies to workflow emails.", no_args_is_help=True
+)
+workflow_app.add_typer(reply_mailbox_app, name="reply-mailbox", rich_help_panel="Admin")
+_MAILBOX_URL = "/api/admin/workflows/reply-mailbox"
 
 _WORKFLOW = typer.Argument(
     ..., metavar="WORKFLOW", callback=_resolve, help="The workflow's artifact id, share id, or link."
@@ -295,3 +300,57 @@ def deputy_remove(
     if resp.status_code != 204:
         _fail(resp)
     typer.echo("Removed.")
+
+
+def _read_mailbox_password() -> str:
+    import sys
+
+    if sys.stdin.isatty():
+        return typer.prompt("Mailbox password", hide_input=True)
+    return sys.stdin.readline().rstrip("\n")
+
+
+@reply_mailbox_app.command("set")
+def reply_mailbox_set(
+    host: str = typer.Option(..., "--host", help="The IMAP server's host name."),
+    username: str = typer.Option(..., "--username", help="The mailbox login name."),
+    port: int = typer.Option(993, "--port", min=1, max=65535, help="The IMAP port, over TLS."),
+    folder: str = typer.Option("INBOX", "--folder", help="The folder replies arrive in."),
+):
+    """Store the reply mailbox settings (admin).
+
+    The password is read from a hidden prompt, or one line of stdin when piped, never from an argument.
+    """
+    password = _read_mailbox_password()
+    if not password:
+        typer.echo("Error: no password provided", err=True)
+        raise typer.Exit(2)
+    resp = api_put(
+        _MAILBOX_URL,
+        json={"host": host, "port": port, "username": username, "password": password, "folder": folder},
+    )
+    if resp.status_code != 204:
+        _fail(resp)
+    typer.echo("Reply mailbox settings stored.")
+
+
+@reply_mailbox_app.command("check")
+def reply_mailbox_check():
+    """Show whether the reply mailbox settings are set (admin).
+
+    Server-only: the settings are a vault secret and are never returned, only their presence.
+    """
+    resp = api_get(_MAILBOX_URL)
+    if resp.status_code != 200:
+        _fail(resp)
+    typer.echo(f"has_value={resp.json().get('has_value')}")
+    typer.echo("source: server")
+
+
+@reply_mailbox_app.command("clear")
+def reply_mailbox_clear():
+    """Remove the reply mailbox settings (admin)."""
+    resp = api_delete(_MAILBOX_URL)
+    if resp.status_code != 204:
+        _fail(resp)
+    typer.echo("Reply mailbox settings removed.")

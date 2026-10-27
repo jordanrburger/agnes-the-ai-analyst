@@ -178,10 +178,11 @@ Things to know:
 - Reply-To with two addresses is best effort. Some mail clients keep only one of them, so a reply may go only to the sender's own mailbox, where the workflow cannot see it.
 - Forwarding an email forwards its reply address; the token is not proof of who answered.
 - There is no waiting step yet. Reading replies is one read that may find nothing; to wait for an answer, put a person step or a later scheduled run before the read.
-- A send whose outcome is unknown cannot be read until a person settles it as accepted. Test runs never send and never read the mailbox.
+- A send whose outcome is unknown cannot be read until a person settles it as accepted. Test runs never send and never read the mailbox, and only a send made in the same run can be read, so wait inside the run before reading.
+- Without a reply address template, workflow emails are not sent at all: every email carries its own reply address.
 - {{ brand }} only reads the mailbox (nothing is flagged, moved or deleted). How long messages stay there is up to your administrator, and reply text copied into a run follows run output retention.
 
-An administrator turns this on with the settings `workflows.email_reply_address_template` (an address containing `{token}`, for example `agnes-replies+{token}@example.com`, delivered to the mailbox; the plus-address delivery needs a manual check) and `workflows.email_trusted_authserv_id`, and sets the mailbox login with `PUT /api/admin/workflows/reply-mailbox`. Readiness shows what is missing.
+An administrator turns this on with the settings `workflows.email_reply_address_template` (an address containing `{token}`, for example `agnes-replies+{token}@example.com`, delivered to the mailbox; the plus-address delivery needs a manual check) and `workflows.email_trusted_authserv_id`, and sets the mailbox login with `agnes workflow reply-mailbox set` (`check` and `clear` too; the password is read from a prompt, never from the command line). Readiness shows what is missing.
 
 ## Deputies and handover
 

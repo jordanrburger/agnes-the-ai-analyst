@@ -1,18 +1,21 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import contextlib
 import hashlib
 import hmac
 import imaplib
+import itertools
 import json
+import quopri
 import re
 import ssl
 import time
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from email import policy
-from email.parser import BytesHeaderParser, BytesParser
+from email.parser import BytesHeaderParser
 from email.utils import getaddresses
 from typing import Any, Protocol
 
@@ -27,8 +30,9 @@ MAX_REPLIES = 10
 MAX_REPLY_TEXT_BYTES = 8 * 1024
 MAX_TOTAL_TEXT_BYTES = 64 * 1024
 MAX_HEADER_BYTES = 64 * 1024
-MAX_FETCH_BYTES = 128 * 1024
 MAX_PARTS = 50
+MAX_DEPTH = 8
+MAX_STRUCTURE_BYTES = 64 * 1024
 MAX_SUBJECT_CHARS = 300
 SKEW = timedelta(minutes=5)
 SEARCH_LOOKBACK = timedelta(days=1)
@@ -36,10 +40,13 @@ READ_DEADLINE_SECONDS = 25.0
 IMAP_TIMEOUT_SECONDS = 20
 
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-_INTERNALDATE = re.compile(r'INTERNALDATE "(\d{1,2})-([A-Za-z]{3})-(\d{4}) (\d{2}):(\d{2}):(\d{2}) ([+-]\d{4})"')
+_INTERNALDATE = re.compile(r'INTERNALDATE "\s*(\d{1,2})-([A-Za-z]{3})-(\d{4}) (\d{2}):(\d{2}):(\d{2}) ([+-]\d{4})"')
 _FOLDER = re.compile(r"^[A-Za-z0-9 ._/\-]{1,100}$")
 _SEARCH_VALUE = re.compile(r"^[A-Za-z0-9._%+\-@]+$")
-_DMARC_PASS = re.compile(r"\bdmarc\s*=\s*pass\b", re.IGNORECASE)
+_QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
+_COMMENT = re.compile(r"\([^()]*\)")
+_RESULT = re.compile(r"^([A-Za-z0-9._\-]+)(?:/\d+)?\s*=\s*([A-Za-z]+)(?:\s|$)")
+_MSG_ID = re.compile(r"<[^<>\s]+>")
 _AUTOMATIC_PRECEDENCE = {"bulk", "auto_reply", "junk"}
 _AUTOMATIC_SENDERS = {"mailer-daemon", "postmaster"}
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -116,7 +123,18 @@ def reply_address(token: str) -> str | None:
     if TOKEN_PLACEHOLDER not in template:
         return None
     address = template.replace(TOKEN_PLACEHOLDER, token).strip().lower()
-    return address if mail_send.valid_address(address) else None
+    return address if mail_send.valid_address(address) and _SEARCH_VALUE.match(address) else None
+
+
+def routing_problem() -> str | None:
+    template = reply_address_template()
+    if not template:
+        return "workflows.email_reply_address_template is not set"
+    if TOKEN_PLACEHOLDER not in template:
+        return "workflows.email_reply_address_template must contain {token}"
+    if reply_address("a" * TOKEN_CHARS) is None:
+        return "workflows.email_reply_address_template does not form an address the reply mailbox can search"
+    return None
 
 
 def reply_domain() -> str:
@@ -136,24 +154,21 @@ class SendRecord:
     simulated: bool = False
 
     @staticmethod
-    def from_output(output: dict[str, Any]) -> SendRecord:
-        if output.get("simulated") is True:
-            return SendRecord(str(output.get("message_id") or ""), "", "", (), EPOCH, True)
+    def from_record(record: dict[str, Any]) -> SendRecord:
         try:
-            started = datetime.fromisoformat(str(output["send_started_at"]))
-            recipients = tuple(str(a).strip().lower() for a in output["recipients"])
-            record = SendRecord(
-                str(output["message_id"]),
-                str(output["reply_address"]).strip().lower(),
-                str(output["mailbox"]),
-                recipients,
+            started = datetime.fromisoformat(str(record["send_started_at"]))
+            built = SendRecord(
+                str(record["message_id"]),
+                str(record["reply_address"]).strip().lower(),
+                str(record["mailbox"]),
+                tuple(str(a).strip().lower() for a in record["recipients"]),
                 started if started.tzinfo else started.replace(tzinfo=UTC),
             )
         except (KeyError, TypeError, ValueError) as exc:
-            raise ValueError("the send carries no reply address or mailbox, so its replies cannot be read") from exc
-        if not record.message_id or not record.reply_address or not record.mailbox or not record.recipients:
-            raise ValueError("the send carries no reply address or mailbox, so its replies cannot be read")
-        return record
+            raise ValueError("the send has no durable record, so its replies cannot be read") from exc
+        if not built.message_id or not built.reply_address or not built.mailbox or not built.recipients:
+            raise ValueError("the send has no durable record, so its replies cannot be read")
+        return built
 
 
 def require_same_mailbox(record: SendRecord, secret: MailboxSecret) -> None:
@@ -165,6 +180,7 @@ def require_same_mailbox(record: SendRecord, secret: MailboxSecret) -> None:
 class RawHeaders:
     headers: bytes
     internaldate: datetime | None
+    oversized: bool = False
 
 
 @dataclass(frozen=True)
@@ -239,46 +255,183 @@ class ImapMailbox:
         return sorted(int(x) for x in found if x.isdigit())
 
     def fetch_headers(self, uid: int) -> RawHeaders:
-        typ, data = self.connection.uid("FETCH", str(uid), "(INTERNALDATE BODY.PEEK[HEADER])")
+        typ, data = self.connection.uid(
+            "FETCH", str(uid), f"(INTERNALDATE BODY.PEEK[HEADER]<0.{MAX_HEADER_BYTES + 1}>)"
+        )
         if typ != "OK":
             raise MailboxError("the mailbox fetch failed")
         meta, body = _literal(data)
-        return RawHeaders(body[:MAX_HEADER_BYTES], _parse_internaldate(meta))
+        return RawHeaders(body[:MAX_HEADER_BYTES], _parse_internaldate(meta), len(body) > MAX_HEADER_BYTES)
 
-    def fetch_text(self, uid: int, limit: int) -> TextResult:
-        typ, data = self.connection.uid("FETCH", str(uid), f"(BODY.PEEK[]<0.{MAX_FETCH_BYTES}>)")
+    def _structure(self, uid: int) -> list[Any]:
+        typ, data = self.connection.uid("FETCH", str(uid), "(BODYSTRUCTURE)")
         if typ != "OK":
             raise MailboxError("the mailbox fetch failed")
-        _meta, body = _literal(data)
-        cut = len(body) > MAX_FETCH_BYTES
-        message = BytesParser(policy=policy.default).parsebytes(body[:MAX_FETCH_BYTES])
-        plain: str | None = None
-        has_html = False
-        for index, part in enumerate(message.walk()):
-            if index >= MAX_PARTS:
-                cut = True
-                break
-            if part.is_multipart() or part.get_content_disposition() == "attachment":
-                continue
-            kind = part.get_content_type()
-            if kind == "text/plain" and plain is None:
-                try:
-                    plain = part.get_content()
-                except (LookupError, ValueError, UnicodeError):
-                    payload = part.get_payload(decode=True)
-                    plain = (payload if isinstance(payload, bytes) else b"").decode("utf-8", "replace")
-            elif kind == "text/html":
-                has_html = True
-        if plain is None:
-            return TextResult("", cut, has_html)
-        encoded = plain.encode("utf-8")
+        chunks: list[str] = []
+        for item in data:
+            if isinstance(item, tuple):
+                literal = item[1].decode("latin-1").replace("\\", "\\\\").replace('"', '\\"')
+                chunks.append(item[0].decode("latin-1") + f'"{literal}"')
+            elif isinstance(item, bytes):
+                chunks.append(item.decode("latin-1"))
+        joined = "".join(chunks)
+        marker = joined.find("BODYSTRUCTURE")
+        if marker < 0 or len(joined) > MAX_STRUCTURE_BYTES:
+            raise MailboxError("the message structure could not be read")
+        return parse_structure(joined[marker + len("BODYSTRUCTURE") :])
+
+    def fetch_text(self, uid: int, limit: int) -> TextResult:
+        choice = pick_text_part(self._structure(uid))
+        if choice.section is None:
+            return TextResult("", choice.overflow, choice.html_only)
+        want = limit * 4 + 64
+        typ, data = self.connection.uid("FETCH", str(uid), f"(BODY.PEEK[{choice.section}]<0.{want}>)")
+        if typ != "OK":
+            raise MailboxError("the mailbox fetch failed")
+        _meta, blob = _literal(data)
+        blob = blob[:want]
+        raw = decode_transfer(blob, choice.encoding)
+        try:
+            text = raw.decode(choice.charset, "replace")
+        except LookupError:
+            text = raw.decode("utf-8", "replace")
+        encoded = text.encode("utf-8")
+        truncated = choice.size > len(blob) or len(encoded) > limit
         if len(encoded) > limit:
-            return TextResult(encoded[:limit].decode("utf-8", "ignore"), True, False)
-        return TextResult(plain, cut, False)
+            text = encoded[:limit].decode("utf-8", "ignore")
+        return TextResult(text, truncated, False)
 
     def close(self) -> None:
         with contextlib.suppress(imaplib.IMAP4.error, OSError):
             self.connection.logout()
+
+
+def _tokenize(text: str) -> list[Any]:
+    tokens: list[Any] = []
+    index = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char in "() ":
+            if char != " ":
+                tokens.append(char)
+            index += 1
+        elif char == '"':
+            index += 1
+            out: list[str] = []
+            while index < length and text[index] != '"':
+                if text[index] == "\\" and index + 1 < length:
+                    index += 1
+                out.append(text[index])
+                index += 1
+            index += 1
+            tokens.append(("s", "".join(out)))
+        else:
+            start = index
+            while index < length and text[index] not in '() "':
+                index += 1
+            atom = text[start:index]
+            tokens.append(("n", None if atom.upper() == "NIL" else int(atom) if atom.isdigit() else atom))
+    return tokens
+
+
+def parse_structure(text: str) -> list[Any]:
+    stack: list[list[Any]] = []
+    root: list[Any] | None = None
+    for token in _tokenize(text):
+        if token == "(":
+            stack.append([])
+        elif token == ")":
+            if not stack:
+                raise MailboxError("the message structure is malformed")
+            done = stack.pop()
+            if stack:
+                stack[-1].append(done)
+            else:
+                root = done
+                break
+        elif stack:
+            stack[-1].append(token[1])
+    if root is None:
+        raise MailboxError("the message structure is malformed")
+    return root
+
+
+@dataclass(frozen=True)
+class TextChoice:
+    section: str | None
+    encoding: str = "7bit"
+    charset: str = "utf-8"
+    size: int = 0
+    html_only: bool = False
+    overflow: bool = False
+
+
+def _params(value: Any) -> dict[str, str]:
+    found: dict[str, str] = {}
+    if isinstance(value, list):
+        for key, val in zip(value[0::2], value[1::2], strict=False):
+            if isinstance(key, str) and isinstance(val, str):
+                found[key.lower()] = val
+    return found
+
+
+def pick_text_part(structure: list[Any]) -> TextChoice:
+    state = {"count": 0, "html": False, "overflow": False}
+    result: list[TextChoice] = []
+
+    def visit(node: list[Any], section: str, depth: int) -> None:
+        if result or state["overflow"]:
+            return
+        state["count"] += 1
+        if state["count"] > MAX_PARTS or depth > MAX_DEPTH:
+            state["overflow"] = True
+            return
+        if node and isinstance(node[0], list):
+            children = list(itertools.takewhile(lambda child: isinstance(child, list), node))
+            for number, child in enumerate(children, start=1):
+                visit(child, f"{section}.{number}" if section else str(number), depth + 1)
+            return
+        kind = str(node[0] or "").lower() if node else ""
+        sub = str(node[1] or "").lower() if len(node) > 1 else ""
+        if kind != "text":
+            return
+        disposition = node[9] if len(node) > 9 else None
+        if isinstance(disposition, list) and disposition and str(disposition[0] or "").lower() == "attachment":
+            return
+        if sub == "html":
+            state["html"] = True
+            return
+        if sub != "plain":
+            return
+        params = _params(node[2] if len(node) > 2 else None)
+        size = node[6] if len(node) > 6 and isinstance(node[6], int) else 0
+        result.append(
+            TextChoice(
+                section or "1",
+                str(node[5] or "7bit").lower() if len(node) > 5 else "7bit",
+                params.get("charset", "utf-8"),
+                size,
+            )
+        )
+
+    visit(structure, "", 0)
+    if result:
+        return result[0]
+    return TextChoice(None, html_only=bool(state["html"]), overflow=bool(state["overflow"]))
+
+
+def decode_transfer(blob: bytes, encoding: str) -> bytes:
+    if encoding == "base64":
+        cleaned = bytes(b for b in blob if b not in b" \r\n\t")
+        cleaned = cleaned[: len(cleaned) - len(cleaned) % 4]
+        try:
+            return base64.b64decode(cleaned)
+        except (binascii.Error, ValueError):
+            return b""
+    if encoding == "quoted-printable":
+        return quopri.decodestring(blob)
+    return blob
 
 
 def open_mailbox(secret: MailboxSecret) -> Mailbox:
@@ -313,23 +466,44 @@ def _is_automatic(message: Any) -> bool:
     return message.get_content_type() == "multipart/report"
 
 
+def _strip_noise(text: str) -> str:
+    cleaned = _QUOTED.sub('""', text)
+    while True:
+        stripped = _COMMENT.sub(" ", cleaned)
+        if stripped == cleaned:
+            return cleaned
+        cleaned = stripped
+
+
+def _dmarc_results(header: str, trusted: str) -> list[str] | None:
+    parts = [p.strip() for p in _strip_noise(header).split(";")]
+    head = parts[0].split()
+    if not head or head[0].lower() != trusted:
+        return None
+    results: list[str] = []
+    for clause in parts[1:]:
+        found = _RESULT.match(clause)
+        if found and found.group(1).lower() == "dmarc":
+            results.append(found.group(2).lower())
+    return results
+
+
 def _authenticated(message: Any, trusted: str) -> bool:
     if not trusted:
         return False
     for header in message.get_all("Authentication-Results", []):
-        text = str(header)
-        authserv = text.split(";", 1)[0].strip().split()
-        if authserv and authserv[0].lower() == trusted:
-            return bool(_DMARC_PASS.search(text))
+        results = _dmarc_results(str(header), trusted)
+        if results is not None:
+            return bool(results) and all(r == "pass" for r in results)
     return False
 
 
 def _references(message: Any) -> set[str]:
-    tokens: set[str] = set()
+    found: set[str] = set()
     for name in ("In-Reply-To", "References"):
         for header in message.get_all(name, []):
-            tokens.update(str(header).split())
-    return tokens
+            found.update(_MSG_ID.findall(_strip_noise(str(header))))
+    return found
 
 
 def collect_replies(mailbox: Mailbox, record: SendRecord, *, trusted_authserv_id: str) -> dict[str, Any]:
@@ -352,6 +526,9 @@ def collect_replies(mailbox: Mailbox, record: SendRecord, *, trusted_authserv_id
             has_more = True
             break
         raw = mailbox.fetch_headers(uid)
+        if raw.oversized:
+            exclude("header_too_large")
+            continue
         message = parser.parsebytes(raw.headers)
         if _is_automatic(message):
             exclude("automatic")
@@ -389,6 +566,7 @@ def collect_replies(mailbox: Mailbox, record: SendRecord, *, trusted_authserv_id
                 "text": clipped,
                 "truncated": truncated,
                 "html_only": text.html_only,
+                "source": f"email_reply:{next(iter(senders))}",
                 "uid": uid,
             }
         )
