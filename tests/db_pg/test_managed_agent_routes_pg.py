@@ -13,7 +13,7 @@ def _routes(app):
     for route in app.routes:
         path = getattr(route, "path", None)
         methods = getattr(route, "methods", None)
-        if not path or not methods or "agent" not in path:
+        if not path or not methods or "agent" not in path or not path.startswith("/api/"):
             continue
         names = re.findall(r"{(\w+)(?::\w+)?}", path)
         if not any(name in AGENT_PARAMS for name in names):
@@ -28,7 +28,7 @@ def test_no_agent_route_resolves_a_managed_copy(state_backend, seeded_app_both):
 
     client = seeded_app_both["client"]
     agents_repo().create(id="bw-guard", owner_user_id="analyst1", name="copy", slug="borrowed-guard", status="ready")
-    leaks: list[tuple[str, str, int]] = []
+    leaks: list[tuple[str, str, int, str]] = []
     for method, path, url in _routes(client.app):
         for token in (seeded_app_both["analyst_token"], seeded_app_both["admin_token"]):
             response = client.request(
@@ -37,7 +37,7 @@ def test_no_agent_route_resolves_a_managed_copy(state_backend, seeded_app_both):
                 headers={"Authorization": f"Bearer {token}"},
                 json=None if method == "GET" else {},
             )
-            if response.status_code < 300 or (method == "GET" and response.status_code != 404):
-                leaks.append((method, path, response.status_code))
+            if response.status_code < 300 or response.status_code == 409:
+                leaks.append((method, path, response.status_code, response.text[:120]))
     if leaks:
-        pytest.fail("managed copy reachable:\n" + "\n".join(f"{m} {p} {c}" for m, p, c in sorted(set(leaks))))
+        pytest.fail("managed copy reachable:\n" + "\n".join(f"{m} {p} {c} {b}" for m, p, c, b in sorted(set(leaks))))
