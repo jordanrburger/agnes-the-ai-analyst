@@ -4,7 +4,8 @@
     "0405_workflow_watcher",
     "0406_workflow_budget_checked_at",
     "0407_memory_item_retired_by",
-    "0408_session_events_ref_idx"
+    "0408_session_events_ref_idx",
+    "0409_usage_turn_days_model"
   ],
-  "stamp": "0409_mcp_source_instructions"
+  "stamp": "0410_mcp_source_instructions"
 }
