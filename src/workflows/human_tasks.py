@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import unicodedata
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
@@ -30,6 +31,7 @@ TASK_TARGET = "workflow_task"
 DEFAULT_ANSWER_SCHEMA: dict[str, Any] = {"answer": "string"}
 MAX_TASK_CHARS = 10_000
 MAX_ANSWER_CHARS = 50_000
+MAX_PENDING = 5000
 _HUMAN_REF = re.compile(r"^\$bindings\.([a-z][a-z0-9_]*)$")
 
 
@@ -202,9 +204,20 @@ def list_pending(
 ) -> list[dict[str, Any]]:
     from src.repositories import workflow_human_tasks_repo
 
-    terms = (q or "").lower().split()[:10]
-    rows = workflow_human_tasks_repo().pending_for_user(user_id, _now(), limit, artifact_id, terms)
-    return [item_view(r) for r in rows]
+    terms = fold(q or "").split()
+    rows = workflow_human_tasks_repo().pending_for_user(user_id, _now(), MAX_PENDING, artifact_id)
+    if terms:
+        rows = [r for r in rows if all(t in fold(f"{humanise_step(r['step_name'])} {r['task']}") for t in terms)]
+    return [item_view(r) for r in rows[:limit]]
+
+
+def fold(text: str) -> str:
+    stripped = "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.combining(c))
+    return stripped.casefold()
+
+
+def humanise_step(name: str) -> str:
+    return name.replace("_", " ").replace("-", " ")
 
 
 def view_task(task_id: str, user_id: str) -> dict[str, Any]:

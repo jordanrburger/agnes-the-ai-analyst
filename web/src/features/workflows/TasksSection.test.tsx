@@ -93,6 +93,23 @@ describe('Workflow tasks', () => {
     )
   })
 
+  it('keeps the filter and says so when nothing matches', async () => {
+    const many = Array.from({ length: 200 }, (_, n) => ({
+      ...TASK,
+      id: `wht-${n}`,
+      step: `step_${n}`,
+      task: `Question number ${n}`,
+    }))
+    renderAt(TAB, {
+      'GET /api/workflow-tasks': (req) =>
+        json({ data: new URL(req.url).searchParams.get('q') ? [] : many }),
+    })
+    const box = await screen.findByRole('searchbox', { name: 'Filter questions' })
+    fireEvent.change(box, { target: { value: 'nothing like this' } })
+    expect(await screen.findByText('No matching questions.')).toBeInTheDocument()
+    expect(screen.getByRole('searchbox', { name: 'Filter questions' })).toBeInTheDocument()
+  })
+
   it('shows the question and sends the answer', async () => {
     const plain = {
       ...TASK,

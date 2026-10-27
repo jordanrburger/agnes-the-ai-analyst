@@ -19,12 +19,14 @@ import { TaskAnswerForm } from './TaskAnswerForm'
 import { useAnswerTask } from './useAnswerTask'
 import type { WorkflowShow } from './types'
 
+const FILTER_MAX = 200
+
 export function TasksSection({ api, show }: { api: ApiClient; show: WorkflowShow }) {
   const client = useMemo(() => workflowsApi(api), [api])
   const id = show.artifact_id
   const [filter, setFilter] = useState('')
   const [capped, setCapped] = useState(false)
-  const serverQuery = capped ? filter.trim() : ''
+  const serverQuery = capped ? filter.trim().slice(0, FILTER_MAX) : ''
   const query = useQuery({
     queryKey: [...TASKS_KEY(id), serverQuery],
     queryFn: () => client.tasks(id, serverQuery),
@@ -57,7 +59,7 @@ export function TasksSection({ api, show }: { api: ApiClient; show: WorkflowShow
     defaultOpen: true,
   }))
 
-  if (query.data.length === 0) return null
+  if (query.data.length === 0 && filter === '') return null
 
   return (
     <SectionCard
@@ -70,7 +72,7 @@ export function TasksSection({ api, show }: { api: ApiClient; show: WorkflowShow
           q={filter}
           label="Filter questions"
           placeholder="Filter by step or question"
-          onCommit={setFilter}
+          onCommit={(next) => setFilter(next.slice(0, FILTER_MAX))}
         />
       )}
       {query.data.length >= TASKS_CAP && (
@@ -80,7 +82,7 @@ export function TasksSection({ api, show }: { api: ApiClient; show: WorkflowShow
         </Note>
       )}
       {items.length === 0 ? (
-        <StateView state="empty" message="No question matches this filter." />
+        <StateView state="empty" message="No matching questions." />
       ) : (
         <CollapsibleList label="Questions waiting" items={items} initialCount={50} />
       )}

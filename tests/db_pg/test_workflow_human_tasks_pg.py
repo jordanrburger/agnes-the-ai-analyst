@@ -412,12 +412,15 @@ def test_the_open_task_notice_is_pushed_live_through_the_checked_path(svc, monke
     assert len(_notices(OTHER)) == 1
 
 
-def test_the_list_filters_on_the_server_by_every_word_of_step_or_question(svc):
-    _, activation = _save(svc, ASK)
+def test_the_list_filters_by_every_word_of_step_or_question_ignoring_case_and_accents(svc):
+    long_question = "Is the café plan fine now today ok yes sure maybe later?"
+    _, activation = _save(svc, ASK.replace("Is the plan fine?", long_question))
     root = _root(activation)
     _tick(root)
-    assert len(human_tasks.list_pending(OTHER, q="PLAN fine")) == 1
-    assert len(human_tasks.list_pending(OTHER, q="ask plan")) == 1
-    assert human_tasks.list_pending(OTHER, q="plan nothing") == []
+    assert len(human_tasks.list_pending(OTHER, q="CAFE plan")) == 1
+    assert len(human_tasks.list_pending(OTHER, q="ask café")) == 1
+    assert len(human_tasks.list_pending(OTHER, q="cafe plan fine now today ok yes sure maybe later")) == 1
+    assert human_tasks.list_pending(OTHER, q="cafe plan fine now today ok yes sure maybe later nothing") == []
     assert human_tasks.list_pending(OTHER, q="%") == []
     assert human_tasks.list_pending(OTHER, q="_") == []
+    assert len(human_tasks.list_pending(OTHER, limit=1)) == 1
