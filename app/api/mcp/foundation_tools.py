@@ -13992,10 +13992,11 @@ def register_foundation_tools(
         """List the workflows you can open, newest change first.
 
         Args:
-            limit: At most this many (1 to 200).
+            limit: At most this many (1 to 10000).
 
         Returns ``{"data": [{"artifact_id", "title", "owner_user_id", "latest_version", "active_version",
-        "paused_reason", "updated_at"}]}``. Mirrors ``GET /api/workflows`` and ``agnes workflow list``.
+        "paused_reason", "updated_at"}], "truncated": bool}``; ``truncated`` is true when more workflows
+        than ``limit`` are visible to you. Mirrors ``GET /api/workflows`` and ``agnes workflow list``.
         """
         return await _artifact_call("get", f"/api/workflows?limit={int(limit)}")
 

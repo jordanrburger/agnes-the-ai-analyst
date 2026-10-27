@@ -147,6 +147,26 @@ class WorkflowsPgRepository:
             ).mappings()
             return [dict(r) for r in rows]
 
+    def list_workflows_after(
+        self, limit: int, after: tuple[Any, str] | None = None
+    ) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT w.artifact_id, w.owner_user_id, w.authority_epoch, w.paused_at, w.paused_reason, "
+                    "w.created_at, w.updated_at, "
+                    "(SELECT MAX(v.version_number) FROM workflow_versions v WHERE v.artifact_id = w.artifact_id) "
+                    "AS latest_version, "
+                    "(SELECT a.version_number FROM workflow_activations a WHERE a.artifact_id = w.artifact_id "
+                    "AND a.state = 'active') AS active_version "
+                    "FROM workflows w WHERE (CAST(:ts AS TIMESTAMPTZ) IS NULL OR w.updated_at < :ts "
+                    "OR (w.updated_at = :ts AND w.artifact_id > :aid)) "
+                    "ORDER BY w.updated_at DESC, w.artifact_id LIMIT :limit"
+                ),
+                {"limit": limit, "ts": after[0] if after else None, "aid": after[1] if after else None},
+            ).mappings()
+            return [dict(r) for r in rows]
+
     def pause_in(self, conn: Connection, artifact_id: str, reason: str) -> bool:
         lock_workflow(conn, artifact_id)
         result = conn.execute(

@@ -312,6 +312,7 @@ def show_workflow(
 
 WORKFLOW_LIST_CAP = 10000
 _ARTIFACT_BATCH = 500
+_SCAN_CAP = 10 * WORKFLOW_LIST_CAP
 
 
 def list_workflows(user: Any, limit: int = WORKFLOW_LIST_CAP) -> list[dict[str, Any]]:
@@ -327,10 +328,15 @@ def list_visible_workflows(user: Any, cap: int = WORKFLOW_LIST_CAP) -> tuple[lis
 
     person = None if isinstance(user, PRINCIPAL_TYPES) else human_id(user)
     deputy_of = workflow_authority_repo().deputy_artifact_ids(person, datetime.now(UTC)) if person else set()
-    rows = workflows_repo().list_workflows(10 * WORKFLOW_LIST_CAP, 0)
     out: list[dict[str, Any]] = []
-    for start in range(0, len(rows), _ARTIFACT_BATCH):
-        batch = rows[start : start + _ARTIFACT_BATCH]
+    after = None
+    scanned = 0
+    while scanned < _SCAN_CAP:
+        batch = workflows_repo().list_workflows_after(_ARTIFACT_BATCH, after)
+        if not batch:
+            break
+        scanned += len(batch)
+        after = (batch[-1]["updated_at"], batch[-1]["artifact_id"])
         artifacts = artifacts_repo().get_many([row["artifact_id"] for row in batch])
         for row in batch:
             artifact = artifacts.get(row["artifact_id"])
@@ -352,6 +358,8 @@ def list_visible_workflows(user: Any, cap: int = WORKFLOW_LIST_CAP) -> tuple[lis
                     "updated_at": row["updated_at"],
                 }
             )
+        if len(batch) < _ARTIFACT_BATCH:
+            break
     return out, False
 
 

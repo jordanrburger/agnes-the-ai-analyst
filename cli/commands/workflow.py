@@ -161,7 +161,7 @@ def workflow_import_bpmn(
 
 @workflow_app.command("list", rich_help_panel="Read")
 def workflow_list(
-    limit: int = typer.Option(100, "--limit", min=1, max=200, help="At most this many."),
+    limit: int = typer.Option(100, "--limit", min=1, max=10000, help="At most this many."),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """List the workflows you can open."""
@@ -179,6 +179,8 @@ def workflow_list(
         paused = f", paused ({row['paused_reason']})" if row.get("paused_reason") else ""
         active = f"active v{row['active_version']}" if row.get("active_version") else "not activated"
         typer.echo(f"[{row['artifact_id']}] {row.get('title')}  latest v{row.get('latest_version')}, {active}{paused}")
+    if body.get("truncated"):
+        typer.echo(f"More workflows exist than the {limit} shown; raise --limit to see more.")
 
 
 @workflow_app.command("show", rich_help_panel="Read")
