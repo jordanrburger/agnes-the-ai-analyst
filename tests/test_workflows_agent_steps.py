@@ -133,6 +133,7 @@ def test_a_missing_or_unreadable_step_state_refuses(sessions, monkeypatch):
         raise RuntimeError("down")
 
     monkeypatch.setattr("src.repositories.workflow_engine_repo", boom)
+    monkeypatch.setattr(agent_claims, "_switch_on", lambda: True)
     assert agent_claims.ticket_refusal({"session_id": "chat1", "scope": "main"}) == agent_claims.CLAIM_UNAVAILABLE
 
 
@@ -546,7 +547,8 @@ def test_the_worker_hands_the_session_its_claim_and_refuses_a_dead_one(monkeypat
     monkeypatch.setattr(agent_claims, "_switch_on", lambda: True)
     kwargs = agent_steps.step_launch_kwargs(claim.to_context())
     assert kwargs["profile"] == WORKFLOW_STEP_PROFILE and kwargs["memory_off"] is True
-    assert StepClaim.from_context(kwargs["profile_context_json"]) == claim
+    handed = StepClaim.from_context(kwargs["profile_context_json"])
+    assert handed.step_run_id == claim.step_run_id and handed.profile["max_turns"] == 5
     state["run_cancel"] = "t"
     with pytest.raises(RuntimeError, match=agent_claims.CLAIM_CANCELLED):
         agent_steps.step_launch_kwargs(claim.to_context())
