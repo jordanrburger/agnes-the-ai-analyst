@@ -528,7 +528,7 @@ def test_lifecycle_agent_field_shows_the_agent_slug(web_client, owner_headers, f
     fake_repo.update_settings(pub["id"], expiry_reminder_agent_id="agt_internal1")
 
     class _Agents:
-        def get_by_id(self, agent_id):
+        def get_by_id(self, agent_id, include_managed=False):
             return {"id": agent_id, "slug": "reminder-bot"} if agent_id == "agt_internal1" else None
 
     monkeypatch.setattr("src.repositories.agents_repo", lambda: _Agents())
@@ -553,7 +553,7 @@ class _Agents:
     def __init__(self, rows):
         self.rows = {r["id"]: r for r in rows}
 
-    def get_by_id(self, agent_id):
+    def get_by_id(self, agent_id, include_managed=False):
         return self.rows.get(agent_id)
 
     def list_for_user(self, owner_user_id):
