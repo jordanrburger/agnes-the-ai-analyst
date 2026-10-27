@@ -34,7 +34,7 @@ def test_late_text_column_falls_back_to_text_and_keeps_every_row(conn, tmp_path)
     assert reader.columns_read_as_text is True
     rows, filled = conn.execute(f"SELECT COUNT(*), COUNT(note) FROM {reader.relation}").fetchone()
     assert rows == LATE_TEXT_ROWS
-    assert filled == 50
+    assert filled == LATE_TEXT_ROWS
 
 
 def test_unreadable_workbook_raises_a_plain_error(conn, tmp_path):

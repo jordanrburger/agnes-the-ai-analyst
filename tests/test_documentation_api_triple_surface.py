@@ -387,6 +387,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}/deploy": ("app deploy", "data_app_deploy"),
     "/api/data-apps/{slug}/logs": ("app logs", "data_app_logs"),
     "/api/data-apps/{slug}/usage": ("app usage", "data_app_usage"),
+    "/api/data-apps/{slug}/query-cost": ("app query-cost", "data_app_query_cost"),
     # "Add artifacts to My Stack" — Stack membership for personal file
     # Collections (permission = ownership/sharing, not admin-RBAC grants).
     # POST (add) → stack_artefact_add; DELETE (remove) → stack_artefact_remove
@@ -611,6 +612,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     ),
     "/api/admin/session-analysis/taxonomy/events": (
         "admin session-analysis taxonomy events",
+        "admin_session_taxonomy",
+    ),
+    "/api/admin/session-analysis/taxonomy/findings": (
+        "admin session-analysis findings list",
         "admin_session_taxonomy",
     ),
 }
@@ -1014,6 +1019,12 @@ _STANDING_INSTRUCTION_REASON = (
     "them through `agnes agent instructions`. No MCP analogue by design: an agent tool that wrote them "
     "outside the server-controlled capture of the person's own message would be the bypass the capture "
     "gate exists to close, and the routes refuse every sandbox and agent credential"
+)
+_INSTRUCTION_REVISION_REASON = (
+    "the history of an agent's own instructions and restoring an earlier version (owner, or an admin reading). "
+    "The CLI reaches them through `agnes agent revisions list|show|restore`. No MCP analogue by design: "
+    "rewriting what an agent is told is owner configuration of the agent's identity, never an action an agent "
+    "invokes"
 )
 _STANDING_INSTRUCTION_CAPTURE_REASON = (
     "the running agent's trigger for recording the standing instruction a person just gave in the turn it is "
@@ -1780,6 +1791,10 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/session-analysis/taxonomy/nodes/{node_id}/merge": "taxonomy curation by an admin, not agent work",
     "/api/admin/session-analysis/taxonomy/nodes/{node_id}/retire": "taxonomy curation by an admin, not agent work",
     "/api/admin/session-analysis/taxonomy/rebuilds": "taxonomy curation by an admin, not agent work",
+    "/api/admin/session-analysis/taxonomy/findings/{finding_id}/dismiss": (
+        "triage of a Topic Finding by an admin, not agent work; the CLI has it as "
+        "admin session-analysis findings dismiss"
+    ),
     "/api/admin/session-analysis/taxonomy/health": (
         "admin-console read behind /admin/session-analysis: per-node health of "
         "the conversation taxonomy, cross-user conversation-facet aggregates "
@@ -3003,6 +3018,9 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/chat-channels": _CHAT_CHANNEL_REASON,
     "/api/admin/chat-channels/{channel_id}": _CHAT_CHANNEL_REASON,
     "/api/admin/chat-channels/{channel_id}/archive": _CHAT_CHANNEL_REASON,
+    "/api/v1/agents/{agent_id}/instruction-revisions": _INSTRUCTION_REVISION_REASON,
+    "/api/v1/agents/{agent_id}/instruction-revisions/{revision_id}": _INSTRUCTION_REVISION_REASON,
+    "/api/v1/agents/{agent_id}/instruction-revisions/{revision_id}/restore": _INSTRUCTION_REVISION_REASON,
     "/api/v1/agents/{agent_id}/standing-instructions": _STANDING_INSTRUCTION_REASON,
     "/api/v1/agents/{agent_id}/standing-instructions/{instruction_id}": _STANDING_INSTRUCTION_REASON,
     "/api/v1/agents/{agent_id}/standing-instructions/{instruction_id}/sharing": _STANDING_INSTRUCTION_REASON,
@@ -4515,6 +4533,16 @@ _EXEMPT: dict[str, str] = {
     "/api/artifacts/working-copies/{working_copy_id}/assist/summary": (
         "web editor only: a private working copy is a browser draft saved as the person types, "
         "asks the editor assistant for a short summary to put at the top of the open document, which the person accepts or rejects in the editor. "
+        "Agents and scripts write the Markdown themselves and publish it with artifact_update, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/working-copies/{working_copy_id}/assist/diagram": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "asks the editor assistant to draw a diagram to insert into the open document, which the person accepts or rejects in the editor. "
+        "Agents and scripts write the Markdown themselves and publish it with artifact_update, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/working-copies/{working_copy_id}/assist/message": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "sends what the person typed in the composer and lets the editor assistant answer, rewrite the selection, add text or draw, which the person accepts or rejects in the editor. "
         "Agents and scripts write the Markdown themselves and publish it with artifact_update, so there is nothing for a CLI or MCP tool to wrap"
     ),
     "/api/artifacts/working-copies/{working_copy_id}/assist/{turn_id}/outcome": (

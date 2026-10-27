@@ -90,7 +90,8 @@ you can **Edit** a template's name and description, **Update from agent** to
 copy the role, instructions, tone and greeting again from the agent you saved
 it from, **Share** it with groups or with everyone after a review, or
 **Delete** it. Deleting a template doesn't change the agents already made from
-it.
+it. If the store's review flagged a template, the template says so and you can't
+delete it until an admin resolves it.
 
 The builder pairs a conversation with the configuration. Describe what you
 need ("an agent that answers revenue questions from our sales data") and it
@@ -200,6 +201,9 @@ task — not how to query data.
 
 Then test it in Preview with the questions real users will ask, including
 one it should refuse.
+
+Each earlier version of the instructions is kept, and you can restore one. See
+[Instruction history](/documentation/instruction-history).
 
 Instructions can also come from an artifact, so the people who edit that
 document shape how the agent behaves; on instances with voice calls, people

@@ -86,6 +86,13 @@ class SetupTokenRepository:
         columns = [desc[0] for desc in self.conn.description]
         return [dict(zip(columns, r)) for r in rows]
 
+    def get_unexpired_for_user(self, token_id: str, user_id: str) -> Optional[Dict[str, Any]]:
+        result = self.conn.execute(
+            "SELECT * FROM setup_tokens WHERE id = ? AND user_id = ? AND expires_at > ?",
+            [token_id, user_id, datetime.now(timezone.utc)],
+        ).fetchone()
+        return self._row_to_dict(result)
+
     def count_active_for_user(self, user_id: str) -> int:
         now = datetime.now(timezone.utc)
         return self.conn.execute(

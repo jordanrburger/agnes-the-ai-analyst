@@ -325,6 +325,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Fold Apps into Artifacts: `/apps` opens Artifacts filtered to apps, the Apps sidebar row hides, and Artifacts gets Kind and Hosting filters. Needs Artifacts and data apps on. Off: `/apps` keeps its own page. See [`feature-flags.md`](feature-flags.md) | — | `features.artifacts_apps_merged_enabled` | `false` | `get_artifacts_apps_merged_enabled()` |
 | Show the Plugins page for skills, plugins and connections, with the Library keeping data and knowledge; old Library and `/marketplace` links open Plugins. Ignored while `named_browse_destinations` is on. Off: `/plugins` opens the Library. See [`feature-flags.md`](feature-flags.md) | — | `features.plugins_destination_enabled` | `false` | `get_plugins_destination_enabled()` |
 | Resolve Inbox items in place with Undo and keyboard keys, show a Today digest of agent runs (`GET /api/v1/agent-runs/recent`) and offer one-click fixes on a failed run card. Off: Inbox and Agents behave as before and the recent-runs endpoint answers 404. See [`feature-flags.md`](feature-flags.md) | — | `features.agents_inbox_next_enabled` | `false` | `get_agents_inbox_next_enabled()` |
+| Show the "Discuss in Agnes" header menu item on a hosted data app's detail page and gate the matching `data-app-discuss` chat profile. Off: the menu item is hidden and the profile 404s. See [`feature-flags.md`](feature-flags.md) | — | `features.data_app_discuss_chat_enabled` | `false` | `get_data_app_discuss_chat_enabled()` |
 | Expose the Agnes features pages — what Agnes can do and what is new, reached from the Help menu — and their API (`/api/agnes-features*`). **Off by default.** Off: the pages and the API answer 404 and the Help menu keeps pointing at the documentation and the changelog | — | `features.agnes_features` | `false` | `get_agnes_features_enabled()` |
 | Expose agent profiles (`/agents` builder, `/api/v1/agents*` management + runtime API, `agnes agent`/`agnes chat` CLI). `false` hides the nav/palette entries, redirects `/agents` home, and 403s the API with `agent_profiles_disabled`; internal mechanisms (default-agent seeding, chat attribution, broker agent policy) keep running and data survives re-enabling. Deliberately not writable via the `/admin/server-config` editor — set the env var (or hand-edit the static `instance.yaml`) and restart | `AGNES_AGENT_PROFILES_ENABLED` | `agent_profiles.enabled` | `true` | `get_agent_profiles_enabled()` |
 | Answer the public inbound agent-trigger endpoint (`POST /api/v1/triggers/{trigger_id}/fire`), which starts an unattended agent run from a signed webhook without any session credential. **Off by default** for that reason; while off every fire URL answers `404`, and owners can still create and manage triggers. Needs the Postgres app-state backend and `AGNES_VAULT_KEY`. See [`agents.md`](agents.md) → *Inbound triggers* | `AGNES_AGENT_INBOUND_TRIGGERS_ENABLED` | `agents.inbound_triggers.enabled` | `false` | `get_agent_inbound_triggers_enabled()` |
@@ -648,6 +649,7 @@ embedding above which naming waits. See
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
 | Recurring-failure issue reports (`None` = off) | `session_analysis.failure_issues.enabled` | `false` | `get_session_analysis_failure_issues_config()` |
+| Topic Findings (`None` = off) | `session_analysis.findings.enabled` | `false` | `get_session_analysis_findings_config()` |
 
 Also needs `session_analysis.enabled` and Postgres. `min_conversations`
 (default `3`, clamped `1`-`10000`) and `min_users` (default `2`, clamped
@@ -656,6 +658,19 @@ clamped `1`-`365`); `max_sessions_per_update` (default `25`, clamped
 `1`-`200`) caps the conversation links one report or comment lists. Read on
 every run. See
 [`session-analysis.md`](session-analysis.md#recurring-failures-become-issues).
+
+Topic Findings also need `session_analysis.enabled`, clustering and
+Postgres. Every key sits under `session_analysis.findings` and is read on
+each run: `window_days` (default `30`, clamped `1`-`365`);
+`low_success_gap_points` (default `15`, clamped `1`-`100`),
+`low_success_min_conversations` (default `20`, clamped `1`-`100000`),
+`low_success_min_users` (default `3`, clamped `1`-`10000`) and
+`low_success_min_behavioral_share` (default `0.6`, clamped `0`-`1`);
+`missing_knowledge_min_signals` (default `3`, clamped `1`-`100000`) and
+`missing_knowledge_min_users` (default `2`, clamped `1`-`10000`);
+`teaching_rate_multiple` (default `2.0`, clamped `1`-`100`) and
+`teaching_min_users` (default `3`, clamped `1`-`10000`). See
+[`session-analysis.md`](session-analysis.md#topic-findings).
 
 ### Corporate memory
 

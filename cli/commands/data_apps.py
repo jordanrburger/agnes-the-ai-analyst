@@ -1011,7 +1011,10 @@ def usage_app(
         typer.echo(json_lib.dumps(body, indent=2, default=str))
         return
     if not body.get("usage_tracking"):
-        typer.echo(f"Usage tracking is off for {slug}. Turn it on with: agnes app set {slug} --usage-tracking")
+        typer.echo(
+            f"Usage tracking is off for {slug}, so nobody is listed by name. "
+            f"Turn it on with: agnes app set {slug} --usage-tracking"
+        )
     summary = body["summary"]
     typer.echo(f"Opens (last {body['days']} days): {summary['opens']}")
     typer.echo(f"Unique viewers:  {summary['unique_viewers']}")
@@ -1022,10 +1025,79 @@ def usage_app(
     for entry in body["daily"]:
         if entry["opens"]:
             typer.echo(f"{entry['day']:12s} {entry['opens']:>6d} {entry['unique_viewers']:>8d}")
+    if not body["viewers"]:
+        return
     typer.echo(f"\n{'VIEWER':40s} {'OPENS':>6s} LAST OPENED")
     for viewer in body["viewers"]:
         label = viewer.get("email") or viewer["name"]
         typer.echo(f"{label:40s} {viewer['opens']:>6d} {viewer.get('last_opened_at') or '-'}")
+
+
+class QueryCostPeriod(str, Enum):
+    today = "today"
+    yesterday = "yesterday"
+    last_7_days = "last_7_days"
+    last_30_days = "last_30_days"
+    last_90_days = "last_90_days"
+
+
+def _bytes_label(n: int) -> str:
+    value = float(n)
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if value < 1024:
+            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.2f} TiB"
+
+
+@data_apps_app.command("query-cost", rich_help_panel=_SECTION_RUN)
+def query_cost_app(
+    slug: str = typer.Argument(..., help="App slug"),
+    period: QueryCostPeriod = typer.Option(QueryCostPeriod.last_7_days, "--period", help="Period to report"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Show what an app's queries cost.
+
+    Lists the queries an app ran, the data they scanned and an estimated spend, and who was
+    using the app. For the owner, collaborators and admins, once an admin has turned on query
+    cost tracking.
+    """
+    resp = api_get(f"/api/data-apps/{slug}/query-cost", params={"period": period.value})
+    if resp.status_code == 404 and _detail(resp) == "query_cost_disabled":
+        typer.echo(
+            "Query cost tracking is off on this instance. An admin turns it on in Server settings "
+            "(Track query cost per data app).",
+            err=True,
+        )
+        raise typer.Exit(1)
+    if resp.status_code == 404:
+        _not_found(slug)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+    summary = body["summary"]
+    typer.echo(f"Period:          {body['since']} to {body['until']}")
+    typer.echo(
+        f"Estimated spend: ${summary['spend_usd']:.2f} ({_bytes_label(summary['bytes_billed'])} billed at ${body['usd_per_tib']} per TiB)"
+    )
+    typer.echo(f"Queries:         {summary['queries']} ({summary['failed']} failed)")
+    typer.echo(f"Data scanned:    {_bytes_label(summary['bytes_scanned'])}")
+    if body["data_identity"] == "owner":
+        typer.echo(
+            "This app reads data as its owner, so its queries are counted under the owner. "
+            "Queries from before it was switched may still show the people who ran them."
+        )
+    if not body["by_user"]:
+        return
+    typer.echo(f"\n{'PERSON':40s} {'QUERIES':>8s} {'BILLED':>10s} {'SPEND':>9s}")
+    for person in body["by_user"]:
+        label = person.get("email") or person["name"]
+        typer.echo(
+            f"{label:40s} {person['queries']:>8d} {_bytes_label(person['bytes_billed']):>10s} ${person['spend_usd']:>8.2f}"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1181,7 +1253,7 @@ def set_settings(
     usage_tracking: bool | None = typer.Option(
         None,
         "--usage-tracking/--no-usage-tracking",
-        help="Record who opens the app and how often (off by default; owner and Admins read it with `agnes app usage`)",
+        help="Record who opens the app (off by default; owner and Admins read it with `agnes app usage`)",
     ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):

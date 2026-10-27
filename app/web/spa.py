@@ -63,6 +63,7 @@ from app.instance_config import (
     get_agnes_features_enabled,
     get_artifacts_apps_merged_enabled,
     get_contribute_skill_enabled,
+    get_data_app_discuss_chat_enabled,
     get_instance_brand,
     get_instance_brand_short,
     get_instance_logo_svg,
@@ -142,6 +143,12 @@ def _corporate_memory_available() -> bool:
     return delivery_enabled()
 
 
+def _topic_findings_available() -> bool:
+    from app.switches import switch_value
+
+    return _corporate_memory_available() and bool(switch_value("session_analysis_topic_findings"))
+
+
 def _memory_reviewer_visible(user: dict[str, Any]) -> bool:
     from src.corporate_memory.curation import memory_reviewer_visible
 
@@ -160,8 +167,10 @@ def _artifacts_available() -> bool:
     return _artifacts_enabled() and use_pg()
 
 
-def _apps_page_available() -> bool:
-    return not get_artifacts_apps_merged_enabled() or _data_apps_nav_enabled()
+def _sharepoint_available() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("sharepoint"))
 
 
 def _artifact_web_editor_available() -> bool:
@@ -223,12 +232,13 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "news": get_news_enabled,
     "agnes_features": get_agnes_features_enabled,
     "corporate_memory_v2": _corporate_memory_available,
+    "topic_findings": _topic_findings_available,
     "password_login": lambda: provider_allowed("password"),
     "email_login": lambda: provider_allowed("email"),
     "password_provider": _password_provider_allowed,
     "password_change": _password_provider_allowed,
     "data_apps": _data_apps_nav_enabled,
-    "apps_page": _apps_page_available,
+    "sharepoint": _sharepoint_available,
     "chat_channels": _chat_channels_available,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
@@ -244,7 +254,6 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "password_login",
         "email_login",
         "data_apps",
-        "apps_page",
         "password_provider",
         "password_change",
     }
@@ -695,7 +704,7 @@ def _table_denied(table_id: str, user: dict[str, Any]) -> str | None:
         return None
     with contextmanager(_get_db)() as conn:
         _, allowed = table_parent_packages_and_access(table_id, user, conn)
-    return None if allowed else table_not_shared_detail(table, table_id)
+    return None if allowed else table_not_shared_detail(table_id)
 
 
 def _recipe_slug_exists(slug: str, user: dict[str, Any]) -> bool:
@@ -763,7 +772,7 @@ def _data_app_denied(slug: str, user: dict[str, Any]) -> str | None:
     row = data_apps_repo().get_by_slug(slug)
     if row is None or can_view_data_app(user["id"], row):
         return None
-    return f"not_shared:data app:{row.get('name') or slug}"
+    return f"not_shared:data app:{slug}"
 
 
 def _chat_channel_member(channel_id: str, user: dict[str, Any]) -> bool:
@@ -1510,6 +1519,7 @@ def build_bootstrap(
     switches = {
         "plugins_destination": get_plugins_destination_enabled(),
         "agents_inbox_next": get_agents_inbox_next_enabled(),
+        "data_app_discuss_chat": get_data_app_discuss_chat_enabled(),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches
@@ -1538,6 +1548,8 @@ def build_bootstrap(
         bootstrap["news"] = True
     if _graph_enabled():
         bootstrap["graph"] = True
+    if _quiet_telemetry_enabled():
+        bootstrap["quiet_telemetry"] = True
     if route.path.startswith("/admin/improvement") and uid is not None:
         bootstrap["memory_review"] = _memory_review_roles(user)
     if route.guard == "password_change" and uid is not None:
@@ -1558,11 +1570,18 @@ def _home_features() -> dict[str, bool]:
 def _memory_review_roles(user: dict[str, Any]) -> dict[str, bool]:
     from src.corporate_memory.curation import memory_reviewer_visible, metric_owner_scope
 
-    return {"curator": memory_reviewer_visible(user), "metric_owner": bool(metric_owner_scope(user))}
+    roles = {"curator": memory_reviewer_visible(user), "metric_owner": bool(metric_owner_scope(user))}
+    return {**roles, "topic_findings": True} if _topic_findings_available() else roles
 
 
 def _graph_enabled() -> bool:
     return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
+
+
+def _quiet_telemetry_enabled() -> bool:
+    from src.session_telemetry.quiet import enabled
+
+    return enabled()
 
 
 def _chat_user_memory(user: dict) -> dict[str, Any]:
@@ -1611,12 +1630,12 @@ def _personal_agent_href(user: dict[str, Any]) -> str:
 def _editor_assistant_settings() -> dict[str, bool]:
     from app.switches import switch_value
 
-    enabled = bool(switch_value("artifact_web_editor")) and bool(switch_value("artifact_editor_assistant"))
-    if not enabled:
+    if not bool(switch_value("artifact_web_editor")):
         return {"enabled": False, "configured": False}
     from connectors.llm.factory import llm_configured
+    from src.artifacts.editor_assistant_summary import MAX_DOCUMENT_CHARS
 
-    return {"enabled": True, "configured": llm_configured()}
+    return {"enabled": True, "configured": llm_configured(), "max_document_chars": MAX_DOCUMENT_CHARS}
 
 
 def _artifact_settings() -> dict[str, Any]:

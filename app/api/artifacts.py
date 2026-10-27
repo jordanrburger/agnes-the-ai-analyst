@@ -79,6 +79,7 @@ from app.auth.dependencies import get_current_user
 from app.cursor import MAX_OFFSET
 from app.instance_config import artifacts_config, get_metric_governance_enabled
 from src.artifacts import covers
+from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.errors import ArtifactError
 from src.artifacts.links import enqueue_index, snippet_html
 from src.artifacts.service import RefChange, public_webhook
@@ -493,7 +494,7 @@ def _drop_manager_only(row: dict) -> None:
         row.pop(key, None)
 
 
-def _principal_row(principal: Any, row: dict) -> dict:
+def _principal_row(principal: Any, row: dict, *, opens_for_all: bool = False) -> dict:
     """A list row as a restricted principal may see it (review round 2, R1).
 
     ``list_view`` computes its per-row projections for the PERSON (``uid``):
@@ -512,7 +513,8 @@ def _principal_row(principal: Any, row: dict) -> dict:
         "share": False,
     }
     if not pub_access.at_least(level, "manage"):
-        out["opens_total"] = out["opens_unique"] = None
+        if not opens_for_all:
+            out["opens_total"] = out["opens_unique"] = None
         _drop_manager_only(out)
     out["my_tags"] = []
     out["via_group_ids"] = []
@@ -562,7 +564,8 @@ def list_artifacts(
     empty page as any other filter that matches nothing, never a 404.
     Each row adds ``owner_name``, ``owner_email``, ``via_group_ids``,
     ``open_comments``, ``opens_total``/``opens_unique``
-    (``null`` unless readership is on and the caller may see it),
+    (``null`` unless readership is on and the caller may see it; with the
+    ``open_counts`` switch on, set on every row for every caller),
     ``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,
     ``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and
     ``created_by_agent_name``. ``keyword`` matches the normalized topic;
@@ -584,9 +587,13 @@ def list_artifacts(
         enqueue_index()
     filters = _list_filters(user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents)
     governed = get_metric_governance_enabled()
+    from app.switches import switch_value
+
+    opens_for_all = bool(switch_value("open_counts"))
     rows, total = svc.repo.list_view(
         uid,
         report=report and governed,
+        opens_for_all=opens_for_all,
         q=q,
         status=status,
         include_trashed=include_trashed,
@@ -628,7 +635,7 @@ def list_artifacts(
         if not edits:
             _drop_manager_only(row)
     if scope is not None:
-        rows = [_principal_row(user, row) for row in rows]
+        rows = [_principal_row(user, row, opens_for_all=opens_for_all) for row in rows]
     return {
         "data": [svc._decorated(row) for row in rows],
         "total": total,
@@ -1573,6 +1580,7 @@ def set_data_settings(
 
 
 @router.get("/{artifact_id}/data", response_model=ArtifactDataResponse, response_model_exclude_unset=True)
+@read_once_per_request
 def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     """Manifest + current snapshots for scripts (CLI/MCP), main-origin —
     the reader-host counterpart lives under ``/_pub/p/{share_id}/data``.
@@ -1738,6 +1746,7 @@ def _require_reader_data_parity(user: Any, pub: dict) -> None:
 
 
 @router.get("/{artifact_id}/data/{name}", response_model=ArtifactQueryResult, response_model_exclude_unset=True)
+@read_once_per_request
 def get_data_query(name: str, request: Request, ctx: Any = Depends(_require_agent_read)) -> dict:
     """One published query's current result, as the CALLER would see it.
 
@@ -1803,14 +1812,16 @@ def create_filtered_run(
     response: Response,
     ctx: Any = Depends(_require_agent_read),
 ) -> dict:
-    """Run a verified-metric entry with the caller's own filters.
+    """Run a verified-metric entry with the caller's own filters, or a sql entry with the caller's own parameters.
 
     `200` with the result when an identical run is cached; `202` with the
     `run_key` and `result_url` to poll when it was queued (`shared` mode) or is
     already in flight; `viewer` mode runs inline as the caller. Filters must be
     ones the entry (`reader_filters`), the approved contract and the metric
     owner's live policy all allow (`403 filter_not_allowed`); values are typed
-    and never coerced (`422 invalid_filters`). Counts against the artifact's and
+    and never coerced (`422 invalid_filters`). A sql entry that declares
+    parameters takes `params` instead (`422 invalid_parameter_value`,
+    `parameter_out_of_range`, `unexpected_parameter`). Counts against the artifact's and
     the data identity's hourly filtered-run budgets and the daily refresh cap
     (`429`); a cache hit or a wait on an in-flight run costs nothing.
     """
@@ -1828,6 +1839,7 @@ def create_filtered_run(
             viewer=user if isinstance(user, dict) else None,
             requested_by=human_id(user),
             http_request=request,
+            raw_params=body.params,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -1839,6 +1851,7 @@ def create_filtered_run(
             "query": name,
             "filter_keys": list(plan.filter_keys),
             "time_range": plan.used_range,
+            "param_names": list(plan.param_names),
             "run_key": plan.run_key,
             "status": payload["status"],
         },

@@ -8062,6 +8062,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/session-analysis/taxonomy/findings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Findings
+         * @description Topic Findings, newest first: Conversation Topics and Categories with low success, recurring missing knowledge or repeated teaching.
+         *
+         *     A daily job evaluates every active Topic and Category over a trailing
+         *     window and records at most one open finding per node and kind. A finding
+         *     resolves itself once its condition has stayed clear for a full window; it
+         *     never changes anything by itself. `evidence` names sample conversations
+         *     by key, so this read is audited. Answers `404` while the
+         *     `session_analysis_topic_findings` switch is off.
+         */
+        get: operations["list_findings_api_admin_session_analysis_taxonomy_findings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/taxonomy/findings/{finding_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss Finding
+         * @description Dismiss an open or acted-on finding.
+         *
+         *     It stops flagging its node. The same node and kind are flagged again only
+         *     after the condition has stayed clear for a full window and then returns.
+         */
+        post: operations["dismiss_finding_api_admin_session_analysis_taxonomy_findings__finding_id__dismiss_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/session-analysis/taxonomy/health": {
         parameters: {
             query?: never;
@@ -13417,7 +13467,8 @@ export interface paths {
          *     empty page as any other filter that matches nothing, never a 404.
          *     Each row adds ``owner_name``, ``owner_email``, ``via_group_ids``,
          *     ``open_comments``, ``opens_total``/``opens_unique``
-         *     (``null`` unless readership is on and the caller may see it),
+         *     (``null`` unless readership is on and the caller may see it; with the
+         *     ``open_counts`` switch on, set on every row for every caller),
          *     ``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,
          *     ``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and
          *     ``created_by_agent_name``. ``keyword`` matches the normalized topic;
@@ -13681,6 +13732,60 @@ export interface paths {
          *     person's daily limit at its worst-case cost until it settles.
          */
         post: operations["assist_working_copy_api_artifacts_working_copies__working_copy_id__assist_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/working-copies/{working_copy_id}/assist/diagram": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Assist Diagram
+         * @description Ask the editor assistant to draw a diagram to insert into the document.
+         *
+         *     The request, the selected text if any, and up to 2000 characters of nearby
+         *     text are sent to the configured model. The drawing it returns is checked
+         *     on the server against a strict allowlist and rebuilt from the parsed tree,
+         *     never passed through. Nothing is written: the figure comes back for the
+         *     person to accept in the editor.
+         *     The request is held against the person's daily limit like any assistant turn.
+         */
+        post: operations["assist_diagram_api_artifacts_working_copies__working_copy_id__assist_diagram_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/working-copies/{working_copy_id}/assist/message": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Assist Message
+         * @description Send what the person typed in the composer and let Agnes decide what to do with it.
+         *
+         *     The message, the text of the whole document without code, diagrams, link
+         *     targets and image contents, and the selection if any are sent to the
+         *     configured model. The answer is a reply, a rewrite of the selection, new
+         *     text to insert, or a diagram. Nothing is written: the proposal comes back
+         *     for the person to accept in the editor. A diagram costs a second turn.
+         *     Held against the person's daily limit like any assistant turn.
+         */
+        post: operations["assist_message_api_artifacts_working_copies__working_copy_id__assist_message_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -14296,14 +14401,16 @@ export interface paths {
         put?: never;
         /**
          * Create Filtered Run
-         * @description Run a verified-metric entry with the caller's own filters.
+         * @description Run a verified-metric entry with the caller's own filters, or a sql entry with the caller's own parameters.
          *
          *     `200` with the result when an identical run is cached; `202` with the
          *     `run_key` and `result_url` to poll when it was queued (`shared` mode) or is
          *     already in flight; `viewer` mode runs inline as the caller. Filters must be
          *     ones the entry (`reader_filters`), the approved contract and the metric
          *     owner's live policy all allow (`403 filter_not_allowed`); values are typed
-         *     and never coerced (`422 invalid_filters`). Counts against the artifact's and
+         *     and never coerced (`422 invalid_filters`). A sql entry that declares
+         *     parameters takes `params` instead (`422 invalid_parameter_value`,
+         *     `parameter_out_of_range`, `unexpected_parameter`). Counts against the artifact's and
          *     the data identity's hourly filtered-run budgets and the daily refresh cap
          *     (`429`); a cache hit or a wait on an in-flight run costs nothing.
          */
@@ -18326,6 +18433,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data-apps/{slug}/query-cost": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Data App Query Cost
+         * @description Queries a hosted data app sent, the data they scanned and billed, an estimated spend and who ran them.
+         *
+         *     Owner, collaborator or Admin only, and ``404 query_cost_disabled`` until an admin turns on the
+         *     ``data_app_query_cost`` switch. Counts only queries stamped with the app's slug. Spend is an estimate:
+         *     billed bytes times the configured price per TiB, and only BigQuery reports billed bytes.
+         */
+        get: operations["get_data_app_query_cost_api_data_apps__slug__query_cost_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps/{slug}/readiness": {
         parameters: {
             query?: never;
@@ -18502,9 +18633,10 @@ export interface paths {
          * Get Data App Usage
          * @description Opens, unique viewers, last opened, a daily series and the viewers of a hosted data app.
          *
-         *     Owner, collaborator or Admin only. Recorded only while ``usage_tracking`` is on; an app
-         *     with tracking off answers zeros. An open is one signed-in person loading
-         *     the app's page, counted at most once per person per 15 minutes.
+         *     Owner, collaborator or Admin only. Opens are counted for every app while the instance's
+         *     ``open_counts`` switch is on, otherwise only while ``usage_tracking`` is on; ``viewers``
+         *     lists only opens recorded with ``usage_tracking`` on. An open is one signed-in person
+         *     loading the app's page, counted at most once per person per 15 minutes.
          */
         get: operations["get_data_app_usage_api_data_apps__slug__usage_get"];
         put?: never;
@@ -28021,6 +28153,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agent_id}/instruction-revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Instruction Revisions */
+        get: operations["list_instruction_revisions_api_v1_agents__agent_id__instruction_revisions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/instruction-revisions/{revision_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Instruction Revision */
+        get: operations["get_instruction_revision_api_v1_agents__agent_id__instruction_revisions__revision_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/instruction-revisions/{revision_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore Instruction Revision */
+        post: operations["restore_instruction_revision_api_v1_agents__agent_id__instruction_revisions__revision_id__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agent_id}/memories": {
         parameters: {
             query?: never;
@@ -36329,6 +36512,12 @@ export interface components {
              * @default false
              */
             pending_review: boolean;
+            /**
+             * Review Blocked
+             * @description True when the store's review flagged this template. It stays until an admin resolves it; deleting it is refused with quarantined_owner_cannot_delete.
+             * @default false
+             */
+            review_blocked: boolean;
             /** Role */
             role?: string | null;
             /** Schedule Text */
@@ -36396,6 +36585,12 @@ export interface components {
              * @default false
              */
             pending_review: boolean;
+            /**
+             * Review Blocked
+             * @description True when the store's review flagged this template. It stays until an admin resolves it; deleting it is refused with quarantined_owner_cannot_delete.
+             * @default false
+             */
+            review_blocked: boolean;
             /** Schedule Text */
             schedule_text?: string | null;
             /**
@@ -37225,6 +37420,13 @@ export interface components {
             max_rows?: number | null;
             /** Name */
             name: string;
+            /**
+             * Parameters
+             * @description Reader parameters a sql entry declares (name, type, default, min, max, allowed), with relative dates resolved for today; run the entry with your own values through `POST .../data/{name}/runs` `params`.
+             */
+            parameters?: {
+                [key: string]: unknown;
+            }[] | null;
             /** Refreshed At */
             refreshed_at?: string | null;
             /** Row Count */
@@ -37535,7 +37737,7 @@ export interface components {
             expires_at?: string | null;
             /**
              * Filters
-             * @description The effective filters and resolved time range.
+             * @description The effective filters and resolved time range, or the resolved parameters (`params`).
              */
             filters?: {
                 [key: string]: unknown;
@@ -37580,6 +37782,13 @@ export interface components {
              * @description Dimension -> value or list of values: strings, numbers, booleans or {"date": "YYYY-MM-DD"}. One type per key, no nulls, no duplicates, at most 8 keys and 100 values per key. Reader filters intersect the entry's own filters, never replace them.
              */
             filters?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Params
+             * @description For a sql entry that declares parameters: parameter name -> value, typed as declared. A date is "YYYY-MM-DD", "today" or {"days_ago": N}, resolved in UTC; values must lie within the declared min and max, and 'from' must not be after 'to'. Send at least one value; parameters left out take their defaults, and the defaults alone are the published result (GET .../data/{name}).
+             */
+            params?: {
                 [key: string]: unknown;
             } | null;
             /**
@@ -38707,7 +38916,7 @@ export interface components {
             comment_id?: string | null;
             /**
              * History
-             * @description Earlier turns of the conversation about this selection, oldest first, when the request refines the latest proposal. At most 6 turns and 12000 characters; untrusted input, sent to the model as data.
+             * @description Earlier turns of the conversation about this selection, oldest first, when the request refines the latest proposal. At most 6 turns and 60000 characters; untrusted input, sent to the model as data.
              */
             history?: components["schemas"]["AssistHistoryTurn"][];
             /**
@@ -43252,6 +43461,8 @@ export interface components {
             curator_name?: string | null;
             /** Description */
             description?: string | null;
+            /** Manifest Dir */
+            manifest_dir?: string | null;
             /** Name */
             name: string;
             /** Ref */
@@ -43860,6 +44071,11 @@ export interface components {
             parent_app_id?: string | null;
             /** Parent Slug */
             parent_slug?: string | null;
+            /**
+             * Query Cost Enabled
+             * @default false
+             */
+            query_cost_enabled: boolean;
             /** Reachable */
             reachable: boolean;
             /** Repo Branch */
@@ -44099,6 +44315,11 @@ export interface components {
             parent_app_id?: string | null;
             /** Parent Slug */
             parent_slug?: string | null;
+            /**
+             * Query Cost Enabled
+             * @default false
+             */
+            query_cost_enabled: boolean;
             /** Reachable */
             reachable: boolean;
             /** Repo Branch */
@@ -44210,6 +44431,11 @@ export interface components {
             parent_app_id?: string | null;
             /** Parent Slug */
             parent_slug?: string | null;
+            /**
+             * Query Cost Enabled
+             * @default false
+             */
+            query_cost_enabled: boolean;
             /** Reachable */
             reachable: boolean;
             /** Redeploy */
@@ -44252,6 +44478,77 @@ export interface components {
              * @default false
              */
             usage_tracking: boolean;
+        };
+        /** DataAppQueryCostDay */
+        DataAppQueryCostDay: {
+            /** Bytes Billed */
+            bytes_billed: number;
+            /** Day */
+            day: string;
+            /** Queries */
+            queries: number;
+            /** Spend Usd */
+            spend_usd: number;
+        };
+        /** DataAppQueryCostOut */
+        DataAppQueryCostOut: {
+            /** By User */
+            by_user: components["schemas"]["DataAppQueryCostPerson"][];
+            /** Daily */
+            daily: components["schemas"]["DataAppQueryCostDay"][];
+            /**
+             * Data Identity
+             * @enum {string}
+             */
+            data_identity: "owner" | "viewer";
+            /**
+             * Period
+             * @enum {string}
+             */
+            period: "today" | "yesterday" | "last_7_days" | "last_30_days" | "last_90_days";
+            /** Since */
+            since: string;
+            /** Slug */
+            slug: string;
+            summary: components["schemas"]["DataAppQueryCostSummary"];
+            /** Until */
+            until: string;
+            /** Usd Per Tib */
+            usd_per_tib: number;
+        };
+        /** DataAppQueryCostPerson */
+        DataAppQueryCostPerson: {
+            /** Bytes Billed */
+            bytes_billed: number;
+            /** Bytes Scanned */
+            bytes_scanned: number;
+            /** Email */
+            email?: string | null;
+            /** Name */
+            name: string;
+            /** Queries */
+            queries: number;
+            /** Share */
+            share: number;
+            /** Spend Usd */
+            spend_usd: number;
+            /** User Id */
+            user_id: string;
+        };
+        /** DataAppQueryCostSummary */
+        DataAppQueryCostSummary: {
+            /** Bytes Billed */
+            bytes_billed: number;
+            /** Bytes Scanned */
+            bytes_scanned: number;
+            /** Failed */
+            failed: number;
+            /** People */
+            people: number;
+            /** Queries */
+            queries: number;
+            /** Spend Usd */
+            spend_usd: number;
         };
         /**
          * DataAppResources
@@ -45473,6 +45770,53 @@ export interface components {
              */
             confirm_detach: boolean;
         };
+        /** DiagramRequest */
+        DiagramRequest: {
+            /**
+             * Base Revision
+             * @description The working copy revision the editor holds.
+             */
+            base_revision: number;
+            /**
+             * Context Markdown
+             * @description The text near the place where the diagram will go, for tone and subject. Sent to the model as data.
+             * @default
+             */
+            context_markdown: string;
+            /**
+             * Instruction
+             * @description What to draw, for example a diagram of a steam engine. May be empty when selection_markdown is sent.
+             */
+            instruction: string;
+            /**
+             * Selection Markdown
+             * @description The selected text as Markdown, to turn into a diagram. Untrusted input, sent to the model as data.
+             */
+            selection_markdown?: string | null;
+        };
+        /** DiagramTurnOut */
+        DiagramTurnOut: {
+            /** Base Revision */
+            base_revision: number;
+            /**
+             * Charged
+             * @description unknown: the cost could not be confirmed and the turn is held at its worst-case amount.
+             * @enum {string}
+             */
+            charged: "settled" | "unknown";
+            /**
+             * Figure Html
+             * @description The sanitised figure to insert into the document, as one block of HTML with no blank line in it. Empty when the model only answered.
+             */
+            figure_html: string;
+            /**
+             * Reply
+             * @description Plain text. Never rendered as Markdown or HTML.
+             */
+            reply: string;
+            /** Turn Id */
+            turn_id: string;
+        };
         /** DigestItemOut */
         DigestItemOut: {
             /** Artifact Id */
@@ -45818,6 +46162,19 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** DocumentSnapshot */
+        DocumentSnapshot: {
+            /**
+             * Excluded
+             * @description The kinds of content left out of markdown.
+             */
+            excluded?: ("code" | "diagrams" | "images" | "link_targets" | "embedded" | "rest_of_document")[];
+            /**
+             * Markdown
+             * @description The text of the whole document as Markdown, with table rows kept as lines and the excluded parts left out. Over 16000 characters it is refused before any model call.
+             */
+            markdown: string;
+        };
         /** DocumentationEntry */
         DocumentationEntry: {
             /** Audience */
@@ -45875,7 +46232,7 @@ export interface components {
             count: number;
             /**
              * Type
-             * @description What was left out: data_package, memory_domain, collection, connection, skill, or missing (attached but no longer exists).
+             * @description What was left out: data_package, memory_domain, collection, table, connection, skill, or missing (attached but no longer exists).
              */
             type: string;
         };
@@ -48829,6 +49186,8 @@ export interface components {
             last_pull_at: string | null;
             /** Projects */
             projects: number;
+            /** Projects Covered */
+            projects_covered: number;
             /** Prompts */
             prompts: number;
             /** Sessions */
@@ -49522,6 +49881,11 @@ export interface components {
             /** External Key */
             external_key?: string | null;
             /**
+             * External Key History
+             * @default []
+             */
+            external_key_history: string[];
+            /**
              * External Replies Closed
              * @default false
              */
@@ -49550,6 +49914,11 @@ export interface components {
             page_url?: string | null;
             /** Removed Attachment Ids */
             removed_attachment_ids?: string[] | null;
+            /**
+             * Replies Open
+             * @default true
+             */
+            replies_open: boolean;
             /** Resolution Note */
             resolution_note?: string | null;
             /** Resolved At */
@@ -49636,6 +50005,11 @@ export interface components {
             external_filed_at?: string | null;
             /** External Key */
             external_key?: string | null;
+            /**
+             * External Key History
+             * @default []
+             */
+            external_key_history: string[];
             /**
              * External Replies Closed
              * @default false
@@ -52152,6 +52526,8 @@ export interface components {
             last_error?: string | null;
             /** Last Synced At */
             last_synced_at?: string | null;
+            /** Manifest Dir */
+            manifest_dir?: string | null;
             /** Name */
             name: string;
             /**
@@ -53308,6 +53684,13 @@ export interface components {
             target_scope?: string | null;
             /** Title */
             title: string;
+            /** @description The Conversation Topic most of the proposal's evidence conversations sit in, when Topic Findings are on. */
+            topic?: components["schemas"]["MemoryProposalTopicOut"] | null;
+            /**
+             * Topic Findings
+             * @description Open repeated-teaching Topic Findings on the Topics or Categories the evidence conversations sit in: people there keep teaching or correcting the assistant. Context for the reviewer, with no counts of people; empty when Topic Findings are off.
+             */
+            topic_findings?: components["schemas"]["MemoryProposalTopicFindingOut"][];
             verification?: components["schemas"]["MemoryVerificationOut"] | null;
             /** @description Who may decide an open memory proposal, named by role and domain, never by person. Absent once it is decided and for semantic-layer findings and source gaps. */
             who_decides?: components["schemas"]["MemoryWhoDecidesOut"] | null;
@@ -53437,8 +53820,35 @@ export interface components {
             target_scope?: string | null;
             /** Title */
             title: string;
+            /** @description The Conversation Topic most of the proposal's evidence conversations sit in, when Topic Findings are on. */
+            topic?: components["schemas"]["MemoryProposalTopicOut"] | null;
             /** @description Who may decide an open memory proposal, named by role and domain, never by person. Absent once it is decided and for semantic-layer findings and source gaps. */
             who_decides?: components["schemas"]["MemoryWhoDecidesOut"] | null;
+        };
+        /** MemoryProposalTopicFindingOut */
+        MemoryProposalTopicFindingOut: {
+            /**
+             * Conversations
+             * @description How many of this proposal's evidence conversations sit in the node.
+             */
+            conversations: number;
+            /** Detected At */
+            detected_at: string | null;
+            /** Finding Id */
+            finding_id: string;
+            /** Level */
+            level: string;
+            /** Node Id */
+            node_id: string;
+            /** Node Name */
+            node_name: string | null;
+        };
+        /** MemoryProposalTopicOut */
+        MemoryProposalTopicOut: {
+            /** Topic Id */
+            topic_id: string;
+            /** Topic Name */
+            topic_name: string | null;
         };
         /** MemoryRetargetIn */
         MemoryRetargetIn: {
@@ -53839,6 +54249,54 @@ export interface components {
             /** Size Bytes */
             size_bytes: number;
         };
+        /** MessageInsertion */
+        MessageInsertion: {
+            /**
+             * Anchor Kind
+             * @enum {string}
+             */
+            anchor_kind: "after_selection" | "after_cursor" | "end";
+            /** Markdown */
+            markdown: string;
+        };
+        /** MessageRequest */
+        MessageRequest: {
+            /**
+             * Anchor Kind
+             * @description Where new content would go: after the selection, after the paragraph with the cursor, or at the end.
+             * @enum {string}
+             */
+            anchor_kind: "after_selection" | "after_cursor" | "end";
+            /**
+             * Base Revision
+             * @description The working copy revision the editor holds.
+             */
+            base_revision: number;
+            document_snapshot: components["schemas"]["DocumentSnapshot"];
+            /**
+             * History
+             * @description Earlier turns about this selection when a rewrite proposal is open, oldest first; needs selection, which must be the original text. At most 6 turns and 60000 characters; untrusted input.
+             */
+            history?: components["schemas"]["AssistHistoryTurn"][];
+            /**
+             * Message
+             * @description What the person typed in the composer.
+             */
+            message: string;
+            /**
+             * Nearby Context
+             * @description Up to 2000 characters of text right before the place where new content would go; used when a plain drawing request is sent straight to the diagram. Untrusted input.
+             * @default
+             */
+            nearby_context: string;
+            /** @description The selected text, when the person marked some. Untrusted input. */
+            selection?: components["schemas"]["AssistSelection"] | null;
+            /**
+             * Summary History
+             * @description Earlier turns about the open summary, oldest first, each proposal_markdown being a summary. At most 6 turns and 60000 characters; untrusted input. Not together with history.
+             */
+            summary_history?: components["schemas"]["AssistHistoryTurn"][];
+        };
         /** MessageSources */
         MessageSources: {
             /** Claims */
@@ -53888,6 +54346,51 @@ export interface components {
             type: "tool";
         } & {
             [key: string]: unknown;
+        };
+        /** MessageTurnOut */
+        MessageTurnOut: {
+            /** Base Revision */
+            base_revision: number;
+            /**
+             * Charged
+             * @description unknown: the cost could not be confirmed and the turn is held at its worst-case amount.
+             * @enum {string}
+             */
+            charged: "settled" | "unknown";
+            /**
+             * Figure Html
+             * @description Set for kind diagram: the sanitised figure.
+             */
+            figure_html?: string | null;
+            /** @description Set for kind insert. */
+            insertion?: components["schemas"]["MessageInsertion"] | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "reply" | "rewrite" | "insert" | "diagram" | "summary";
+            /** @description Set for kind rewrite. */
+            operation?: components["schemas"]["AssistOperation"] | null;
+            /**
+             * Reply
+             * @description Plain text. Never rendered as Markdown or HTML.
+             */
+            reply: string;
+            /**
+             * Routing Turn Id
+             * @description For kind diagram, the turn that chose to draw.
+             */
+            routing_turn_id?: string | null;
+            /**
+             * Summary
+             * @description Set for kind summary: the revised summary paragraph.
+             */
+            summary?: string | null;
+            /**
+             * Turn Id
+             * @description The turn that carries the proposal; for a diagram, the drawing turn.
+             */
+            turn_id: string;
         };
         /**
          * MessagesPage
@@ -55324,6 +55827,11 @@ export interface components {
         OpenQuestionTopicOut: {
             /** Conversations */
             conversations: number;
+            /**
+             * Finding Id
+             * @description The open Topic Finding for recurring missing knowledge on this Topic or its Category, when Topic Findings are on. Questions in a flagged Topic sort first.
+             */
+            finding_id?: string | null;
             /** Topic Id */
             topic_id: string;
             /** Topic Name */
@@ -56469,6 +56977,24 @@ export interface components {
             /** Rows Visible */
             rows_visible?: number | null;
         };
+        /** PolicyNativeExecution */
+        PolicyNativeExecution: {
+            /** Bytes Billed */
+            bytes_billed: number;
+            /** Dialect */
+            dialect: string;
+            /** Estimated Bytes */
+            estimated_bytes: number;
+            /**
+             * Job Ids
+             * @default []
+             */
+            job_ids: string[];
+            /** Sample Method */
+            sample_method?: string | null;
+            /** Sample Percent */
+            sample_percent?: number | null;
+        };
         /** PolicyPreviewColumn */
         PolicyPreviewColumn: {
             /**
@@ -56496,6 +57022,7 @@ export interface components {
             groups: components["schemas"]["PolicyGroupPreview"][];
             /** Mapping Warning */
             mapping_warning?: string | null;
+            native_execution?: components["schemas"]["PolicyNativeExecution"] | null;
             /** Rows Total */
             rows_total?: number | null;
         };
@@ -56561,6 +57088,7 @@ export interface components {
             columns: components["schemas"]["PolicyPreviewColumn"][];
             /** Mapping Warning */
             mapping_warning?: string | null;
+            native_execution?: components["schemas"]["PolicyNativeExecution"] | null;
             /** Rows Total */
             rows_total?: number | null;
             /** Rows Visible */
@@ -58727,6 +59255,101 @@ export interface components {
             reason?: string | null;
             /** Wallet Id */
             wallet_id?: string | null;
+        };
+        /**
+         * RevisionDetail
+         * @description One version of an agent's instructions, with its full text.
+         */
+        RevisionDetail: {
+            /** Chars */
+            chars: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string | null;
+            /** Created By Name */
+            created_by_name: string | null;
+            /** Current */
+            current: boolean;
+            /** Id */
+            id: string;
+            /** Preview */
+            preview: string;
+            /** Previous Revision Id */
+            previous_revision_id: string | null;
+            /** Proposal Id */
+            proposal_id: string | null;
+            /** Restored From Id */
+            restored_from_id: string | null;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "manual" | "proposal" | "rollback" | "import";
+            /** Text */
+            text: string;
+        };
+        /**
+         * RevisionList
+         * @description An agent's instruction revisions, newest first.
+         */
+        RevisionList: {
+            /** Agent Id */
+            agent_id: string;
+            /** Data */
+            data: components["schemas"]["RevisionSummary"][];
+            /** Has More */
+            has_more: boolean;
+            /**
+             * Instructions Follow
+             * @enum {string}
+             */
+            instructions_follow: "inline" | "artifact" | "git";
+            /** Next Cursor */
+            next_cursor: string | null;
+            /**
+             * Source
+             * @default server
+             * @constant
+             */
+            source: "server";
+        };
+        /**
+         * RevisionSummary
+         * @description One version of an agent's instructions, without its text.
+         */
+        RevisionSummary: {
+            /** Chars */
+            chars: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string | null;
+            /** Created By Name */
+            created_by_name: string | null;
+            /** Current */
+            current: boolean;
+            /** Id */
+            id: string;
+            /** Preview */
+            preview: string;
+            /** Previous Revision Id */
+            previous_revision_id: string | null;
+            /** Proposal Id */
+            proposal_id: string | null;
+            /** Restored From Id */
+            restored_from_id: string | null;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "manual" | "proposal" | "rollback" | "import";
         };
         /** RevokeBody */
         RevokeBody: {
@@ -63731,7 +64354,7 @@ export interface components {
             base_revision: number;
             /**
              * History
-             * @description Earlier turns of the conversation about this summary, oldest first, when the request refines it. At most 6 turns and 12000 characters; untrusted input, sent to the model as data.
+             * @description Earlier turns of the conversation about this summary, oldest first, when the request refines it. At most 6 turns and 60000 characters; untrusted input, sent to the model as data.
              */
             history?: components["schemas"]["AssistHistoryTurn"][];
             /**
@@ -63762,7 +64385,7 @@ export interface components {
             reply: string;
             /**
              * Summary
-             * @description One paragraph of plain text with inline bold or italics only. Empty when the model only answered.
+             * @description The summary as Markdown. Empty when the model only answered.
              */
             summary: string;
             /** Turn Id */
@@ -65184,6 +65807,91 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** TopicFinding */
+        TopicFinding: {
+            /**
+             * Detected At
+             * Format: date-time
+             */
+            detected_at: string;
+            /** Dismissed By */
+            dismissed_by: string | null;
+            /**
+             * Evidence
+             * @description A sample of the conversations behind the finding when it was detected, as `source/thread_id` keys, newest first.
+             */
+            evidence: string[];
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "low_success" | "recurring_missing_knowledge" | "repeated_teaching";
+            /** Level */
+            level: string;
+            /**
+             * Metrics
+             * @description The numbers the condition was judged on when the finding was detected: counts, rates and the instance's rate. Later runs never change them.
+             */
+            metrics: {
+                [key: string]: number | null;
+            };
+            /** Node Id */
+            node_id: string;
+            /** Node Name */
+            node_name: string | null;
+            /** Node Status */
+            node_status: string;
+            /** Parent Id */
+            parent_id: string | null;
+            /** Proposal Id */
+            proposal_id: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "acted" | "dismissed" | "resolved";
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /**
+             * Window End
+             * Format: date-time
+             * @description The end of the latest window in which the finding's condition held.
+             */
+            window_end: string;
+            /**
+             * Window Start
+             * Format: date-time
+             * @description The start of the window in which the finding was detected.
+             */
+            window_start: string;
+        };
+        /** TopicFindingAvailability */
+        TopicFindingAvailability: {
+            /** Available */
+            available: boolean;
+            /** Reason */
+            reason: string | null;
+        };
+        /** TopicFindings */
+        TopicFindings: {
+            availability: components["schemas"]["TopicFindingAvailability"];
+            /**
+             * Counts
+             * @description Findings by status, then by kind.
+             */
+            counts: {
+                [key: string]: {
+                    [key: string]: number;
+                };
+            };
+            /** Findings */
+            findings: components["schemas"]["TopicFinding"][];
+        };
         /** TopicRun */
         TopicRun: {
             /** Algorithm */
@@ -66040,6 +66748,8 @@ export interface components {
             curator_name?: string | null;
             /** Description */
             description?: string | null;
+            /** Manifest Dir */
+            manifest_dir?: string | null;
             /** Name */
             name?: string | null;
             /** Ref */
@@ -85847,6 +86557,108 @@ export interface operations {
             };
         };
     };
+    list_findings_api_admin_session_analysis_taxonomy_findings_get: {
+        parameters: {
+            query?: {
+                /** @description Only findings in these statuses. */
+                status?: ("open" | "acted" | "dismissed" | "resolved")[] | null;
+                /** @description Only findings of these kinds. */
+                kind?: ("low_success" | "recurring_missing_knowledge" | "repeated_teaching")[] | null;
+                /** @description Only findings on Topics, or on Categories. */
+                level?: ("topic" | "category") | null;
+                /** @description Only findings on this node. */
+                node_id?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopicFindings"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dismiss_finding_api_admin_session_analysis_taxonomy_findings__finding_id__dismiss_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                finding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopicFinding"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_taxonomy_health_api_admin_session_analysis_taxonomy_health_get: {
         parameters: {
             query?: {
@@ -95405,6 +96217,108 @@ export interface operations {
             };
         };
     };
+    assist_diagram_api_artifacts_working_copies__working_copy_id__assist_diagram_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                working_copy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiagramRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiagramTurnOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assist_message_api_artifacts_working_copies__working_copy_id__assist_message_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                working_copy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MessageRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageTurnOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     assist_split_slides_api_artifacts_working_copies__working_copy_id__assist_slides_post: {
         parameters: {
             query?: never;
@@ -104874,6 +105788,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_data_app_query_cost_api_data_apps__slug__query_cost_get: {
+        parameters: {
+            query?: {
+                period?: "today" | "yesterday" | "last_7_days" | "last_30_days" | "last_90_days";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppQueryCostOut"];
                 };
             };
             /** @description Not authenticated */
@@ -126022,6 +126985,152 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_instruction_revisions_api_v1_agents__agent_id__instruction_revisions_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_instruction_revision_api_v1_agents__agent_id__instruction_revisions__revision_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+                revision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionDetail"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_instruction_revision_api_v1_agents__agent_id__instruction_revisions__revision_id__restore_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+                revision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionDetail"];
+                };
             };
             /** @description Not authenticated */
             401: {

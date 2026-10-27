@@ -1895,6 +1895,14 @@ tr.is-expired,
   padding-bottom: 16px;
 }
 
+.side-panel__body--fill,
+.side-panel--docked__body.side-panel__body--fill {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
 /* SidePanel with a `lead` mark: the mark, then title + subtitle, then Close,
    under one hairline. The stock sheet header has no room for a mark that spans
    both lines. */
@@ -3082,6 +3090,10 @@ html[data-ui-layout='rail'] .container .sidenav-page {
   padding-left: 0;
 }
 .settings__history ul a {
+  display: inline-flex;
+  align-items: center;
+  min-width: 24px;
+  min-height: 24px;
   text-decoration: none;
 }
 .settings__history ul a:hover,
@@ -8967,6 +8979,15 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 .result-table .data-table-wrap {
   max-height: 24rem;
   overflow: auto;
+}
+
+[data-prose] table[tabindex]:focus-visible {
+  outline: none;
+}
+
+[data-prose] :has(> table[tabindex]:focus-visible) {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
 }
 
 .result-table .result-table__table th {

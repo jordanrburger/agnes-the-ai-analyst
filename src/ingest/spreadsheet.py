@@ -6,6 +6,8 @@ from pathlib import Path
 
 import duckdb
 
+from src.sql_ident import quote_ident
+
 logger = logging.getLogger(__name__)
 
 LEGACY_XLS_REFUSAL = "Old .xls files cannot be loaded as a table; save as .xlsx or .csv"
@@ -34,9 +36,11 @@ def is_legacy_xls(ext: str | None) -> bool:
     return (ext or "").lower().lstrip(".") == "xls"
 
 
-def _relation(path: Path | str, *, all_varchar: bool, sheet: str | None = None) -> str:
+def _relation(path: Path | str, *, all_varchar: bool, sheet: str | None = None, empty_as_varchar: bool = False) -> str:
     quoted = str(path).replace("'", "''")
     options = ", all_varchar=true" if all_varchar else ""
+    if empty_as_varchar:
+        options += ", empty_as_varchar=true"
     if sheet is not None:
         quoted_sheet = sheet.replace("'", "''")
         options += f", sheet='{quoted_sheet}'"
@@ -47,6 +51,34 @@ def _scan_completes(conn, relation: str) -> None:
     conn.execute(f"SELECT COUNT(*) FROM {relation}").fetchone()
 
 
+def _typed_scan_completes(conn, relation: str) -> bool:
+    try:
+        _scan_completes(conn, relation)
+    except duckdb.InvalidInputException:
+        return False
+    except duckdb.Error as exc:
+        logger.warning("xlsx unreadable: %s", exc)
+        raise SpreadsheetUnreadable(UNREADABLE_XLSX_MESSAGE) from exc
+    return True
+
+
+def _numbers_read_as_text(conn, inferred: str, retried: str) -> bool:
+    try:
+        inferred_types = {row[0]: row[1] for row in conn.execute(f"DESCRIBE SELECT * FROM {inferred}").fetchall()}
+        as_text = [
+            quote_ident(row[0])
+            for row in conn.execute(f"DESCRIBE SELECT * FROM {retried}").fetchall()
+            if row[1] == "VARCHAR" and inferred_types.get(row[0]) != "VARCHAR"
+        ]
+        if not as_text:
+            return False
+        checks = ", ".join(f"COUNT(TRY_CAST({col} AS DOUBLE)) > 0" for col in as_text)
+        return any(conn.execute(f"SELECT {checks} FROM {retried}").fetchone())
+    except duckdb.Error as exc:
+        logger.warning("xlsx retry with empty cells as text not checked: %s", exc)
+        return True
+
+
 def open_xlsx(conn, path: Path | str, *, sheet: str | None = None) -> XlsxReader:
     try:
         conn.execute("INSTALL excel; LOAD excel;")
@@ -54,14 +86,11 @@ def open_xlsx(conn, path: Path | str, *, sheet: str | None = None) -> XlsxReader
         raise ExcelExtensionUnavailable(str(exc)) from exc
 
     typed = _relation(path, all_varchar=False, sheet=sheet)
-    try:
-        _scan_completes(conn, typed)
+    if _typed_scan_completes(conn, typed):
         return XlsxReader(relation=typed, columns_read_as_text=False)
-    except duckdb.InvalidInputException:
-        pass
-    except duckdb.Error as exc:
-        logger.warning("xlsx unreadable: %s", exc)
-        raise SpreadsheetUnreadable(UNREADABLE_XLSX_MESSAGE) from exc
+    retried = _relation(path, all_varchar=False, sheet=sheet, empty_as_varchar=True)
+    if _typed_scan_completes(conn, retried) and not _numbers_read_as_text(conn, typed, retried):
+        return XlsxReader(relation=retried, columns_read_as_text=False)
 
     as_text = _relation(path, all_varchar=True, sheet=sheet)
     try:

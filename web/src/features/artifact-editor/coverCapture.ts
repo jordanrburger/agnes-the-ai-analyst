@@ -6,9 +6,12 @@ import { faceUrl, type Family } from './typography'
 export const COVER_WIDTH = 1200
 export const COVER_HEIGHT = 630
 export const COVER_PADDING = 48
+export const COVER_FLOW_WIDTH = 560
 export const COVER_TIMEOUT_MS = 3000
 export const COVER_MAX_BYTES = 300 * 1024
 export const COVER_MAX_NODES = 4000
+export const COVER_MAX_CLONE_NODES = 20000
+export const COVER_MIN_COLUMN = 90
 export const COVER_MIN_HEIGHT = 40
 export const COVER_MAX_FONT_BYTES = 900 * 1024
 
@@ -37,6 +40,101 @@ export interface CoverInput {
 interface Run {
   expired: boolean
   overflow: boolean
+  cleanup: (() => void) | null
+}
+
+const SHRINKABLE = 'img, video, canvas, svg, iframe, pre, table'
+const SIZED = 'table, col, td, th'
+
+function isPixels(value: string): boolean {
+  return value.endsWith('px')
+}
+
+function normalizeClone(clone: HTMLElement, live: HTMLElement): void {
+  const nodes = clone.querySelectorAll<HTMLElement>('*')
+  const liveImages = live.querySelectorAll('img')
+  let image = 0
+  for (const el of nodes) {
+    const style = el.style
+    if (el instanceof HTMLImageElement) {
+      const source = liveImages[image]
+      image += 1
+      if (!(el.getAttribute('src') ?? '').startsWith('data:')) {
+        el.src = BLANK_IMAGE
+        el.removeAttribute('srcset')
+        el.removeAttribute('sizes')
+      }
+      const box = source?.getBoundingClientRect()
+      if (box && box.width > 0 && box.height > 0) {
+        style.aspectRatio = `${box.width} / ${box.height}`
+      }
+      style.height = 'auto'
+      el.removeAttribute('height')
+    } else {
+      if (isPixels(style.width)) style.width = ''
+      if (isPixels(style.minWidth)) style.minWidth = ''
+      if (isPixels(style.height)) style.height = ''
+      if (isPixels(style.minHeight)) style.minHeight = ''
+    }
+    if (el.matches(SIZED)) el.removeAttribute('width')
+    if (el.matches(SHRINKABLE)) style.maxWidth = '100%'
+    if (el instanceof HTMLTableElement) {
+      style.tableLayout = 'fixed'
+      style.width = '100%'
+      style.overflow = 'visible'
+    } else if (el instanceof HTMLTableCellElement) {
+      style.minWidth = '0'
+      style.overflowWrap = 'anywhere'
+      style.wordBreak = 'break-word'
+    } else if (el.tagName === 'PRE') {
+      style.whiteSpace = 'pre-wrap'
+      style.overflowWrap = 'anywhere'
+      style.overflow = 'visible'
+    }
+  }
+  const rootStyle = clone.style
+  rootStyle.width = `${COVER_FLOW_WIDTH}px`
+  rootStyle.minWidth = '0'
+  rootStyle.maxWidth = 'none'
+  rootStyle.height = 'auto'
+  rootStyle.margin = '0'
+  rootStyle.boxSizing = 'border-box'
+  rootStyle.overflow = 'visible'
+}
+
+function stage(root: HTMLElement, state: Run): HTMLElement {
+  const clone = root.cloneNode(true) as HTMLElement
+  for (const chrome of clone.querySelectorAll(CHROME)) chrome.remove()
+  normalizeClone(clone, root)
+  const host = document.createElement('div')
+  host.setAttribute('aria-hidden', 'true')
+  host.setAttribute('data-cover-skip', '')
+  host.style.cssText = `position:fixed;left:-100000px;top:0;width:${COVER_FLOW_WIDTH}px;pointer-events:none`
+  host.appendChild(clone)
+  const parent = root.parentElement ?? document.body
+  parent.appendChild(host)
+  state.cleanup = () => host.remove()
+  return clone
+}
+
+function columnsOf(table: HTMLTableElement): number {
+  let widest = 0
+  for (const row of table.rows) {
+    let columns = 0
+    for (const cell of row.cells) columns += cell.colSpan
+    widest = Math.max(widest, columns)
+  }
+  return widest
+}
+
+function overflowsFlow(clone: HTMLElement, cropHeight: number, cloneTop: number): boolean {
+  for (const table of clone.querySelectorAll('table')) {
+    if (top(table, cloneTop) >= cropHeight) continue
+    if (columnsOf(table) * COVER_MIN_COLUMN > COVER_FLOW_WIDTH) return true
+    const width = Math.max(table.scrollWidth, table.getBoundingClientRect().width)
+    if (width > COVER_FLOW_WIDTH + 1) return true
+  }
+  return false
 }
 
 function top(el: Element, rootTop: number): number {
@@ -155,32 +253,45 @@ function encode(canvas: HTMLCanvasElement): string | null {
 async function run(input: CoverInput, state: Run): Promise<string | null> {
   const { root, mode } = input
   if (!input.isClean()) return null
-  const rootRect = root.getBoundingClientRect()
-  const width = rootRect.width
+  const width = root.getBoundingClientRect().width
   const renderable = (root.textContent ?? '').trim() || root.querySelector(RENDERABLE)
   if (width < 100 || !renderable) return null
-  const inner = COVER_WIDTH - 2 * COVER_PADDING
-  const scale = inner / width
-  let cropHeight = (COVER_HEIGHT - 2 * COVER_PADDING) / scale
-  if (mode === 'slides') {
-    const rule = root.querySelector('hr')
-    if (rule) cropHeight = Math.min(cropHeight, top(rule, rootRect.top))
-  }
-  cropHeight = Math.floor(cropHeight)
-  if (cropHeight < COVER_MIN_HEIGHT) return null
-  for (const opaque of root.querySelectorAll('[data-opaque]')) {
-    if (top(opaque, rootRect.top) < cropHeight) return null
-  }
+  if (root.querySelectorAll('*').length > COVER_MAX_CLONE_NODES) return null
+  const background = backgroundOf(root)
+  const clone = stage(root, state)
+  void clone.offsetHeight
   if (typeof document !== 'undefined' && document.fonts) {
     await document.fonts.ready.catch(() => undefined)
   }
+  if (state.expired) return null
+  const inner = COVER_WIDTH - 2 * COVER_PADDING
+  const scale = inner / COVER_FLOW_WIDTH
+  const cloneTop = clone.getBoundingClientRect().top
+  let cropHeight = (COVER_HEIGHT - 2 * COVER_PADDING) / scale
+  if (mode === 'slides') {
+    const rule = clone.querySelector('hr')
+    if (rule) cropHeight = Math.min(cropHeight, top(rule, cloneTop))
+  }
+  cropHeight = Math.floor(cropHeight)
+  if (cropHeight < COVER_MIN_HEIGHT) return null
+  for (const opaque of clone.querySelectorAll('[data-opaque]')) {
+    if (top(opaque, cloneTop) < cropHeight) return null
+  }
+  for (const figure of clone.querySelectorAll('[data-agnes-diagram]')) {
+    if (top(figure, cloneTop) >= cropHeight) continue
+    const image = figure.querySelector('img')
+    if (!image) return null
+    if (typeof image.decode === 'function') await image.decode().catch(() => undefined)
+    if (state.expired || !image.complete || image.naturalWidth === 0) return null
+  }
+  if (overflowsFlow(clone, cropHeight, cloneTop)) return null
   let visited = 0
   const options: Options = {
-    width,
+    width: COVER_FLOW_WIDTH,
     height: cropHeight,
     scale,
-    backgroundColor: backgroundOf(root),
-    font: { cssText: await fontCss(root, state, cropHeight) },
+    backgroundColor: background,
+    font: { cssText: await fontCss(clone, state, cropHeight) },
     fetchFn: fetchAllowed,
     fetch: { placeholderImage: BLANK_IMAGE },
     timeout: COVER_TIMEOUT_MS,
@@ -194,7 +305,7 @@ async function run(input: CoverInput, state: Run): Promise<string | null> {
       if (state.expired) return false
       if (node instanceof Element) {
         if (node.matches(CHROME)) return false
-        if (node !== root && top(node, rootRect.top) >= cropHeight) return false
+        if (node !== clone && top(node, cloneTop) >= cropHeight) return false
       }
       if (++visited > COVER_MAX_NODES) {
         state.overflow = true
@@ -203,7 +314,7 @@ async function run(input: CoverInput, state: Run): Promise<string | null> {
       return true
     },
   }
-  const canvas = await (input.render ?? lazyRender)(root, options)
+  const canvas = await (input.render ?? lazyRender)(clone, options)
   if (state.expired || state.overflow || !input.isClean()) {
     canvas.width = 0
     return null
@@ -223,7 +334,7 @@ async function run(input: CoverInput, state: Run): Promise<string | null> {
 }
 
 export async function captureCover(input: CoverInput): Promise<string | null> {
-  const state: Run = { expired: false, overflow: false }
+  const state: Run = { expired: false, overflow: false, cleanup: null }
   let timer: ReturnType<typeof setTimeout> | undefined
   const budget = new Promise<null>((resolve) => {
     timer = setTimeout(() => resolve(null), input.timeoutMs ?? COVER_TIMEOUT_MS)
@@ -232,6 +343,7 @@ export async function captureCover(input: CoverInput): Promise<string | null> {
     return await Promise.race([run(input, state).catch(() => null), budget])
   } finally {
     state.expired = true
+    state.cleanup?.()
     clearTimeout(timer)
   }
 }

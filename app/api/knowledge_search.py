@@ -22,11 +22,11 @@ from app.api.glossary import glossary_term_filter
 from app.auth.access import (
     can_access,
     can_access_session,
-    is_user_admin,
     require_collection_access,
     require_resource_access,
 )
 from app.auth.dependencies import _get_db, get_current_user
+from app.auth.elevation import admin_reach
 from app.auth.read_scope import get_read_scope
 from app.auth.session_binding import request_chat_session_id
 from app.auth.session_principal import PRINCIPAL_TYPES
@@ -209,10 +209,11 @@ def _accessible_plugins(user) -> list[dict[str, Any]]:
     A restricted principal (co-session or agent-session) gets its live
     intersection, never its owner's set, like every other source here.
     """
+    from src.marketplace_filter import plugin_hidden_on_this_instance
     from src.repositories import marketplace_plugins_repo
 
     def _live(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return [r for r in rows if not r.get("admin_disabled")]
+        return [r for r in rows if not plugin_hidden_on_this_instance(r)]
 
     try:
         if isinstance(user, PRINCIPAL_TYPES):
@@ -225,7 +226,7 @@ def _accessible_plugins(user) -> list[dict[str, Any]]:
         user_id = user.get("id")
         if not user_id:
             return []
-        if is_user_admin(user_id):
+        if admin_reach(user_id, rolling_out=True):
             return _live(marketplace_plugins_repo().list_all())
         granted = set(resource_grants_repo().list_resource_ids_for_user(user_id, ResourceType.MARKETPLACE_PLUGIN.value))
         if not granted:

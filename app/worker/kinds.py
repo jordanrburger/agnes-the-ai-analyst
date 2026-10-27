@@ -2221,6 +2221,12 @@ def _run_session_failure_issues(payload: dict) -> dict:
     return run()
 
 
+def _run_session_topic_findings(payload: dict) -> dict:
+    from app.worker.kinds_session_topic_findings import run
+
+    return run()
+
+
 #: Kinds whose payload gets this claimed job's own ``id`` merged in before
 #: the handler runs — see :func:`_payload_for_handler`. A plain set, not a
 #: per-kind flag on ``JobKind``: ``corpus-extraction`` and
@@ -3487,6 +3493,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="session-failure-issues",
             handler=_run_session_failure_issues,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=3600,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="session-topic-findings",
+            handler=_run_session_topic_findings,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=3600,

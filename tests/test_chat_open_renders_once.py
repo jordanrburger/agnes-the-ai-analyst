@@ -196,7 +196,7 @@ def _deep_link_init_body() -> str:
     return _slice(
         _chat(),
         "const _agentSlug = _takeAgentSlugFromUrl();",
-        "// Chat-driven onboarding",
+        "} else if (_dataAppSlug",
     )
 
 

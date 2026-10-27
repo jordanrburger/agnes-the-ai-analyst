@@ -7,7 +7,7 @@ import { insertSummary, summaryPosition } from '../transaction'
 import {
   documentText,
   hasSummarizableText,
-  MAX_DOCUMENT_CHARS,
+  maxDocumentChars,
   summaryPreview,
   summaryShown,
 } from './summary'
@@ -65,6 +65,29 @@ afterEach(() => {
   while (made.length) made.pop()?.destroy()
 })
 
+describe('the summary preview shows its emphasis', () => {
+  it('renders bold and italic as elements in the document preview, with no asterisks', async () => {
+    const editor = open('Why we do this.\n')
+    const { ctx, store } = harness(editor, [turn('Costs of the **steam engine** and *its* fuel.')])
+    await store.sendSummary(ctx)
+    await vi.waitFor(() => expect(summaryShown(editor)).toBe(true))
+    const box = editor.view.dom.querySelector('[data-assistant-summary]') as HTMLElement
+    expect(box.querySelector('strong')?.textContent).toBe('steam engine')
+    expect(box.querySelector('em')?.textContent).toBe('its')
+    expect(box.textContent).not.toContain('*')
+  })
+
+  it('shows markup from the model as literal text', async () => {
+    const editor = open('Why we do this.\n')
+    const { ctx, store } = harness(editor, [turn('A <b>x</b> summary.')])
+    await store.sendSummary(ctx)
+    await vi.waitFor(() => expect(summaryShown(editor)).toBe(true))
+    const box = editor.view.dom.querySelector('[data-assistant-summary]') as HTMLElement
+    expect(box.querySelector('b')).toBeNull()
+    expect(box.textContent).toContain('<b>x</b>')
+  })
+})
+
 describe('where the summary goes', () => {
   it('goes first when the body has no title, the header lives outside the document', () => {
     const editor = open('Why we do this.\n\n## Risks\n\nSupply and hiring.\n')
@@ -85,11 +108,82 @@ describe('where the summary goes', () => {
     )
   })
 
-  it('does not treat a level-two heading as the title', () => {
+  it('goes after a leading heading of any level', () => {
     const editor = open('## Plan\n\nText.\n')
     const { ctx } = harness(editor)
     ctx.insertSummary(summaryPosition(editor.state.doc), SUMMARY)
-    expect(serializeBody(editor).startsWith(`${SUMMARY}\n\n## Plan`)).toBe(true)
+    expect(serializeBody(editor)).toBe(`## Plan\n\n${SUMMARY}\n\nText.\n`)
+  })
+
+  it('skips rules and empty paragraphs in any order before the heading', () => {
+    const editor = open('Text.\n')
+    editor.commands.setContent({
+      type: 'doc',
+      content: [
+        { type: 'horizontalRule' },
+        { type: 'paragraph' },
+        { type: 'horizontalRule' },
+        { type: 'heading', attrs: { level: 3 }, content: [{ type: 'text', text: 'Plan' }] },
+        { type: 'paragraph', content: [{ type: 'text', text: 'Text.' }] },
+      ],
+    })
+    const { ctx } = harness(editor)
+    ctx.insertSummary(summaryPosition(editor.state.doc), SUMMARY)
+    const names = editor.state.doc.content.content.map((node) => node.type.name)
+    expect(names).toEqual([
+      'horizontalRule',
+      'paragraph',
+      'horizontalRule',
+      'heading',
+      'paragraph',
+      'paragraph',
+    ])
+    expect(editor.state.doc.child(4).textContent).toBe(SUMMARY)
+  })
+
+  it('skips a paragraph holding only spaces but not one holding an image', () => {
+    const heading = {
+      type: 'heading',
+      attrs: { level: 2 },
+      content: [{ type: 'text', text: 'Plan' }],
+    }
+    const spaces = open('x\n')
+    spaces.commands.setContent({
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'text', text: '  \t ' }] }, heading],
+    })
+    const [blank, head] = [spaces.state.doc.child(0), spaces.state.doc.child(1)]
+    expect(summaryPosition(spaces.state.doc)).toBe((blank?.nodeSize ?? 0) + (head?.nodeSize ?? 0))
+    const picture = open('x\n')
+    picture.commands.setContent({
+      type: 'doc',
+      content: [
+        { type: 'paragraph', content: [{ type: 'image', attrs: { src: 'a.png' } }] },
+        heading,
+      ],
+    })
+    expect(summaryPosition(picture.state.doc)).toBe(0)
+  })
+
+  it('stays on the first slide when an empty paragraph precedes the first page break', () => {
+    const editor = open('x\n')
+    editor.commands.setContent({
+      type: 'doc',
+      content: [
+        { type: 'paragraph' },
+        { type: 'horizontalRule' },
+        { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Slide 2' }] },
+      ],
+    })
+    expect(summaryPosition(editor.state.doc, 'slides')).toBe(0)
+    expect(summaryPosition(editor.state.doc, 'document')).toBeGreaterThan(0)
+  })
+
+  it('goes at the top when a paragraph comes first', () => {
+    const editor = open('Text.\n\n## Plan\n')
+    const { ctx } = harness(editor)
+    ctx.insertSummary(summaryPosition(editor.state.doc), SUMMARY)
+    expect(serializeBody(editor).startsWith(`${SUMMARY}\n\nText.`)).toBe(true)
   })
 
   it('stays inside the first slide and never lands before a slide break', () => {
@@ -107,33 +201,38 @@ describe('where the summary goes', () => {
     expect(text.indexOf('# Intro')).toBeLessThan(text.indexOf(SUMMARY))
   })
 
-  it('refuses a position that is not a block boundary or more than one paragraph', () => {
+  it('refuses a position that is not a block boundary and an empty summary', () => {
     const editor = open('# Plan\n\nText.\n')
     expect(insertSummary(editor, 3, SUMMARY, editorExtensions)).toBe('refused')
-    expect(insertSummary(editor, 0, `${SUMMARY}\n\nTwo.`, editorExtensions)).toBe('refused')
-    expect(insertSummary(editor, 0, '# Heading', editorExtensions)).toBe('refused')
     expect(insertSummary(editor, 0, '   ', editorExtensions)).toBe('refused')
   })
 })
 
 describe('what the editor will insert', () => {
-  it('refuses links, images, strikethrough and other formatting a summary may not hold', () => {
+  it('accepts a summary of two paragraphs and a list, links and code the person asked for', () => {
     const editor = open('# Plan\n\nText.\n')
     const position = summaryPosition(editor.state.doc)
-    for (const bad of [
-      '[x](javascript:alert(1))',
-      '[x](https://example.com)',
-      '![a](b)',
-      '~struck~ words',
-      '`code` words',
-      '# Heading',
-    ]) {
+    const summary = [
+      'First **point** with a [link](https://example.com) and `code`.',
+      '',
+      'Second paragraph.',
+      '',
+      '- one',
+      '- two',
+    ].join('\n')
+    expect(insertSummary(editor, position, summary, editorExtensions)).toBe('applied')
+    const names: string[] = []
+    editor.state.doc.forEach((node) => names.push(node.type.name))
+    expect(names).toEqual(['heading', 'paragraph', 'paragraph', 'bulletList', 'paragraph'])
+  })
+
+  it('still refuses what the editor cannot keep and leaves the document untouched', () => {
+    const editor = open('# Plan\n\nText.\n')
+    const position = summaryPosition(editor.state.doc)
+    for (const bad of ['A <b>bold</b> claim.', 'Costs &copy; more', 'A note[^1]\n\n[^1]: text']) {
       expect(insertSummary(editor, position, bad, editorExtensions)).toBe('refused')
     }
     expect(serializeBody(editor)).toBe('# Plan\n\nText.\n')
-    expect(
-      insertSummary(editor, position, 'Plain **bold** and *italic* words.', editorExtensions),
-    ).toBe('applied')
   })
 
   it('puts the summary under the title even when the page starts with an empty line', () => {
@@ -249,7 +348,7 @@ describe('what is sent', () => {
     expect(store.get().phase).toBe('failed')
     expect(store.get().failure?.message).toBeTruthy()
     expect(assistSummary).not.toHaveBeenCalled()
-    expect(MAX_DOCUMENT_CHARS).toBe(16000)
+    expect(maxDocumentChars()).toBe(16000)
   })
 
   it('treats a document with nothing but code or an empty page as nothing to summarize', async () => {
@@ -366,7 +465,7 @@ describe('proposing and accepting a summary', () => {
 })
 
 describe('when the document changes', () => {
-  it('drops the proposal when the document changed while the model was working', async () => {
+  it('shows the summary as stale with Ask again when the document changed while the model was working', async () => {
     const editor = open('# Plan\n\nWhy.\n')
     const { ctx, store, assistSummary } = harness(editor)
     assistSummary.mockImplementation(async () => {
@@ -374,8 +473,12 @@ describe('when the document changes', () => {
       return turn(SUMMARY)
     })
     store.sendSummary(ctx)
-    await vi.waitFor(() => expect(store.get().phase).toBe('dropped'))
+    await vi.waitFor(() => expect(store.get().phase).toBe('summary'))
+    expect(store.get().canApply).toBe(false)
     expect(summaryShown(editor)).toBe(false)
+    const typed = serializeBody(editor)
+    store.accept(ctx)
+    expect(serializeBody(editor)).toBe(typed)
   })
 
   it('refuses to accept after a late edit and touches nothing', async () => {
@@ -386,24 +489,25 @@ describe('when the document changes', () => {
     editor.commands.insertContentAt(editor.state.doc.content.size, '<p>late edit</p>')
     const typed = serializeBody(editor)
     expect(summaryShown(editor)).toBe(false)
-
-    store.accept(ctx)
     expect(store.get().canApply).toBe(false)
+    store.accept(ctx)
     expect(serializeBody(editor)).toBe(typed)
     expect(assistOutcome).not.toHaveBeenCalled()
   })
 
-  it('refuses to accept when the document was saved again since the request', async () => {
+  it('sends the current revision with a follow-up after the document was saved again', async () => {
     const editor = open('# Plan\n\nWhy.\n')
     let revision = 1
-    const { ctx, store } = harness(editor, [turn(SUMMARY)], { revision: () => revision })
+    const { ctx, store, assistSummary } = harness(editor, [turn(SUMMARY), turn(SUMMARY)], {
+      revision: () => revision,
+    })
     store.sendSummary(ctx)
     await vi.waitFor(() => expect(store.get().phase).toBe('summary'))
-    revision = 2
-    const before = serializeBody(editor)
-    store.accept(ctx)
-    expect(store.get().canApply).toBe(false)
-    expect(serializeBody(editor)).toBe(before)
+    revision = 4
+    store.followUpSummary(ctx, { message: 'shorter' })
+    await vi.waitFor(() => expect(assistSummary).toHaveBeenCalledTimes(2))
+    const body = (assistSummary.mock.calls[1] as unknown[])[1] as { base_revision: number }
+    expect(body.base_revision).toBe(4)
   })
 
   it('keeps the proposal and says so when the insert is refused', async () => {

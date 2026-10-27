@@ -168,6 +168,19 @@ def export_config(
         typer.echo(text, nl=False)
 
 
+def _drop_retired_keys(sections: dict[str, Any], retired: list[str]) -> list[str]:
+    skipped: list[str] = []
+    for dotted in retired:
+        path = dotted.split(".")
+        node: Any = sections
+        for key in path[:-1]:
+            node = node.get(key) if isinstance(node, dict) else None
+        if isinstance(node, dict) and path[-1] in node and node[path[-1]] is not None:
+            del node[path[-1]]
+            skipped.append(dotted)
+    return skipped
+
+
 @admin_config_app.command("apply")
 def apply_config(
     file: Path = typer.Argument(..., help="YAML file previously produced by `agnes admin config export`"),
@@ -262,14 +275,22 @@ def apply_config(
             err=True,
         )
 
-    if not sections:
-        typer.echo("Nothing to apply (no editable sections left after filtering).", err=True)
-        raise typer.Exit(1)
-
     overlay_resp = api_get("/api/admin/server-config/overlay")
     if overlay_resp.status_code != 200:
         _fail(overlay_resp)
     current_overlay = overlay_resp.json().get("sections", {})
+
+    skipped = _drop_retired_keys(sections, overlay_resp.json().get("retired_keys", []))
+    if skipped:
+        typer.echo(
+            f"Skipping retired key(s) the server ignores: {', '.join(skipped)} (set them to null to remove a leftover value).",
+            err=True,
+        )
+    sections = {section: patch for section, patch in sections.items() if patch}
+
+    if not sections:
+        typer.echo("Nothing to apply (no editable sections left after filtering).", err=True)
+        raise typer.Exit(1)
 
     diff_current = {section: current_overlay.get(section, {}) for section in sections}
     diff_rows = _diff(diff_current, sections)

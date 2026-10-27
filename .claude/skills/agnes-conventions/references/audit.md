@@ -113,10 +113,12 @@ middleware skips unconditionally. The read path deliberately has no
 correlation-id tie-break query — that is a DB round-trip per request, and the
 read path is far hotter than the mutating one.
 
-**Windowed writers must not also be declared.** `data_app.access` is written
-by the subdomain middleware with a 15-minute per-user/per-app window.
-Declaring the same route in `READ_POSTURE` would make the read path emit an
-unwindowed row on every repeat, defeating the dedup. Its entry says so.
+**Windowed writers must not also be declared.** `data_app.access` (written by
+the subdomain middleware and the app proxy) and `artifact.view` (written by the
+artifacts reader host) use a 15-minute per-user, per-item window, through
+`WindowedAuditGate`. Declaring their routes in `READ_POSTURE` would make the
+read path emit an unwindowed row on every repeat, defeating the dedup, so the
+routes stay `exempt:noise`.
 
 **A shared secret is compared in constant time.** `hmac.compare_digest` plus
 a length floor that treats a too-short secret as auth disabled — see

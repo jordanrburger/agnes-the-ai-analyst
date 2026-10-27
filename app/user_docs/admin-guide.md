@@ -232,6 +232,11 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   Token column then shows who set it and counts down to the expiry, turns
   amber seven days before and red once it has passed, and a sync the host
   rejects says which token to check instead of a bare git error.
+  A repository that keeps a separate manifest for Agnes in a folder can be
+  read from that folder with `agnes admin marketplace set-manifest-dir <slug>
+  <folder>` once the `marketplace_manifest_dir` switch is on; plugin sources
+  in it resolve from that folder, as Claude Code resolves them. Pin such a
+  marketplace to a release tag.
 - [MCP sources](/admin/mcp-sources): offer external MCP servers and their
   tools to people. **+ Connect an MCP server** opens a builder: describe the
   server in the conversation on the left and it fills in the configuration on
@@ -348,8 +353,9 @@ instance in the instance's configuration, not in the settings page.
 ### See and tidy every app
 
 [Apps](/admin/apps) in the Content menu lists every app on the instance, whoever
-owns it, with its state, when it was last used, how often it was opened (when its
-owner switched on usage tracking) and whose data it reads. A row's menu has
+owns it, with its state, when it was last used, how often it was opened (for every
+hosted app when **Count opens of artifacts and apps** is on, otherwise only when
+its owner switched on usage tracking) and whose data it reads. A row's menu has
 **Transfer ownership…**, which moves the app and its drafts to another person,
 and **Delete…**. Transferring revokes the app's credentials, so it must be
 redeployed, and an app that reads data as its owner needs your confirmation
@@ -407,6 +413,14 @@ keeps its last numbers. Higher limits load reports faster but use more
 memory and CPU, so raise the total together with the server's size, and
 lower it if the server slows down or runs out of memory when many people
 open reports at once.
+
+**Refreshes per report per day** (`artifacts.limits.max_refreshes_per_day`,
+default 500), in the same place, caps how often one report's data may be
+refreshed in a day, all its readers together. Every run with a reader's own
+filters or date range counts as one, so a busy report with several queries
+reaches it sooner than you might expect; readers then see that the report hit
+its daily limit until the next day (UTC). Raise it for such reports, or set 0
+for no cap. The change applies from the next refresh without a restart.
 
 The **Restart processes** card on the same page restarts the scheduler,
 the worker, the API or the gateway without host access. Use it after a
@@ -636,7 +650,9 @@ each person's SharePoint permissions in every case:
   conversation export) show document passages from tool results;
 - a person who can read one document of a collection sees the collection's
   name, description and the list of SharePoint folders it covers;
-- an admin who paused admin mode still reads everything;
+- an admin who paused admin mode still reads everything, unless **Paused admin
+  mode also applies to reads** is on in Instance settings, in which case they
+  read documents as their groups allow while the pause lasts;
 - a document whose SharePoint origin is not proven follows only the
   collection rule.
 
@@ -1158,6 +1174,22 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   [Session analysis](/admin/session-analysis), and gets a comment when more
   conversations fail the same way. When your instance sends reports to a
   support team, these go to that team too.
+- [Topic Findings](/admin/improvement/findings): if you turn on **findings**
+  under session analysis in [Instance settings](/admin/server-config),
+  {{ brand }} checks each Conversation Topic and Category once a day and
+  lists the ones that need attention on the **Topic Findings** tab of
+  Improvement: work there succeeds much less often than elsewhere, people
+  keep running into knowledge nobody wrote down, or people keep teaching or
+  correcting the assistant. A finding closes itself once the problem has
+  stayed away for the whole check window (30 days by default), and
+  **Dismiss** takes one off the list. A finding never changes anything on
+  its own. While it is on, **Open questions** shows each question's
+  Conversation Topic and lists questions from a flagged Topic first, and a
+  memory proposal shows its Topic and, when people there keep teaching the
+  assistant, says so for the reviewer. `agnes admin session-analysis
+  findings list` lists them with sample conversations; its `--node` takes a
+  shortened node id only while **Show the Conversation Taxonomy on the page**
+  is turned on, and a full node id either way.
 
 ### Hide weak search results
 
@@ -1219,7 +1251,7 @@ written by the model, so an admin can correct them from the CLI:
 
 Every change is recorded with the admin who made it, both in the
 taxonomy's own history (`events`) and in the [Audit log](/admin/activity).
-The taxonomy needs an instance that keeps its state in Postgres; elsewhere these commands answer that the feature is unavailable. Node ids can be shortened to their first characters. Admin agents read the
+The taxonomy needs an instance that keeps its state in Postgres and **Show the Conversation Taxonomy on the page** turned on; otherwise these commands answer that the feature is unavailable (`refit` works either way). Node ids can be shortened to their first characters. Admin agents read the
 same tree and history through the `admin_session_taxonomy` tool, without
 the member conversations.
 

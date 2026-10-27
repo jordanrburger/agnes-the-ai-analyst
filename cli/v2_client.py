@@ -247,7 +247,8 @@ def api_get_stream(path: str, dest: io.IOBase | str, /, *, overwrite: bool = Tru
             # `V2ClientError` that reports an expired credential as an
             # unexplained download failure.
             body = b"".join(r.iter_bytes())
-            buffered = httpx.Response(r.status_code, content=body, headers=r.headers)
+            headers = {k: v for k, v in r.headers.items() if k.lower() not in ("content-encoding", "content-length")}
+            buffered = httpx.Response(r.status_code, content=body, headers=headers)
             if maintenance.is_maintenance_response(buffered):
                 raise V2MaintenanceError("GET", buffered)
             _raise_for_status(buffered)

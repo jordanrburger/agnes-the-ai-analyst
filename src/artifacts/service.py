@@ -179,6 +179,7 @@ WITHDRAWN_NOTE = "withdrawn by the author"
 MENTION_JOB_KIND = "artifact-mention-deliver"
 MENTION_JOB_ATTEMPTS = 5
 MENTION_STALE_SECONDS = 300
+_MAX_REFRESH_INTERVAL_S = 2**31 - 1
 
 
 def enqueue_mention_jobs(mention_ids: list[str]) -> None:
@@ -653,6 +654,12 @@ class ArtifactsService:
         from app.switches import switch_value
 
         return bool(switch_value("artifact_web_editor"))
+
+    @staticmethod
+    def _open_counts_on() -> bool:
+        from app.switches import switch_value
+
+        return bool(switch_value("open_counts"))
 
     @classmethod
     def _markdown_page(cls, content: Any) -> bool:
@@ -2146,6 +2153,8 @@ class ArtifactsService:
                 f"refresh_min_interval_s must be at least {floor} seconds",
                 hint="a faster cadence would let every open tab re-query on its own schedule",
             )
+        if seconds > _MAX_REFRESH_INTERVAL_S:
+            raise InvalidContent(f"refresh_min_interval_s must be at most {_MAX_REFRESH_INTERVAL_S} seconds")
         return seconds
 
     def _head_manifest(self, artifact: dict) -> Manifest | None:
@@ -2325,6 +2334,7 @@ class ArtifactsService:
         """
         if queries is None:
             return None
+        from src.artifacts import reader_params
         from src.artifacts.certified_entries import pin_entry as pin_certified
         from src.artifacts.verified_metrics import pin_entry
         from src.repositories import table_registry_repo
@@ -2335,6 +2345,7 @@ class ArtifactsService:
             catalog=table_registry_repo(),
             metric_pinner=pin_entry,
             certified_pinner=pin_certified,
+            parameters_gate=reader_params.require_enabled,
         )
 
     @staticmethod
@@ -2470,6 +2481,9 @@ class ArtifactsService:
         with self.repo.engine.begin() as conn:
             keys = self.repo.delete_in(conn, artifact_id)
             self.repo.enqueue_blob_deletions(conn, artifact_id, list(dict.fromkeys([*keys, *derived])))
+        from src.repositories import resource_grants_repo
+
+        resource_grants_repo().delete_by_resource("artifact", artifact_id)
         _resolve_expiry_notices(artifact_id, "Deleted")
         _resolve_code_review_notices(artifact_id, "Deleted")
         _resolve_access_request_notices(artifact_id, ARTIFACT_DELETED, request_ids)
@@ -3127,16 +3141,11 @@ class ArtifactsService:
         anonymous: bool = False,
         source: str = "page",
     ) -> bool:
-        """Record one read, when the artifact opted in.
-
-        A no-op (returns ``False``) when ``readership_enabled`` is off — the
-        feature is off by default (spec §3), and a reader route that calls
-        this unconditionally must stay silent rather than branch on the
-        setting itself. Best-effort: a repository failure here must never
-        fail the document response it's riding on.
-        """
         artifact = self.repo.get(artifact_id)
-        if artifact is None or not artifact.get("readership_enabled"):
+        if artifact is None:
+            return False
+        named = bool(artifact.get("readership_enabled"))
+        if not named and not self._open_counts_on():
             return False
         try:
             recorded = self.reads.record(
@@ -3146,11 +3155,12 @@ class ArtifactsService:
                 anonymous=anonymous,
                 source=source,
                 window_s=READ_WINDOW_SECONDS,
+                named=named,
             )
         except Exception:
             log.exception("record_read failed for artifact=%s", artifact_id)
             return False
-        if recorded:
+        if recorded and named:
             self.notify_changed(artifact_id, "read")
         return recorded
 
@@ -3163,7 +3173,7 @@ class ArtifactsService:
         self._require(artifact_id)
         limit = int(self.limits.get("max_reads_listed", 200) or 200)
         return {
-            "summary": self.reads.summary(artifact_id),
+            "summary": self.reads.summary(artifact_id, every_read=self._open_counts_on()),
             "recent": self.reads.list(artifact_id, limit=limit),
             "readers": self._named_readers(artifact_id, self.reads.readers(artifact_id, limit=limit)),
         }

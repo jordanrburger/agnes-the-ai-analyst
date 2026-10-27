@@ -30,6 +30,7 @@ from scripts.bench_memory.run import (
 
 
 KEYWORD_SEARCH_ARM = "a2"
+SEARCH_TOOL = "past_conversations_search"
 NOTES_ARMS = (*NOTEBOOK_ARMS, E2E_ARM)
 
 
@@ -255,6 +256,16 @@ def build(settings: Settings, items: list[Item], ledger: cost.GenerationLedger |
     e2e = [r for r in read_jsonl(settings.run_dir / "b1e2e" / "answers.jsonl") if r["item_id"] in item_ids]
     if e2e:
         result["e2e_cost_usd"] = round(sum((r.get("cost") or {}).get("cost_usd", 0) for r in e2e), 4)
+        by_id = {item.item_id: item for item in items}
+        observed = [
+            r
+            for r in latest(e2e)
+            if r.get("tools") is not None and current_for(settings, E2E_ARM, by_id[r["item_id"]], r)
+        ]
+        result["e2e_searched"] = {
+            "answers": len(observed),
+            "searched": sum(1 for r in observed if any(SEARCH_TOOL in str(t) for t in r["tools"])),
+        }
     result["vs_keyword_search"] = vs_keyword_search(current_rows)
     result["harness_llm_cost"] = _harness_cost(settings, ledger)
     result["spend"] = measured_spend(settings, items)
@@ -507,6 +518,9 @@ def markdown(result: dict[str, Any]) -> str:
     lines += _capture_lines(result)
     if result.get("e2e_cost_usd") is not None:
         lines += ["", f"End-to-end answers, instance-side: ${result['e2e_cost_usd']}."]
+    searched = result.get("e2e_searched")
+    if searched and searched["answers"]:
+        lines += [f"End-to-end answers that searched past chats: {searched['searched']} of {searched['answers']}."]
     spend = result.get("spend") or {}
     if spend:
         lines += [

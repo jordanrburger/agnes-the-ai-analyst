@@ -1148,9 +1148,7 @@ class TestPolicyPreviewMappingWarning:
         assert params.get("mapping_warning") is True
         assert "SELECT" not in json.dumps(params).upper()
 
-    def test_an_unknown_as_user_is_404_even_with_an_empty_mapping_table(
-        self, policied_invoices_with_empty_mapping
-    ):
+    def test_an_unknown_as_user_is_404_even_with_an_empty_mapping_table(self, policied_invoices_with_empty_mapping):
         """Follow-up finding on PR #2023's review: the mapping_warning
         short-circuit used to run BEFORE persona resolution, so an unknown
         ``as_user`` got a 200 ``mapping_warning`` response instead of the
@@ -1802,6 +1800,12 @@ class TestPreviewFailuresCarryNoEngineDetail:
         assert _policy_preview_failure_reason(CatalogException("Table with name x does not exist")) == "catalog_error"
         assert _policy_preview_failure_reason(RuntimeError("boom")) == "execution_error"
 
+        from connectors.bigquery.access import BqAccessError
+
+        assert (
+            _policy_preview_failure_reason(BqAccessError("auth_failed", "GCP credentials unavailable")) == "auth_failed"
+        )
+
     def test_preview_groups_422_carries_no_engine_text(self, seeded_app, monkeypatch):
         """A policied table whose local view was never built: the
         ``SELECT COUNT(*)`` fails inside DuckDB, and the 422 must not repeat
@@ -1993,9 +1997,7 @@ class TestPolicyPreviewMatrix:
     single admin-chosen one.
     """
 
-    def test_matrix_partitioning_policy_shows_zero_overlap_and_full_union(
-        self, policied_invoices_with_granted_groups
-    ):
+    def test_matrix_partitioning_policy_shows_zero_overlap_and_full_union(self, policied_invoices_with_granted_groups):
         c = policied_invoices_with_granted_groups["client"]
         token = policied_invoices_with_granted_groups["admin_token"]
 
@@ -2040,9 +2042,7 @@ class TestPolicyPreviewMatrix:
         for persona in resp.json()["personas"]:
             assert "Admin" not in persona["groups"]
 
-    def test_matrix_excludes_a_group_set_held_only_by_an_inactive_user(
-        self, policied_invoices_with_granted_groups
-    ):
+    def test_matrix_excludes_a_group_set_held_only_by_an_inactive_user(self, policied_invoices_with_granted_groups):
         """``_policy_preview_group_set_personas`` skips ``active is False``
         users (app/api/admin.py's ``if u.get("active") is False: continue``)
         -- a deactivated account's own, otherwise table-accessible group must
@@ -2360,3 +2360,285 @@ class TestPolicyPreviewMatrix:
 
         rows = _audit_rows(action="access_policy.preview_matrix", resource="matrix_invoices")
         assert rows, "the matrix preview left no audit trail -- §13.1 requires it be audited"
+
+
+class _FakeBqJob:
+    def __init__(self, *, table=None, bytes_processed=0, schema=(), job_id=None):
+        self._table = table
+        self.total_bytes_processed = bytes_processed
+        self.total_bytes_billed = bytes_processed
+        self.schema = list(schema)
+        self.job_id = job_id
+        self.referenced_tables = []
+        self.statement_type = "SELECT"
+
+    def to_arrow(self, create_bqstorage_client=True):
+        return self._table
+
+    def result(self, timeout=None):
+        return self
+
+
+class _FakeBqClient:
+    def __init__(self, rows, *, full_bytes, count_bytes, sample_bytes=4 * 2**20, failing_groups=()):
+        self.rows = rows
+        self.full_bytes = full_bytes
+        self.count_bytes = count_bytes
+        self.sample_bytes = sample_bytes
+        self.failing_groups = set(failing_groups)
+        self.calls = []
+        self._jobs = 0
+
+    def _policied(self, source, groups):
+        return [{k: v for k, v in r.items() if k != "secret"} for r in source if r["unit"] in groups]
+
+    def query(self, sql, job_config=None):
+        import pyarrow as pa
+        from google.cloud.bigquery import SchemaField
+
+        from app.api.access_policy_native_preview import BASE_SAMPLE_PARAMETER
+
+        params = {p["name"]: p["parameterValue"] for p in job_config._properties["query"].get("queryParameters", [])}
+        self.calls.append((sql, job_config))
+        dry = bool(getattr(job_config, "dry_run", False))
+        schema = (SchemaField("id", "STRING"), SchemaField("unit", "STRING"))
+        base_schema = (*schema, SchemaField("secret", "STRING"))
+        groups = [v["value"] for v in params["user_groups"]["arrayValues"]] if "user_groups" in params else []
+        if dry:
+            if "TABLESAMPLE" in sql:
+                return _FakeBqJob(bytes_processed=self.sample_bytes, schema=base_schema)
+            if "LIMIT 0" in sql or f"@{BASE_SAMPLE_PARAMETER}" in sql:
+                return _FakeBqJob(bytes_processed=1024, schema=schema)
+            if "COUNT(*)" in sql and "__agnes_policy_preview__" in sql:
+                return _FakeBqJob(bytes_processed=self.count_bytes)
+            if "COUNT(*)" in sql:
+                return _FakeBqJob(bytes_processed=0)
+            return _FakeBqJob(bytes_processed=self.full_bytes, schema=base_schema)
+        self._jobs += 1
+        job_id = f"job-{self._jobs}"
+        if f"@{BASE_SAMPLE_PARAMETER}" in sql:
+            base = [
+                {k: v["value"] for k, v in s["structValues"].items()}
+                for s in params[BASE_SAMPLE_PARAMETER]["arrayValues"]
+            ]
+            assert all(set(r) == {"id", "unit", "secret"} for r in base)
+            return _FakeBqJob(table=pa.Table.from_pylist(self._policied(base, groups)), job_id=job_id)
+        if "COUNT(*)" in sql and "__agnes_policy_preview__" in sql:
+            if self.failing_groups & set(groups):
+                raise RuntimeError("Bad int64 value: 'oops' at [1:1]")
+            return _FakeBqJob(
+                table=pa.table({"f0_": [len(self._policied(self.rows, groups))]}),
+                bytes_processed=self.count_bytes,
+                job_id=job_id,
+            )
+        if "COUNT(*)" in sql:
+            return _FakeBqJob(table=pa.table({"f0_": [len(self.rows)]}), job_id=job_id)
+        return _FakeBqJob(table=pa.Table.from_pylist(self.rows), bytes_processed=1024, job_id=job_id)
+
+
+def _override_bq_access(seeded, client):
+    from connectors.bigquery.access import BqAccess, BqProjects, get_bq_access
+
+    bq = BqAccess(BqProjects(billing="billing-proj", data="data-proj"), client_factory=lambda projects: client)
+    seeded["client"].app.dependency_overrides[get_bq_access] = lambda: bq
+    return bq
+
+
+@pytest.fixture
+def native_bq_preview(policied_bq_remote_for_preview, monkeypatch):
+    from app import switches
+    from app.api.access_policy_native_preview import NATIVE_PREVIEW_SWITCH
+
+    original = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: True if name == NATIVE_PREVIEW_SWITCH else original(name)
+    )
+    rows = [
+        {"id": "1", "unit": "Finance", "secret": "s1"},
+        {"id": "2", "unit": "Finance", "secret": "s2"},
+        {"id": "3", "unit": "Ops", "secret": "s3"},
+        {"id": "4", "unit": "Ops", "secret": "s4"},
+        {"id": "5", "unit": "Legal", "secret": "s5"},
+    ]
+    client = _FakeBqClient(rows, full_bytes=50 * 2**30, count_bytes=2**20)
+    _override_bq_access(policied_bq_remote_for_preview, client)
+    policied_bq_remote_for_preview["bq_client"] = client
+    return policied_bq_remote_for_preview
+
+
+@pytest.mark.journey
+class TestPolicyPreviewNativeBigQuery:
+    def test_switch_off_keeps_the_local_path(self, policied_bq_remote_for_preview):
+        client = _FakeBqClient([], full_bytes=0, count_bytes=0)
+        _override_bq_access(policied_bq_remote_for_preview, client)
+        c = policied_bq_remote_for_preview["client"]
+        token = policied_bq_remote_for_preview["admin_token"]
+
+        resp = c.post(
+            "/api/admin/registry/preview_bq_invoices/policy/preview",
+            json={"as_groups": ["Finance"]},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["native_execution"] is None
+        assert resp.json()["rows_total"] == 2
+        assert not [sql for sql, cfg in client.calls if not cfg.dry_run]
+
+    def test_single_persona_runs_on_the_warehouse(self, native_bq_preview):
+        c = native_bq_preview["client"]
+        token = native_bq_preview["admin_token"]
+        client = native_bq_preview["bq_client"]
+
+        resp = c.post(
+            "/api/admin/registry/preview_bq_invoices/policy/preview",
+            json={"as_groups": ["Finance"]},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["rows_total"] == 5
+        assert body["rows_visible"] == 2
+        assert body["base_sample_comparable"] is True
+        assert [r["id"] for r in body["base_sample_rows"]] == ["1", "2", "3", "4", "5"]
+        assert [r["id"] for r in body["sample_rows"]] == ["1", "2"]
+        assert all("secret" not in r for r in body["sample_rows"])
+        assert {c_["name"]: c_["hidden"] for c_ in body["columns"]}.get("secret") is True
+        assert body["transpiled"]["dialect"] == "bigquery"
+        native = body["native_execution"]
+        assert native["dialect"] == "bigquery"
+        assert native["sample_method"] == "tablesample"
+        assert 0 < native["sample_percent"] < 100
+        assert native["estimated_bytes"] >= 4 * 2**20 + 2**20
+        assert len(native["job_ids"]) == 4
+
+        real = [(sql, cfg) for sql, cfg in client.calls if not cfg.dry_run]
+        for sql, cfg in real:
+            assert "Finance" not in sql
+            assert "data-proj.fin.invoices" in sql or "@__agnes_policy_base" in sql
+            assert cfg.labels.get("agent_name") == "query"
+            assert cfg.maximum_bytes_billed == 10 * 2**30
+        count_sql = next(sql for sql, _ in real if "COUNT(*)" in sql and "__agnes_policy_preview__" in sql)
+        assert "`data-proj.fin.invoices`" in count_sql
+        assert "@user_groups" in count_sql
+        shadowed_sql = next(sql for sql, _ in real if "@__agnes_policy_base" in sql)
+        assert shadowed_sql.startswith("WITH `preview_bq_invoices` AS (SELECT * FROM UNNEST(@__agnes_policy_base))")
+        assert "data-proj" not in shadowed_sql
+
+        rows = _audit_rows(action="access_policy.preview", resource="preview_bq_invoices")
+        assert rows
+        params = rows[-1]["params"]
+        params = json.loads(params) if isinstance(params, str) else params
+        assert params["native"] == "bigquery"
+        assert params["bytes_billed"] >= 0
+
+    def test_byte_cap_refuses_before_any_job_runs(self, native_bq_preview, monkeypatch):
+        from app.api import access_policy_native_preview as native_mod
+
+        monkeypatch.setattr(native_mod, "preview_caps", lambda: (10, 2**20))
+        c = native_bq_preview["client"]
+        token = native_bq_preview["admin_token"]
+        client = native_bq_preview["bq_client"]
+
+        resp = c.post(
+            "/api/admin/registry/preview_bq_invoices/policy/preview",
+            json={"as_groups": ["Finance"]},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 422, resp.text
+        detail = resp.json()["detail"]
+        assert detail.startswith("policy_preview_too_expensive:")
+        assert "access_policies.native_preview_max_bytes" in detail
+        assert not [sql for sql, cfg in client.calls if not cfg.dry_run]
+
+    def test_matrix_runs_one_count_per_persona_over_one_shared_window(self, native_bq_preview):
+        c = native_bq_preview["client"]
+        token = native_bq_preview["admin_token"]
+        client = native_bq_preview["bq_client"]
+
+        resp = c.post(
+            "/api/admin/registry/preview_bq_invoices/policy/preview-matrix",
+            json={
+                "personas": "policy_groups",
+                "sql": (
+                    "SELECT * EXCLUDE (secret) FROM preview_bq_invoices "
+                    "WHERE list_contains($user_groups, 'Finance') OR list_contains($user_groups, 'Ops')"
+                ),
+            },
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        labels = [p["label"] for p in body["personas"]]
+        assert labels == ["Finance", "Ops", "(no groups)"]
+        assert body["rows_total"] == 5
+        assert body["native_execution"]["dialect"] == "bigquery"
+        real = [sql for sql, cfg in client.calls if not cfg.dry_run]
+        assert sum("TABLESAMPLE" in sql for sql in real) == 1
+        assert sum("COUNT(*)" in sql and "__agnes_policy_preview__" in sql for sql in real) == 3
+
+    def test_persona_cap_refuses_the_matrix(self, native_bq_preview, monkeypatch):
+        from app.api import access_policy_native_preview as native_mod
+
+        monkeypatch.setattr(native_mod, "preview_caps", lambda: (2, 0))
+        c = native_bq_preview["client"]
+        token = native_bq_preview["admin_token"]
+        client = native_bq_preview["bq_client"]
+
+        resp = c.post(
+            "/api/admin/registry/preview_bq_invoices/policy/preview-matrix",
+            json={
+                "personas": "policy_groups",
+                "sql": (
+                    "SELECT * FROM preview_bq_invoices "
+                    "WHERE list_contains($user_groups, 'Finance') OR list_contains($user_groups, 'Ops')"
+                ),
+            },
+            headers=_auth(token),
+        )
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["detail"].startswith("policy_preview_too_many_personas:")
+        assert not client.calls
+
+    def test_preview_groups_counts_every_group_natively(self, native_bq_preview):
+        from src.repositories import user_groups_repo
+
+        for name in ("Finance", "Ops"):
+            if not any(g["name"] == name for g in user_groups_repo().list_all()):
+                user_groups_repo().create(name=name)
+        c = native_bq_preview["client"]
+        token = native_bq_preview["admin_token"]
+
+        resp = c.post(
+            "/api/admin/registry/preview_bq_invoices/policy/preview-groups",
+            json={},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        by_group = {g["group"]: g["rows_visible"] for g in body["groups"]}
+        assert by_group["Finance"] == 2
+        assert by_group["Ops"] == 2
+        assert body["rows_total"] == 5
+        assert body["native_execution"]["sample_method"] is None
+
+    def test_preview_groups_keeps_the_other_groups_when_one_fails_natively(self, native_bq_preview):
+        from src.repositories import user_groups_repo
+
+        for name in ("Finance", "Ops"):
+            if not any(g["name"] == name for g in user_groups_repo().list_all()):
+                user_groups_repo().create(name=name)
+        c = native_bq_preview["client"]
+        token = native_bq_preview["admin_token"]
+        native_bq_preview["bq_client"].failing_groups = {"Ops"}
+
+        resp = c.post(
+            "/api/admin/registry/preview_bq_invoices/policy/preview-groups",
+            json={},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+        by_group = {g["group"]: g for g in resp.json()["groups"]}
+        assert by_group["Finance"] == {"group": "Finance", "rows_visible": 2, "error": None}
+        assert by_group["Ops"]["rows_visible"] is None
+        assert by_group["Ops"]["error"].startswith("policy_preview_failed:")
+        assert "oops" not in by_group["Ops"]["error"]

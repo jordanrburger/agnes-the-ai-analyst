@@ -7,6 +7,7 @@ import logging
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
+from itertools import repeat
 from typing import Any
 
 import duckdb
@@ -21,6 +22,7 @@ from services.session_processors.usage_lib import (
 from src.marketplace_item_index import BareNameIndex, load_bare_name_index
 from src.query_deadline import arm_query_deadline
 from src.repository_errors import RequiresPostgresBackend
+from src.session_telemetry.folder import folder_counts
 
 logger = logging.getLogger(__name__)
 
@@ -709,28 +711,33 @@ class UsageRepository:
         sess = self.conn.execute(
             """
             SELECT
-                COUNT(*)                                 AS sessions,
-                COALESCE(SUM(user_messages), 0)          AS prompts,
-                COALESCE(SUM(input_tokens), 0)            AS input_tokens,
-                COALESCE(SUM(output_tokens), 0)           AS output_tokens,
-                COALESCE(SUM(cache_read_tokens), 0)       AS cache_read,
-                COALESCE(SUM(cache_creation_tokens), 0)   AS cache_creation
-            FROM usage_session_summary
-            WHERE (user_id = ? OR username = ?)
-              AND started_at >= ?
+                COUNT(*) FILTER (WHERE counted)                          AS sessions,
+                COALESCE(SUM(user_messages) FILTER (WHERE counted), 0)   AS prompts,
+                COALESCE(SUM(input_tokens) FILTER (WHERE counted), 0)    AS input_tokens,
+                COALESCE(SUM(output_tokens) FILTER (WHERE counted), 0)   AS output_tokens,
+                COALESCE(SUM(cache_read_tokens) FILTER (WHERE counted), 0) AS cache_read,
+                COALESCE(SUM(cache_creation_tokens) FILTER (WHERE counted), 0) AS cache_creation,
+                LIST(session_file ORDER BY session_file)                 AS files,
+                LIST(counted ORDER BY session_file)                      AS counted
+            FROM (
+                SELECT *, started_at >= $since AS counted FROM usage_session_summary
+                WHERE (user_id = $uid OR username = $uname)
+                  AND (started_at >= $since OR ended_at >= $since)
+            )
             """,
-            [user_id, username, since],
-        ).fetchone()
-        proj = self.conn.execute(
+            {"uid": user_id, "uname": username, "since": since},
+        ).fetchone() or (0, 0, 0, 0, 0, 0, None, None)
+        cwds = self.conn.execute(
             """
-            SELECT COUNT(DISTINCT cwd) FROM usage_events
+            SELECT DISTINCT session_file, cwd FROM usage_events
             WHERE (user_id = ? OR username = ?)
               AND cwd IS NOT NULL
               AND occurred_at >= ?
             """,
             [user_id, username, since],
-        ).fetchone()
-        sessions, prompts, input_t, output_t, cache_read, cache_creation = (int(x or 0) for x in sess)
+        ).fetchall()
+        sessions, prompts, input_t, output_t, cache_read, cache_creation = (int(x or 0) for x in sess[:6])
+        projects, covered = folder_counts(zip(sess[6] or [], repeat(None), sess[7] or []), cwds)
         return {
             "sessions": sessions,
             "prompts": prompts,
@@ -738,7 +745,8 @@ class UsageRepository:
             "output_tokens": output_t,
             "cache_read": cache_read,
             "cache_creation": cache_creation,
-            "projects": int(proj[0] or 0),
+            "projects": projects,
+            "projects_covered": covered,
         }
 
     # ------------------------------------------------------------------

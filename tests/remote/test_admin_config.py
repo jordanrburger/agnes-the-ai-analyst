@@ -48,6 +48,8 @@ EXCLUDED_FROM_SWEEP = {
     "session_analysis": "turning it on starts a paid LLM backfill over all conversation history",
     "session_analysis_clustering": "turning it on starts embedding and topic-clustering jobs over the analyzed history",
     "wallet": "grants new spending authority and starts an hourly sync of the external x402 catalog",
+    "data_app_query_cost": "its surface is a section and a route of one existing hosted app, and the shared instance has none",
+    "data_app_discuss_chat": "its surface is a header menu item of one existing hosted app, and the shared instance has none",
     "product_events": "turning it on records every action and sends batches to the external events receiver",
     "ops_export": "turning it on writes the instance's operating aggregates to an external Storage bucket",
     "push_notifications": "turning it on delivers APNs pushes to real devices",
@@ -66,7 +68,9 @@ EXCLUDED_FROM_SWEEP = {
     "chat_data_overview": "a chat session prepared while it is on keeps the overview files in its workspace",
     "chat_user_memory": "a chat session prepared while it is on keeps the person's notes in its workspace",
     "company_decisions": "a chat session prepared while it is on keeps the decisions in its rule files",
-    "usage_visible_to_everyone": "changes whose agnes_sessions rows each persona reads, which the RBAC tests assert",
+    "usage_visible_to_everyone": "decides whether agnes_sessions_everyone exists, which the RBAC tests assert",
+    "admin_pause_covers_reads": "changes which rows a paused admin reads, which the RBAC tests assert",
+    "access_policy_remote_surfaces": "its surfaces need a policied live BigQuery or Databricks table, and the shared instance has none",
 }
 
 
@@ -114,6 +118,7 @@ class SweptFlag:
 
 
 SWEEP: dict[str, SweptFlag] = {
+    "access_policy_native_preview": SweptFlag(("access_policies", "native_preview_enabled")),
     "issue_reports": SweptFlag(
         ("features", "issue_reports_enabled"),
         (
@@ -195,6 +200,7 @@ SWEEP: dict[str, SweptFlag] = {
     "mcp_source_url_runtime_enforce": SweptFlag(("mcp", "source_url_runtime_enforce")),
     "claude_http_mcp": SweptFlag(("features", "claude_http_mcp")),
     "mcp_fast_start_windows": SweptFlag(("features", "mcp_fast_start_windows")),
+    "agnes_private_everywhere": SweptFlag(("features", "agnes_private_everywhere")),
     "activity_skills": SweptFlag(("features", "activity_skills")),
     "agent_memory_capture": SweptFlag(("features", "agent_memory_capture"), inert_while_off=("corporate_memory_v2",)),
     "agent_panel": SweptFlag(
@@ -206,6 +212,19 @@ SWEEP: dict[str, SweptFlag] = {
                 (404,),
                 (403, 404),
                 off_code="agent_panel_disabled",
+            ),
+        ),
+        surface_needs_on=("agent_profiles",),
+    ),
+    "agent_instruction_history": SweptFlag(
+        ("features", "agent_instruction_history"),
+        (
+            StatusProbe(
+                "analyst_a",
+                "/api/v1/agents/{slug_prefix}none/instruction-revisions",
+                (409,),
+                (404,),
+                off_code="agent_instruction_history_disabled",
             ),
         ),
         surface_needs_on=("agent_profiles",),
@@ -234,13 +253,9 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "agnes_features"),
         (StatusProbe("analyst_a", "/api/agnes-features", (404,), (200,)),),
     ),
-    "artifact_editor_assistant": SweptFlag(
-        ("features", "artifact_editor_assistant"), inert_while_off=("artifact_web_editor",)
-    ),
+    "artifact_reader_parameters": SweptFlag(("features", "artifact_reader_parameters")),
     "artifact_static_previews": SweptFlag(("features", "artifact_static_previews")),
-    "artifact_web_editor": SweptFlag(
-        ("features", "artifact_web_editor"), inert_while_off=("artifact_editor_assistant",)
-    ),
+    "artifact_web_editor": SweptFlag(("features", "artifact_web_editor")),
     "artifacts_apps_merged": SweptFlag(("features", "artifacts_apps_merged_enabled")),
     "autonomous_agent": SweptFlag(
         ("features", "autonomous_agent_enabled"),
@@ -273,10 +288,20 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "knowledge_repository": SweptFlag(
         ("knowledge_repository", "enabled"),
-        (StatusProbe("analyst_a", "/api/me/knowledge-repository", (404,), (200, 403)),),
+        (
+            StatusProbe(
+                "analyst_a",
+                "/api/me/knowledge-repository",
+                (404,),
+                (200, 403),
+                off_code="knowledge_repository_disabled",
+            ),
+        ),
     ),
+    "issue_reply_follow_up": SweptFlag(("features", "issue_reply_follow_up")),
     "knowledge_search_relevance_floor": SweptFlag(("features", "knowledge_search_relevance_floor")),
     "library_knowledge_map": SweptFlag(("features", "library_knowledge_map")),
+    "marketplace_manifest_dir": SweptFlag(("features", "marketplace_manifest_dir")),
     "mcp_passthrough_cap": SweptFlag(("features", "mcp_passthrough_cap")),
     "memory_proposal_merge": SweptFlag(
         ("corporate_memory_v2", "proposal_merge"), inert_while_off=("corporate_memory_v2",)
@@ -299,6 +324,9 @@ SWEEP: dict[str, SweptFlag] = {
     "session_analysis_failure_issues": SweptFlag(
         ("session_analysis", "failure_issues", "enabled"), inert_while_off=("session_analysis",)
     ),
+    "session_analysis_topic_findings": SweptFlag(
+        ("session_analysis", "findings", "enabled"), inert_while_off=("session_analysis",)
+    ),
     "session_analysis_hierarchy": SweptFlag(
         ("session_analysis", "hierarchy", "enabled"),
         (
@@ -309,9 +337,17 @@ SWEEP: dict[str, SweptFlag] = {
                 (200,),
                 off_code="session_analysis_hierarchy_disabled",
             ),
+            StatusProbe(
+                "admin",
+                "/api/admin/session-analysis/taxonomy/health",
+                (404,),
+                (200,),
+                off_code="session_analysis_hierarchy_disabled",
+            ),
         ),
     ),
     "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),
+    "open_counts": SweptFlag(("features", "open_counts")),
 }
 
 

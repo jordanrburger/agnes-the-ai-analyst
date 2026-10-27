@@ -84,6 +84,7 @@ def test_artifacts_is_editable_for_the_review_model_and_status_bars(seeded_app):
     live_data_caps = {
         "max_rows_per_query",
         "max_result_bytes",
+        "max_refreshes_per_day",
         "viewer_query_concurrency_per_reader",
         "viewer_query_concurrency_total",
     }

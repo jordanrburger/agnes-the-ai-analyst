@@ -9,11 +9,13 @@
     "chrome": "admin",
     "admin": true,
     "section_tabs": true,
-    "legacy": false
+    "legacy": false,
+    "guard": "sharepoint"
   },
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": [],
+    "skip": "Redirects home unless sharepoint.enabled is on; the gate server runs with SharePoint off.",
     "waitFor": "body:has(section.index-section):not(:has(.fbar__count--pending, tr.index-row-skeleton)), table:has(> #ext-tbody:not(:has(.ext-blank))), #ext-tbody td.ext-blank:not(:has-text(\"Loading\"))"
   }
 }

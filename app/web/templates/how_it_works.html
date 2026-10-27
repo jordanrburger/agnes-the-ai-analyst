@@ -94,9 +94,9 @@
 .aic-mode-tab-label { font-size: var(--fs-14-5, 14.5px); font-weight: var(--fw-600, 600); }
 .aic-mode-tab-sub { font-size: var(--fs-12, 12px); font-weight: var(--fw-500, 500); color: var(--ds-text-muted); }
 .aic-mode-tab:hover { color: var(--ds-text-primary); background: var(--ds-surface); }
-.aic-mode-tab.is-active, .aic-mode-tab.is-active:hover { background: var(--ds-primary); color: #fff; }
-.aic-mode-tab.is-active .aic-mode-tab-label { color: #fff; }
-.aic-mode-tab.is-active .aic-mode-tab-sub { color: rgba(255,255,255,.82); }
+.aic-mode-tab.is-active, .aic-mode-tab.is-active:hover { background: var(--ds-primary); color: var(--ds-primary-ink); }
+.aic-mode-tab.is-active .aic-mode-tab-label { color: var(--ds-primary-ink); }
+.aic-mode-tab.is-active .aic-mode-tab-sub { color: var(--ds-primary-ink); }
 .aic-mode-tab:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: -2px; }
 .aic-mode-panel { display: none; flex-direction: column; gap: 24px; padding: 24px; scroll-margin-top: calc(var(--app-header-height, 0px) + 24px); }
 .aic-mode-panel.is-active { display: flex; }
@@ -147,6 +147,7 @@
    no way to scroll or select it back. This block is the one terminal body on the
    page nobody needs to read to the end of, so it wraps instead. */
 .aic-term-body.install-cmd-masked { white-space: pre-wrap; overflow-wrap: anywhere; }
+.aic-term-body:focus-visible { outline: var(--ds-focus-outline); outline-offset: calc(-1 * var(--ds-focus-outline-offset)); }
 .install-cmd-masked:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; }
 /* Install steps run in ONE column under the card head. `.aic-sub`'s 34px
    icon gutter is right for the MCP tab, where three sibling sub-steps each
@@ -179,7 +180,7 @@
 .aic-step-tab:hover { color: var(--ds-text-primary); }
 .aic-step-tab-num { display: flex; align-items: center; justify-content: center; width: 19px; height: 19px; border-radius: 50%; background: var(--ds-surface); border: 1px solid var(--ds-border); font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); color: var(--ds-text-muted); }
 .aic-step-tab.is-active { background: var(--ds-surface); color: var(--ds-primary); font-weight: var(--fw-600, 600); box-shadow: 0 1px 2px rgba(0,0,0,.05); }
-.aic-step-tab.is-active .aic-step-tab-num { background: var(--ds-primary); border-color: var(--ds-primary); color: #fff; }
+.aic-step-tab.is-active .aic-step-tab-num { background: var(--ds-primary); border-color: var(--ds-primary); color: var(--ds-primary-ink); }
 .aic-step-tab:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 1px; }
 .aic-step-panel { display: none; }
 .aic-step-panel.is-active { display: block; }
@@ -224,7 +225,7 @@
 .aic-prompt { margin-top: 10px; font-family: var(--ds-font-mono, monospace); font-size: var(--fs-13, 13px); color: var(--ds-text-primary); background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: 8px; padding: 10px 12px; }
 
 /* ── CLI quick-install — one-click token → clipboard ─────────────── */
-.aic-oneclick { display: inline-flex; align-items: center; gap: 8px; margin-top: 6px; font-size: var(--fs-14, 14px); font-weight: var(--fw-600, 600); color: #fff; background: var(--ds-primary); border: 0; border-radius: 9px; padding: 11px 20px; cursor: pointer; transition: background var(--ds-motion-fast, .15s) var(--ds-ease-standard, ease), transform var(--ds-motion-fast, .15s) var(--ds-ease-standard, ease); }
+.aic-oneclick { display: inline-flex; align-items: center; gap: 8px; margin-top: 6px; font-size: var(--fs-14, 14px); font-weight: var(--fw-600, 600); color: var(--ds-primary-ink); background: var(--ds-primary); border: 0; border-radius: 9px; padding: 11px 20px; cursor: pointer; transition: background var(--ds-motion-fast, .15s) var(--ds-ease-standard, ease), transform var(--ds-motion-fast, .15s) var(--ds-ease-standard, ease); }
 .aic-oneclick .ui-ico { color: currentColor; }
 .aic-oneclick:hover { background: var(--ds-primary-dark, var(--ds-primary)); transform: translateY(-1px); }
 .aic-oneclick[disabled] { opacity: .7; cursor: wait; transform: none; }
@@ -262,7 +263,7 @@ a.aic-oneclick { text-decoration: none; }
 .setup-fallback-modal textarea { flex: 1; min-height: 260px; padding: 10px; border: 1px solid var(--ds-border); border-radius: 8px; background: var(--ds-surface-dim); color: var(--ds-text-primary); font-family: var(--ds-font-mono, monospace); font-size: var(--fs-12, 12px); resize: vertical; }
 .setup-fallback-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .setup-fallback-actions button { padding: 8px 16px; border: 1px solid var(--ds-border); border-radius: 8px; background: var(--ds-surface); color: var(--ds-text-primary); font-size: var(--fs-13, 13px); font-weight: var(--fw-500, 500); cursor: pointer; }
-.setup-fallback-actions button.primary { background: var(--ds-primary); border-color: var(--ds-primary); color: #fff; }
+.setup-fallback-actions button.primary { background: var(--ds-primary); border-color: var(--ds-primary); color: var(--ds-primary-ink); }
 
 /* Shared collapsible chevron (rotates on open) */
 .aic-chev { flex-shrink: 0; color: var(--ds-text-muted); transition: transform var(--ds-motion-fast, .15s) var(--ds-ease-standard, ease), color var(--ds-motion-fast, .15s) var(--ds-ease-standard, ease); }
@@ -515,7 +516,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
 /* ── #first-run — three beats ────────────────────────────────────── */
 .hiw-beats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 14px; }
 .hiw-beat { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 12px; padding: 15px; }
-.hiw-beat-n { width: 22px; height: 22px; border-radius: 50%; background: var(--ds-primary); color: #fff; display: flex; align-items: center; justify-content: center; font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-800, 800); margin-bottom: 9px; }
+.hiw-beat-n { width: 22px; height: 22px; border-radius: 50%; background: var(--ds-primary); color: var(--ds-primary-ink); display: flex; align-items: center; justify-content: center; font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-800, 800); margin-bottom: 9px; }
 .hiw-beat h3 { font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-700, 700); color: var(--ds-text-primary); margin: 0 0 4px; }
 .hiw-beat p { font-size: var(--fs-12-5, 12.5px); line-height: 1.5; color: var(--ds-text-secondary); margin: 0; }
 
@@ -1006,11 +1007,11 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
             <p class="aic-sub-desc">Claude Code is the app that runs Claude in your terminal &mdash; that is what {{ instance_brand_short }} plugs into. <strong>~3&nbsp;min.</strong></p>
             <div class="aic-term" data-os="unix">
               <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#tut-claude-unix">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="tut-claude-unix">curl -fsSL https://claude.ai/install.sh | bash</pre>
+              <pre class="aic-term-body" id="tut-claude-unix" tabindex="0">curl -fsSL https://claude.ai/install.sh | bash</pre>
             </div>
             <div class="aic-term" data-os="windows">
               <div class="aic-term-head"><span class="aic-term-file">PowerShell</span><button type="button" class="aic-term-copy" data-copy="#tut-claude-win">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="tut-claude-win">irm https://claude.ai/install.ps1 | iex</pre>
+              <pre class="aic-term-body" id="tut-claude-win" tabindex="0">irm https://claude.ai/install.ps1 | iex</pre>
             </div>
             <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span><strong>No terminal open yet?</strong> On macOS press <span class="aic-code">⌘ Space</span>, type <em>Terminal</em>, hit Enter. On Windows press <span class="aic-code">⊞</span>, type <em>PowerShell</em>, hit Enter.</span></div>
             <p class="aic-sub-desc" style="margin-top:12px;">Once it finishes, verify with <span class="aic-code">claude --version</span>, then sign in with <span class="aic-code">claude</span> (one-time OAuth in your browser). No Claude license yet? Ask your admin which plan your organization uses — Pro, Max 5×, Max 20× or Enterprise.</p>
@@ -1022,11 +1023,11 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
             <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span><strong>Tip: keep it in your home folder.</strong> <span class="aic-code">~/{{ workspace_dir }}</span> on macOS and Linux, <span class="aic-code">%USERPROFILE%\{{ workspace_dir }}</span> on Windows — the same folder the setup prompt on /home uses. Desktop and Documents are often cloud-synced, and the workspace holds company data.</span></div>
             <div class="aic-term" data-os="unix">
               <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#tut-mkdir-unix">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="tut-mkdir-unix">mkdir -p ~/{{ workspace_dir }} &amp;&amp; cd ~/{{ workspace_dir }}</pre>
+              <pre class="aic-term-body" id="tut-mkdir-unix" tabindex="0">mkdir -p ~/{{ workspace_dir }} &amp;&amp; cd ~/{{ workspace_dir }}</pre>
             </div>
             <div class="aic-term" data-os="windows">
               <div class="aic-term-head"><span class="aic-term-file">PowerShell</span><button type="button" class="aic-term-copy" data-copy="#tut-mkdir-win">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="tut-mkdir-win">New-Item -ItemType Directory -Force -Path "$HOME\{{ workspace_dir }}" | Out-Null; Set-Location "$HOME\{{ workspace_dir }}"</pre>
+              <pre class="aic-term-body" id="tut-mkdir-win" tabindex="0">New-Item -ItemType Directory -Force -Path "$HOME\{{ workspace_dir }}" | Out-Null; Set-Location "$HOME\{{ workspace_dir }}"</pre>
             </div>
             <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span><strong>What does <span class="aic-code">mkdir -p</span> do?</strong> It creates a folder (the <span class="aic-code">-p</span> means "don't complain if it already exists"). You'll now have an empty <span class="aic-code">{{ workspace_dir }}</span> folder in your home directory.</span></div>
           </div>
@@ -1036,11 +1037,11 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
             <p class="aic-sub-desc">You need to "be in" the <span class="aic-code">{{ workspace_dir }}</span> folder before you launch Claude. The <span class="aic-code">cd</span> in step 2 already put you there — this is how to get back if you closed the terminal. <strong>~1&nbsp;min.</strong></p>
             <div class="aic-term" data-os="unix">
               <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#tut-cd-unix">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="tut-cd-unix">cd ~/{{ workspace_dir }}</pre>
+              <pre class="aic-term-body" id="tut-cd-unix" tabindex="0">cd ~/{{ workspace_dir }}</pre>
             </div>
             <div class="aic-term" data-os="windows">
               <div class="aic-term-head"><span class="aic-term-file">PowerShell</span><button type="button" class="aic-term-copy" data-copy="#tut-cd-win">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="tut-cd-win">Set-Location "$HOME\{{ workspace_dir }}"</pre>
+              <pre class="aic-term-body" id="tut-cd-win" tabindex="0">Set-Location "$HOME\{{ workspace_dir }}"</pre>
             </div>
             <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span><strong>Prefer drag-and-drop?</strong> Type <span class="aic-code">cd</span> and a space, then drag the <span class="aic-code">{{ workspace_dir }}</span> folder onto the terminal window — it pastes the path. Hit Enter.</span></div>
             <div class="aic-callout">{{ ico.icon('check-circle', 16) }}<span>Claude Code is ready. Leave this terminal open and carry on with <strong>step&nbsp;1</strong> below.</span></div>
@@ -1148,12 +1149,12 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
                  is actually true on each platform. #}
               <div class="aic-term" data-os-only="unix">
                 <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#cli-manual">{{ ico.icon('doc', 13) }} Copy</button></div>
-                <pre class="aic-term-body" id="cli-manual">curl -fsSL {{ server_url }}/cli/install.sh | bash</pre>
+                <pre class="aic-term-body" id="cli-manual" tabindex="0">curl -fsSL {{ server_url }}/cli/install.sh | bash</pre>
               </div>
               <p class="aic-preview-sub" data-os-only="unix">Already use {{ instance_brand_short }} for another instance? Install into a separate CLI profile, so both keep working, and run its commands as <span class="aic-code">agnes --profile {{ cli_profile_name }} &lt;command&gt;</span>:</p>
               <div class="aic-term" data-os-only="unix">
                 <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#cli-profile-manual">{{ ico.icon('doc', 13) }} Copy</button></div>
-                <pre class="aic-term-body" id="cli-profile-manual">curl -fsSL {{ server_url }}/cli/install.sh | AGNES_PROFILE={{ cli_profile_name }} bash</pre>
+                <pre class="aic-term-body" id="cli-profile-manual" tabindex="0">curl -fsSL {{ server_url }}/cli/install.sh | AGNES_PROFILE={{ cli_profile_name }} bash</pre>
               </div>
               <p class="aic-preview-sub" data-os-only="windows">There is no one-line installer for Windows. Install <span class="aic-code">uv</span> first (<span class="aic-code">winget install --id=astral-sh.uv</span>), then use step&nbsp;2 &mdash; the script downloads and installs the tools for you.</p>
               <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span>If <span class="aic-code">agnes</span> isn't found in a new shell, add <span class="aic-code">~/.local/bin</span> to your <span class="aic-code">PATH</span>.</span></div>
@@ -1172,7 +1173,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
         <div class="aic-step-body">
             <div class="aic-term">
               <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#cli-verify">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="cli-verify">agnes catalog</pre>
+              <pre class="aic-term-body" id="cli-verify" tabindex="0">agnes catalog</pre>
             </div>
             <div class="aic-callout">{{ ico.icon('check-circle', 16) }}<span>A list of your tables? You're set up. Start Claude again with <span class="aic-code">claude</span> whenever you want to ask {{ instance_brand_short }} something from this folder.</span></div>
         </div>
@@ -1339,7 +1340,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
       <div class="aic-card">
         <div class="hiw-priv-row">
           <span class="hiw-priv-mark" aria-hidden="true">&check;</span>
-          <div><strong>Mark it inside the session, ideally at the start.</strong> In Claude Code type <span class="aic-code">/agnes-private</span>; in Codex ask it to run <span class="aic-code">agnes mark-private</span>. Work in your workspace folder. The session is then not uploaded, and a copy already uploaded is deleted together with what was derived from it. The mark cannot be undone.</div>
+          <div><strong>Mark it inside the session, ideally at the start.</strong> In Claude Code type <span class="aic-code">/agnes-private</span>; in Codex ask it to run <span class="aic-code">agnes mark-private</span>. It works in your workspace folder, and in any folder when your administrator has turned that on. The session is then not uploaded, and a copy already uploaded is deleted together with what was derived from it. The mark cannot be undone.</div>
         </div>
         {% if session_telemetry_available %}
         <div class="hiw-priv-row">
@@ -1398,7 +1399,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
       </div>
       <div class="aic-term">
         <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#usage-example">{{ ico.icon('doc', 13) }} Copy</button></div>
-        <pre class="aic-term-body" id="usage-example">agnes query "SELECT CASE WHEN session_file LIKE '%chat-%' THEN 'chat' ELSE 'local' END AS kind,
+        <pre class="aic-term-body" id="usage-example" tabindex="0">agnes query "SELECT CASE WHEN session_file LIKE '%chat-%' THEN 'chat' ELSE 'local' END AS kind,
   COUNT(*) AS sessions, SUM(input_tokens) AS input, SUM(output_tokens) AS output,
   SUM(cache_read_tokens) AS cache_read
 FROM agnes_sessions GROUP BY 1"</pre>

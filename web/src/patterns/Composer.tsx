@@ -2,6 +2,7 @@ import { DropdownMenu } from '@keboola/design'
 import { ArrowUp, FileSpreadsheet, FileText, Plus, Square, X } from '@keboola/design/icons'
 import {
   forwardRef,
+  useId,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
@@ -46,6 +47,8 @@ export interface ComposerProps {
   lead?: ReactNode
   onFiles?: (files: File[]) => void
   disabled?: boolean
+  sendDisabled?: boolean
+  hint?: ReactNode
   maxRows?: number
   size?: 'regular' | 'large'
   footer?: ReactNode
@@ -150,6 +153,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     lead,
     onFiles,
     disabled = false,
+    sendDisabled = false,
+    hint,
     maxRows = 8,
     size = 'regular',
     footer,
@@ -173,8 +178,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   }, [value, maxRows])
 
   const text = value.trim()
+  const hintId = useId()
+  const showHint = Boolean(hint) && sendDisabled && !busy && value.trim().length > 0
   const withFiles = attachments.length > 0
-  const canSend = (text.length > 0 || hasAttachments || withFiles) && !busy && !disabled
+  const canSend =
+    (text.length > 0 || hasAttachments || withFiles) && !busy && !disabled && !sendDisabled
 
   const submit = (event?: FormEvent) => {
     event?.preventDefault()
@@ -270,6 +278,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             className="composer__input"
             rows={1}
             aria-label={label}
+            aria-describedby={showHint ? hintId : undefined}
             placeholder={placeholder}
             value={value}
             disabled={disabled}
@@ -302,6 +311,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         </form>
         {footer ? <div className="composer__footer">{footer}</div> : null}
       </AiBeam>
+      {showHint ? (
+        <p id={hintId} className="composer__hint" role="status">
+          {hint}
+        </p>
+      ) : null}
     </div>
   )
 })

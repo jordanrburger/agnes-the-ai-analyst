@@ -41,6 +41,9 @@ export type NodeImpact = Schemas['NodeImpactOut']
 export type CorpusImpact = Schemas['CorpusImpactOut']
 export type NodeLevel = 'theme' | 'category' | 'topic'
 export type LevelImpact = NodeImpact & { level: NodeLevel }
+export type TopicFinding = Schemas['TopicFinding']
+export type TopicFindings = Schemas['TopicFindings']
+export type ProposalTopicFinding = Schemas['MemoryProposalTopicFindingOut']
 
 export type ProposalStatus = NonNullable<ProposalListParams['status']>
 export type ProposalAction = NonNullable<ProposalListParams['action']>

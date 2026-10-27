@@ -40,6 +40,11 @@ class OpenQuestionTopicOut(BaseModel):
     topic_id: str
     topic_name: str | None
     conversations: int
+    finding_id: str | None = Field(
+        None,
+        description="The open Topic Finding for recurring missing knowledge on this Topic or its Category, when "
+        "Topic Findings are on. Questions in a flagged Topic sort first.",
+    )
 
 
 class OpenQuestionWordingOut(BaseModel):

@@ -461,3 +461,52 @@ describe('SidePanel docked', () => {
     expect(onBodyScroll).toHaveBeenCalled()
   })
 })
+
+describe('SidePanel fill', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const FILL = 'side-panel__body--fill'
+
+  it('marks the docked body', () => {
+    stubDesktop()
+    render(
+      <SidePanel open docked fill onOpenChange={() => undefined} title="Panel">
+        <p>Body</p>
+      </SidePanel>,
+    )
+    expect(screen.getByText('Body').parentElement?.className).toContain(FILL)
+  })
+
+  it('marks the sheet body, with and without tabs', async () => {
+    stubDesktop()
+    const { unmount } = render(
+      <SidePanel open fill onOpenChange={() => undefined} title="Plain">
+        <p>Body</p>
+      </SidePanel>,
+    )
+    expect((await screen.findByText('Body')).parentElement?.className).toContain(FILL)
+    unmount()
+    render(
+      <SidePanel
+        open
+        fill
+        onOpenChange={() => undefined}
+        title="Tabbed"
+        tabs={{ value: 'a', onChange: () => undefined, items: [{ value: 'a', label: 'A' }] }}
+      >
+        <p>Tabbed body</p>
+      </SidePanel>,
+    )
+    expect((await screen.findByText('Tabbed body')).parentElement?.className).toContain(FILL)
+  })
+
+  it('leaves the body alone without fill', () => {
+    stubDesktop()
+    render(
+      <SidePanel open docked onOpenChange={() => undefined} title="Panel">
+        <p>Body</p>
+      </SidePanel>,
+    )
+    expect(screen.getByText('Body').parentElement?.className).not.toContain(FILL)
+  })
+})

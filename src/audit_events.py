@@ -231,6 +231,17 @@ CATALOG: dict[str, AuditEvent] = {
         "system",
         "Session analysis added newly failing conversations to its open issue for a recurring failure.",
     ),
+    "session_analysis.finding.dismiss": AuditEvent(
+        "session_analysis.finding.dismiss",
+        "mutation",
+        "An admin dismissed a Topic Finding; it stops flagging its Conversation Topic or Category until its "
+        "condition has stayed clear for a full window and comes back.",
+    ),
+    "session_analysis.finding.list_view": AuditEvent(
+        "session_analysis.finding.list_view",
+        "read",
+        "An admin listed Topic Findings with their evidence (sample conversation keys from several people).",
+    ),
     "session_analysis.run": AuditEvent(
         "session_analysis.run",
         "system",
@@ -410,6 +421,21 @@ CATALOG: dict[str, AuditEvent] = {
         "agent.instructions.bind_artifact",
         "mutation",
         "An agent was set to take its instructions from an artifact.",
+    ),
+    "agent.instructions.revise": AuditEvent(
+        "agent.instructions.revise",
+        "mutation",
+        "An agent's instructions changed and a new Instruction Revision was recorded.",
+    ),
+    "agent.instructions.read": AuditEvent(
+        "agent.instructions.read",
+        "read",
+        "Someone read an agent's instruction history or one earlier version of its instructions.",
+    ),
+    "agent.instructions.restore": AuditEvent(
+        "agent.instructions.restore",
+        "mutation",
+        "An agent's owner restored an earlier version of the agent's instructions as a new revision.",
     ),
     "agent.instructions.unbind_artifact": AuditEvent(
         "agent.instructions.unbind_artifact",
@@ -2670,9 +2696,9 @@ CATALOG: dict[str, AuditEvent] = {
     "data_app.access": AuditEvent(
         "data_app.access",
         "read",
-        "An end user's traffic reached a deployed data app through the "
-        "subdomain proxy. One row per (user, app) per 15-minute window, "
-        "not per request — see app/data_apps_subdomain.py.",
+        "An end user's traffic reached a deployed data app, on its subdomain or under /apps/<slug>/ "
+        "on the main origin. One row per (user, app) per 15-minute window, not per request — see "
+        "app/data_apps_subdomain.py.",
     ),
     "data_app.viewer_query": AuditEvent(
         "data_app.viewer_query",
@@ -2793,6 +2819,11 @@ CATALOG: dict[str, AuditEvent] = {
         "data_app.usage_read",
         "read",
         "An owner or Admin read a hosted data app's usage: opens, unique viewers and who opened it.",
+    ),
+    "data_app.query_cost_read": AuditEvent(
+        "data_app.query_cost_read",
+        "read",
+        "An owner, collaborator or Admin read what a hosted data app's queries cost: queries, data scanned and billed, estimated spend and who ran them.",
     ),
     "data_app.usage_tracking": AuditEvent(
         "data_app.usage_tracking",
@@ -3217,6 +3248,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An issue report was mirrored to the external support tracker and is now owned by it",
     ),
+    "issue.external_rebound": AuditEvent(
+        "issue.external_rebound",
+        "mutation",
+        "A reply on an issue report whose ticket was closed moved the report to a follow-up ticket",
+    ),
     "issue.external_unlinked": AuditEvent(
         "issue.external_unlinked",
         "mutation",
@@ -3436,6 +3472,12 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "artifact.read": AuditEvent(
         "artifact.read", "read", "An artifact's metadata or content was read through the main API."
+    ),
+    "artifact.view": AuditEvent(
+        "artifact.view",
+        "read",
+        "A signed-in reader opened an artifact on the artifacts host. One row per (user, artifact) per "
+        "15-minute window, not per request; anonymous public-link visitors and view-as opens write none.",
     ),
     "ui_preview.feedback_submitted": AuditEvent(
         "ui_preview.feedback_submitted",

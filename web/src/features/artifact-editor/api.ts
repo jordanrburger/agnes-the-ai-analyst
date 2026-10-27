@@ -16,6 +16,10 @@ export type SlidesRequest = components['schemas']['SlidesRequest']
 export type SlidesTurn = components['schemas']['SlidesTurnOut']
 export type SummaryRequest = components['schemas']['SummaryRequest']
 export type SummaryTurn = components['schemas']['SummaryTurnOut']
+export type DiagramRequest = components['schemas']['DiagramRequest']
+export type DiagramTurn = components['schemas']['DiagramTurnOut']
+export type MessageRequest = components['schemas']['MessageRequest']
+export type MessageTurn = components['schemas']['MessageTurnOut']
 export type AssistOutcome = components['schemas']['AssistOutcomeRequest']['outcome']
 
 export const KEYS = {
@@ -156,6 +160,22 @@ export function editorApi(api: ApiClient) {
     assistSummary: (id: string, body: SummaryRequest, signal?: AbortSignal) =>
       unwrap(
         api.POST('/api/artifacts/working-copies/{working_copy_id}/assist/summary', {
+          ...workingCopyPath(id),
+          body,
+          signal,
+        }),
+      ),
+    assistDiagram: (id: string, body: DiagramRequest, signal?: AbortSignal) =>
+      unwrap(
+        api.POST('/api/artifacts/working-copies/{working_copy_id}/assist/diagram', {
+          ...workingCopyPath(id),
+          body,
+          signal,
+        }),
+      ),
+    assistMessage: (id: string, body: MessageRequest, signal?: AbortSignal) =>
+      unwrap(
+        api.POST('/api/artifacts/working-copies/{working_copy_id}/assist/message', {
           ...workingCopyPath(id),
           body,
           signal,

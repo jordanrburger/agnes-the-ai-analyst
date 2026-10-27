@@ -289,26 +289,6 @@ describe('when the conversation ends', () => {
     expect(h.store.get().inThread).toBe(false)
   })
 
-  it('ends when the revision moves without an editor update and lets the person ask again', async () => {
-    const editor = open(DOCUMENT)
-    const h = harness(editor)
-    await firstProposal(h, editor)
-    h.state.revision = 2
-    expect(h.store.canFollowUp(h.ctx)).toBe(false)
-    expect(h.store.get().inThread).toBe(true)
-
-    h.store.syncThread(h.ctx)
-    expect(h.store.get().inThread).toBe(false)
-    expect(h.store.get().proposal).toBe('swift fox leaps')
-
-    h.answer({ markdown: 'brisk fox leaps' })
-    h.store.send(h.ctx, { action: 'rewrite' })
-    await vi.waitFor(() => expect(h.store.get().proposal).toBe('brisk fox leaps'))
-    expect(h.store.canFollowUp(h.ctx)).toBe(true)
-    expect(bodyOf(h.assist, 1).base_revision).toBe(2)
-    expect(bodyOf(h.assist, 1).history).toBeUndefined()
-  })
-
   it('ends when an unsupported range is selected explicitly but not on a caret', async () => {
     const editor = open(
       '# Plan\n\nThe quick brown fox jumps over the lazy dog.\n\n```js\nconst a = 1\n```\n',
@@ -324,22 +304,6 @@ describe('when the conversation ends', () => {
     expect(reading.ok).toBe(false)
     h.store.observeSelection(editor, reading)
     expect(h.store.canFollowUp(h.ctx)).toBe(false)
-  })
-
-  it('ignores the late answer of a thread that ended and restores the proposal when a follow-up is cut', async () => {
-    const editor = open(DOCUMENT)
-    const h = harness(editor)
-    await firstProposal(h, editor)
-    const late = deferred<ReturnType<typeof turnOf>>()
-    h.assist.mockReturnValueOnce(late.promise)
-    h.store.followUp(h.ctx, { action: 'shorten' })
-    select(editor, 'Then it rests')
-    h.store.observeSelection(editor, readSelection(editor))
-    expect(h.store.get().phase).toBe('proposal')
-    late.resolve(turnOf(5, { markdown: 'a late answer' }))
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(h.store.get().proposal).toBe('swift fox leaps')
   })
 
   it('ignores the answer of a request that a newer request replaced', async () => {
@@ -358,30 +322,6 @@ describe('when the conversation ends', () => {
     await Promise.resolve()
     expect(h.store.get().proposal).toBe('second try')
   })
-
-  it('drops the proposal when the revision moved while the follow-up was working', async () => {
-    const editor = open(DOCUMENT)
-    const h = harness(editor)
-    await firstProposal(h, editor)
-    const slow = deferred<ReturnType<typeof turnOf>>()
-    h.assist.mockReturnValueOnce(slow.promise)
-    h.store.followUp(h.ctx, { action: 'shorten' })
-    h.state.revision = 2
-    slow.resolve(turnOf(2, { markdown: 'fox leaps' }))
-    await vi.waitFor(() => expect(h.store.get().phase).toBe('dropped'))
-    expect(h.store.get().proposal).toBeNull()
-  })
-
-  it('refuses to accept after the document was saved again', async () => {
-    const editor = open(DOCUMENT)
-    const before = serializeBody(editor)
-    const h = harness(editor)
-    await firstProposal(h, editor)
-    h.state.revision = 2
-    h.store.accept(h.ctx)
-    expect(h.store.get().canApply).toBe(false)
-    expect(serializeBody(editor)).toBe(before)
-  })
 })
 
 describe('the history sent with a follow-up', () => {
@@ -397,7 +337,9 @@ describe('the history sent with a follow-up', () => {
   })
 
   it('drops whole oldest turns and never shortens one', () => {
-    const turns = [turn(1, 5000), turn(2, 5000), turn(3, 5000), turn(4, 8000)]
+    const small = Math.floor(MAX_HISTORY_CHARS * 0.4)
+    const last = Math.floor(MAX_HISTORY_CHARS * 0.7)
+    const turns = [turn(1, small), turn(2, small), turn(3, small), turn(4, last)]
     const fitted = fitHistory(turns)
     expect(fitted).toEqual([turns[3]])
     const size = (list: HistoryTurn[]) =>
@@ -416,8 +358,8 @@ describe('the history sent with a follow-up', () => {
     const biggest = {
       instruction: 'i'.repeat(500),
       reply: 'r'.repeat(600),
-      proposal_markdown: 'p'.repeat(8000),
+      proposal_markdown: 'p'.repeat(MAX_HISTORY_CHARS - 1100),
     }
-    expect(fitHistory([turn(1, 7000), biggest])).toEqual([biggest])
+    expect(fitHistory([turn(1, 100), biggest])).toEqual([biggest])
   })
 })

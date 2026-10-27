@@ -49,7 +49,7 @@ def ingest_funnel(
         mine = [p for p in proposals if matches.get(p["id"]) == lesson_id]
         wanted_domain = domain_ids.get(lesson.audience)
         out[lesson_id] = {
-            "scope": lesson.audience,
+            "audience": lesson.audience,
             "signal": lesson_id in signalled,
             "proposal": proposed[lesson_id] > 0,
             "approved": bool(applied),

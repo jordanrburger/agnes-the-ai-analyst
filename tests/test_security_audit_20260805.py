@@ -430,6 +430,10 @@ _QUOTED_IDENT_SHAPE_RE = r'(?<![fFrRbB])\\?"\{[^{}"]*\}\\?"'
 # if it matches one of these.
 _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     (
+        r'src/artifacts/diagram_svg\.py:\d+:.*f\' \{key\}="\{_escape_attribute\(value\)\}"\'',
+        "diagram SVG serializer: an allowlisted XML attribute name with its escaped value, not a SQL identifier",
+    ),
+    (
         r'scripts/ci/coverage_select\.py:\d+:.*f\'"\{relative\}"\'',
         "coverage selector: a template path quoted to grep for its include/extends references in template sources, not a SQL identifier",
     ),

@@ -218,6 +218,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/session-analysis/taxonomy/nodes/{node_id}/merge": "session_analysis.taxonomy.merge",
     "POST /api/admin/session-analysis/taxonomy/nodes/{node_id}/retire": "session_analysis.taxonomy.retire",
     "POST /api/admin/session-analysis/taxonomy/rebuilds": "session_analysis.taxonomy.rebuild",
+    "POST /api/admin/session-analysis/taxonomy/findings/{finding_id}/dismiss": "session_analysis.finding.dismiss",
     # -- app.api.admin_sharepoint ----------------------------------------------
     "DELETE /api/admin/sharepoint/connections/{connection_id}/scopes": "sharepoint_connection.scope_remove",
     # Landed on `integration` in parallel with this wave, declared "fallback"
@@ -540,6 +541,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/me/home/pins/order": "home.pin.reorder",
     "DELETE /api/me/home/pins/{pin_id}": "home.pin.remove",
     "PUT /api/v1/agents/{agent_id}/instruction-artifact": "agent.instructions.bind_artifact",
+    "POST /api/v1/agents/{agent_id}/instruction-revisions/{revision_id}/restore": "agent.instructions.restore",
     "DELETE /api/v1/agents/{agent_id}/instruction-artifact": "agent.instructions.unbind_artifact",
     "PUT /api/v1/agents/{agent_id}/voice-settings": "agent.voice_settings.update",
     "POST /api/v1/agents/{slug}/voice/ticket": "voice.call.ticket",
@@ -1109,6 +1111,8 @@ POSTURE: dict[str, str] = {
     "POST /api/artifacts/working-copies/{working_copy_id}/assist": "artifact.working_copy.assist",
     "POST /api/artifacts/working-copies/{working_copy_id}/assist/slides": "artifact.working_copy.assist",
     "POST /api/artifacts/working-copies/{working_copy_id}/assist/summary": "artifact.working_copy.assist",
+    "POST /api/artifacts/working-copies/{working_copy_id}/assist/diagram": "artifact.working_copy.assist",
+    "POST /api/artifacts/working-copies/{working_copy_id}/assist/message": "artifact.working_copy.assist",
     "POST /api/artifacts/working-copies/{working_copy_id}/assist/{turn_id}/outcome": "artifact.working_copy.assist_outcome",
     # Live data (Task 4, wave 2 spec §2.1/§2.3).
     "PUT /api/artifacts/{artifact_id}/data-settings": "artifact.data_settings.update",
@@ -1430,6 +1434,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/session-analysis/taxonomy": "exempt:ui_support",
     "GET /api/admin/session-analysis/taxonomy/events": "exempt:ui_support",
     "GET /api/admin/session-analysis/taxonomy/nodes/{node_id}": "session_analysis.taxonomy.node_view",
+    "GET /api/admin/session-analysis/taxonomy/findings": "session_analysis.finding.list_view",
     # -- app.api.admin_sessions --
     "GET /api/admin/sessions/facets": "admin.sessions_facets",
     "GET /api/admin/sessions/kpis": "admin.sessions_kpis",
@@ -1858,6 +1863,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/data-apps/{slug}": "exempt:ui_support",
     "GET /api/data-apps/{slug}/logs": "data_app.logs_read",
     "GET /api/data-apps/{slug}/usage": "data_app.usage_read",
+    "GET /api/data-apps/{slug}/query-cost": "data_app.query_cost_read",
     "GET /api/data-apps/{slug}/collaborators": "exempt:ui_support",
     "GET /api/data-apps/{slug}/secrets": "data_app.secrets_list",
     "GET /api/data-apps/{slug}/readiness": "exempt:health",
@@ -1883,15 +1889,6 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.data_apps_proxy --
     "GET /api/data-apps-tls-check": "exempt:health",
     "GET /apps/{slug}": "exempt:ui_support",
-    # High-frequency asset-fetch catch-all — stays exempt on purpose, even
-    # though a subdomain-routed request lands on this SAME route template
-    # after `DataAppSubdomainMiddleware` rewrites the path. That middleware
-    # already writes its own windowed `data_app.access` row directly (Wave 2
-    # — Task 3, see app/data_apps_subdomain.py) BEFORE routing, independent
-    # of this map. Declaring "data_app.access" here instead would make the
-    # read-path fallback re-emit an UNWINDOWED row on every within-window
-    # repeat and on every direct (non-subdomain) `/apps/<slug>/...` hit,
-    # defeating the whole point of the TTL dedup.
     "GET /apps/{slug}/{path:path}": "exempt:noise",
     # -- app.api.data_packages --
     "GET /api/admin/data-packages": "exempt:ui_support",
@@ -2095,6 +2092,8 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.prompts --
     "GET /api/admin/agents/{agent_id}/prompt-binding": "exempt:ui_support",
     "GET /api/v1/agents/{agent_id}/instruction-artifact": "exempt:ui_support",
+    "GET /api/v1/agents/{agent_id}/instruction-revisions": "agent.instructions.read",
+    "GET /api/v1/agents/{agent_id}/instruction-revisions/{revision_id}": "agent.instructions.read",
     "GET /api/v1/agents/{agent_id}/voice-settings": "exempt:ui_support",
     "GET /api/v1/voice/calls/current": "voice.call.current_read",
     "GET /api/admin/agents/prompt-bindings": "exempt:ui_support",
@@ -2264,6 +2263,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/agents/requests": "exempt:ui_support",
     "GET /admin/improvement": "exempt:ui_support",
     "GET /admin/improvement/conflicts": "exempt:ui_support",
+    "GET /admin/improvement/findings": "exempt:ui_support",
     "GET /admin/improvement/health": "exempt:ui_support",
     "GET /admin/improvement/impact": "exempt:ui_support",
     "GET /admin/improvement/items": "exempt:ui_support",
@@ -2553,13 +2553,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/design-systems/{ref}": "exempt:ui_support",
     "GET /api/admin/design-systems/examples": "exempt:ui_support",
     # -- app.api.artifacts_reader (host) --------------------------------
-    # Spec §17 decides this whole surface: reader-host page views are
-    # `exempt:noise`, counted by statistics rather than by one audit row per
-    # anonymous view -- a published link is meant to be read by many people
-    # many times, and a row each would drown the trail that matters. That
-    # covers every representation of the document (the page, /raw, a specific
-    # version, the review frame, the Markdown export): they are all the same
-    # act of reading one link.
     "GET /_pub/p/{share_id}": "exempt:noise",
     "GET /_pub/p/{share_id}/raw": "exempt:noise",
     "GET /_pub/p/{share_id}/v/{number}": "exempt:noise",
@@ -2930,6 +2923,7 @@ JOB_POSTURE: dict[str, str] = {
     "session-topics-fit": "job.run",
     "session-taxonomy-name": "job.run",
     "session-failure-issues": "session_analysis.failure_issue.filed",
+    "session-topic-findings": "job.run",
     "corpus-chunks-embed": "job.run",
     "analytics-rebuild": "job.run",
     "collections-purge": "job.run",
@@ -3254,6 +3248,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_git_credential": "data_app.git_credential",
     "data_app_logs": "data_app.logs_read",
     "data_app_usage": "data_app.usage_read",
+    "data_app_query_cost": "data_app.query_cost_read",
     "data_app_set_description": "data_app.set_description",
     # Catalogue an externally hosted app as a grantable linked row (#2345) —
     # the same REST route as `data_app_create`, different domain effect and so

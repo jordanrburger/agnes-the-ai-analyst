@@ -44,7 +44,13 @@ export const BootstrapSchema = z.object({
   artifacts: z
     .object({
       web_editor: z.boolean().optional(),
-      editor_assistant: z.object({ enabled: z.boolean(), configured: z.boolean() }).optional(),
+      editor_assistant: z
+        .object({
+          enabled: z.boolean(),
+          configured: z.boolean(),
+          max_document_chars: z.number().optional(),
+        })
+        .optional(),
       edit_prompt: z.string().optional(),
       static_previews: z.boolean().optional(),
       public_links: z.boolean(),
@@ -66,17 +72,28 @@ export const BootstrapSchema = z.object({
       inbox: z.boolean().optional(),
     })
     .optional(),
-  memory_review: z.object({ curator: z.boolean(), metric_owner: z.boolean() }).optional(),
+  memory_review: z
+    .object({
+      curator: z.boolean(),
+      metric_owner: z.boolean(),
+      topic_findings: z.boolean().optional(),
+    })
+    .optional(),
   agent_conversations: z.boolean().optional(),
   standing_instructions: z.boolean().optional(),
   news: z.boolean().optional(),
   graph: z.boolean().optional(),
+  quiet_telemetry: z.boolean().optional(),
   feature_off: z
     .object({ name: z.string(), what: z.string(), setting_href: z.string().nullable() })
     .optional(),
   web_journey_metrics: z.boolean().optional(),
   switches: z
-    .object({ plugins_destination: z.boolean(), agents_inbox_next: z.boolean() })
+    .object({
+      plugins_destination: z.boolean(),
+      agents_inbox_next: z.boolean(),
+      data_app_discuss_chat: z.boolean().optional(),
+    })
     .optional(),
   chat_media_upload: z.object({ accept: z.string(), hint: z.string() }).optional(),
   voice: z.object({ available: z.boolean(), ready: z.boolean() }).optional(),

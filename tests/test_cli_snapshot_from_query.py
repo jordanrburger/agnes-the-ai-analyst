@@ -91,3 +91,52 @@ def test_from_query_skips_select_based_estimate(tmp_path, monkeypatch):
         )
     assert result.exit_code == 0, result.output + (result.stderr or "")
     estimate_mock.assert_not_called()
+
+
+def test_from_query_with_estimate_prices_the_statement_and_fetches_nothing(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    calls = []
+
+    def fake_post_json(path, payload):
+        calls.append((path, payload))
+        return {
+            "table_id": "auto_x",
+            "engine": "bigquery",
+            "estimated_scan_bytes": 2048,
+            "estimated_result_rows": None,
+            "estimated_result_bytes": None,
+            "bq_cost_estimate_usd": 0.0,
+        }
+
+    fetch = MagicMock()
+    with (
+        patch("cli.commands.snapshot.api_post_json", fake_post_json),
+        patch("cli.commands.snapshot.api_post_arrow_with_headers", fetch),
+    ):
+        runner = CliRunner()
+        result = runner.invoke(snapshot_app, ["create", "auto_x", "--from-query", "SELECT 1 AS x", "--estimate"])
+    out = result.output + (result.stderr or "")
+    assert result.exit_code == 0, out
+    assert calls == [("/api/v2/scan/estimate", {"table_id": "auto_x", "from_query": "SELECT 1 AS x", "as": "auto_x"})]
+    assert "2,048 bytes" in out
+    fetch.assert_not_called()
+
+
+def test_from_query_estimate_surfaces_a_server_refusal(tmp_path, monkeypatch):
+    from cli.v2_client import V2ClientError
+
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    fetch = MagicMock()
+    with (
+        patch(
+            "cli.commands.snapshot.api_post_json",
+            side_effect=V2ClientError(status_code=404, body={"detail": "table auto_x not found"}),
+        ),
+        patch("cli.commands.snapshot.api_post_arrow_with_headers", fetch),
+    ):
+        runner = CliRunner()
+        result = runner.invoke(snapshot_app, ["create", "auto_x", "--from-query", "SELECT 1 AS x", "--estimate"])
+    out = result.output + (result.stderr or "")
+    assert result.exit_code != 0, out
+    assert "estimate failed" in out and "auto_x not found" in out
+    fetch.assert_not_called()

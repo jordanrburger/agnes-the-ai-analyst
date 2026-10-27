@@ -42,7 +42,7 @@ from app.auth.dependencies import _get_db
 from app.auth.super_admin import require_super_admin
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
-from app.cursor import MAX_OFFSET
+from app.cursor import MAX_INT4, MAX_OFFSET, MIN_INT4
 from app.instance_overlay import deep_merge as _deep_merge
 from app.instance_overlay import load_raw_overlay as _load_raw_overlay
 from app.instance_overlay import overlay_write_lock as _overlay_write_lock
@@ -1262,6 +1262,7 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "viewer_query_concurrency_per_reader",
         "viewer_query_concurrency_total",
         "form_response_max_bytes",
+        "max_refreshes_per_day",
         "max_filtered_runs_per_hour",
         "max_filtered_runs_per_identity_per_hour",
         "max_filtered_cache_bytes_per_artifact",
@@ -1548,6 +1549,7 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 status_code=422, detail="artifacts.limits.viewer_results_per_query must be an integer from 1 to 50"
             )
         for field in (
+            "max_refreshes_per_day",
             "max_filtered_runs_per_hour",
             "max_filtered_runs_per_identity_per_hour",
             "max_filtered_cache_bytes_per_artifact",
@@ -3311,6 +3313,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "viewer_query_concurrency_per_reader"),
         ("limits", "viewer_query_concurrency_total"),
         ("limits", "form_response_max_bytes"),
+        ("limits", "max_refreshes_per_day"),
         ("limits", "max_filtered_runs_per_hour"),
         ("limits", "max_filtered_runs_per_identity_per_hour"),
         ("limits", "max_filtered_cache_bytes_per_artifact"),
@@ -4240,6 +4243,36 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "a table that already carries one stays protected — and the "
                 "distribution interlock stays enforced — regardless of this "
                 "flag's later state. New feature — off by default."
+            ),
+        },
+        "native_preview_enabled": {
+            "kind": "bool",
+            "default": _flag_default("access_policies", "native_preview_enabled", False),
+            "hint": (
+                "Run the policy previews of a query_mode='remote' BigQuery table on BigQuery "
+                "itself (transpiled body, identity bound as query parameters, dry-run cost "
+                "check first) instead of pulling the table through the local BigQuery "
+                "extension. OFF by default. Takes effect on the next preview."
+            ),
+        },
+        "native_preview_max_personas": {
+            "kind": "int",
+            "default": 10,
+            "hint": (
+                "Most personas one native preview call may run (one BigQuery count job per "
+                "persona; the matrix and the per-group sweep are refused above it with "
+                "policy_preview_too_many_personas). Read on every call. Default 10."
+            ),
+        },
+        "native_preview_max_bytes": {
+            "kind": "int",
+            "default": 10737418240,
+            "hint": (
+                "Cost guardrail (bytes) for one native preview call: the summed dry-run "
+                "estimate of every statement it would run; above it the call is refused with "
+                "policy_preview_too_expensive before any job runs, and each job also carries "
+                "the cap as its maximum bytes billed. 0 disables the gate. Read on every call. "
+                "Default 10737418240 = 10 GiB."
             ),
         },
     },
@@ -5400,6 +5433,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "refused as result_too_large. Read per call."
                     ),
                 },
+                "max_refreshes_per_day": {
+                    "kind": "int",
+                    "default": 500,
+                    "hint": (
+                        "Refreshes one artifact may run per day, all readers and both data modes combined; "
+                        "every filtered run counts as one. 0 disables the cap. Read per call."
+                    ),
+                },
                 "max_filtered_runs_per_hour": {
                     "kind": "int",
                     "default": 60,
@@ -5695,6 +5736,66 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "int",
                     "default": 25,
                     "hint": "Most conversation links one issue or comment lists; the rest are counted. Clamped 1-200.",
+                },
+            },
+        },
+        "findings": {
+            "kind": "object",
+            "hint": (
+                "Topic Findings: a daily job that flags Conversation Topics and Categories where work keeps "
+                "failing, knowledge keeps being missed or people keep teaching the assistant. No LLM calls. "
+                "Needs Conversation Topics. Nothing happens until `enabled` above is on too."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "findings", "enabled"), False),
+                    "hint": "Off by default. The scheduler registers the daily job within about a minute of turning this on.",
+                },
+                "window_days": {
+                    "kind": "int",
+                    "default": 30,
+                    "hint": "How many days of conversations each run evaluates; a finding resolves itself once its condition has stayed clear this long. Clamped 1-365.",
+                },
+                "low_success_gap_points": {
+                    "kind": "float",
+                    "default": 15.0,
+                    "hint": "Low success: how many percentage points a Topic's success rate must sit below the instance's. Clamped 1-100.",
+                },
+                "low_success_min_conversations": {
+                    "kind": "int",
+                    "default": 20,
+                    "hint": "Low success: conversations in the Topic within the window. Clamped 1-100000.",
+                },
+                "low_success_min_users": {
+                    "kind": "int",
+                    "default": 3,
+                    "hint": "Low success: distinct people among those conversations. Clamped 1-10000.",
+                },
+                "low_success_min_behavioral_share": {
+                    "kind": "float",
+                    "default": 0.6,
+                    "hint": "Low success: the share of failures that are behavioural rather than technical. Clamped 0-1.",
+                },
+                "missing_knowledge_min_signals": {
+                    "kind": "int",
+                    "default": 3,
+                    "hint": "Recurring missing knowledge: knowledge_missing signals in the Topic within the window. Clamped 1-100000.",
+                },
+                "missing_knowledge_min_users": {
+                    "kind": "int",
+                    "default": 2,
+                    "hint": "Recurring missing knowledge: distinct people those signals come from. Clamped 1-10000.",
+                },
+                "teaching_rate_multiple": {
+                    "kind": "float",
+                    "default": 2.0,
+                    "hint": "Repeated teaching: how many times the instance's taught-or-corrected signals per conversation a Topic must reach. Clamped 1-100.",
+                },
+                "teaching_min_users": {
+                    "kind": "int",
+                    "default": 3,
+                    "hint": "Repeated teaching: distinct people teaching or correcting in the Topic. Clamped 1-10000.",
                 },
             },
         },
@@ -6537,6 +6638,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "features": {
+        "access_policy_remote_surfaces": {
+            "kind": "bool",
+            "default": _flag_default("features", "access_policy_remote_surfaces", False),
+            "hint": (
+                "Access policies on Preview data and `agnes snapshot create` for live (remote) tables: a "
+                "policied BigQuery or Databricks table is read through the same policied execution "
+                "`agnes query` uses, and a snapshot estimate with `from_query` prices that statement. OFF refuses "
+                "a non-admin's preview or snapshot of a policied live table, as before."
+            ),
+        },
         "quiet_telemetry": {
             "kind": "bool",
             "default": _flag_default("features", "quiet_telemetry", False),
@@ -6566,6 +6677,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "can read one person's card or one unit, from the API, the CLI and MCP. OFF closes every "
                 "directory route and tool and the Activity center leaderboard takes its teams from groups; "
                 "rows already imported stay stored. Needs a Postgres-backed instance."
+            ),
+        },
+        "open_counts": {
+            "kind": "bool",
+            "default": _flag_default("features", "open_counts", False),
+            "hint": (
+                "Count opens of every artifact and hosted app and show the counts to everyone who can see "
+                "the item. Names of readers stay limited to items whose owner turned tracking on. OFF counts "
+                "only where the owner turned tracking on. Needs a Postgres-backed instance."
             ),
         },
         "telemetry_session_download": {
@@ -6797,6 +6917,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Read on every request."
             ),
         },
+        "marketplace_manifest_dir": {
+            "kind": "bool",
+            "default": _flag_default("features", "marketplace_manifest_dir", False),
+            "hint": (
+                "Marketplace manifest folder: a registered marketplace can name manifest_dir, "
+                "a folder of its repository whose .claude-plugin/marketplace.json Agnes reads "
+                "instead of the root one. OFF by default. Off: the API refuses to set it and "
+                "a marketplace with a stored value serves none of its plugins until it syncs "
+                "from the root manifest. Read at every sync and request."
+            ),
+        },
         "chat_stream_block_sealing": {
             "kind": "bool",
             "default": _flag_default("features", "chat_stream_block_sealing", True),
@@ -6872,6 +7003,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "agnes update."
             ),
         },
+        "agnes_private_everywhere": {
+            "kind": "bool",
+            "default": _flag_default("features", "agnes_private_everywhere", False),
+            "hint": (
+                "Install /agnes-private in the Claude Code user configuration so a session "
+                "can be marked private in any folder. OFF by default: the command stays in "
+                "the workspace folder only. The CLI learns the value from the "
+                "X-Agnes-Accepts header on its next agnes update."
+            ),
+        },
         "mcp_fast_start_windows": {
             "kind": "bool",
             "default": _flag_default("features", "mcp_fast_start_windows", False),
@@ -6895,6 +7036,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "on DuckDB. Hides UI only: /api/issues/* keeps serving, so a "
                 "report already filed stays visible to its author and to admins "
                 "via the API."
+            ),
+        },
+        "data_app_discuss_chat_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "data_app_discuss_chat_enabled", False),
+            "hint": (
+                'The "Discuss in Agnes" header menu item on a data app\'s detail '
+                "page and the matching data-app-discuss chat profile. OFF by "
+                "default: new agent behavior on an existing managed surface."
+            ),
+        },
+        "issue_reply_follow_up": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_reply_follow_up", False),
+            "hint": (
+                "A reply on an issue report whose support ticket was closed opens a follow-up ticket "
+                "instead of being refused. OFF by default. Turn it on only once the support intake "
+                "answers op rebind. Takes effect on the next reply."
             ),
         },
         "knowledge_search_relevance_floor": {
@@ -6969,6 +7128,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "runs, and one-click fixes on failed runs. OFF by default."
             ),
         },
+        "agent_instruction_history": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_instruction_history", False),
+            "hint": (
+                "Show each agent's owner every earlier version of its instructions in the builder, the CLI and "
+                "the API, and let them restore one. Versions are recorded whether this is on or off. OFF by "
+                "default. Takes effect on the next request."
+            ),
+        },
         "agent_artifact_reach": {
             "kind": "bool",
             "default": _flag_default("features", "agent_artifact_reach", False),
@@ -6982,16 +7150,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "artifact_web_editor", False),
             "hint": (
                 "Write and edit Markdown artifacts in the browser, with private working copies, a preview, "
-                "slides from front matter and page settings (fonts, width, Inter by default). OFF by default. "
-                "Takes effect on the next request."
-            ),
-        },
-        "artifact_editor_assistant": {
-            "kind": "bool",
-            "default": _flag_default("features", "artifact_editor_assistant", False),
-            "hint": (
-                "An assistant in the browser editor that proposes a rewrite of the selected text, which the "
-                "person accepts or rejects. Needs the browser editor and a configured AI model. OFF by default. "
+                "slides from front matter and page settings (fonts, width, Inter by default), plus the Agnes "
+                "assistant, diagrams and the message box, which send text to the AI model. OFF by default. "
                 "Takes effect on the next request."
             ),
         },
@@ -6999,9 +7159,20 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "usage_visible_to_everyone", False),
             "hint": (
-                "Every signed-in person reads everyone's rows of agnes_sessions, not only their own, except "
-                "sessions their owner marked private. Telemetry events, turns, LLM calls, the audit log, issue "
-                "reports and transcripts stay each person's own. OFF by default. Takes effect on the next query."
+                "Adds the agnes_sessions_everyone table: every signed-in person who holds the agnes-usage package "
+                "reads everyone's sessions there, except sessions their owner marked private. agnes_sessions, "
+                "telemetry events, turns, LLM calls, the audit log, issue reports and transcripts stay each "
+                "person's own. OFF by default. Takes effect on the next query."
+            ),
+        },
+        "admin_pause_covers_reads": {
+            "kind": "bool",
+            "default": _flag_default("features", "admin_pause_covers_reads", False),
+            "hint": (
+                "An admin who paused admin mode is filtered by table access policies like an analyst, and "
+                "reads the usage tables, hidden data packages and other people's collections only as their "
+                "groups allow, and sees only the tables and plugins their groups reach, for as long as the pause "
+                "lasts. OFF by default. Takes effect on the next request."
             ),
         },
         "artifact_static_previews": {
@@ -7012,12 +7183,38 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default. Takes effect on the next request."
             ),
         },
+        "artifact_reader_parameters": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_reader_parameters", False),
+            "hint": (
+                "Let readers pick values, such as a date range, for artifact SQL entries that declare parameters. "
+                "OFF by default. Takes effect on the next request."
+            ),
+        },
         "artifact_comment_emails": {
             "kind": "bool",
             "default": _flag_default("features", "artifact_comment_emails", False),
             "hint": (
                 "Email everyone in an artifact comment thread when someone replies, with a per-person "
                 "All / Mentions only / None choice on the profile. OFF by default. Takes effect on the next reply."
+            ),
+        },
+        "data_app_query_cost": {
+            "kind": "bool",
+            "default": _flag_default("features", "data_app_query_cost", False),
+            "hint": (
+                "Stamp every query a hosted data app sends with the app's slug on its audit row and "
+                "as a data_app job label on BigQuery, and show a Query cost section on the app's "
+                "page, `agnes app query-cost` and the data_app_query_cost MCP tool. OFF by default. "
+                "Rows written while it is off carry no slug and never appear in the report."
+            ),
+        },
+        "data_app_query_cost_usd_per_tib": {
+            "kind": "float",
+            "default": 6.25,
+            "hint": (
+                "US dollars per TiB of billed data, used to turn a data app's billed BigQuery bytes "
+                "into the estimated spend shown on its Query cost section. Read on every call."
             ),
         },
         "chat_data_overview": {
@@ -9111,6 +9308,8 @@ async def get_server_config_overlay(
         for section in _EDITABLE_SECTIONS
         if isinstance(raw.get(section), dict) and _project_partial_section(section, raw[section])
     }
+    _hide_retired_keys(sections)
+    sections = {section: patch for section, patch in sections.items() if patch}
     log_safe(
         user_id=user.get("id"),
         action="server_config.read",
@@ -9121,6 +9320,7 @@ async def get_server_config_overlay(
         "sections": sections,
         "editable_sections": list(_EDITABLE_SECTIONS),
         "omitted_keys": sorted(omitted),
+        "retired_keys": sorted(".".join(path) for path in _RETIRED_CONFIG_KEYS),
     }
 
 
@@ -9223,6 +9423,18 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("data_source", "keboola", "skip_unchanged"): (
         "it was retired in 1.4 and is ignored; skipping unchanged Keboola tables is the per-table "
         "`on_change` refresh mode now. Send null to remove a leftover value."
+    ),
+    ("features", "artifact_editor_assistant"): (
+        "it is ignored; the Agnes assistant in the browser editor is covered by features.artifact_web_editor. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "artifact_editor_diagrams"): (
+        "it is ignored; diagrams in the browser editor are covered by features.artifact_web_editor. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "artifact_editor_message_routing"): (
+        "it is ignored; the message box in the browser editor is covered by features.artifact_web_editor. "
+        "Send null to remove a leftover value."
     ),
     ("data_source", "bigquery", "enforcement_mode"): (
         "it is ignored; BigQuery enforcement is set on each BigQuery source connection and, per table, "
@@ -9869,13 +10081,13 @@ class RegisterTableRequest(BaseModel):
     # only when paired with the matching sync_strategy. Per-strategy
     # required-field rules + conflict policy enforced in the model_validator
     # below.
-    incremental_window_days: int | None = None
-    max_history_days: int | None = None
+    incremental_window_days: int | None = Field(default=None, ge=MIN_INT4, le=MAX_INT4)
+    max_history_days: int | None = Field(default=None, ge=MIN_INT4, le=MAX_INT4)
     incremental_column: str | None = None
     where_filters: list[dict[str, Any]] | None = None
     partition_by: str | None = None
     partition_granularity: str | None = None
-    initial_load_chunk_days: int | None = None
+    initial_load_chunk_days: int | None = Field(default=None, ge=MIN_INT4, le=MAX_INT4)
     # v51 — fully-qualified BigQuery path. When set on a BigQuery row,
     # the extractor uses ``project.dataset.table`` from this field instead
     # of constructing the path from ``bucket`` + ``source_table`` against
@@ -11238,13 +11450,13 @@ class UpdateTableRequest(BaseModel):
     # handler overlays the body on the existing row and re-runs the
     # synthetic RegisterTableRequest validator on the merged record, so
     # cross-field invariants are checked against the post-update state.
-    incremental_window_days: int | None = None
-    max_history_days: int | None = None
+    incremental_window_days: int | None = Field(default=None, ge=MIN_INT4, le=MAX_INT4)
+    max_history_days: int | None = Field(default=None, ge=MIN_INT4, le=MAX_INT4)
     incremental_column: str | None = None
     where_filters: list[dict[str, Any]] | None = None
     partition_by: str | None = None
     partition_granularity: str | None = None
-    initial_load_chunk_days: int | None = None
+    initial_load_chunk_days: int | None = Field(default=None, ge=MIN_INT4, le=MAX_INT4)
     # v51 — see RegisterTableRequest.bq_fqn. PUT lets an admin add or
     # clear bq_fqn on an existing row (cleared via explicit `null`,
     # per the PUT shape contract documented on the handler below).
@@ -14990,6 +15202,149 @@ def _policy_preview_variable_usage(sql: str) -> tuple[set, set]:
     return referenced, variables_in_pattern_position(statement)
 
 
+def _policy_preview_bound_variables(policy_sql: str, table_id: str) -> set:
+    try:
+        referenced, pattern_positioned = _policy_preview_variable_usage(policy_sql)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=_policy_preview_failed_detail(exc, table_id=table_id),
+        ) from exc
+    if pattern_positioned & referenced:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "policy_var_in_pattern_position: this table's stored policy matches an "
+                "identity variable as a LIKE/ILIKE/SIMILAR TO or regex pattern, which the "
+                "policy resolver refuses to bind -- it can never be served to any caller; "
+                "rewrite the policy to compare the variable as a value"
+            ),
+        )
+    return referenced
+
+
+def _policy_preview_native(row: dict, user: dict, bq: BqAccess, policy_sql: str, referenced: set):
+    from app.api.access_policy_native_preview import (
+        NativePolicyPreview,
+        NativePreviewRefused,
+        native_preview_applies,
+    )
+    from src.access_policy import PolicyError
+
+    if not native_preview_applies(row):
+        return None
+    try:
+        return NativePolicyPreview(
+            row=row,
+            user=user,
+            bq=bq,
+            policy_sql=policy_sql,
+            referenced=referenced,
+            sample_limit=_POLICY_PREVIEW_SAMPLE_LIMIT,
+        )
+    except PolicyError:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "policy_preview_transpile_failed: this policy body does not transpile to "
+                "bigquery SQL, which is what a live read of this remote table actually runs"
+            ),
+        )
+    except NativePreviewRefused as exc:
+        raise HTTPException(status_code=422, detail=f"{exc.reason}: {exc.detail}") from exc
+
+
+def _policy_preview_native_run(
+    native, personas: list, *, table_id: str, with_samples: bool = True, continue_on_persona_error: bool = False
+):
+    from app.api.access_policy_native_preview import NativePreviewFailed, NativePreviewRefused
+
+    try:
+        return native.run(personas, with_samples=with_samples, continue_on_persona_error=continue_on_persona_error)
+    except NativePreviewRefused as exc:
+        raise HTTPException(status_code=422, detail=f"{exc.reason}: {exc.detail}") from exc
+    except NativePreviewFailed as exc:
+        raise HTTPException(
+            status_code=422, detail=_policy_preview_failed_detail(exc.cause, table_id=table_id)
+        ) from exc
+
+
+def _policy_preview_native_columns(table_id: str, row: dict, conn, bq: BqAccess, probed: list[dict]) -> list[dict]:
+    base_columns, _base_columns_error = _policy_builder_schema_columns(table_id, row, conn, bq)
+    base_names = [c["name"] for c in base_columns]
+    probed_names = {c["name"] for c in probed}
+    columns = [{"name": name, "hidden": name not in probed_names} for name in base_names]
+    for probed_col in probed:
+        if probed_col["name"] not in base_names:
+            columns.append({"name": probed_col["name"], "hidden": False})
+    return columns
+
+
+def _policy_preview_matrix_personas(
+    table_id: str, policy_sql: str, *, families: str, max_group_sets: int
+) -> tuple[list[dict[str, Any]], bool]:
+    personas: list[dict[str, Any]] = []
+    seen_group_tuples: set = set()
+    truncated = False
+
+    if families in ("group_sets", "both"):
+        group_sets, truncated = _policy_preview_group_set_personas(table_id, max_group_sets=max_group_sets)
+        for groups in group_sets:
+            key = tuple(groups)
+            if key in seen_group_tuples:
+                continue
+            seen_group_tuples.add(key)
+            personas.append(
+                {
+                    "kind": "group_set",
+                    "label": ", ".join(groups) if groups else "(no groups)",
+                    "groups": list(groups),
+                }
+            )
+
+    if families in ("policy_groups", "both"):
+        for literal_group in _policy_preview_referenced_group_literals(policy_sql):
+            key = (literal_group,)
+            if key in seen_group_tuples:
+                continue
+            seen_group_tuples.add(key)
+            personas.append({"kind": "policy_group", "label": literal_group, "groups": [literal_group]})
+        if () not in seen_group_tuples:
+            seen_group_tuples.add(())
+            personas.append({"kind": "policy_group", "label": "(no groups)", "groups": []})
+    return personas, truncated
+
+
+def _policy_preview_matrix_derived(
+    entries: list[dict[str, Any]], persona_visible_keys: list[set], universe_keys: set
+) -> tuple[float | None, bool | None, list[dict[str, Any]]]:
+    union_coverage = None
+    no_op = None
+    if universe_keys:
+        union_visible: set = set()
+        for keys in persona_visible_keys:
+            union_visible |= keys
+        union_coverage = len(union_visible) / len(universe_keys)
+        per_persona_coverage = [len(keys) / len(universe_keys) for keys in persona_visible_keys]
+        no_op = bool(entries) and union_coverage == 1.0 and all(c == 1.0 for c in per_persona_coverage)
+
+    pairwise_overlap = []
+    for i in range(len(entries)):
+        for j in range(i + 1, len(entries)):
+            a_keys, b_keys = persona_visible_keys[i], persona_visible_keys[j]
+            intersection = a_keys & b_keys
+            denom = min(len(a_keys), len(b_keys))
+            pairwise_overlap.append(
+                {
+                    "persona_a": entries[i]["label"],
+                    "persona_b": entries[j]["label"],
+                    "overlap_rows": len(intersection),
+                    "overlap_fraction": (len(intersection) / denom) if denom else 0.0,
+                }
+            )
+    return union_coverage, no_op, pairwise_overlap
+
+
 def _policy_preview_dialect(row: dict) -> str | None:
     """Which transpile dialect (if any) a LIVE read of this table's policy
     actually executes in -- so the preview's "Transpiled for <dialect>"
@@ -15038,6 +15393,10 @@ def _policy_preview_failure_reason(exc: Exception) -> str:
     """A coarse class for WHY the preview failed, drawn from a closed
     vocabulary keyed on the exception TYPE -- never on its message, so no
     policy-body text can ride along."""
+    from connectors.bigquery.access import BqAccessError
+
+    if isinstance(exc, BqAccessError) and isinstance(getattr(exc, "kind", None), str):
+        return exc.kind
     return _POLICY_PREVIEW_REASONS.get(type(exc).__name__, "execution_error")
 
 
@@ -15075,11 +15434,6 @@ def _policy_preview_local_view_unavailable(row: dict) -> str | None:
     "Table with name ... does not exist" catalog error that says nothing
     about the actual cause.
 
-    A typed refusal rather than dispatching the preview to the SQL
-    warehouse: both previews would have to grow that path to stay
-    consistent with each other, and the all-groups sweep would turn one
-    warehouse round trip per group into the preview's cost model -- native
-    warehouse execution of previews is a separate feature, not a bugfix.
     Live analyst reads are untouched either way; they never come through
     here.
     """
@@ -15203,6 +15557,15 @@ class PolicyTranspiled(BaseModel):
     relation_sql: str
 
 
+class PolicyNativeExecution(BaseModel):
+    dialect: str
+    estimated_bytes: int
+    bytes_billed: int
+    job_ids: list[str] = []
+    sample_method: str | None = None
+    sample_percent: float | None = None
+
+
 class PolicyPreviewResponse(BaseModel):
     columns: list[PolicyPreviewColumn]
     sample_rows: list[dict[str, Any]]
@@ -15212,6 +15575,7 @@ class PolicyPreviewResponse(BaseModel):
     rows_total: int | None = None
     transpiled: PolicyTranspiled | None = None
     mapping_warning: str | None = None
+    native_execution: PolicyNativeExecution | None = None
 
 
 class PolicyGroupPreview(BaseModel):
@@ -15224,6 +15588,7 @@ class PolicyPreviewGroupsResponse(BaseModel):
     rows_total: int | None = None
     groups: list[PolicyGroupPreview]
     mapping_warning: str | None = None
+    native_execution: PolicyNativeExecution | None = None
 
 
 class PolicyRevision(BaseModel):
@@ -15460,6 +15825,49 @@ def preview_table_policy(
             detail=f"policy_preview_remote_unsupported: {preview_unavailable}",
         )
 
+    referenced = _policy_preview_bound_variables(policy_sql, table_id)
+
+    native = _policy_preview_native(row, user, bq, policy_sql, referenced)
+    if native is not None:
+        from app.api.access_policy_native_preview import NativePersona
+
+        persona = NativePersona(
+            label=request.as_user or ", ".join(persona_groups),
+            user_id=persona_user_id,
+            user_email=persona_user_email,
+            groups=persona_groups,
+        )
+        outcome = _policy_preview_native_run(native, [persona], table_id=table_id)
+        persona_outcome = outcome.personas[0]
+        log_safe(
+            user_id=user.get("id"),
+            action="access_policy.preview",
+            resource=table_id,
+            params=_sanitize_for_audit(
+                {
+                    "as_user": request.as_user,
+                    "as_groups": request.as_groups,
+                    "candidate_sql": request.sql,
+                    "rows_visible": int(persona_outcome.rows_visible),
+                    "rows_total": int(outcome.rows_total),
+                    "native": "bigquery",
+                    "estimated_bytes": outcome.estimated_bytes,
+                    "bytes_billed": outcome.bytes_billed,
+                }
+            ),
+        )
+        return {
+            "columns": _policy_preview_native_columns(table_id, row, conn, bq, outcome.columns),
+            "sample_rows": _sanitize_for_json(persona_outcome.sample_rows),
+            "base_sample_rows": _sanitize_for_json(outcome.base_sample_rows),
+            "base_sample_comparable": bool(persona_outcome.base_sample_comparable),
+            "rows_visible": int(persona_outcome.rows_visible),
+            "rows_total": int(outcome.rows_total),
+            "transpiled": transpiled,
+            "mapping_warning": mapping_warning,
+            "native_execution": outcome.execution(),
+        }
+
     from src.access_policy_validate import PolicyValidationError, probe_policy
     from src.db import get_analytics_db_readonly
 
@@ -15483,35 +15891,6 @@ def preview_table_policy(
         for probed_col in probed_columns:
             if probed_col["name"] not in base_names:
                 columns.append({"name": probed_col["name"], "hidden": False})
-
-        try:
-            referenced, pattern_positioned = _policy_preview_variable_usage(policy_sql)
-        except Exception as exc:
-            raise HTTPException(
-                status_code=422,
-                detail=_policy_preview_failed_detail(exc, table_id=table_id),
-            ) from exc
-
-        # §6.3, mirrored from the LIVE resolver (`src/access_policy.py::
-        # policied_relation`) so the preview never renders a slice the
-        # product cannot actually serve: a body that MATCHES an identity
-        # variable as a LIKE/regex PATTERN is refused there for every
-        # caller, because no character class validates group or user names.
-        # A candidate `sql` was already rejected by `validate_policy_sql`
-        # above (rule 5) — this catches the STORED body nothing re-validates.
-        # The bound VALUES are deliberately not screened for `%`/`_`: in
-        # every other position a bound parameter is a value, so a group
-        # named `sales_cz` previews exactly as it reads.
-        if pattern_positioned & referenced:
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    "policy_var_in_pattern_position: this table's stored policy matches an "
-                    "identity variable as a LIKE/ILIKE/SIMILAR TO or regex pattern, which the "
-                    "policy resolver refuses to bind -- it can never be served to any caller; "
-                    "rewrite the policy to compare the variable as a value"
-                ),
-            )
 
         try:
             view_name, alias_names = _policy_preview_names(row)
@@ -15589,6 +15968,7 @@ def preview_table_policy_all_groups(
     table_id: str,
     request: PolicyPreviewGroupsRequest,
     user: dict = Depends(require_admin_all_surface),
+    bq: BqAccess = Depends(get_bq_access),
 ):
     """Batch single-group preview across every real group in the instance.
 
@@ -15670,28 +16050,7 @@ def preview_table_policy_all_groups(
         )
         return {"rows_total": None, "groups": [], "mapping_warning": mapping_warning}
 
-    try:
-        referenced, pattern_positioned = _policy_preview_variable_usage(policy_sql)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=_policy_preview_failed_detail(exc, table_id=table_id),
-        ) from exc
-
-    # §6.3, the same screen `preview_table_policy` applies to a stored body:
-    # a policy that matches an identity variable as a LIKE/regex PATTERN is
-    # refused by the live resolver for EVERY caller, so sweeping it per
-    # group would report a slice no group can actually be served.
-    if pattern_positioned & referenced:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                "policy_var_in_pattern_position: this table's stored policy matches an "
-                "identity variable as a LIKE/ILIKE/SIMILAR TO or regex pattern, which the "
-                "policy resolver refuses to bind -- it can never be served to any caller; "
-                "rewrite the policy to compare the variable as a value"
-            ),
-        )
+    referenced = _policy_preview_bound_variables(policy_sql, table_id)
 
     preview_unavailable = _policy_preview_local_view_unavailable(row)
     if preview_unavailable:
@@ -15701,6 +16060,49 @@ def preview_table_policy_all_groups(
         )
 
     group_names = [g["name"] for g in user_groups_repo().list_all()]
+
+    native = _policy_preview_native(row, user, bq, policy_sql, referenced)
+    if native is not None:
+        from app.api.access_policy_native_preview import NativePersona
+
+        outcome = _policy_preview_native_run(
+            native,
+            [NativePersona(label=g, groups=[g]) for g in group_names],
+            table_id=table_id,
+            with_samples=False,
+            continue_on_persona_error=True,
+        )
+        log_safe(
+            user_id=user.get("id"),
+            action="access_policy.preview_groups",
+            resource=table_id,
+            params=_sanitize_for_audit(
+                {
+                    "candidate_sql": request.sql,
+                    "groups": group_names,
+                    "native": "bigquery",
+                    "estimated_bytes": outcome.estimated_bytes,
+                    "bytes_billed": outcome.bytes_billed,
+                }
+            ),
+        )
+        return {
+            "rows_total": int(outcome.rows_total),
+            "groups": [
+                {
+                    "group": g,
+                    "rows_visible": None if r.error is not None else int(r.rows_visible or 0),
+                    "error": (
+                        _policy_preview_failed_detail(r.error, table_id=table_id, group=g)
+                        if r.error is not None
+                        else None
+                    ),
+                }
+                for g, r in zip(group_names, outcome.personas)
+            ],
+            "mapping_warning": mapping_warning,
+            "native_execution": outcome.execution(),
+        }
 
     analytics_conn = get_analytics_db_readonly()
     try:
@@ -16037,6 +16439,24 @@ def preview_table_policy_matrix(
             detail=f"policy_preview_remote_unsupported: {preview_unavailable}",
         )
 
+    referenced = _policy_preview_bound_variables(policy_sql, table_id)
+
+    native = _policy_preview_native(row, user, bq, policy_sql, referenced)
+    if native is not None:
+        return _preview_table_policy_matrix_native(
+            native,
+            table_id=table_id,
+            row=row,
+            request=request,
+            user=user,
+            conn=conn,
+            bq=bq,
+            policy_sql=policy_sql,
+            max_group_sets=max_group_sets,
+            transpiled=transpiled,
+            mapping_warning=mapping_warning,
+        )
+
     from src.access_policy_schema import masked_output_columns
     from src.access_policy_validate import PolicyValidationError, probe_policy
     from src.db import get_analytics_db_readonly
@@ -16061,25 +16481,6 @@ def preview_table_policy_matrix(
         identity_columns = [n for n in base_names if n not in hidden_columns and n not in masked_columns]
 
         try:
-            referenced, pattern_positioned = _policy_preview_variable_usage(policy_sql)
-        except Exception as exc:
-            raise HTTPException(
-                status_code=422,
-                detail=_policy_preview_failed_detail(exc, table_id=table_id),
-            ) from exc
-
-        if pattern_positioned & referenced:
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    "policy_var_in_pattern_position: this table's stored policy matches an "
-                    "identity variable as a LIKE/ILIKE/SIMILAR TO or regex pattern, which the "
-                    "policy resolver refuses to bind -- it can never be served to any caller; "
-                    "rewrite the policy to compare the variable as a value"
-                ),
-            )
-
-        try:
             view_name, alias_names = _policy_preview_names(row)
             rows_total = analytics_conn.execute(f"SELECT COUNT(*) FROM {quote_ident(view_name)}").fetchone()[0]
         except Exception as exc:
@@ -16101,36 +16502,9 @@ def preview_table_policy_matrix(
 
         universe_keys = {_row_key(r) for r in universe_rows}
 
-        # Persona enumeration (§13.1) ------------------------------------
-        personas: list[dict[str, Any]] = []
-        seen_group_tuples: set = set()
-        truncated = False
-
-        if request.personas in ("group_sets", "both"):
-            group_sets, truncated = _policy_preview_group_set_personas(table_id, max_group_sets=max_group_sets)
-            for groups in group_sets:
-                key = tuple(groups)
-                if key in seen_group_tuples:
-                    continue
-                seen_group_tuples.add(key)
-                personas.append(
-                    {
-                        "kind": "group_set",
-                        "label": ", ".join(groups) if groups else "(no groups)",
-                        "groups": list(groups),
-                    }
-                )
-
-        if request.personas in ("policy_groups", "both"):
-            for literal_group in _policy_preview_referenced_group_literals(policy_sql):
-                key = (literal_group,)
-                if key in seen_group_tuples:
-                    continue
-                seen_group_tuples.add(key)
-                personas.append({"kind": "policy_group", "label": literal_group, "groups": [literal_group]})
-            if () not in seen_group_tuples:
-                seen_group_tuples.add(())
-                personas.append({"kind": "policy_group", "label": "(no groups)", "groups": []})
+        personas, truncated = _policy_preview_matrix_personas(
+            table_id, policy_sql, families=request.personas, max_group_sets=max_group_sets
+        )
 
         entries: list[dict[str, Any]] = []
         persona_visible_keys: list[set] = []
@@ -16167,31 +16541,9 @@ def preview_table_policy_matrix(
     finally:
         analytics_conn.close()
 
-    # Derived numbers (§13.1) --------------------------------------------
-    union_coverage = None
-    no_op = None
-    if universe_keys:
-        union_visible: set = set()
-        for keys in persona_visible_keys:
-            union_visible |= keys
-        union_coverage = len(union_visible) / len(universe_keys)
-        per_persona_coverage = [len(keys) / len(universe_keys) for keys in persona_visible_keys]
-        no_op = bool(entries) and union_coverage == 1.0 and all(c == 1.0 for c in per_persona_coverage)
-
-    pairwise_overlap = []
-    for i in range(len(entries)):
-        for j in range(i + 1, len(entries)):
-            a_keys, b_keys = persona_visible_keys[i], persona_visible_keys[j]
-            intersection = a_keys & b_keys
-            denom = min(len(a_keys), len(b_keys))
-            pairwise_overlap.append(
-                {
-                    "persona_a": entries[i]["label"],
-                    "persona_b": entries[j]["label"],
-                    "overlap_rows": len(intersection),
-                    "overlap_fraction": (len(intersection) / denom) if denom else 0.0,
-                }
-            )
+    union_coverage, no_op, pairwise_overlap = _policy_preview_matrix_derived(
+        entries, persona_visible_keys, universe_keys
+    )
 
     log_safe(
         user_id=user.get("id"),
@@ -16219,6 +16571,95 @@ def preview_table_policy_matrix(
         # Always None here -- the check above already returned early when it
         # was set, before any of these live queries ran.
         "mapping_warning": mapping_warning,
+    }
+
+
+def _preview_table_policy_matrix_native(
+    native,
+    *,
+    table_id: str,
+    row: dict,
+    request: "PolicyPreviewMatrixRequest",
+    user: dict,
+    conn,
+    bq: BqAccess,
+    policy_sql: str,
+    max_group_sets: int,
+    transpiled,
+    mapping_warning,
+):
+    from app.api.access_policy_native_preview import NativePersona
+    from src.access_policy_schema import masked_output_columns
+
+    personas, truncated = _policy_preview_matrix_personas(
+        table_id, policy_sql, families=request.personas, max_group_sets=max_group_sets
+    )
+    outcome = _policy_preview_native_run(
+        native,
+        [NativePersona(label=p["label"], groups=list(p["groups"])) for p in personas],
+        table_id=table_id,
+    )
+
+    base_columns, _base_columns_error = _policy_builder_schema_columns(table_id, row, conn, bq)
+    base_names = [c["name"] for c in base_columns]
+    probed_names = {c["name"] for c in outcome.columns}
+    hidden_columns = sorted(name for name in base_names if name not in probed_names)
+    masked_lower = masked_output_columns(policy_sql)
+    masked_columns = sorted(name for name in probed_names if name.lower() in masked_lower)
+    identity_columns = [n for n in base_names if n not in hidden_columns and n not in masked_columns]
+
+    def _row_key(d: dict) -> tuple:
+        return tuple(d.get(c) for c in identity_columns)
+
+    universe_keys = {_row_key(r) for r in outcome.base_sample_rows}
+    entries: list[dict[str, Any]] = []
+    persona_visible_keys: list[set] = []
+    for persona, result in zip(personas, outcome.personas):
+        persona_visible_keys.append({_row_key(r) for r in result.sample_rows} & universe_keys)
+        entries.append(
+            {
+                "kind": persona["kind"],
+                "label": persona["label"],
+                "groups": persona["groups"],
+                "rows_visible": int(result.rows_visible),
+                "rows_total": int(outcome.rows_total),
+                "hidden_columns": hidden_columns,
+                "masked_columns": masked_columns,
+                "sample_rows": _sanitize_for_json(result.sample_rows),
+            }
+        )
+    union_coverage, no_op, pairwise_overlap = _policy_preview_matrix_derived(
+        entries, persona_visible_keys, universe_keys
+    )
+
+    log_safe(
+        user_id=user.get("id"),
+        action="access_policy.preview_matrix",
+        resource=table_id,
+        params=_sanitize_for_audit(
+            {
+                "personas": request.personas,
+                "persona_count": len(entries),
+                "candidate_sql": request.sql,
+                "truncated": truncated,
+                "native": "bigquery",
+                "estimated_bytes": outcome.estimated_bytes,
+                "bytes_billed": outcome.bytes_billed,
+            }
+        ),
+    )
+
+    return {
+        "rows_total": int(outcome.rows_total),
+        "personas": entries,
+        "union_coverage": union_coverage,
+        "no_op": no_op,
+        "pairwise_overlap": pairwise_overlap,
+        "identity_columns": identity_columns,
+        "truncated": truncated,
+        "transpiled": transpiled,
+        "mapping_warning": mapping_warning,
+        "native_execution": outcome.execution(),
     }
 
 
@@ -16458,19 +16899,12 @@ def _profile_table_on_demand_bg(table_id: str, name: str, source_type: str | Non
     raises, just logs. The dedup entry is always released in `finally` so a
     failed run doesn't wedge the table out of ever being retried.
     """
-    from src._subprocess_runner import SubprocessJobError, run_subprocess_job
+    from src._profiler_worker import run_profiler_worker
+    from src._subprocess_runner import SubprocessJobError
 
     try:
         try:
-            profile = run_subprocess_job(
-                "src._profiler_worker",
-                {
-                    "table_name": name,
-                    "table_id": table_id,
-                    "parquet_path": parquet_target,
-                },
-                timeout_sec=60,
-            )
+            profile = run_profiler_worker(name, table_id, parquet_target, timeout_sec=60)
             profile_repo().save(table_id, profile)
         except SubprocessJobError as pe:
             logger.warning(

@@ -8,9 +8,11 @@ import { IconButton, Note } from '../../patterns'
 import { AssistantPanel } from './assistant/AssistantPanel'
 import { AssistantTarget } from './assistant/proposal'
 import { commentTarget, readSelection } from './assistant/selection'
+import { DiagramAnchor } from './assistant/diagram'
 import { SlideBreaks } from './assistant/slides'
 import { SummaryPreview } from './assistant/summary'
 import { storeFor } from './assistant/store'
+import { setDocumentCharLimit } from './assistant/summary'
 import type { CommentThread } from './api'
 import type { QuoteSelector } from './highlight'
 import type { EditorSlotContext, PanelTab } from './slots'
@@ -19,11 +21,23 @@ export const ASSISTANT_TAB = 'agnes'
 
 function useAssistantSettings(): { enabled: boolean; configured: boolean } {
   const settings = useRouteContext({ from: '__root__' }).bootstrap.artifacts?.editor_assistant
-  return { enabled: settings?.enabled === true, configured: settings?.configured === true }
+  return {
+    enabled: settings?.enabled === true,
+    configured: settings?.configured === true,
+  }
+}
+
+function useDocumentLimit(): void {
+  const limit = useRouteContext({ from: '__root__' }).bootstrap.artifacts?.editor_assistant
+    ?.max_document_chars
+  useEffect(() => {
+    if (limit !== undefined) setDocumentCharLimit(limit)
+  }, [limit])
 }
 
 export function useAssistantTab(context: EditorSlotContext | null): PanelTab | null {
   const { enabled, configured } = useAssistantSettings()
+  useDocumentLimit()
   const editor = context?.editor ?? null
   const subscribe = context?.onInvalidate
   useEffect(() => {
@@ -40,12 +54,13 @@ export function useAssistantTab(context: EditorSlotContext | null): PanelTab | n
     value: ASSISTANT_TAB,
     label: 'Agnes',
     title: 'Ask Agnes',
+    fill: true,
     body: <AssistantPanel context={context} configured={configured} />,
   }
 }
 
 export function assistantExtensions(): AnyExtension[] {
-  return [AssistantTarget, SlideBreaks, SummaryPreview]
+  return [AssistantTarget, SlideBreaks, SummaryPreview, DiagramAnchor]
 }
 
 export function AssistantBubbleAction({ context }: { context: EditorSlotContext }): ReactNode {

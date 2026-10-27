@@ -602,6 +602,7 @@
     "tests/test_cli_profile_backcompat.py": 1,
     "tests/test_cli_profile_guard.py": 1,
     "tests/test_cli_profile_resolve.py": 1,
+    "tests/test_cli_telemetry.py": 1,
     "tests/test_client_launch.py": 1,
     "tests/test_codex_acceptance_harness.py": 3,
     "tests/test_codex_hook.py": 3,

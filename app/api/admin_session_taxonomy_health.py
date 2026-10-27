@@ -10,8 +10,6 @@ from app.auth.super_admin import require_transcript_access
 from app.switches import switch_value
 from src.repositories import session_taxonomy_repo
 
-router = APIRouter(prefix="/api/admin/session-analysis/taxonomy", tags=["admin-session-analysis"])
-
 TaxonomyLevel = Literal["topic", "category", "theme"]
 
 
@@ -29,6 +27,24 @@ def refuse_unless_hierarchy(**params: object) -> None:
                 "message": f"{', '.join(used)} needs the session_analysis_hierarchy switch on",
             },
         )
+
+
+def require_hierarchy(_user: dict = Depends(require_transcript_access)) -> None:
+    if not hierarchy_enabled():
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "session_analysis_hierarchy_disabled",
+                "message": "the Conversation Taxonomy needs the session_analysis_hierarchy switch on",
+            },
+        )
+
+
+router = APIRouter(
+    prefix="/api/admin/session-analysis/taxonomy",
+    tags=["admin-session-analysis"],
+    dependencies=[Depends(require_hierarchy)],
+)
 
 
 class TaxonomyHealthMetrics(BaseModel):

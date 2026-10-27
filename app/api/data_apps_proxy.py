@@ -77,6 +77,7 @@ from app.auth.data_app_viewer import VIEWER_HEADER_PREFIX, build_viewer_headers,
 from app.auth.dependencies import _get_db, get_current_user, request_credential_token
 from app.auth.jwt import verify_token
 from app.auth.pat_resolver import DATA_APP_PREVIEW_SCOPE_PREFIX, resolve_token_to_user
+from app.auth.public_url import cookie_secure
 from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.session_binding import request_chat_session_id
 from app.coordination.base import CoordinationUnavailable
@@ -178,12 +179,24 @@ _HOP_BY_HOP = {
 # the `access_token` session cookie (same reasoning, plus it may now carry
 # `Domain=.<parent>` in subdomain mode — see `session_cookie_domain()` — so
 # it would otherwise ride straight into a container we don't control).
-# Deliberately a separate set from `_HOP_BY_HOP` (different RFC, different
-# rationale: hop-by-hop is a *protocol* concept, this is *security*) even
-# though both end up filtered the same way on the request side. Response
-# headers are never checked against this set — a data app setting its OWN
-# `Set-Cookie` on the way back is legitimate and none of this proxy's business.
 _CREDENTIAL_HEADERS = {"authorization", "cookie"}
+
+_AGNES_COOKIE_NAMES = frozenset({"access_token", "web_csrf"})
+_AGNES_COOKIE_PREFIXES = ("agnes_", "adp_preview", "__host-adp_preview")
+
+
+def _cookie_leaves_app_host(set_cookie: str, host: str) -> bool:
+    pair, *attributes = set_cookie.split(";")
+    name = pair.strip().lstrip("=").strip().split("=", 1)[0].strip().lower()
+    if name in _AGNES_COOKIE_NAMES or name.startswith(_AGNES_COOKIE_PREFIXES):
+        return True
+    for attribute in attributes:
+        key, _, value = attribute.partition("=")
+        domain = value.strip().lstrip(".").lower()
+        if key.strip().lower() == "domain" and domain and domain != host:
+            return True
+    return False
+
 
 # Every inbound header in the `x-agnes-viewer*` family is stripped too, by
 # lowercase PREFIX (`VIEWER_HEADER_PREFIX`), before the proxy adds its own
@@ -266,15 +279,13 @@ def _resolve_proxy_caller(request: Request, slug: str, conn: object | None) -> t
     """
     auth_header = request.headers.get("authorization")
 
-    # Every syntactically-present preview-shaped credential: bearer first,
-    # then the per-app cookie (`preview_cookie_name`), then the bare legacy
-    # cookie name (still accepted so a preview already open across an
-    # upgrade keeps working for the rest of its 30-minute TTL). Merely
-    # carrying a candidate grants nothing — the scope pin below decides.
     candidates = []
     if auth_header and auth_header.startswith("Bearer "):
         candidates.append(auth_header.removeprefix("Bearer "))
-    cookie_token = request.cookies.get(preview_cookie_name(slug)) or request.cookies.get(_PREVIEW_COOKIE_NAME)
+    if cookie_secure(request) or request.url.scheme == "wss":
+        cookie_token = request.cookies.get(preview_cookie_name(slug, secure=True))
+    else:
+        cookie_token = request.cookies.get(preview_cookie_name(slug)) or request.cookies.get(_PREVIEW_COOKIE_NAME)
     if cookie_token:
         candidates.append(cookie_token)
 
@@ -718,7 +729,7 @@ def _error_response(row: dict) -> Response:
     )
 
 
-async def _proxy(request: Request, slug: str, path: str, viewer_headers: Optional[dict[str, str]] = None) -> Response:
+async def _proxy(request: Request, slug: str, path: str, viewer_headers: dict[str, str] | None = None) -> Response:
     """Stream-proxy one request to ``agnes-dataapp-<slug>``'s runtime
     container. ``viewer_headers`` (``build_viewer_headers``) are added after
     the caller's own `x-agnes-viewer*` headers have been stripped.
@@ -773,12 +784,21 @@ async def _proxy(request: Request, slug: str, path: str, viewer_headers: Optiona
         await resp.aclose()
         await client.aclose()
 
-    return StreamingResponse(
+    response = StreamingResponse(
         resp.aiter_raw(),
         status_code=resp.status_code,
-        headers={k: v for k, v in resp.headers.items() if k.lower() not in _HOP_BY_HOP},
+        headers={
+            k: v
+            for k, v in resp.headers.items()
+            if k.lower() not in _HOP_BY_HOP and k.lower() not in ("set-cookie", "clear-site-data")
+        },
         background=BackgroundTask(_close),
     )
+    host = (request.url.hostname or "").lower()
+    for set_cookie in resp.headers.get_list("set-cookie"):
+        if not _cookie_leaves_app_host(set_cookie, host):
+            response.headers.append("set-cookie", set_cookie)
+    return response
 
 
 async def _stream_object(stream) -> AsyncIterator[bytes]:
@@ -821,9 +841,34 @@ async def _serve_app_file(request: Request, row: dict, file_path: str) -> Respon
 def _record_open_if_tracked(request: Request, row: dict, user: dict, via_preview: bool, response: Response) -> None:
     if via_preview or row.get("is_draft") or response.status_code >= 400:
         return
-    if not usage.tracking_enabled(row) or not usage.is_document_navigation(request.method, request.headers):
+    if not usage.is_document_navigation(request.method, request.headers):
         return
-    asyncio.get_running_loop().run_in_executor(None, usage.record_open, row, user["id"])
+    from app.auth.view_as import active_ticket
+
+    if active_ticket() is not None:
+        return
+    named = usage.tracking_enabled(row)
+    if not named and not usage.counts_every_open():
+        return
+    asyncio.get_running_loop().run_in_executor(None, usage.record_open, row, user["id"], named)
+
+
+async def _audit_access(slug: str, user: dict) -> None:
+    from app.auth.view_as import active_ticket
+    from app.data_apps_subdomain import _SEEN_WINDOW_MINUTES, _should_audit_access
+
+    ticket = active_ticket()
+    if not _should_audit_access(ticket.viewer_user_id if ticket else user["id"], slug):
+        return
+    from src.audit_helpers import log_safe
+
+    await run_in_threadpool(
+        log_safe,
+        user_id=user["id"],
+        action="data_app.access",
+        resource=f"data_app:{slug}",
+        params={"window_minutes": _SEEN_WINDOW_MINUTES},
+    )
 
 
 @router.get("/apps/{slug}")
@@ -919,6 +964,8 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
     refused = _same_origin_serving_refused(request, accepts_json, via_preview)
     if refused is not None:
         return refused
+
+    await _audit_access(slug, user)
 
     if path == files.FILES_URL_SEGMENT or path.startswith(f"{files.FILES_URL_SEGMENT}/"):
         return await _serve_app_file(request, row, path[len(files.FILES_URL_SEGMENT) + 1 :])

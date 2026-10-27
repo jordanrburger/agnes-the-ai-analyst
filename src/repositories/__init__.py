@@ -181,6 +181,7 @@ __all__ = [
     "user_external_identities_repo",
     # Agent registry (v103) — the Library's agent items
     "agents_repo",
+    "agent_instruction_revisions_repo",
     # Agent system-prompt git bindings (2026-09-21 design) — Postgres-only
     "agent_prompt_bindings_repo",
     # Maintained digests (K4, #799)
@@ -345,6 +346,7 @@ __all__ = [
     "session_topics_repo",
     "session_taxonomy_repo",
     "session_failure_issues_repo",
+    "session_topic_findings_repo",
     "voice_calls_repo",
     "user_phone_numbers_repo",
     "push_devices_repo",
@@ -775,6 +777,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # DuckDB backend.
     "share_requests": {
         PG: ("src.repositories.share_requests_pg", "ShareRequestsPgRepository"),
+    },
+    "agent_instruction_revisions": {
+        PG: ("src.repositories.agent_instruction_revisions_pg", "AgentInstructionRevisionsPgRepository"),
     },
     # agent registry (v103)
     "agents": {
@@ -1298,6 +1303,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "session_failure_issues": {
         PG: ("src.repositories.session_failure_issues_pg", "SessionFailureIssuesPgRepository"),
     },
+    "session_topic_findings": {
+        PG: ("src.repositories.session_topic_findings_pg", "SessionTopicFindingsPgRepository"),
+    },
     "voice_calls": {
         PG: ("src.repositories.voice_calls_pg", "VoiceCallsPgRepository"),
     },
@@ -1657,6 +1665,10 @@ def file_corpora_repo() -> Any:
 
 def corpus_files_repo() -> Any:
     return _build("corpus_files")
+
+
+def agent_instruction_revisions_repo() -> Any:
+    return _build("agent_instruction_revisions")
 
 
 def agents_repo() -> Any:
@@ -2365,6 +2377,10 @@ def session_taxonomy_repo() -> Any:
 
 def session_failure_issues_repo() -> Any:
     return _build("session_failure_issues")
+
+
+def session_topic_findings_repo() -> Any:
+    return _build("session_topic_findings")
 
 
 def voice_calls_repo() -> Any:
