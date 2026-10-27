@@ -2822,7 +2822,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="admin_server_resources",
         purpose="rollout",
-        issue=5763,
+        issue=5778,
         introduced="2026-10-27",
         config_keys=("features", "admin_server_resources"),
         env_var="",
