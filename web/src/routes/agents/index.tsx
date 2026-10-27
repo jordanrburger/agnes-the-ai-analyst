@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { runReadingOn } from '../../patterns/runReading'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from '../../patterns/toast'
@@ -685,7 +686,7 @@ function AgentsRoute() {
   }
   const openRunDetails = (runId: string, inChat = false) => {
     if (!openAgent) return
-    if (inChat && !isRecipient(openAgent)) {
+    if (inChat && runReadingOn() && !isRecipient(openAgent)) {
       setDetail(null)
       setShownRun((current) => ({ id: runId, n: current?.n ?? 0 }))
       setSearch({ run: runId })
@@ -1291,7 +1292,7 @@ function AgentsRoute() {
         </div>
       ) : (
         <SplitView
-          resizableAside
+          resizableAside={agentsNext}
           list={list}
           pane={
             templatesView

@@ -18,10 +18,14 @@ function scrollBoxes(root: HTMLElement): HTMLElement[] {
   return [...boxes]
 }
 
-export function useTableEdgeCue(ref: RefObject<HTMLElement | null>, content: unknown) {
+export function useTableEdgeCue(
+  ref: RefObject<HTMLElement | null>,
+  content: unknown,
+  enabled = true,
+) {
   useEffect(() => {
     const root = ref.current
-    if (!root) return
+    if (!root || !enabled) return
     const boxes = scrollBoxes(root)
     if (!boxes.length) return
     const onScroll = (event: Event) => markTableEdges(event.currentTarget as HTMLElement)
@@ -41,5 +45,5 @@ export function useTableEdgeCue(ref: RefObject<HTMLElement | null>, content: unk
       resize?.disconnect()
       for (const box of boxes) box.removeEventListener('scroll', onScroll)
     }
-  }, [ref, content])
+  }, [ref, content, enabled])
 }

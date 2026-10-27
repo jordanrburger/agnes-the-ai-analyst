@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { runReadingOn } from '../../patterns/runReading'
 import { Button } from '@keboola/design'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '../../api/errors'
@@ -96,7 +97,8 @@ export function RunsTab({
     initialData: () => runs.find((r) => r.id === detailId),
     retry: false,
   })
-  const factsId = !recipient && !detailId ? selectedId : null
+  const reading = runReadingOn()
+  const factsId = reading && !recipient && !detailId ? selectedId : null
   const factsRun = useQuery({
     queryKey: ['conversation-run', slug, factsId],
     queryFn: () => client.run(slug, factsId!),
@@ -264,11 +266,12 @@ export function RunsTab({
       onSelection={setSelection}
       scheduleNameOf={(r) => (multi ? scheduleOf(r)?.name : undefined)}
       selectedId={recipient ? detailId : selectedId}
-      selectedPanel={recipient ? undefined : (factsPanel ?? null)}
+      selectedPanel={recipient || !reading ? undefined : (factsPanel ?? null)}
       onSelect={
         recipient
           ? (r) => onDetail(r.id)
-          : (r) => (r.id === selectedId && onClearSelected ? onClearSelected() : onSelect(r))
+          : (r) =>
+              reading && r.id === selectedId && onClearSelected ? onClearSelected() : onSelect(r)
       }
       hasMore={Boolean(history.hasNextPage)}
       fetchingMore={history.isFetchingNextPage}

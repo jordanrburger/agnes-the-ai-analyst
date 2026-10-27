@@ -1,4 +1,5 @@
 import { Button, ButtonInline, SearchInput } from '@keboola/design'
+import { runReadingOn } from '../../patterns/runReading'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ActivityList,
@@ -97,7 +98,7 @@ export function RunsIndex({
       selectedPanel={selectedPanel}
       onActivate={onSelect}
       clamp={1}
-      grouped
+      grouped={runReadingOn() || !recent}
       limit={recent ? RECENT : undefined}
     />
   )

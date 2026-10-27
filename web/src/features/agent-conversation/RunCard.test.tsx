@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import { FINISHED_WORD } from '../../patterns/statusWords'
 import { stopOffText } from '../agents-list/runStop'
@@ -44,44 +44,20 @@ describe('RunCard', () => {
   it('shows findings with their files and calls the handlers', async () => {
     const on = handlers()
     render(<RunCard card={card({})} on={on} />)
-    expect(screen.queryByText('Found something')).toBeNull()
+    expect(screen.getByText('Found something')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /close\.csv/ })).toHaveAttribute(
       'href',
       '/files/close.csv',
     )
     await userEvent.click(screen.getByRole('button', { name: 'Ask about this' }))
-    await userEvent.click(screen.getByRole('button', { name: /^Run details: Weekly close/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Run details' }))
     expect(on.onAsk).toHaveBeenCalledWith(expect.objectContaining({ run_id: 'r1' }))
     expect(on.onDetails).toHaveBeenCalledWith('r1')
   })
 
-  it('collapses a long report until it is opened', async () => {
-    const long = 'Revenue grew. '.repeat(60)
-    render(<RunCard card={card({ items: [item({ body: long })] })} on={handlers()} />)
-    const toggle = screen.getByRole('button', { name: 'Show full report' })
-    expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    await userEvent.click(toggle)
-    expect(screen.getByRole('button', { name: 'Show less' })).toHaveAttribute(
-      'aria-expanded',
-      'true',
-    )
-  })
-
-  it('opens a long report that the reader jumped to', () => {
-    const long = 'Revenue grew. '.repeat(60)
-    render(<RunCard card={card({ items: [item({ body: long })] })} on={handlers()} reveal />)
-    expect(screen.getByRole('button', { name: 'Show less' })).toBeInTheDocument()
-  })
-
-  it('shows a short report whole, with nothing to open', () => {
-    render(<RunCard card={card({})} on={handlers()} />)
-    expect(screen.queryByRole('button', { name: 'Show full report' })).toBeNull()
-  })
-
-  it('leads a finished run with its schedule and time, not a status word', () => {
+  it('calls a run from before reports were recorded Finished, not a finding', () => {
     render(<RunCard card={card({ type: 'finished' })} on={handlers()} />)
-    expect(screen.queryByText(FINISHED_WORD)).toBeNull()
-    expect(screen.getByRole('button', { name: /^Run details: Weekly close/ })).toBeInTheDocument()
+    expect(screen.getByText(FINISHED_WORD)).toBeInTheDocument()
   })
 
   it('hides Ask about this in a read-only conversation', () => {
@@ -347,5 +323,45 @@ describe('RunCard one-click fixes', () => {
     })
     render(<RunCard card={card({ type: 'question', items: [waiting] })} on={handlers()} />)
     expect(screen.getByRole('link', { name: 'Allow the tool it needed' })).toBeInTheDocument()
+  })
+})
+
+describe('RunCard · run reading switched on', () => {
+  beforeEach(() => {
+    const node = document.createElement('script')
+    node.id = 'agnes-bootstrap'
+    node.type = 'application/json'
+    node.textContent = JSON.stringify({ switches: { agents_inbox_next: true } })
+    document.body.appendChild(node)
+  })
+  afterEach(() => document.getElementById('agnes-bootstrap')?.remove())
+
+  it('collapses a long report until it is opened', async () => {
+    const long = 'Revenue grew. '.repeat(60)
+    render(<RunCard card={card({ items: [item({ body: long })] })} on={handlers()} />)
+    const toggle = screen.getByRole('button', { name: 'Show full report' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(toggle)
+    expect(screen.getByRole('button', { name: 'Show less' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    )
+  })
+
+  it('opens a long report that the reader jumped to', () => {
+    const long = 'Revenue grew. '.repeat(60)
+    render(<RunCard card={card({ items: [item({ body: long })] })} on={handlers()} reveal />)
+    expect(screen.getByRole('button', { name: 'Show less' })).toBeInTheDocument()
+  })
+
+  it('shows a short report whole, with nothing to open', () => {
+    render(<RunCard card={card({})} on={handlers()} />)
+    expect(screen.queryByRole('button', { name: 'Show full report' })).toBeNull()
+  })
+
+  it('leads a finished run with its schedule and time, not a status word', () => {
+    render(<RunCard card={card({ type: 'finished' })} on={handlers()} />)
+    expect(screen.queryByText(FINISHED_WORD)).toBeNull()
+    expect(screen.getByRole('button', { name: /^Run details: Weekly close/ })).toBeInTheDocument()
   })
 })

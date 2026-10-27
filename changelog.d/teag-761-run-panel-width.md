@@ -1,5 +1,7 @@
 ### Changed
 
+- The run reading changes below (wider and resizable panel, Expand, folded reports, run rows that open in place, the new card top line and the table edge fade) follow the existing `agents_inbox_next` switch (off by default). The fixes for the agents page's chat ship to everyone.
+
 - On /agents the right-hand panel can be dragged wider and opens wider by default. A run's detail has an Expand button that hides the agents list and gives the run about two thirds of the width, so tables in a run's output are readable; Collapse brings the list back. Wide tables scroll inside the run output instead of the whole panel, and a table with columns out of view fades at that edge, in the panel and in chat answers alike.
 
 - On /agents, a run's report lives in the agent's chat. A long report is collapsed there with Show full report, and opens when you jump to it. Clicking a run in the side panel, or Run details on its card, scrolls the chat to the report and opens that run's row in the Runs list with its status, duration, fix actions and transcript, instead of a second copy of the report. Clicking the run again closes it. Runs are grouped by day. The full report still opens in the panel when the chat does not hold that run.

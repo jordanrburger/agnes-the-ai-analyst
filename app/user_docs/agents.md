@@ -266,11 +266,13 @@ with one next step:
 - **Raise the run budget** / **See its monthly token cap** open the part of
   the agent that sets them; a cause only an admin can fix says so.
 
-A run's report stays in the chat; a long one is folded until you choose
-**Show full report**. The line at the top of the card (the schedule and the
-time) opens that run in the **Runs** tab of the agent's panel, where its row
-shows how it went, how long it took and its full transcript. Clicking a run
-in that list takes the chat to its report. The same tab lists the agent's
+**Run details** on a card opens the run in the **Runs** tab of the agent's
+panel, with what happened and its full conversation. With the Agents and
+Inbox workflow switched on, a run's report stays in the chat instead: a long
+one is folded until you choose **Show full report**, and the line at the top
+of the card (the schedule and the time) opens that run's row in the **Runs**
+tab, with how it went, how long it took and its transcript. Clicking a run in
+that list takes the chat to its report. The same tab lists the agent's
 schedules, each with **Run now** to test it once without moving its
 next run, and the agent's run history, which you can filter by schedule.
 

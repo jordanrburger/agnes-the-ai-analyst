@@ -1390,7 +1390,7 @@
 
 .run-card__title {
   margin: 0;
-  font-size: var(--fs-15, 0.9375rem);
+  font-size: var(--fs-14, 0.875rem);
   font-weight: var(--fw-600, 600);
   color: var(--ds-text-primary);
 }
@@ -1407,14 +1407,18 @@
   min-width: 0;
 }
 
-.run-card .run-card__body :is(h1, h2, h3, h4) {
+.run-card[data-reading] .run-card__title {
+  font-size: var(--fs-15, 0.9375rem);
+}
+
+.run-card[data-reading] .run-card__body :is(h1, h2, h3, h4) {
   margin-block: 12px 4px;
   font-size: var(--fs-14, 0.875rem);
   font-weight: var(--fw-600, 600);
   line-height: 1.4;
 }
 
-.run-card .run-card__body :is(h1, h2, h3, h4):first-child {
+.run-card[data-reading] .run-card__body :is(h1, h2, h3, h4):first-child {
   margin-top: 0;
 }
 
@@ -1444,11 +1448,11 @@
   transition: box-shadow var(--ds-motion-med) var(--ds-ease-standard);
 }
 
-.run-card-slot[data-pulsing] {
+.run-card-slot[data-reading][data-pulsing] {
   box-shadow: 0 0 0 2px var(--ds-primary);
 }
 
-.run-card-slot[data-pulsing]:not(:has(> .run-card)) {
+.run-card-slot[data-reading][data-pulsing]:not(:has(> .run-card)) {
   box-shadow: 0 0 0 2px var(--ds-border-strong);
 }
 
