@@ -109,6 +109,7 @@ class Workflow(Base):
         ),
         CheckConstraint("(paused_at IS NULL) = (paused_reason IS NULL)", name="ck_workflows_paused_pair"),
         Index("ix_workflows_owner", "owner_user_id"),
+        Index("ix_workflows_recent", text("updated_at DESC"), text("artifact_id DESC")),
     )
 
 

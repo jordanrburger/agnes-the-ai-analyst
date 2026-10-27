@@ -1,0 +1,19 @@
+{
+  "path": "/workflows",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Workflows",
+    "chrome": "app",
+    "guard": "agent_workflows",
+    "admin": false
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Postgres-only page: workflows are Artifacts and live in Postgres-only repositories, so the DuckDB-backed gate server answers 404; covered by web/src/routes/workflows."
+  }
+}

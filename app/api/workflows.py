@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from app.api.artifacts import _actor, _service, _translate
@@ -26,6 +26,28 @@ def require_workflows_enabled(user: Any = Depends(get_current_user)) -> None:
 router = APIRouter(prefix="/api/workflows", tags=["workflows"], dependencies=[Depends(require_workflows_enabled)])
 
 _require_read = require_artifact_level("read")
+
+
+def _read_or_deputy(request: Request, user: Any = Depends(get_current_user)):
+    from app.artifacts.access import at_least, effective_level
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from src.repositories import artifacts_repo, workflow_authority_repo
+
+    artifact_id = request.path_params["artifact_id"]
+    artifact = artifacts_repo().get(artifact_id)
+    level = effective_level(user, artifact) if artifact else None
+    if artifact is not None and level is not None and at_least(level, "read"):
+        return user, artifact, level
+    if (
+        artifact is not None
+        and artifact.get("status") != "trashed"
+        and not isinstance(user, PRINCIPAL_TYPES)
+        and workflow_authority_repo().is_active_deputy(artifact_id, human_id(user), datetime.now(UTC))
+    ):
+        return user, artifact, None
+    raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+
+
 _require_manage = require_artifact_level("manage")
 
 
@@ -75,6 +97,8 @@ class WorkflowListItem(BaseModel):
     artifact_id: str
     title: str | None = None
     owner_user_id: str | None = None
+    owner_name: str | None = None
+    owner_email: str | None = None
     latest_version: int | None = None
     active_version: int | None = None
     paused_reason: str | None = None
@@ -83,6 +107,9 @@ class WorkflowListItem(BaseModel):
 
 class WorkflowListResponse(BaseModel):
     data: list[WorkflowListItem]
+    truncated: bool = Field(
+        default=False, description="True when the list may be incomplete: the limit or the scan budget was reached."
+    )
 
 
 class DriftOut(BaseModel):
@@ -112,9 +139,14 @@ class WorkflowShow(BaseModel):
     title: str | None = None
     artifact_status: str | None = None
     owner_user_id: str | None = None
+    owner_name: str | None = None
+    owner_email: str | None = None
     authority_epoch: int
     paused: PausedOut | None = None
     active_version: int | None = None
+    active_authority_epoch: int | None = None
+    needs_reactivation: bool = False
+    deputy_view: bool = False
     versions: list[WorkflowVersionOut]
     versions_next_before: int | None = None
     version: WorkflowVersionOut | None = None
@@ -124,6 +156,15 @@ class DslOut(BaseModel):
     dsl_version: int
     json_schema: dict[str, Any]
     contracts: list[dict[str, Any]]
+
+
+def people_info(user_ids: list[str | None]) -> dict[str, dict[str, Any]]:
+    from src.repositories import users_repo
+
+    ids = sorted({str(u) for u in user_ids if u})
+    if not ids:
+        return {}
+    return users_repo().get_info_by_ids(ids)
 
 
 def _invalid(result: ValidationResult) -> HTTPException:
@@ -164,9 +205,24 @@ def validate_workflow(body: DefinitionBody, user: Any = Depends(get_current_user
 
 
 @router.get("", response_model=WorkflowListResponse)
-def list_workflows(limit: int = Query(default=100, ge=1, le=200), user: Any = Depends(get_current_user)) -> dict:
-    """The workflows you can open, newest change first."""
-    return {"data": workflows.list_workflows(user, limit)}
+def list_workflows(
+    limit: int = Query(default=workflows.WORKFLOW_LIST_CAP, ge=1, le=workflows.WORKFLOW_LIST_CAP),
+    user: Any = Depends(get_current_user),
+) -> dict:
+    """The workflows you can open, newest change first; `truncated` is true when the list may be incomplete."""
+    rows, truncated = workflows.list_visible_workflows(user, limit)
+    people = people_info([row["owner_user_id"] for row in rows])
+    return {
+        "truncated": truncated,
+        "data": [
+            {
+                **row,
+                "owner_name": (people.get(row["owner_user_id"]) or {}).get("name"),
+                "owner_email": (people.get(row["owner_user_id"]) or {}).get("email"),
+            }
+            for row in rows
+        ],
+    }
 
 
 @router.post("", status_code=201, response_model=WorkflowSaved)
@@ -200,16 +256,31 @@ def show_workflow(
     versions_before: int | None = Query(
         default=None, ge=1, description="Page the version list: only versions below this number."
     ),
-    ctx: Any = Depends(_require_read),
+    ctx: Any = Depends(_read_or_deputy),
 ) -> dict:
     """A workflow with its versions (50 per page, see versions_next_before) and one version's definition."""
-    _user, pub, _level = ctx
+    _user, pub, level = ctx
     try:
-        return workflows.show_workflow(pub, version, versions_before)
+        shown = workflows.show_workflow(pub, version, versions_before)
     except workflows.NotAWorkflow as exc:
         raise _not_a_workflow() from exc
     except workflows.VersionNotFound as exc:
         raise HTTPException(status_code=404, detail={"error": "version_not_found"}) from exc
+    from src.repositories import workflow_activations_repo
+
+    owner = people_info([shown["owner_user_id"]]).get(shown["owner_user_id"]) or {}
+    active = workflow_activations_repo().get_active(pub["id"])
+    active_epoch = active["authority_epoch"] if active else None
+    out = {
+        **shown,
+        "owner_name": owner.get("name"),
+        "owner_email": owner.get("email"),
+        "active_authority_epoch": active_epoch,
+        "needs_reactivation": active_epoch is not None and active_epoch != shown["authority_epoch"],
+    }
+    if level is None:
+        out.update(versions=[], versions_next_before=None, version=None, deputy_view=True)
+    return out
 
 
 @router.post("/{artifact_id}/versions", status_code=201, response_model=WorkflowSaved)

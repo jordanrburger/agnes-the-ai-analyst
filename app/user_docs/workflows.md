@@ -134,6 +134,15 @@ The owner names a deputy until an end date with `agnes workflow deputy add <work
 
 Pausing, deactivating and withdrawing a consent keep working even when Workflows are turned off.
 
+## In the web app
+
+{{ brand }} shows workflows under **Workflows** in the left menu: the ones you can open, with their owner, state and saved version. Open one to see:
+
+- **Diagram**: the steps drawn in lanes for people, agents, checks and actions, and a plain sentence for each step.
+- **Readiness**: the readiness check with the reason for every item. **Check connections** asks each connection whether it still answers.
+- **Definition**: the saved text of a version, the list of versions, and a comparison of two versions line by line.
+- **Settings**: the owner activates, deactivates, pauses and resumes the workflow; a person the workflow asks lends their own connection here and can withdraw it; the owner names deputies, always with an end date, and can hand the workflow over.
+
 ## Who can do what
 
 Anyone signed in can write a workflow and becomes its owner. Sharing follows
