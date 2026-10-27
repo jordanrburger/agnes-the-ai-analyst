@@ -42,9 +42,9 @@ export function TasksSection({ api, show }: { api: ApiClient; show: WorkflowShow
   if (query.isPending) return null
   if (query.isError) return <StateView state="failed" message={workflowError(query.error)} />
 
-  const shown = query.data.filter((task) =>
-    matchesAllTerms([humanise(task.step), task.task], filter),
-  )
+  const shown = serverQuery
+    ? query.data
+    : query.data.filter((task) => matchesAllTerms([humanise(task.step), task.task], filter))
   const items: CollapsibleListItem[] = shown.map((task) => ({
     id: task.id,
     summary: <>{humanise(task.step)}</>,

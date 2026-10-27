@@ -213,7 +213,7 @@ def list_pending(
 
 def fold(text: str) -> str:
     stripped = "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.combining(c))
-    return stripped.casefold()
+    return stripped.lower()
 
 
 def humanise_step(name: str) -> str:

@@ -412,6 +412,10 @@ def test_the_open_task_notice_is_pushed_live_through_the_checked_path(svc, monke
     assert len(_notices(OTHER)) == 1
 
 
+def test_the_server_and_the_browser_fold_text_the_same_way():
+    assert human_tasks.fold("Straße Café") == "straße cafe"
+
+
 def test_the_list_filters_by_every_word_of_step_or_question_ignoring_case_and_accents(svc):
     long_question = "Is the café plan fine now today ok yes sure maybe later?"
     _, activation = _save(svc, ASK.replace("Is the plan fine?", long_question))

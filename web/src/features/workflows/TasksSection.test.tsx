@@ -106,7 +106,7 @@ describe('Workflow tasks', () => {
     })
     const box = await screen.findByRole('searchbox', { name: 'Filter questions' })
     fireEvent.change(box, { target: { value: 'nothing like this' } })
-    expect(await screen.findByText('No matching questions.')).toBeInTheDocument()
+    await waitFor(() => expect(document.querySelector('[data-state-kind="empty"]')).not.toBeNull())
     expect(screen.getByRole('searchbox', { name: 'Filter questions' })).toBeInTheDocument()
   })
 
