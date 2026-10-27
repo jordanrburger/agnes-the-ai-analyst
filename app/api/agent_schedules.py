@@ -40,7 +40,6 @@ from pydantic import BaseModel
 from sqlalchemy import exc as sa_exc
 
 from app.api.agent_topics import require_posting_session
-from src.chief_of_staff.provisioning import require_enabled as chief_of_staff_require_enabled
 from app.auth.access import require_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.chat import agent_jobs
@@ -48,6 +47,7 @@ from app.chat.structured_output import response_format_error, schema_directive
 from app.worker.registry import job_max_attempts
 from src.agent_runs import RUN_REPORT_DIRECTIVE
 from src.audit_helpers import log_safe
+from src.chief_of_staff.provisioning import require_enabled as chief_of_staff_require_enabled
 from src.repositories import (
     RequiresPostgresBackend,
     agent_runs_repo,
@@ -486,6 +486,18 @@ async def run_schedule_now(
     row = agent_schedules_repo().get(schedule_id)
     if row is None or row["agent_id"] != agent["id"]:
         raise _err(404, "schedule_not_found", "Schedule not found")
+    started = _start_manual_run(row, agent, user)
+    log_safe(
+        user_id=user["id"],
+        action="agent_schedule.run_now",
+        resource=f"agent_schedule:{row['id']}",
+        params={"agent_id": agent["id"], "job_id": started["job_id"], "run_id": started["run_id"]},
+        result="success",
+    )
+    return started
+
+
+def _start_manual_run(row: dict[str, Any], agent: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
     runs = agent_runs_repo()  # RequiresPostgresBackend -> the typed 501
     latest = runs.latest_for_trigger("schedule", row["id"])
     if latest is not None and latest.get("status") in _IN_FLIGHT:
@@ -522,13 +534,6 @@ async def run_schedule_now(
             },
         )
     run_id = job.get("run_id") or (existing["id"] if existing else None)
-    log_safe(
-        user_id=user["id"],
-        action="agent_schedule.run_now",
-        resource=f"agent_schedule:{row['id']}",
-        params={"agent_id": agent["id"], "job_id": job["id"], "run_id": run_id},
-        result="success",
-    )
     return {"run_id": run_id, "job_id": job["id"]}
 
 
@@ -881,3 +886,98 @@ async def delete_own_schedule(name: str, principal: tuple[str, str, str] = Depen
     from app.services.agent_attention_notify import resolve_schedule_attention
 
     resolve_schedule_attention(row["id"], "Schedule deleted")
+
+
+_OWN_WORK_SCHEDULE = "daily 03:00"
+
+
+class OwnRunBody(BaseModel):
+    goal: str | None = None
+
+
+def _require_autonomous_agent() -> None:
+    from app.agent_autonomy import autonomous_agent_enabled
+
+    if not autonomous_agent_enabled():
+        raise _err(404, "autonomous_agent_disabled", "Unattended agent work is off on this instance")
+
+
+def _refuse_inside_unattended_run(session_id: str) -> None:
+    from src.agent_runs import UNATTENDED_TRIGGER_KINDS
+
+    runs = agent_runs_repo()
+    run_id = runs.open_run_id_for_session(session_id)
+    run = runs.get(run_id) if run_id else None
+    if run is not None and run.get("trigger_kind") in UNATTENDED_TRIGGER_KINDS:
+        raise _err(
+            409,
+            "own_run_inside_unattended_run",
+            "This run already works unattended; hold the work with task_continue instead of starting another run",
+        )
+
+
+def _own_run_routine(agent: dict[str, Any], name: str, goal: str) -> tuple[str, bool]:
+    repo = agent_schedules_repo()
+    existing = repo.get_by_name(agent["id"], name)
+    if not goal:
+        if existing is None:
+            raise _err(404, "schedule_not_found", "Schedule not found")
+        return existing["id"], False
+    prompt = _validate_prompt(goal)
+    if existing is not None:
+        if existing.get("enabled"):
+            raise _err(
+                409,
+                "own_run_name_taken",
+                f"'{name}' is a routine that runs on its own cadence; give the new work another name",
+            )
+        repo.update(existing["id"], prompt=prompt)
+        return existing["id"], False
+    if repo.count_for_agent(agent["id"]) >= MAX_SCHEDULES_PER_AGENT:
+        raise _err(400, "schedule_limit", f"agent already has the maximum of {MAX_SCHEDULES_PER_AGENT} schedules")
+    schedule_id = str(uuid.uuid4())
+    try:
+        repo.create(
+            id=schedule_id,
+            agent_id=agent["id"],
+            name=name,
+            schedule=_OWN_WORK_SCHEDULE,
+            prompt=prompt,
+            enabled=False,
+        )
+    except (duckdb.ConstraintException, sa_exc.IntegrityError):
+        raise _err(409, "schedule_name_taken", f"schedule name '{name}' is already in use for this agent")
+    return schedule_id, True
+
+
+@own_router.post("/{name}/runs", status_code=202, dependencies=[Depends(_require_autonomous_agent)])
+async def run_own_schedule(
+    name: str, payload: OwnRunBody, principal: tuple[str, str, str] = Depends(require_posting_session)
+):
+    """Start unattended work of the agent the calling session belongs to, now. With `goal`, the routine `name` is created paused (or a paused one gets the goal as its prompt) and runs once at once, like Run now and as the owner; without `goal`, an existing routine of that name runs as it is. The run then works on its own: it holds a task (`task_continue`), waits (`task_wait`) and delivers to the owner's conversation. Only from a live chat of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`, `409 own_run_inside_unattended_run`). `409 own_run_name_taken` when `goal` names a routine that runs on its own cadence, `409 run_in_progress` while that routine's last run is still going, `404 schedule_not_found`, `400 invalid_name|invalid_prompt|schedule_limit`, `404 autonomous_agent_disabled` while the switch is off."""
+    session_id, caller_user_id, caller_email = principal
+    agent, _owner_id = _own_agent(principal)
+    _refuse_inside_unattended_run(session_id)
+    name = _validate_name(name)
+    schedule_id, created = _own_run_routine(agent, name, (payload.goal or "").strip())
+    row = agent_schedules_repo().get(schedule_id)
+    assert row is not None
+    started = _start_manual_run(row, agent, {"id": caller_user_id, "email": caller_email})
+    log_safe(
+        user_id=caller_user_id,
+        action="agent_schedules.self_run",
+        resource=f"agent_schedule:{schedule_id}",
+        params={"agent_id": agent["id"], "name": name, "created": created, **started},
+        result="success",
+    )
+    return {
+        **started,
+        "schedule_id": schedule_id,
+        "name": name,
+        "created": created,
+        "message": (
+            f"The work started as an unattended run of your paused routine '{name}'. Stop now and tell your owner "
+            "in one line that you are on it; that run holds the task, waits when it has to and reports to their "
+            "conversation."
+        ),
+    }

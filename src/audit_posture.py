@@ -450,6 +450,7 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/schedule-proposals/{proposal_id}/decline": "agent_schedule_proposals.decline",
     "PUT /api/v1/own-schedules/{name}": "agent_schedules.self_set",
     "DELETE /api/v1/own-schedules/{name}": "agent_schedules.self_delete",
+    "POST /api/v1/own-schedules/{name}/runs": "agent_schedules.self_run",
     "PATCH /api/v1/own-settings": "agent.self_setup.update",
     "POST /api/v1/own-settings/undo": "agent.self_setup.undo",
     # -- app.api.agent_triggers ------------------------------------------------
@@ -3122,6 +3123,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "my_schedules_list": "exempt:self",
     "my_schedule_set": "agent_schedules.self_set",
     "my_schedule_delete": "agent_schedules.self_delete",
+    "my_task_start": "agent_schedules.self_run",
     "my_settings_get": "exempt:self",
     "my_settings_update": "agent.self_setup.update",
     "my_settings_undo": "agent.self_setup.undo",

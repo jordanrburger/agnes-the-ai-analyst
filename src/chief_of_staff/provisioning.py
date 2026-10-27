@@ -16,7 +16,13 @@ UNDELETABLE_CODE = "chief_of_staff_undeletable"
 SLUG = "chief-of-staff"
 NAME = "Chief of Staff"
 INSTRUCTIONS_PATH = Path(__file__).with_name("instructions.md")
-CHIEF_OF_STAFF_TOOLS: tuple[str, ...] = ("task_wait", "my_schedules_list", "my_schedule_set", "my_schedule_delete")
+CHIEF_OF_STAFF_TOOLS: tuple[str, ...] = (
+    "task_wait",
+    "my_task_start",
+    "my_schedules_list",
+    "my_schedule_set",
+    "my_schedule_delete",
+)
 PRESETS: dict[str, Any] = {
     "sources": ["slack", "google-calendar", "google-chat", "asana", "github", "linear", "exa"],
     "connection_mode": "owner",

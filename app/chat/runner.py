@@ -580,6 +580,7 @@ _POSTING_TOOLS = frozenset(
         "my_schedules_list",
         "my_schedule_set",
         "my_schedule_delete",
+        "my_task_start",
         "my_settings_get",
         "my_settings_update",
         "my_settings_undo",

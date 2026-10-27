@@ -1737,6 +1737,12 @@ CATALOG: dict[str, AuditEvent] = {
     "agent_schedules.self_delete": AuditEvent(
         "agent_schedules.self_delete", "mutation", "An agent deleted one of its own schedules."
     ),
+    "agent_schedules.self_run": AuditEvent(
+        "agent_schedules.self_run",
+        "mutation",
+        "An agent, in a live chat with its owner, started one of its own paused routines as an unattended run, "
+        "with the goal the owner gave it.",
+    ),
     "agent_schedules.create": AuditEvent(
         "agent_schedules.create", "mutation", "A scheduled agent invocation was created."
     ),

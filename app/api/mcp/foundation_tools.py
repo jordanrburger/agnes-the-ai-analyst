@@ -912,6 +912,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "my_schedules_list",
     "my_schedule_set",
     "my_schedule_delete",
+    "my_task_start",
     "my_settings_get",
     "my_settings_update",
     "my_settings_undo",
@@ -2011,7 +2012,7 @@ def feature_hidden_tool_names() -> frozenset[str]:
     except Exception:  # noqa: BLE001
         autonomous_on = False
     if not autonomous_on:
-        hidden.update(("task_continue", "agent_task_list", "ask_contact", "task_wait"))
+        hidden.update(("task_continue", "agent_task_list", "ask_contact", "task_wait", "my_task_start"))
     from src.chief_of_staff.provisioning import CHIEF_OF_STAFF_TOOLS
     from src.chief_of_staff.provisioning import enabled as chief_of_staff_enabled
 
@@ -4034,6 +4035,44 @@ def register_foundation_tools(
         reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
         return {"status": "denied", "reason": reason or f"http_{status}"}
 
+    @tool(read_only=False, idempotent=False)
+    async def my_task_start(goal: str, name: str = "") -> dict:
+        """Hand a goal your owner gave you in this conversation to yourself as unattended work, and start it now. Use it when the work takes longer than this reply: it needs waiting for people, for a time of day, for a delivery, or many steps over hours or days. Write `goal` for a run where no one is typing: everything the owner told you that the work needs (who, where, when, budget, numbers to call), and what done looks like. `name` is a short name for the work, like "Offsite"; it becomes a paused routine of yours that the owner can run again. The run starts at once as your owner, holds a task (`task_continue`), pauses with `task_wait` and reports to the owner's conversation. After `status: started`, stop: tell your owner in one line that you are on it and do not do the work in this reply. `run_in_progress` means that work is already running. Works only in a live conversation with your owner. Runs without a prompt.
+
+        Args:
+            goal: The goal and everything the run needs to reach it, in plain sentences.
+            name: A short name for the work (up to 64 characters); empty uses "Started from chat".
+
+        Mirrors ``POST /api/v1/own-schedules/{name}/runs``.
+        """
+        routine = name.strip() or "Started from chat"
+        status, data = await _wallet_call(
+            "POST", f"/api/v1/own-schedules/{_path_segment(routine)}/runs", json_body={"goal": goal}
+        )
+        if status == 202:
+            return {"status": "started", **data}
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        denied: dict[str, Any] = {"status": "denied", "reason": reason or f"http_{status}"}
+        if isinstance(detail, dict):
+            for key in ("message", "run_id"):
+                if detail.get(key):
+                    denied[key] = detail[key]
+        return denied
+
+    def _slack_result(status: int | None, data: dict) -> dict:
+        if status == 200:
+            return data
+        detail = data.get("detail") if isinstance(data, dict) else None
+        if isinstance(detail, dict):
+            denied: dict[str, Any] = {"status": "denied", "reason": detail.get("code") or f"http_{status}"}
+            for key, value in detail.items():
+                if key not in ("code", "status", "reason"):
+                    denied[key] = value
+            if detail.get("reason"):
+                denied["detail"] = detail["reason"]
+            return denied
+        return {"status": "denied", "reason": data.get("error") or f"http_{status}"}
     @tool(read_only=True)
     @tool(read_only=True)
     async def my_settings_get() -> dict:

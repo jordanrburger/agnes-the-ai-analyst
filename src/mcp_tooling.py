@@ -1004,6 +1004,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "my_schedules_list": "List My Agent's Own Schedules",
     "my_schedule_set": "Set One Of My Agent's Own Schedules",
     "my_schedule_delete": "Delete One Of My Agent's Own Schedules",
+    "my_task_start": "Run A Goal From This Chat As My Own Unattended Work",
     "my_settings_get": "Read My Agent's Own Setup",
     "my_settings_update": "Change My Agent's Own Setup",
     "my_settings_undo": "Take My Agent's Last Setup Change Back",
