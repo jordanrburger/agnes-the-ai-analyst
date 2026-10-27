@@ -660,12 +660,11 @@ def error_detail(resp: httpx.Response) -> str:
         body = None
     if isinstance(body, dict) and body.get("detail") is not None:
         detail = body["detail"]
-        if isinstance(detail, dict):
-            from cli.error_render import credential_refusal_text
+        from cli.error_render import credential_refusal_text, super_admin_refusal_text
 
-            refusal = credential_refusal_text(detail)
-            if refusal is not None:
-                return refusal
+        refusal = credential_refusal_text(detail) or super_admin_refusal_text(detail)
+        if refusal is not None:
+            return refusal
         return detail if isinstance(detail, str) else _json.dumps(detail)
     text = " ".join((resp.text or "").split())
     if len(text) > _ERROR_DETAIL_TEXT_CAP:
