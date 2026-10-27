@@ -7055,7 +7055,8 @@ button.resource-chip:active {
 }
 
 .activity-feed__panel {
-  padding: 0 12px 12px 34px;
+  padding: 0 12px 10px 32px;
+  margin-top: -4px;
 }
 
 .activity-feed__glyph {

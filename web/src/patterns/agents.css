@@ -1230,11 +1230,17 @@
 }
 .agent-panel-run[data-variant='facts'] {
   align-items: flex-start;
+  gap: 8px;
+  font-size: var(--fs-12, 0.75rem);
+}
+.agent-panel-run__facts-line {
+  margin: 0;
+  color: var(--ds-text-muted);
 }
 .agent-panel-run__fixes {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 4px 16px;
 }
 .agent-panel-run__bar {
   display: flex;

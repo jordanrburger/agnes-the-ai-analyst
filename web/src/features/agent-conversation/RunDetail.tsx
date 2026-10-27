@@ -1,4 +1,4 @@
-import { Button } from '@keboola/design'
+import { Button, ButtonInline } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { ChevronLeftIcon, Maximize2Icon, Minimize2Icon } from '@keboola/design/icons'
@@ -70,6 +70,15 @@ export function RunDetail({
     enabled: !facts && run.trigger_kind === 'schedule' && !run.content_withheld,
     retry: false,
   })
+  const transcriptToggle = (
+    <ButtonInline
+      variant="link-reverse"
+      aria-expanded={transcriptOpen}
+      onClick={() => setTranscriptOpen((o) => !o)}
+    >
+      {transcriptOpen ? 'Hide transcript' : 'Show transcript'}
+    </ButtonInline>
+  )
   const headline = card.data?.headline ?? reported.headline
   const findings = card.data?.body ?? card.data?.summary ?? null
   const files = card.data?.files ?? []
@@ -121,37 +130,49 @@ export function RunDetail({
           ))}
         </ul>
       ) : null}
-      <dl className="agent-panel-run__facts">
-        <div>
-          <dt>Status</dt>
-          <dd>{runTone(reported).label}</dd>
-        </div>
-        {took || (run.status === 'running' && run.started_at) ? (
+      {facts ? (
+        <p className="agent-panel-run__facts-line">
+          {[
+            runTone(reported).label,
+            took ?? (run.status === 'running' && run.started_at ? elapsed(run.started_at) : null),
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </p>
+      ) : (
+        <dl className="agent-panel-run__facts">
           <div>
-            <dt>Duration</dt>
-            <dd>{took ?? elapsed(run.started_at!)}</dd>
+            <dt>Status</dt>
+            <dd>{runTone(reported).label}</dd>
           </div>
-        ) : null}
-      </dl>
+          {took || (run.status === 'running' && run.started_at) ? (
+            <div>
+              <dt>Duration</dt>
+              <dd>{took ?? elapsed(run.started_at!)}</dd>
+            </div>
+          ) : null}
+        </dl>
+      )}
       {failed && facts ? (
         <div className="agent-panel-run__fixes">
           {issue ? (
-            <Button variant="secondary" size="small" asChild>
-              <AppLink
-                href={issue.href}
-              >{`${issue.kind === 'expired' ? 'Reconnect' : 'Connect'} ${issue.name}`}</AppLink>
-            </Button>
+            <ButtonInline variant="link" asChild>
+              <AppLink href={issue.href}>
+                {`${issue.kind === 'expired' ? 'Reconnect' : 'Connect'} ${issue.name}`}
+              </AppLink>
+            </ButtonInline>
           ) : null}
           {known ? (
-            <Button variant="secondary" size="small" asChild>
+            <ButtonInline variant="link" asChild>
               <AppLink href={known.href}>{known.label}</AppLink>
-            </Button>
+            </ButtonInline>
           ) : null}
           {schedule && onRunAgain && retryHelps ? (
-            <Button variant="secondary" size="small" onClick={() => onRunAgain(schedule)}>
+            <ButtonInline variant="link" onClick={() => onRunAgain(schedule)}>
               Run again
-            </Button>
+            </ButtonInline>
           ) : null}
+          {transcriptToggle}
         </div>
       ) : failed ? (
         <Note
@@ -191,14 +212,9 @@ export function RunDetail({
         </Note>
       ) : null}
       {facts ? (
-        <Button
-          variant="invisible"
-          size="small"
-          aria-expanded={transcriptOpen}
-          onClick={() => setTranscriptOpen((o) => !o)}
-        >
-          {transcriptOpen ? 'Hide transcript' : 'Show transcript'}
-        </Button>
+        failed ? null : (
+          <div className="agent-panel-run__fixes">{transcriptToggle}</div>
+        )
       ) : (
         <h4 className="agent-panel-run__heading">Transcript</h4>
       )}
