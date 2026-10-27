@@ -380,7 +380,9 @@ async def rescope_surface(
     if len(lineage.get(ANCESTOR_TOKEN_IDS_CLAIM, [])) > _MAX_RESCOPE_ANCESTORS:
         raise HTTPException(
             status_code=409,
-            detail="this token was rescoped too many times; run `agnes init --as-admin` with a new personal access token",
+            detail=(
+                "this token was rescoped too many times; run `agnes auth login`, then `agnes init --as-admin` again"
+            ),
         )
 
     token_id = str(uuid.uuid4())
