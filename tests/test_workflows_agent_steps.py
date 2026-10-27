@@ -1209,7 +1209,6 @@ def test_the_shared_grant_gate_records_a_mutating_refusal_and_a_revoked_step(ses
     assert noted == [("chat1", "MutatingNotAllowed", "linear_create_comment")]
 
     noted.clear()
-    state["run_state"] = "paused"
     state["workflow_paused"] = True
     sessions["chat1"] = _session()
     monkeypatch.setattr(mcp_policy, "agent_tool_policy", lambda agent_id: {"linear_issues": {}})
