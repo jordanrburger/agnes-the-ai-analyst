@@ -39,6 +39,24 @@ def describe(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {lines[0][:300] if lines else ''}"
 
 
+@contextlib.contextmanager
+def _keep_claimed(repo: Any, row: Any):
+    stop = threading.Event()
+
+    def renew_until_done() -> None:
+        while not stop.wait(LEASE_SECONDS / 3):
+            if not repo.renew(row, LEASE_SECONDS):
+                return
+
+    keeper = threading.Thread(target=renew_until_done, name=f"otlp-inbox-lease-{row.id}", daemon=True)
+    keeper.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        keeper.join(timeout=5)
+
+
 def _drain_row(repo: Any, row: Any) -> None:
     version = app_version()
     if row.attempts > MAX_ATTEMPTS:
@@ -47,7 +65,8 @@ def _drain_row(repo: Any, row: Any) -> None:
     if not repo.renew(row, LEASE_SECONDS):
         return
     try:
-        result = inbox.process(row)
+        with _keep_claimed(repo, row):
+            result = inbox.process(row)
     except inbox.ClaimLost:
         logger.info("otlp inbox: row %s was taken over by another drain; leaving it to that one", row.id)
         return

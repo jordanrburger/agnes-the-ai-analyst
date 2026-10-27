@@ -6679,6 +6679,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "openai. Turn on only once every API process and worker runs a release that carries it."
             ),
         },
+        "otlp_store_first": {
+            "kind": "bool",
+            "default": _flag_default("features", "otlp_store_first", False),
+            "hint": (
+                "Store-first session telemetry ingest: the OTLP receiver stores each batch in the database inbox "
+                "with a synchronous commit and answers 200; the worker's ingest lane does the session work. OFF "
+                "does the session work in the request, as before. Needs the ingest worker lane and Postgres."
+            ),
+        },
         "quiet_telemetry": {
             "kind": "bool",
             "default": _flag_default("features", "quiet_telemetry", False),

@@ -21,8 +21,9 @@ GZIP = "gzip"
 TRANSIENT_ERRORS = (OSError, OperationalError, PoolTimeoutError, NoResultFound)
 
 _FULL_CHECK_SECONDS = 2.0
-_full_checked_at = float("-inf")
-_full = False
+_NEAR_CAP_BYTES = 64 * 1024 * 1024
+_pending_checked_at = float("-inf")
+_pending = 0
 
 
 class InboxFull(Exception):
@@ -68,19 +69,21 @@ def inflate_gzip(data: bytes, limit: int = MAX_BODY_BYTES) -> bytes:
             return bytes(out)
 
 
-def inbox_is_full() -> bool:
-    global _full, _full_checked_at
+def inbox_is_full(incoming: int = 0) -> bool:
+    global _pending, _pending_checked_at
     now = time.monotonic()
-    if now - _full_checked_at >= _FULL_CHECK_SECONDS:
-        _full = otlp_inbox_repo().pending_bytes() > MAX_PENDING_BYTES
-        _full_checked_at = now
-    return _full
+    stale = now - _pending_checked_at >= _FULL_CHECK_SECONDS
+    if stale or _pending + incoming > MAX_PENDING_BYTES - _NEAR_CAP_BYTES:
+        _pending = otlp_inbox_repo().pending_bytes()
+        _pending_checked_at = now
+    return _pending + incoming > MAX_PENDING_BYTES
 
 
 def accept(signal: str, body: bytes, *, user_id: str, token_id: str | None, folder: str | None, gzipped: bool) -> int:
-    if inbox_is_full():
+    global _pending
+    if inbox_is_full(len(body)):
         raise InboxFull
-    return otlp_inbox_repo().add(
+    row_id = otlp_inbox_repo().add(
         signal=signal,
         token_id=token_id,
         user_id=user_id,
@@ -88,6 +91,8 @@ def accept(signal: str, body: bytes, *, user_id: str, token_id: str | None, fold
         encoding=GZIP if gzipped else None,
         body=body,
     )
+    _pending += len(body)
+    return row_id
 
 
 def process(row: InboxRow) -> IngestResult:

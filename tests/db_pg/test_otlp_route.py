@@ -350,8 +350,8 @@ def test_store_first_refuses_with_a_one_second_retry_only_while_the_inbox_is_ful
 ):
     from src.session_telemetry import inbox
 
-    monkeypatch.setattr(inbox, "MAX_PENDING_BYTES", 10)
     signal, body = _logs_body()
+    monkeypatch.setattr(inbox, "MAX_PENDING_BYTES", len(body) + 10)
     assert _post(otlp_client, signal, body, telemetry_token).status_code == 200
     refused = _post(otlp_client, signal, body, telemetry_token)
     assert refused.status_code == 503 and refused.headers["retry-after"] == "1"

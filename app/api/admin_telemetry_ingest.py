@@ -43,6 +43,7 @@ class InboxStatus(BaseModel):
     pending_rows: int
     pending_bytes: int
     oldest_pending_at: datetime | None
+    newest_pending_at: datetime | None
     oldest_pending_age_seconds: float | None
     failed: dict[str, int]
 
@@ -131,6 +132,8 @@ def ingest_status(admin: dict = Depends(require_admin)) -> dict:
     status = client_sessions_repo().ingest_status()
     status["store_first"] = store_first_enabled()
     status["inbox"] = otlp_inbox_repo().status()
+    arrivals = [at for at in (status["last_received_at"], status["inbox"]["newest_pending_at"]) if at is not None]
+    status["last_received_at"] = max(arrivals) if arrivals else None
     log_safe(user_id=admin["id"], action="telemetry.ingest_status.read", resource="telemetry:ingest", params={})
     return status
 

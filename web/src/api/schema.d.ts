@@ -50009,6 +50009,8 @@ export interface components {
             failed: {
                 [key: string]: number;
             };
+            /** Newest Pending At */
+            newest_pending_at: string | null;
             /** Oldest Pending Age Seconds */
             oldest_pending_age_seconds: number | null;
             /** Oldest Pending At */

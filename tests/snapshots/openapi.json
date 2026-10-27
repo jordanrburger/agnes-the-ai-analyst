@@ -47096,6 +47096,18 @@
             "title": "Failed",
             "type": "object"
           },
+          "newest_pending_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newest Pending At"
+          },
           "oldest_pending_age_seconds": {
             "anyOf": [
               {
@@ -47132,6 +47144,7 @@
           "pending_rows",
           "pending_bytes",
           "oldest_pending_at",
+          "newest_pending_at",
           "oldest_pending_age_seconds",
           "failed"
         ],
