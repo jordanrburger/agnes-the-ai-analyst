@@ -74,8 +74,11 @@ corporate_memory_v2:
   proposal that meets the policy without a person (see
   [Memory checks](#memory-checks-m4)). Only the memory checks set `verified`,
   so under `auto` a proposal no check has verified still waits for a person. A
-  `retire`, a conflict, a directive finding, or a proposal not naming exactly
-  one domain is routed to `review` under `auto` too. So is an `update` the
+  `retire`, a directive finding, or a proposal not naming exactly one domain is
+  routed to `review` under `auto` too, and so is a conflict, except on the
+  owner path: a `verified` conflict whose newer statement is the confirmed own
+  words of a person with decision rights on every contradicted item's domain
+  (`src/corporate_memory/conflict_owner.py`). So is an `update` the
   improvement agent wrote before it filed contradictions as `resolve_conflict`
   (one without `conflict_aware` in its payload): it may be a contradiction, so
   it always waits for a person, on the trusted-upstream path as well.
@@ -238,8 +241,8 @@ The model then picks one of six actions:
   person to settle. The proposal targets the contradicted item and carries the
   signal's statement and evidence; approving it gives the item that statement
   and retires any other item making the same claim (`conflict_item_ids`),
-  rejecting it keeps the item. It is never applied automatically, and a single
-  contradicted item is enough;
+  rejecting it keeps the item. It applies automatically only on the owner path
+  described under `approval_policy`, and a single contradicted item is enough;
 - `attach` — added support for a proposal that is already open;
 - `no_change` — nothing is worth proposing.
 
