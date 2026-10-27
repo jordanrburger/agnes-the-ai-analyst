@@ -486,8 +486,9 @@ def test_another_workflow_cannot_bind_the_copy(lent_run, world):  # noqa: F811
 
     called: list[int] = []
     gate = A.WorkflowApprovalGate(runner=lambda action, agent: called.append(1) or A.Verdict(True, "fine"))
-    stray = {"cos": {"kind": "agent", "value": pin["slug"]}}
+    stray = {"other": {"kind": "agent", "value": pin["slug"]}}
     invocation, plan = _invocation(lent_run, "b1")
+    plan = EffectPlan(**{**plan.__dict__, "approvals": (ApprovalSpec("agent", "other"),)})
     assert gate.evaluate(_ctx(lent_run, stray, _Budget()), invocation, plan).status == "denied" and not called
 
 
