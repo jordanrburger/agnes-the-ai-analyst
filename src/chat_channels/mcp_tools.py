@@ -331,8 +331,8 @@ CONTRIBUTED_TOOLS: tuple[ChannelTool, ...] = (
         "channel_context_read",
         "Read one contribution by id: instructions, a note, a skill, a file's text, or how to use a contributed "
         "data item or connection. The text starts with who contributed it. For a lent harness, `item` reads one "
-        "piece of the member's view as the harness listing names it: `note:<id>`, `skill:<id>`, `instructions` "
-        "or `job_description`.",
+        "piece of the member's view as the harness listing names it: `note:<id>`, `skill:<id>` "
+        "or `instructions`.",
         _schema({"contribution_id": _TEXT, "item": _TEXT}, ["contribution_id"]),
         _build_context_read,
     ),

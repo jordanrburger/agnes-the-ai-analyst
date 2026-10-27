@@ -2251,36 +2251,18 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Contributed channels: a chat channel created with `context_mode: contributed` where every member can "
-            "bring their own things for the channel's agent: tables, data packages, collections, read-only tools of "
-            "an MCP connection they are signed in to, Store skills and plugins, their uploads, their memory notes "
-            "and written instructions (`POST /api/v1/chat-channels/{id}/contributions`). Each contribution runs as "
-            "the member who contributed it, the agent sees whose it is, and every use is checked again: a member "
-            "who leaves or loses the item takes it with them. Owners and managers set which kinds the channel "
-            "accepts, who may contribute and whether approval is needed, and block items. Limits in "
-            "`chat_channels.max_contributions`, `contribution_text_max_chars` and `contribution_kinds`. Needs "
-            "`chat_channels`. Off: the routes answer `404 channel_shared_context_disabled`, contributed channels "
-            "refuse new turns and no contribution is used; Team channels are unaffected. Postgres only."
-        ),
-    ),
-    Switch(
-        name="collaborative_sessions",
-        config_keys=("features", "collaborative_sessions_enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Collaborative Sessions: a person promotes one of their conversations into a session several people "
-            "work in together (`POST /api/v1/collaborative-sessions`), invites colleagues, and everyone who accepts "
-            "lends their whole Agnes harness to it under their own guard rails: their signed-in connections, their "
-            "data reach, their Store skills, their memory notes, standing instructions and Job Description. Every "
-            "use runs as the lender and is checked against their guard rails; each member gets their own member "
-            "session beside the main session. Built on contributed channels: needs `channel_shared_context` and "
-            "`chat_channels`. Off: the routes answer `404 collaborative_sessions_disabled` and existing sessions "
-            "refuse new turns. Postgres only."
+            "Contributed channels and Collaborative Sessions. A chat channel created with `context_mode: "
+            "contributed` lets every member bring their own things for the channel's agent (tables, data packages, "
+            "collections, read-only tools of an MCP connection they are signed in to, Store skills and plugins, "
+            "uploads, memory notes and written instructions; `POST /api/v1/chat-channels/{id}/contributions`). A "
+            "Collaborative Session is such a channel made by promoting a conversation "
+            "(`POST /api/v1/collaborative-sessions`): invited people accept, lend their harness under their own guard "
+            "rails and get a member session. Every contribution runs as the member who contributed it and every use "
+            "is checked again; every use of a lent harness is decided against the lender's guard rails first "
+            "(allow, refuse, or ask the lender). Needs `chat_channels`. Off: the routes answer "
+            "`404 channel_shared_context_disabled` or `404 collaborative_sessions_disabled`, contributed channels "
+            "and sessions refuse new turns, the session MCP tools are hidden and nothing is deleted; Team channels "
+            "are unaffected. Postgres only."
         ),
     ),
     Switch(

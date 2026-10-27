@@ -101,13 +101,6 @@ def instance_contribution_kinds() -> frozenset[str] | None:
 
 
 def collaborative_sessions_enabled() -> bool:
-    from app.switches import switch_value
-
-    try:
-        if not bool(switch_value("collaborative_sessions")):
-            return False
-    except Exception:
-        return False
     return shared_context_enabled()
 
 

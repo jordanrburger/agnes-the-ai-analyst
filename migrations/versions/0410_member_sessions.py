@@ -1,7 +1,7 @@
 """chat channels: messages one session's agent sends into another session of a Collaborative Session, and the requests the main session addresses to a member
 
-Revision ID: 0398_member_sessions
-Revises: 0397_google_chat_reply_watches
+Revision ID: 0410_member_sessions
+Revises: 0409_collaborative_sessions
 Create Date: 2026-10-21
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0398_member_sessions"
-down_revision: str | Sequence[str] | None = "0397_google_chat_reply_watches"
+revision: str = "0410_member_sessions"
+down_revision: str | Sequence[str] | None = "0409_collaborative_sessions"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

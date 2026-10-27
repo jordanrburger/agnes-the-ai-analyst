@@ -46,8 +46,8 @@ DRAFT_SCHEMA = {
 SYSTEM_PROMPT = (
     "You draft guard rails in Agnes. A person, the asker, turned a conversation into a session several people "
     "work in and invited other people to it. Each invited person who accepts lends their whole Agnes harness "
-    "to the session: their connected accounts, the data they can read, their skills, their personal notes, "
-    "their standing instructions and their Job Description. Every use runs as them and is checked against "
+    "to the session: their connected accounts, the data they can read, their skills, their personal notes "
+    "and their standing instructions. Every use runs as them and is checked against "
     "their guard rails first. For each invited person, draft the guard rails that person will read, change "
     "if they want, and accept. Write them in the invited person's own voice ('My GitHub connection only "
     "for…', 'My personal notes stay out'). Say exactly what the session may use of theirs and for what, "
@@ -112,8 +112,6 @@ def lends_text(person: dict) -> str:
         parts.append(f"{len(assets['notes'])} personal note(s)")
     if assets.get("instructions"):
         parts.append(f"{len(assets['instructions'])} standing instruction(s)")
-    if assets.get("job_description"):
-        parts.append("a Job Description")
     text = "; ".join(parts) or "nothing usable right now"
     return text[:LENDS_MAX_CHARS]
 

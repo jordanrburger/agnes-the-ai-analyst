@@ -14,8 +14,8 @@ collab_app = typer.Typer(
     help=(
         "Work in one session with several people, each lending their own harness.\n\n"
         "A Collaborative Session is a conversation of yours promoted into a session other people join. Everyone who "
-        "accepts lends their whole harness (connections, data, Store skills, memory notes, standing instructions, "
-        "Job Description); every use runs as that person and is checked against their guard rails. Each member "
+        "accepts lends their whole harness (connections, data, Store skills, memory notes, standing instructions); "
+        "every use runs as that person and is checked against their guard rails. Each member "
         "gets a member session beside the main session; read and post with `agnes channel messages|post "
         "<thread id>`. Where Collaborative Sessions are off the server answers `collaborative_sessions_disabled`."
     ),
@@ -82,8 +82,6 @@ def _harness_counts(harness: dict) -> str:
     for key, word in (("skills", "skill(s)"), ("memory_notes", "memory note(s)"), ("instructions", "instruction(s)")):
         if harness.get(key):
             parts.append(f"{harness[key]} {word}")
-    if harness.get("job_description"):
-        parts.append("a Job Description")
     return "; ".join(parts) or "nothing usable right now"
 
 

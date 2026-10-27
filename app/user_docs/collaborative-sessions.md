@@ -8,9 +8,11 @@ requires: collaborative_sessions
 
 ## What a Collaborative Session is
 
+Collaborative Sessions have no web page yet: you use them from the command line (`agnes collab`, `agnes channel`) and the API.
+
 A **Collaborative Session** is one session that several people work in with one agent. You start it by promoting a conversation of yours and inviting people; the conversation itself stays as it is.
 
-Everyone who accepts **lends their whole harness**: the connections they are signed in to, the data they can read, their Store skills, their memory notes, their standing instructions and their Job Description. The session's agent can use all of it for the whole session. Every use runs **as that person**, with their own access, and is checked against **their guard rails** first. For now only tools that read are lent: nothing in a harness can create, send or delete anything.
+Everyone who accepts **lends their whole harness**: the connections they are signed in to, the data they can read, their Store skills, their memory notes and their standing instructions. The session's agent can use all of it for the whole session. Every use runs **as that person**, with their own access, and is checked against **their guard rails** first. For now only tools that read are lent: nothing in a harness can create, send or delete anything.
 
 It is built on [channels where everyone brings their own things](/documentation/channel-contributions): instead of sharing items one by one, each member lends everything at once and sets the rules in one document.
 
@@ -35,7 +37,7 @@ Your guard rails are **one Markdown document per person and session**: plain wor
 
 Never put a password, token or key in your guard rails; text that looks like one is refused.
 
-Before every use of your harness a decision function reads your guard rails and answers allow, refuse or **ask**. When it asks, you get a question on the [Sessions](/sessions) page and in your inbox, with the use, who asked and the answer it proposes; your answer is kept, so the same use is not asked again, and the agent goes on by itself. When it refuses, the refusal is final for the agent, but not for you: the refused use is in your questions too, and you can **allow it anyway** — you take the responsibility, your answer goes into the main session in your name, and the agent retries. Nobody else can overturn a refusal on your harness.
+Before every use of your harness a decision function reads your guard rails and answers allow, refuse or **ask**. When it asks, you get a question in your inbox and in `agnes collab questions`, with the use, who asked and the answer it proposes; your answer is kept, so the same use is not asked again, and the agent goes on by itself. When it refuses, the refusal is final for the agent, but not for you: the refused use is in your questions too, and you can **allow it anyway** — you take the responsibility, your answer goes into the main session in your name, and the agent retries. Nobody else can overturn a refusal on your harness.
 
 ## The main session and member sessions
 
@@ -56,23 +58,23 @@ Your member session is where you work in the Collaborative Session. You talk wit
 
 ## Leaving
 
-You can leave at any time. On the [Sessions](/sessions) page, open the session's **People** panel, open your own row and choose **Leave session**. **Your harness stops at once**: the agent can no longer use anything of yours, and an answer it is writing for you ends. What was already said in the session stays, including for people who join later, but you can no longer read the session. The main session notes that you left. Your harness is what you can use right now: sign out of a connection or lose access to a table, and it drops out of your harness until you have it again.
+You can leave at any time with `agnes channel member remove <session id> <your user id>`. **Your harness stops at once**: the agent can no longer use anything of yours, and an answer it is writing for you ends. What was already said in the session stays, including for people who join later, but you can no longer read the session. The main session notes that you left. Your harness is what you can use right now: sign out of a connection or lose access to a table, and it drops out of your harness until you have it again.
 
 The last owner of a session cannot leave it.
 
 ## Removing someone
 
-The owner, and a manager, can remove a person from the session: open their row in the **People** panel and choose **Remove from session**. Only an owner can remove another owner. As when someone leaves, their harness stops at once, an answer the agent is writing for them ends, and what they already said stays. The main session notes that they were removed.
+The owner, and a manager, can remove a person from the session with `agnes channel member remove <session id> <their user id>`. Only an owner can remove another owner. As when someone leaves, their harness stops at once, an answer the agent is writing for them ends, and what they already said stays. The main session notes that they were removed.
 
 ## Archiving a session
 
-When the work is done, the owner or a manager can archive the session: open it on [Sessions](/agents), choose **⋯** and then **Archive session**. A running answer ends, and nobody can write in the session or use anyone's harness through it again. The session leaves the Sessions list for everyone in it; its members can still read it from the command line (`agnes collab list` marks it archived). You cannot undo archiving.
+When the work is done, the owner or a manager can archive the session with `agnes collab archive <session id>`. A running answer ends, and nobody can write in the session or use anyone's harness through it again. Its members can still read it (`agnes collab list` marks it archived). You cannot undo archiving.
 
 ## What you agree to
 
 When you promote a conversation or accept an invitation, you confirm this:
 
-> Accepting lends your whole Agnes harness to this session: the connections you are signed in to, the data you can read, your Store skills, your memory notes, your standing instructions and your Job Description. Every use runs as you, with your own access, and is checked against your guard rails first. Everyone who is or later becomes a member reads the main session and every member session, so what the session's agent gets through your harness can appear there. You can change your guard rails at any time and leave at any time: your harness stops at once, what was already said stays.
+> Accepting lends your whole Agnes harness to this session: the connections you are signed in to, the data you can read, your Store skills, your memory notes and your standing instructions. Every use runs as you, with your own access, and is checked against your guard rails first. Everyone who is or later becomes a member reads the main session and every member session, so what the session's agent gets through your harness can appear there. You can change your guard rails at any time and leave at any time: your harness stops at once, what was already said stays.
 
 ## From the command line
 
@@ -95,4 +97,4 @@ Read and write in the main session or a member session with `agnes channel messa
 
 ## From your AI assistant
 
-An AI assistant connected to Agnes over MCP can only read for you: your sessions and the invitations waiting for you (`collaborative_sessions_list`), one session (`collaborative_session_get`), your guard rails in a session (`collaborative_session_guard_rails_get`) and the guard-rail questions asked of you (`collaborative_session_questions`). It reads as you, with your access. Promoting a conversation, inviting people, accepting or declining an invitation, changing your guard rails and answering a guard-rail question are yours to do, on the [Sessions](/sessions) page or with `agnes collab …`: accepting with guard rails, and answering a question, is your approval, and an assistant never gives it for you.
+An AI assistant connected to Agnes over MCP can only read for you: your sessions and the invitations waiting for you (`collaborative_sessions_list`), one session (`collaborative_session_get`), your guard rails in a session (`collaborative_session_guard_rails_get`) and the guard-rail questions asked of you (`collaborative_session_questions`). It reads as you, with your access. Promoting a conversation, inviting people, accepting or declining an invitation, changing your guard rails and answering a guard-rail question are yours to do, with `agnes collab …`: accepting with guard rails, and answering a question, is your approval, and an assistant never gives it for you.

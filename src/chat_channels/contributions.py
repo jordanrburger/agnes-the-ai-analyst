@@ -39,7 +39,6 @@ READABLE_KINDS = frozenset({KIND_SKILL, KIND_PLUGIN, KIND_FILE, KIND_NOTE, KIND_
 HARNESS_ITEM_NOTE = "note"
 HARNESS_ITEM_SKILL = "skill"
 HARNESS_ITEM_INSTRUCTIONS = "instructions"
-HARNESS_ITEM_JOB_DESCRIPTION = "job_description"
 HARNESS_LIST_MAX = 200
 KIND_WORDS = {
     KIND_MCP: "connection",
@@ -298,12 +297,6 @@ def _standing_instructions(uid: str) -> list[dict]:
     return memoized(("contrib_standing_instructions", uid), compute)
 
 
-def _job_description(uid: str) -> dict | None:
-    from src.chief_of_staff import job_description
-
-    return memoized(("contrib_job_description", uid), lambda: job_description.mine(uid))
-
-
 def _harness_assets(contributor: dict) -> dict:
     from app.api.mcp_policy import visible_mcp_source_ids
     from src.repositories import mcp_sources_repo, tool_registry_repo
@@ -328,7 +321,7 @@ def _harness_assets(contributor: dict) -> dict:
                 ("contrib_source_tools", source["id"]),
                 lambda sid=source["id"]: tool_registry_repo().list_for_source(sid),
             )
-            if _tool_usable_by(t, source["id"], uid, allow_mutating=True)
+            if _tool_usable_by(t, source["id"], uid)
         ]
         if not usable:
             continue
@@ -349,7 +342,6 @@ def _harness_assets(contributor: dict) -> dict:
         "skills": skills,
         "notes": notes,
         "instructions": _standing_instructions(uid),
-        "job_description": _job_description(uid),
     }
 
 
@@ -829,8 +821,6 @@ def harness_summary(r: Resolved) -> str:
         parts.append(f"{len(a['notes'])} memory note(s)")
     if a.get("instructions"):
         parts.append(f"{len(a['instructions'])} standing instruction(s)")
-    if a.get("job_description"):
-        parts.append("a Job Description")
     return "; ".join(parts) or "nothing usable right now"
 
 
@@ -842,13 +832,6 @@ def harness_item(r: Resolved, item: str) -> str:
         if not rows:
             raise ContributionError(404, "harness_item_not_found", item=item)
         return "\n".join(f"- {_clean(row['text'])}" for row in rows)
-    if kind == HARNESS_ITEM_JOB_DESCRIPTION:
-        jd = a.get("job_description")
-        if not jd or not jd.get("text"):
-            raise ContributionError(404, "harness_item_not_found", item=item)
-        text = _clean(str(jd["text"]))[:READ_MAX_CHARS]
-        _refuse_secret_at_use(text)
-        return text
     if kind == HARNESS_ITEM_NOTE and ref:
         if not any(n["id"] == ref for n in a.get("notes") or []):
             raise ContributionError(404, "harness_item_not_found", item=item)
@@ -901,8 +884,6 @@ def harness_index(r: Resolved) -> str:
         lines.append(f"- note:{note['id']}: memory note «{_clean(str(note['title'] or ''))}»")
     if a.get("instructions"):
         lines.append(f"- instructions: {len(a['instructions'])} standing instruction(s) of this member")
-    if a.get("job_description"):
-        lines.append("- job_description: this member's Job Description")
     return "\n".join(lines)
 
 
@@ -974,7 +955,7 @@ def describe(r: Resolved) -> dict:
             {"name": t.get("exposed_name") or t.get("original_name"), "description": t.get("description") or ""}
             for t in r.tools
         ]
-        out["read_with"] = "channel_context_read (item: note:<id>, skill:<id>, instructions, job_description)"
+        out["read_with"] = "channel_context_read (item: note:<id>, skill:<id>, instructions)"
     elif r.kind in DATA_KINDS:
         out["tables"] = sorted(r.tables)
         out["collections"] = sorted(r.collections)
@@ -1065,7 +1046,7 @@ async def call_contributed_tool(r: Resolved, tool_name: str, arguments: dict, *,
     read_only_rail = next((rail for rail in r.guard_rails if ENFORCE_READ_ONLY in (rail.get("enforce") or [])), None)
     if read_only_rail is not None and not tool_is_read_only(tool):
         raise ContributionError(403, "contribution_guard_rail", tool=tool_name, guard_rail=read_only_rail["text"])
-    if not tool_is_read_only(tool) and r.kind != KIND_HARNESS:
+    if not tool_is_read_only(tool):
         raise ContributionError(403, "contribution_tool_mutating", tool=tool_name)
     source = (r.asset.get("sources") or {}).get(tool.get("source_id")) or r.source or {}
     contributor_id = str(r.contribution["contributed_by_user_id"])

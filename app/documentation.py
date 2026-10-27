@@ -165,7 +165,7 @@ def _gate_channel_shared_context() -> bool:
 def _gate_collaborative_sessions() -> bool:
     from src.chat_channels.config import collaborative_sessions_enabled
 
-    return _gate_channel_shared_context() and collaborative_sessions_enabled()
+    return _gate_chat_channels() and collaborative_sessions_enabled()
 
 
 def _gate_agent_panel() -> bool:

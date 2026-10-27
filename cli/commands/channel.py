@@ -647,7 +647,7 @@ def context_read(
         None,
         "--item",
         help=(
-            "For a lent harness: `note:<id>`, `skill:<id>`, `instructions` or `job_description`, "
+            "For a lent harness: `note:<id>`, `skill:<id>` or `instructions`, "
             "as `agnes channel context list` shows"
         ),
     ),

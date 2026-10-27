@@ -69,7 +69,6 @@ class HarnessOut(BaseModel):
     skills: int = 0
     memory_notes: int = 0
     instructions: int = 0
-    job_description: bool = False
 
 
 class GuardRailsOut(BaseModel):

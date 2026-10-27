@@ -765,7 +765,7 @@ def seat_read(
     item: str | None = Query(default=None, max_length=300),
     seat: tuple[Any, dict] = Depends(_seat),
 ) -> dict:
-    """For the channel's agent only: read one contribution (instructions, a note, a skill or plugin's skills, a file's text, or how to use a data item or a connection), headed by its contributor. For a lent harness, without `item` it returns the index of the member's view, and `item` reads one piece of it: `note:<id>`, `skill:<id>`, `instructions` or `job_description`, as the index lists them; `404 harness_item_not_found`, `422 harness_item_invalid`. In a Collaborative Session a read of a piece of the member's view is first decided against the member's guard rails: `403 contribution_guard_rail` with `guard_rail_reason` is final, `409 contribution_guard_rail_pending` means the lender was asked (`question_id`, `lender`, `proposal`), `403 guard_rail_classifier_unavailable` when no decision could be made. `409 contribution_unusable` with the reason when it stopped working."""
+    """For the channel's agent only: read one contribution (instructions, a note, a skill or plugin's skills, a file's text, or how to use a data item or a connection), headed by its contributor. For a lent harness, without `item` it returns the index of the member's view, and `item` reads one piece of it: `note:<id>`, `skill:<id>` or `instructions`, as the index lists them; `404 harness_item_not_found`, `422 harness_item_invalid`. In a Collaborative Session a read of a piece of the member's view is first decided against the member's guard rails: `403 contribution_guard_rail` with `guard_rail_reason` is final, `409 contribution_guard_rail_pending` means the lender was asked (`question_id`, `lender`, `proposal`), `403 guard_rail_classifier_unavailable` when no decision could be made. `409 contribution_unusable` with the reason when it stopped working."""
     principal, channel = seat
     tool = "channel_context_read"
     arguments = {"item": item} if item else {}
@@ -790,7 +790,7 @@ def seat_read(
                     f"Read one piece of the member's personal view: {item}."
                     if item
                     else "Read the index of the member's harness: their connections and tools, the titles of their "
-                    "memory notes and skills, and whether they have standing instructions and a Job Description."
+                    "memory notes and skills, and whether they have standing instructions."
                 ),
                 mutating=False,
                 how="read",

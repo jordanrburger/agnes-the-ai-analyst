@@ -1,7 +1,7 @@
 """chat channels: personal guard rail library, guard rails per contribution, and a record of every tool call an agent made on a contribution
 
-Revision ID: 0394_channel_guard_rails
-Revises: 0393_agent_cred_payment_card
+Revision ID: 0408_channel_guard_rails
+Revises: 0407_channel_contributions
 Create Date: 2026-10-21
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0394_channel_guard_rails"
-down_revision: str | Sequence[str] | None = "0393_agent_cred_payment_card"
+revision: str = "0408_channel_guard_rails"
+down_revision: str | Sequence[str] | None = "0407_channel_contributions"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

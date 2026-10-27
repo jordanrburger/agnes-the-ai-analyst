@@ -867,7 +867,7 @@ changes, who can do what and the checklist to follow before enabling it are in
 
 ### Collaborative Sessions guard rails
 
-In a Collaborative Session (switch `collaborative_sessions`, see
+In a Collaborative Session (switch `channel_shared_context`, see
 [`feature-flags.md`](feature-flags.md)) every use of a member's lent harness
 is decided against that member's guard rails before it runs: allow, refuse,
 or ask the member. These keys choose what decides. Both are in the AI group

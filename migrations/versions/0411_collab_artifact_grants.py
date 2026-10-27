@@ -1,7 +1,7 @@
 """chat channels: what a Collaborative Session granted a member on its artifact, so leaving restores what they had before, and one live Collaborative Session per promoted conversation (older live duplicates are archived first)
 
-Revision ID: 0399_collab_artifact_grants
-Revises: 0398_member_sessions
+Revision ID: 0411_collab_artifact_grants
+Revises: 0410_member_sessions
 Create Date: 2026-10-21
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0399_collab_artifact_grants"
-down_revision: str | Sequence[str] | None = "0398_member_sessions"
+revision: str = "0411_collab_artifact_grants"
+down_revision: str | Sequence[str] | None = "0410_member_sessions"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

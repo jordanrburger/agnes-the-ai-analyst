@@ -1,7 +1,7 @@
 """chat channels: contributed context mode, members' contributions with provenance, channel context policy, blocks and uses
 
-Revision ID: 0392_channel_contributions
-Revises: 0391_chat_message_links
+Revision ID: 0407_channel_contributions
+Revises: 0406_workflow_budget_checked_at
 Create Date: 2026-10-21
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0392_channel_contributions"
-down_revision: str | Sequence[str] | None = "0391_chat_message_links"
+revision: str = "0407_channel_contributions"
+down_revision: str | Sequence[str] | None = "0406_workflow_budget_checked_at"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -1,7 +1,7 @@
 """chat channels: Collaborative Sessions promoted from a conversation, invitations, a guard rails document per member, member sessions, lent harnesses and the questions the decision function asks a lender
 
-Revision ID: 0396_collaborative_sessions
-Revises: 0395_cos_job_description
+Revision ID: 0409_collaborative_sessions
+Revises: 0408_channel_guard_rails
 Create Date: 2026-10-21
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0396_collaborative_sessions"
-down_revision: str | Sequence[str] | None = "0395_cos_job_description"
+revision: str = "0409_collaborative_sessions"
+down_revision: str | Sequence[str] | None = "0408_channel_guard_rails"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
