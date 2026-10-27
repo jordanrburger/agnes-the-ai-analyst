@@ -1134,7 +1134,19 @@ describe('block edit fixes, second round', () => {
   it('says what changes in a collapsed title even above the word diff limit', () => {
     const before = `${'a '.repeat(1600)}must not ship`
     const after = `${'a '.repeat(1600)}must ship`
-    expect(changeSummary(before, after)).toBe('remove “not”')
+    const title = changeSummary(before, after)
+    expect(title).toContain('must not ship')
+    expect(title).toContain('must ship')
+    expect(title).toContain('→')
+  })
+
+  it('shows a whitespace-only difference above the diff limit', () => {
+    const before = `${'a '.repeat(1600)}now here ok`
+    const after = `${'a '.repeat(1600)}nowhere ok`
+    const title = changeSummary(before, after)
+    expect(title).toContain('now here')
+    expect(title).toContain('nowhere')
+    expect(title).not.toBe('')
   })
 
   it('does not fade a block that only moves', () => {

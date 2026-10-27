@@ -50,7 +50,7 @@ SYSTEM_PROMPT = (
     "kind `diagram`: the request asks for a diagram, a schema, a chart, an illustration or a drawing, whether or "
     "not text is selected; never turn such a request into a `rewrite`. `drawing_brief` says what to draw, in the "
     "language of the request; a <selection> is the source it is drawn from. Leave `markdown` empty.\n"
-    "In `markdown` write Markdown only: never raw HTML, front matter, footnotes or diagram blocks. A link or image "
+    "In `markdown` write Markdown only: never raw HTML, front matter, footnotes or diagram blocks; write links only as [text](address), never as reference-style links or <angle-bracket> addresses. A link or image "
     "may only use a web address that the document already links to or that the person wrote in the request."
 )
 

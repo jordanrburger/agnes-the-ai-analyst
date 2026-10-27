@@ -357,21 +357,10 @@ describe('the block outline and edits to any part of the document', () => {
     })
   })
 
-  it('keeps a reference link and an angle-bracket address in a replacement', () => {
+  it('never turns a bare address into a link because the same address sits in inline code', () => {
     const editor = open('One\n\nTwo\n')
-    const markdown = 'See [the site][r] and <https://example.com/a>.\n\n[r]: https://example.com/x'
-    expect(edit(editor, [{ kind: 'replace', block: 0, markdown }])).toBe('applied')
-    const hrefs = JSON.stringify(editor.getJSON())
-    expect(hrefs).toContain('"href":"https://example.com/x"')
-    expect(hrefs).toContain('"href":"https://example.com/a"')
-  })
-
-  it('keeps a reference link whose address is on the next line and an email address', () => {
-    const editor = open('One\n\nTwo\n')
-    const markdown = 'See [site][r] or <someone@example.com>.\n\n[r]:\n  https://example.com/x'
-    expect(edit(editor, [{ kind: 'replace', block: 0, markdown }])).toBe('applied')
-    const json = JSON.stringify(editor.getJSON())
-    expect(json).toContain('"href":"https://example.com/x"')
-    expect(json).toContain('"href":"mailto:someone@example.com"')
+    const markdown = 'Mail `<someone@example.com>` or someone@example.com today.'
+    edit(editor, [{ kind: 'replace', block: 0, markdown }])
+    expect(JSON.stringify(editor.getJSON())).not.toContain('"type":"link"')
   })
 })

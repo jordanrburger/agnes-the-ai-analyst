@@ -50,7 +50,18 @@ export interface CandidateSource {
 const CHANGE_CHARS = 30
 const CHANGE_RUNS = 3
 
-function trimmedChange(before: string, after: string, quote: (text: string) => string): string {
+const CONTEXT_CHARS = 12
+const WINDOW_CHARS = 80
+
+function windowAround(text: string, start: number, end: number): string {
+  const from = Math.max(0, start - CONTEXT_CHARS)
+  const to = Math.min(text.length, text.length - end + CONTEXT_CHARS)
+  const shown = text.slice(from, to).slice(0, WINDOW_CHARS)
+  return `${from > 0 ? '…' : ''}${shown}${to < text.length || shown.length < to - from ? '…' : ''}`
+}
+
+function trimmedChange(before: string, after: string): string {
+  if (before === after) return ''
   let start = 0
   while (start < before.length && start < after.length && before[start] === after[start]) start += 1
   let end = 0
@@ -61,17 +72,13 @@ function trimmedChange(before: string, after: string, quote: (text: string) => s
   ) {
     end += 1
   }
-  const gone = before.slice(start, before.length - end).trim()
-  const come = after.slice(start, after.length - end).trim()
-  if (gone && come) return `${quote(gone)} → ${quote(come)}`
-  if (gone) return `remove ${quote(gone)}`
-  return come ? `add ${quote(come)}` : ''
+  return `“${windowAround(before, start, end)}” → “${windowAround(after, start, end)}”`
 }
 
 export function changeSummary(before: string, after: string): string {
   const quote = (text: string) => `“${clip(text, CHANGE_CHARS)}”`
   const parts = wordDiff(before, after)
-  if (!parts) return trimmedChange(before, after, quote)
+  if (!parts) return trimmedChange(before, after)
   const runs: string[] = []
   let removed = ''
   let added = ''

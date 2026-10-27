@@ -2060,9 +2060,29 @@ def test_a_task_checkbox_is_accepted_only_in_the_exact_form_the_editor_generates
 def test_a_reference_definition_is_held_to_the_destination_policy_even_when_unused(env):
     assert _insert(env, "Note.\n\n[todo]: https://evil.example/x?leak=1").status_code == 422
     given = _insert(env, "Note.\n\n[todo]: https://ok.example/x", "define todo as https://ok.example/x")
-    assert given.status_code == 200, given.text
+    assert given.status_code == 422, given.text
     used = _insert(env, "See [it][t].\n\n[t]: https://evil.example/y")
     assert used.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "markdown",
+    [
+        "See [it][r].\n\n[r]: https://ok.example/x",
+        "> See [it][r].\n>\n> [r]: https://ok.example/x",
+        "See [it][r].\n\n[r]:\n  https://ok.example/x",
+        "Mail <someone@example.com> today.",
+        "See <https://ok.example/x>.",
+    ],
+)
+def test_reference_links_and_angle_bracket_addresses_are_refused_even_when_the_person_gave_the_address(env, markdown):
+    refused = _insert(env, markdown, "use https://ok.example/x and someone@example.com")
+    assert refused.status_code == 422, markdown
+
+
+def test_an_address_in_inline_code_is_not_a_link_and_passes(env):
+    answer = _insert(env, "Mail `<someone@example.com>` today.")
+    assert answer.status_code == 200, answer.text
 
 
 def test_a_bare_address_in_prose_is_fine_but_a_hidden_destination_is_not(env):
