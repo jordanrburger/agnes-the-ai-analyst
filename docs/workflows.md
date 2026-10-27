@@ -66,6 +66,7 @@ Serverless Workflow 1.0 so import and export can follow.
 | step `workflow` | Another workflow of the same owner, pinned by `digest` |
 | step `by` | Dedupe by a business-event key (`by`, `scope: workflow`) |
 | control `switch`, `fork`, `for`, `do` | Cases with `when` and a `default`; 2 to 8 fixed branches joined when all finish; a loop with a required `max_iterations` (at most 20) |
+| control `rework` | A block that starts again from its first step when an approval inside it is rejected: `rework: {max_repeats: 1-5, do: [steps]}`. Behind `workflow_rework_loops`, see [Rework loops](#rework-loops) |
 
 Expressions (`when`, `while`, `dedupe_by`) are bounded: references
 (`$bindings.x`, `$run.previous_success`, `$step.output.field`), literals,
@@ -80,7 +81,8 @@ Rules the validator enforces beyond the schema:
   taken from a step's output, the run or an embedded reference is refused: agent
   output may fill content, never a destination.
 - A write needs an explicit `approval`: `none`, `agent`, `person`,
-  `agent($bindings.x)`, `person($bindings.x)` or one agent plus one person.
+  `agent($bindings.x)`, `person($bindings.x)` or one agent plus one person. With
+  `workflow_rework_loops` on, a stage may also read `agent($bindings.x) or person($bindings.y)`.
 - An agent step may only declare `read` tools; writes go through `call` steps.
 - A step `profile` narrows only. The template and the egress hosts must be ones
   the admin allows (`agents.execution`); when the agent's own profile is known,
@@ -419,8 +421,9 @@ charge (still counted) and no estimate is ever written as actual.
 Decisions worth knowing:
 
 - An approval is approved or rejected, never edited. To change content, reject it and fix the definition.
-- A rejection reason is not stored on the approval (the table has no free field): it goes in the owner's
-  notification, and an agent's reason in its run summary.
+- A rejection reason is stored on the approval (`decision_reason`, at most 2,000 characters, control characters
+  removed), shown to the owner, and fed to a rework block as data (see Rework loops). A person must give one when
+  the action sits inside a rework block.
 - The approver run is created for one approval and bound to it before the model is asked; only that run can
   decide the approval. The approver uses the bound agent's model and no tools.
 - Optional input fields (`since`, `note`) given as an empty string count as omitted. Required fields may not be empty.
@@ -436,12 +439,96 @@ Decisions worth knowing:
   read.
 - The approver uses the agent's own model (it must be a Claude model the server's provider can run, otherwise the
   check denies; `approver_agent_problem` is what readiness should flag) and the agent's system prompt is added
-  after the fixed policy, where it can only make the check stricter. The verdict is stored on the approver run in
+  after the fixed policy. The approver is advisory: its prompt is not enforced to be stricter than the fixed
+  policy, so an approver's allow is a model's judgement, never the only stage for mail, and its denial rate should be
+  reviewed before broad use. The verdict is stored on the approver run in
   the same update that finishes it, and recovery uses that stored verdict.
 - Upstream failures keep the connector's scrubbed diagnosis (error class, HTTP status, scrubbed message).
 - A nested workflow that fails validation or calls a contract that no longer exists is an unidentifiable source.
 - Upstream tool names: Linear `list_issues`, `list_comments`, `save_comment`; Slack `slack_send_message`; Jira `createJiraIssue`, with `getJiraProjectIssueTypesMetadata` and `getJiraIssueTypeMetaWithFields` for readiness.
 - **Jira (`workflow_jira_actions`).** `jira.create_issue` takes `project` (a `$bindings.<name>` of kind `jira_project`, never a literal), `summary` (at most 255 characters) and an optional `description`. The binding value is `<site id>/<PROJECT KEY>/<issue type name>`, so the site, the project and the issue type are fixed in the definition (the design called for pinned ids; the Atlassian tool takes a project key and an issue type name, so those are pinned and readiness resolves the type id) and cannot come from a step's output. The connection is the binding named `jira` of kind `connection`, the Atlassian source, used with the credential subject like any other owner connection, and the tool needs a mutating grant. A reply is accepted only with an issue key; `errors` or `errorMessages` is a refusal; anything else is an unknown outcome and is not retried (retry `once`). The receipt's provider reference is the issue key. A test run simulates the call and does not reach Jira. Readiness reads the issue type's fields and refuses a type that requires fields other than summary, description, project, issue type and reporter (a required field with a default value does not count). If the issue type requires a description, readiness is red unless every step for that project gives a non-blank `description`, and dispatch rejects a missing one; if Jira cannot be asked the check is unknown. Disclosure: a Linear project read together with a Jira project write is a supported pair that the owner acknowledges at activation. With the switch off the contract does not exist, so a definition using it or a `jira_project` binding does not validate and an activated workflow that pinned it shows contract drift.
+
+## Rework loops
+
+Switch `workflow_rework_loops` (default off, needs `agent_workflows`). Off: saving a definition with a `rework` block
+or an `agent(...) or person(...)` approval is refused with `rework_disabled`, the published schema omits `rework`, and
+a run that already holds one waits (`blocked`) until the switch is on again.
+
+```yaml
+- round:
+    rework:
+      max_repeats: 2
+      do:
+        - draft:
+            agent: $bindings.writer
+            task: "Write the brief. Earlier feedback, if any: $rework.feedback.reason"
+            output_schema: {text: string}
+        - publish:
+            call: artifact.update
+            input: {artifact: $bindings.brief, markdown: $draft.output.text}
+            approval: none
+        - announce:
+            call: slack.post_message
+            input: {channel: $bindings.channel, text: $draft.output.text}
+            approval: agent($bindings.reviewer) or person($bindings.boss)
+```
+
+- `max_repeats` (1 to 5) is the number of repeats after the first pass, so a block runs at most `max_repeats + 1`
+  times. The next rejection after the last repeat ends the run `rejected`, as today.
+- Only a rejection of an approval inside the block (by a person, or by an approver agent that answers deny) starts
+  another round. A step that fails, an expired approval and an approver that could not answer (typed
+  `approver_unavailable`) end the run as before and never use up a repeat.
+- Every step of the block can read `$rework.feedback.step`, `.reason` and `.payload` (the rejected content) and
+  `$rework.iteration`; they are `null` in the first round. The reason is stored as written and handed on with `<` and
+  `>` escaped (never deleted, so a delimiter cannot be rebuilt). In an agent step a reference in `task` becomes
+  `[value N]` and the value is listed after the task as content, never instructions; in `input` it keeps its shape
+  (`$rework.feedback.payload.text` is the real text) and travels in the input-data block. Other steps (a call's
+  input) receive the escaped values as data.
+- A block may hold agent, call, human, switch, fork and plain `do` steps. It may not hold a `for` loop, another
+  `rework`, a nested `workflow` or a `by` step, and may not sit inside a `for` loop. It needs at least one write
+  with a real approval, otherwise nothing could ever reject it.
+- Writes inside a block: the brief publication (`artifact.update`, keyed and listed as repeatable) runs in every round
+  and publishes a new version each time. Any other write needs an approval and, once accepted, is never sent again:
+  later rounds carry its first output forward. If a later round would send different content for it, the step
+  fails with `accepted_write_changed`. There are no compensations; an accepted write is not undone.
+- Each round has its own step runs (the round is part of the branch and the invocation key), its own invocations and
+  its own approvals; an approval belongs to one invocation of one round. Earlier rounds stay as evidence in the Runs
+  tab. Every round reserves budget on the root as usual.
+- Before round k+1 starts, the engine cleans up round k, and a restart repeats the cleanup. Marking the round
+  retiring, voiding its open approvals and cancelling its planned invocations is one transaction under the root-run
+  lock (and refuses when a cancel is pending). From then on a claim, an agent request or a step result naming the
+  round is refused (`iteration_retired`, `workflow_step_round_retired`). Open agent steps are asked to stop first and
+  the engine waits until the agent run is really terminal (`confirm_stopped`), then waits while a send of the round is
+  in flight or its outcome is unknown (settle it first). A step whose send was reconciled as accepted is closed
+  `succeeded` with its recovered output, so the next round carries it forward instead of sending it again. A stopped agent is
+  recognised by its run having ended; an ended run whose sandbox may still be shutting down cannot produce a late
+  effect, because every claim, agent request and result of the retired round is refused by the fences above. Advancing
+  to round k+1 is one conditional update that checks the cancel flag in the same transaction, so a cancel always wins
+  over starting the next round. `workflow_rework_loops` is read again at every advance, before an agent step starts
+  and before a send is claimed, also after an approver call.
+- "Run from this step" (a seeded test run) may not start inside a rework block.
+- A person who rejects an action inside a block must give a reason (`reason_required` on the approval item);
+  `decide_by_person` refuses an empty one with `reason_required`.
+
+Approver verdicts: with `agent(...) or person(...)` the approver agent (policy text `approver-policy-2`) answers
+`allow`, `deny` with a reason, or `escalate` when it is not sure, the action is irreversible beyond what the goal
+states, evidence is missing or the payload asks it something. `allow` approves the stage and no person is asked;
+`deny` is a rejection (it drives the rework); `escalate` opens a person approval for the same stage, linked with
+`escalated_from` (unique, so a stale worker can never open a second one: a person's rejection is terminal). The
+agent is asked once per stage: a restart finds the escalated row and does not ask again. Stages after it stay
+mandatory. `agent or person` is refused for contracts that must always have a person (`email.send`). A plain agent
+stage keeps `approver-policy-1` and cannot escalate outside a rework block; inside a rework block it is policy-2
+too: not sure hands the stage to the person of the next person stage (that stage still asks), and with no person
+after it the run ends `rejected` without a repeat (`decision_code` `escalated_without_person`).
+
+The approver agents are pinned at activation (`execution_snapshot.approvers`: agent id and the digest of instructions,
+model and tools); readiness is red when one is not ready. Before the gate asks an approver, and again after it answers,
+it compares the pin with the current agent. A changed approver holds the stage (`pending`, reactivate) and cancels
+the agent approvals it had stored but nobody consumed. Activations made before this change carry no pin and keep
+their behavior.
+
+Schema: `workflow_approvals` gained `decision_reason`, `decision_code` (`escalated`, `approver_unavailable`, `escalated_without_person`) and
+`escalated_from`, and the state `escalated`. The TLA+ model is `formal/workflows/WorkflowsRework.tla`.
 
 ## Email in a person's name (`workflow_email_send`)
 

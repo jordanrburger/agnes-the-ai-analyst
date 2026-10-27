@@ -6981,6 +6981,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "default. Off: every workflow surface answers 404. Read on every request."
             ),
         },
+        "workflow_rework_loops": {
+            "kind": "bool",
+            "default": _flag_default("features", "workflow_rework_loops", False),
+            "hint": (
+                "Workflow rework loops: a rework block returns a workflow to its start when an approval "
+                "inside it is rejected, with the reason, up to a declared number of repeats, and an approver "
+                "agent may hand an approval to a person. Needs Agentic workflows. OFF by default. Off: "
+                "definitions that use them are refused. Read on every request."
+            ),
+        },
         "workflow_email_send": {
             "kind": "bool",
             "default": _flag_default("features", "workflow_email_send", False),

@@ -37721,6 +37721,12 @@ export interface components {
             policy: string;
             /** Policy Digest */
             policy_digest: string;
+            /**
+             * Reason Required
+             * @description True when rejecting needs a reason, because the action sits inside a rework block that repeats with it.
+             * @default false
+             */
+            reason_required: boolean;
             /** Run Id */
             run_id?: string | null;
             /** Stage */
@@ -46024,7 +46030,10 @@ export interface components {
              * @description The payload_hash of the content you reviewed; a mismatch is refused.
              */
             payload_hash: string;
-            /** Reason */
+            /**
+             * Reason
+             * @description Why you reject it. Required when the item says reason_required; a rework block repeats with it.
+             */
             reason?: string | null;
         };
         /** DecisionCreate */
