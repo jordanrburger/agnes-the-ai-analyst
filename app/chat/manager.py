@@ -4539,7 +4539,7 @@ class ChatManager:
                 # spawn (attach → the WebSocket route, a send → its caller).
                 prof, companion = self._resolve_companion_or_refuse(session, stage="spawn")
             else:
-                prof = self._resolve_native_persona(session, agent_row)
+                prof = await asyncio.to_thread(self._resolve_native_persona, session, agent_row)
             claude_md_override = None
             if agent_row and prof is None:
                 claude_md_override = agent_profile.workspace_prompt_without_graph(
@@ -5507,7 +5507,7 @@ class ChatManager:
             and getattr(self._provider, "provides_own_credentials", False) is not True
         ):
             agent_row = self._load_agent_row(session.agent_id)
-            companion_prof = self._resolve_native_persona(session, agent_row)
+            companion_prof = await asyncio.to_thread(self._resolve_native_persona, session, agent_row)
         if await self._durable.prepare(session.id) is not None:
             refreshed = self._repo.get_session(session.id)
             if refreshed is None:
