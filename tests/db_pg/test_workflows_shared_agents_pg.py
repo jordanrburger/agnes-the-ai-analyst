@@ -727,3 +727,49 @@ def test_the_content_of_a_nested_step_needs_access_to_the_workflow_that_owns_it(
         )
         row = agent_runs_repo().get(run_id)
         assert agent_runtime._workflow_content_blocked(row, {"id": OWNER}) is True
+
+
+def test_acknowledge_outcome_and_recent_give_the_agents_owner_no_workflow_content(lent_run, world, monkeypatch):  # noqa: F811
+    import asyncio
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from app.api import agent_runtime
+    from src.repositories import agent_runs_repo, agents_repo
+
+    monkeypatch.setattr("app.instance_config.get_agents_inbox_next_enabled", lambda: True)
+    runs = agent_runs_repo()
+    _lender_agent(slug="analyst", agent_id="wfa-analyst")
+    agents_repo().create(id="wfa-bob-agent", owner_user_id=OWNER, name="b", slug="bob-agent", status="ready")
+    ref = f"workflow:{lent_run['root_run_id']}:{lent_run['id']}"
+    for run_id, agent_id, owner in (("wfa-r-shared", "wfa-analyst", LENDER), ("wfa-r-own", "wfa-bob-agent", OWNER)):
+        runs.open_run(
+            run_id, agent_id, owner, "event", "assess", status="running", trigger_ref=ref, triggered_by_user_id=OWNER
+        )
+        runs.close_run(run_id, "failed", summary="confidential workflow summary", error_code="boom")
+
+    alice = SimpleNamespace(
+        agent={"id": "wfa-analyst", "owner_user_id": LENDER, "slug": "analyst"}, user={"id": LENDER}
+    )
+    shown = asyncio.run(agent_runtime.acknowledge_agent_run("analyst", "wfa-r-shared", principal=alice))
+    assert shown["content_withheld"] is True and shown["summary"] is None
+
+    body = agent_runtime.RunOutcomeRequest(result="success", kind="custom")
+    with pytest.raises(HTTPException) as refused:
+        asyncio.run(
+            agent_runtime.record_agent_run_outcome(
+                "analyst", "wfa-r-shared", body, SimpleNamespace(), principal=alice
+            )
+        )
+    assert refused.value.status_code == 403
+
+    since = datetime.now(UTC) - timedelta(hours=1)
+    alice_view = asyncio.run(agent_runtime.list_recent_agent_runs(since=since, limit=50, user={"id": LENDER}))
+    assert [r["content_withheld"] for r in alice_view["data"] if r["id"] == "wfa-r-shared"] == [True]
+    assert all(r["summary"] is None for r in alice_view["data"] if r["id"] == "wfa-r-shared")
+
+    bob_view = asyncio.run(agent_runtime.list_recent_agent_runs(since=since, limit=50, user={"id": OWNER}))
+    own = [r for r in bob_view["data"] if r["id"] == "wfa-r-own"]
+    assert own and own[0]["summary"] == "confidential workflow summary"
