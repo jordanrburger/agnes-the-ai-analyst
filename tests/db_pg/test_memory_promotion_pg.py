@@ -217,6 +217,37 @@ def test_a_withdrawn_suggestion_leaves_review_even_when_the_pipeline_holds_it(wo
     assert _status("claimed", U1) == "withdrawn"
 
 
+def test_erasing_a_note_withdraws_its_suggestion_and_a_decided_one_cannot_be_withdrawn(world, monkeypatch):
+    from src.corporate_memory import promotion
+    from src.corporate_memory.improvement_agent import _evidence
+    from src.corporate_memory.scope_moves import withdraw
+    from src.repositories import improvement_proposals_repo, memory_notes_repo, memory_signals_repo
+
+    proposals = improvement_proposals_repo()
+    payload = {"title": "revenue", "statement": STATEMENT, "entities": [], "scope": "all", "domain_ids": ["md_finance"], "conflict_item_ids": []}
+    for note_id in ("erased", "decided"):
+        _note(note_id, "user:u1", written_by="u1")
+
+    _promote("erased", "u1", U1)
+    [erased] = memory_signals_repo().claim_direct(limit=10, lease_seconds=60, max_attempts=3)
+    proposal = proposals.create(action="create", subject="revenue", payload=payload, evidence=[_evidence(erased)], status="verified")
+    assert memory_notes_repo().erase("erased", reader=U1) is True
+    closed = proposals.get(proposal["id"], reader=MemoryReader.organisation())
+    assert (closed["status"], closed["policy_decision"]) == ("rejected", "withdrawn")
+
+    _promote("decided", "u1", U1)
+    [decided] = memory_signals_repo().claim_direct(limit=10, lease_seconds=60, max_attempts=3)
+    held = proposals.create(action="create", subject="revenue", payload=payload, evidence=[_evidence(decided)], status="verified")
+    with world.begin() as conn:
+        conn.execute(sa.text("UPDATE improvement_proposals SET status = 'applied', decided_at = now() WHERE id = :id"), {"id": held["id"]})
+    monkeypatch.setattr(promotion, "settle_promotions_quietly", lambda: None)
+    _refused("promotion_settled", withdraw, "decided", reader=U1)
+    assert _status("decided", U1) == "submitted"
+    promotion.settle_promotions()
+    assert _status("decided", U1) == "applied"
+    assert proposals.get(held["id"], reader=MemoryReader.organisation())["status"] == "applied"
+
+
 def test_a_promotion_rechecks_who_curates_the_note_when_it_is_written(world):
     from src.corporate_memory import promotion, scope_moves
     from src.repositories import memory_item_links_repo, memory_notes_repo

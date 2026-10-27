@@ -122,6 +122,9 @@ WRITES = {
     "record_promotion",
     "reconcile",
     "lock_submitted",
+    "lock_submitted_for",
+    "lock_holders",
+    "hold_direct_cap",
     "lock_signal",
     "claim_note",
 }

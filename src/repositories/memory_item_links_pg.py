@@ -152,6 +152,35 @@ class MemoryItemLinksPgRepository:
         ).first()
         return dict(row._mapping) if row is not None else None
 
+    def lock_submitted_for(self, item_ids: Sequence[str], *, conn: Connection) -> list[dict[str, Any]]:
+        if not item_ids:
+            return []
+        rows = conn.execute(
+            sa.select(_links)
+            .where(_links.c.personal_item_id.in_(list(item_ids)), _links.c.status == STATUS_SUBMITTED)
+            .order_by(_links.c.id)
+            .with_for_update()
+        ).all()
+        return [dict(r._mapping) for r in rows]
+
+    def lock_holders(self, link_id: str, *, conn: Connection) -> list[dict[str, Any]]:
+        thread_id = promotion_thread(link_id)
+        conn.execute(
+            sa.select(_proposals.c.id)
+            .where(
+                _proposals.c.id.in_(
+                    sa.select(_evidence.c.proposal_id).where(
+                        _evidence.c.source == PROMOTION_SOURCE,
+                        _evidence.c.thread_id == thread_id,
+                        _evidence.c.withdrawn_at.is_(None),
+                    )
+                )
+            )
+            .order_by(_proposals.c.id)
+            .with_for_update()
+        ).all()
+        return self._holders(conn, thread_id)
+
     def _holders(self, conn: Connection, thread_id: str) -> list[dict[str, Any]]:
         created = (
             sa.select(_revisions.c.item_id)

@@ -2972,8 +2972,9 @@ SWITCHES: tuple[Switch, ...] = (
             "Suggest for everyone on an active memory note: Agnes drafts a generalised statement, the note's "
             "owner edits and submits it, and only that statement reaches the organisation's reviewers, linked "
             "back to the note privately. Owners see the outcome on the note and can withdraw while it waits. "
-            "Off: the promote, withdraw and draft actions answer 404; promotions already submitted keep "
-            "settling. Needs corporate memory and session analysis. Postgres only. Read on every request."
+            "Off: the promote and draft actions answer 404; withdraw still takes back a suggestion already "
+            "sent, and promotions already submitted keep settling. Needs corporate memory and session "
+            "analysis. Postgres only. Read on every request."
         ),
     ),
 )

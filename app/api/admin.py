@@ -5876,6 +5876,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 0.2,
             "hint": "Part of the memory budget kept for the agent's notes, from 0 to 1. Unused room goes to the others.",
         },
+        "promotion_enabled": {
+            "kind": "bool",
+            "default": _flag_default("memory", "promotion_enabled", False),
+            "hint": (
+                "Let a note's owner suggest it for everyone: a drafted, generalised statement goes to the "
+                "organisation's reviewers and the note stays theirs. Needs corporate memory and session "
+                "analysis. Off: suggesting and drafting answer 404; a suggestion already sent can still be "
+                "withdrawn. Applies at once, no restart."
+            ),
+        },
     },
     "company_decisions": {
         "enabled": {

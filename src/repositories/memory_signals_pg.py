@@ -383,20 +383,18 @@ class MemorySignalsPgRepository:
 
     def record_direct_capped(self, *, cap: int, since: datetime, **fields: Any) -> dict[str, Any] | None:
         values = self._direct_values(**fields)
-        table = self._table
-        counted = sa.select(sa.func.count()).where(
-            table.c.origin == values["origin"],
-            table.c.user_id == values["user_id"],
-            table.c.created_at >= since,
-        )
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
-                {"key": f"direct-cap:{values['origin']}:{values['user_id']}"},
-            )
-            if int(conn.execute(counted).scalar() or 0) >= cap:
-                raise DirectCapReached(values["origin"])
+            self.hold_direct_cap(origin=values["origin"], user_id=values["user_id"], since=since, cap=cap, conn=conn)
             return self._insert_direct(conn, values)
+
+    def hold_direct_cap(self, *, origin: str, user_id: str, since: datetime, cap: int, conn: Connection) -> None:
+        table = self._table
+        conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"direct-cap:{origin}:{user_id}"})
+        counted = sa.select(sa.func.count()).where(
+            table.c.origin == origin, table.c.user_id == user_id, table.c.created_at >= since
+        )
+        if int(conn.execute(counted).scalar() or 0) >= cap:
+            raise DirectCapReached(origin)
 
     def suggest_note(
         self,

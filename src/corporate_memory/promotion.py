@@ -25,7 +25,7 @@ from src.repositories.memory_item_links_pg import (
     new_link_id,
     promotion_thread,
 )
-from src.repositories.memory_signals_pg import ORIGIN_EXPLICIT_CAPTURE
+from src.repositories.memory_signals_pg import ORIGIN_EXPLICIT_CAPTURE, DirectCapReached
 
 logger = logging.getLogger(__name__)
 
@@ -86,14 +86,12 @@ def submit(
         raise ScopeMoveRefused(413, STATEMENT_TOO_LONG)
     signals = memory_signals_repo()
     since = datetime.now(UTC) - timedelta(hours=1)
-    recent = signals.count_direct_since(
-        origin=ORIGIN_EXPLICIT_CAPTURE, user_id=actor_user_id, since=since, reader=MemoryReader.organisation()
-    )
-    if recent >= writes_per_hour:
-        raise ScopeMoveRefused(429, MEMORY_RATE_LIMITED)
     link_id = new_link_id()
     try:
         with memory_items_repo().transaction() as conn:
+            signals.hold_direct_cap(
+                origin=ORIGIN_EXPLICIT_CAPTURE, user_id=actor_user_id, since=since, cap=writes_per_hour, conn=conn
+            )
             memory_item_links_repo().claim_note(permit, conn=conn)
             signal = signals.record_promotion(
                 link_id=link_id,
@@ -106,6 +104,8 @@ def submit(
             )
             link = memory_item_links_repo().create(link_id, permit=permit, signal_id=signal["id"], conn=conn)
             _carry_file_dependencies(str(note["id"]), promotion_thread(link_id), conn)
+    except DirectCapReached as exc:
+        raise ScopeMoveRefused(429, MEMORY_RATE_LIMITED) from exc
     except IntegrityError as exc:
         raise ScopeMoveRefused(409, PROMOTION_PENDING) from exc
     _enqueue()
@@ -157,17 +157,39 @@ def _retract(thread_id: str, signal_id: str | None, conn: Any) -> list[str]:
     return touched
 
 
+def _decided(holders: Sequence[Mapping[str, Any]]) -> bool:
+    return settle_link({"withdrawn_at": None, "consumed_at": None}, holders, max_attempts=1) is not None
+
+
 def withdraw(note: Mapping[str, Any], *, reader: MemoryReader) -> None:
     from src.repositories import memory_item_links_repo, memory_items_repo
 
     settle_promotions_quietly()
     links = memory_item_links_repo()
-    with memory_items_repo().transaction() as conn:
-        link = links.lock_submitted(str(note["id"]), conn=conn)
-        if link is None:
-            latest = links.latest_for_items([str(note["id"])], reader=reader).get(str(note["id"]))
-            settled = latest is not None and latest["status"] in (STATUS_APPLIED, STATUS_NOT_APPLIED)
-            raise ScopeMoveRefused(409, PROMOTION_SETTLED if settled else PROMOTION_NOT_SUBMITTED)
+    try:
+        with memory_items_repo().transaction() as conn:
+            link = links.lock_submitted(str(note["id"]), conn=conn)
+            if link is None:
+                latest = links.latest_for_items([str(note["id"])], reader=reader).get(str(note["id"]))
+                settled = latest is not None and latest["status"] in (STATUS_APPLIED, STATUS_NOT_APPLIED)
+                raise ScopeMoveRefused(409, PROMOTION_SETTLED if settled else PROMOTION_NOT_SUBMITTED)
+            if _decided(links.lock_holders(str(link["id"]), conn=conn)):
+                raise ScopeMoveRefused(409, PROMOTION_SETTLED)
+            touched = _retract(promotion_thread(str(link["id"])), str(link["signal_id"]), conn)
+            _close_unsupported(touched, conn)
+    except ScopeMoveRefused as exc:
+        if exc.code == PROMOTION_SETTLED:
+            settle_promotions_quietly()
+        raise
+
+
+def retract_for_erase(note_ids: Sequence[str], conn: Any) -> None:
+    from src.repositories import memory_item_links_repo
+
+    links = memory_item_links_repo()
+    for link in links.lock_submitted_for(note_ids, conn=conn):
+        if _decided(links.lock_holders(str(link["id"]), conn=conn)):
+            continue
         touched = _retract(promotion_thread(str(link["id"])), str(link["signal_id"]), conn)
         _close_unsupported(touched, conn)
 

@@ -504,6 +504,9 @@ class MemoryNotesPgRepository:
     def _erase_items(self, conn: Connection, ids: Ids) -> None:
         if not ids:
             return
+        from src.corporate_memory.promotion import retract_for_erase
+
+        retract_for_erase(list(ids), conn)
         conn.execute(
             sa.delete(_signals).where(_signals.c.origin.in_(NOTE_SIGNAL_ORIGINS), _signals.c.capture_id.in_(ids))
         )
