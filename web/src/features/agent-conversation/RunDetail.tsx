@@ -1,7 +1,8 @@
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
-import { ChevronLeftIcon } from '@keboola/design/icons'
+import { ChevronLeftIcon, Maximize2Icon, Minimize2Icon } from '@keboola/design/icons'
 import { AppLink, dateTime, Note, relativeAgo, STATUS_WORDS } from '../../patterns'
+import { useAsideWidth } from '../../patterns/AsideWidth'
 import { ProseBlock } from '../../patterns/ProseView'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentRun, AgentsListApi } from '../agents-list/api'
@@ -49,6 +50,7 @@ export function RunDetail({
   onRunAgain: ((s: ScheduleRow) => void) | null
   onStop?: ((runId: string) => void) | null
 }) {
+  const width = useAsideWidth()
   const failed = isFailed(run.status)
   const error = failed ? plainError(run.error_message, run.error_code) : null
   const took = duration(run.duration_ms)
@@ -67,14 +69,33 @@ export function RunDetail({
   const files = card.data?.files ?? []
   return (
     <div className="agent-panel-run">
-      <Button variant="invisible" size="small" onClick={onBack} className="agent-panel-run__back">
-        <ChevronLeftIcon aria-hidden size={16} />
-        Runs
-      </Button>
+      <div className="agent-panel-run__bar">
+        <Button variant="invisible" size="small" onClick={onBack} className="agent-panel-run__back">
+          <ChevronLeftIcon aria-hidden size={16} />
+          Runs
+        </Button>
+        {width ? (
+          <Button
+            variant="invisible"
+            size="small"
+            onClick={width.toggle}
+            aria-label={width.wide ? 'Collapse panel' : 'Expand panel'}
+            aria-pressed={width.wide}
+          >
+            {width.wide ? (
+              <Minimize2Icon aria-hidden size={16} />
+            ) : (
+              <Maximize2Icon aria-hidden size={16} />
+            )}
+          </Button>
+        ) : null}
+      </div>
       <h3 className="agent-panel-run__title">{runTitle(run, schedule, owner)}</h3>
       {headline ? <p className="agent-panel-run__headline">{headline}</p> : null}
       {findings && findings.trim() !== (headline ?? '').trim() ? (
-        <ProseBlock source={findings} />
+        <div className="agent-panel-run__findings">
+          <ProseBlock source={findings} />
+        </div>
       ) : null}
       {files.length > 0 ? (
         <ul className="agent-panel-run__files" aria-label="Files from this run">

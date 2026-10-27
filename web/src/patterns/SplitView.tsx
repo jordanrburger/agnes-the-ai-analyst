@@ -1,15 +1,35 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import {
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup,
+  type PanelImperativeHandle,
+} from '@keboola/design'
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
+import { AsideWidthContext } from './AsideWidth'
 import { SplitPaneContext } from './PaneHost'
 import { SPLIT_QUERY, useNarrow } from './useNarrow'
 import './SplitView.css'
 
 const MIN_HEIGHT = 384
+const ASIDE_DEFAULT = 440
+const ASIDE_MIN = 320
+const ASIDE_WIDE = '60%'
+const PANE_MIN = 360
 
 export interface SplitViewProps {
   list: ReactNode
   pane: ReactNode | null
   aside?: ReactNode
   asideOpen?: boolean
+  resizableAside?: boolean
   empty?: ReactNode
 }
 
@@ -29,10 +49,31 @@ function useViewportRest(ref: React.RefObject<HTMLElement | null>): number {
   return height
 }
 
-export function SplitView({ list, pane, empty, aside, asideOpen = true }: SplitViewProps) {
+export function SplitView({
+  list,
+  pane,
+  empty,
+  aside,
+  asideOpen = true,
+  resizableAside = false,
+}: SplitViewProps) {
   const ref = useRef<HTMLDivElement>(null)
   const height = useViewportRest(ref)
   const narrow = useNarrow(SPLIT_QUERY)
+  const asideRef = useRef<PanelImperativeHandle | null>(null)
+  const [wide, setWide] = useState(false)
+  const settled = useRef(false)
+  useEffect(() => {
+    if (!asideOpen) setWide(false)
+  }, [asideOpen])
+  useEffect(() => {
+    if (!settled.current) {
+      settled.current = true
+      return
+    }
+    asideRef.current?.resize(wide ? ASIDE_WIDE : ASIDE_DEFAULT)
+  }, [wide])
+  const asideWidth = useMemo(() => ({ wide, toggle: () => setWide((w) => !w) }), [wide])
   const size = {
     '--split-view-height': height ? `${height}px` : undefined,
   } as CSSProperties
@@ -45,6 +86,35 @@ export function SplitView({ list, pane, empty, aside, asideOpen = true }: SplitV
           <div className="split-view__column split-view__column--list" data-pane="list">
             {list}
           </div>
+          {resizableAside ? (
+            <ResizablePanelGroup orientation="horizontal" className="split-view__group">
+              <ResizablePanel id="split-pane" minSize={PANE_MIN}>
+                <div className="split-view__column split-view__column--pane">
+                  <SplitPaneContext.Provider value={true}>
+                    {pane ?? empty ?? null}
+                  </SplitPaneContext.Provider>
+                </div>
+              </ResizablePanel>
+              {aside && pane && asideOpen ? (
+                <>
+                  <ResizableHandle />
+                  <ResizablePanel
+                    id="split-aside"
+                    panelRef={asideRef}
+                    defaultSize={ASIDE_DEFAULT}
+                    minSize={ASIDE_MIN}
+                  >
+                    <div className="split-view__aside split-view__aside--fluid">
+                      <AsideWidthContext.Provider value={asideWidth}>
+                        <SplitPaneContext.Provider value={true}>{aside}</SplitPaneContext.Provider>
+                      </AsideWidthContext.Provider>
+                    </div>
+                  </ResizablePanel>
+                </>
+              ) : null}
+            </ResizablePanelGroup>
+          ) : (
+            <>
           <div className="split-view__column split-view__column--pane">
             <SplitPaneContext.Provider value={true}>
               {pane ?? empty ?? null}
@@ -62,6 +132,8 @@ export function SplitView({ list, pane, empty, aside, asideOpen = true }: SplitV
               </div>
             </div>
           ) : null}
+            </>
+          )}
         </>
       )}
     </div>

@@ -1283,6 +1283,7 @@ function AgentsRoute() {
         </div>
       ) : (
         <SplitView
+          resizableAside
           list={list}
           pane={
             templatesView

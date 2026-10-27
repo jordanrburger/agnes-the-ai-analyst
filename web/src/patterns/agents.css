@@ -1224,8 +1224,19 @@
 }
 .agent-panel-run {
   display: flex;
+  min-width: 0;
   flex-direction: column;
   gap: 12px;
+}
+.agent-panel-run__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.agent-panel-run__findings {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
 }
 .agent-panel-run__title,
 .agent-panel-run__heading {
