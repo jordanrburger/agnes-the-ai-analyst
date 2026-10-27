@@ -249,10 +249,10 @@ def _key_minute(key: Any) -> int:
     return key if isinstance(key, int) else key[0]
 
 
-def _forget_closed(taken_at: float) -> None:
+def _forget_closed(taken_at: float, written: tuple[dict, dict, dict]) -> None:
     with _lock:
-        for store in (_cells, _rejected, _lock_waits):
-            for key in [k for k in store if _key_minute(k) + 60 <= taken_at]:
+        for store, snapshot in zip((_cells, _rejected, _lock_waits), written, strict=True):
+            for key in [k for k in store if _key_minute(k) + 60 <= taken_at and snapshot.get(k) == store[k]]:
                 del store[key]
 
 
@@ -280,7 +280,7 @@ def flush() -> bool:
         if _should_warn():
             logger.warning("otlp outcome ledger: flush failed; the counts are kept for the next one", exc_info=True)
         return False
-    _forget_closed(taken_at)
+    _forget_closed(taken_at, (cells, rejected, lock_waits))
     return True
 
 
