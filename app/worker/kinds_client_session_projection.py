@@ -18,6 +18,10 @@ _NOT_QUEUED = (
     "NOT EXISTS (SELECT 1 FROM jobs WHERE kind = :projection_kind AND status = 'queued' "
     "AND payload_json = :projection_payload)"
 )
+_NOT_QUEUED_SOONER = (
+    "NOT EXISTS (SELECT 1 FROM jobs WHERE kind = :projection_kind AND status = 'queued' "
+    "AND payload_json = :projection_payload AND run_after <= :projection_due)"
+)
 
 
 def projection_delay(events: int) -> timedelta:
@@ -33,14 +37,17 @@ def _session_events(session_id: str) -> int:
 
 def enqueue_projection(session_id: str, *, paced: bool = False) -> bool:
     payload = {"session_id": session_id}
-    delay = projection_delay(_session_events(session_id)) if paced else DELAY
+    run_after = datetime.now(UTC) + (projection_delay(_session_events(session_id)) if paced else DELAY)
+    params: dict[str, object] = {"projection_kind": KIND, "projection_payload": json.dumps(payload)}
+    if not paced:
+        params["projection_due"] = run_after
     row = jobs_repo().enqueue(
         KIND,
         payload,
-        run_after=datetime.now(UTC) + delay,
+        run_after=run_after,
         max_attempts=job_max_attempts(KIND),
-        require_sql=_NOT_QUEUED,
-        require_params={"projection_kind": KIND, "projection_payload": json.dumps(payload)},
+        require_sql=_NOT_QUEUED if paced else _NOT_QUEUED_SOONER,
+        require_params=params,
         lock_key=f"{KIND}:{session_id}",
     )
     return row is not None
