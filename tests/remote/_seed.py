@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import secrets
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from urllib.parse import parse_qs, urlsplit
 
@@ -64,7 +64,7 @@ class SeededAgent:
     slug: str
 
 
-def _csv(header: tuple[str, ...], rows: list[tuple[object, ...]]) -> bytes:
+def _csv(header: tuple[str, ...], rows: Sequence[tuple[object, ...]]) -> bytes:
     lines = [",".join(header)] + [",".join(str(v) for v in row) for row in rows]
     return ("\n".join(lines) + "\n").encode()
 
