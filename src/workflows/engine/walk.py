@@ -25,6 +25,7 @@ from src.workflows.engine.evaluate import (
     output_problems,
     reject_unstorable,
     resolve,
+    resolve_untrusted,
     stringify,
     truthy,
 )
@@ -54,6 +55,7 @@ from src.workflows.errors import (
     RunCancelled,
     WorkflowPaused,
 )
+from src.workflows.expressions import references_in
 from src.workflows.fence import LeaseLost
 
 if TYPE_CHECKING:
@@ -367,6 +369,15 @@ class Walk:
             "task": resolve(body.get("task"), scope),
             "input": resolve(body.get("input") or {}, scope),
         }
+        if kind == "agent":
+            resolved["task"], resolved["task_values"] = resolve_untrusted(body.get("task"), scope)
+            resolved["human_sources"] = sorted(
+                {
+                    ref.root
+                    for ref in references_in([body.get("task"), body.get("input")])
+                    if "human" in self.info.step_bodies.get(ref.root, {})
+                }
+            )
         sctx = self.context(name, body, kind, ctx, sr, resolved)
         budget = sctx.budget
         if kind == "agent":
