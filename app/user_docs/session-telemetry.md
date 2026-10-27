@@ -160,8 +160,10 @@ days), and every section covers the same minutes:
   receiver gives, per minute, from the moment this version runs, whether or
   not the page is switched on. The verdict at the top is **Refusing
   requests** when the receiver refused requests or turned away a token it
-  knows in the period, **Close to the limit** when its slots stay busy or the
-  usage reports fall behind, and **Nothing refused** otherwise. A refused
+  knows in the period, **Events missing** when a batch the receiver already
+  stored could not be processed (it stays seven days and is processed again
+  after the next deploy), **Close to the limit** when its slots stay busy or
+  the usage reports fall behind, and **Nothing refused** otherwise. A refused
   request is retried by the client, so refusing is not the same as losing
   data, and the page says that missing events are not measured yet. It never
   says that nothing was lost.

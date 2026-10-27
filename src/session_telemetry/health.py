@@ -64,6 +64,11 @@ OUTCOME_EVIDENCE = {
     "undecodable": "Refused because the batch could not be decoded",
 }
 
+PROCESSING_EVIDENCE = {
+    "processing_failed": "Stored batches that could not be processed, or whose account no longer exists",
+    "processing_undecodable": "Stored batches that could not be decoded",
+}
+
 BLIND_SPOTS: tuple[dict[str, str], ...] = (
     {
         "title": "Batches the client never sent",
@@ -398,9 +403,11 @@ def verdict(
     headroom: dict[str, Any],
     freshness: dict[str, Any],
     rejected: dict[str, Any],
+    processing: dict[str, int],
 ) -> dict[str, Any]:
     total = sum(totals.values())
     refused = sum(totals.get(name, 0) for name in REFUSED_OUTCOMES)
+    unprocessed = sum(processing.get(name, 0) for name in PROCESSING_EVIDENCE)
     turned_away = rejected["identified_requests"]
     hot = headroom["hot_minutes"]
     words = WINDOW_WORDS[period.window]
@@ -409,6 +416,11 @@ def verdict(
         for name in REFUSED_OUTCOMES
         if totals.get(name)
     ]
+    evidence.extend(
+        {"code": name, "count": processing[name], "text": text}
+        for name, text in PROCESSING_EVIDENCE.items()
+        if processing.get(name)
+    )
     if turned_away:
         evidence.append(
             {
@@ -447,9 +459,14 @@ def verdict(
         )
     if not total:
         evidence.append({"code": "no_requests", "count": 0, "text": "No requests were counted in this period"})
-    if refused or turned_away:
-        state = "refusing"
+    if unprocessed or refused or turned_away:
+        state = "missing_events" if unprocessed else "refusing"
         sentences = []
+        if unprocessed:
+            sentences.append(
+                f"{_plural(unprocessed, 'stored batch', 'stored batches')} could not be processed "
+                f"in the last {words}, so their events are missing from the reports."
+            )
         if refused:
             sentences.append(
                 f"The receiver refused {_plural(refused, 'request', 'requests')} of {total:,} "
@@ -459,9 +476,10 @@ def verdict(
             sentences.append(f"{_plural(turned_away, 'request', 'requests')} came with a token the server refuses.")
         headline = " ".join(sentences)
         detail = (
-            "Clients retry a refused request, so this is not the same as lost data. "
-            "Missing events are not measured yet."
-        )
+            "A stored batch that failed stays in the inbox for seven days and is processed again after the next deploy. "
+            if unprocessed
+            else "Clients retry a refused request, so this is not the same as lost data. "
+        ) + "Missing events are not measured yet."
     elif hot >= HOT_MINUTES or freshness["behind"]:
         state = "near_limit"
         headline = "The receiver is close to its limit." if hot >= HOT_MINUTES else "Reports are running behind."
@@ -517,7 +535,14 @@ def build_report(window: str = DEFAULT_WINDOW, now: datetime | None = None) -> d
             "flush_interval_seconds": int(FLUSH_INTERVAL_SECONDS),
             "retention_days": RETENTION_DAYS,
         },
-        "verdict": verdict(period, totals, headroom, freshness, coverage["rejected"]),
+        "verdict": verdict(
+            period,
+            totals,
+            headroom,
+            freshness,
+            coverage["rejected"],
+            repo.processing_totals(period.since, period.until),
+        ),
         "requests": {
             "total": total,
             "refused": sum(totals[name] for name in REFUSED_OUTCOMES),

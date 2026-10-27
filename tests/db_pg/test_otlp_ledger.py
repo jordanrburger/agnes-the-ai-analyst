@@ -114,6 +114,37 @@ def test_every_answer_is_counted_and_the_report_agrees(env, telemetry_token, mon
     assert "verdict: refusing" in text and "requests: 9" in text and "busy 1" in text
 
 
+def test_a_stored_batch_counts_as_one_request_and_a_failed_one_as_missing_events(env, telemetry_token, monkeypatch):
+    from app import switches
+    from app.worker import otlp_inbox_drain
+    from src.session_telemetry import inbox
+
+    client, admin_token, engine = env
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: name in ("otlp_store_first", "telemetry_health") or real(name)
+    )
+    monkeypatch.setattr(inbox, "_FULL_CHECK_SECONDS", 0)
+    signal, body = next(b for b in batches("codex_basic") if b[0] == "logs")
+    assert _post(client, signal, body, telemetry_token).status_code == 200
+    assert _post(client, "logs", b"\xff\x00junk", telemetry_token).status_code == 200
+    assert otlp_inbox_drain.drain_once() == 2
+
+    assert ledger.flush() is True
+    assert _rows(engine) == {
+        ("logs", "accepted"): 2,
+        ("logs", "processed"): 1,
+        ("logs", "processing_undecodable"): 1,
+    }
+    admin = {"Authorization": f"Bearer {admin_token}"}
+    report = client.get("/api/admin/telemetry/health?window=1h", headers=admin).json()
+    assert report["requests"]["total"] == 2 and report["requests"]["refused"] == 0
+    assert {o["outcome"]: o["requests"] for o in report["requests"]["by_outcome"]} == {"accepted": 2}
+    assert sum(sum(point["outcomes"].values()) for point in report["series"]) == 2
+    assert report["headroom"]["requests_per_minute"]["peak"] <= 2
+    assert report["verdict"]["state"] == "missing_events"
+    assert [(e["code"], e["count"]) for e in report["verdict"]["evidence"]] == [("processing_undecodable", 1)]
+
 def test_a_failed_flush_keeps_the_counts_and_never_reaches_the_request(env, telemetry_token, monkeypatch):
     from src import repositories
 

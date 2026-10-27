@@ -62,7 +62,7 @@ def _drain_row(repo: Any, row: Any) -> None:
     version = app_version()
     if row.attempts > MAX_ATTEMPTS:
         repo.fail(row, reason="abandoned", error="claimed repeatedly without being finished", version=version)
-        record_outcome(row.signal, "failed")
+        record_outcome(row.signal, "processing_failed")
         return
     if not repo.renew(row, LEASE_SECONDS):
         return
@@ -75,12 +75,12 @@ def _drain_row(repo: Any, row: Any) -> None:
     except inbox.UnknownOwner:
         logger.warning("otlp inbox: row %s belongs to an account that no longer exists; dropped", row.id)
         repo.discard(row)
-        record_outcome(row.signal, "failed")
+        record_outcome(row.signal, "processing_failed")
         return
     except UndecodableBatch as exc:
         logger.warning("otlp inbox: row %s cannot be decoded (%s); kept as failed", row.id, exc)
         repo.fail(row, reason="undecodable", error=str(exc), version=version)
-        record_outcome(row.signal, "undecodable")
+        record_outcome(row.signal, "processing_undecodable")
         return
     except Exception as exc:  # noqa: BLE001
         transient = inbox.is_transient(exc)
@@ -88,7 +88,7 @@ def _drain_row(repo: Any, row: Any) -> None:
         if row.attempts >= MAX_ATTEMPTS:
             logger.warning("otlp inbox: row %s failed after %d attempts: %s", row.id, row.attempts, message)
             repo.fail(row, reason="unavailable" if transient else "error", error=message, version=version)
-            record_outcome(row.signal, "failed")
+            record_outcome(row.signal, "processing_failed")
         else:
             logger.warning("otlp inbox: row %s attempt %d failed, retrying: %s", row.id, row.attempts, message)
             repo.release(row, error=message, retry_in_seconds=backoff_seconds(row.attempts))
