@@ -2198,7 +2198,8 @@ async def acknowledge_agent_run(
             by_user_id=str(principal.user["id"]),
         )
     acknowledged = _load_own_run(principal.agent, run_id)
-    return _serialize_run(acknowledged, await _conversation_links(principal.user, [acknowledged]))
+    serialized = _serialize_run(acknowledged, await _conversation_links(principal.user, [acknowledged]))
+    return _withhold_content(serialized) if _workflow_content_blocked(acknowledged, principal.user) else serialized
 
 
 class ScheduleRunOut(BaseModel):
@@ -2455,6 +2456,8 @@ async def record_agent_run_outcome(
     if agent.get("owner_user_id") != principal.user["id"]:
         raise HTTPException(status_code=403, detail={"code": "agent_outcome_owner_only"})
     run = _load_own_run(agent, run_id)
+    if _workflow_content_blocked(run, principal.user):
+        raise HTTPException(status_code=403, detail={"code": "workflow_run_forbidden"})
 
     # The run is part of the identity: two runs of one session can share a
     # turn, and one run's `pr_closed` must never overwrite another's.
@@ -2575,7 +2578,13 @@ async def list_recent_agent_runs(
         lambda: agent_runs_repo().list_recent_for_owner(user["id"], since=moment, limit=limit)
     )
     links = await _conversation_links(user, rows)
-    return {"since": moment.isoformat(), "data": [_serialize_run(r, links) for r in rows]}
+    return {
+        "since": moment.isoformat(),
+        "data": [
+            _withhold_content(_serialize_run(r, links)) if _workflow_content_blocked(r, user) else _serialize_run(r, links)
+            for r in rows
+        ],
+    }
 
 
 class AttentionAcknowledgeRequest(BaseModel):
