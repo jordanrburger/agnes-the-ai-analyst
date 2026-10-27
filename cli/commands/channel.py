@@ -27,8 +27,17 @@ _SECTION_THREADS = "Threads & messages"
 member_app = typer.Typer(help="Manage the members of a channel.")
 thread_app = typer.Typer(help="Manage the threads of a channel.")
 admin_channel_app = typer.Typer(help="Every channel on the instance (admin)")
+context_app = typer.Typer(
+    help=(
+        "Contributed context of a channel in `contributed` mode: what members brought (data, read-only tools of "
+        "their connections, skills, files, notes, instructions), each used as the member who brought it. "
+        "`list`, `read` and `call` are for the channel's agent inside a channel turn; `show`, `add` and "
+        "`withdraw` are for members."
+    )
+)
 channel_app.add_typer(member_app, name="member", rich_help_panel=_SECTION_MEMBERS)
 channel_app.add_typer(thread_app, name="thread", rich_help_panel=_SECTION_THREADS)
+channel_app.add_typer(context_app, name="context", rich_help_panel=_SECTION_SCOPE)
 
 
 def _show(as_json: bool, call, render) -> None:
@@ -584,4 +593,130 @@ def admin_channel_delete(
         as_json,
         lambda: api_delete(f"/api/admin/chat-channels/{encode_segment(channel_id)}"),
         lambda body: f"Deleted {channel_id}.",
+    )
+
+
+@context_app.command("list")
+def context_list(as_json: bool = typer.Option(False, "--json")) -> None:
+    """In a channel turn: what the members contributed and the agent may use now, with who brought each, and what stopped working and why."""
+
+    def render(body: dict) -> None:
+        for row in body.get("data") or []:
+            typer.echo(f"{row['id']}  {row['kind']:<14}  {row['title']}  (from {row['contributed_by']})")
+            for tool in row.get("tools") or []:
+                typer.echo(f"    tool {tool['name']}: {tool.get('description') or ''}")
+            for table in row.get("tables") or []:
+                typer.echo(f"    table {table}")
+            for collection in row.get("collections") or []:
+                typer.echo(f"    collection {collection}")
+        for row in body.get("unusable") or []:
+            typer.echo(
+                f"{row['id']}  {row['kind']:<14}  {row['title']}  (from {row['contributed_by']}) unusable: {row['reason']}"
+            )
+        typer.echo("source: server")
+
+    _show(as_json, lambda: api_get_json("/api/v1/channel-seat/context"), render)
+
+
+@context_app.command("read")
+def context_read(
+    contribution_id: str = typer.Argument(..., help="Contribution id from `agnes channel context list`"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """In a channel turn: read one contribution (instructions, a note, a skill, a file's text, or how to use a data item or a connection), headed by who brought it."""
+    _show(
+        as_json,
+        lambda: api_get_json(f"/api/v1/channel-seat/context/{encode_segment(contribution_id)}"),
+        lambda body: typer.echo(body.get("text") or ""),
+    )
+
+
+@context_app.command("call")
+def context_call(
+    contribution_id: str = typer.Argument(..., help="Contribution id of a contributed connection"),
+    tool: str = typer.Argument(..., help="Tool name as listed by `agnes channel context list`"),
+    args: str = typer.Option("{}", "--args", help="Tool arguments as a JSON object"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """In a channel turn: call one read-only tool of a contributed connection, as the member who brought it."""
+    try:
+        arguments = json.loads(args)
+    except ValueError as exc:
+        raise typer.BadParameter(f"--args is not JSON: {exc}") from exc
+    if not isinstance(arguments, dict):
+        raise typer.BadParameter("--args must be a JSON object")
+    _show(
+        as_json,
+        lambda: api_post_json(
+            f"/api/v1/channel-seat/context/{encode_segment(contribution_id)}/call",
+            {"tool": tool, "arguments": arguments},
+        ),
+        lambda body: typer.echo(body.get("text") or ""),
+    )
+
+
+@context_app.command("show")
+def context_show(
+    channel_id: str = typer.Argument(..., help="Channel id"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """A member's view of the channel's contributed context: every contribution with who brought it, whether it works now, and the policy."""
+
+    def render(body: dict) -> None:
+        policy = body.get("policy") or {}
+        kinds = ", ".join(body.get("accepted_kinds") or [])
+        typer.echo(
+            f"accepts: {kinds}; contributors: {policy.get('contributors')}; approval: {policy.get('approval_required')}"
+        )
+        for row in body.get("contributions") or []:
+            state = "usable" if row.get("usable") else f"{row.get('status')}: {row.get('unusable_reason')}"
+            typer.echo(
+                f"{row['id']}  {row['kind']:<14}  {row['title']}  (from {row['contributed_by_name']})  {state}  uses {row.get('uses', 0)}"
+            )
+        typer.echo("source: server")
+
+    _show(as_json, lambda: api_get_json(f"/api/v1/chat-channels/{encode_segment(channel_id)}/context"), render)
+
+
+@context_app.command("add")
+def context_add(
+    channel_id: str = typer.Argument(..., help="Channel id"),
+    kind: str = typer.Option(
+        ...,
+        "--kind",
+        help="mcp_connection, skill, plugin, data_package, table, collection, file, memory_note or instructions",
+    ),
+    ref: str | None = typer.Option(None, "--ref", help="Id of the item (not for instructions)"),
+    title: str | None = typer.Option(None, "--title"),
+    body_file: Path | None = typer.Option(None, "--body-file", help="Instructions text from a file"),
+    tools: list[str] | None = typer.Option(
+        None, "--tool", help="A tool of the connection to share (repeat); default every read-only tool"
+    ),
+    consent: bool = typer.Option(False, "--consent", help="Agree that any member can make the agent use this as you"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Bring one of your own items into a contributed channel. It runs as you whenever any member makes the agent use it; `--consent` is required."""
+    payload: dict[str, Any] = {"kind": kind, "ref_id": ref, "title": title, "tools": tools or None, "consent": consent}
+    if body_file is not None:
+        payload["body"] = body_file.read_text(encoding="utf-8")
+    _mutate(
+        as_json,
+        lambda: api_post_json(f"/api/v1/chat-channels/{encode_segment(channel_id)}/contributions", payload),
+        lambda body: f"{body.get('id')}: {body.get('kind')} «{body.get('title')}» {body.get('status')}",
+    )
+
+
+@context_app.command("withdraw")
+def context_withdraw(
+    channel_id: str = typer.Argument(..., help="Channel id"),
+    contribution_id: str = typer.Argument(..., help="Contribution id"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Withdraw your contribution, or remove someone's as an owner or manager. It stops at the agent's next use."""
+    _mutate(
+        as_json,
+        lambda: api_delete(
+            f"/api/v1/chat-channels/{encode_segment(channel_id)}/contributions/{encode_segment(contribution_id)}"
+        ),
+        lambda _body: f"{contribution_id} withdrawn.",
     )
