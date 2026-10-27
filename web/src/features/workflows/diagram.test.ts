@@ -34,7 +34,7 @@ describe('diagramModel', () => {
     const labelled = g.edges.find(
       (e) => e.from === g.byTitle('Decide?').id && e.label !== 'otherwise',
     )!
-    expect(labelled.label).toBe('If problem from Read is yes')
+    expect(labelled.label).toBe('Read: problem')
     expect(labelled.title).toBe('$read.output.problem == true')
   })
 

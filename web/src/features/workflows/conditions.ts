@@ -5,7 +5,7 @@ export interface ConditionText {
   exact: string
 }
 
-export const CONDITION_FALLBACK = 'the condition is met'
+export const CONDITION_FALLBACK = 'The condition is met'
 
 type Literal = string | number | boolean | null
 
@@ -112,19 +112,31 @@ function parse(tokens: Token[]): Node | null {
   return tree && at === tokens.length ? tree : null
 }
 
-function field(root: string, path: string[]): string {
-  if (root === 'bindings') return humanize(path[0] ?? root).toLowerCase()
-  const parts = path[0] === 'output' ? path.slice(1) : path
-  const name = parts.map((p) => humanize(p).toLowerCase()).join(' ')
-  const source = root === 'run' ? 'this run' : humanize(root)
-  return name ? `${name} from ${source}` : `the result of ${source}`
+interface Ref {
+  root: string
+  path: string[]
+}
+
+function source(ref: Ref): string {
+  return ref.root === 'bindings' || ref.root === 'run' ? 'Input' : humanize(ref.root)
+}
+
+function name(ref: Ref): string {
+  const raw =
+    ref.root === 'bindings'
+      ? ref.path.slice(0, 1)
+      : ref.path[0] === 'output'
+        ? ref.path.slice(1)
+        : ref.path
+  const text = raw.map((p) => humanize(p).toLowerCase()).join(' ')
+  return text || 'result'
 }
 
 function value(literal: Literal): string {
   if (literal === true) return 'yes'
   if (literal === false) return 'no'
   if (literal === null) return 'empty'
-  return typeof literal === 'number' ? String(literal) : `“${literal}”`
+  return String(literal)
 }
 
 const WORDS: Record<string, string> = {
@@ -136,29 +148,46 @@ const WORDS: Record<string, string> = {
   '>=': 'is at least',
 }
 
+function about(ref: Ref, phrase: string): string {
+  return `${source(ref)}: ${phrase}`
+}
+
+function operandText(node: Node): string {
+  if (node.kind === 'ref') return `${source(node)} ${name(node)}`
+  if (node.kind === 'lit') return value(node.value)
+  return render(node, true)
+}
+
+function present(ref: Ref, yes: boolean): string {
+  return about(ref, yes ? name(ref) : `no ${name(ref)}`)
+}
+
+function compare(node: Extract<Node, { kind: 'compare' }>): string {
+  const { left, right, op } = node
+  if (left.kind === 'ref' && right.kind === 'lit') {
+    const same = op === '=='
+    if (typeof right.value === 'boolean' && (op === '==' || op === '!='))
+      return present(left, same === right.value)
+    if (right.value === null && (op === '==' || op === '!=')) {
+      return about(left, same ? `no ${name(left)}` : `has ${name(left)}`)
+    }
+    return about(left, `${name(left)} ${WORDS[op]} ${value(right.value)}`)
+  }
+  return `${operandText(left)} ${WORDS[op]} ${operandText(right)}`
+}
+
 function render(node: Node, nested: boolean): string {
   switch (node.kind) {
     case 'ref':
-      return `${field(node.root, node.path)} is set`
+      return present(node, true)
     case 'lit':
       return value(node.value)
-    case 'not': {
-      const inner = node.operand
-      if (inner.kind === 'ref') return `${field(inner.root, inner.path)} is not set`
-      return `not (${render(inner, false)})`
-    }
-    case 'compare': {
-      const left =
-        node.left.kind === 'ref' ? field(node.left.root, node.left.path) : render(node.left, true)
-      const empty = node.right.kind === 'lit' && node.right.value === null
-      if (empty && (node.op === '==' || node.op === '!='))
-        return `${left} ${node.op === '==' ? 'is' : 'is not'} empty`
-      const right =
-        node.right.kind === 'ref'
-          ? field(node.right.root, node.right.path)
-          : render(node.right, true)
-      return `${left} ${WORDS[node.op]} ${right}`
-    }
+    case 'not':
+      return node.operand.kind === 'ref'
+        ? present(node.operand, false)
+        : `not (${render(node.operand, false)})`
+    case 'compare':
+      return compare(node)
     case 'logic': {
       const joined = `${render(node.left, true)} ${node.op} ${render(node.right, true)}`
       return nested ? `(${joined})` : joined

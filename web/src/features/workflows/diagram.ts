@@ -121,7 +121,7 @@ export function diagramModel(definition: Definition): DiagramModel {
             exits.push(
               ...walk(
                 items(entry.do),
-                [{ id: decision, label: clip(`If ${said.text}`, WHEN_MAX), title: said.exact }],
+                [{ id: decision, label: clip(said.text, WHEN_MAX), title: said.exact }],
                 parent,
                 path,
               ),
