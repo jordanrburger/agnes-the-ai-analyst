@@ -1288,7 +1288,7 @@ One saved, immutable form of a Workflow's definition, identified by its digest. 
 _Avoid_: Revision, draft, release
 
 **Workflow Activation**:
-The owner's confirmation that one Workflow Version may run with their rights. It pins the version and everything it depends on, and it stops being valid when the authority behind it changes. _(not built yet)_
+The owner's confirmation that one Workflow Version may run with their rights. It pins the version and everything it depends on, and it stops being valid when the authority behind it changes, so it is made again after a consent changes or the workflow is handed over.
 _Avoid_: Publish, deploy, enable
 
 **Workflow Run**:
@@ -1308,7 +1308,7 @@ The deterministic check of a Workflow definition before it is saved: its structu
 _Avoid_: Lint, preflight
 
 **Readiness Check**:
-The check, without a model, that everything an activated Workflow depends on exists and may be used: agents, connections, consents, channels and permissions. _(not built yet)_
+The check, without a model, that everything an activated Workflow depends on exists and may be used: agents, connections, consents, channels and permissions. It must be green, and every disclosure acknowledged, before the owner can activate.
 _Avoid_: Health check, preflight
 
 **Test Run**:
@@ -1320,12 +1320,16 @@ A decision by a named person, or by an approver agent, on the exact content of o
 _Avoid_: Sign-off, confirmation
 
 **Workflow Consent**:
-Permission a person gives one Workflow to use their own connection for named operations and outputs. It is visible on the Workflow, expires and can be revoked by the person who gave it. _(not built yet)_
+Permission a person gives one Workflow to use their own connection for named operations and outputs. It is visible on the Workflow, expires and can be revoked by the person who gave it, and it ends at a handover unless succession was allowed.
 _Avoid_: Delegation, grant, impersonation
 
 **Workflow Deputy**:
-A person the owner names, optionally until a date, to look after the Workflow's runs while the owner is away. A deputy never activates, never changes consents and never runs it under their own accounts. _(not built yet)_
+A person the owner names, optionally until a date, to look after the Workflow's runs while the owner is away. A deputy never activates, never changes consents and never runs it under their own accounts; each thing a deputy does is recorded under their name and the owner is told.
 _Avoid_: Delegate, substitute, backup owner
+
+**Workflow Handover**:
+The owner giving a Workflow to another person. It is paused, its authority moves on, approvals waiting are cancelled, consents that do not allow succession end and deputies are removed; the new owner activates it again.
+_Avoid_: Transfer, reassignment
 
 **Workflow Watcher**:
 A person's agent that explains failures of the Workflows they own or look after and proposes fixes as new Workflow Versions; it never activates or approves anything. _(not built yet)_

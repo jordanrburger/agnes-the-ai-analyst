@@ -322,6 +322,18 @@ class WorkflowAuthorityPgRepository:
             total += int(result.rowcount or 0)
         return total
 
+    @staticmethod
+    def require_active_deputy_in(conn: Connection, artifact_id: str, user_id: str) -> None:
+        held = conn.execute(
+            sa.text(
+                "SELECT 1 FROM workflow_deputies WHERE artifact_id = :a AND deputy_user_id = :d "
+                "AND ends_at > clock_timestamp()"
+            ),
+            {"a": artifact_id, "d": user_id},
+        ).first()
+        if held is None:
+            raise NotEligible("the deputy grant ended")
+
     def actor_role_in(self, conn: Connection, artifact_id: str, actor_user_id: str) -> str:
         owner = conn.execute(
             sa.text("SELECT owner_user_id FROM workflows WHERE artifact_id = :a"), {"a": artifact_id}

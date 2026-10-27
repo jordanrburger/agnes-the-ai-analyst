@@ -195,9 +195,33 @@ Two transaction-scoped advisory locks decide every ordering question; row locks 
 
 An operation that needs both takes the workflow lock first and the root-run lock second. After its lock an operation may take row locks freely: a claim shares the workflow rows of its parent chain so a pause or an epoch bump either happens before it or waits for it, and it consumes only the approvals named for the invocation being claimed, in sorted id order. Expiry processes one root per transaction in sorted order. Reads take no locks.
 
+## Authority: readiness, activation, consents, deputies, handover
+
+| Surface | What it does |
+|---|---|
+| `GET /api/workflows/{id}/readiness`, `agnes workflow readiness`, `workflow_readiness` | The readiness check (owner, deputies; an agent only inside its intersection and without live probes) |
+| `POST .../activate`, `agnes workflow activate`, `workflow_activate` | Activates a version (the owner, as a person with their own session or token; never a chat or agent credential) |
+| `POST .../deactivate`, `POST .../pause`, `POST .../resume` | Retire the activation; pause; resume (owner, or a deputy for pauses the owner or a failure limit set) |
+| `GET`/`POST .../consents`, `DELETE .../consents/{id}` | List, lend your own connection, withdraw |
+| `GET .../deputies`, `PUT`/`DELETE .../deputies/{user}` | Name a deputy until an end date, end the grant, read what deputies did |
+| `POST .../handover` | The owner hands the workflow to another person |
+
+Deactivating, pausing and withdrawing a consent only reduce authority and keep working while the switch is off; everything else answers `404 feature_disabled`.
+
+**Readiness check.** No model is called. Local checks: the definition validates again and still has its digest, no action contract drifted, the owner is active and the workflow not paused, `budget.usd` is set, bindings resolve (people exist, artifacts are changeable, connections available), agents exist and are ready, step profiles can be enforced (a per-step `egress_allow`, an unmapped sandbox template or `network: none` while sandboxes have open internet are red), every consent the definition asks for is given and covers the operations, outputs and destinations, nested workflows are active at their pinned digest and ready, and every disclosure pair is either acknowledged by the owner or, if unsupported, blocked. A connection a consenter lends is not required of the owner. Live checks: one per connection with an 8 second timeout, four at a time, twelve connections and 20 seconds in all; a healthy observation under 15 minutes old of a shared source is reused, a per-user source is always probed. A probe that did not answer is `unknown` and, like `red`, blocks activation. The duration is logged and returned.
+
+**Disclosure.** An acknowledgement id (`pair_id`) hashes the resolved source and destination values (project, channel), so changing either invalidates the owner's earlier acknowledgement.
+
+**Activation.** Owner only. The epoch and the current activation are read before the checks and compared when the activation is written, so a consent granted or withdrawn, a handover or another activation in between fails the call with `409`. The record pins action contract fingerprints, agent ids, consents and nested activations, and a snapshot per agent step (agent configuration digest and composed profile).
+
+**`authorize_operation`** is called right before each claim. It binds one credential subject (the owner, or the consenter when the activation pins a consent for that connection) and intersects that subject's current rights, the consent scope, the activation and the agent limits. The caller cannot choose the operation or connection: they come from the contract, and the step must declare the contract (an agent step only its read tools). The returned `claim_guard` passed to `claim_attempt` re-checks consent liveness (`clock_timestamp()`), the subject's account and the connection inside the claim transaction.
+
+**Consents.** Granted by the person for their own connection, only for what the definition asks; a narrower scope is accepted. Granting and withdrawing move the authority epoch, so an active workflow has to be activated again; withdrawing pauses it.
+
+**Deputies.** Owner-managed, end date required (at most 366 days). A deputy may view, pause, resume, rerun a failed run, resolve an unknown outcome and answer approvals routed to the owner. Each operation is stored with the deputy's identity in the same transaction as the change and the owner is notified (`owner_notified_at` is set only when delivery worked). The deputy grant and the owner are re-checked under the workflow lock.
+
+**Handover.** In one transaction: ownership moves, the workflow is paused, the epoch moves, pending approvals are cancelled, consents that do not allow succession lapse and deputies are removed. Root-run locks are taken after the workflow lock and before the workflow row is updated, so a concurrent claim cannot deadlock with it.
+
 ## Not built yet
 
-Activation and the readiness check, runs and test runs, the engine, approvals
-and their surfaces, consent and deputy management, the workflow watcher, the web
-pages and the designer agent's skill. They land one release at a time behind the
-same switch.
+Runs and test runs, the engine, approvals and their surfaces, the workflow watcher, the web pages and the designer agent's skill. They land one release at a time behind the same switch.

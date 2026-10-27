@@ -1111,6 +1111,7 @@ Registration, introspection and grants of upstream MCP servers, member access, p
   - → `appState` App state — mcp_sources, tool_registry, tool grants and source status [SQL]
 - Used by:
   - ← `apiAgentAuthority` Agent authority and runs — MCP passthrough and tool policy for agent sessions [in-process]
+  - ← `apiWorkflows` Workflows API — Reads whether a connection is enabled, granted and connected, and probes it before activation [in-process]
   - ← `cliMcp` Stdio MCP server — Passthrough tools and the caller's own source credentials [HTTPS]
   - ← `cliAdminData` Admin commands for data, access and the instance — MCP sources and tool grants [HTTPS]
   - ← `spaAdminData` Admin pages for data, sources, agents and tokens — MCP sources and tool grants [HTTPS]
@@ -1173,6 +1174,8 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
   - → `apiArtifactsService` Artifacts service — Creates the workflow Artifact and its versions; the version row is written in the publish transaction [in-process]
   - → `appState` App state — Workflow definitions, activations, runs, approvals and receipts [SQL]
   - → `apiAccess` Access gates — Artifact level checks: Reader to show, Editor to save a version [in-process]
+  - → `apiNotify` Notifications and operator mirrors — Tells owners, deputies and new owners about consents, deputy actions and handovers [in-process]
+  - → `apiMcpSources` MCP sources — Reads whether a connection is enabled, granted and connected, and probes it before activation [in-process]
 - Used by:
   - ← `apiArtifactsService` Artifacts service — Pauses a trashed workflow and refuses to delete or purge what an activation pins [in-process]
 
@@ -1706,6 +1709,7 @@ publish_notification stores an inbox row and publishes on notify:{user}, which t
   - → `apiConfig` Runtime configuration, switches and secrets — Support intake URL, secret and cutover settings [in-process]
 - Used by:
   - ← `apiDecisions` Company decisions API — Confirmation requests, rejections, retirements, routed and drafted decision requests and their outcomes [in-process]
+  - ← `apiWorkflows` Workflows API — Tells owners, deputies and new owners about consents, deputy actions and handovers [in-process]
   - ← `apiArtifactsService` Artifacts service — Mention and decision notifications [in-process]
   - ← `apiArtifactsSharing` Artifacts sharing — Grantee, access-request and mention notifications [in-process]
   - ← `apiMarketplaceApi` Marketplace and Store API — Review verdict and verification notices to submitters and authors [in-process]

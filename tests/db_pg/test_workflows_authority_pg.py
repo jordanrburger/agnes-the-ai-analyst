@@ -674,7 +674,7 @@ def _pending_approval(run: dict) -> dict:
     return {"invocation": invocation, "approval": approval}
 
 
-def test_a_chat_scope_credential_cannot_activate_or_consent(api):
+def test_a_chat_scope_credential_cannot_activate_or_consent(api, switch):
     from app.auth.jwt import create_access_token
 
     c = api.client

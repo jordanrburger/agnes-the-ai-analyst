@@ -501,7 +501,7 @@ def test_a_step_retries_as_attempts_a_deputy_event_notifies_the_owner_and_a_run_
         workflows.read_seed_outputs(user={"id": THIRD}, run_id=seeded["id"])
     assert workflows.read_seed_outputs(user={"id": OWNER}, run_id=source["id"]) == {}
 
-    with patch("app.notifications.publish_notification") as publish:
+    with patch("src.workflows.notify.deliver", return_value=True) as publish:
         event = record_deputy_operation(artifact_id=saved["artifact_id"], deputy_user_id=OTHER, action="pause")
     assert publish.call_args.args[0] == OWNER
     assert workflow_authority_repo().deputy_events(saved["artifact_id"])[0]["id"] == event
