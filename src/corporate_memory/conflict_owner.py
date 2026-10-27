@@ -107,6 +107,13 @@ def owns_all(user_id: str, domain_sets: Sequence[Sequence[str]]) -> bool:
     return all(set(ds) <= granted for ds in domain_sets)
 
 
+def owns_conflict(user_id: str, proposal: dict[str, Any]) -> bool:
+    named = contradicted_item_ids(proposal)
+    domains = item_domains(named)
+    proposed = _ids((proposal.get("payload") or {}).get("domain_ids"))
+    return owns_all(user_id, [*(domains.get(i, []) for i in named), proposed])
+
+
 def item_domains(item_ids: Sequence[str], *, conn: Connection | None = None) -> dict[str, list[str]]:
     from src.repositories import memory_items_repo
 

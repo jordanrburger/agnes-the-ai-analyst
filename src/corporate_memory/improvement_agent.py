@@ -16,6 +16,7 @@ from src.corporate_memory.conflict_owner import (
     authored_by,
     conflict_owner,
     is_conflict,
+    owns_conflict,
     statement_author,
 )
 from src.corporate_memory.improvement_decision import (
@@ -183,6 +184,12 @@ def _report_fallback(decision: Decision, signal: dict, index: CandidateIndex) ->
     return replace(decision, statement=within_ceiling(context))
 
 
+def _reported_item(signal: dict) -> str | None:
+    if signal.get("source") != ITEM_REPORT_SOURCE:
+        return None
+    return str(signal.get("thread_id") or "")
+
+
 def _subject_id(signal: dict) -> str:
     return f"{signal.get('source')}/{signal.get('thread_id')}#{signal.get('signal_ordinal')}"
 
@@ -328,11 +335,14 @@ class _Run:
         else:
             self.stats["held_findings"] += 1
 
-    def _about_the_reported_item(self, proposal_id: str, signal: dict) -> bool:
-        if signal.get("source") != ITEM_REPORT_SOURCE:
-            return True
+    def _withholds_owner_path(self, proposal_id: str, signal: dict) -> bool:
         proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
-        return bool(proposal.get("target_id")) and str(proposal.get("target_id")) == str(signal.get("thread_id"))
+        if not is_conflict(proposal):
+            return False
+        author = authored_by(signal, (proposal.get("payload") or {}).get("statement"))
+        if author is None or author["user_id"] == statement_author(proposal):
+            return False
+        return owns_conflict(author["user_id"], proposal)
 
     def _is_fix_gap(self, proposal_id: str) -> bool:
         proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
@@ -378,14 +388,16 @@ class _Run:
             return None
         if belongs_to_semantic_layer(signal, self.semantic_coverage):
             return self._semantic_layer_gap(signal, handled, key)
-        existing = self.proposals.open_proposal_with_statement(norm, target_kind=_target_kind(signal), reader=MemoryReader.organisation())
+        existing = self.proposals.open_proposal_with_statement(
+            norm, target_kind=_target_kind(signal), target_id=_reported_item(signal), reader=MemoryReader.organisation()
+        )
         if (
             existing is not None
             and signal.get("signal_kind") == SOURCE_GAP
             and not (self._states_a_rule(existing) or self._is_fix_gap(existing))
         ):
             existing = None
-        if existing is not None and not self._about_the_reported_item(existing, signal):
+        if existing is not None and self._withholds_owner_path(existing, signal):
             existing = None
         if existing is not None and self._attach(existing, signal):
             handled.add(key)
@@ -444,7 +456,6 @@ class _Run:
             return False
         domain_ids = set(_domain_ids(decision, signal))
         scope = _proposed_scope(decision)
-        authored = authored_by(signal, decision.statement) is not None
         organisation = MemoryReader.organisation()
         for proposal_id in self.proposals.open_conflicts_on(
             decision.target_id, normalise(decision.statement), reader=organisation
@@ -457,7 +468,7 @@ class _Run:
                 or payload.get("admin_only") is True
                 or payload.get("approved_upstream")
                 or not set(decision.conflict_item_ids) <= set(payload.get("conflict_item_ids") or [])
-                or (authored and statement_author(proposal) is None)
+                or self._withholds_owner_path(proposal_id, signal)
             ):
                 continue
             if self._attach(proposal_id, signal):

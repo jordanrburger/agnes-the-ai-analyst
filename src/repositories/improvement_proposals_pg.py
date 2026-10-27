@@ -559,7 +559,12 @@ class ImprovementProposalsPgRepository:
             return {normalise_statement(row[0]) for row in conn.execute(stmt)}
 
     def open_proposal_with_statement(
-        self, statement_norm: str, *, target_kind: str = TARGET_KIND_MEMORY, reader: MemoryReader
+        self,
+        statement_norm: str,
+        *,
+        target_kind: str = TARGET_KIND_MEMORY,
+        target_id: str | None = None,
+        reader: MemoryReader,
     ) -> str | None:
         reader.require_organisation()
         evidence, proposals = self._evidence, self._proposals
@@ -576,6 +581,8 @@ class ImprovementProposalsPgRepository:
             .order_by(proposals.c.created_at, proposals.c.id)
             .limit(1)
         )
+        if target_id is not None:
+            stmt = stmt.where(proposals.c.target_id == target_id)
         with self._engine.connect() as conn:
             return conn.execute(stmt).scalar()
 

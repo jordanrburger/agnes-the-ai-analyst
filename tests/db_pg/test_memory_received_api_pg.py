@@ -153,6 +153,27 @@ def test_an_owner_report_is_their_own_words_and_a_same_correction_joins_its_prop
     assert statement_author(full) == "fin1"
 
 
+def test_a_decision_owner_report_never_joins_a_correction_someone_else_wrote(world):
+    from src.corporate_memory.conflict_owner import statement_author
+    from src.corporate_memory.improvement_agent import run_improvement
+    from src.repositories import improvement_proposals_repo, resource_grants_repo
+
+    resource_grants_repo().create(world.groups["Finance"], "decision_domain", "md_company", assigned_by="admin1")
+    item_id = world.approve("The returns window is thirty days.", domains=["md_company"], title="returns window")
+    url = f"/api/memory/received/{item_id}/reports"
+    for person in ("sales1", "fin1"):
+        response = world.client.post(url, json={"note": "The returns window is fourteen days."}, headers=world.headers(person))
+        assert response.status_code == 202, response.text
+        run_improvement(_ContradictTheReportedItem(item_id), deadline=time.monotonic() + 60, direct_only=True)
+
+    proposals = [
+        improvement_proposals_repo().get(p["id"], reader=MemoryReader.organisation())
+        for p in improvement_proposals_repo().list(limit=10, reader=MemoryReader.organisation())
+        if p["status"] != "applied"
+    ]
+    assert sorted(statement_author(p) for p in proposals) == ["fin1", "sales1"]
+
+
 class _UpdateWhicheverItemIsReported:
     def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
         item_id = re.search(r"existing memory item \[item ([^\]]+)\]", prompt).group(1)
@@ -185,6 +206,16 @@ def test_the_same_note_on_two_items_never_joins_one_items_proposal(world):
         p for p in improvement_proposals_repo().list(limit=10, reader=MemoryReader.organisation()) if p["status"] != "applied"
     ]
     assert sorted((p["target_id"], p["support_distinct_users"]) for p in proposals) == sorted([(first, 1), (second, 1)])
+
+    again = world.client.post(
+        f"/api/memory/received/{second}/reports", json={"note": "This is outdated."}, headers=world.headers("fin1")
+    )
+    assert again.status_code == 202, again.text
+    run_improvement(_UpdateWhicheverItemIsReported(), deadline=time.monotonic() + 60, direct_only=True)
+    proposals = [
+        p for p in improvement_proposals_repo().list(limit=10, reader=MemoryReader.organisation()) if p["status"] != "applied"
+    ]
+    assert sorted((p["target_id"], p["support_distinct_users"]) for p in proposals) == sorted([(first, 1), (second, 2)])
 
 
 def test_only_conversations_count_as_teaching_an_item(world):

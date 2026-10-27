@@ -247,8 +247,10 @@ A `resolve_conflict` whose target and normalised statement match an open
 conflict proposal joins it as evidence instead of opening a second proposal
 and a second decision request, when both name the same domains and scope and
 the new one names no contradicted item the open one lacks
-(`_Run._joined_conflict`). An owner's own words never join a proposal that has
-no statement author, so the owner path stays open to them.
+(`_Run._joined_conflict`). A decision owner's own words never join a conflict
+proposal whose statement someone else wrote, here or through the same-statement
+shortcut (`_Run._withholds_owner_path`): they open a proposal of their own, so
+the owner path stays open to them.
 
 Every decision also says whether its statement is a `rule` (what a later
 assistant must know or do) or a `finding` (a defect, a bug or a missing record
@@ -775,8 +777,9 @@ an owner who writes the corrected statement can settle a contradiction on the
 owner path. The item stays referenced through the thread id: the decision
 prompt names it as the item the signal reports, and the run adds it to the
 candidates the model sees when retrieval did not find it. Because the note
-alone can match a note filed against another item, a report joins an open
-proposal by statement only when that proposal targets the reported item, and a
+alone can match a note filed against another item, the same-statement
+shortcut looks for a report's match only among open proposals that target the
+reported item, and a
 fallback proposal written from a report carries the item's statement after the
 note. Two people
 filing the same note are two pieces of evidence: an item report's evidence key
