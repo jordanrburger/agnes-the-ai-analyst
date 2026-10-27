@@ -1485,6 +1485,8 @@ def test_the_next_scheduled_opportunity_follows_the_activation_and_says_why_it_w
     assert console.next_schedule(saved["artifact_id"], start + timedelta(hours=1, minutes=2))["status"] == (
         "previous_open"
     )
+    leap = jobs.next_slot("cron 0 0 29 2 *", datetime(2026, 3, 1, tzinfo=UTC), datetime(2026, 3, 2, tzinfo=UTC))
+    assert leap == datetime(2028, 2, 29, tzinfo=UTC)
     workflows_repo().pause(saved["artifact_id"], "owner_request")
     assert console.next_schedule(saved["artifact_id"]) == {"status": "paused", "next_at": None}
 

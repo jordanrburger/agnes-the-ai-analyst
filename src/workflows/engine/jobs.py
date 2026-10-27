@@ -22,6 +22,7 @@ RUN_JOB_MAX_ATTEMPTS = 25
 _INTERVAL = re.compile(r"^every (\d+)([mh])$")
 _CRON = re.compile(r"^cron ((?:\S+\s+){4}\S+)$")
 CRON_LOOKBACK_DAYS = 400
+NEXT_SLOT_SCAN_DAYS = 4 * 366 + 1
 
 
 def job_key(root_run_id: str) -> str:
@@ -105,7 +106,7 @@ def next_slot(schedule: str, activated_at: datetime, now: datetime) -> datetime 
     if fields is None:
         return None
     floor = max(now, activated_at)
-    for offset in range(CRON_LOOKBACK_DAYS):
+    for offset in range(NEXT_SLOT_SCAN_DAYS):
         day = now.date() + timedelta(days=offset)
         if not _cron_date_matches(day, fields):
             continue

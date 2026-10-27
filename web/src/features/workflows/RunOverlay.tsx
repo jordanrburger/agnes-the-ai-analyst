@@ -1,5 +1,6 @@
 import { Label, Select } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
+import { useRouterState } from '@tanstack/react-router'
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
@@ -29,6 +30,7 @@ const FlowDiagram = lazy(() =>
 )
 
 const POLL_MS = 4000
+const PICKER_RUNS = 6
 
 export function overlayStatuses(
   model: DiagramModel,
@@ -100,13 +102,22 @@ export function RunOverlayDiagram({
   const id = show.artifact_id
   const selectId = useId()
   const now = useNow()
+  const search = useRouterState({ select: (state) => state.location.search }) as Record<
+    string,
+    unknown
+  >
+  const fromUrl = typeof search.run === 'string' && search.run !== '' ? search.run : null
   const [chosen, setChosen] = useState<string | null>(null)
   const [forbidden, setForbidden] = useState<ReadonlySet<string>>(() => new Set())
   const [opened, setOpened] = useState<string | null>(null)
   const runs = useRuns(client, id, show.can_manage === true)
   const loaded = runs.data?.rows
   const rows = useMemo(() => (runs.isError ? [] : (loaded ?? [])), [runs.isError, loaded])
-  const runId = chosen ?? rows.find((row) => !forbidden.has(row.id))?.id ?? null
+  const runId =
+    chosen ??
+    (fromUrl !== null && !forbidden.has(fromUrl) ? fromUrl : null) ??
+    rows.find((row) => !forbidden.has(row.id))?.id ??
+    null
   const detail = useQuery({
     queryKey: runId ? RUN_KEY(id, runId) : ['workflows', id, 'run', 'none'],
     queryFn: () => client.run(runId as string),
@@ -118,6 +129,13 @@ export function RunOverlayDiagram({
       return data && isOpen(data.run) ? POLL_MS : false
     },
   })
+  const shown = detail.isError ? undefined : detail.data?.run
+  const pickerRows = useMemo(() => {
+    const newest = rows.slice(0, PICKER_RUNS)
+    if (!runId || !shown || shown.id !== runId || newest.some((run) => run.id === runId))
+      return newest
+    return [...newest, shown]
+  }, [rows, runId, shown])
   useEffect(() => {
     if (chosen === null && runId !== null && detail.isError && isForbidden(detail.error))
       setForbidden((seen) => (seen.has(runId) ? seen : new Set(seen).add(runId)))
@@ -149,12 +167,12 @@ export function RunOverlayDiagram({
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
-      {rows.length > 0 && (
+      {pickerRows.length > 0 && (
         <div className="tw:flex tw:flex-col tw:gap-1">
           <Label htmlFor={selectId}>Run shown</Label>
           <Select
             id={selectId}
-            items={rows.map((run) => ({
+            items={pickerRows.map((run) => ({
               value: run.id,
               label: `${modeLabel(run)} · ${dateTime(run.started_at ?? run.created_at, now)} · ${runMark(run).label}`,
             }))}
