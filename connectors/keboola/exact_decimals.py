@@ -41,9 +41,3 @@ def decimal_layout_mismatch(stored: pa.Schema, target: pa.Schema) -> list[str]:
         if pa.types.is_decimal(current) or pa.types.is_decimal(field.type):
             mismatched.append(field.name)
     return mismatched
-
-
-def has_decimal_column(schema: pa.Schema) -> bool:
-    import pyarrow as pa
-
-    return any(pa.types.is_decimal(f.type) for f in schema)

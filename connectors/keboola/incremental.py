@@ -28,7 +28,6 @@ import pyarrow.parquet as pq
 
 from connectors.keboola.exact_decimals import (
     decimal_layout_mismatch,
-    has_decimal_column,
 )
 from connectors.keboola.parquet_io import (
     apply_schema_to_table,
@@ -326,13 +325,11 @@ def extract_incremental(
     if parquet_path.exists():
         stored_schema = pq.read_schema(parquet_path)
         if pyarrow_schema is None:
-            if has_decimal_column(stored_schema):
-                raise RuntimeError(
-                    f"incremental: {table_id} is stored with exact decimal columns but its Storage schema is "
-                    f"unavailable; refusing to merge or republish without it"
-                )
-        else:
-            rebuild_columns = decimal_layout_mismatch(stored_schema, pyarrow_schema)
+            raise RuntimeError(
+                f"incremental: {table_id} has stored data but its Storage schema is unavailable; "
+                f"refusing to merge or republish without it"
+            )
+        rebuild_columns = decimal_layout_mismatch(stored_schema, pyarrow_schema)
 
     with tempfile.NamedTemporaryFile(suffix=".csv", delete=False) as tmp:
         csv_path = Path(tmp.name)

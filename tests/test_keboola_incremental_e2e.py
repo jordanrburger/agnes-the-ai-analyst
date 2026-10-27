@@ -294,6 +294,13 @@ def test_unavailable_schema_or_unreadable_footer_fails_the_table_without_publish
         _run(pq_path)
     assert pq_path.read_bytes() == before
 
+    float_path = _stored(tmp_path / "f", pa.float64(), [5.0])
+    float_before = float_path.read_bytes()
+    _wire(monkeypatch, None, "id,v\n5,9\n", 0, {}, schema_error=RuntimeError("down"))
+    with pytest.raises(RuntimeError, match="Storage schema is unavailable"):
+        _run(float_path)
+    assert float_path.read_bytes() == float_before
+
     pq_path.write_bytes(b"PAR1" + b"\x00" * 64)
     _wire(monkeypatch, DEC, "id,v\n5,9\n", 1, {"id": "object", "v": "Int64"})
     with pytest.raises(Exception):
