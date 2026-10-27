@@ -389,7 +389,7 @@ def close_run_row_on(
                           OR (CAST(outcome_json AS JSONB) -> '_agnes_step_refusal') IS NOT NULL)
                 THEN CAST(
                   (CASE
-                     WHEN jsonb_typeof(CAST(:outcome AS JSONB)) = 'object' THEN (CAST(:outcome AS JSONB) - '_agnes_step_refusal')
+                     WHEN jsonb_typeof(CAST(:outcome AS JSONB)) = 'object' THEN (CASE WHEN trigger_ref LIKE 'workflow:%' THEN CAST(:outcome AS JSONB) - '_agnes_step_refusal' ELSE CAST(:outcome AS JSONB) END)
                      ELSE jsonb_build_object('value', CAST(:outcome AS JSONB))
                    END)
                   || (CASE WHEN (CAST(outcome_json AS JSONB) -> 'external_outcome') IS NOT NULL
@@ -400,7 +400,7 @@ def close_run_row_on(
                            ELSE '{{}}'::jsonb END)
                   AS JSON)
                 WHEN jsonb_typeof(CAST(:outcome AS JSONB)) = 'object'
-                THEN CAST((CAST(:outcome AS JSONB) - '_agnes_step_refusal') AS JSON)
+                THEN CAST((CASE WHEN trigger_ref LIKE 'workflow:%' THEN CAST(:outcome AS JSONB) - '_agnes_step_refusal' ELSE CAST(:outcome AS JSONB) END) AS JSON)
                 ELSE CAST(:outcome AS JSON)
               END,
               attention_reason = COALESCE(:attention_reason, attention_reason),

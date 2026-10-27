@@ -1034,12 +1034,17 @@ class TestMergingAnOutcome:
         assert repo.latch_step_refusal("s1", {"code": "a", "tool": "t1"}) is True
         assert repo.get("run_1")["outcome_json"] == {"pr": 1, "_agnes_step_refusal": {"code": "a", "tool": "t1"}}
 
-    def test_an_answer_cannot_forge_or_block_the_step_refusal(self, repo):
-        _open(repo, "run_1", session_id="s1")
+    def test_a_step_answer_cannot_forge_or_block_the_step_refusal(self, repo):
+        _open(repo, "run_1", session_id="s1", kind="event", trigger_ref="workflow:r1")
         repo.close_run("run_1", "succeeded", outcome={"_agnes_step_refusal": {"code": "forged"}, "ok": True})
         assert repo.get("run_1")["outcome_json"] == {"ok": True}
         assert repo.latch_step_refusal("s1", {"code": "a", "tool": "t1"}) is True
         assert repo.get("run_1")["outcome_json"] == {"ok": True, "_agnes_step_refusal": {"code": "a", "tool": "t1"}}
+
+    def test_an_ordinary_run_keeps_a_field_with_that_name(self, repo):
+        _open(repo, "run_1", session_id="s1")
+        repo.close_run("run_1", "succeeded", outcome={"_agnes_step_refusal": "mine", "ok": True})
+        assert repo.get("run_1")["outcome_json"] == {"_agnes_step_refusal": "mine", "ok": True}
 
 
 class TestRunReport:
