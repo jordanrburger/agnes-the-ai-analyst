@@ -132,7 +132,7 @@ def classify_401(body: Any) -> AuthError:
       that is a bare machine code (no spaces — `_looks_like_prose` says no)
       falls back to `CredentialRejected`'s own canned message instead of
       showing the raw code as the whole explanation. An empty/non-string
-      detail falls back to `CredentialExpired`'s canned message rather than
+      detail falls back to a `CredentialExpired` naming no reason rather than
       an empty `CredentialRejected` message.
     """
     detail = _detail_of(body)
@@ -144,7 +144,7 @@ def classify_401(body: Any) -> AuthError:
         if _looks_like_prose(detail):
             return CredentialRejected(detail, body=body)
         return CredentialRejected(body=body)
-    return CredentialExpired(body=body)
+    return CredentialExpired("The server refused your credential. Run: agnes auth login", body=body)
 
 
 def emit(exc: AuthError, *, as_json: bool) -> NoReturn:
