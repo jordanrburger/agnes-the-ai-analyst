@@ -31,7 +31,7 @@ The invitation arrives in your inbox, and by Slack or Telegram where you linked 
 
 ## Guard rails
 
-Your guard rails are **one Markdown document per person and session**: plain words such as "my Linear only for issues of the platform team" or "no salary data". You can change them at any time; the change applies from the next use of your harness. They bind everyone in the session, the owner included: nobody can make the agent use your harness against them.
+Your guard rails are **one Markdown document per person and session**: plain words such as "my Linear only for issues of the platform team" or "no salary data". You can change them at any time; the change applies from the next use of your harness. They bind every use of your harness for the other members and everything the agent does in the main session: nobody can make the agent use your harness against them. In your own member session your own harness is yours, as in your own chat: no guard rails and no questions.
 
 Never put a password, token or key in your guard rails; text that looks like one is refused.
 

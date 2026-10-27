@@ -37,6 +37,9 @@ class Verdict:
     engine: str | None = None
 
 
+ENGINE_OWN_SESSION = "own_session"
+
+
 class GateRefused(cc.ContributionError):
     def __init__(self, status: int, code: str, verdict: Verdict, **detail: Any) -> None:
         super().__init__(status, code, **detail)
@@ -245,6 +248,17 @@ def _notify_lender(channel: dict, r: cc.Resolved, question: dict, asker_name: st
             logger.warning("guard rail question note failed for %s", question["id"], exc_info=True)
 
 
+def own_member_session(principal: Any, lender_id: str) -> bool:
+    from src.repositories import chat_channel_repo
+
+    actor = str(getattr(principal, "actor_user_id", "") or "")
+    thread_id = getattr(principal, "thread_id", None)
+    if not actor or actor != lender_id or not thread_id:
+        return False
+    thread = memoized(("gate_thread", thread_id), lambda: chat_channel_repo().get_thread(thread_id))
+    return bool(thread) and str(thread.get("member_session_user_id") or "") == actor
+
+
 def decide(
     r: cc.Resolved,
     *,
@@ -260,6 +274,8 @@ def decide(
     if not applies(r, channel):
         return None
     lender_id = str(r.contribution["contributed_by_user_id"])
+    if own_member_session(principal, lender_id):
+        return Verdict(DECISION_ALLOW, "Your own harness in your own member session.", engine=ENGINE_OWN_SESSION)
     asker_name, asking_message = _asking(principal)
     precedents = _precedents(channel["id"], lender_id)
     rails = _rails_document(r)
