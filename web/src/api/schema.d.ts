@@ -69315,6 +69315,8 @@ export interface components {
         };
         /** WorkflowShow */
         WorkflowShow: {
+            /** Active Activation Id */
+            active_activation_id?: string | null;
             /** Active Authority Epoch */
             active_authority_epoch?: number | null;
             /** Active Version */
@@ -136902,6 +136904,8 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                /** @description Only this workflow's approvals. */
+                artifact_id?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -137966,6 +137970,8 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                /** @description A run id: only runs older than it. */
+                before?: string | null;
             };
             header?: {
                 authorization?: string | null;
