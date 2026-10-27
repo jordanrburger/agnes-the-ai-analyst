@@ -229,7 +229,7 @@ def test_the_sweep_waits_for_the_batch_window_and_queues_one_job_per_owner(svc, 
     assert watcher.sweep(datetime.now(UTC))["owners"] == 1
     assert watcher.sweep(datetime.now(UTC))["owners"] == 0
     jobs = _rows(pg_engine, "SELECT * FROM jobs WHERE kind = 'workflow-watch'")
-    assert len(jobs) == 1 and jobs[0]["payload"] == {"owner_user_id": OWNER}
+    assert len(jobs) == 1 and json.loads(jobs[0]["payload_json"]) == {"owner_user_id": OWNER}
 
 
 def test_a_paused_personal_agent_still_gets_a_plain_notification_without_a_model_call(svc, pg_engine, model):
