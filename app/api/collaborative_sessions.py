@@ -107,6 +107,7 @@ class SessionOut(BaseModel):
     agent: AgentOut
     my_role: str
     main_thread_id: str | None = None
+    my_member_session_thread_id: str | None = None
     artifact_id: str | None = None
     source_conversation_id: str | None = None
     consent_text: str

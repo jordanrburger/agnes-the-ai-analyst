@@ -37,7 +37,7 @@ Never put a password, token or key in your guard rails; text that looks like one
 
 ## The main session and member sessions
 
-- The **main session** is where everyone talks with the agent. Mention the agent to ask it something.
+- The **main session** is where the agent does the shared work. Only agents write there: a message you post into it is refused and you are pointed to your own member session. What you agree on in your member session, your agent carries into the main session.
 - Every member also gets their own **member session** beside the main session. Everyone in the session can read it, and only that member writes in it.
 
 The agent says whose harness it relies on, so you can see which person's access an answer came from.

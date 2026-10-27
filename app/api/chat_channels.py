@@ -1365,11 +1365,27 @@ def _notify_mentioned(user: dict, channel: dict, thread: dict, stored: dict, rec
         )
 
 
+def _refuse_main_session_post(thread: dict, channel: dict, user: dict) -> None:
+    from src.chat_channels.contributions import is_collaborative
+    from src.chat_channels.member_sessions import session_threads
+
+    if not is_collaborative(channel) or thread["id"] != channel.get("main_thread_id"):
+        return
+    _main, members = session_threads(channel)
+    own = members.get(user["id"])
+    raise _error(
+        409,
+        "main_session_agents_only",
+        member_session_thread_id=own["id"] if own else None,
+    )
+
+
 def _store_message(thread_id: str, user: dict, text: str, mention_flag: bool) -> tuple[dict, dict, bool]:
     thread, channel, _member, _items = _thread_ctx(thread_id, user)
     owner_id = thread.get("member_session_user_id")
     if owner_id and owner_id != user["id"]:
         raise _error(403, "member_session_not_yours", member_user_id=owner_id)
+    _refuse_main_session_post(thread, channel, user)
     agent = agents_repo().get_by_id(channel["agent_id"]) or {}
     mentions = mention_flag or _mentions(text, agent.get("slug"))
 
@@ -1465,7 +1481,7 @@ def _admit_mention(manager: Any, thread_id: str, user: dict, channel: dict, mess
 
 @router.post("/chat-channel-threads/{thread_id}/messages", response_model=ChatChannelPostedMessageOut, status_code=201)
 async def post_message(thread_id: str, body: ChatChannelPostMessageBody, user: dict = Depends(_person)) -> dict:
-    """Post a message as the caller. A message that @mentions the channel's agent (`@<agent-slug>`, or `mention_agent`) starts one agent turn when the caller may run the agent; the answer appears as a later message of the thread once it is finished and has been checked against the current members. The message is stored whatever happens to the turn: `409 channel_thread_busy` while the agent is answering, `403 mention_requires_agent_access` for a member who may not run the agent, `409 channel_scope_not_shared` / `channel_sealed` while the channel is blocked or sealed, `429 concurrency_cap`, `503 chat_disabled` on a process that cannot run agents. Each refusal carries the stored `message`. A member session of a Collaborative Session is written only by its member: anyone else gets `403 member_session_not_yours` with `member_user_id`, and nothing is stored. `@<handle>` of another current member (their email's local part, or the full email when two members share it) is a person mention: it is stored on the message and notifies that member once, never starts an agent turn, and an @ that names a non-member or yourself stays plain text."""
+    """Post a message as the caller. A message that @mentions the channel's agent (`@<agent-slug>`, or `mention_agent`) starts one agent turn when the caller may run the agent; the answer appears as a later message of the thread once it is finished and has been checked against the current members. The message is stored whatever happens to the turn: `409 channel_thread_busy` while the agent is answering, `403 mention_requires_agent_access` for a member who may not run the agent, `409 channel_scope_not_shared` / `channel_sealed` while the channel is blocked or sealed, `429 concurrency_cap`, `503 chat_disabled` on a process that cannot run agents. Each refusal carries the stored `message`. A member session of a Collaborative Session is written only by its member: anyone else gets `403 member_session_not_yours` with `member_user_id`, and nothing is stored. The main session of a Collaborative Session is written only by agents: a person gets `409 main_session_agents_only` with `member_session_thread_id`, their own member session to write in instead, and nothing is stored. `@<handle>` of another current member (their email's local part, or the full email when two members share it) is a person mention: it is stored on the message and notifies that member once, never starts an agent turn, and an @ that names a non-member or yourself stays plain text."""
     text = body.text.strip()
     if not text:
         raise _error(422, "message_empty")

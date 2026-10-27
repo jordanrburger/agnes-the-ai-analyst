@@ -161,7 +161,8 @@ def collab_show(
         typer.echo(f"goal: {body.get('goal') or ''}")
         typer.echo(f"agent: {agent.get('name') or agent.get('slug') or agent.get('id')} ({agent.get('id')})")
         typer.echo(f"your role: {body.get('my_role') or ''}")
-        typer.echo(f"main session: {body.get('main_thread_id') or '-'}")
+        typer.echo(f"main session: {body.get('main_thread_id') or '-'} (agents only)")
+        typer.echo(f"your member session: {body.get('my_member_session_thread_id') or '-'}")
         if body.get("artifact_id"):
             typer.echo(f"artifact: {body['artifact_id']}")
         typer.echo("members:")
@@ -200,7 +201,10 @@ def _promoted(body: dict) -> str:
     lines.append(f"Agent: {agent.get('name') or agent.get('slug') or agent.get('id')}{allowed}")
     imported = body.get("imported_messages")
     count = f", starting with {imported} imported message(s)" if imported else ""
-    lines.append(f"Main session: {body.get('main_thread_id')}{count}")
+    lines.append(f"Main session: {body.get('main_thread_id')}{count} (agents only)")
+    own = body.get("my_member_session_thread_id")
+    if own:
+        lines.append(f'Your member session: {own}; write there with: agnes channel post {own} "<text>"')
     invited = [_who(inv) for inv in body.get("invitations") or [] if inv.get("status") == "pending"]
     if invited:
         lines.append(f"Invited: {', '.join(invited)}")

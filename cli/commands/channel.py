@@ -527,6 +527,14 @@ def channel_post(
     except V2ClientError as exc:
         detail = exc.body.get("detail") if isinstance(exc.body, dict) else None
         stored = detail.get("message") if isinstance(detail, dict) else None
+        if isinstance(detail, dict) and detail.get("code") == "main_session_agents_only":
+            own = detail.get("member_session_thread_id")
+            hint = f' Write in your member session instead: agnes channel post {own} "<text>"' if own else ""
+            _typed_error(
+                "main_session_agents_only",
+                f"Only agents write in the main session of a Collaborative Session.{hint}",
+                as_json=as_json,
+            )
         if as_json and isinstance(stored, dict) and detail.get("code"):
             typer.echo(json.dumps({**detail, "error": detail["code"], "message": stored}, default=str))
             raise typer.Exit(1) from exc

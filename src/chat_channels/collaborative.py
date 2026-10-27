@@ -705,6 +705,7 @@ def detail_view(
         "agent": {"id": channel["agent_id"], "slug": agent.get("slug"), "name": agent.get("name")},
         "my_role": next((m["role"] for m in members if m["user_id"] == user["id"]), "member"),
         "main_thread_id": channel.get("main_thread_id"),
+        "my_member_session_thread_id": member_threads.get(user["id"]),
         "artifact_id": channel.get("artifact_id"),
         "source_conversation_id": channel.get("source_conversation_id"),
         "consent_text": CONSENT_TEXT,
