@@ -253,3 +253,12 @@ def test_the_whole_answer_including_columns_stays_inside_the_budget():
     wide = ["c" * 1000 for _ in range(50)]
     out = data_sources.shape_query_result(_result(wide, [["x" * 5000] for _ in range(1000)]), ["orders"])
     assert len(json.dumps(out)) <= data_sources.MAX_RESULT_BYTES
+
+
+def test_columns_alone_over_the_budget_return_a_truncated_empty_answer():
+    import json
+
+    wide = [f"{i}_" + "c" * 1024 for i in range(2048)]
+    out = data_sources.shape_query_result(_result(wide, []), ["orders"])
+    assert out["truncated"] is True and out["rows"] == [] and out["columns"] == []
+    assert len(json.dumps(out)) <= data_sources.MAX_RESULT_BYTES

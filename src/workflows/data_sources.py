@@ -75,31 +75,13 @@ def identities_in_scope(sql: str) -> dict[str, str]:
     from src.repositories import table_registry_repo
 
     try:
-        ids = resolve_table_dependencies(sql)
+        ids = resolve_table_dependencies(sql, require_resolved=True)
     except UnresolvedTableDependency as exc:
         raise ActionRefused(f"the query reads {exc}, which is not a registered table", code="sql_table_unresolved")
     except (HTTPException, ValueError) as exc:
         raise ActionRefused(f"the tables of this query cannot be identified: {exc}", code="sql_table_unresolved")
     registry = table_registry_repo()
-    rows = {table_id: registry.get(table_id) for table_id in ids}
-    known = {table_id.lower() for table_id in ids}
-    known |= {str(row["name"]).lower() for row in rows.values() if row and row.get("name")}
-    for relation in _base_relations(sql):
-        if not relation.catalog and relation.schema in (None, "", "main") and relation.name.lower() not in known:
-            raise ActionRefused(
-                f"the query reads {relation.name}, which is not a registered table", code="sql_table_unresolved"
-            )
-    return {table_id: _identity(table_id, rows[table_id]) for table_id in ids}
-
-
-def _base_relations(sql: str) -> tuple[Any, ...]:
-    from src.sql_gate import Refusal, parse_sql
-    from src.sql_length import max_inspected_sql_bytes
-
-    parsed = parse_sql(sql, max_bytes=max_inspected_sql_bytes())
-    if isinstance(parsed, Refusal):
-        raise ActionRefused("the query cannot be read to find its tables", code="sql_table_unresolved")
-    return tuple(parsed.relations)
+    return {table_id: _identity(table_id, registry.get(table_id)) for table_id in ids}
 
 
 def table_identities(sql: str) -> dict[str, str]:
@@ -211,6 +193,8 @@ def shape_query_result(result: Any, table_ids: list[str]) -> dict[str, Any]:
     columns = [str(column) for column in result.columns]
     sources = [f"agnes_table:{table_id}" for table_id in sorted(table_ids)]
     size = len(json.dumps({"columns": columns, "sources": sources}, separators=(",", ":")).encode("utf-8")) + 128
+    if size > MAX_RESULT_BYTES:
+        return {"columns": [], "rows": [], "row_count": 0, "truncated": True, "sources": []}
     truncated = bool(getattr(result, "truncated", False))
     for raw in result.rows:
         if len(rows) >= MAX_ROWS:

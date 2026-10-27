@@ -4522,7 +4522,7 @@ def _dependency_reading(text: str, text_lower: str):
     return _relation_names_test(parsed), [(r.catalog, r.schema, r.name) for r in parsed.relations]
 
 
-def resolve_table_dependencies(sql: str, *, catalog=None) -> list[str]:
+def resolve_table_dependencies(sql: str, *, catalog=None, require_resolved: bool = False) -> list[str]:
     """Registry ids of every table ``sql`` reads, resolved the way execution
     resolves them — or :class:`UnresolvedTableDependency`.
 
@@ -4636,6 +4636,11 @@ def resolve_table_dependencies(sql: str, *, catalog=None) -> list[str]:
                 continue  # resolved by its path pass above
             if cat or schema not in _PLAIN_SCHEMAS:
                 raise UnresolvedTableDependency(".".join(p for p in (cat, schema, table) if p))
+            if require_resolved and schema != "information_schema" and schema != "pg_catalog":
+                known = {i.lower() for i in ids}
+                known |= {str(r.get("name") or "").lower() for r in rows if str(r.get("id") or "") in ids}
+                if table.lower() not in known:
+                    raise UnresolvedTableDependency(table)
     else:
         masked = mask_backticks(_mask_sql_for_guard(text_lower, mask_comments=True))
         for m in _THREE_PART_PATH.finditer(masked):
