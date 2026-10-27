@@ -1,13 +1,11 @@
-"""Auth commands — agnes auth login, agnes auth logout, agnes auth status,
-agnes whoami, agnes auth import-token."""
-
+import json
 import socket
 
 import httpx
 import typer
 
 from cli.auth_errors import AuthError, NotSignedIn, emit
-from cli.client import RedirectHardStop, api_patch, api_post, error_detail, error_detail_object
+from cli.client import RedirectHardStop, api_get, api_patch, api_post, error_detail, error_detail_object
 from cli.config import (
     clear_token,
     get_server_url,
@@ -606,6 +604,26 @@ def _emit_typed_error(code: str, message: str, *, as_json: bool) -> None:
         typer.echo(_json.dumps({"error": code, "message": message}))
     else:
         typer.echo(message, err=True)
+
+
+def super_admins(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
+    """Show who the super admins are: whom to ask when something needs a super admin."""
+    resp = api_get("/api/me/super-admins")
+    if resp.status_code != 200:
+        typer.echo(f"Failed: {error_detail(resp)}", err=True)
+        raise typer.Exit(1)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    if body.get("mode") != "on":
+        typer.echo("Super admin mode is off on this instance; an admin can do everything.")
+        return
+    rows = body.get("super_admins") or []
+    if not rows:
+        typer.echo("No super admins are set up.")
+    for row in rows:
+        typer.echo(f"{row['name']} <{row['email']}>" if row.get("name") else row["email"])
 
 
 @auth_app.command()

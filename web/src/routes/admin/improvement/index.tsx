@@ -5,6 +5,7 @@ import { BulkBar, IndexPage, LoadMore, SectionTabs, ViewTabs } from '../../../pa
 import { improvementApi } from '../../../features/improvement/api'
 import { BulkApproveDialog } from '../../../features/improvement/BulkApproveDialog'
 import { hasSemanticTarget } from '../../../features/improvement/bulk'
+import { withItemsInvolved } from '../../../features/improvement/conflict-columns'
 import { DecisionDialog } from '../../../features/improvement/DecisionDialog'
 import { DecisionResultDialog } from '../../../features/improvement/DecisionResultDialog'
 import { failed, PROPOSAL_NOT_OPEN } from '../../../features/improvement/decide'
@@ -19,25 +20,27 @@ import {
 } from '../../../features/improvement/proposalList'
 import { ProposalQuickActions } from '../../../features/improvement/ProposalQuickActions'
 import {
+  fiveTabsOn,
   IMPROVEMENT_PATH,
   improvementTabs,
+  isConflictFilter,
   REVIEW_GUIDE_MENU,
   topicFindingsOn,
   reviewRoles,
+  reviewStatusOn,
 } from '../../../features/improvement/paths'
 import {
+  decidedColumns,
+  decidedOrder,
   proposalTitle,
   proposalColumns,
   proposalFacets,
   PROPOSAL_VIEWS,
   type ProposalView,
+  waitingColumns,
 } from '../../../features/improvement/proposal-columns'
-import {
-  listSearch,
-  useListState,
-  viewHref,
-  type ListSearch,
-} from '../../../features/improvement/listState'
+import { waitingDisplay } from '../../../features/improvement/review-display'
+import { listSearch, useListState, viewHref } from '../../../features/improvement/listState'
 import {
   queuedProposalHref,
   type ReviewSearch,
@@ -80,7 +83,7 @@ function ReviewRoute() {
   const search = Route.useSearch()
   const view = search.view ?? 'waiting'
   const update = useCallback(
-    (patch: ListSearch) =>
+    (patch: ReviewSearch) =>
       void navigate({
         resetScroll: false,
         search: (prev) => ({ ...prev, ...patch }),
@@ -91,6 +94,7 @@ function ReviewRoute() {
   const { term, setTerm, selection, setSelection } = useListState(search, update)
   const isAdmin = bootstrap.user.is_admin
   const roles = reviewRoles(bootstrap)
+  const statusOn = reviewStatusOn(bootstrap)
 
   const proposals = useInfiniteQuery({
     queryKey: ['improvement', 'proposals', 'review', roles, view, search.q ?? ''],
@@ -104,14 +108,22 @@ function ReviewRoute() {
   const [dialog, setDialog] = useState<Dialog>(null)
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
 
-  const rows = useMemo(
-    () => (proposals.data ? mergePages(proposals.data.pages) : undefined),
-    [proposals.data],
-  )
+  const waiting = view === 'waiting'
+  const rows = useMemo(() => {
+    if (!proposals.data) return undefined
+    const merged = mergePages(proposals.data.pages)
+    return statusOn && !waiting ? merged.sort(decidedOrder) : merged
+  }, [proposals.data, statusOn, waiting])
   const counts = proposals.data?.pages[0]?.counts
   const linkFor = (row: ProposalSummary) => queuedProposalHref(row.id, search)
   const open = (row: ProposalSummary) => void navigate({ href: linkFor(row) })
-  const waiting = view === 'waiting'
+  const knownDomains = domains.data ?? []
+  const columns = !statusOn
+    ? proposalColumns(isAdmin, knownDomains, linkFor, topicFindingsOn(bootstrap))
+    : waiting
+      ? waitingColumns(isAdmin, knownDomains, linkFor, topicFindingsOn(bootstrap))
+      : decidedColumns(isAdmin, knownDomains, linkFor)
+  const conflictView = fiveTabsOn(bootstrap) && isConflictFilter(search.f)
   const chosen = useMemo(() => rows?.filter((row) => selected.has(row.id)) ?? [], [rows, selected])
 
   const cancelDialog = () => {
@@ -173,11 +185,16 @@ function ReviewRoute() {
       }}
       facets={{
         label: 'Filter proposals',
-        list: proposalFacets(domains.data ?? [], isAdmin),
+        list: proposalFacets(
+          knownDomains,
+          isAdmin,
+          !statusOn ? 'check' : waiting ? 'status' : 'none',
+        ),
         selection,
         onChange: setSelection,
         noun: 'proposal',
       }}
+      display={statusOn && waiting ? waitingDisplay(search, update) : undefined}
       query={{
         data: rows,
         isPending: proposals.isPending,
@@ -185,7 +202,7 @@ function ReviewRoute() {
         error: proposals.error,
       }}
       body={{
-        columns: proposalColumns(isAdmin, domains.data ?? [], linkFor, topicFindingsOn(bootstrap)),
+        columns: conflictView ? withItemsInvolved(columns) : columns,
         rowKey: (row) => row.id,
         onRowActivate: open,
         ...(waiting
@@ -195,9 +212,10 @@ function ReviewRoute() {
                 quick: (row: ProposalSummary) => (
                   <ProposalQuickActions
                     proposal={row}
-                    domains={domains.data ?? []}
+                    domains={knownDomains}
                     onApprove={(proposal) => setDialog({ kind: 'approve-one', proposal })}
                     onReject={(proposal) => setDialog({ kind: 'reject-one', proposal })}
+                    statusShown={statusOn}
                   />
                 ),
               },
@@ -207,7 +225,7 @@ function ReviewRoute() {
           ? {
               selected,
               onChange: setSelected,
-              label: (row) => `Select ${proposalTitle(row)}`,
+              label: (row) => `Select ${proposalTitle(row, statusOn)}`,
               selectable: (row) => row.can_decide,
             }
           : undefined,

@@ -127,6 +127,18 @@ def start_due_schedules(now: datetime) -> int:
     return started
 
 
+def reconcile_finished_runs() -> int:
+    from src.repositories import workflow_budget_repo
+    from src.workflows.agent_steps import reconcile_due_reservations
+
+    budgets = workflow_budget_repo()
+    try:
+        return reconcile_due_reservations(lambda reservation, actual: budgets.settle(reservation, actual))
+    except Exception:
+        logger.warning("workflow sweep: unknown agent costs could not be reconciled", exc_info=True)
+        return 0
+
+
 def run_sweep_job(payload: dict[str, Any]) -> dict[str, Any]:
     from app.instance_config import get_agent_workflows_enabled
     from src.repositories import use_pg, workflow_approvals_repo, workflow_engine_repo
@@ -135,7 +147,7 @@ def run_sweep_job(payload: dict[str, Any]) -> dict[str, Any]:
         return {"skipped": "the app-state backend is not Postgres"}
     now = datetime.now(UTC)
     engine = workflow_engine_repo()
-    summary: dict[str, Any] = {"scheduled": 0, "expired": 0, "kicked": 0}
+    summary: dict[str, Any] = {"scheduled": 0, "expired": 0, "kicked": 0, "reconciled": 0}
     if get_agent_workflows_enabled():
         summary["scheduled"] = start_due_schedules(now)
         summary["expired"] = workflow_approvals_repo().expire_due(now)
@@ -149,4 +161,5 @@ def run_sweep_job(payload: dict[str, Any]) -> dict[str, Any]:
     for root in roots:
         kick_run(root)
         summary["kicked"] += 1
+    summary["reconciled"] = reconcile_finished_runs()
     return summary

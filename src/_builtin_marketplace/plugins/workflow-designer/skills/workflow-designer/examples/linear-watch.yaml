@@ -5,6 +5,9 @@ bindings:
   reviewer: {agent: your-reviewer-agent}
   channel: {slack_channel: "#your-channel"}
   project: {linear_project: "Your Linear project"}
+  linear: {connection: "your-linear-connection"}
+  slack: {connection: "your-slack-connection"}
+budget: {usd: 5}
 do:
   - read:
       call: linear.read_comments

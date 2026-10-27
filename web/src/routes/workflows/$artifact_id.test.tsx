@@ -1,6 +1,12 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { CONSENT, LENDER_ID, SHOW, WF_ID } from '../../features/workflows/testing/fixtures'
+import {
+  CONSENT,
+  LENDER_ID,
+  READINESS_RED,
+  SHOW,
+  WF_ID,
+} from '../../features/workflows/testing/fixtures'
 import {
   bodyOf,
   json,
@@ -59,7 +65,9 @@ describe('Workflow detail', () => {
           activated_at: '2026-10-27T10:00:00Z',
         }),
     })
-    fireEvent.click(await screen.findByRole('button', { name: 'Activate version 2' }))
+    const activateButton = await screen.findByRole('button', { name: 'Activate version 2' })
+    await waitFor(() => expect(activateButton).toBeEnabled())
+    fireEvent.click(activateButton)
     const dialog = await screen.findByRole('dialog')
     const confirm = within(dialog).getByRole('button', { name: 'Activate version 2' })
     await within(dialog).findByText('Support Desk comments reach #support-alerts')
@@ -76,6 +84,28 @@ describe('Workflow detail', () => {
       version: 2,
       acknowledged: ['pair-1'],
     })
+  })
+
+  it('disables activation with the reason while a check is red', async () => {
+    renderAt(PAGE, {
+      [`GET /api/workflows/${WF_ID}/readiness`]: () =>
+        json({
+          ...READINESS_RED,
+          checks: [
+            {
+              code: 'connection_missing',
+              status: 'red',
+              kind: 'local',
+              message: 'no connection named slack is set up',
+              path: '',
+              subject: 'slack',
+            },
+          ],
+        }),
+    })
+    const button = await screen.findByRole('button', { name: 'Activate version 2' })
+    await waitFor(() => expect(button).toBeDisabled())
+    expect(await screen.findByText(/no connection named slack is set up/)).toBeInTheDocument()
   })
 
   it('gives a reader no controls and says why readiness is hidden', async () => {

@@ -1,4 +1,6 @@
-import { Button, FileDownloadChip, Link } from '@keboola/design'
+import { Button, Link, Tooltip } from '@keboola/design'
+import { BookmarkPlus, Download, LibraryBig } from '@keboola/design/icons'
+import { ChatFileCards } from '../../patterns'
 import { formatBytes } from '../catalog-common/format'
 import type { SessionFile } from './api'
 import { downloadFile, type FileRef, withoutHelperScripts } from './sessionFiles'
@@ -22,6 +24,11 @@ export const chipFilesOf = (
   return withoutHelperScripts(merged)
 }
 
+const kindOf = (name: string) => {
+  const ext = /\.([a-z0-9]{1,5})$/i.exec(name)?.[1]
+  return ext ? ext.toUpperCase() : 'FILE'
+}
+
 export const FileChips = ({
   files,
   context,
@@ -29,33 +36,55 @@ export const FileChips = ({
   files: readonly FileRef[]
   context: FileChipsContext
 }) => (
-  <div className="tw:flex tw:flex-wrap tw:gap-2">
-    {files.map((file) => {
+  <ChatFileCards
+    items={files.map((file) => {
       const saved = context.saves.stateOf(file)
-      return (
-        <FileDownloadChip
-          key={file.path}
-          fileName={file.name}
-          filePath={file.path}
-          size={formatBytes(file.size_bytes) ?? undefined}
-          onDownload={() => downloadFile(context.chatId, file)}
-          onPreview={() => context.onPreview(file)}
-          actions={
-            saved?.status === 'saved' ? (
-              <Link href={saved.url}>In Library ↗</Link>
-            ) : (
+      return {
+        id: file.path,
+        name: file.name,
+        kind: kindOf(file.name),
+        meta: formatBytes(file.size_bytes) ?? undefined,
+        onOpen: () => context.onPreview(file),
+        actions: (
+          <>
+            <Tooltip tooltip="Download" placement="top" triggerAsChild>
               <Button
                 variant="invisible"
-                size="small"
-                disabled={saved?.status === 'saving'}
-                onClick={() => context.saves.save(file, 'chip')}
+                size="icon-xs"
+                aria-label={`Download ${file.name}`}
+                onClick={() => downloadFile(context.chatId, file)}
               >
-                {saved?.status === 'saving' ? 'Saving…' : 'Save to Library'}
+                <Download aria-hidden />
               </Button>
-            )
-          }
-        />
-      )
+            </Tooltip>
+            {saved?.status === 'saved' ? (
+              <Tooltip tooltip="In Library" placement="top" triggerAsChild>
+                <Button variant="invisible" size="icon-xs" asChild>
+                  <Link href={saved.url} aria-label={`${file.name} in Library`}>
+                    <LibraryBig aria-hidden />
+                  </Link>
+                </Button>
+              </Tooltip>
+            ) : (
+              <Tooltip
+                tooltip={saved?.status === 'saving' ? 'Saving…' : 'Save to Library'}
+                placement="top"
+                triggerAsChild
+              >
+                <Button
+                  variant="invisible"
+                  size="icon-xs"
+                  aria-label={`Save ${file.name} to Library`}
+                  disabled={saved?.status === 'saving'}
+                  onClick={() => context.saves.save(file, 'chip')}
+                >
+                  <BookmarkPlus aria-hidden />
+                </Button>
+              </Tooltip>
+            )}
+          </>
+        ),
+      }
     })}
-  </div>
+  />
 )

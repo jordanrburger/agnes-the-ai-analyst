@@ -377,6 +377,7 @@ def test_a_connection_is_the_binding_named_after_the_provider_and_nothing_fuzzy(
     repo = SimpleNamespace(
         get=lambda v: sources.get(v),
         get_by_name=lambda v: next((s for s in sources.values() if s["name"] == v), None),
+        list_all=lambda: list(sources.values()),
     )
     monkeypatch.setattr("src.repositories.mcp_sources_repo", lambda: repo)
     by_id = _ctx(running, bindings={"linear": {"kind": "connection", "value": "linear-id"}})
@@ -385,6 +386,7 @@ def test_a_connection_is_the_binding_named_after_the_provider_and_nothing_fuzzy(
     assert common.find_connection(by_name, "linear")["id"] == "linear-id"
     with pytest.raises(ActionBlocked):
         common.find_connection(_ctx(running, bindings={"tracker": {"kind": "connection", "value": "linear-id"}}), "linear")
+    sources["loud"] = {"id": "loud", "name": "LINEAR", "enabled": True}
     with pytest.raises(ActionBlocked):
         common.find_connection(_ctx(running, bindings={"linear": {"kind": "connection", "value": "linear"}}), "linear")
 

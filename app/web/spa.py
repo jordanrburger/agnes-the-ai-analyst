@@ -87,6 +87,7 @@ from app.web.router import (
     _artifacts_enabled,
     _artifacts_nav_enabled,
     _build_context,
+    _chat_pin_to_home_enabled,
     _company_decisions_available,
     _data_apps_nav_enabled,
     _detail_back,
@@ -1563,6 +1564,8 @@ def build_bootstrap(
         bootstrap["user_memory"] = _chat_user_memory(user)
     if route.guard == "chat":
         bootstrap["chat_media_upload"] = _chat_media_upload()
+        if uid is not None and _chat_pin_to_home_enabled() and not _is_view_as(user):
+            bootstrap["chat_pin_to_home"] = True
         bootstrap["voice"] = _voice_page_state() if _voice_enabled() else {"available": False, "ready": False}
     if get_news_enabled():
         bootstrap["news"] = True
@@ -1574,7 +1577,15 @@ def build_bootstrap(
         bootstrap["memory_review"] = _memory_review_roles(user)
     if route.guard == "password_change" and uid is not None:
         bootstrap["password"] = {"has_password": has_password(str(uid))}
+    if request is not None and _framed(request):
+        bootstrap["framed"] = True
     return bootstrap
+
+
+def _framed(request: Request) -> bool:
+    from app.middleware.frame_embedding import embedded_page
+
+    return embedded_page(request.scope) is not None
 
 
 def _home_features() -> dict[str, bool]:
@@ -1588,9 +1599,14 @@ def _home_features() -> dict[str, bool]:
 
 
 def _memory_review_roles(user: dict[str, Any]) -> dict[str, bool]:
+    from app.switches import switch_value
     from src.corporate_memory.curation import memory_reviewer_visible, metric_owner_scope
 
     roles = {"curator": memory_reviewer_visible(user), "metric_owner": bool(metric_owner_scope(user))}
+    if switch_value("improvement_five_tabs"):
+        roles["five_tabs"] = True
+    if switch_value("review_status_column"):
+        roles["review_status"] = True
     return {**roles, "topic_findings": True} if _topic_findings_available() else roles
 
 
@@ -1609,6 +1625,12 @@ def _chat_user_memory(user: dict) -> dict[str, Any]:
     from src.source_access.principal import is_view_as
 
     return composer_state(str(user["id"]), user.get("email"), viewing_as=is_view_as(user))
+
+
+def _is_view_as(user: dict) -> bool:
+    from src.source_access.principal import is_view_as
+
+    return is_view_as(user)
 
 
 def _chat_media_upload() -> dict[str, str]:

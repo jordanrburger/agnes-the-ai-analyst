@@ -949,6 +949,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="review_status_column",
+        purpose="rollout",
+        issue=5706,
+        introduced="2026-10-27",
+        config_keys=("features", "review_status_column"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Review list worked out for the viewer: each waiting proposal shows one Status, the next step "
+            "for the person looking with the check result as a second line, and Waiting lists what that "
+            "person can decide now first. Applied and Rejected show who decided, when and the note, newest "
+            "decision first. Semantic-layer proposals are titled by metric and field and show the edit as "
+            "a before and after. Off: separate Check and Next step columns, newest first, as before."
+        ),
+    ),
+    Switch(
         name="corporate_memory_v2",
         purpose="rollout",
         introduced="2026-10-02",
@@ -2692,6 +2712,27 @@ SWITCHES: tuple[Switch, ...] = (
             "`from_query` statement instead of the whole table. Off: a non-admin's preview or snapshot of a "
             "policied live table is refused (`500 policy_error`, or `400 policy_unsupported_on_scan_engine` on "
             "Databricks) and the estimate ignores `from_query`, as before. Live, read on every request."
+        ),
+    ),
+    Switch(
+        name="improvement_five_tabs",
+        purpose="rollout",
+        issue=5714,
+        introduced="2026-10-27",
+        config_keys=("features", "improvement_five_tabs"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Improvement shows five tabs: Review, Corporate memory, Open questions, Source gaps and Health & impact. "
+            "Conflicts becomes a view of Review (filtered on the Resolve conflict action, with the items involved "
+            "named on each conflict row), and Loop health and Impact become one Health & impact page with an "
+            "\"Is it running\" and an \"Is it helping\" section under one 7, 14 or 30 day window (14 by default). "
+            "`/admin/improvement/conflicts` and `/admin/improvement/impact` redirect there. Off: the seven tabs, "
+            "as before. Read on every page load."
         ),
     ),
     Switch(
