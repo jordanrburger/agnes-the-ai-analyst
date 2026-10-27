@@ -35,6 +35,7 @@ PREAMBLE = (
 
 _CONTROL = re.compile("[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069]")
 _LABEL_UNSAFE = re.compile(r"[^A-Za-z0-9_.\-]")
+_FENCE_RUN = re.compile("<{3,}")
 
 _EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mcp-source-instructions")
 _SEEN: dict[str, tuple[str, float]] = {}
@@ -174,7 +175,7 @@ def _label(name: str) -> str:
 
 
 def _fenced_body(text: str) -> str:
-    return text.replace("<<<", "<< <")
+    return _FENCE_RUN.sub(lambda run: " ".join(run.group()), text)
 
 
 def _block(source: VisibleSource, text: str) -> str:
