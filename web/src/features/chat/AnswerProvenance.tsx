@@ -10,7 +10,13 @@ import {
   Table2,
 } from '@keboola/design/icons'
 import { useId, useState, type ReactNode } from 'react'
-import { ChatAnswerFoot, ChatFootPanel, ChatFootToggle, ChatFootToggles } from '../../patterns'
+import {
+  ChatAnswerFoot,
+  ChatFootPanel,
+  ChatFootToggle,
+  ChatFootToggles,
+  useLookNext,
+} from '../../patterns'
 import { derivedClaims, mergeClaims, trailSteps } from './trailSteps'
 import { AssumptionsList } from './AssumptionsList'
 import { claimRefOf, type Citations } from './citation'
@@ -51,6 +57,7 @@ export const AnswerProvenance = ({
   message: ChatMessage
   citations: Citations | undefined
 }) => {
+  const next = useLookNext()
   const [assumptionsOpen, setAssumptionsOpen] = useState(false)
   const assumptionsId = useId()
   const scope = factsScopeOf(message.parts)
@@ -85,8 +92,8 @@ export const AnswerProvenance = ({
               label="Sources"
               emptyLabel="none declared"
               visibleCount={SOURCES_VISIBLE}
-              verifiedStyle="quiet"
-              trailing={toggles}
+              verifiedStyle={next ? 'quiet' : undefined}
+              trailing={next ? toggles : undefined}
               sources={provenanceOf(claims).map((claim, index) => {
                 const href = claimHref(claim)
                 const ref = claimRefOf(claim)
@@ -107,7 +114,7 @@ export const AnswerProvenance = ({
               })}
             />
           )}
-          {!show.sources && toggles}
+          {(!show.sources || !next) && toggles}
         </>
       }
     >

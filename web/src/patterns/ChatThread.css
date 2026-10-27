@@ -135,6 +135,13 @@
   height: 15px;
 }
 
+.chat-answer-actions__time {
+  order: 1;
+  color: var(--ds-text-muted);
+  font-size: var(--fs-12, 12px);
+  font-variant-numeric: tabular-nums;
+}
+
 .chat-process [class~='tw:pt-4'][class~='tw:gap-4'] {
   gap: 6px;
   padding-top: 8px;

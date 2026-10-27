@@ -1,5 +1,5 @@
 import { MessageBubble } from '@keboola/design'
-import { ChatAnswerFrame, ChatProcess, ChatSuggestions } from '../../patterns'
+import { ChatAnswerFrame, ChatProcess, ChatSuggestions, useLookNext } from '../../patterns'
 import { AgentQuestionCard } from './AgentQuestionCard'
 import { notesOf } from './userNotes'
 import { UserNoteLine } from './UserNoteLine'
@@ -71,7 +71,9 @@ export const AssistantMessage = ({
   paneErrored: ReadonlySet<string>
   pinToHome: PinToHome | undefined
 }) => {
+  const next = useLookNext()
   const live = message.streaming === true
+  const provenance = live ? null : <AnswerProvenance message={message} citations={citations} />
   const segments = segmentsOf(message.parts)
   const steps = segments.flatMap((segment) => (segment.kind === 'steps' ? segment.parts : []))
   const recovered = segments.every(
@@ -107,8 +109,8 @@ export const AssistantMessage = ({
       <MessageBubble
         variant="assistant"
         createdAt={message.createdAt}
-        collapseAfterPx={live ? Number.POSITIVE_INFINITY : COLLAPSE_AFTER_PX}
-        footer={live ? undefined : <AnswerProvenance message={message} citations={citations} />}
+        collapseAfterPx={live ? (next ? Number.POSITIVE_INFINITY : undefined) : COLLAPSE_AFTER_PX}
+        footer={provenance && next ? provenance : undefined}
         actions={
           live || failed || message.id.startsWith('local-') ? undefined : (
             <AnswerFooter
@@ -163,6 +165,7 @@ export const AssistantMessage = ({
             })}
           {fileChips && chipFiles.length > 0 && <FileChips files={chipFiles} context={fileChips} />}
           {!live && <DataAppNotes parts={message.parts} paneErrored={paneErrored} />}
+          {!next && provenance}
           {decisionHandlers.memory &&
             !live &&
             notesOf(message).map((note) => (
