@@ -3193,6 +3193,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "store_update": "store.entity.update",
     "store_delete": "store.entity.archive",
     "admin_telemetry_ingest_status": "telemetry.ingest_status.read",
+    "admin_telemetry_health": "telemetry.health.read",
     "admin_telemetry_identities": "telemetry.identities.read",
     "admin_telemetry_required": "telemetry.required.read",
     "admin_telemetry_quiet": "telemetry.quiet.read",
