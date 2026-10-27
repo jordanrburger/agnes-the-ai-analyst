@@ -1,6 +1,8 @@
 {
   "apply": [
-    "0410_otlp_outcome_ledger"
+    "0410_otlp_outcome_ledger",
+    "0411_client_session_projections",
+    "0412_projection_dirty_trigger"
   ],
-  "stamp": "0411_mcp_source_instructions"
+  "stamp": "0413_mcp_source_instructions"
 }
