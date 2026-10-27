@@ -535,3 +535,13 @@ def test_vsdx_part_declaring_a_dtd_is_refused(tmp_path, stdlib_only):
 
     with pytest.raises(UnsupportedDocument, match="DTD"):
         extract_text(path, "vsdx")
+
+
+def test_vsdx_label_quoting_a_doctype_is_still_indexed(tmp_path, stdlib_only):
+    path = _single_page_vsdx(
+        tmp_path,
+        '<?xml version="1.0"?><!-- page --><PageContents><Shapes>'
+        '<Shape ID="1"><Text><![CDATA[<!DOCTYPE html> template]]></Text></Shape></Shapes></PageContents>',
+    )
+
+    assert "<!DOCTYPE html> template" in extract_text(path, "vsdx").full_text

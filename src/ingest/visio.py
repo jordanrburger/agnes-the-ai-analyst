@@ -14,7 +14,8 @@ _PAGES_RELS_PART = "visio/pages/_rels/pages.xml.rels"
 _PAGE_PART = re.compile(r"^visio/pages/page(\d+)\.xml$")
 _MAX_PART_BYTES = 64 * 1024 * 1024
 _CONNECTOR_CELLS = {"BeginX": "begin", "EndX": "end"}
-_DTD_MARKERS = (b"<!DOCTYPE", b"<!ENTITY")
+_PROLOG_ITEM = re.compile(rb"\s+|<\?.*?\?>|<!--.*?-->", re.DOTALL)
+_UTF8_BOM = b"\xef\xbb\xbf"
 
 
 class VisioUnreadable(Exception):
@@ -46,6 +47,13 @@ def _attr(element: ElementTree.Element, name: str) -> str:
     return ""
 
 
+def _declares_dtd(data: bytes) -> bool:
+    pos = len(_UTF8_BOM) if data.startswith(_UTF8_BOM) else 0
+    while (item := _PROLOG_ITEM.match(data, pos)) is not None:
+        pos = item.end()
+    return data[pos : pos + 9].upper() == b"<!DOCTYPE"
+
+
 def _parse(archive: zipfile.ZipFile, part: str) -> ElementTree.Element:
     try:
         info = archive.getinfo(part)
@@ -54,7 +62,7 @@ def _parse(archive: zipfile.ZipFile, part: str) -> ElementTree.Element:
     if info.file_size > _MAX_PART_BYTES:
         raise VisioUnreadable(f"part {part} is larger than {_MAX_PART_BYTES // (1024 * 1024)} MiB")
     data = archive.read(info)
-    if any(marker in data for marker in _DTD_MARKERS):
+    if _declares_dtd(data):
         raise VisioUnreadable(f"part {part} declares a DTD, which a Visio diagram never does")
     try:
         return ElementTree.fromstring(data)
