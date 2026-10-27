@@ -21,8 +21,13 @@
   border-right: 1px solid var(--ds-border);
 }
 
-:root[data-look='next'] .split-view:has(> .split-view__column--aside[data-open]) {
+:root[data-look='next'] .split-view:has(> .split-view__column--aside[data-open]),
+:root[data-look='next'] .split-view[data-aside-open] {
   --split-view-list-width: 320px;
+}
+
+.split-view[data-wide] > .split-view__column--list {
+  display: none;
 }
 
 .split-view__column--aside {

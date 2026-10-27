@@ -21,7 +21,7 @@ import './SplitView.css'
 const MIN_HEIGHT = 384
 const ASIDE_DEFAULT = 440
 const ASIDE_MIN = 320
-const ASIDE_WIDE = '60%'
+const ASIDE_WIDE = '65%'
 const PANE_MIN = 360
 
 export interface SplitViewProps {
@@ -78,7 +78,13 @@ export function SplitView({
     '--split-view-height': height ? `${height}px` : undefined,
   } as CSSProperties
   return (
-    <div ref={ref} className="split-view" style={size}>
+    <div
+      ref={ref}
+      className="split-view"
+      style={size}
+      data-aside-open={resizableAside && aside && pane && asideOpen ? '' : undefined}
+      data-wide={resizableAside && wide && asideOpen ? '' : undefined}
+    >
       {narrow ? (
         <div className="split-view__column split-view__column--only">{pane ?? list}</div>
       ) : (
