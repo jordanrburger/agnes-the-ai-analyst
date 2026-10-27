@@ -3136,8 +3136,10 @@ class ChatManager:
         # under the SAME per-user lock the resume path checks-and-reserves
         # under, or the two could still race each other the same way two
         # concurrent resumes used to (see _enforce_concurrency_cap_on_resume).
+        from app.chat.tool_runtime import running_session_ids
+
         async with self._get_cap_lock(user_email):
-            active_ids = self._cap_counted_ids(open_ids)
+            active_ids = self._cap_counted_ids(open_ids | running_session_ids(user_email))
             active = len(active_ids)
             # Resolved per create, not read off the boot config — an admin who
             # raises the cap in /admin/server-config must not have to restart the
@@ -3525,6 +3527,9 @@ class ChatManager:
     def cap_counted_session_ids(self, user_email: str) -> set[str]:
         open_ids, _ = self._open_session_ids(user_email)
         return self._cap_counted_ids(open_ids)
+
+    def cap_lock(self, user_email: str) -> asyncio.Lock:
+        return self._get_cap_lock(user_email)
 
     def active_count_for_user(self, user_email: str) -> int:
         """Public wrapper over the private cap predicate so callers

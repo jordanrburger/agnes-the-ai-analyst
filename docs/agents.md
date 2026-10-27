@@ -151,7 +151,9 @@ A tools run (`app/chat/tool_runtime.py`, `app/chat/tool_runtime_turn.py`):
   conversations, sandboxed ones included, together with the tools runs in
   progress in this process, and a run over it is refused with the sandbox's
   `concurrency_cap`; a sandboxed conversation counts the tools runs of its own
-  process, not those of another one. Every model call adds to the sender's
+  process, not those of another one. Where the process hosts the chat manager,
+  both check under its per-user cap lock, so a chat and a tools run started at
+  the same moment cannot both take the last slot. Every model call adds to the sender's
   daily spend. Then the execution profile's max turns (else the tool-call
   budget plus one), tool timeout and run budget,
   `chat.tool_calls_per_turn_budget`, and a deadline of the tool timeout × the

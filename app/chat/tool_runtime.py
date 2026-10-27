@@ -100,15 +100,12 @@ def running_session_ids(user_email: str) -> set[str]:
         return set(_running.get(user_email, ()))
 
 
-def _chat_session_ids(user_email: str) -> set[str]:
-    from app.chat.manager import foreign_lease_session_ids, get_current_chat_manager
+def _leased_chat_ids(user_email: str) -> set[str]:
+    from app.chat.manager import foreign_lease_session_ids
     from app.chat.persistence import ChatRepository
     from app.chat.session_status import session_counts_toward_cap
 
     try:
-        manager = get_current_chat_manager()
-        if manager is not None:
-            return set(manager.cap_counted_session_ids(user_email))
         ids = foreign_lease_session_ids(ChatRepository(None), user_email)
         return {chat_id for chat_id in ids if session_counts_toward_cap(chat_id, None)}
     except Exception:
@@ -116,12 +113,9 @@ def _chat_session_ids(user_email: str) -> set[str]:
         return set()
 
 
-def take_slot(user_email: str, session_id: str, config: Any) -> Callable[[], None]:
-    from app.chat.config import concurrency_cap_for
+def _reserve(user_email: str, session_id: str, cap: int, chats: set[str]) -> None:
     from app.chat.manager import ConcurrencyCapHit
 
-    cap = concurrency_cap_for(config, user_email)
-    chats = _chat_session_ids(user_email)
     with _running_lock:
         active = chats | _running.get(user_email, set())
         if len(active) >= cap:
@@ -132,6 +126,23 @@ def take_slot(user_email: str, session_id: str, config: Any) -> Callable[[], Non
                 session_ids=tuple(sorted(active)),
             )
         _running.setdefault(user_email, set()).add(session_id)
+
+
+async def _reserve_with_manager(manager: Any, user_email: str, session_id: str, cap: int) -> None:
+    async with manager.cap_lock(user_email):
+        _reserve(user_email, session_id, cap, manager.cap_counted_session_ids(user_email))
+
+
+def take_slot(user_email: str, session_id: str, config: Any) -> Callable[[], None]:
+    from app.chat.config import concurrency_cap_for
+    from app.chat.manager import get_current_chat_loop, get_current_chat_manager
+
+    cap = concurrency_cap_for(config, user_email)
+    manager, loop = get_current_chat_manager(), get_current_chat_loop()
+    if manager is None or loop is None or not loop.is_running():
+        _reserve(user_email, session_id, cap, _leased_chat_ids(user_email))
+    else:
+        asyncio.run_coroutine_threadsafe(_reserve_with_manager(manager, user_email, session_id, cap), loop).result()
 
     def release() -> None:
         with _running_lock:
