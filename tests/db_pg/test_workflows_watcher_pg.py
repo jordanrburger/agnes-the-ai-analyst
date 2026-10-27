@@ -592,3 +592,68 @@ def test_a_repeated_delivery_stores_one_row_and_publishes_once(svc, pg_engine, m
     assert deliver(OWNER, payload) is True
     assert len(_inbox(pg_engine, OWNER)) == 1
     assert len(published) == 1
+
+
+def _live_log(monkeypatch):
+    from app import notifications
+
+    published = []
+    monkeypatch.setattr(
+        notifications, "coordination", lambda: SimpleNamespace(publish=lambda channel, message: published.append(channel))
+    )
+    return published
+
+
+def test_a_deputy_named_again_with_the_same_end_date_is_told_again(svc, pg_engine, monkeypatch):
+    from src.workflows import operators
+
+    published = _live_log(monkeypatch)
+    saved, _ = _workflow(svc)
+    ends = datetime.now(UTC) + timedelta(days=2)
+    for _ in range(2):
+        operators.set_deputy(
+            owner_user_id=OWNER, artifact_id=saved["artifact_id"], deputy_user_id=OTHER, ends_at=ends
+        )
+    named = [n for n in _rows(pg_engine, "SELECT * FROM notifications WHERE user_id = :u", u=OTHER) if n["kind"] == "workflow_deputy_named"]
+    assert len(named) == 2 and len(published) == 2
+
+
+def test_a_workflow_handed_back_and_forth_tells_the_new_owner_every_time(svc, pg_engine, monkeypatch):
+    from src.workflows import handover
+
+    published = _live_log(monkeypatch)
+    saved, _ = _workflow(svc)
+    aid = saved["artifact_id"]
+    for giver, taker in ((OWNER, OTHER), (OTHER, OWNER), (OWNER, OTHER)):
+        handover.hand_over(user_id=giver, artifact_id=aid, new_owner_user_id=taker)
+    told = [n for n in _rows(pg_engine, "SELECT * FROM notifications WHERE kind = 'workflow_handover' AND user_id = :u", u=OTHER)]
+    assert len(told) == 2
+    assert len(published) == 3
+
+
+def test_a_sixth_unfinished_batch_is_retried_instead_of_starving(svc, pg_engine, model, monkeypatch):
+    from src.repositories import notifications_inbox_repo
+
+    model.replies = [_reply({"explanations": {}, "draft": None})] * 200
+    cls = type(notifications_inbox_repo())
+    original = cls.add
+    state = {"open": False}
+
+    def gate(self, *args, **kwargs):
+        if not (state["open"] and "Recovering" in (kwargs.get("body") or "")):
+            raise RuntimeError("inbox down")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(cls, "add", gate)
+    for index in range(6):
+        title = "Recovering" if index == 5 else f"Failing {index}"
+        saved = workflows.create_workflow(
+            actor={"id": OWNER}, title=title, raw=parse_definition_text(DEFINITION), artifacts_service=svc
+        )
+        _run(_activate(saved))
+        _age_items(pg_engine)
+        assert watcher.run_watch_job({"owner_user_id": OWNER})["pending"] is True
+    state["open"] = True
+    for _ in range(3):
+        watcher.run_watch_job({"owner_user_id": OWNER})
+    assert any("Recovering" in n["body"] for n in _inbox(pg_engine, OWNER))

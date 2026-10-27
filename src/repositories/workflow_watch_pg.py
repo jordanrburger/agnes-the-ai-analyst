@@ -149,7 +149,8 @@ class WorkflowWatchPgRepository:
                         "SELECT i.batch_key FROM workflow_watch_items i "
                         "JOIN workflows w ON w.artifact_id = i.artifact_id "
                         "WHERE w.owner_user_id = :owner AND i.handled_at IS NULL AND i.batch_key IS NOT NULL "
-                        "GROUP BY i.batch_key ORDER BY MIN(i.created_at), i.batch_key LIMIT :n"
+                        "GROUP BY i.batch_key ORDER BY MAX(COALESCE(i.last_attempt_at, '-infinity'::timestamptz)), "
+                        "MIN(i.created_at), i.batch_key LIMIT :n"
                     ),
                     {"owner": owner_user_id, "n": max_unfinished},
                 )
@@ -177,6 +178,14 @@ class WorkflowWatchPgRepository:
                 )
                 keys.append(fresh)
             batches = []
+            if keys:
+                conn.execute(
+                    sa.text(
+                        "UPDATE workflow_watch_items SET last_attempt_at = CURRENT_TIMESTAMP "
+                        "WHERE batch_key = ANY(CAST(:keys AS VARCHAR[]))"
+                    ),
+                    {"keys": keys},
+                )
             for key in keys:
                 rows = conn.execute(
                     sa.text(self._ITEMS + "AND i.batch_key = :key ORDER BY i.created_at, i.run_id"),

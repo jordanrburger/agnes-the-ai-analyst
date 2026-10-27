@@ -49,13 +49,14 @@ def hand_over(*, user_id: str, artifact_id: str, new_owner_user_id: str) -> dict
 def _notify(new_owner: str, previous: str, artifact_id: str) -> None:
     from src.workflows.notify import deliver
 
+    epoch = (workflows_repo().get(artifact_id) or {}).get("authority_epoch")
     deliver(
         new_owner,
         {
             "kind": "workflow_handover",
             "title": "A workflow was handed to you",
             "body": "It is paused. Check it, ask for the consents it needs, then resume and activate it.",
-            "event_key": f"workflow-handover:{artifact_id}:{previous}",
+            "event_key": f"workflow-handover:{artifact_id}:{previous}:{epoch}",
             "url": f"/artifacts/{artifact_id}",
             "target_type": "artifact",
             "target_id": artifact_id,
