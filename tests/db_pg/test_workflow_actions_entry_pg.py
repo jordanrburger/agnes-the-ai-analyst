@@ -302,7 +302,8 @@ def test_timed_out_connector_calls_never_grow_the_worker_threads_past_the_bound(
         for _ in range(mcp.MAX_IN_FLIGHT_CALLS * 3):
             with pytest.raises((TimeoutError, mcp.NotSent)):
                 mcp.call_connected_tool({"id": "s"}, "t", {}, subject_user_id=None)
-        workers = [t for t in threading.enumerate() if t.name.startswith("workflow-mcp")]
+        pool_threads = set(mcp._pool._threads)
+        workers = [t for t in threading.enumerate() if t in pool_threads]
         assert 0 < len(workers) <= mcp.MAX_IN_FLIGHT_CALLS
     finally:
         gate.set()

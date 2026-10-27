@@ -126,6 +126,8 @@ agnes workflow activate <workflow> --acknowledge <pair-id>
 
 `readiness` checks, without calling a model, that the agents, people, connections, consents and permissions the workflow depends on exist and may be used, and that its dollar cap is set. Anything that is not green blocks activation; a connection that did not answer in time shows as unknown. Where information from one place would be visible in a wider one (a Linear project posted to a Slack channel) the check lists the pair with an id; you acknowledge it when you activate, and the acknowledgement is tied to those exact places.
 
+A workflow reaches a connection such as Linear or Slack through a binding named after it, for example `linear: {connection: "your-linear-connection"}`. The value is the connection's id or its name. {{ brand }} tries the id first, then the exact name, and a name that differs only in capital letters works when exactly one connection matches. The readiness check and the running workflow pick the connection the same way.
+
 Only the owner activates, using their own session or token. Nothing runs without it, and every new version is activated again.
 
 ## Consents
