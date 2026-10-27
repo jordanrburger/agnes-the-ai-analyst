@@ -74,10 +74,12 @@ class WorkflowDispatchPgRepository:
         evidence_digest: str | None = None,
         policy_digest: str | None = None,
         step_run_id: str | None = None,
+        fence: Fence | None = None,
     ) -> tuple[dict[str, Any], bool]:
         max_attempts = _UNKEYED_ATTEMPTS if retry == "once" else _RETRYABLE_ATTEMPTS
         with self._engine.begin() as conn:
             lock_root(conn, root_run_id)
+            assert_fence(conn, fence)
             inserted = conn.execute(
                 sa.text(
                     "INSERT INTO workflow_invocations (id, root_run_id, run_id, invocation_key, step_run_id, "
@@ -133,7 +135,13 @@ class WorkflowDispatchPgRepository:
             )
 
     def claim_attempt(
-        self, invocation_id: str, *, worker: str, approval_ids: tuple[str, ...] = (), fence: Fence | None = None
+        self,
+        invocation_id: str,
+        *,
+        worker: str,
+        approval_ids: tuple[str, ...] = (),
+        fence: Fence | None = None,
+        in_claim: Callable[[Any, dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
         attempt_id = new_id("wfp")
         with self._engine.begin() as conn:
@@ -257,6 +265,8 @@ class WorkflowDispatchPgRepository:
                 ),
                 {"id": invocation_id},
             )
+            if in_claim is not None:
+                in_claim(conn, dict(inv))
         attempt = self.get_attempt(attempt_id)
         assert attempt is not None
         return attempt

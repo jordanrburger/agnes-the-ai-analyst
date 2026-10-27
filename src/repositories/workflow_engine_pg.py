@@ -9,7 +9,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.workflows.errors import new_id
+from src.workflows.errors import WorkflowError, new_id
 from src.workflows.fence import Fence, assert_fence
 from src.workflows.locks import lock_root
 
@@ -51,6 +51,54 @@ def finish_step_in(
         },
     )
     return bool(result.rowcount)
+
+
+class CancelPending(WorkflowError):
+    code = "cancel_pending"
+
+
+class AlreadyNotified(WorkflowError):
+    code = "already_notified"
+
+
+def cancel_requested_in(conn: Connection, root_run_id: str) -> bool:
+    return (
+        conn.execute(
+            sa.text("SELECT cancel_requested_at IS NOT NULL FROM workflow_runs WHERE id = :id"), {"id": root_run_id}
+        ).scalar()
+        is True
+    )
+
+
+def claim_events_in(conn: Connection, artifact_id: str, source: str, keys: list[str], run_id: str) -> list[str]:
+    claimed: list[str] = []
+    for key in sorted(set(keys)):
+        row = conn.execute(
+            sa.text(
+                "INSERT INTO workflow_event_revisions (artifact_id, source, event_key, revision, first_run_id, "
+                "notified_at) VALUES (:a, :s, :k, '', :run, CURRENT_TIMESTAMP) "
+                "ON CONFLICT (artifact_id, source, event_key, revision) DO UPDATE SET "
+                "notified_at = CURRENT_TIMESTAMP WHERE workflow_event_revisions.notified_at IS NULL "
+                "RETURNING event_key"
+            ),
+            {"a": artifact_id, "s": source, "k": key, "run": run_id},
+        ).first()
+        if row is not None:
+            claimed.append(key)
+    if keys and not claimed:
+        raise AlreadyNotified("every event of this step was already notified")
+    return claimed
+
+
+def unclaim_events_in(conn: Connection, artifact_id: str, source: str, keys: list[str]) -> None:
+    for key in sorted(set(keys)):
+        conn.execute(
+            sa.text(
+                "UPDATE workflow_event_revisions SET notified_at = NULL WHERE artifact_id = :a AND source = :s "
+                "AND event_key = :k AND revision = ''"
+            ),
+            {"a": artifact_id, "s": source, "k": key},
+        )
 
 
 class WorkflowEnginePgRepository:
@@ -156,19 +204,114 @@ class WorkflowEnginePgRepository:
             )
         return bool(result.rowcount)
 
-    def open_roots(self, limit: int = 500) -> list[str]:
-        with self._engine.connect() as conn:
-            return list(
+    def open_roots(self, page: int = 500) -> list[str]:
+        found: list[str] = []
+        after = ""
+        while True:
+            with self._engine.connect() as conn:
+                batch = list(
+                    conn.execute(
+                        sa.text(
+                            "SELECT r.id FROM workflow_runs r WHERE r.parent_run_id IS NULL AND r.id > :after "
+                            "AND r.state = ANY(CAST(:states AS VARCHAR[])) AND (r.state <> 'outcome_unknown' OR "
+                            "EXISTS (SELECT 1 FROM workflow_invocations i JOIN workflow_step_runs s "
+                            "ON s.id = i.step_run_id WHERE i.root_run_id = r.id "
+                            "AND i.state IN ('succeeded', 'failed') AND s.finished_at IS NULL)) "
+                            "ORDER BY r.id LIMIT :limit"
+                        ),
+                        {"states": list(OPEN_RUN_STATES), "limit": page, "after": after},
+                    )
+                    .scalars()
+                    .all()
+                )
+            found.extend(batch)
+            if len(batch) < page:
+                return found
+            after = batch[-1]
+
+    def proceed_problem(self, root_run_id: str, run_id: str, *, fence: Fence | None) -> str | None:
+        with self._engine.begin() as conn:
+            lock_root(conn, root_run_id)
+            assert_fence(conn, fence)
+            row = (
                 conn.execute(
                     sa.text(
-                        "SELECT id FROM workflow_runs WHERE parent_run_id IS NULL "
-                        "AND state = ANY(CAST(:states AS VARCHAR[])) ORDER BY created_at LIMIT :limit"
+                        "SELECT root.cancel_requested_at, w.paused_at, w.authority_epoch AS current_epoch, "
+                        "r.authority_epoch AS run_epoch, a.state AS activation_state, "
+                        "a.authority_epoch AS activation_epoch FROM workflow_runs r "
+                        "JOIN workflow_runs root ON root.id = r.root_run_id "
+                        "JOIN workflows w ON w.artifact_id = r.artifact_id "
+                        "JOIN workflow_activations a ON a.id = r.activation_id WHERE r.id = :id"
                     ),
-                    {"states": list(OPEN_RUN_STATES), "limit": limit},
+                    {"id": run_id},
                 )
-                .scalars()
-                .all()
+                .mappings()
+                .first()
             )
+        if row is None:
+            return "authority"
+        if row["cancel_requested_at"] is not None:
+            return "cancel"
+        if row["paused_at"] is not None:
+            return "paused"
+        if (
+            row["activation_state"] != "active"
+            or row["activation_epoch"] != row["current_epoch"]
+            or row["run_epoch"] != row["current_epoch"]
+        ):
+            return "authority"
+        return None
+
+    def observe_and_finish(
+        self,
+        root_run_id: str,
+        step_run_id: str,
+        *,
+        artifact_id: str,
+        source: str,
+        keys: list[str],
+        run_id: str,
+        fence: Fence | None,
+    ) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            lock_root(conn, root_run_id)
+            assert_fence(conn, fence)
+            if cancel_requested_in(conn, root_run_id):
+                raise CancelPending("a cancel is pending")
+            existing = conn.execute(
+                sa.text("SELECT finished_at, output FROM workflow_step_runs WHERE id = :id"), {"id": step_run_id}
+            ).first()
+            if existing is not None and existing[0] is not None:
+                return dict(existing[1] or {})
+            fresh: list[str] = []
+            unchanged: list[str] = []
+            for key in sorted(set(keys)):
+                params = {"a": artifact_id, "s": source, "k": key, "run": run_id}
+                inserted = conn.execute(
+                    sa.text(
+                        "INSERT INTO workflow_event_keys (artifact_id, source, event_key, revision, first_run_id, "
+                        "last_run_id) VALUES (:a, :s, :k, '', :run, :run) ON CONFLICT DO NOTHING RETURNING event_key"
+                    ),
+                    params,
+                ).first()
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO workflow_event_revisions (artifact_id, source, event_key, revision, first_run_id) "
+                        "VALUES (:a, :s, :k, '', :run) ON CONFLICT DO NOTHING"
+                    ),
+                    params,
+                )
+                conn.execute(
+                    sa.text(
+                        "UPDATE workflow_event_keys SET last_seen_at = CURRENT_TIMESTAMP, last_run_id = :run "
+                        "WHERE artifact_id = :a AND source = :s AND event_key = :k"
+                    ),
+                    params,
+                )
+                (fresh if inserted is not None else unchanged).append(key)
+            output = {"keys": sorted(set(keys)), "new": fresh, "revised": [], "unchanged": unchanged}
+            finish_step_in(conn, step_run_id, "succeeded", {"observed": len(keys)}, output)
+        return output
 
     def schedule_candidates(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
@@ -204,7 +347,7 @@ class WorkflowEnginePgRepository:
             return _rows(
                 conn.execute(
                     sa.text(
-                        "SELECT a.id, a.state, a.invocation_id, a.worker, i.invocation_key, i.effect "
+                        "SELECT a.id, a.state, a.invocation_id, a.worker, i.invocation_key, i.effect, i.retry "
                         "FROM workflow_attempts a JOIN workflow_invocations i ON i.id = a.invocation_id "
                         "WHERE i.root_run_id = :root AND a.state IN ('claimed', 'sent') ORDER BY a.claimed_at"
                     ),
@@ -322,7 +465,8 @@ class WorkflowEnginePgRepository:
                     "finished_at = CASE WHEN CAST(:to AS VARCHAR) = ANY(CAST(:terminal AS VARCHAR[])) "
                     "THEN CURRENT_TIMESTAMP ELSE finished_at END "
                     "WHERE id = :id AND state = ANY(CAST(:from AS VARCHAR[])) "
-                    "AND (CAST(:to AS VARCHAR) <> 'running' OR cancel_requested_at IS NULL)"
+                    "AND (CAST(:to AS VARCHAR) NOT IN ('running', 'succeeded', 'failed', 'rejected') "
+                    "OR cancel_requested_at IS NULL)"
                 ),
                 {
                     "id": run_id,
@@ -433,10 +577,13 @@ class WorkflowEnginePgRepository:
         *,
         fence: Fence | None,
         in_txn: Callable[[Connection], None] | None = None,
+        respect_cancel: bool = True,
     ) -> bool:
         with self._engine.begin() as conn:
             lock_root(conn, root_run_id)
             assert_fence(conn, fence)
+            if respect_cancel and cancel_requested_in(conn, root_run_id):
+                raise CancelPending("a cancel is pending")
             done = finish_step_in(conn, step_run_id, state, decision, output)
             if done and in_txn is not None:
                 in_txn(conn)

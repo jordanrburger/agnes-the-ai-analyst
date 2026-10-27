@@ -28,7 +28,7 @@ def assert_fence(conn: Any, fence: Fence | None) -> None:
     held = conn.execute(
         sa.text(
             "SELECT 1 FROM jobs WHERE id = :id AND lease_token = :token AND status = 'running' "
-            "AND lease_expires_at > CURRENT_TIMESTAMP FOR SHARE"
+            "AND lease_expires_at > clock_timestamp() FOR SHARE"
         ),
         {"id": fence.job_id, "token": fence.lease_token},
     ).first()

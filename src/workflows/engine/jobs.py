@@ -6,6 +6,8 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+import sqlalchemy as sa
+
 from src.workflows.engine.coordinator import Coordinator
 from src.workflows.errors import ActivationInactive, WorkflowPaused
 from src.workflows.fence import Fence, LeaseLost
@@ -15,6 +17,7 @@ logger = logging.getLogger(__name__)
 WORKFLOW_RUN_KIND = "workflow-run"
 WORKFLOW_SWEEP_KIND = "workflow-sweep"
 RUN_JOB_MAX_ATTEMPTS = 25
+SCHEDULE_LOCK_CLASS = 0x5746534B
 _INTERVAL = re.compile(r"^every (\d+)([mh])$")
 _CRON = re.compile(r"^cron ((?:\S+\s+){4}\S+)$")
 CRON_LOOKBACK = timedelta(days=2)
@@ -87,19 +90,32 @@ def start_due_schedules(now: datetime) -> int:
     started = 0
     for candidate in engine.schedule_candidates():
         slot = latest_slot(candidate["schedule"], candidate["activated_at"], now)
-        if slot is None or engine.has_open_run(candidate["activation_id"], "schedule"):
+        if slot is None:
             continue
         cap = Decimal(candidate["budget_usd"]) if candidate.get("budget_usd") else None
-        try:
-            run, created = runs.create_root_run(
-                activation_id=candidate["activation_id"],
-                initiator_user_id=None,
-                trigger_kind="schedule",
-                trigger_key=slot.astimezone(UTC).isoformat(),
-                budget_cap_usd=cap,
+        with engine.engine.connect() as guard:
+            guard.execute(
+                sa.text("SELECT pg_advisory_lock(:class_id, hashtext(CAST(:key AS TEXT)))"),
+                {"class_id": SCHEDULE_LOCK_CLASS, "key": candidate["artifact_id"]},
             )
-        except (WorkflowPaused, ActivationInactive):
-            continue
+            try:
+                if engine.has_open_run(candidate["activation_id"], "schedule"):
+                    continue
+                try:
+                    run, created = runs.create_root_run(
+                        activation_id=candidate["activation_id"],
+                        initiator_user_id=None,
+                        trigger_kind="schedule",
+                        trigger_key=slot.astimezone(UTC).isoformat(),
+                        budget_cap_usd=cap,
+                    )
+                except (WorkflowPaused, ActivationInactive):
+                    continue
+            finally:
+                guard.execute(
+                    sa.text("SELECT pg_advisory_unlock(:class_id, hashtext(CAST(:key AS TEXT)))"),
+                    {"class_id": SCHEDULE_LOCK_CLASS, "key": candidate["artifact_id"]},
+                )
         if created:
             started += 1
             kick_run(run["id"])

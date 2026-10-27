@@ -6,7 +6,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from src.repositories.workflow_engine_pg import digest_of
+from src.repositories.workflow_engine_pg import AlreadyNotified, claim_events_in, digest_of, unclaim_events_in
 from src.workflows import contracts as contract_registry
 from src.workflows.engine import status as S
 from src.workflows.engine.evaluate import (
@@ -22,6 +22,7 @@ from src.workflows.engine.evaluate import (
     truthy,
 )
 from src.workflows.engine.executors import (
+    ActionBlocked,
     ApprovalSpec,
     AttemptRef,
     EffectPlan,
@@ -92,6 +93,9 @@ class Walk:
     def execute(self) -> Status:
         scope = self.base_scope()
         result = self.steps(self.info.definition["do"], Ctx(), scope)
+        seeded_root = self.run["seeded_from_run_id"] is not None and self.run["depth"] == 0
+        if result.finished and seeded_root and (self.info.start_step is None or not self.reached):
+            return S.failed("the step this test run should start at was not reached")
         if result.finished:
             self.outputs = {name: value["output"] for name, value in scope.steps.items() if "output" in value}
         return result
@@ -137,6 +141,39 @@ class Walk:
             max_attempts,
             fence=self.co.fence,
         )
+
+    def guard(self) -> Status | None:
+        if not self.co.switch_on():
+            return S.blocked("workflows are switched off", self.co.after(S.SWITCH_OFF_RECHECK_SECONDS))
+        problem = self.repo.proceed_problem(self.root_id, self.run["id"], fence=self.co.fence)
+        if problem == "cancel":
+            return S.CANCEL
+        if problem == "paused":
+            return S.blocked("the workflow is paused", self.co.after(S.BLOCKED_RECHECK_SECONDS))
+        if problem == "authority":
+            return S.failed("the activation was replaced or its authority changed")
+        return None
+
+    def verdict(self, call: Any, *args: Any) -> Any:
+        unavailable = S.blocked(
+            "authority_unavailable: the executor gave no authority decision", self.co.after(S.BLOCKED_RECHECK_SECONDS)
+        )
+        if call is None:
+            return unavailable
+        try:
+            decision = call(*args)
+        except LeaseLost:
+            raise
+        except Exception as exc:
+            if is_action_blocked(exc):
+                return S.blocked(str(exc), self.co.after(S.BLOCKED_RECHECK_SECONDS))
+            logger.warning("workflow run %s: the authority check raised", self.run["id"], exc_info=True)
+            return S.blocked(f"authority_unavailable: {type(exc).__name__}", self.co.after(S.BLOCKED_RECHECK_SECONDS))
+        if decision is None:
+            return unavailable
+        if not decision.allowed:
+            return S.blocked(f"not authorized: {decision.message}", self.co.after(S.BLOCKED_RECHECK_SECONDS))
+        return decision
 
     def full_key(self, sr: dict[str, Any]) -> str:
         parent = self.run.get("parent_invocation_key")
@@ -266,17 +303,23 @@ class Walk:
         fresh: list[str] = []
         revised: list[str] = []
         unchanged: list[str] = []
+        if self.run["mode"] != "test":
+            output = self.repo.observe_and_finish(
+                self.root_id,
+                sr["id"],
+                artifact_id=artifact,
+                source=source,
+                keys=keys,
+                run_id=self.root_id,
+                fence=self.co.fence,
+            )
+            self.record_step(scope, name, "succeeded", output)
+            return S.DONE
         for key in keys:
-            if self.run["mode"] == "test":
-                status = self.repo.event_status(artifact, source, key, "")
-                outcome = "unchanged" if status["seen"] else "new"
-            else:
-                outcome = self.co.events.observe(
-                    artifact_id=artifact, source=source, event_key=key, revision="", run_id=self.root_id
-                )
-            {"new": fresh, "revised": revised, "unchanged": unchanged}[outcome].append(key)
+            status = self.repo.event_status(artifact, source, key, "")
+            (unchanged if status["seen"] else fresh).append(key)
         output = {"keys": keys, "new": fresh, "revised": revised, "unchanged": unchanged}
-        self.finish(sr, "succeeded", {"observed": len(keys), "dry_run": self.run["mode"] == "test"}, output)
+        self.finish(sr, "succeeded", {"observed": len(keys), "dry_run": True}, output)
         self.record_step(scope, name, "succeeded", output)
         return S.DONE
 
@@ -294,6 +337,9 @@ class Walk:
         retry_after = parse_time(decision.get("retry_after"))
         if retry_after is not None and now < retry_after:
             return S.waiting("retry backoff", retry_after)
+        stopped = self.guard()
+        if stopped is not None:
+            return stopped
         if decision.get("open_attempt") is None:
             deadline = self.deadline_for(body, now)
             updated = self.repo.update_step(
@@ -314,24 +360,29 @@ class Walk:
             "task": resolve(body.get("task"), scope),
             "input": resolve(body.get("input") or {}, scope),
         }
-        if kind == "agent":
-            granted = self.co.authorize(
-                run_id=self.run["id"],
-                contract="agent.start",
-                step=sr["step_path"],
-                agent_slug=stringify(resolve(body.get("agent"), scope)),
-            )
-            if granted is not None and not granted.allowed:
-                return S.blocked(f"not authorized: {granted.message}", self.co.after(S.BLOCKED_RECHECK_SECONDS))
-            if granted is not None:
-                resolved["limits"] = dict(granted.limits)
         sctx = self.context(name, body, kind, ctx, sr, resolved)
         budget = sctx.budget
+        if kind == "agent":
+            granted = self.verdict(getattr(executor, "authorize", None), sctx)
+            if isinstance(granted, Status):
+                return granted
+            resolved["limits"] = dict(getattr(granted, "limits", None) or {})
         try:
             outcome = executor.run(sctx)
         except LeaseLost:
             raise
         except Exception as exc:
+            if is_action_blocked(exc):
+                outcome = StepBlocked(str(exc))
+                self.co.settle_reservations(budget, outcome)
+                self.repo.update_step(
+                    self.root_id,
+                    sr["id"],
+                    fence=self.co.fence,
+                    state="blocked",
+                    decision={**decision, "blocked": str(exc)},
+                )
+                return S.blocked(str(exc), self.co.after(S.BLOCKED_RECHECK_SECONDS))
             logger.warning("workflow step %s: executor raised", sr["step_path"], exc_info=True)
             outcome = StepFailed(error=f"{type(exc).__name__}: {exc}", retryable=True)
         self.co.settle_reservations(budget, outcome)
@@ -472,11 +523,23 @@ class Walk:
             except EvaluationError as exc:
                 return self.fail_step(sr, f"dedupe_by: {exc}")
         sctx = self.context(name, body, "call", ctx, sr, resolved)
+        deadline = self.deadline_for(body, self.now())
+        if deadline is not None and sr["deadline_at"] is None:
+            self.repo.update_step(
+                self.root_id,
+                sr["id"],
+                fence=self.co.fence,
+                keep_decision=True,
+                deadline_at=deadline,
+                set_deadline=True,
+            )
         try:
             plan = executor.plan(sctx)
         except LeaseLost:
             raise
         except Exception as exc:
+            if is_action_blocked(exc):
+                return S.blocked(str(exc), self.co.after(S.BLOCKED_RECHECK_SECONDS))
             logger.warning("workflow step %s: planning raised", sr["step_path"], exc_info=True)
             return self.fail_step(sr, f"planning failed: {type(exc).__name__}: {exc}")
         problem = self.plan_problem(contract, plan)
@@ -549,7 +612,10 @@ class Walk:
         policy = digest_of(plan.policy) if plan.policy is not None else None
         if plan.approvals and (evidence is None or policy is None):
             return self.fail_step(sr, "an action that needs approval must supply its evidence and policy")
-        granted = self.authorize_call(sr, contract, plan)
+        stopped = self.guard()
+        if stopped is not None:
+            return stopped
+        granted = self.verdict(getattr(executor, "authorize", None), plan, sctx)
         if isinstance(granted, Status):
             return granted
         try:
@@ -562,14 +628,14 @@ class Walk:
                 retry=contract.retry,
                 payload_hash=payload_hash,
                 destination_digest=digest_of(plan.destination),
-                credential_subject_user_id=(granted.credential_subject_user_id if granted else None)
-                or plan.credential_subject_user_id,
-                consent_id=(granted.consent_id if granted else None) or plan.consent_id,
+                credential_subject_user_id=getattr(granted, "credential_subject_user_id", None),
+                consent_id=getattr(granted, "consent_id", None),
                 business_event_key=plan.business_event_key,
                 approvals_required=len(plan.approvals),
                 evidence_digest=evidence,
                 policy_digest=policy,
                 step_run_id=sr["id"],
+                fence=self.co.fence,
             )
         except PayloadConflict as exc:
             return self.fail_step(sr, str(exc))
@@ -620,26 +686,16 @@ class Walk:
                     self.finish(sr, "failed", {"error": f"approval {gate.status}", "rejected": True})
                     return S.rejected(f"approval {gate.status} for step {sr['step_path']}")
                 approval_ids = gate.approval_ids
-            again = self.authorize_call(sr, contract, plan)
+            stopped = self.guard()
+            if stopped is not None:
+                return stopped
+            again = self.verdict(getattr(executor, "authorize", None), plan, sctx)
             if isinstance(again, Status):
                 return again
             outcome = self.attempt(body, sr, contract, executor, sctx, plan, invocation, approval_ids, decision, keys)
             if outcome is not None:
                 return outcome
         return S.waiting("dispatch in progress", self.co.after(S.CLAIM_CONTENTION_SECONDS))
-
-    def authorize_call(self, sr: dict[str, Any], contract: Any, plan: EffectPlan) -> Any:
-        destinations = {d.path for d in contract.destinations}
-        decision = self.co.authorize(
-            run_id=self.run["id"],
-            contract=contract.name,
-            resources=tuple(stringify(v) for k, v in plan.destination.items() if v is not None),
-            outputs={k: (stringify(v),) for k, v in plan.payload.items() if k not in destinations},
-            step=sr["step_path"],
-        )
-        if decision is not None and not decision.allowed:
-            return S.blocked(f"not authorized: {decision.message}", self.co.after(S.BLOCKED_RECHECK_SECONDS))
-        return decision
 
     def finish_recorded(self, name: str, sr: dict[str, Any], scope: Scope, invocation: dict[str, Any]) -> Status:
         receipt = next((r for r in self.repo.invocations_for_root(self.root_id) if r["id"] == invocation["id"]), None)
@@ -664,10 +720,25 @@ class Walk:
         decision: dict[str, Any],
         keys: list[str],
     ) -> Status | None:
+        claimed_keys: list[str] = []
+        artifact = self.run["artifact_id"]
+        live = self.run["mode"] == "live"
+
+        def in_claim(conn: Any, inv: dict[str, Any]) -> None:
+            if keys and live:
+                claimed_keys.extend(claim_events_in(conn, artifact, "workflow", keys, self.root_id))
+
         try:
             claimed = self.co.dispatcher.claim_attempt(
-                invocation["id"], worker=self.co.worker, approval_ids=approval_ids, fence=self.co.fence
+                invocation["id"],
+                worker=self.co.worker,
+                approval_ids=approval_ids,
+                fence=self.co.fence,
+                in_claim=in_claim,
             )
+        except AlreadyNotified:
+            self.finish(sr, "skipped", {"deduped": True, "keys": keys})
+            return S.DONE
         except RunCancelled:
             return S.CANCEL
         except WorkflowPaused:
@@ -703,12 +774,16 @@ class Walk:
         except LeaseLost:
             raise
         except Exception as exc:
+            if is_action_blocked(exc):
+                result = SendResult("rejected", error=str(exc))
+                self.record(body, sr, contract, plan, claimed, result, number, claimed_keys)
+                return S.blocked(str(exc), self.co.after(S.BLOCKED_RECHECK_SECONDS))
             logger.warning("workflow step %s: send raised", sr["step_path"], exc_info=True)
             result = SendResult(
                 "unknown" if contract.effect == "write" else "rejected",
                 error=f"{type(exc).__name__}: {exc}",
             )
-        return self.record(body, sr, contract, plan, claimed, result, number, keys)
+        return self.record(body, sr, contract, plan, claimed, result, number, claimed_keys)
 
     def record(
         self,
@@ -719,7 +794,7 @@ class Walk:
         claimed: dict[str, Any],
         result: SendResult,
         number: int,
-        keys: list[str],
+        claimed_keys: list[str],
     ) -> Status | None:
         outcome = result.outcome
         error = result.error
@@ -739,11 +814,10 @@ class Walk:
         live = self.run["mode"] == "live"
 
         def hook(conn: Any, receipt: dict[str, Any]) -> None:
-            if outcome != "accepted":
-                return
-            self.repo_finish_in(conn, sr["id"], number, claimed, receipt, output)
-            if keys and live:
-                self.co.claim_events_in(conn, artifact, "workflow", keys, self.root_id)
+            if outcome == "rejected" and claimed_keys and live:
+                unclaim_events_in(conn, artifact, "workflow", claimed_keys)
+            if outcome == "accepted":
+                self.repo_finish_in(conn, sr["id"], number, claimed, receipt, output)
 
         receipt = self.co.dispatcher.record_result(
             claimed["id"],
@@ -912,6 +986,8 @@ class Walk:
             inner = scope.child()
             inner.variables[variable] = value
             result = self.steps(loop["do"], Ctx(f"{ctx.branch}{name}[{index}]/", index), inner)
+            if result.kind == "ended":
+                return self.close_control(name, sr, result, scope, decision)
             scope.steps.update({k: v for k, v in inner.steps.items() if k not in scope.steps or v != scope.steps[k]})
             if result.kind != "done":
                 return result
@@ -921,6 +997,10 @@ class Walk:
             self.finish(sr, "succeeded", {**decision, "iterations": count}, output)
         self.record_step(scope, name, "succeeded", output)
         return S.DONE
+
+
+def is_action_blocked(exc: BaseException) -> bool:
+    return isinstance(exc, ActionBlocked) or type(exc).__name__ == "ActionBlocked"
 
 
 def parse_time(value: Any) -> datetime | None:

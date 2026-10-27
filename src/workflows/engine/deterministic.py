@@ -9,6 +9,7 @@ from src.workflows.engine.executors import (
     ActionExecutor,
     ApprovalState,
     AttemptRef,
+    AuthorityVerdict,
     EffectPlan,
     ExecutorRegistry,
     SendResult,
@@ -31,6 +32,15 @@ class Scripted:
     calls: list[tuple[str, str, int]] = field(default_factory=list)
     delivered: list[tuple[str, str]] = field(default_factory=list)
     cancelled: list[str] = field(default_factory=list)
+    denied: dict[str, str] = field(default_factory=dict)
+    verdicts: list[tuple[str, str]] = field(default_factory=list)
+
+    def authorize(self, *args: Any) -> AuthorityVerdict:
+        ctx = args[-1]
+        self.verdicts.append(("authorize", ctx.step_name))
+        if ctx.step_name in self.denied:
+            return AuthorityVerdict(False, self.denied[ctx.step_name])
+        return AuthorityVerdict(True, credential_subject_user_id=ctx.owner_user_id)
 
     def run(self, ctx: StepContext) -> StepOutcome:
         self.calls.append(("run", ctx.step_name, ctx.attempt))

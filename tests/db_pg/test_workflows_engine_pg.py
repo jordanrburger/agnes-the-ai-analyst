@@ -601,18 +601,10 @@ def test_the_job_handler_hands_the_wake_time_back_to_the_queue(svc):
 
 
 def test_a_denied_authority_check_stops_the_write_before_the_claim(svc):
-    from types import SimpleNamespace
-
     _, activation = _save(svc, BASIC)
     root = _root(activation)
-    scripted = _scripted()
-
-    def verdict(fields):
-        if fields["contract"] == "slack.post_message":
-            return SimpleNamespace(allowed=False, message="consent revoked", limits={})
-        return SimpleNamespace(allowed=True, message="", limits={}, credential_subject_user_id=OWNER, consent_id=None)
-
-    result = _tick(root, scripted, authorizer=verdict)
+    scripted = _scripted(denied={"notify": "consent revoked"})
+    result = _tick(root, scripted)
     assert not result.done and _state(root) == "blocked"
     assert [name for name, _ in scripted.delivered] == ["read"]
     from src.repositories import workflow_engine_repo
@@ -621,3 +613,284 @@ def test_a_denied_authority_check_stops_the_write_before_the_claim(svc):
         i for i in workflow_engine_repo().invocations_for_root(root) if i["contract_name"] == "linear.read_comments"
     ]
     assert reads[0]["credential_subject_user_id"] == OWNER
+
+
+def test_authority_that_cannot_be_asked_blocks_instead_of_allowing(svc):
+    _, activation = _save(svc, BASIC)
+    root = _root(activation)
+    scripted = _scripted()
+    scripted.authorize = None
+    assert not _tick(root, scripted).done
+    assert _state(root) == "blocked" and scripted.delivered == []
+
+
+def _run_error(root: str) -> str:
+    from src.repositories import workflow_runs_repo
+
+    return workflow_runs_repo().get(root)["error"] or ""
+
+
+def test_a_blocked_action_blocks_the_step_instead_of_failing_it(svc):
+    from src.workflows.engine.executors import ActionBlocked
+
+    _, activation = _save(svc, BASIC)
+    root = _root(activation)
+    scripted = _scripted()
+    plan = scripted.plan
+
+    def plan_or_block(ctx):
+        if ctx.step_name == "notify":
+            raise ActionBlocked("the Slack connection is not signed in")
+        return plan(ctx)
+
+    scripted.plan = plan_or_block
+    assert not _tick(root, scripted).done
+    assert _state(root) == "blocked" and "not signed in" in _run_error(root)
+
+
+def test_a_run_waiting_for_an_approval_resumes_when_ticked_again(svc):
+    from src.repositories import workflow_engine_repo
+
+    _, activation = _save(svc, BASIC)
+    root = _root(activation)
+    assert workflow_engine_repo().set_run_state(root, root, ("queued",), "waiting_for_approval")
+    assert _tick(root, _scripted()).state == "succeeded"
+    assert _state(root) == "succeeded"
+
+
+def test_a_cancel_that_arrives_while_an_agent_works_wins(svc):
+    from src.repositories import workflow_runs_repo
+
+    _, activation = _save(svc, BASIC)
+    root = _root(activation)
+    scripted = _scripted()
+    run = scripted.run
+
+    def run_then_cancel(ctx):
+        workflow_runs_repo().request_cancel(root)
+        return run(ctx)
+
+    scripted.run = run_then_cancel
+    result = _tick(root, scripted)
+    assert result.state == "cancelled" and _state(root) == "cancelled"
+    assert [name for name, _ in scripted.delivered] == ["read"]
+    assert _steps(root)["assess"]["state"] == "failed"
+
+
+def test_cancel_cleanup_resumes_after_a_crash_and_keeps_unconfirmed_reservations_counted(svc):
+    from decimal import Decimal
+
+    from src.repositories import workflow_budget_repo, workflow_engine_repo, workflow_runs_repo
+
+    _, activation = _save(svc, BASIC)
+    root = _root(activation)
+    waiting = _scripted(steps={"assess": [StepWaiting("agent_run", agent_run_id="a1")]})
+    assert not _tick(root, waiting).done
+    reservation = workflow_budget_repo().reserve(
+        root_run_id=root, run_id=root, invocation_id=None, kind="model_call", bound_usd=Decimal(1)
+    )
+    workflow_runs_repo().request_cancel(root)
+
+    def crash(ctx):
+        raise SimulatedCrash()
+
+    waiting.cancel = crash
+    with pytest.raises(SimulatedCrash):
+        _tick(root, waiting)
+    assert _state(root) not in ("cancelled", "succeeded", "failed")
+
+    def refuse(ctx):
+        raise RuntimeError("cannot reach the agent")
+
+    waiting.cancel = refuse
+    assert _tick(root, waiting).state == "cancelled"
+    assert workflow_engine_repo().reservation_state(reservation) == "unknown"
+    assert workflow_budget_repo().committed(root) == Decimal(1)
+
+
+def test_a_failed_run_stops_the_executors_of_its_other_open_steps(svc):
+    definition = """
+workflow: stop-demo
+goal: "g"
+trigger: {manual: true}
+bindings:
+  reviewer: {agent: reviewer}
+do:
+  - both:
+      fork:
+        slow: {agent: $bindings.reviewer, task: "s", output_schema: {ok: bool}}
+        bad: {agent: $bindings.reviewer, task: "b", output_schema: {ok: bool}}
+"""
+    _, activation = _save(svc, definition)
+    root = _root(activation)
+    scripted = Scripted(steps={"slow": [StepWaiting("agent_run", agent_run_id="a1")], "bad": [StepFailed("no")]})
+    assert _tick(root, scripted).state == "failed"
+    assert scripted.cancelled == ["slow"]
+
+
+def test_a_test_run_never_returns_or_kicks_a_live_run(svc):
+    from src.workflows.engine import runs as engine_runs
+
+    saved, _ = _save(svc, BASIC)
+    live = engine_runs.start_run(caller_user_id=OWNER, artifact_id=saved["artifact_id"], idempotency_key="k")
+    test = engine_runs.start_test_run(
+        user={"id": OWNER}, caller_user_id=OWNER, artifact_id=saved["artifact_id"], idempotency_key="k"
+    )
+    assert live["id"] != test["id"] and test["mode"] == "test" and live["mode"] == "live"
+
+
+def test_a_call_waiting_for_approval_still_has_a_deadline(svc):
+    text = APPROVED.replace("approval: person", "approval: person\n                budget: {minutes: 1}")
+    _, activation = _save(svc, text)
+    root = _root(activation)
+    clock = Clock()
+    scripted = _scripted()
+    assert not _tick(root, scripted, clock=clock, gate=ScriptedGate()).done
+    clock.advance_to(clock.now + timedelta(minutes=2))
+    result = _tick(root, scripted, clock=clock, gate=ScriptedGate())
+    assert result.state == "failed" and _state(root) == "failed"
+
+
+def test_two_runs_cannot_both_send_the_same_event(svc):
+    definition = BASIC.replace(
+        "approval: none", "approval: none\n                dedupe_by: $assess.output.ids"
+    ).replace("output_schema: {problem: bool}", "output_schema: {problem: bool, ids: [string]}")
+    _, activation = _save(svc, definition)
+    outputs = {"read": READ_OUT, "assess": {"problem": True, "ids": ["c1"]}}
+    first, second = _root(activation), _root(activation)
+    crashing = Scripted(outputs=outputs, sends={"notify": [SimulatedCrash()]})
+    with pytest.raises(SimulatedCrash):
+        _tick(first, crashing)
+    other = Scripted(outputs=outputs)
+    assert _drive(second, other).state == "succeeded"
+    assert "notify" not in [name for name, _ in other.delivered]
+    assert _steps(second)["notify"]["decision"]["deduped"]
+    assert _drive(first, Scripted(outputs=outputs)).state == "outcome_unknown"
+
+
+def test_an_unkeyed_write_lost_between_claim_and_send_asks_for_a_person(svc):
+    from src.repositories import workflow_dispatch_repo
+
+    _, activation = _save(svc, BASIC)
+    root = _root(activation)
+    dispatcher = workflow_dispatch_repo()
+    original = dispatcher.mark_sent
+    scripted = _scripted()
+
+    def lost(*args, **kwargs):
+        if scripted.delivered and scripted.delivered[-1][0] == "read":
+            raise SimulatedCrash()
+        return original(*args, **kwargs)
+
+    dispatcher.mark_sent = lost
+    first = Coordinator(
+        fence=_fence(), executors=scripted_registry(scripted), dispatcher=dispatcher, switch=lambda: True
+    )
+    with pytest.raises(SimulatedCrash):
+        first.tick(root)
+    dispatcher.mark_sent = original
+    resumed = _scripted()
+    result = _tick(root, resumed)
+    assert result.state == "outcome_unknown" and "not sent" in _run_error(root)
+    assert resumed.delivered == []
+
+
+def test_a_test_run_that_never_reaches_its_start_step_fails(svc):
+    from src.workflows import service as workflow_service
+    from src.workflows.engine.coordinator import rerun_key
+
+    _, activation = _save(svc, BASIC)
+    first = _root(activation)
+    assert _drive(first, _scripted(problem=False)).state == "succeeded"
+    run, _ = workflow_service.start_seeded_test_run(
+        user={"id": OWNER}, activation_id=activation["id"], seed_run_id=first, trigger_key=rerun_key("notify", "x")
+    )
+    assert _drive(run["id"], Scripted()).state == "failed"
+
+
+def test_an_ended_loop_body_finishes_the_loop(svc):
+    definition = """
+workflow: end-demo
+goal: "g"
+trigger: {manual: true}
+bindings:
+  reviewer: {agent: reviewer}
+do:
+  - pick: {agent: $bindings.reviewer, task: "p", output_schema: {ids: [string]}}
+  - each:
+      for:
+        in: $pick.output.ids
+        max_iterations: 3
+        do:
+          - gate:
+              switch:
+                - default: end
+"""
+    _, activation = _save(svc, definition)
+    root = _root(activation)
+    assert _drive(root, Scripted(outputs={"pick": {"ids": ["a"]}})).state == "succeeded"
+    assert _steps(root)["each"]["finished_at"] is not None
+
+
+def test_every_open_run_is_found_even_across_pages(svc):
+    from src.repositories import workflow_engine_repo
+
+    _, activation = _save(svc, BASIC)
+    roots = {_root(activation) for _ in range(3)}
+    assert set(workflow_engine_repo().open_roots(page=2)) == roots
+
+
+def test_a_schedule_never_overlaps_its_own_open_run(svc):
+    from src.workflows.engine import jobs
+
+    definition = BASIC.replace("trigger: {manual: true}", "trigger: {schedule: 'every 15m'}")
+    _, activation = _save(svc, definition)
+    first_slot = activation["activated_at"] + timedelta(minutes=16)
+    assert jobs.start_due_schedules(first_slot) == 1
+    assert jobs.start_due_schedules(first_slot + timedelta(minutes=15)) == 0
+
+
+def test_inspect_and_cancel_never_trust_a_read_only_agent(svc, monkeypatch):
+    from app.auth.session_principal import AgentPrincipal
+    from src.workflows.engine import runs as engine_runs
+
+    _, activation = _save(svc, BASIC)
+    root = _root(activation)
+    principal = object.__new__(AgentPrincipal)
+    monkeypatch.setattr(engine_runs, "_level", lambda user, artifact_id: "read")
+    with pytest.raises(engine_runs.RunRefused):
+        engine_runs.inspect_run(user=principal, caller_user_id=OWNER, run_id=root)
+    with pytest.raises(engine_runs.RunRefused):
+        engine_runs.cancel_run(user=principal, caller_user_id=OWNER, run_id=root)
+
+
+def test_a_whole_tree_inspection_needs_editor_rights_on_every_workflow_in_it(svc, monkeypatch):
+    from src.repositories import workflows_repo
+    from src.workflows.engine import runs as engine_runs
+
+    child_text = """
+workflow: tree-child
+goal: "g"
+trigger: {manual: true}
+bindings:
+  reviewer: {agent: reviewer}
+do:
+  - inner: {agent: $bindings.reviewer, task: "i", output_schema: {n: int}}
+"""
+    child, _ = _save(svc, child_text)
+    digest = workflows_repo().get_version(child["artifact_id"], 1)["digest"]
+    parent_text = f"""
+workflow: tree-parent
+goal: "g"
+trigger: {{manual: true}}
+do:
+  - sub: {{workflow: "{child["artifact_id"]}", digest: "{digest}"}}
+"""
+    _, activation = _save(svc, parent_text)
+    root = _root(activation)
+    assert _drive(root, Scripted(outputs={"inner": {"n": 1}})).state == "succeeded"
+    monkeypatch.setattr(
+        engine_runs, "_level", lambda user, artifact_id: "read" if artifact_id == child["artifact_id"] else "manage"
+    )
+    with pytest.raises(engine_runs.RunRefused):
+        engine_runs.inspect_run(user={"id": OWNER}, caller_user_id=OWNER, run_id=root)
