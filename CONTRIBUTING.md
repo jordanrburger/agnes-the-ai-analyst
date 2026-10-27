@@ -334,6 +334,35 @@ issues), so the gate reads **CI green + Devin clean = the author queues**. An
 outside collaborator's PR needs a human approval; the release-cut PR is
 approved by `release-cut-approve.yml`, and by a human only while its token is
 missing — a human always queues it.
+
+A same-repository PR targeting `main` by the pinned Keboola Development Runtime
+App is also eligible: actor `348476270` (`BOT_kgDOFMVTbg`), App `5484898`.
+This runtime exception deliberately pins the approval issuer to
+`github-actions[bot]` (actor `41898282`) and is enabled only while the bridge
+uses its Actions-token fallback. Configuring `DEVIN_BRIDGE_TOKEN`, or disabling
+Actions-created approvals, disables this runtime path. The dedicated-credential
+setup remains available for organization-member PRs; enabling it for runtime
+PRs requires a separate reviewed change that observes and pins the dedicated
+issuer in both the workflow and controller, with the same receipt checks.
+Changing credentials never implicitly trusts the new issuer.
+The exception admits no other author bot. It requires completed Devin analysis on
+the current head from the pinned Devin actor, every review thread resolved,
+and the existing clean-verdict or fully-accounted-for findings rule. A skipped
+analysis and a security finding without a fresh clean verdict still block.
+The bridge rechecks the evidence around approval and records the exact review
+ID, head, verdict, workflow source, run and attempt in its job log. The runtime
+receipt also fingerprints the verdict's ID, exact body, commit, state and actor.
+An earlier approval is reused only while its source, completed attempt and
+emitted receipt remain verifiable for the current head and verdict; invalid
+receipts are replaced after fresh checks, while an unfinished issuing attempt
+is allowed to finish. The runtime controller must verify that receipt against
+the trusted default-branch workflow
+before treating `github-actions[bot]` as an allowed approver; its login or a
+review-body marker alone is insufficient. Resolving a thread is not evidence
+that a fix works: the author must verify the fix or record a reasoned disposition
+before resolving it. This is an automated approval, not a human approval, and
+it changes neither CI requirements nor merge-queue admission rules.
+
 Devin's approval holds only for a head Devin has analysed: a push dismisses
 it, and it comes back once Devin's "Devin Review" status lands on the new
 head saying the analysis completed (a status saying the review was skipped approves nothing, and the PR then needs a person); a later Devin review that lists issues dismisses it too. What follows from that, for an agent or a person:
