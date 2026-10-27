@@ -52,7 +52,7 @@ def test_report_counts_only_this_apps_queries_per_person(seeded_app, switch_on):
             user_id=user_id,
             action="query.remote",
             result=result,
-            params={"data_app_slug": slug, "bytes_scanned": billed, "bytes_billed": billed},
+            params={"data_app_slug": slug, "bytes_scanned": billed, "bytes_billed": billed, "duration_ms": 1000},
         )
 
     tib = 1024**4
@@ -68,6 +68,7 @@ def test_report_counts_only_this_apps_queries_per_person(seeded_app, switch_on):
     assert report["summary"]["queries"] == 3
     assert report["summary"]["failed"] == 1
     assert report["summary"]["bytes_billed"] == 3 * tib
+    assert report["summary"]["duration_ms"] == 4000
     assert report["summary"]["spend_usd"] == round(3 * query_cost.DEFAULT_USD_PER_TIB, 4)
     assert [(p["user_id"], p["queries"]) for p in report["by_user"]] == [("alice", 2), ("bob", 1)]
     assert report["by_user"][0]["share"] == pytest.approx(2 / 3, abs=1e-4)

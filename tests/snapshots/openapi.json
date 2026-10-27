@@ -33011,6 +33011,10 @@
             "title": "Day",
             "type": "string"
           },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
           "queries": {
             "title": "Queries",
             "type": "integer"
@@ -33024,6 +33028,7 @@
           "day",
           "queries",
           "bytes_billed",
+          "duration_ms",
           "spend_usd"
         ],
         "title": "DataAppQueryCostDay",
@@ -33108,6 +33113,10 @@
             "title": "Bytes Scanned",
             "type": "integer"
           },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
           "email": {
             "anyOf": [
               {
@@ -33146,6 +33155,7 @@
           "queries",
           "bytes_scanned",
           "bytes_billed",
+          "duration_ms",
           "spend_usd",
           "share"
         ],
@@ -33160,6 +33170,10 @@
           },
           "bytes_scanned": {
             "title": "Bytes Scanned",
+            "type": "integer"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
             "type": "integer"
           },
           "failed": {
@@ -33184,6 +33198,7 @@
           "failed",
           "bytes_scanned",
           "bytes_billed",
+          "duration_ms",
           "people",
           "spend_usd"
         ],
@@ -107453,7 +107468,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.44.0"
+    "version": "2026.43.0+2026.10.39421687092"
   },
   "openapi": "3.1.0",
   "paths": {

@@ -53,10 +53,17 @@ export interface DataAppQueryCost {
     failed: number
     bytes_scanned: number
     bytes_billed: number
+    duration_ms: number
     people: number
     spend_usd: number
   }
-  daily: { day: string; queries: number; bytes_billed: number; spend_usd: number }[]
+  daily: {
+    day: string
+    queries: number
+    bytes_billed: number
+    duration_ms: number
+    spend_usd: number
+  }[]
   by_user: {
     user_id: string
     name: string
@@ -64,6 +71,7 @@ export interface DataAppQueryCost {
     queries: number
     bytes_scanned: number
     bytes_billed: number
+    duration_ms: number
     spend_usd: number
     share: number
   }[]

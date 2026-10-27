@@ -19,6 +19,7 @@ class DataAppQueryCostSummary(BaseModel):
     failed: int
     bytes_scanned: int
     bytes_billed: int
+    duration_ms: int
     people: int
     spend_usd: float
 
@@ -27,6 +28,7 @@ class DataAppQueryCostDay(BaseModel):
     day: str
     queries: int
     bytes_billed: int
+    duration_ms: int
     spend_usd: float
 
 
@@ -37,6 +39,7 @@ class DataAppQueryCostPerson(BaseModel):
     queries: int
     bytes_scanned: int
     bytes_billed: int
+    duration_ms: int
     spend_usd: float
     share: float
 

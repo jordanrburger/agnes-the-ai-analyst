@@ -1041,6 +1041,15 @@ class QueryCostPeriod(str, Enum):
     last_90_days = "last_90_days"
 
 
+def _duration_label(ms: int) -> str:
+    seconds = ms / 1000
+    if seconds < 60:
+        return f"{seconds:.1f} s"
+    if seconds < 3600:
+        return f"{seconds / 60:.1f} min"
+    return f"{seconds / 3600:.1f} h"
+
+
 def _bytes_label(n: int) -> str:
     value = float(n)
     for unit in ("B", "KiB", "MiB", "GiB"):
@@ -1080,9 +1089,11 @@ def query_cost_app(
         return
     summary = body["summary"]
     typer.echo(f"Period:          {body['since']} to {body['until']}")
-    typer.echo(
-        f"Estimated spend: ${summary['spend_usd']:.2f} ({_bytes_label(summary['bytes_billed'])} billed at ${body['usd_per_tib']} per TiB)"
-    )
+    typer.echo(f"Query time:      {_duration_label(summary['duration_ms'])}")
+    if summary["bytes_billed"]:
+        typer.echo(
+            f"Estimated spend: ${summary['spend_usd']:.2f} ({_bytes_label(summary['bytes_billed'])} billed at ${body['usd_per_tib']} per TiB)"
+        )
     typer.echo(f"Queries:         {summary['queries']} ({summary['failed']} failed)")
     typer.echo(f"Data scanned:    {_bytes_label(summary['bytes_scanned'])}")
     if body["data_identity"] == "owner":
@@ -1092,11 +1103,13 @@ def query_cost_app(
         )
     if not body["by_user"]:
         return
-    typer.echo(f"\n{'PERSON':40s} {'QUERIES':>8s} {'BILLED':>10s} {'SPEND':>9s}")
+    typer.echo(f"\n{'PERSON':40s} {'QUERIES':>8s} {'TIME':>10s} {'SCANNED':>10s} {'SPEND':>9s}")
     for person in body["by_user"]:
         label = person.get("email") or person["name"]
+        spend = f"${person['spend_usd']:.2f}" if person["bytes_billed"] else "-"
         typer.echo(
-            f"{label:40s} {person['queries']:>8d} {_bytes_label(person['bytes_billed']):>10s} ${person['spend_usd']:>8.2f}"
+            f"{label:40s} {person['queries']:>8d} {_duration_label(person['duration_ms']):>10s} "
+            f"{_bytes_label(person['bytes_scanned']):>10s} {spend:>9s}"
         )
 
 

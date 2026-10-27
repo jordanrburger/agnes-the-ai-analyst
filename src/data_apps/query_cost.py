@@ -73,32 +73,38 @@ def build_report(row: Mapping[str, Any], period: str) -> dict[str, Any]:
 
     by_day: dict[date, dict[str, int]] = {}
     by_user: dict[str | None, dict[str, int]] = {}
-    totals = {"queries": 0, "failed": 0, "bytes_scanned": 0, "bytes_billed": 0}
+    totals = {"queries": 0, "failed": 0, "bytes_scanned": 0, "bytes_billed": 0, "duration_ms": 0}
     for entry in entries:
         day = entry["day"]
-        bucket = by_day.setdefault(day, {"queries": 0, "bytes_billed": 0})
+        bucket = by_day.setdefault(day, {"queries": 0, "bytes_billed": 0, "duration_ms": 0})
         bucket["queries"] += entry["calls"]
         bucket["bytes_billed"] += entry["bytes_billed"]
-        person = by_user.setdefault(entry["user_id"], {"queries": 0, "bytes_scanned": 0, "bytes_billed": 0})
+        bucket["duration_ms"] += entry["duration_ms"]
+        person = by_user.setdefault(
+            entry["user_id"], {"queries": 0, "bytes_scanned": 0, "bytes_billed": 0, "duration_ms": 0}
+        )
         person["queries"] += entry["calls"]
         person["bytes_scanned"] += entry["bytes_scanned"]
         person["bytes_billed"] += entry["bytes_billed"]
+        person["duration_ms"] += entry["duration_ms"]
         totals["queries"] += entry["calls"]
         totals["failed"] += entry["failed"]
         totals["bytes_scanned"] += entry["bytes_scanned"]
         totals["bytes_billed"] += entry["bytes_billed"]
+        totals["duration_ms"] += entry["duration_ms"]
 
     daily = []
     day = first
     while day < end:
-        found = by_day.get(day, {"queries": 0, "bytes_billed": 0})
+        found = by_day.get(day, {"queries": 0, "bytes_billed": 0, "duration_ms": 0})
         daily.append({"day": day.isoformat(), **found, "spend_usd": _spend(found["bytes_billed"], price)})
         day += timedelta(days=1)
 
-    ranked = sorted(by_user.items(), key=lambda item: (-item[1]["bytes_billed"], -item[1]["queries"]))
+    ranked = sorted(by_user.items(), key=lambda item: (-item[1]["bytes_billed"], -item[1]["duration_ms"], -item[1]["queries"]))
     people = []
     for user_id, figures in ranked[:MAX_USERS_LISTED]:
-        share = figures["bytes_billed"] / totals["bytes_billed"] if totals["bytes_billed"] else 0.0
+        measure = "bytes_billed" if totals["bytes_billed"] else "duration_ms"
+        share = figures[measure] / totals[measure] if totals[measure] else 0.0
         people.append(
             {
                 **_named(user_id),

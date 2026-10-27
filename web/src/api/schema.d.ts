@@ -45275,6 +45275,8 @@ export interface components {
             bytes_billed: number;
             /** Day */
             day: string;
+            /** Duration Ms */
+            duration_ms: number;
             /** Queries */
             queries: number;
             /** Spend Usd */
@@ -45312,6 +45314,8 @@ export interface components {
             bytes_billed: number;
             /** Bytes Scanned */
             bytes_scanned: number;
+            /** Duration Ms */
+            duration_ms: number;
             /** Email */
             email?: string | null;
             /** Name */
@@ -45331,6 +45335,8 @@ export interface components {
             bytes_billed: number;
             /** Bytes Scanned */
             bytes_scanned: number;
+            /** Duration Ms */
+            duration_ms: number;
             /** Failed */
             failed: number;
             /** People */
