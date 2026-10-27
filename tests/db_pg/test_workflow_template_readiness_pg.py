@@ -121,6 +121,6 @@ def test_the_campaign_template_is_ready_but_for_the_owners_own_steps(world):  # 
         ("email_reply", "artifact"),
     }
     report = readiness(aid, 1, acknowledged=[p["pair_id"] for p in pairs], probe=False, prober=prober)
-    reds = sorted((c.code, c.subject, c.message) for c in report.checks if c.status != "ok")
+    reds = sorted((c.code, str(c.subject), c.message) for c in report.checks if c.status != "ok")
     if reds:
-        pytest.fail("\n".join(" | ".join(r) for r in reds))
+        pytest.fail("\n".join(" | ".join(str(x) for x in r) for r in reds))
