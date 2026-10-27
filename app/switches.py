@@ -2357,6 +2357,48 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="workflow_email_send",
+        purpose="rollout",
+        issue=5670,
+        introduced="2026-10-27",
+        config_keys=("features", "workflow_email_send"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Workflow email: a workflow sends an email from the instance's own mail relay in a named "
+            "person's name (shown as '<Person> via <instance>', replies go to that person), after that "
+            "person approves the exact text, and can read the direct replies from the instance's technical "
+            "reply mailbox. Needs agent_workflows and a configured mail relay. Off by "
+            "default. Off: the email.send and email.find_replies actions do not exist, a workflow using "
+            "them does not validate and a run never sends. Read on every call."
+        ),
+    ),
+    Switch(
+        name="workflow_data_reads",
+        purpose="rollout",
+        issue=5670,
+        introduced="2026-10-27",
+        config_keys=("features", "workflow_data_reads"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Data for workflow agents: the `agnes.query` action (a fixed SELECT over tables pinned at "
+            "activation, run as the workflow owner) and the `agnes.search_collection` action (a search over a "
+            "collection bound to the workflow), whose results reach an agent step as input. Needs "
+            "`features.agent_workflows`. Off by default. Off: both actions are unknown to workflows, a "
+            "`collection` binding is refused and a run that reaches one of these steps stops. Read on every "
+            "call."
+        ),
+    ),
+    Switch(
         name="workflow_jira_actions",
         purpose="rollout",
         issue=5670,
@@ -2799,6 +2841,30 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="improvement_review_counts",
+        purpose="rollout",
+        issue=5717,
+        introduced="2026-10-27",
+        config_keys=("features", "improvement_review_counts"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Review lists and waiting counts on the Improvement area cover every proposal: the Review page "
+            "sends its Target, Action, Check and Domain filters to `GET /api/memory/proposals`, which filters "
+            "and counts every matching proposal (with a No domain option and semantic-layer edits filtered as "
+            "Edit), and one waiting count (memory proposals plus semantic-layer edits) is shown on the Review "
+            "tab, the admin Overview, the Memory review Inbox item and the Improvement badge, whose label names "
+            "each part. Inbox items for the Improvement queues and metric owners are titled by name with the "
+            "count on the second line, and the Memory review item opens a short list of what waits instead of "
+            "the whole page. Off: filters narrow only the loaded page and each surface counts as before. "
+            "Postgres only. Live, read on every request."
+        ),
+    ),
+    Switch(
         name="improvement_five_tabs",
         purpose="rollout",
         issue=5714,
@@ -2814,7 +2880,7 @@ SWITCHES: tuple[Switch, ...] = (
             "Improvement shows five tabs: Review, Corporate memory, Open questions, Source gaps and Health & impact. "
             "Conflicts becomes a view of Review (filtered on the Resolve conflict action, with the items involved "
             "named on each conflict row), and Loop health and Impact become one Health & impact page with an "
-            "\"Is it running\" and an \"Is it helping\" section under one 7, 14 or 30 day window (14 by default). "
+            '"Is it running" and an "Is it helping" section under one 7, 14 or 30 day window (14 by default). '
             "`/admin/improvement/conflicts` and `/admin/improvement/impact` redirect there. Off: the seven tabs, "
             "as before. Read on every page load."
         ),
@@ -2837,9 +2903,11 @@ SWITCHES: tuple[Switch, ...] = (
             "process. On, `ai.provider` also accepts `google` (Gemini API) and `openai` (OpenAI API), both "
             "with the AI key, `vertex` serves Gemini models as well as Claude, and `personal_agent.model` may "
             "name a model that is not Claude, served by the `ai:` provider. Off: the existing Anthropic, "
-            "Vertex and OpenAI-compatible clients run these calls and `google` and `openai` are refused. Chat "
-            "and sandboxed agent runs are unaffected. Read on every call. Turn on only once every API "
-            "process and worker runs this release."
+            "Vertex and OpenAI-compatible clients run these calls and `google` and `openai` are refused. On, "
+            "an agent's owner may also set its runtime to tools: its agent API, schedule, trigger and delegated "
+            "runs then run in process with only its Agnes tools instead of a sandbox; off, such an agent runs "
+            "in a sandbox and tools cannot be chosen. Chat and every other sandboxed run are unaffected. "
+            "Read on every call. Turn on only once every API process and worker runs this release."
         ),
     ),
     Switch(

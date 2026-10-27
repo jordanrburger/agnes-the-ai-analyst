@@ -14,6 +14,11 @@ consent_app = typer.Typer(
 deputy_app = typer.Typer(help="Name, list and remove a workflow's deputies.", no_args_is_help=True)
 workflow_app.add_typer(consent_app, name="consent", rich_help_panel="People")
 workflow_app.add_typer(deputy_app, name="deputy", rich_help_panel="People")
+reply_mailbox_app = typer.Typer(
+    help="Set, check and clear the mailbox that receives replies to workflow emails.", no_args_is_help=True
+)
+workflow_app.add_typer(reply_mailbox_app, name="reply-mailbox", rich_help_panel="Admin")
+_MAILBOX_URL = "/api/admin/workflows/reply-mailbox"
 
 _WORKFLOW = typer.Argument(
     ..., metavar="WORKFLOW", callback=_resolve, help="The workflow's artifact id, share id, or link."
@@ -179,16 +184,32 @@ def consent_grant(
     connection: str = typer.Option(..., "--connection", help="The connection's name, as the workflow lists it."),
     operation: list[str] = typer.Option(..., "--operation", help="An operation you allow; repeatable."),
     resource: list[str] = typer.Option(
-        [], "--resource", help="Only this destination; repeatable. Omitted: the workflow's own."
+        [],
+        "--resource",
+        help="Only this destination; repeatable. Omitted: the workflow's own. For agnes-mail: every recipient.",
     ),
     output: list[str] = typer.Option(
         [], "--output", help="FIELD=VALUE: the only value that may be sent in that field; repeatable."
     ),
     expires_at: str | None = typer.Option(None, "--expires-at", help="ISO timestamp when the consent ends."),
     succession: bool = typer.Option(False, "--succession", help="Keep the consent when the workflow is handed over."),
+    disclosure_digest: str | None = typer.Option(
+        None,
+        "--disclosure-digest",
+        help="Connection agnes-mail only: the digest of the data sources that can reach the email, as readiness shows it.",
+    ),
+    contract_fingerprint: str | None = typer.Option(
+        None, "--contract-fingerprint", help="Connection agnes-mail only: the email action version you reviewed."
+    ),
+    definition_version: int | None = typer.Option(
+        None, "--definition-version", help="Connection agnes-mail only: the workflow version you reviewed."
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Lend your own connection to a workflow that asks for it."""
+    """Lend your own connection to a workflow that asks for it.
+
+    With --connection agnes-mail you agree instead to let the workflow send email in your name.
+    """
     payload: dict[str, Any] = {
         "connection": connection,
         "operations": list(operation),
@@ -207,6 +228,12 @@ def consent_grant(
         payload["outputs"] = outputs
     if expires_at:
         payload["expires_at"] = expires_at
+    if disclosure_digest:
+        payload["disclosure_digest"] = disclosure_digest
+    if contract_fingerprint:
+        payload["contract_fingerprint"] = contract_fingerprint
+    if definition_version is not None:
+        payload["definition_version"] = definition_version
     resp = api_post(f"/api/workflows/{artifact_id}/consents", json=payload)
     if resp.status_code != 201:
         _fail(resp)
@@ -273,3 +300,57 @@ def deputy_remove(
     if resp.status_code != 204:
         _fail(resp)
     typer.echo("Removed.")
+
+
+def _read_mailbox_password() -> str:
+    import sys
+
+    if sys.stdin.isatty():
+        return typer.prompt("Mailbox password", hide_input=True)
+    return sys.stdin.readline().rstrip("\n")
+
+
+@reply_mailbox_app.command("set")
+def reply_mailbox_set(
+    host: str = typer.Option(..., "--host", help="The IMAP server's host name."),
+    username: str = typer.Option(..., "--username", help="The mailbox login name."),
+    port: int = typer.Option(993, "--port", min=1, max=65535, help="The IMAP port, over TLS."),
+    folder: str = typer.Option("INBOX", "--folder", help="The folder replies arrive in."),
+):
+    """Store the reply mailbox settings (admin).
+
+    The password is read from a hidden prompt, or one line of stdin when piped, never from an argument.
+    """
+    password = _read_mailbox_password()
+    if not password:
+        typer.echo("Error: no password provided", err=True)
+        raise typer.Exit(2)
+    resp = api_put(
+        _MAILBOX_URL,
+        json={"host": host, "port": port, "username": username, "password": password, "folder": folder},
+    )
+    if resp.status_code != 204:
+        _fail(resp)
+    typer.echo("Reply mailbox settings stored.")
+
+
+@reply_mailbox_app.command("check")
+def reply_mailbox_check():
+    """Show whether the reply mailbox settings are set (admin).
+
+    Server-only: the settings are a vault secret and are never returned, only their presence.
+    """
+    resp = api_get(_MAILBOX_URL)
+    if resp.status_code != 200:
+        _fail(resp)
+    typer.echo(f"has_value={resp.json().get('has_value')}")
+    typer.echo("source: server")
+
+
+@reply_mailbox_app.command("clear")
+def reply_mailbox_clear():
+    """Remove the reply mailbox settings (admin)."""
+    resp = api_delete(_MAILBOX_URL)
+    if resp.status_code != 204:
+        _fail(resp)
+    typer.echo("Reply mailbox settings removed.")

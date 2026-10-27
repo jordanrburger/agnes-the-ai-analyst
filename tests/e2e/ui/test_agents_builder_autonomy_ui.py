@@ -499,20 +499,21 @@ def test_03_unattended_approvals(ui, world):
     assert any("create_pull_request" in n and "mutating" in n for n in names), names
     assert any("get_issue" in n and "mutating" not in n for n in names), names
     assert "allow_mutating" in body.inner_text()
-    save = body.locator("[data-aa-appr-save]")
+    save = page.locator("#ag-build-actions [data-ag-save]")
     assert save.is_disabled()
 
     pr_key = f"tool:{world['tools']['create_pull_request']}"
     body.locator(f'.aa-group [data-aa-appr="{pr_key}"]').click()
     assert body.locator(f'.aa-group [data-aa-appr="{pr_key}"]').get_attribute("aria-pressed") == "true"
-    assert not body.locator("[data-aa-appr-save]").is_disabled()
-    assert _summary(ui, "approvals") == "1 approved"
+    assert not save.is_disabled()
+    assert page.locator("#ag-build-actions .ag-unsaved").is_visible()
+    assert _summary(ui, "approvals") == "1 approved · not saved"
     ui.shot("03a-approvals-one-tool", group)
-    body.locator("[data-aa-appr-save]").click()
+    save.click()
     page.wait_for_function(
-        """() => document.querySelector('[data-aa-appr-save]') && document.querySelector('[data-aa-appr-save]').disabled
-               && !/Saving/.test(document.querySelector('[data-aa-appr-save]').textContent)"""
+        """() => { const s = document.querySelector('#ag-build-actions [data-ag-save]'); return s && s.disabled && !/Saving/.test(s.textContent); }"""
     )
+    assert _summary(ui, "approvals") == "1 approved"
     assert _ok(_http("GET", f"/api/v1/agents/{agent_id}/tool-approvals"))["approvals"] == [pr_key]
 
     # Source-wide toggle: covers every tool of the source.
@@ -522,10 +523,10 @@ def test_03_unattended_approvals(ui, world):
     src_btn.click()
     issue_btn = body.locator(f'.aa-group [data-aa-appr="tool:{world["tools"]["get_issue"]}"]')
     assert issue_btn.is_disabled() and "Via source" in issue_btn.inner_text()
-    body.locator("[data-aa-appr-save]").click()
+    save.click()
     # Disabled alone is also true WHILE saving — wait for the PUT to land.
     page.wait_for_function(
-        """() => { const s = document.querySelector('[data-aa-appr-save]'); return s && s.disabled && !/Saving/.test(s.textContent); }"""
+        """() => { const s = document.querySelector('#ag-build-actions [data-ag-save]'); return s && s.disabled && !/Saving/.test(s.textContent); }"""
     )
     saved = _ok(_http("GET", f"/api/v1/agents/{agent_id}/tool-approvals"))["approvals"]
     assert sorted(saved) == sorted([pr_key, src_key]), saved
@@ -733,7 +734,7 @@ def test_05_execution(ui, world):
     chip.press("Enter")
     ui.expect_http(422, "/execution-profile")
     ui.expect_http(400, "/execution-profile")
-    body.locator("[data-aa-exec-save]").click()
+    page.locator("#ag-build-actions [data-ag-save]").click()
     err = body.locator('[data-aa-err="execution"]')
     err.wait_for(state="visible")
     msg = err.inner_text().strip()
@@ -747,7 +748,7 @@ def test_05_execution(ui, world):
     body.locator('[data-aa-exec-field="maxTurns"]').fill("500")
     ui.expect_http(422, "/execution-profile")
     ui.expect_http(400, "/execution-profile")
-    body.locator("[data-aa-exec-save]").click()
+    page.locator("#ag-build-actions [data-ag-save]").click()
     page.wait_for_function(
         """() => { const e = document.querySelector('[data-aa-err="execution"]'); return e && !e.hidden && /50/.test(e.textContent); }"""
     )
@@ -758,7 +759,7 @@ def test_05_execution(ui, world):
 
     # Local validation: non-number.
     body.locator('[data-aa-exec-field="maxTurns"]').fill("abc")
-    body.locator("[data-aa-exec-save]").click()
+    page.locator("#ag-build-actions [data-ag-save]").click()
     assert "whole number" in body.locator('[data-aa-err="execution"]').inner_text()
 
     # A valid profile.
@@ -772,7 +773,7 @@ def test_05_execution(ui, world):
     body.locator('[data-aa-exec-field="maxTurns"]').fill("20")
     body.locator('[data-aa-exec-field="toolTimeout"]').fill("120")
     body.locator('[data-aa-exec-field="budget"]').fill("2.5")
-    body.locator("[data-aa-exec-save]").click()
+    page.locator("#ag-build-actions [data-ag-save]").click()
     page.wait_for_function(
         """() => document.querySelector('[data-sec="execution"] .ag-sec-sum').textContent.trim() === 'Customized'"""
     )
@@ -790,6 +791,8 @@ def test_05_execution(ui, world):
     assert body.locator('[data-aa-exec-field="template"]').input_value() == "coding"
     assert body.locator('[data-aa-exec-field="maxTurns"]').input_value() == "20"
     body.locator("[data-aa-exec-clear]").click()
+    assert _summary(ui, "execution") == "Customized · not saved"
+    page.locator("#ag-build-actions [data-ag-save]").click()
     page.wait_for_function(
         """() => document.querySelector('[data-sec="execution"] .ag-sec-sum').textContent.trim() === 'Defaults'"""
     )
@@ -1205,10 +1208,10 @@ def test_09_unattended_approvals_grouped(ui, world, second_source):
     btn = body.locator(f'details [data-aa-appr="{other["key"]}"]')
     btn.click()
     assert body.locator(".aa-appr-approved h4").inner_text().strip() == "Approved (4)"
-    assert _summary(ui, "approvals") == "4 approved"
-    body.locator("[data-aa-appr-save]").click()
+    assert _summary(ui, "approvals") == "4 approved · not saved"
+    page.locator("#ag-build-actions [data-ag-save]").click()
     page.wait_for_function(
-        """() => { const s = document.querySelector('[data-aa-appr-save]'); return s && s.disabled && !/Saving/.test(s.textContent); }"""
+        """() => { const s = document.querySelector('#ag-build-actions [data-ag-save]'); return s && s.disabled && !/Saving/.test(s.textContent); }"""
     )
     want = sorted([issue_key, stack_tool["key"], f"source:{b['source_id']}", other["key"]])
     assert sorted(_ok(_http("GET", f"/api/v1/agents/{agent_id}/tool-approvals"))["approvals"]) == want
@@ -1285,7 +1288,7 @@ def test_10_capabilities_and_approvals_keyboard(ui, world, second_source):
     page.wait_for_function(
         "([s, v]) => document.querySelector(s).getAttribute('aria-pressed') === v", arg=[sel, before]
     )
-    assert body.locator("[data-aa-appr-save]").is_disabled()
+    assert page.locator("#ag-build-actions [data-ag-save]").is_disabled()
 
     # "Show more" is a keyboard-operable button too, and focus lands on the
     # first row it revealed (the button itself is gone after the re-render).

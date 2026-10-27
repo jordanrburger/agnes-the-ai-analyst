@@ -59,6 +59,13 @@ def validate_input(
             continue
         if name not in rendered or value is None:
             raise ActionRefused(f"{contract.name} needs {name!r}", code="invalid_input")
+        if spec.schema == "integer":
+            cap = (limits or {}).get(name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1 or (cap is not None and value > cap):
+                bound = f" between 1 and {cap}" if cap is not None else " of at least 1"
+                raise ActionRefused(f"{name!r} must be a whole number{bound}", code="invalid_input")
+            out[name] = value
+            continue
         if not isinstance(value, str):
             raise ActionRefused(f"{name!r} must be text", code="invalid_input")
         if "\x00" in value:
@@ -158,6 +165,24 @@ def authorize_plan(plan: EffectPlan, ctx: StepContext, *, connection: str | None
             connection=connection,
             resources=resources,
             outputs=outputs,
+            step=ctx.step_name,
+        )
+    )
+
+
+def authorize_resources(
+    plan: EffectPlan, ctx: StepContext, *, connection: str | None, resources: tuple[str, ...]
+) -> Any:
+    from src.workflows.authority import Operation, authorize_operation
+
+    return authorize_operation(
+        Operation(
+            run_id=ctx.run_id,
+            contract=plan.contract_name,
+            operation=plan.contract_name,
+            connection=connection,
+            resources=resources,
+            outputs=None,
             step=ctx.step_name,
         )
     )

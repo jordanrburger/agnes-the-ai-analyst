@@ -308,6 +308,22 @@ async def run_one_shot(
     resolve a question/approval instantly instead of waiting out the full
     approval timeout.
     """
+    if mandate is None and profile is None:
+        from app.chat import tool_runtime
+
+        in_process = await asyncio.to_thread(tool_runtime.in_process_agent, agent_id)
+        if in_process is not None:
+            return await tool_runtime.run_one_shot(
+                user_email=user_email,
+                agent=in_process,
+                prompt=prompt,
+                timeout_s=timeout_s,
+                origin=origin,
+                start_guard=start_guard,
+                bind_run=bind_run,
+                run_id=run_id,
+                on_session_created=on_session_created,
+            )
     if start_guard is not None:
         start_guard(None)
     session = await manager.create_session(

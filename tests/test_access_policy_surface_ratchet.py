@@ -752,6 +752,7 @@ EXEMPT: frozenset[str] = frozenset(
         # it returns nothing to any HTTP caller itself -- the same
         # writes-only shape as `app/api/sync.py::_run_sync`.
         "src/profiler.py::profile_table",
+        "src/workflows/data_sources.py::owner_can_read_table",
         # `src/rbac.py::require_table_access` -- a thin `can_access_table`-
         # or-403 convenience wrapper. Its one call site
         # (`app/api/query.py::execute_query`'s internal-table short-circuit,

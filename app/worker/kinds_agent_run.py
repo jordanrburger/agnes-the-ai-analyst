@@ -89,7 +89,15 @@ def start_agent_run(payload: dict, claim: ClaimContext) -> HandedOff | Deferred:
         return _later(ADMISSION_RETRY_S)
     handed_off = False
     try:
-        handed_off = _dispatch(manager, loop, payload, claim, run_id=binding.get("run_id"))
+        from app.chat import tool_runtime
+
+        in_process = (
+            None if payload.get("mandate") is not None else tool_runtime.in_process_agent(payload.get("agent_id"))
+        )
+        if in_process is not None:
+            handed_off = tool_runtime.dispatch_job(payload, claim, in_process, run_id=binding.get("run_id"))
+        else:
+            handed_off = _dispatch(manager, loop, payload, claim, run_id=binding.get("run_id"))
     finally:
         if not handed_off:
             agent_job_turns.admission.release(claim.job_id)

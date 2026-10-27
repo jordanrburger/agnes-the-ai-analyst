@@ -51,7 +51,10 @@ Read the live language first: `workflow_dsl` returns the JSON Schema and the
 action contracts (what each action reads or writes, and which fields are
 destinations). Use only actions listed there. Today they are
 `linear.read_issues`, `linear.read_comments`, `linear.create_comment`,
-`slack.post_message`, `artifact.update` and `agent.start`; if the user needs
+`slack.post_message`, `artifact.update` and `agent.start`, plus `agnes.query`
+and `agnes.search_collection` when the contracts list them (the instance turned
+on data reads): an agent step has no data tool, so read the data in a `call`
+step and pass the result to the agent as `input`. If the user needs
 anything else, say that it is not available yet and describe the closest
 workflow you can build.
 
