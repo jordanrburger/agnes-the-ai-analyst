@@ -183,16 +183,16 @@ def collection_has_bound_file_sql(corpus_id_col: str, sets: ReadableSets) -> tup
 
 
 _SCOPE_PROBE = """
-SELECT w.drive_id, w.pattern
-FROM unnest(CAST(:drive AS text[]), CAST(:pattern AS text[])) AS w(drive_id, pattern)
-WHERE EXISTS (
-    SELECT 1
-    FROM {files} JOIN sp_file_bindings b ON b.corpus_file_id = f.id
-    WHERE f.corpus_id = :cid
-      AND f.sp_origin = 'sharepoint'
-      AND b.drive_id = w.drive_id
-      AND f.path ILIKE w.pattern ESCAPE '\\'
-)
+SELECT DISTINCT
+    b.drive_id,
+    d.depth,
+    lower(array_to_string((string_to_array(COALESCE(f.path, ''), '/'))[1:d.depth], '/')) AS prefix
+FROM {files} JOIN sp_file_bindings b ON b.corpus_file_id = f.id
+CROSS JOIN unnest(CAST(:depths AS int[])) AS d(depth)
+WHERE f.corpus_id = :cid
+  AND f.sp_origin = 'sharepoint'
+  AND b.drive_id = ANY(CAST(:drives AS text[]))
+  AND (d.depth = 0 OR cardinality(string_to_array(COALESCE(f.path, ''), '/')) > d.depth)
 """
 
 

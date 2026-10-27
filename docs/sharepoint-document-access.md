@@ -117,6 +117,10 @@ not yet follow each person's SharePoint permissions in every case:
   Transcript access instead), and they show tool results with document
   passages without the document check, also to a reader whose credential is
   limited to the data stack.
+- **Collection name and description** — #5243. A person who can read one document of a
+  collection sees its name and description in full. For a collection an admin created
+  from a SharePoint scope they carry that scope's folder path, and a collection fed
+  by several scopes can carry another scope's.
 - **Moving, deleting or re-ingesting a single file** — #5243. It needs only access to
   the collection, not to the document, for a person who knows the file's id.
   Reindexing a folder is different: it needs a readable file in the folder

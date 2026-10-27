@@ -16,16 +16,13 @@ logger = logging.getLogger(__name__)
 
 PROBE_TIMEOUT_MS = 5_000
 CACHE_TTL_SECONDS = 60.0
+FAILURE_TTL_SECONDS = 10.0
 CACHE_MAX_ENTRIES = 1024
 
-Probe = tuple[str, str]
+Probe = tuple[str, int, str]
 
 _lock = threading.Lock()
 _cache: dict[tuple, tuple[float, frozenset[Probe]]] = {}
-
-
-def _escape_like(text: str) -> str:
-    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _probe(scope: dict[str, Any]) -> Probe | None:
@@ -35,23 +32,22 @@ def _probe(scope: dict[str, Any]) -> Probe | None:
     if feeding.drive_id is None or feeding.root_path is None:
         return None
     root = feeding.root_path.strip("/")
-    return feeding.drive_id, (f"{_escape_like(root)}/%" if root else "%")
+    return feeding.drive_id, len(root.split("/")) if root else 0, root.lower()
 
 
 def _readable_probes(reader: ReadScope, collection_id: str, probes: list[Probe]) -> frozenset[Probe] | None:
-    files = reader.readable_files("f")
     params = {
-        **files.params,
         "cid": collection_id,
-        "drive": [probe[0] for probe in probes],
-        "pattern": [probe[1] for probe in probes],
+        "drives": sorted({probe[0] for probe in probes}),
+        "depths": sorted({probe[1] for probe in probes}),
     }
     try:
+        files = reader.readable_files("f")
         with get_engine().connect() as conn:
             reader.tune_search_connection(conn)
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {PROBE_TIMEOUT_MS}"))
-            rows = conn.execute(sa.text(scope_probe_sql(files.text)), params)
-            return frozenset((row[0], row[1]) for row in rows)
+            rows = conn.execute(sa.text(scope_probe_sql(files.text)), {**files.params, **params})
+            return frozenset((row[0], row[1], row[2]) for row in rows)
     except sa.exc.DBAPIError:
         logger.warning("source scopes of %s hidden, readable-scope probe failed", collection_id, exc_info=True)
         return None
@@ -65,12 +61,12 @@ def _cached_readable_probes(reader: ReadScope, collection_id: str, probes: list[
         if hit is not None and hit[0] > now:
             return hit[1]
     readable = _readable_probes(reader, collection_id, probes)
-    if readable is None:
-        return frozenset()
+    ttl = CACHE_TTL_SECONDS if readable is not None else FAILURE_TTL_SECONDS
+    readable = readable if readable is not None else frozenset()
     with _lock:
         if len(_cache) >= CACHE_MAX_ENTRIES:
             _cache.clear()
-        _cache[key] = (now + CACHE_TTL_SECONDS, readable)
+        _cache[key] = (now + ttl, readable)
     return readable
 
 

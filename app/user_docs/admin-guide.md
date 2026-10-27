@@ -649,6 +649,9 @@ each person's SharePoint permissions in every case:
   decides who can read it;
 - admin views of conversations (session transcripts, session analysis, the
   conversation export) show document passages from tool results;
+- a person who can read one document of a collection sees the collection's
+  name and description in full; for a collection created from a SharePoint
+  scope they carry that scope's folder path;
 - an admin who paused admin mode still reads everything, unless **Paused admin
   mode also applies to reads** is on in Instance settings, in which case they
   read documents as their groups allow while the pause lasts;
