@@ -124,6 +124,28 @@ def test_a_shared_caller_gets_only_their_own_notes_until_the_owner_shares(shared
 
 
 @pytest.mark.pg_only
+def test_a_note_from_a_private_source_is_never_shared_and_the_refusal_is_audited(shared_agent):
+    from src.repositories import audit_repo
+    from tests._notebook import add_note
+
+    env, agent_id, sessions = shared_agent["env"], shared_agent["agent_id"], shared_agent["sessions"]
+    pinned = str(uuid.uuid4())
+    add_note(agent_id, pinned, "Vendor X gets 8%.", status="active", written_by="admin1", private_source=True)
+
+    refused = env["client"].patch(
+        f"/api/v1/agents/{agent_id}/memories/{pinned}",
+        json={"action": "share"},
+        headers=_bearer(env["admin_token"]),
+    )
+
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"]["code"] == "private_source_note"
+    assert "Vendor X" not in _notebook(sessions["analyst@test.com"])
+    rows, _ = audit_repo().query(action="agent.memory.share", limit=20)
+    assert [row["result"] for row in rows if row["resource"] == f"agent:{pinned}"] == ["denied:private_source_note"]
+
+
+@pytest.mark.pg_only
 def test_a_shared_callers_run_cannot_replace_a_note_it_did_not_write(shared_agent):
     from app.api.agent_memory import MemoryWriteRefused, current_memory_config, write_memory
     from src.repositories import agents_repo
