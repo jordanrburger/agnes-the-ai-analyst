@@ -13,7 +13,7 @@ import {
   type Obj,
 } from './present'
 import { describeCondition } from './conditions'
-import { describeApproval, describeReferences } from './plain'
+import { describeApproval, describeReferences, loopVariables } from './plain'
 import { stepMark } from './runs'
 import type { Definition, RunStep } from './types'
 
@@ -59,6 +59,7 @@ export function diagramModel(definition: Definition): DiagramModel {
   const edges: FlowEdgeSpec[] = []
   const info = new Map<string, DiagramInfo>()
   const taken = new Set<string>()
+  const loops = loopVariables(definition)
 
   const unique = (base: string): string => {
     let id = `n:${base}`
@@ -218,7 +219,7 @@ export function diagramModel(definition: Definition): DiagramModel {
             kindLabel: 'Agent',
             title,
             detail:
-              clip(describeReferences(str(body.task)), DETAIL_MAX) ||
+              clip(describeReferences(str(body.task), loops), DETAIL_MAX) ||
               resolve(definition, body.agent),
             parent,
             openable: true,

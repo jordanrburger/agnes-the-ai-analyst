@@ -12,7 +12,7 @@ describe('describeApproval', () => {
 
   it('joins an either-or approval and a two-stage approval', () => {
     expect(who('agent($bindings.reviewer) or person($bindings.owner)')).toBe(
-      'Reviewer agent, or Owner',
+      'Reviewer agent, or hands it to Owner',
     )
     const both = describeApproval(['agent($bindings.reviewer)', 'person($bindings.owner)'])
     expect(both).toMatchObject({ who: 'Reviewer agent and Owner', verb: 'approve' })
@@ -41,8 +41,21 @@ describe('describeReferences', () => {
       'the rejected draft and the round number',
     )
     expect(describeReferences('$run.input.topic, $run.previous_success, $scan.output')).toBe(
-      'topic from the input, the previous successful run, the result of Scan',
+      'input topic, the last successful run, the result of Scan',
     )
+  })
+
+  it('names run and rework fields distinctly and loop variables as the current one', () => {
+    expect(describeReferences('$run.id $run.started_at $run.trigger_kind $run.zzz')).toBe(
+      'the run id when the run started what started the run zzz of the run',
+    )
+    expect(describeReferences('$rework.max_repeats $rework.round $rework.zzz')).toBe(
+      'the repeat limit the round number zzz of the rework',
+    )
+    expect(describeReferences('$item.title and $row')).toBe(
+      'title of the current item and the result of Row',
+    )
+    expect(describeReferences('$row.name', new Set(['row']))).toBe('name of the current row')
   })
 
   it('leaves text without references alone', () => {

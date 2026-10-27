@@ -1,4 +1,4 @@
-import { describeApproval, describeReferences } from './plain'
+import { describeApproval, describeReferences, loopVariables } from './plain'
 import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
 import type { Definition, WorkflowCheck, WorkflowConsent, WorkflowStateKind, Viewer } from './types'
 
@@ -126,7 +126,7 @@ export function stepKind(body: Obj): StepKind {
 function describe(definition: Definition, kind: StepKind, body: Obj): string {
   switch (kind) {
     case 'agent': {
-      const task = clip(describeReferences(str(body.task)), 140)
+      const task = clip(describeReferences(str(body.task), loopVariables(definition)), 140)
       const who = resolve(definition, body.agent)
       return task ? `Agent ${who} works on: ${task}` : `Agent ${who} works on this step`
     }

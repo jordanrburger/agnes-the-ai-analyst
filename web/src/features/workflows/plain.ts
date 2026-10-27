@@ -1,4 +1,4 @@
-import { humanize } from './present'
+import { humanize, isObj } from './present'
 
 export interface ApprovalText {
   who: string
@@ -26,7 +26,7 @@ export function describeApproval(value: unknown): ApprovalText | null {
   if (parts.length === 0) return null
   const groups = parts.map((part) => part.split(/\s+or\s+/i).map(approver))
   return {
-    who: groups.map((group) => group.join(', or ')).join(' and '),
+    who: groups.map((group) => group.join(', or hands it to ')).join(' and '),
     verb: groups.length > 1 ? 'approve' : 'approves',
     exact: parts.join(' and '),
   }
@@ -34,31 +34,65 @@ export function describeApproval(value: unknown): ApprovalText | null {
 
 const REFERENCE = /\$([A-Za-z_][A-Za-z0-9_]*)((?:\.[A-Za-z0-9_-]+|\[\d+\])*)/g
 
+const RUN_FIELDS: Record<string, string> = {
+  id: 'the run id',
+  started_at: 'when the run started',
+  trigger_kind: 'what started the run',
+  previous_success: 'the last successful run',
+}
+
+const REWORK_FIELDS: Record<string, string> = {
+  max_repeats: 'the repeat limit',
+  round: 'the round number',
+  iteration: 'the round number',
+}
+
 function words(parts: string[]): string {
   return parts.map((part) => humanize(part).toLowerCase()).join(' ')
 }
 
-function reference(root: string, rest: string): string {
+function loopNames(value: unknown, into: Set<string>): Set<string> {
+  if (Array.isArray(value)) value.forEach((entry) => loopNames(entry, into))
+  else if (isObj(value)) {
+    const loop = value.for
+    if (isObj(loop)) into.add(typeof loop.as === 'string' ? loop.as : 'item')
+    Object.values(value).forEach((entry) => loopNames(entry, into))
+  }
+  return into
+}
+
+export function loopVariables(definition: unknown): Set<string> {
+  return loopNames(definition, new Set(['item']))
+}
+
+function reference(root: string, rest: string, loops: ReadonlySet<string>): string {
   const path = rest.split(/\.|\[|\]/).filter(Boolean)
-  if (root === 'bindings') return path[0] ? `the ${words(path.slice(0, 1))}` : 'the input'
+  const [first, second] = path
+  if (root === 'bindings') return first ? `the ${words([first])}` : 'the input'
   if (root === 'rework') {
-    const [first, second] = path
-    if (first === 'iteration') return 'the round number'
     if (first === 'feedback' && second === 'payload') return 'the rejected draft'
     if (first === 'feedback' && second === 'step') return 'the rejected step'
-    return "the reviewer's feedback"
+    if (first === 'feedback') return "the reviewer's feedback"
+    if (first && first in REWORK_FIELDS) return REWORK_FIELDS[first] as string
+    return first ? `${words(path)} of the rework` : 'the rework'
   }
   if (root === 'run') {
-    if (path[0] === 'previous_success') return 'the previous successful run'
-    if (path[0] === 'input')
-      return path.length > 1 ? `${words(path.slice(1))} from the input` : 'the input'
-    return 'the run'
+    if (first === 'input') return second ? `input ${words(path.slice(1))}` : 'the run input'
+    if (first && first in RUN_FIELDS) return RUN_FIELDS[first] as string
+    return first ? `${words(path)} of the run` : 'the run'
   }
-  const field = path[0] === 'output' ? path.slice(1) : path
+  if (loops.has(root)) {
+    const name = humanize(root).toLowerCase()
+    return path.length > 0 ? `${words(path)} of the current ${name}` : `the current ${name}`
+  }
+  const field = first === 'output' ? path.slice(1) : path
   const step = humanize(root)
   return field.length > 0 ? `${words(field)} from ${step}` : `the result of ${step}`
 }
 
-export function describeReferences(text: string): string {
-  return text.replace(REFERENCE, (_all, root: string, rest: string) => reference(root, rest))
+export function describeReferences(
+  text: string,
+  loops: ReadonlySet<string> = new Set(['item']),
+): string {
+  return text.replace(REFERENCE, (_all, root: string, rest: string) => reference(root, rest, loops))
 }
