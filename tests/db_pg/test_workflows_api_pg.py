@@ -31,6 +31,7 @@ def switch(monkeypatch):
         "switch_value",
         lambda name, *a, **k: state["on"] if name == "agent_workflows" else real(name, *a, **k),
     )
+    monkeypatch.setattr("app.api.workflows.get_agent_workflows_enabled", lambda: state["on"])
     return state
 
 
