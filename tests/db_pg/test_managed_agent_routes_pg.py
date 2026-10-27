@@ -57,3 +57,33 @@ def test_every_agent_reader_hides_a_managed_copy_unless_asked(state_backend, see
     for rows in (repo.list_for_user("analyst1"), repo.list(), repo.list_for_admin()):
         assert "bw-reader" not in [r["id"] for r in rows]
     assert "bw-reader" in [r["id"] for r in repo.list_for_user("analyst1", include_managed=True)]
+
+
+def test_no_claimless_job_or_session_can_run_a_managed_copy(state_backend, seeded_app_both):
+    from app.worker import kinds
+    from src.repositories import agents_repo, jobs_repo
+    from src.workflows.agent_claims import ManagedSessionRefused, assert_managed_session_allowed
+
+    client = seeded_app_both["client"]
+    agents_repo().create(
+        id="bw-claimless", owner_user_id="analyst1", name="copy", slug="borrowed-claimless", status="ready"
+    )
+    before = len(jobs_repo().list_by_idempotency_prefix(""))
+    response = client.post(
+        "/api/jobs",
+        headers={"Authorization": f"Bearer {seeded_app_both['admin_token']}"},
+        json={
+            "kind": "agent_response",
+            "payload": {"agent_id": "bw-claimless", "run_id": "bogus", "prompt": "x", "mode": "fresh"},
+        },
+    )
+    assert response.status_code == 400 and "managed" in response.text
+    assert len(jobs_repo().list_by_idempotency_prefix("")) == before
+
+    with pytest.raises(ManagedSessionRefused):
+        assert_managed_session_allowed("bw-claimless", None)
+    with pytest.raises(ManagedSessionRefused):
+        assert_managed_session_allowed("bw-claimless", {"agent_id": "bw-other", "workflow_step": {}})
+    with pytest.raises(ManagedSessionRefused):
+        kinds._run_agent_response({"agent_id": "bw-claimless", "prompt": "x", "mode": "fresh"})
+    assert_managed_session_allowed("an-ordinary-agent", None)
