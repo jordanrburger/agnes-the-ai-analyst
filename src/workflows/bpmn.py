@@ -462,7 +462,7 @@ class _Converter:
 
     def discard(self, steps: list[dict[str, Any]], why: str) -> None:
         names = {name for name, _ in iter_steps(steps)}
-        for entry in self.entries.values():
+        for entry in [*self.entries.values(), *self.extra_entries]:
             if entry["step"] in names:
                 entry["outcome"] = "not_carried"
                 entry["became"] = None
@@ -476,7 +476,16 @@ class _Converter:
                 self.bindings.pop(binding, None)
                 self.binding_keys = {k: v for k, v in self.binding_keys.items() if v != binding}
 
-    def note_extra(self, ident: str, type_: str, name: str, outcome: str, became: str | None, reason: str | None):
+    def note_extra(
+        self,
+        ident: str,
+        type_: str,
+        name: str,
+        outcome: str,
+        became: str | None,
+        reason: str | None,
+        step: str | None = None,
+    ):
         self.extra_entries.append(
             {
                 "id": ident,
@@ -485,7 +494,7 @@ class _Converter:
                 "outcome": outcome,
                 "became": became,
                 "reason": reason,
-                "step": None,
+                "step": step,
                 "needs_binding": [],
             }
         )
@@ -613,14 +622,8 @@ class _Converter:
         self, ctx: _Container, node: Element, flow: _Flow, inner: list[dict[str, Any]], halt: str
     ) -> list[dict[str, Any]]:
         ident = node.get("id") or ""
-        if not inner:
-            if halt == "stop":
-                why = (
-                    f"the condition {flow.condition!r} is not carried: the flow leads straight to a point where paths "
-                    "meet, so the work after that point runs whether or not the condition holds"
-                )
-            else:
-                why = f"the condition {flow.condition!r} is dropped because no step follows it"
+        if not inner and halt != "stop":
+            why = f"the condition {flow.condition!r} is dropped because no step follows it"
             self.note_extra(flow.id, "sequenceFlow", flow.name, "not_carried", None, why)
             self.annotate(ident, why)
             return []
@@ -636,13 +639,31 @@ class _Converter:
             f"Choose '{label}' if this holds, otherwise 'otherwise': {flow.condition}",
             3900,
         )
+        case: dict[str, Any] = {"when": f'${decide}.output.choice == "{label}"'}
+        reason = (
+            "the condition is copied into the agent's task text, not evaluated; when no case matches the workflow ends"
+        )
+        if inner:
+            case["do"] = inner
+            cases: list[dict[str, Any]] = [case]
+        else:
+            pad = self.unique(f"pass_{label}"[:32])
+            self.binding_info[binding]["used_by"].append(pad)
+            case["do"] = [{pad: {"agent": f"$bindings.{binding}", "task": "The condition held; confirm and continue."}}]
+            cases = [case, {"default": "end"}]
+            reason = (
+                "the flow leads straight to a point where paths meet; the condition is carried as a choice at the end "
+                "of this path, and when it does not hold the workflow ends so the work after the join does not run. "
+                "The condition is copied into the agent's task text, not evaluated"
+            )
         self.note_extra(
             flow.id,
             "sequenceFlow",
             flow.name,
             "approximated",
-            f"a deciding agent step {decide!r} and a switch {switch!r} with one case",
-            "the condition is copied into the agent's task text, not evaluated; when no case matches the workflow ends",
+            f"a deciding agent step {decide!r} and a switch {switch!r}",
+            reason,
+            step=decide,
         )
         self.annotate(ident, f"the condition on the flow {flow.id!r} is carried as a switch")
         return [
@@ -653,7 +674,7 @@ class _Converter:
                     "output_schema": {"choice": [label, "otherwise"]},
                 }
             },
-            {switch: {"switch": [{"when": f'${decide}.output.choice == "{label}"', "do": inner}]}},
+            {switch: {"switch": cases}},
         ]
 
     def end_event(self, node: Element) -> None:
@@ -958,9 +979,10 @@ class _Converter:
                         f"the path '{label}' ends the process after {lost} step(s); it is left out of the switch (no case matching ends the workflow) and those steps are not carried"
                     )
                 else:
-                    cases.append({"when": f'${decide}.output.choice == "{label}"', "do": steps})
-                    reasons.append(
-                        f"the path '{label}' ends the process, but a case cannot end the workflow after steps: the steps that follow the switch would also run on this path"
+                    raise BpmnImportError(
+                        f"the path '{label}' at '{name or ident}' ends the process after {lost} step(s) while another "
+                        "path goes on, and the language cannot end a workflow after steps inside a case; "
+                        "restructure the diagram so the ending path is the default, or ends directly"
                     )
                 continue
             if not steps and halt != "stop":

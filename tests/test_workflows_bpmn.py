@@ -420,7 +420,7 @@ def test_zero_padded_loop_numbers_keep_their_value():
     assert "for" not in zero.draft["do"][0]["t"]
 
 
-def test_a_condition_on_a_flow_into_the_enclosing_join_is_reported_truthfully():
+def test_a_condition_on_a_flow_into_the_enclosing_join_still_guards_the_work_after_the_join():
     imported = _convert(
         '<bpmn:startEvent id="S"/><bpmn:exclusiveGateway id="G"/><bpmn:task id="Review" name="Review"/><bpmn:task id="Other" name="Other"/>'
         '<bpmn:exclusiveGateway id="J"/><bpmn:task id="Pay" name="Pay"/><bpmn:endEvent id="E"/>'
@@ -431,9 +431,59 @@ def test_a_condition_on_a_flow_into_the_enclosing_join_is_reported_truthfully():
         '<bpmn:sequenceFlow id="p1" sourceRef="Pay" targetRef="E"/>'
     )
     flow = _entry(imported, "r1")
-    assert flow["outcome"] == "not_carried" and "runs whether or not the condition holds" in flow["reason"]
-    assert "guards nothing" not in flow["reason"]
+    assert flow["outcome"] == "approximated" and "workflow ends" in flow["reason"]
+    outer = next(body["switch"] for name, body in iter_steps(imported.draft["do"]) if name.startswith("switch"))
+    review_case = next(c for c in outer if "Review" in str(c) or "review" in str(c))
+    inner_switch = next(body["switch"] for name, body in iter_steps(review_case["do"]) if "switch" in body)
+    assert inner_switch[-1] == {"default": "end"}
+    assert _names(imported).count("pay") == 1
     assert _entry(imported, "Review")["outcome"] == "approximated"
+
+
+def test_a_terminating_path_beside_a_default_that_goes_on_is_refused_instead_of_running_later_work():
+    body = (
+        '<bpmn:startEvent id="S"/><bpmn:exclusiveGateway id="G"/><bpmn:exclusiveGateway id="H" default="hc"/>'
+        '<bpmn:task id="B" name="B"/><bpmn:task id="C" name="C"/><bpmn:task id="Abort" name="Abort"/>'
+        '<bpmn:exclusiveGateway id="J"/><bpmn:task id="Pay" name="Pay"/><bpmn:endEvent id="E1"/><bpmn:endEvent id="E2"/>'
+        '<bpmn:sequenceFlow id="hc" sourceRef="H" targetRef="C"/>'
+        + _flows(
+            ("S", "G"),
+            ("G", "H"),
+            ("G", "B"),
+            ("H", "Abort"),
+            ("C", "J"),
+            ("B", "J"),
+            ("J", "Pay"),
+            ("Pay", "E2"),
+            ("Abort", "E1"),
+        )
+    )
+    with pytest.raises(BpmnImportError, match="ends the process after"):
+        convert_bpmn(_process(body))
+
+
+def test_a_discarded_conditional_path_releases_its_conditional_flow_entry_too():
+    imported = _convert(
+        '<bpmn:startEvent id="S"/><bpmn:exclusiveGateway id="G"/><bpmn:exclusiveGateway id="H"/><bpmn:task id="B" name="B"/>'
+        '<bpmn:task id="C" name="C"/><bpmn:task id="Abort" name="Abort"/><bpmn:task id="Cancel" name="Cancel"/>'
+        '<bpmn:exclusiveGateway id="J"/><bpmn:task id="Pay" name="Pay"/><bpmn:endEvent id="E1"/><bpmn:endEvent id="E2"/>'
+        '<bpmn:sequenceFlow id="ac" sourceRef="Abort" targetRef="Cancel"><bpmn:conditionExpression>false</bpmn:conditionExpression></bpmn:sequenceFlow>'
+        + _flows(
+            ("S", "G"),
+            ("G", "H"),
+            ("G", "B"),
+            ("H", "C"),
+            ("H", "Abort"),
+            ("C", "J"),
+            ("B", "J"),
+            ("J", "Pay"),
+            ("Pay", "E2"),
+            ("Cancel", "E1"),
+        )
+    )
+    flow = _entry(imported, "ac")
+    assert flow["outcome"] == "not_carried" and flow["became"] is None
+    assert not any("abort" in n or "cancel" in n for n in _names(imported))
 
 
 HOSTILE = {
