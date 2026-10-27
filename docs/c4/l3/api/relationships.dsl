@@ -288,6 +288,7 @@ apiWorkflows -> apiAccess "Artifact level checks: Reader to show, Editor to save
 apiWorkflows -> apiNotify "Tells owners, deputies and new owners about consents, deputy actions and handovers" "in-process"
 apiWorkflows -> apiMcpSources "Reads whether a connection is enabled, granted and connected, and probes it before activation" "in-process"
 apiArtifactsService -> apiWorkflows "Pauses a trashed workflow and refuses to delete or purge what an activation pins" "in-process"
+apiWorkflows -> smtpRelay "Sends the email of an approved email.send step in the named sender's name" "SMTP"
 apiWorkflows -> apiMcpConnector "Sends workflow call actions (Linear, Slack) through the connected MCP source with the credential subject the authority check names" "in-process"
 apiArtifacts -> wkArtifactsJobs "Queues an admin-triggered GC" "job queue"
 apiArtifacts -> otlpCollector "Usage telemetry test send" "HTTPS"

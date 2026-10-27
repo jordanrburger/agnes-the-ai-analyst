@@ -19,6 +19,7 @@ class DestinationField:
     path: str
     binding_kinds: tuple[str, ...]
     allow_literal: bool = True
+    required: bool = True
 
 
 @dataclass(frozen=True)
@@ -46,8 +47,21 @@ class ActionContract:
     mcp_tool: str | None = None
     mcp_destination_args: tuple[tuple[str, str], ...] = ()
     mcp_forbidden_args: tuple[str, ...] = ()
+    sender_binding: str | None = None
+    requires_person_approval: bool = False
+    switch: str | None = None
 
     def definition(self) -> dict[str, Any]:
+        body = self._base_definition()
+        if self.sender_binding is not None:
+            body["sender_binding"] = self.sender_binding
+        if self.requires_person_approval:
+            body["requires_person_approval"] = True
+        if self.switch is not None:
+            body["switch"] = self.switch
+        return body
+
+    def _base_definition(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "provider": self.provider,
@@ -56,7 +70,12 @@ class ActionContract:
             "retry": self.retry,
             "via": self.via,
             "destinations": [
-                {"path": d.path, "binding_kinds": list(d.binding_kinds), "allow_literal": d.allow_literal}
+                {
+                    "path": d.path,
+                    "binding_kinds": list(d.binding_kinds),
+                    "allow_literal": d.allow_literal,
+                    **({} if d.required else {"required": False}),
+                }
                 for d in self.destinations
             ],
             "inputs": [{"name": i.name, "required": i.required, "type": i.schema} for i in self.inputs],
@@ -218,15 +237,99 @@ _CONTRACTS: tuple[ActionContract, ...] = (
     ),
 )
 
-REGISTRY: dict[str, ActionContract] = {c.name: c for c in _CONTRACTS}
+_EMAIL_REPLIES = {
+    "type": "object",
+    "properties": {
+        "replies": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "from": {"type": "string"},
+                    "at": {"type": "string"},
+                    "text": {"type": "string"},
+                    "source": {"type": "string"},
+                },
+                "required": ["from", "text"],
+            },
+        }
+    },
+    "required": ["replies"],
+}
+
+EMAIL_SWITCH = "workflow_email_send"
+EMAIL_SENDER_BINDING = "sender_person"
+
+_SWITCHED_CONTRACTS: tuple[ActionContract, ...] = (
+    ActionContract(
+        name="email.send",
+        title="Email: send in a person's name",
+        provider="agnes",
+        effect="write",
+        credential_source="owner_service",
+        retry="once",
+        destinations=(
+            DestinationField("to[]", ("email",)),
+            DestinationField("cc[]", ("email",), required=False),
+        ),
+        inputs=(
+            InputField("to", destination=True, schema="string_list"),
+            InputField("cc", required=False, destination=True, schema="string_list"),
+            InputField("subject"),
+            InputField("body"),
+        ),
+        output_schema={
+            "type": "object",
+            "properties": {"ref": {"type": "string"}, "message_id": {"type": "string"}},
+            "required": ["ref", "message_id"],
+        },
+        audience_kind="email",
+        sender_binding=EMAIL_SENDER_BINDING,
+        requires_person_approval=True,
+        switch=EMAIL_SWITCH,
+    ),
+    ActionContract(
+        name="email.find_replies",
+        title="Email: read the direct replies to a sent message",
+        provider="gmail",
+        effect="read",
+        credential_source="owner_connection",
+        retry="safe",
+        destinations=(DestinationField("from[]", ("email",)),),
+        inputs=(
+            InputField("from", destination=True, schema="string_list"),
+            InputField("message_id"),
+            InputField("since"),
+        ),
+        output_schema=_EMAIL_REPLIES,
+        source_label="email_reply",
+        sender_binding=EMAIL_SENDER_BINDING,
+        switch=EMAIL_SWITCH,
+    ),
+)
+
+REGISTRY: dict[str, ActionContract] = {c.name: c for c in (*_CONTRACTS, *_SWITCHED_CONTRACTS)}
+
+
+def switch_on(contract: ActionContract) -> bool:
+    if contract.switch is None:
+        return True
+    from app.switches import switch_value
+
+    return bool(switch_value(contract.switch))
 
 
 def get_contract(name: str) -> ActionContract | None:
     return REGISTRY.get(name)
 
 
+def available_contract(name: str) -> ActionContract | None:
+    contract = REGISTRY.get(name)
+    return contract if contract is not None and switch_on(contract) else None
+
+
 def list_contracts() -> list[ActionContract]:
-    return list(_CONTRACTS)
+    return [c for c in (*_CONTRACTS, *_SWITCHED_CONTRACTS) if switch_on(c)]
 
 
 def fingerprints_for(names: set[str] | list[str]) -> dict[str, str]:

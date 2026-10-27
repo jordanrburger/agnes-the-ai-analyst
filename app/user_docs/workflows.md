@@ -162,6 +162,18 @@ Only the owner activates, using their own session or token. Nothing runs without
 
 When a workflow uses someone else's connection, the definition names that person. They lend it with `agnes workflow consent grant <workflow> --connection slack --operation slack.post_message`, can narrow it, and withdraw it with `agnes workflow consent revoke`. Giving or withdrawing a consent means the owner activates the workflow again; withdrawing pauses it.
 
+## Email in a person's name
+
+When an administrator has turned on workflow email, a workflow can send a plain-text email with `email.send`. {{ brand }} sends it itself from the instance's own mail relay, the one used for sign-in links and invitations. The recipient sees it from "<Person> via <instance>"; the address is the instance's, and Reply-To is the named person's own {{ brand }} account email, so replies go to that person. {{ brand }} cannot guarantee how a recipient's mail system treats a message that carries one person's name from the instance's address; check your relay's SPF and DKIM before relying on it.
+
+- The workflow declares a person binding named `sender_person`. The recipients are fixed in the definition or by `email` bindings: one to five in `to`, up to five in `cc`, no Bcc, no attachments, no HTML. A step's output can fill only the subject (up to 200 characters) and the body (up to 50,000 characters), never a recipient.
+- The approval must include `person($bindings.sender_person)`. That person approves the exact subject and text; an agent they lend, for example their chief-of-staff agent, may approve before them, but never instead of them.
+- When the sender is not the workflow's owner, the sender agrees once with `agnes workflow consent grant <workflow> --connection agnes-mail --operation email.send --disclosure-digest <digest>`. The consent names the exact recipients, the version of the action and the data that can reach the email (readiness shows the digest). If any of them changes, the sender agrees again and the owner activates again.
+- A send is tried at most once. If the relay accepts the message, the step succeeds: that means the relay took it, not that it was delivered, and bounces are not tracked. If the relay refuses any recipient, nothing is sent. If the connection drops after the text was handed over, the outcome is unknown and a person settles it; the Message-ID shown with the receipt is what to look for in the Sent folder. Use `dedupe_by` with a business key so a later run does not send the same email again.
+- Test runs never send email; they show what would have been sent.
+
+`email.find_replies` reads the direct replies to a message the workflow sent, through the sender's own read-only Gmail connection (they lend it with a consent like any other connection). Only messages that answer that exact message are returned, from the recipients named, at most 10 and 64 KB, and their text is untrusted content: it can say anything. Without that Gmail connection, signed in as the sender's own account, a workflow that waits for replies is not ready. A sender without Gmail still receives replies in their own mail, but the workflow cannot read them.
+
 ## Deputies and handover
 
 The owner names a deputy until an end date with `agnes workflow deputy add <workflow> <user> --until <date>`. A deputy can pause and resume, rerun a failed run, settle an unknown outcome and answer approvals routed to the owner. Each of these is recorded under the deputy's name and the owner is told. A deputy never activates, changes consents or uses their own accounts.

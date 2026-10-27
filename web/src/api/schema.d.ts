@@ -69222,6 +69222,11 @@ export interface components {
         WorkflowConsentBody: {
             /** Connection */
             connection: string;
+            /**
+             * Disclosure Digest
+             * @description Only for connection 'agnes-mail' (sending email in your name): the digest of the data sources that can reach the email, shown to you as the acknowledgement; the consent is refused when it is not the current one.
+             */
+            disclosure_digest?: string | null;
             /** Expires At */
             expires_at?: string | null;
             /** Operations */

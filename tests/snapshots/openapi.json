@@ -103408,6 +103408,19 @@
             "title": "Connection",
             "type": "string"
           },
+          "disclosure_digest": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for connection 'agnes-mail' (sending email in your name): the digest of the data sources that can reach the email, shown to you as the acknowledgement; the consent is refused when it is not the current one.",
+            "title": "Disclosure Digest"
+          },
           "expires_at": {
             "anyOf": [
               {

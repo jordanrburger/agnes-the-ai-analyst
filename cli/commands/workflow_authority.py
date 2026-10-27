@@ -186,9 +186,14 @@ def consent_grant(
     ),
     expires_at: str | None = typer.Option(None, "--expires-at", help="ISO timestamp when the consent ends."),
     succession: bool = typer.Option(False, "--succession", help="Keep the consent when the workflow is handed over."),
+    disclosure_digest: str | None = typer.Option(
+        None,
+        "--disclosure-digest",
+        help="Connection agnes-mail only: the digest of the data sources that can reach the email, as readiness shows it.",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Lend your own connection to a workflow that asks for it."""
+    """Lend your own connection to a workflow that asks for it, or agree to send email in your name (--connection agnes-mail)."""
     payload: dict[str, Any] = {
         "connection": connection,
         "operations": list(operation),
@@ -207,6 +212,8 @@ def consent_grant(
         payload["outputs"] = outputs
     if expires_at:
         payload["expires_at"] = expires_at
+    if disclosure_digest:
+        payload["disclosure_digest"] = disclosure_digest
     resp = api_post(f"/api/workflows/{artifact_id}/consents", json=payload)
     if resp.status_code != 201:
         _fail(resp)

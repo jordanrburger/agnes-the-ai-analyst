@@ -64,7 +64,11 @@ _ALLOWED_KEYS: dict[str, frozenset[str]] = {
     "do": frozenset({"do"}),
 }
 
-SUPPORTED_DISCLOSURE_PAIRS = frozenset({("linear_project", "slack_channel")})
+SUPPORTED_DISCLOSURE_PAIRS = frozenset(
+    {("linear_project", "slack_channel"), ("linear_project", "email"), ("email_reply", "email")}
+)
+MAX_TO = 5
+MAX_CC = 5
 
 
 @dataclass(frozen=True)
@@ -477,7 +481,7 @@ class _Walk:
     def kind_call(self, name, body, path, scope, control_depth, loop_depth) -> dict[str, Any]:
         tool = body.get("call") or body.get("action")
         out: dict[str, Any] = {"call": tool}
-        contract = contract_registry.get_contract(tool)
+        contract = contract_registry.available_contract(tool)
         if contract is None:
             self.error(
                 "unknown_action",
@@ -513,6 +517,7 @@ class _Walk:
             self.check_expression(body["dedupe_by"], scope, f"{path}.dedupe_by")
             out["dedupe_by"] = body["dedupe_by"]
         out["approval"] = self.approval(contract, body.get("approval"), path)
+        self.check_sender_contract(contract, input_value, out["approval"], path)
         if "retry" in body:
             if contract.effect == "write":
                 self.error(
@@ -552,6 +557,8 @@ class _Walk:
     def check_destinations(self, contract, input_value: dict[str, Any], path: str) -> None:
         for destination in contract.destinations:
             values = _values_at(input_value, destination.path)
+            if values is None and not destination.required:
+                continue
             if values is None:
                 self.error(
                     "destination_missing",
@@ -586,6 +593,65 @@ class _Walk:
                     self.error("destination_from_data", where, "a destination does not embed references")
                 elif not destination.allow_literal:
                     self.error("destination_not_bound", where, "this destination must be a binding")
+
+    def recipient_values(self, input_value: dict[str, Any], key: str) -> list[str]:
+        found: list[str] = []
+        raw = input_value.get(key)
+        for item in raw if isinstance(raw, list) else []:
+            if not isinstance(item, str):
+                continue
+            match = _BINDING_REF.match(item)
+            if match is not None:
+                bound = self.binding_values.get(match.group(1))
+                if bound is not None and self.bindings.get(match.group(1)) == "email":
+                    found.append(bound.strip().lower())
+            elif not item.startswith("$"):
+                found.append(item.strip().lower())
+        return found
+
+    def check_sender_contract(self, contract, input_value: dict[str, Any], approval: Any, path: str) -> None:
+        if contract.sender_binding is None:
+            return
+        name = contract.sender_binding
+        if self.bindings.get(name) != "person":
+            self.error(
+                "sender_missing",
+                f"{path}.call",
+                f"{contract.name} acts in a person's name: declare a person binding named {name!r}",
+            )
+        else:
+            self.used_bindings.add(name)
+        limits = {"to": (1, MAX_TO), "cc": (0, MAX_CC), "from": (1, MAX_TO)}
+        seen: dict[str, str] = {}
+        for key, (low, high) in limits.items():
+            if key not in {f.name for f in contract.inputs}:
+                continue
+            raw = input_value.get(key)
+            items = raw if isinstance(raw, list) else []
+            if not (low <= len(items) <= high):
+                self.error(
+                    "recipient_count",
+                    f"{path}.input.{key}",
+                    f"{contract.name} takes {low} to {high} addresses in {key!r}, not {len(items)}",
+                )
+            for address in self.recipient_values(input_value, key):
+                if not _EMAIL.match(address) or not address.isascii():
+                    self.error("recipient_invalid", f"{path}.input.{key}", f"{address!r} is not an email address")
+                elif address in seen and seen[address] != key:
+                    self.error(
+                        "recipient_duplicate",
+                        f"{path}.input.{key}",
+                        f"{address} is in both {seen[address]!r} and {key!r}",
+                    )
+                seen.setdefault(address, key)
+        if contract.requires_person_approval:
+            stages = approval if isinstance(approval, list) else [approval]
+            if f"person($bindings.{name})" not in stages:
+                self.error(
+                    "approval_person_required",
+                    f"{path}.approval",
+                    f"{contract.name} needs the approval of person($bindings.{name}), the person it is sent for",
+                )
 
     def approval(self, contract, raw: Any, path: str) -> str | list[str]:
         where = f"{path}.approval"
@@ -972,6 +1038,8 @@ def _min_cron_gap(fields: list[set[int]]) -> int:
 
 
 def _literal_matches(schema: str, value: Any) -> bool:
+    if schema == "string_list":
+        return isinstance(value, list) and all(isinstance(item, str) for item in value)
     if isinstance(value, str):
         return schema == "string" or REFERENCE_PATTERN.fullmatch(value) is not None
     if schema == "string":

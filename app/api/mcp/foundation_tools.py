@@ -14338,6 +14338,7 @@ def register_foundation_tools(
         outputs: dict[str, list[str]] | None = None,
         expires_at: str | None = None,
         succession_allowed: bool = False,
+        disclosure_digest: str | None = None,
     ) -> dict:
         """Lend your own connection to a workflow that asks for it — only you can, and only a person, not an agent.
 
@@ -14354,6 +14355,8 @@ def register_foundation_tools(
                                 ``{"channel": ["#alerts"]}``. Omitted means the workflow's own.
             expires_at:         Optional ISO timestamp when the consent ends.
             succession_allowed: Keep the consent when the workflow is handed to a new owner.
+            disclosure_digest:  Only for connection ``agnes-mail`` (agreeing to send email in your name): the
+                                digest of the data sources that can reach the email, as readiness shows it.
 
         Mirrors ``POST /api/workflows/{id}/consents`` and ``agnes workflow consent grant``.
         """
@@ -14363,7 +14366,12 @@ def register_foundation_tools(
             "operations": operations,
             "succession_allowed": succession_allowed,
         }
-        for key, value in (("resources", resources), ("outputs", outputs), ("expires_at", expires_at)):
+        for key, value in (
+            ("resources", resources),
+            ("outputs", outputs),
+            ("expires_at", expires_at),
+            ("disclosure_digest", disclosure_digest),
+        ):
             if value is not None:
                 payload[key] = value
         return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/consents", json=payload)

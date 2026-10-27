@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from fnmatch import fnmatchcase
 from typing import Any
 
+from src.workflows import contracts as contract_registry
 from src.workflows import definition_view as view
 from src.workflows import rights
 from src.workflows.errors import NotEligible, WorkflowError
@@ -158,9 +159,25 @@ def grant_consent(
     expires_at: datetime | None,
     succession_allowed: bool,
     now: datetime | None = None,
+    disclosure_digest: str | None = None,
 ) -> dict[str, Any]:
     from src.repositories import workflow_authority_repo, workflows_repo
+    from src.workflows import sender_identity
 
+    if rights.norm_connection(connection) == sender_identity.SENDER_CONNECTION:
+        from app.switches import switch_value
+
+        if not switch_value(contract_registry.EMAIL_SWITCH):
+            raise ConsentNotRequested("sending email from a workflow is not turned on")
+        return sender_identity.grant(
+            person_user_id=person_user_id,
+            artifact_id=artifact_id,
+            operations=operations,
+            acknowledged_disclosure_digest=disclosure_digest,
+            expires_at=expires_at,
+            succession_allowed=succession_allowed,
+            now=now,
+        )
     clock = now or datetime.now(UTC)
     workflow = workflows_repo().get(artifact_id)
     if workflow is None:

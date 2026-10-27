@@ -374,6 +374,39 @@ Decisions worth knowing:
 - A nested workflow that fails validation or calls a contract that no longer exists is an unidentifiable source.
 - Upstream tool names: Linear `list_issues`, `list_comments`, `save_comment`; Slack `slack_send_message`.
 
+## Email in a person's name (`workflow_email_send`)
+
+Switch `workflow_email_send` (rollout, default off; also needs `agent_workflows`). Off: `email.send` and
+`email.find_replies` are not in the contract list, the validator answers `unknown_action`, readiness is red and
+`authorize_operation` and `claim_check` refuse.
+
+- Transport (`src/workflows/mail_send.py`): the instance's SMTP relay (`SMTP_HOST` and friends, the operator
+  configuration that already serves sign-in links). It is a separate sender from `send_smtp_email`, which is
+  untouched. Headers are built with `email.headerregistry.Address`; `From:` is "<sender name> via <instance>"
+  (sanitised, 80 characters) on the instance's own address, `Reply-To:` the sender's account email, `Message-ID`
+  `<wf-{sha256(root run, invocation)[:32]}@domain>` (stable per invocation, returned in the receipt). The session
+  is driven command by command: `mail`, `rcpt` for every recipient (any refusal means `rset` and rejected),
+  `DATA`, body, final reply. Failure before the body is rejected; a final 4xx or 5xx is rejected; a final 2xx is
+  accepted even if `QUIT` fails; a dropped connection or timeout after the body is `unknown`.
+- Contract `email.send`: write, retry `once`, `owner_service`; destinations `to[]` (1 to 5) and `cc[]` (0 to 5),
+  canonicalised (lower case, sorted); the whole recipient set is compared at planning, authorisation, claim and
+  send. `requires_person_approval`: the validator refuses a send whose approval lacks
+  `person($bindings.sender_person)`. The approval binds the payload hash (sender, reply-to, display name, to, cc,
+  subject, body).
+- Sender consent (`src/workflows/sender_identity.py`): a `workflow_consents` row with connection `agnes-mail`
+  and a scope of kind `sender_identity` holding the exact recipients, the contract fingerprint and the
+  disclosure digest (the resolved sources of every pair whose destination is an email). Required when the sender
+  is not the owner; activation pins it (`pins.sender_identity`), `authorize_operation` and `claim_check` re-derive
+  the requirement from the pinned definition and refuse on any difference, a revoked or expired consent or an
+  inactive sender. No migration: the existing consent table already stores a free scope.
+- `email.find_replies`: read, `owner_connection` on the `gmail` connection binding. It searches the bound
+  recipients after the send time, fetches each thread, and keeps only messages from those recipients whose
+  `In-Reply-To` or `References` carries the persisted Message-ID. Source label `email_reply`; the authority
+  decision refuses a credential subject other than the sender. Readiness is red unless the Gmail connection is the
+  sender's own account (probed through `get_profile`).
+- Gmail MCP tool names (`search_threads`, `get_thread`, `get_profile`) are constants in
+  `src/workflows/actions/email.py`; verify them against the live server before relying on replies.
+
 ## Not built yet
 
 The history of decided approvals on the Approvals tab. The Runs tab lists runs and opens one with its steps, attempts, receipts and paths report; it starts test runs and cancels open runs. They land one release at a time behind the

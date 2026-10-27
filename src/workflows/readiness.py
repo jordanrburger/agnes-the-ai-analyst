@@ -257,6 +257,7 @@ def _evaluate(
     connection_sources = _connection_checks(run, definition, owner)
     consent_pins = _consent_checks(run, report, definition, owner, connection_sources)
     report.pins["consents"] = consent_pins
+    _email_checks(run, report, definition, owner, validated, consent_pins, probe)
     report.pins["connections"] = {
         rights.norm_connection(name): source["id"] for (_who, name), source in connection_sources.items()
     }
@@ -581,6 +582,86 @@ def _consent_checks(
                     subject=operation,
                 )
     return pins
+
+
+def _email_checks(
+    run: _Run,
+    report: ReadinessReport,
+    definition: dict[str, Any],
+    owner: str,
+    validated: Any,
+    consent_pins: list[dict[str, Any]],
+    probe: bool,
+) -> None:
+    from app.auth._common import smtp_configured
+    from app.switches import switch_value
+    from src.repositories import workflow_authority_repo
+    from src.workflows import sender_identity as si
+    from src.workflows.actions.email import gmail_account_address
+
+    used = view.used_contracts(definition) & {si.SEND_CONTRACT, si.REPLIES_CONTRACT}
+    if not used:
+        return
+    if not switch_value(contract_registry.EMAIL_SWITCH):
+        run.red("email_switched_off", "sending email from workflows is not turned on on this instance")
+        return
+    if si.SEND_CONTRACT in used:
+        if smtp_configured():
+            run.ok("mail_relay_configured", "the instance has a mail relay")
+        else:
+            run.red("mail_not_configured", "the instance has no mail relay configured, so no email can be sent")
+    disclosure = getattr(validated, "disclosure", None) or {"acknowledgements_required": [], "blocked": []}
+    email = si.sender_email(definition)
+    user = rights.user_by_email(email) if email else None
+    if email is None or user is None:
+        run.red("sender_unknown", "the sender person is not a known account", subject=email)
+        return
+    if not rights.user_is_active(user["id"]):
+        run.red("sender_inactive", f"{email} is not an active account", subject=email)
+        return
+    req = si.requirement(definition, disclosure) if si.SEND_CONTRACT in used else None
+    if user["id"] == owner:
+        run.ok("sender_is_owner", "the email is sent in the owner's own name")
+    elif req is not None:
+        live = workflow_authority_repo().live_consents(run.artifact_id, run.now)
+        row = si.live_sender_row(live, req)
+        recipients = ", ".join(req.recipients)
+        if row is None:
+            run.red(
+                "sender_consent_missing",
+                f"{email} has not agreed to send to {recipients}; the data that can reach the email has "
+                f"digest {req.disclosure_digest}, which the sender confirms with the consent",
+                subject=email,
+            )
+        else:
+            run.ok("sender_consent_given", f"{email} agreed to send to {recipients}", subject=email)
+            report.pins["sender_identity"] = si.pin_for(req, row)
+    if si.REPLIES_CONTRACT in used:
+        if user["id"] != owner and not any(
+            p["person_user_id"] == user["id"] and rights.norm_connection(p["connection"]) == "gmail"
+            for p in consent_pins
+        ):
+            run.red(
+                "replies_need_sender_gmail",
+                f"{email} has to lend their own Gmail connection for email.find_replies",
+                subject=email,
+            )
+            return
+        source = rights.find_connection(view.connection_ref(definition, "gmail"))
+        if source is None:
+            run.red("replies_gmail_missing", "reading replies needs a Gmail connection", subject=email)
+        elif not probe:
+            run.unknown("replies_account_unverified", "the Gmail account is checked when the workflow is activated")
+        else:
+            account = gmail_account_address(source, user["id"])
+            if account is not None and account == str(user["email"]).strip().lower():
+                run.ok("replies_account_matches", "the Gmail connection is the sender's own account", subject=email)
+            else:
+                run.red(
+                    "replies_account_unverified",
+                    "the Gmail connection could not be shown to be the sender's own account",
+                    subject=email,
+                )
 
 
 def _mutation_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:

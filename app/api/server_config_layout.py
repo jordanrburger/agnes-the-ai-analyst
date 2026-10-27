@@ -2063,6 +2063,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Pages that explain what Agnes can do and what is new, reached from the Help menu. Off by default.",
         "control": "toggle",
     },
+    "features.workflow_email_send": {
+        "label": "Workflow email",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets a workflow send an email from the instance's mail relay in a named person's name, after that "
+        "person approves the exact text. Needs agentic workflows and a configured mail relay. Off by default.",
+    },
     "features.keboola_exact_decimals": {
         "label": "Exact Keboola decimals",
         "area": "data",

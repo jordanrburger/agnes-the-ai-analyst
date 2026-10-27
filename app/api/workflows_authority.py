@@ -80,6 +80,15 @@ class WorkflowConsentBody(BaseModel):
     )
     expires_at: datetime | None = None
     succession_allowed: bool = False
+    disclosure_digest: str | None = Field(
+        default=None,
+        max_length=100,
+        description=(
+            "Only for connection 'agnes-mail' (sending email in your name): the digest of the data sources "
+            "that can reach the email, shown to you as the acknowledgement; the consent is refused when it "
+            "is not the current one."
+        ),
+    )
 
 
 class WorkflowConsentOut(BaseModel):
@@ -359,6 +368,7 @@ def grant_consent(artifact_id: str, body: WorkflowConsentBody, user: Any = Depen
             outputs=body.outputs,
             expires_at=body.expires_at,
             succession_allowed=body.succession_allowed,
+            disclosure_digest=body.disclosure_digest,
         )
     except E.WorkflowError as exc:
         raise _fail(user, artifact_id, exc) from exc
