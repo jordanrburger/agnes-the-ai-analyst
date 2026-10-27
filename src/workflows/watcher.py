@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 from datetime import UTC, datetime, timedelta
@@ -16,6 +15,7 @@ STALE_AFTER = timedelta(days=3)
 STREAK_SWEEP_LIMIT = 200
 OWNERS_PER_SWEEP = 50
 ITEMS_PER_BATCH = 10
+PER_NOTICE = 2
 ERROR_CHARS = 300
 EXPLANATION_CHARS = 400
 NOTE_CHARS = 300
@@ -60,6 +60,19 @@ def check_streak(artifact_id: str) -> bool:
         return False
     paused = workflow_watch_repo().pause_on_failure_streak(artifact_id, default_max_failures())
     if paused is not None:
+        from src.audit_helpers import log_safe
+
+        log_safe(
+            user_id=None,
+            action="workflow.pause",
+            resource=artifact_id,
+            params={
+                "by": "watcher",
+                "reason": "failure_threshold",
+                "streak": paused["streak"],
+                "threshold": paused["threshold"],
+            },
+        )
         logger.warning(
             "workflow %s paused after %s consecutive failed runs (limit %s)",
             artifact_id,
@@ -78,7 +91,7 @@ def sweep(now: datetime) -> dict[str, int]:
         return summary
     repo = workflow_watch_repo()
     summary["dropped"] = repo.drop_stale(now - STALE_AFTER)
-    for artifact_id in repo.streak_candidates(STREAK_SWEEP_LIMIT):
+    for artifact_id in repo.streak_candidates(STREAK_SWEEP_LIMIT, default_max_failures()):
         try:
             if check_streak(artifact_id):
                 summary["paused"] += 1
@@ -106,10 +119,10 @@ def _active_user(user_id: str) -> bool:
 def _recipients(artifact_id: str, owner: str, now: datetime) -> list[str]:
     from src.repositories import workflow_authority_repo
 
-    people = [owner]
+    people = [owner] if _active_user(owner) else []
     for deputy in workflow_authority_repo().active_deputies(artifact_id, now):
         person = str(deputy["deputy_user_id"])
-        if person not in people and _active_user(person):
+        if person not in people and person != owner and _active_user(person):
             people.append(person)
     return people
 
@@ -128,17 +141,20 @@ def run_watch_job(payload: dict[str, Any]) -> dict[str, Any]:
         return {"skipped": "off"}
     repo = workflow_watch_repo()
     now = datetime.now(UTC)
-    items = repo.open_items(owner, now, ITEMS_PER_BATCH)
-    if not items:
+    claimed = repo.claim_batch(owner, now, ITEMS_PER_BATCH)
+    if claimed is None:
         return {"items": 0}
+    batch_key, items = claimed
     handled = [str(i["run_id"]) for i in items]
-    live = [i for i in items if _actionable(i)] if _active_user(owner) else []
+    live = [i for i in items if _actionable(i)]
     if not live:
         repo.mark_handled(handled, now)
         return {"items": len(items), "notified": 0}
     steps = repo.failed_steps([str(i["run_id"]) for i in live])
-    explanations, draft_lines = _explain(owner, live, steps)
-    delivered = _deliver(owner, live, explanations, draft_lines, now)
+    explanations, draft_lines = _explain(owner, live, steps) if _active_user(owner) else ({}, [])
+    delivered = _deliver(owner, batch_key, live, explanations, draft_lines, now)
+    if delivered is None:
+        return {"items": len(items), "notified": 0, "pending": True}
     repo.mark_handled(handled, now)
     return {"items": len(items), "notified": delivered}
 
@@ -310,45 +326,62 @@ def propose_draft(owner: str, item: dict[str, Any], head: dict[str, Any], draft:
     return f"{_clip(item['title'], 120)}: a draft fix was saved as version {saved['version_number']}; it is not active."
 
 
+def _line(item: dict[str, Any], explanation: str | None, budget: int) -> str:
+    head = f"{_clip(item['title'], 60)} {OUTCOME_WORDS[item['outcome']]}."
+    tail = " Paused after repeated failures; resume it when ready." if item["paused_reason"] == "failure_threshold" else ""
+    why = explanation or _clip(item["error"], ERROR_CHARS)
+    room = budget - len(head) - len(tail) - 1
+    if why and room > 0:
+        why = why if len(why) <= room else why[: max(room - 3, 0)].rstrip() + "..."
+        return f"{head} {why}{tail}"[:budget]
+    return f"{head}{tail}"[:budget]
+
+
+def _send(person: str, key: str, title: str, body: str, artifact_id: str) -> bool:
+    from src.workflows.notify import deliver
+
+    return deliver(
+        person,
+        {
+            "kind": "workflow_watch",
+            "title": title,
+            "body": body,
+            "event_key": key,
+            "url": f"/artifacts/{artifact_id}",
+            "target_type": "artifact",
+            "target_id": artifact_id,
+        },
+    )
+
+
 def _deliver(
     owner: str,
+    batch_key: str,
     live: list[dict[str, Any]],
     explanations: dict[str, str],
     draft_lines: list[str],
     now: datetime,
-) -> int:
-    from app.notifications import publish_notification
+) -> int | None:
+    from app.notifications import INBOX_BODY_MAX
 
     by_person: dict[str, list[dict[str, Any]]] = {}
     for item in live:
         for person in _recipients(str(item["artifact_id"]), owner, now):
             by_person.setdefault(person, []).append(item)
+    budget = (INBOX_BODY_MAX - (PER_NOTICE - 1)) // PER_NOTICE
     sent = 0
     for person, mine in by_person.items():
-        lines = []
-        for item in mine:
-            line = f"{_clip(item['title'], 120)} {OUTCOME_WORDS[item['outcome']]}."
-            why = explanations.get(str(item["run_id"])) or _clip(item["error"], ERROR_CHARS)
-            if why:
-                line += f" {why}"
-            if item["paused_reason"] == "failure_threshold":
-                line += " The workflow was paused after repeated failures; its owner or a deputy can resume it."
-            lines.append(line)
-        if person == owner:
-            lines.extend(draft_lines)
-        digest = hashlib.sha256("|".join(sorted(f"{i['run_id']}:{i['outcome']}" for i in mine)).encode()).hexdigest()
-        count = len(mine)
-        publish_notification(
-            person,
-            {
-                "kind": "workflow_watch",
-                "title": "A workflow needs a look" if count == 1 else f"{count} workflows need a look",
-                "body": "\n".join(lines),
-                "event_key": f"workflow-watch:{person}:{digest[:24]}",
-                "url": f"/artifacts/{mine[0]['artifact_id']}",
-                "target_type": "artifact",
-                "target_id": str(mine[0]["artifact_id"]),
-            },
-        )
-        sent += 1
+        for index in range(0, len(mine), PER_NOTICE):
+            chunk = mine[index : index + PER_NOTICE]
+            body = "\n".join(_line(i, explanations.get(str(i["run_id"])), budget) for i in chunk)
+            title = "A workflow needs a look" if len(chunk) == 1 else f"{len(chunk)} workflows need a look"
+            key = f"workflow-watch:{batch_key}:{person}:{index // PER_NOTICE}"
+            if not _send(person, key, title, body, str(chunk[0]["artifact_id"])):
+                return None
+            sent += 1
+        if person == owner and draft_lines:
+            body = "\n".join(line[:INBOX_BODY_MAX] for line in draft_lines)[:INBOX_BODY_MAX]
+            if not _send(person, f"workflow-watch:{batch_key}:{person}:draft", "A fix was drafted", body, str(live[0]["artifact_id"])):
+                return None
+            sent += 1
     return sent

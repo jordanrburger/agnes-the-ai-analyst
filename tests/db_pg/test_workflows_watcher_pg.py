@@ -370,7 +370,7 @@ def test_a_harmless_draft_is_saved_as_an_inactive_version(svc, pg_engine, model)
 
     assert [v["version_number"] for v in workflows_repo().list_versions(saved["artifact_id"])] == [2, 1]
     assert workflow_activations_repo().get(activation["id"])["version_number"] == 1
-    assert "draft fix was saved as version 2" in _inbox(pg_engine, OWNER)[0]["body"]
+    assert any("draft fix was saved as version 2" in n["body"] for n in _inbox(pg_engine, OWNER))
 
 
 def test_an_unreadable_model_reply_still_notifies(svc, pg_engine, model):
@@ -380,3 +380,136 @@ def test_an_unreadable_model_reply_still_notifies(svc, pg_engine, model):
     model.replies = [_reply("not json at all")]
     assert watcher.run_watch_job({"owner_user_id": OWNER})["notified"] == 1
     assert len(_inbox(pg_engine, OWNER)) == 1
+
+
+def _break_counter(monkeypatch):
+    def broken(artifact_id):
+        raise RuntimeError("counter down")
+
+    monkeypatch.setattr(watcher, "check_streak", broken)
+
+
+def test_the_automatic_pause_writes_the_same_audit_event_as_a_human_pause(svc, pg_engine):
+    saved, activation = _workflow(svc)
+    _count_runs(activation, 3)
+    rows = _rows(pg_engine, "SELECT * FROM audit_log WHERE action = 'workflow.pause'")
+    assert len(rows) == 1 and rows[0]["resource"] == saved["artifact_id"] and rows[0]["user_id"] is None
+    assert json.loads(rows[0]["params"])["by"] == "watcher"
+
+
+def test_a_crash_before_the_inline_check_is_recovered_by_the_sweep_even_after_other_runs(svc, monkeypatch):
+    saved, activation = _workflow(svc)
+    _break_counter(monkeypatch)
+    _count_runs(activation, 3)
+    assert _paused(saved["artifact_id"]) is None
+    assert watcher.sweep(datetime.now(UTC))["paused"] == 1
+    assert _paused(saved["artifact_id"]) == "failure_threshold"
+
+
+def test_workflows_with_an_old_failure_and_a_success_do_not_starve_one_over_the_limit(svc, pg_engine, monkeypatch):
+    from src.repositories import workflow_watch_repo
+
+    _break_counter(monkeypatch)
+    for _ in range(4):
+        _, activation = _workflow(svc)
+        _count_runs(activation, 1)
+        assert _succeed(activation) == "succeeded"
+    saved, activation = _workflow(svc)
+    _count_runs(activation, 3)
+    assert workflow_watch_repo().streak_candidates(1, 3) == [saved["artifact_id"]]
+
+
+def test_a_run_that_started_before_the_reset_does_not_count(svc, pg_engine, monkeypatch):
+    saved, activation = _workflow(svc)
+    _break_counter(monkeypatch)
+    _count_runs(activation, 3)
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("UPDATE workflow_runs SET created_at = created_at - interval '1 hour'"))
+        conn.execute(sa.text("UPDATE workflows SET failure_streak_reset_at = CURRENT_TIMESTAMP - interval '30 minutes'"))
+    monkeypatch.undo()
+    assert watcher.check_streak(saved["artifact_id"]) is False
+    assert watcher.sweep(datetime.now(UTC))["paused"] == 0
+
+
+def test_a_failed_inbox_write_keeps_the_items_pending_until_the_next_job(svc, pg_engine, model, monkeypatch):
+    from src.repositories import notifications_inbox_repo
+
+    _, activation = _workflow(svc)
+    _run(activation)
+    _age_items(pg_engine)
+    model.replies = [_reply({"explanations": {}, "draft": None})] * 2
+    cls = type(notifications_inbox_repo())
+    original = cls.add
+    state = {"calls": 0}
+
+    def flaky(self, *args, **kwargs):
+        state["calls"] += 1
+        if state["calls"] == 1:
+            raise RuntimeError("inbox down")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(cls, "add", flaky)
+    first = watcher.run_watch_job({"owner_user_id": OWNER})
+    assert first["notified"] == 0 and first["pending"] is True
+    assert all(i["handled_at"] is None for i in _rows(pg_engine, "SELECT * FROM workflow_watch_items"))
+    assert _inbox(pg_engine, OWNER) == []
+    assert watcher.run_watch_job({"owner_user_id": OWNER})["notified"] == 1
+    assert len(_inbox(pg_engine, OWNER)) == 1
+
+
+def test_a_crash_before_marking_handled_does_not_duplicate_the_delivered_batch(svc, pg_engine, model, monkeypatch):
+    from src.repositories import workflow_watch_repo
+
+    _, activation = _workflow(svc)
+    _run(activation)
+    _run(activation)
+    _age_items(pg_engine)
+    model.replies = [_reply({"explanations": {}, "draft": None})] * 4
+    cls = type(workflow_watch_repo())
+    original = cls.mark_handled
+    state = {"crash": True}
+
+    def crashing(self, *args, **kwargs):
+        if state["crash"]:
+            state["crash"] = False
+            raise RuntimeError("worker died")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(cls, "mark_handled", crashing)
+    with pytest.raises(RuntimeError):
+        watcher.run_watch_job({"owner_user_id": OWNER})
+    assert len(_inbox(pg_engine, OWNER)) == 1
+    _run(activation)
+    _age_items(pg_engine)
+    assert watcher.run_watch_job({"owner_user_id": OWNER})["items"] == 2
+    assert len(_inbox(pg_engine, OWNER)) == 1
+    assert watcher.run_watch_job({"owner_user_id": OWNER})["items"] == 1
+    assert len(_inbox(pg_engine, OWNER)) == 2
+
+
+def test_no_item_is_lost_to_the_inbox_body_limit(svc, pg_engine, model):
+    from app.notifications import INBOX_BODY_MAX
+
+    _, activation = _workflow(svc)
+    runs = [_run(activation, Scripted(steps={"assess": [StepFailed("x" * 400)]}))[0] for _ in range(5)]
+    _age_items(pg_engine)
+    model.replies = [_reply({"explanations": {r: "y" * 400 for r in runs}, "draft": None})]
+    assert watcher.run_watch_job({"owner_user_id": OWNER}) == {"items": 5, "notified": 3}
+    bodies = [n["body"] for n in _inbox(pg_engine, OWNER)]
+    assert all(len(b) <= INBOX_BODY_MAX for b in bodies)
+    assert sum(len(b.split("\n")) for b in bodies) == 5
+    assert all("failed." in line for b in bodies for line in b.split("\n"))
+
+
+def test_an_inactive_owner_does_not_hide_the_failure_from_an_active_deputy(svc, pg_engine, model):
+    from src.repositories import workflow_authority_repo
+
+    saved, activation = _workflow(svc)
+    _run(activation)
+    _age_items(pg_engine)
+    workflow_authority_repo().set_deputy(saved["artifact_id"], OTHER, OWNER, datetime.now(UTC) + timedelta(days=1))
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("UPDATE users SET active = FALSE WHERE id = :u"), {"u": OWNER})
+    assert watcher.run_watch_job({"owner_user_id": OWNER})["notified"] == 1
+    assert len(_inbox(pg_engine, OTHER)) == 1 and _inbox(pg_engine, OWNER) == []
+    assert model.calls == []

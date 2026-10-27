@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from datetime import datetime
 from typing import Any
 
@@ -20,17 +21,31 @@ class WorkflowWatchPgRepository:
     def engine(self) -> Engine:
         return self._engine
 
-    def streak_candidates(self, limit: int) -> list[str]:
+    def streak_candidates(self, limit: int, default_max: int) -> list[str]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT DISTINCT w.artifact_id FROM workflows w JOIN workflow_runs r "
-                    "ON r.artifact_id = w.artifact_id AND r.parent_run_id IS NULL AND r.mode = 'live' "
-                    "AND r.state = 'failed' WHERE w.paused_at IS NULL "
-                    "AND (w.failure_streak_reset_at IS NULL OR r.finished_at > w.failure_streak_reset_at) "
-                    "ORDER BY w.artifact_id LIMIT :limit"
+                    "WITH runs AS ("
+                    "SELECT r.artifact_id, r.state, r.activation_id, ROW_NUMBER() OVER ("
+                    "PARTITION BY r.artifact_id ORDER BY r.finished_at DESC, r.created_at DESC) AS rn "
+                    "FROM workflow_runs r JOIN workflows w ON w.artifact_id = r.artifact_id "
+                    "WHERE r.parent_run_id IS NULL AND r.mode = 'live' AND r.state IN ('failed', 'succeeded') "
+                    "AND w.paused_at IS NULL AND (w.failure_streak_reset_at IS NULL "
+                    "OR (r.finished_at > w.failure_streak_reset_at AND r.created_at > w.failure_streak_reset_at))), "
+                    "streaks AS (SELECT artifact_id, "
+                    "COALESCE(MIN(rn) FILTER (WHERE state = 'succeeded'), COUNT(*) + 1) - 1 AS streak "
+                    "FROM runs GROUP BY artifact_id) "
+                    "SELECT s.artifact_id FROM streaks s "
+                    "JOIN runs latest ON latest.artifact_id = s.artifact_id AND latest.rn = 1 "
+                    "JOIN workflow_activations a ON a.id = latest.activation_id "
+                    "LEFT JOIN workflow_versions v ON v.artifact_id = a.artifact_id "
+                    "AND v.version_number = a.version_number "
+                    "WHERE s.streak > 0 AND s.streak >= LEAST(GREATEST(CASE "
+                    "WHEN v.definition -> 'watch' ->> 'max_failures' ~ '^-?[0-9]{1,6}$' "
+                    "THEN (v.definition -> 'watch' ->> 'max_failures')::int ELSE CAST(:default_max AS INTEGER) END, 1), :limit_max) "
+                    "ORDER BY s.artifact_id LIMIT :limit"
                 ),
-                {"limit": limit},
+                {"limit": limit, "default_max": default_max, "limit_max": MAX_FAILURES_LIMIT},
             )
             return [str(r[0]) for r in rows]
 
@@ -52,7 +67,8 @@ class WorkflowWatchPgRepository:
                     sa.text(
                         "SELECT state, activation_id FROM workflow_runs WHERE artifact_id = :id "
                         "AND parent_run_id IS NULL AND mode = 'live' AND state IN ('failed', 'succeeded') "
-                        "AND (CAST(:reset AS TIMESTAMPTZ) IS NULL OR finished_at > CAST(:reset AS TIMESTAMPTZ)) "
+                        "AND (CAST(:reset AS TIMESTAMPTZ) IS NULL OR (finished_at > CAST(:reset AS TIMESTAMPTZ) "
+                        "AND created_at > CAST(:reset AS TIMESTAMPTZ))) "
                         "ORDER BY finished_at DESC, created_at DESC LIMIT :window"
                     ),
                     {"id": artifact_id, "reset": workflow["failure_streak_reset_at"], "window": STREAK_WINDOW},
@@ -112,21 +128,54 @@ class WorkflowWatchPgRepository:
             )
             return [str(r[0]) for r in rows]
 
-    def open_items(self, owner_user_id: str, cutoff: datetime, limit: int) -> list[dict[str, Any]]:
-        with self._engine.connect() as conn:
-            rows = conn.execute(
+    _ITEMS = (
+        "SELECT i.run_id, i.artifact_id, i.outcome, i.created_at, i.batch_key, r.state AS run_state, r.error, "
+        "w.paused_reason, a.title FROM workflow_watch_items i "
+        "JOIN workflows w ON w.artifact_id = i.artifact_id "
+        "JOIN workflow_runs r ON r.id = i.run_id "
+        "LEFT JOIN artifacts a ON a.id = i.artifact_id "
+        "WHERE w.owner_user_id = :owner AND i.handled_at IS NULL "
+    )
+
+    def claim_batch(self, owner_user_id: str, cutoff: datetime, limit: int) -> tuple[str, list[dict[str, Any]]] | None:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"workflow-watch:{owner_user_id}"})
+            existing = conn.execute(
                 sa.text(
-                    "SELECT i.run_id, i.artifact_id, i.outcome, i.created_at, r.state AS run_state, r.error, "
-                    "w.paused_reason, a.title FROM workflow_watch_items i "
-                    "JOIN workflows w ON w.artifact_id = i.artifact_id "
-                    "JOIN workflow_runs r ON r.id = i.run_id "
-                    "LEFT JOIN artifacts a ON a.id = i.artifact_id "
-                    "WHERE w.owner_user_id = :owner AND i.handled_at IS NULL AND i.created_at <= :cutoff "
-                    "ORDER BY i.created_at, i.run_id LIMIT :limit"
+                    "SELECT i.batch_key FROM workflow_watch_items i JOIN workflows w ON w.artifact_id = i.artifact_id "
+                    "WHERE w.owner_user_id = :owner AND i.handled_at IS NULL AND i.batch_key IS NOT NULL "
+                    "ORDER BY i.created_at, i.batch_key LIMIT 1"
                 ),
-                {"owner": owner_user_id, "cutoff": cutoff, "limit": limit},
+                {"owner": owner_user_id},
+            ).scalar()
+            if existing is None:
+                ids = [
+                    str(r[0])
+                    for r in conn.execute(
+                        sa.text(
+                            "SELECT i.run_id FROM workflow_watch_items i "
+                            "JOIN workflows w ON w.artifact_id = i.artifact_id "
+                            "WHERE w.owner_user_id = :owner AND i.handled_at IS NULL AND i.batch_key IS NULL "
+                            "AND i.created_at <= :cutoff ORDER BY i.created_at, i.run_id LIMIT :limit"
+                        ),
+                        {"owner": owner_user_id, "cutoff": cutoff, "limit": limit},
+                    )
+                ]
+                if not ids:
+                    return None
+                existing = uuid.uuid4().hex
+                conn.execute(
+                    sa.text(
+                        "UPDATE workflow_watch_items SET batch_key = :key "
+                        "WHERE run_id = ANY(CAST(:ids AS VARCHAR[]))"
+                    ),
+                    {"key": existing, "ids": ids},
+                )
+            rows = conn.execute(
+                sa.text(self._ITEMS + "AND i.batch_key = :key ORDER BY i.created_at, i.run_id"),
+                {"owner": owner_user_id, "key": existing},
             ).mappings()
-            return [dict(r) for r in rows]
+            return str(existing), [dict(r) for r in rows]
 
     def failed_steps(self, run_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
         if not run_ids:
