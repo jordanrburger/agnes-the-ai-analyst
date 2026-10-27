@@ -54,3 +54,30 @@ def test_changing_the_inherited_model_changes_the_digest(config, monkeypatch):
     before = shared_agents.approver_digest(AGENT)
     config["model"] = "claude-opus-4-1"
     assert shared_agents.approver_digest(AGENT) != before
+
+
+def test_the_verified_model_configuration_is_the_one_that_executes_and_prices(config, monkeypatch):
+    from src.voice import instructions
+
+    monkeypatch.setattr(instructions, "bound_artifact_id", lambda agent: None)
+    snapshot = shared_agents.approver_snapshot(AGENT)
+    config["model"] = "claude-opus-4-1"
+    seen: dict = {}
+
+    class Extractor:
+        last_usage = None
+
+        def extract_json(self, *args, **kwargs):
+            return {"decision": "allow", "reason": "fine"}
+
+    def create(ai_config, model=None):
+        seen.update(config=ai_config, model=model)
+        return Extractor()
+
+    monkeypatch.setattr("connectors.llm.create_extractor_from_env_or_config", create)
+    action = {"contract": "c", "destination": {}, "payload": {}, "evidence": {}, "policy": {}}
+    approvals.model_verdict(action, snapshot.agent)
+    assert seen["model"] == "claude-sonnet-4-5" and seen["config"]["model"] == "claude-sonnet-4-5"
+    assert approvals.approver_model(snapshot.agent, {"provider": "anthropic", "model": "claude-opus-4-1"}) == (
+        "claude-sonnet-4-5"
+    )

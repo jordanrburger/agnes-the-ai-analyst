@@ -31,7 +31,6 @@ def switch(monkeypatch):
         "switch_value",
         lambda name, *a, **k: state["on"] if name == "agent_workflows" else real(name, *a, **k),
     )
-    monkeypatch.setattr("app.api.workflows.get_agent_workflows_enabled", lambda: state["on"])
     return state
 
 
@@ -163,3 +162,11 @@ def test_turning_the_switch_off_between_two_calls_stops_the_second(state_backend
 
     switch["on"] = True
     assert c.get(path, headers=tok).json()["versions"][0]["version_number"] == 1
+
+
+@pytest.mark.pg_only
+def test_the_route_gate_reads_the_switch_at_call_time(state_backend, seeded_app_both, monkeypatch):
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: False)
+    r = c.get("/api/workflows/dsl", headers=tok)
+    assert (r.status_code, r.json()["detail"]["error"]) == (404, "feature_disabled")

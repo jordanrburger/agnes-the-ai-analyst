@@ -485,3 +485,50 @@ def test_two_bindings_for_one_lent_agent_can_be_covered_by_one_consent(world, sh
     report = _ready(aid)
     assert report.ready, _codes(report)
     assert set(report.pins["approver_agents"]) == {"cos", "cos_b"}
+
+
+def _claimable(run: dict, key: str):
+    from src.repositories import workflow_approvals_repo
+
+    subject = {"credential_subject_user_id": LENDER, "consent_id": run["slack_consent_id"]}
+    _, invocation, _plan = _approve_once(run, key, **subject)
+    return invocation["id"], tuple(r["id"] for r in workflow_approvals_repo().for_invocation(invocation["id"]))
+
+
+def test_the_claim_transaction_does_no_snapshot_work_and_sees_a_consent_that_lapsed_meanwhile(
+    lent_run, world, monkeypatch  # noqa: F811
+):
+    from src.repositories import workflow_dispatch_repo
+    from src.workflows import authority, shared_agents
+
+    invocation_id, approval_ids = _claimable(lent_run, "n1")
+    state = {"in_claim": False}
+    real_check = authority.claim_check
+    real_snapshot = shared_agents.approver_snapshot
+
+    def check(conn, inv, *args, **kwargs):
+        state["in_claim"] = True
+        try:
+            return real_check(conn, inv, *args, **kwargs)
+        finally:
+            state["in_claim"] = False
+
+    def snapshot(agent):
+        assert not state["in_claim"], "the approver snapshot was built inside the claim transaction"
+        built = real_snapshot(agent)
+        _sql(world, "UPDATE workflow_consents SET expires_at = CURRENT_TIMESTAMP WHERE connection_ref = 'agent:chief'")
+        return built
+
+    monkeypatch.setattr(authority, "claim_check", check)
+    monkeypatch.setattr(shared_agents, "approver_snapshot", snapshot)
+    with pytest.raises(E.AuthorityRevoked, match="consent"):
+        workflow_dispatch_repo().claim_attempt(invocation_id, worker="w1", approval_ids=approval_ids)
+
+
+def test_a_lent_approver_transferred_to_the_owner_after_the_approval_still_fails_the_pin(lent_run, world):  # noqa: F811
+    from src.repositories import workflow_dispatch_repo
+
+    invocation_id, approval_ids = _claimable(lent_run, "n3")
+    _sql(world, "UPDATE agents SET owner_user_id = :o WHERE id = 'wfa-chief'", o=OWNER)
+    with pytest.raises(E.AuthorityRevoked, match="lent"):
+        workflow_dispatch_repo().claim_attempt(invocation_id, worker="w1", approval_ids=approval_ids)
