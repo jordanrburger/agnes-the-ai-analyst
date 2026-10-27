@@ -6,6 +6,7 @@ import { SectionCard } from '../../patterns/SectionCard'
 import { workflowsApi } from './api'
 import { workflowError } from './errors'
 import { RUNS_KEY, TASKS_CAP, TASKS_KEY } from './keys'
+import { humanise } from './taskAnswer'
 import { TaskAnswerForm } from './TaskAnswerForm'
 import { useAnswerTask } from './useAnswerTask'
 import type { WorkflowShow } from './types'
@@ -25,7 +26,7 @@ export function TasksSection({ api, show }: { api: ApiClient; show: WorkflowShow
 
   const items: CollapsibleListItem[] = query.data.map((task) => ({
     id: task.id,
-    summary: <>{task.step}</>,
+    summary: <>{humanise(task.step)}</>,
     detail: (
       <TaskAnswerForm
         task={task}

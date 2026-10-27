@@ -88,7 +88,7 @@ export function buildAnswer(fields: TaskField[], values: Record<string, TaskValu
         answer[field.name] = JSON.parse(text)
       } catch {
         return {
-          problem: `Enter ${field.label} as JSON. ${field.hint ?? ''}`.trim(),
+          problem: `Enter ${field.label} as JSON.`,
           field: field.name,
         }
       }

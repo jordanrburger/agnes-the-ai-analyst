@@ -43,7 +43,7 @@ function FieldInput({
         <Select
           id={id}
           items={[
-            { value: '', label: 'Choose…' },
+            { value: '', label: 'Choose an answer' },
             ...field.choices.map((c) => ({ value: c, label: c })),
           ]}
           value={String(value)}
@@ -126,8 +126,8 @@ export function TaskAnswerForm({
         </Note>
       )}
       <div className="tw:flex tw:gap-2">
-        <Button type="button" variant="primary" size="small" disabled={busy} onClick={submit}>
-          {busy ? 'Sending…' : 'Send answer'}
+        <Button type="button" variant="primary" size="small" isLoading={busy} onClick={submit}>
+          Send answer
         </Button>
       </div>
     </div>
