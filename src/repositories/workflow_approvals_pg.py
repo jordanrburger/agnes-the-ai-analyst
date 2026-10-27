@@ -1,0 +1,315 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Connection, Engine
+
+from src.workflows.errors import ApprovalClosed, NotEligible, PayloadConflict, new_id
+from src.workflows.fence import Fence, assert_fence
+from src.workflows.locks import lock_root, root_of_invocation
+
+
+def _row(mapping: Any) -> dict[str, Any] | None:
+    return dict(mapping) if mapping is not None else None
+
+
+def consume_in(
+    conn: Connection,
+    *,
+    approval_id: str,
+    invocation_id: str,
+    payload_hash: str,
+    evidence_digest: str | None,
+    policy_digest: str | None,
+    authority_epoch: int,
+    attempt_id: str | None,
+) -> bool:
+    conn.execute(
+        sa.text("SELECT id FROM workflow_approvals WHERE id = :id AND invocation_id = :invocation FOR UPDATE"),
+        {"id": approval_id, "invocation": invocation_id},
+    ).all()
+    row = conn.execute(
+        sa.text(
+            "UPDATE workflow_approvals SET state = 'consumed', consumed_at = CURRENT_TIMESTAMP, "
+            "consumed_by_attempt_id = :attempt WHERE id = :id AND state = 'approved' "
+            "AND invocation_id = :invocation AND payload_hash = :payload AND authority_epoch = :epoch "
+            "AND evidence_digest IS NOT DISTINCT FROM :evidence AND policy_digest IS NOT DISTINCT FROM :policy "
+            "AND expires_at > clock_timestamp() RETURNING id"
+        ),
+        {
+            "id": approval_id,
+            "attempt": attempt_id,
+            "invocation": invocation_id,
+            "payload": payload_hash,
+            "evidence": evidence_digest,
+            "policy": policy_digest,
+            "epoch": authority_epoch,
+        },
+    ).first()
+    return row is not None
+
+
+class WorkflowApprovalsPgRepository:
+    def __init__(self, engine: Engine):
+        self._engine = engine
+
+    @property
+    def engine(self) -> Engine:
+        return self._engine
+
+    def request(
+        self,
+        *,
+        root_run_id: str,
+        invocation_id: str,
+        policy: str,
+        stage: int,
+        payload_hash: str,
+        evidence_digest: str,
+        policy_digest: str,
+        authority_epoch: int,
+        assignee_user_id: str | None,
+        owner_routed: bool,
+        approver_agent_id: str | None,
+        expires_at: datetime,
+    ) -> tuple[dict[str, Any], bool]:
+        with self._engine.begin() as conn:
+            lock_root(conn, root_of_invocation(conn, invocation_id))
+            invocation = (
+                conn.execute(
+                    sa.text(
+                        "SELECT payload_hash, evidence_digest, policy_digest FROM workflow_invocations "
+                        "WHERE id = :id FOR SHARE"
+                    ),
+                    {"id": invocation_id},
+                )
+                .mappings()
+                .first()
+            )
+            if invocation is None or (
+                invocation["payload_hash"],
+                invocation["evidence_digest"],
+                invocation["policy_digest"],
+            ) != (payload_hash, evidence_digest, policy_digest):
+                raise PayloadConflict("the approval does not match the invocation's payload, evidence and policy")
+            inserted = conn.execute(
+                sa.text(
+                    "INSERT INTO workflow_approvals (id, root_run_id, invocation_id, policy, stage, payload_hash, "
+                    "evidence_digest, policy_digest, authority_epoch, assignee_user_id, owner_routed, "
+                    "approver_agent_id, expires_at) VALUES (:id, :root, :inv, :policy, :stage, :payload, :evidence, "
+                    ":policy_digest, :epoch, :assignee, :routed, :agent, :expires) ON CONFLICT (invocation_id, stage) "
+                    "WHERE state IN ('pending', 'approved', 'consumed') DO NOTHING RETURNING id"
+                ),
+                {
+                    "id": new_id("wfd"),
+                    "root": root_run_id,
+                    "inv": invocation_id,
+                    "policy": policy,
+                    "stage": stage,
+                    "payload": payload_hash,
+                    "evidence": evidence_digest,
+                    "policy_digest": policy_digest,
+                    "epoch": authority_epoch,
+                    "assignee": assignee_user_id,
+                    "routed": owner_routed,
+                    "agent": approver_agent_id,
+                    "expires": expires_at,
+                },
+            ).first()
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM workflow_approvals WHERE invocation_id = :inv AND stage = :stage "
+                        "AND state IN ('pending', 'approved', 'consumed')"
+                    ),
+                    {"inv": invocation_id, "stage": stage},
+                )
+                .mappings()
+                .one()
+            )
+        identity = (
+            row["payload_hash"],
+            row["evidence_digest"],
+            row["policy_digest"],
+            row["policy"],
+            row["assignee_user_id"],
+            row["owner_routed"],
+            row["approver_agent_id"],
+            row["authority_epoch"],
+        )
+        if identity != (
+            payload_hash,
+            evidence_digest,
+            policy_digest,
+            policy,
+            assignee_user_id,
+            owner_routed,
+            approver_agent_id,
+            authority_epoch,
+        ):
+            raise PayloadConflict("an approval with other content, approvers or authority is already open")
+        if inserted is None and row["state"] == "consumed":
+            raise ApprovalClosed("this approval was already used")
+        return dict(row), inserted is not None
+
+    def get(self, approval_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            return _row(
+                conn.execute(sa.text("SELECT * FROM workflow_approvals WHERE id = :id"), {"id": approval_id})
+                .mappings()
+                .first()
+            )
+
+    def decide(
+        self,
+        approval_id: str,
+        *,
+        approve: bool,
+        decided_by_user_id: str | None,
+        via: str,
+        now: datetime,
+        agent_run_id: str | None = None,
+    ) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            root = conn.execute(
+                sa.text("SELECT root_run_id FROM workflow_approvals WHERE id = :id"), {"id": approval_id}
+            ).scalar()
+            if root is None:
+                raise ApprovalClosed("no such approval")
+            lock_root(conn, root)
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT a.*, w.owner_user_id AS workflow_owner FROM workflow_approvals a "
+                        "JOIN workflow_runs r ON r.id = a.root_run_id "
+                        "JOIN workflows w ON w.artifact_id = r.artifact_id WHERE a.id = :id FOR UPDATE OF a"
+                    ),
+                    {"id": approval_id},
+                )
+                .mappings()
+                .first()
+            )
+            if row is None:
+                raise ApprovalClosed("no such approval")
+            if row["state"] != "pending" or row["expires_at"] <= now:
+                raise ApprovalClosed("the approval is no longer open")
+            if via != row["policy"]:
+                raise NotEligible(f"a {row['policy']} approval is decided by {row['policy']}, not {via}")
+            if via == "agent" and not self._agent_run_belongs(conn, agent_run_id, row["approver_agent_id"]):
+                raise NotEligible("the decision does not come from a run of the named approver agent")
+            if via == "person" and (
+                decided_by_user_id is None or not self._eligible(conn, row, decided_by_user_id, now)
+            ):
+                raise NotEligible("this person may not decide the approval")
+            updated = (
+                conn.execute(
+                    sa.text(
+                        "UPDATE workflow_approvals SET state = :state, decided_by_user_id = :by, decided_via = :via, "
+                        "approver_agent_run_id = :agent_run, decided_at = :now WHERE id = :id RETURNING *"
+                    ),
+                    {
+                        "id": approval_id,
+                        "state": "approved" if approve else "denied",
+                        "by": decided_by_user_id,
+                        "via": via,
+                        "agent_run": agent_run_id,
+                        "now": now,
+                    },
+                )
+                .mappings()
+                .one()
+            )
+        return dict(updated)
+
+    @staticmethod
+    def _agent_run_belongs(conn: Connection, agent_run_id: str | None, approver_agent_id: str | None) -> bool:
+        if agent_run_id is None or approver_agent_id is None:
+            return False
+        return bool(
+            conn.execute(
+                sa.text("SELECT 1 FROM agent_runs WHERE id = :run AND agent_id = :agent"),
+                {"run": agent_run_id, "agent": approver_agent_id},
+            ).first()
+        )
+
+    @staticmethod
+    def _eligible(conn: Connection, approval: Any, user_id: str, now: datetime) -> bool:
+        if approval["assignee_user_id"] is not None:
+            return approval["assignee_user_id"] == user_id
+        if not approval["owner_routed"]:
+            return False
+        if approval["workflow_owner"] == user_id:
+            return True
+        return bool(
+            conn.execute(
+                sa.text(
+                    "SELECT 1 FROM workflow_deputies d JOIN workflow_runs r ON r.artifact_id = d.artifact_id "
+                    "WHERE r.id = :root AND d.deputy_user_id = :user AND d.ends_at > clock_timestamp()"
+                ),
+                {"root": approval["root_run_id"], "user": user_id},
+            ).first()
+        )
+
+    def expire_due(self, now: datetime) -> int:
+        with self._engine.connect() as conn:
+            roots = (
+                conn.execute(
+                    sa.text(
+                        "SELECT DISTINCT root_run_id FROM workflow_approvals WHERE state IN ('pending', 'approved') "
+                        "AND expires_at <= :now ORDER BY root_run_id"
+                    ),
+                    {"now": now},
+                )
+                .scalars()
+                .all()
+            )
+        total = 0
+        for root in roots:
+            with self._engine.begin() as conn:
+                lock_root(conn, root)
+                result = conn.execute(
+                    sa.text(
+                        "UPDATE workflow_approvals SET state = 'expired' WHERE root_run_id = :root "
+                        "AND state IN ('pending', 'approved') AND expires_at <= :now"
+                    ),
+                    {"root": root, "now": now},
+                )
+                total += int(result.rowcount or 0)
+        return total
+
+    def cancel_open_for_root(self, root_run_id: str, *, fence: Fence | None = None) -> int:
+        with self._engine.begin() as conn:
+            lock_root(conn, root_run_id)
+            assert_fence(conn, fence)
+            conn.execute(
+                sa.text(
+                    "SELECT id FROM workflow_approvals WHERE root_run_id = :root "
+                    "AND state IN ('pending', 'approved') ORDER BY id FOR UPDATE"
+                ),
+                {"root": root_run_id},
+            ).all()
+            result = conn.execute(
+                sa.text(
+                    "UPDATE workflow_approvals SET state = 'cancelled' WHERE root_run_id = :root "
+                    "AND state IN ('pending', 'approved')"
+                ),
+                {"root": root_run_id},
+            )
+        return int(result.rowcount or 0)
+
+    def pending_for_user(self, user_id: str, now: datetime, limit: int = 100) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT a.* FROM workflow_approvals a JOIN workflow_runs r ON r.id = a.root_run_id "
+                    "JOIN workflows w ON w.artifact_id = r.artifact_id WHERE a.state = 'pending' "
+                    "AND a.policy = 'person' AND a.expires_at > :now AND (a.assignee_user_id = :user OR "
+                    "(a.owner_routed AND (w.owner_user_id = :user OR EXISTS (SELECT 1 FROM workflow_deputies d "
+                    "WHERE d.artifact_id = w.artifact_id AND d.deputy_user_id = :user "
+                    "AND d.ends_at > :now)))) ORDER BY a.created_at LIMIT :limit"
+                ),
+                {"user": user_id, "now": now, "limit": limit},
+            ).mappings()
+            return [dict(r) for r in rows]

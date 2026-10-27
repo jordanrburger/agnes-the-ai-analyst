@@ -176,6 +176,17 @@ export const chatApi = (api: ApiClient) => {
           },
         }),
       ),
+    createDataAppDiscuss: (slug: string): Promise<CreatedSession> =>
+      call(
+        api.POST('/api/chat/sessions', {
+          body: {
+            surface: 'web',
+            memory_off: false,
+            profile: 'data-app-discuss',
+            profile_context: { data_app_slug: slug },
+          },
+        }),
+      ),
     createForAction: (
       action_preview: components['schemas']['ActionPreviewRef'],
     ): Promise<CreatedSession> =>

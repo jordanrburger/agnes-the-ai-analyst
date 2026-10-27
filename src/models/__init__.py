@@ -280,9 +280,45 @@ from src.models.wallet import (
 )
 from src.models.wallet_access import AccessCredential, AccessUsage, PurchasedAccess, PurchasedAccessGroup
 from src.models.web_journeys import WebJourneySample
+from src.models.workflows import (
+    Workflow,
+    WorkflowActivation,
+    WorkflowApproval,
+    WorkflowAttempt,
+    WorkflowBudgetReservation,
+    WorkflowConsent,
+    WorkflowCursor,
+    WorkflowDeputy,
+    WorkflowDeputyEvent,
+    WorkflowEventKey,
+    WorkflowEventRevision,
+    WorkflowInvocation,
+    WorkflowReceipt,
+    WorkflowReceiptEvent,
+    WorkflowRun,
+    WorkflowStepRun,
+    WorkflowVersion,
+)
 from src.models.ui_preview_feedback import UiPreviewFeedback
 
 __all__ = [
+    "Workflow",
+    "WorkflowActivation",
+    "WorkflowApproval",
+    "WorkflowAttempt",
+    "WorkflowBudgetReservation",
+    "WorkflowConsent",
+    "WorkflowCursor",
+    "WorkflowDeputy",
+    "WorkflowDeputyEvent",
+    "WorkflowEventKey",
+    "WorkflowEventRevision",
+    "WorkflowInvocation",
+    "WorkflowReceipt",
+    "WorkflowReceiptEvent",
+    "WorkflowRun",
+    "WorkflowStepRun",
+    "WorkflowVersion",
     "AgentInstructionRevision",
     "AccessCredential",
     "AccessUsage",

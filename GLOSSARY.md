@@ -1275,6 +1275,82 @@ _Avoid_: Hook, automation, subscription
 The conditions a trigger checks against a delivery's JSON payload before starting a run. Every condition must hold; a delivery that fails one is recorded as ignored, starts no run and does not count toward the trigger's rate limit. Works alongside the event filter, which checks only the event type.
 _Avoid_: Rule, payload match, where clause
 
+## Workflows
+
+Processes written in a declarative language, stored as Artifacts, checked before they can run and run by Agnes with the rights of one named person.
+
+**Workflow**:
+A process written in the Agnes workflow language: a goal, a trigger, bindings and steps. It is a kind of Artifact, so it has versions, sharing and comments. Agents decide freely inside a step; the shape of the process and its goal are fixed by the definition. It is not an Agent Task and not a Report action.
+_Avoid_: Flow, pipeline, automation, playbook
+
+**Workflow Version**:
+One saved, immutable form of a Workflow's definition, identified by its digest. Saving a version never makes it run; only a Workflow Activation does.
+_Avoid_: Revision, draft, release
+
+**Workflow Activation**:
+The owner's confirmation that one Workflow Version may run with their rights. It pins the version and everything it depends on, and it stops being valid when the authority behind it changes, so it is made again after a consent changes or the workflow is handed over.
+_Avoid_: Publish, deploy, enable
+
+**Workflow Run**:
+One execution of an activated Workflow Version, started by hand, by a schedule or as a Nested Workflow. _(not built yet)_
+_Avoid_: Job, execution, instance
+
+**Workflow Step**:
+One unit of a Workflow: an agent step, a call, a human step, a nested workflow or a dedupe, arranged by do, switch, fork and for. Distinct from a Report action.
+_Avoid_: Task, node, stage
+
+**Action Contract**:
+The reviewed description of one outside action a call step may use: whether it reads or writes, whose credentials it uses, which fields choose its destination, what it accepts and returns, and how it may be retried. A call to anything without a contract is refused, and a changed contract is reported as drift.
+_Avoid_: Connector, integration, tool schema
+
+**Validation Check**:
+The deterministic check of a Workflow definition before it is saved: its structure, references, destinations, approvals, loops, nesting and step profiles. Every problem comes back with a code and a place. Distinct from a rule inside a step that checks that step's output.
+_Avoid_: Lint, preflight
+
+**Readiness Check**:
+The check, without a model, that everything an activated Workflow depends on exists and may be used: agents, connections, consents, channels and permissions. It must be green, and every disclosure acknowledged, before the owner can activate.
+_Avoid_: Health check, preflight
+
+**Test Run**:
+A Workflow Run that sends nothing and shows what would have been sent. _(not built yet)_
+_Avoid_: Dry run, simulation
+
+**Workflow Approval**:
+A decision by a named person, or by an approver agent, on the exact content of one outside action; it is used once and expires. A timeout never counts as approval. _(not built yet)_
+_Avoid_: Sign-off, confirmation
+
+**Workflow Consent**:
+Permission a person gives one Workflow to use their own connection for named operations and outputs. It is visible on the Workflow, expires and can be revoked by the person who gave it, and it ends at a handover unless succession was allowed.
+_Avoid_: Delegation, grant, impersonation
+
+**Workflow Deputy**:
+A person the owner names, optionally until a date, to look after the Workflow's runs while the owner is away. A deputy never activates, never changes consents and never runs it under their own accounts; each thing a deputy does is recorded under their name and the owner is told.
+_Avoid_: Delegate, substitute, backup owner
+
+**Workflow Handover**:
+The owner giving a Workflow to another person. It is paused, its authority moves on, approvals waiting are cancelled, consents that do not allow succession end and deputies are removed; the new owner activates it again.
+_Avoid_: Transfer, reassignment
+
+**Workflow Watcher**:
+A person's agent that explains failures of the Workflows they own or look after and proposes fixes as new Workflow Versions; it never activates or approves anything. _(not built yet)_
+_Avoid_: Monitor, supervisor
+
+**Nested Workflow**:
+An activated Workflow with the same owner that another Workflow runs as one of its steps, pinned by digest, to a depth of three and never in a loop.
+_Avoid_: Sub-workflow, child flow
+
+**Step Profile**:
+The sandbox template and limits an agent step asks for. It can only narrow what the agent already has: omitted values are inherited, numbers take the smaller, hosts only shrink, and the template must be one an admin allows.
+_Avoid_: Step sandbox, step config
+
+**Outcome Unknown**:
+The state of an outside action whose result Agnes cannot tell: the request may or may not have been accepted. Nothing is sent again by itself; a person or a reconciliation decides. _(not built yet)_
+_Avoid_: Timeout, failed (these state something known)
+
+**Designer Agent**:
+The agent that writes a Workflow from a conversation, a template or another process description, for a person to review. It never activates what it writes.
+_Avoid_: Builder agent, workflow generator
+
 ## Usage
 
 What a person's sessions consumed and what that is worth.

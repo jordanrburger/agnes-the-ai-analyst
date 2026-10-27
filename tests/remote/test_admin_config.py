@@ -249,6 +249,11 @@ SWEEP: dict[str, SweptFlag] = {
         (StatusProbe("analyst_a", "/api/v1/agent-runs/recent?since=2026-01-01T00:00:00Z", (404,), (200,)),),
         surface_needs_on=("agent_profiles",),
     ),
+    "agent_workflows": SweptFlag(
+        ("features", "agent_workflows"),
+        (StatusProbe("analyst_a", "/api/workflows/{slug_prefix}none", (404,), (404,), off_code="feature_disabled"),),
+        surface_needs_on=("artifacts",),
+    ),
     "agnes_features": SweptFlag(
         ("features", "agnes_features"),
         (StatusProbe("analyst_a", "/api/agnes-features", (404,), (200,)),),
