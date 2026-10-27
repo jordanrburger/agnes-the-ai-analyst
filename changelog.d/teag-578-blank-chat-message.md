@@ -5,4 +5,5 @@
   chat provider. A Slack DM or `@Agnes` mention with no text gets "Type a message for Agnes to
   answer." Agent session messages and agent responses refuse it with `422`, as before, and now also when the
   `input` is only byte-order marks and whitespace. An agent job whose prompt renders blank fails with
-  `message_empty` instead of an uncertain dispatch failure.
+  `message_empty` instead of an uncertain dispatch failure. Delegation also refuses blank or
+  byte-order-mark-only requests before creating a child session.

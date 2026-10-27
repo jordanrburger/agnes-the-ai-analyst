@@ -48,7 +48,7 @@ from pydantic import BaseModel, field_validator
 from app.auth.access import require_agent_profiles_enabled
 from app.auth.dependencies import get_current_user
 from app.auth.session_principal import AgentPrincipal, SessionPrincipal
-from app.chat.manager import get_current_chat_manager
+from app.chat.manager import get_current_chat_manager, is_blank_message
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +65,7 @@ class DelegateRequest(BaseModel):
     @field_validator("message")
     @classmethod
     def _non_empty(cls, v: str) -> str:
-        if not v or not v.strip():
+        if is_blank_message(v):
             raise ValueError("message must be non-empty")
         return v
 

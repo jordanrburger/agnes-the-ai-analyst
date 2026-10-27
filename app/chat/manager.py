@@ -9392,6 +9392,14 @@ class ChatManager:
                 "answer": None,
                 "message": "Only one delegation is allowed per turn.",
             }
+        if is_blank_message(message):
+            return {
+                "status": "denied",
+                "reason": "message_empty",
+                "agent_slug": target_slug,
+                "answer": None,
+                "message": "Type a message to send.",
+            }
         # Marked BEFORE the RBAC/budget checks below: a structurally valid
         # request consumes the turn's one delegation regardless of whether
         # the target turns out to be runnable — see the docstring.
