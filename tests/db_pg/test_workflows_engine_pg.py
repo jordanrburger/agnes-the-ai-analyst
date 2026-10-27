@@ -7,13 +7,13 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
-from src.repositories.workflow_locks import lock_root
 from src.workflows import service as workflows
 from src.workflows.canonical import parse_definition_text
 from src.workflows.engine.coordinator import Coordinator
 from src.workflows.engine.deterministic import Scripted, ScriptedGate, SimulatedCrash, scripted_registry
 from src.workflows.engine.executors import ApprovalState, StepDone, StepFailed, StepWaiting
 from src.workflows.fence import Fence, LeaseLost
+from src.workflows.locks import lock_root
 from tests.artifacts.fakes import FakeObjectStore
 from tests.db_pg.test_artifacts_api_pg import _skip_unless_pg
 from tests.db_pg.test_workflows_pg import OTHER, OWNER, _activate, _wait_until_blocked

@@ -9,9 +9,9 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.repositories.workflow_locks import lock_root
 from src.workflows.errors import new_id
 from src.workflows.fence import Fence, assert_fence
+from src.workflows.locks import lock_root
 
 TERMINAL = ("rejected", "failed", "cancelled", "succeeded")
 OPEN_RUN_STATES = ("queued", "running", "waiting_for_approval", "blocked", "outcome_unknown")
