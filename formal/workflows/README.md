@@ -167,7 +167,9 @@ once) and adds the rounds. Two steps stand for the block's writes: `r`, a repeat
 
 | Configuration | Result |
 |---|---|
-| `WorkflowsRework.cfg` | every safety property holds |
+| `WorkflowsRework.cfg` | every safety property holds, on the per-PR bounds (`MaxRepeats = 1`, one crash; about 4 s) |
+| `__slow` | the same properties on the full bounds (`MaxRepeats = 2`, 57 million states, about 2 minutes on a fast box and too long for a CI runner); runs in the nightly scheduled job (`FORMAL_SLOW=1`) |
+| `__liveness__slow` | the liveness check on the full bounds (about 20 minutes); nightly only |
 | `__liveness` | `RunSettles` holds under fairness of the engine. It runs on reduced bounds (`MaxRepeats = 1`, `MaxCrashes = 0`) because the fair-liveness check explores the whole state graph and took 1249 s at `MaxRepeats = 2`, over the 600 s limit CI gives each configuration; at the reduced bounds it takes about 11 s. The safety configuration keeps `MaxRepeats = 2` |
 | `__key_without_iteration` | the iteration is not in the invocation key: `ApprovalBoundToIteration` fails |
 | `__unbounded` | a rejection at the last round repeats: `ReworkBounded` fails |
