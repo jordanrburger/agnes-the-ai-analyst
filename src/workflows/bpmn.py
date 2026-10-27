@@ -981,20 +981,21 @@ class _Converter:
         after = ([join] if join is not None else []) + [n for n in stops if n]
         continues = any(self.has_work(ctx, n) for n in after)
         default_label: str | None = None
+        ends = False
         other_default = default_id is not None and any(w[0].id == default_id for w in walked)
         for flow, label, steps, halt in walked:
             is_default = flow.id == default_id
             if steps and halt == "end" and continues:
                 lost = len(list(iter_steps(steps)))
                 if is_default:
-                    self.end_guard(ctx, name or ident)
+                    ends = True
                     default = "end"
                     self.discard(steps, "its path ends the process and a case cannot end it after steps")
                     reasons.append(
                         f"the default path '{label}' ends the process after {lost} step(s); only 'end' can end it, so those steps are not carried"
                     )
                 elif not other_default and default is None:
-                    self.end_guard(ctx, name or ident)
+                    ends = True
                     self.discard(steps, "its path ends the process and a case cannot end it after steps")
                     reasons.append(
                         f"the path '{label}' ends the process after {lost} step(s); it is left out of the switch (no case matching ends the workflow) and those steps are not carried"
@@ -1008,7 +1009,7 @@ class _Converter:
                 continue
             if not steps and halt != "stop":
                 if is_default:
-                    self.end_guard(ctx, name or ident)
+                    ends = True
                     default = "end"
                 else:
                     end_only.append(flow)
@@ -1034,11 +1035,11 @@ class _Converter:
                 cases.append({"when": f'${decide}.output.choice == "{label}"', "do": steps})
         for flow in end_only:
             if default is None:
-                self.end_guard(ctx, name or ident)
+                ends = True
                 default = "end"
             elif isinstance(default, list) and default_label is not None:
                 cases.append({"when": f'${decide}.output.choice == "{default_label}"', "do": default})
-                self.end_guard(ctx, name or ident)
+                ends = True
                 default = "end"
                 reasons.append(
                     f"the default path '{default_label}' became an explicit case so that the path ending the process "
@@ -1054,6 +1055,8 @@ class _Converter:
         task = _clean(
             f"Decide which path the process takes at '{name or ident}'. Options - " + "; ".join(option_lines), 3900
         )
+        if cases and ends:
+            self.end_guard(ctx, name or ident)
         items: list[dict[str, Any]] = []
         if not cases:
             if isinstance(default, list):

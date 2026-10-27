@@ -559,6 +559,20 @@ def test_an_early_end_inside_a_sub_process_that_would_end_the_whole_workflow_is_
     assert "pay" in _names(imported)
 
 
+def test_a_sub_process_whose_branches_both_end_directly_is_converted_without_refusal():
+    body = (
+        '<bpmn:startEvent id="S"/><bpmn:subProcess id="Sub" name="Sub"><bpmn:startEvent id="SS"/>'
+        '<bpmn:task id="Review" name="Review"/><bpmn:exclusiveGateway id="G"/><bpmn:endEvent id="EA"/><bpmn:endEvent id="ER"/>'
+        '<bpmn:sequenceFlow id="i0" sourceRef="SS" targetRef="Review"/><bpmn:sequenceFlow id="i1" sourceRef="Review" targetRef="G"/>'
+        '<bpmn:sequenceFlow id="i2" name="accepted" sourceRef="G" targetRef="EA"/>'
+        '<bpmn:sequenceFlow id="i3" name="rejected" sourceRef="G" targetRef="ER"/></bpmn:subProcess>'
+        '<bpmn:task id="Notify" name="Notify"/><bpmn:endEvent id="E"/>'
+        + _flows(("S", "Sub"), ("Sub", "Notify"), ("Notify", "E"))
+    )
+    imported = _convert(body)
+    assert _names(imported) == ["sub", "review", "notify"]
+
+
 HOSTILE = {
     "external_entity": '<?xml version="1.0"?><!DOCTYPE d [<!ENTITY x SYSTEM "file:///etc/passwd">]>'
     f'<bpmn:definitions {NS}><bpmn:process id="p" name="&x;"/></bpmn:definitions>',
