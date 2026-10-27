@@ -23967,6 +23967,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/reach": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview Memory Reach
+         * @description Who an item with this scope and these domains would reach, as `shared_with` says it on proposals and items.
+         *
+         *     Admins, or a curator of every domain asked about (`403 not_a_curator` otherwise). Used by the Approve dialog before a decision while memory decision effects are on;
+         *     `404` while they are off. `reaches_almost_no_one` is true when the scope names a group that cannot read the
+         *     domains.
+         */
+        get: operations["preview_memory_reach_api_memory_reach_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/memory/received": {
         parameters: {
             query?: never;
@@ -53705,11 +53729,47 @@ export interface components {
             /** Content */
             content: string;
         };
+        /** MemoryDecisionEffectsOut */
+        MemoryDecisionEffectsOut: {
+            /**
+             * Moved To
+             * @description The memory proposal it was moved to, when the reader may open it (admins).
+             */
+            moved_to?: string | null;
+            /**
+             * Moved To Memory
+             * @description A semantic-layer finding an admin moved to corporate memory, closed by that move.
+             * @default false
+             */
+            moved_to_memory: boolean;
+            /**
+             * Reason
+             * @description Why a retire proposal was made.
+             */
+            reason?: string | null;
+            /** @description For an applied memory proposal: the item and revision it produced. */
+            result?: components["schemas"]["MemoryDecisionResultOut"] | null;
+            /**
+             * Retires
+             * @description The items approving retires: a retire proposal's item, or the items a conflict resolution replaces.
+             */
+            retires: components["schemas"]["MemoryRetiredItemOut"][];
+        };
         /** MemoryDecisionOut */
         MemoryDecisionOut: {
             annotation?: components["schemas"]["SemanticAnnotationAdminOut"] | null;
             item: components["schemas"]["MemoryItemOut"] | null;
             proposal: components["schemas"]["MemoryProposalOut"];
+        };
+        /** MemoryDecisionResultOut */
+        MemoryDecisionResultOut: {
+            /** Item Id */
+            item_id: string;
+            /**
+             * Revision
+             * @description The revision the approval wrote; null for a retirement.
+             */
+            revision: number | null;
         };
         /** MemoryDomainDetailResponse */
         MemoryDomainDetailResponse: {
@@ -53890,6 +53950,8 @@ export interface components {
             provenance: string;
             /** Retired At */
             retired_at: string | null;
+            /** @description Who retired the item, why and through which proposal, while memory decision effects are on and the item is retired. */
+            retirement?: components["schemas"]["MemoryRetirementOut"] | null;
             /** Revision */
             revision: number;
             /** Revisions */
@@ -54247,6 +54309,8 @@ export interface components {
             }[];
             /** Domain Ids */
             domain_ids: string[];
+            /** @description What deciding it does and what it did, while memory decision effects are on; null otherwise. */
+            effects?: components["schemas"]["MemoryDecisionEffectsOut"] | null;
             evaluation?: components["schemas"]["MemoryEvaluationSummaryOut"] | null;
             /** Evidence */
             evidence: components["schemas"]["MemoryEvidenceOut"][];
@@ -54397,6 +54461,8 @@ export interface components {
             }[];
             /** Domain Ids */
             domain_ids: string[];
+            /** @description What deciding it does and what it did, while memory decision effects are on; null otherwise. */
+            effects?: components["schemas"]["MemoryDecisionEffectsOut"] | null;
             evaluation?: components["schemas"]["MemoryEvaluationSummaryOut"] | null;
             /**
              * Evidence Added By
@@ -54510,6 +54576,15 @@ export interface components {
             /** Topic Name */
             topic_name: string | null;
         };
+        /** MemoryReachPreviewOut */
+        MemoryReachPreviewOut: {
+            /**
+             * Reaches Almost No One
+             * @description The chosen group cannot read the chosen domains, so the item would reach almost no one.
+             */
+            reaches_almost_no_one: boolean;
+            shared_with: components["schemas"]["MemorySharedWithOut"];
+        };
         /** MemoryRetargetIn */
         MemoryRetargetIn: {
             /** Domain Ids */
@@ -54524,8 +54599,52 @@ export interface components {
         };
         /** MemoryRetireIn */
         MemoryRetireIn: {
-            /** Note */
+            /**
+             * Note
+             * @description Why the item is retired; kept on the item.
+             */
             note?: string | null;
+        };
+        /** MemoryRetiredItemOut */
+        MemoryRetiredItemOut: {
+            /**
+             * Active
+             * @description Whether the item is still active, so approving would retire it now.
+             */
+            active: boolean;
+            /**
+             * Id
+             * @description The item's id; null when it sits in a domain the reader cannot see.
+             */
+            id: string | null;
+            /**
+             * Retired By This
+             * @description Whether this proposal's approval is what retired the item; true for an item retired before retirements were recorded, which names no proposal.
+             */
+            retired_by_this: boolean;
+            /**
+             * Title
+             * @description The item's title; null when it sits in a domain the reader cannot see.
+             */
+            title: string | null;
+        };
+        /** MemoryRetirementOut */
+        MemoryRetirementOut: {
+            /**
+             * Note
+             * @description Why it was retired, from the retire note or the retire proposal.
+             */
+            note: string | null;
+            /**
+             * Proposal Id
+             * @description The proposal whose approval retired it, when the reader may open that proposal.
+             */
+            proposal_id: string | null;
+            /**
+             * Retired By Name
+             * @description Who retired it; null when no person is recorded.
+             */
+            retired_by_name: string | null;
         };
         /** MemoryRevisionOut */
         MemoryRevisionOut: {
@@ -119069,6 +119188,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryStatementEditOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_memory_reach_api_memory_reach_get: {
+        parameters: {
+            query?: {
+                scope?: string;
+                domain_id?: string[] | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryReachPreviewOut"];
                 };
             };
             /** @description Not authenticated */
