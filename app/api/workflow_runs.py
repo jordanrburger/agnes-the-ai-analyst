@@ -70,6 +70,10 @@ class RunDetailOut(BaseModel):
     steps: list[dict[str, Any]]
     invocations: list[dict[str, Any]]
     paths: dict[str, Any]
+    reduced: bool = Field(
+        default=False,
+        description="True when you may only settle actions of unknown outcome: nothing else of the run is shown.",
+    )
 
 
 class ReconcileBody(BaseModel):

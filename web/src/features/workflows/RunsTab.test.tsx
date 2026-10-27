@@ -83,7 +83,7 @@ describe('Workflow runs', () => {
     })
     await openRun(/Live run/)
     fireEvent.click(await screen.findByRole('button', { name: /notify/ }))
-    fireEvent.click(await screen.findByRole('button', { name: 'It was sent' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Carry on, it was sent' }))
     const dialog = await screen.findByRole('dialog')
     expect(requestsTo('POST', path)).toHaveLength(0)
     fireEvent.click(within(dialog).getByRole('button', { name: 'Yes, it was sent' }))
@@ -104,7 +104,7 @@ describe('Workflow runs', () => {
     await openRun(/Live run/)
     fireEvent.click(await screen.findByRole('button', { name: /notify/ }))
     expect(await screen.findByText(/can settle this/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'It was sent' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Carry on, it was sent' })).toBeNull()
   })
 
   it('reopens the run named in the address and refreshes the list when going back', async () => {

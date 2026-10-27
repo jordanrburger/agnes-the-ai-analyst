@@ -411,6 +411,7 @@ class WorkflowDispatchPgRepository:
         actor_user_id: str | None,
         note: str | None,
         in_txn: Callable[[Any, dict[str, Any]], None] | None = None,
+        terminal: bool = False,
     ) -> dict[str, Any] | None:
         if to_state not in _RECONCILED_STATES:
             raise WorkflowError(f"cannot reconcile to {to_state!r}")
@@ -457,6 +458,14 @@ class WorkflowDispatchPgRepository:
                 ),
                 {"id": receipt["invocation_id"], "state": _RECONCILED_STATES[to_state]},
             )
+            if terminal:
+                conn.execute(
+                    sa.text(
+                        "UPDATE workflow_invocations SET max_attempts = GREATEST(1, "
+                        "(SELECT count(*) FROM workflow_attempts WHERE invocation_id = :id)) WHERE id = :id"
+                    ),
+                    {"id": receipt["invocation_id"]},
+                )
             if in_txn is not None:
                 in_txn(conn, dict(updated))
         return dict(updated)

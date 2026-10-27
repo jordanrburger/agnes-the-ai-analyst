@@ -331,9 +331,7 @@ def _strip_body(body: Any) -> Any:
         cases = []
         for case in out["switch"]:
             if isinstance(case, dict):
-                case = {
-                    key: _strip_steps(value) if key in ("do", "default") else value for key, value in case.items()
-                }
+                case = {key: _strip_steps(value) if key in ("do", "default") else value for key, value in case.items()}
             cases.append(case)
         out["switch"] = cases
     if isinstance(out.get("fork"), dict):
@@ -389,7 +387,9 @@ def propose_draft(
 
 def _line(item: dict[str, Any], explanation: str | None, budget: int) -> str:
     head = f"{_clip(item['title'], 60)} {OUTCOME_WORDS[item['outcome']]}."
-    tail = " Paused after repeated failures; resume it when ready." if item["paused_reason"] == "failure_threshold" else ""
+    tail = (
+        " Paused after repeated failures; resume it when ready." if item["paused_reason"] == "failure_threshold" else ""
+    )
     why = explanation or _clip(item["error"], ERROR_CHARS)
     room = budget - len(head) - len(tail) - 1
     if why and room > 0:
@@ -398,7 +398,7 @@ def _line(item: dict[str, Any], explanation: str | None, budget: int) -> str:
     return f"{head}{tail}"[:budget]
 
 
-def _send(person: str, key: str, title: str, body: str, artifact_id: str) -> bool:
+def _send(person: str, key: str, title: str, body: str, artifact_id: str, url: str | None = None) -> bool:
     from src.workflows.notify import deliver
 
     return deliver(
@@ -408,7 +408,7 @@ def _send(person: str, key: str, title: str, body: str, artifact_id: str) -> boo
             "title": title,
             "body": body,
             "event_key": key,
-            "url": f"/artifacts/{artifact_id}",
+            "url": url or f"/artifacts/{artifact_id}",
             "target_type": "artifact",
             "target_id": artifact_id,
         },
@@ -438,7 +438,10 @@ def _deliver(
             title = "A workflow needs a look" if len(chunk) == 1 else f"{len(chunk)} workflows need a look"
             ids = ",".join(sorted(f"{i['run_id']}:{i['generation']}" for i in chunk))
             key = f"workflow-watch:{batch_key}:{person}:{hashlib.sha256(ids.encode()).hexdigest()[:20]}"
-            if not _send(person, key, title, body, str(chunk[0]["artifact_id"])):
+            link = (
+                f"/workflows/{chunk[0]['artifact_id']}?tab=runs&run={chunk[0]['run_id']}" if len(chunk) == 1 else None
+            )
+            if not _send(person, key, title, body, str(chunk[0]["artifact_id"]), link):
                 return None
             sent += 1
         if person == owner:

@@ -215,6 +215,57 @@ def _summary(run: dict[str, Any]) -> dict[str, Any]:
 
 
 def inspect_run(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, Any]:
+    run = run_for(run_id)
+    try:
+        return _inspect_full(user=user, caller_user_id=caller_user_id, run_id=run_id)
+    except RunRefused:
+        reduced = _settle_view(user, caller_user_id, run)
+        if reduced is None:
+            raise
+        return reduced
+
+
+def _settle_view(user: Any, caller_user_id: str, run: dict[str, Any]) -> dict[str, Any] | None:
+    from app.artifacts.access import PRINCIPAL_TYPES
+    from src.repositories import workflow_engine_repo
+    from src.workflows.reconcile import can_reconcile
+
+    if isinstance(user, PRINCIPAL_TYPES):
+        return None
+    engine = workflow_engine_repo()
+    root_id = run["root_run_id"]
+    tree = engine.tree(root_id)
+    artifacts = {r["id"]: r["artifact_id"] for r in tree}
+    mine = [
+        i
+        for i in engine.invocations_for_root(root_id)
+        if i["state"] == "outcome_unknown" and can_reconcile(caller_user_id, artifacts[i["run_id"]], i)
+    ]
+    if not mine:
+        return None
+    root = tree[0]
+    keys = ("id", "run_id", "contract_name", "effect", "state", "payload_hash", "destination_digest", "created_at")
+    return {
+        "reduced": True,
+        "run": _summary(root) | {"error": None, "initiator_user_id": None},
+        "runs": [],
+        "steps": [],
+        "invocations": [
+            {k: i.get(k) for k in keys}
+            | {
+                "attempts": [],
+                "receipts": [
+                    {k: r.get(k) for k in ("id", "state", "provider_ref", "recorded_at")} for r in i["receipts"]
+                ],
+                "can_reconcile": True,
+            }
+            for i in mine
+        ],
+        "paths": {},
+    }
+
+
+def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, Any]:
     from app.artifacts.access import PRINCIPAL_TYPES, at_least
     from src.repositories import workflow_engine_repo
     from src.workflows.reconcile import can_reconcile

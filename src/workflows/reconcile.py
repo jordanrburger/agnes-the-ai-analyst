@@ -89,8 +89,11 @@ def reconcile_invocation(
     dispatch = workflow_dispatch_repo()
     run = workflow_runs_repo().get(run_id)
     invocation = dispatch.get_invocation(invocation_id)
-    if run is None or invocation is None or invocation["run_id"] != run_id:
+    if run is None or invocation is None or invocation["root_run_id"] != run["root_run_id"]:
         raise ReconcileRefused("invocation_not_found", "no such action in this run", 404)
+    if invocation["run_id"] != run_id:
+        run = workflow_runs_repo().get(invocation["run_id"]) or run
+        run_id = run["id"]
     artifact_id = run["artifact_id"]
     role = role_for(user_id, artifact_id, invocation)
     if role is None:
@@ -118,7 +121,14 @@ def reconcile_invocation(
     settled = None
     if receipt_id is not None:
         try:
-            settled = dispatch.reconcile(receipt_id, target, actor_user_id=user_id, note=note, in_txn=check_and_record)
+            settled = dispatch.reconcile(
+                receipt_id,
+                target,
+                actor_user_id=user_id,
+                note=note,
+                in_txn=check_and_record,
+                terminal=outcome == "not_sent",
+            )
         except NotEligible as exc:
             raise ReconcileRefused("not_allowed", exc.message, 403) from exc
     if settled is None:

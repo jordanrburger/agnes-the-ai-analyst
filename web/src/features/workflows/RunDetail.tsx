@@ -51,41 +51,31 @@ const POLL_MS = 4000
 
 function SettleUnknown({
   invocation,
+  owner,
   onSettle,
 }: {
   invocation: RunInvocation
+  owner: string
   onSettle: (outcome: WorkflowReconcileOutcome) => void
 }) {
+  const allowed = invocation.can_reconcile === true
   return (
-    <Note tone="warn" heading="Not sure this was sent">
+    <Note
+      tone="warn"
+      heading={invocationWord('outcome_unknown')}
+      actions={
+        allowed
+          ? [
+              { label: 'Carry on, it was sent', onClick: () => onSettle('accepted') },
+              { label: 'Mark as not sent', onClick: () => onSettle('not_sent') },
+            ]
+          : undefined
+      }
+    >
       Check {invocation.contract_name} in the outside service, then tell Agnes what you found. The
       run waits and never sends it again by itself.
-      {invocation.can_reconcile ? (
-        <div className="tw:mt-2 tw:flex tw:gap-2">
-          <Button
-            type="button"
-            variant="secondary"
-            size="small"
-            onClick={() => onSettle('accepted')}
-          >
-            It was sent
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            size="small"
-            onClick={() => onSettle('not_sent')}
-          >
-            It was not sent
-          </Button>
-        </div>
-      ) : (
-        <>
-          {' '}
-          Only the workflow&apos;s owner, a deputy or the person whose connection sent it can settle
-          this.
-        </>
-      )}
+      {!allowed &&
+        ` Only ${owner}, the workflow's deputy or the person whose connection sent it can settle this.`}
     </Note>
   )
 }
@@ -128,10 +118,12 @@ function StepDetail({
   step,
   invocations,
   rerun,
+  owner,
   onSettle,
 }: {
   step: RunStep
   invocations: RunInvocation[]
+  owner: string
   rerun?: { busy: boolean; start: () => void }
   onSettle: (invocation: RunInvocation, outcome: WorkflowReconcileOutcome) => void
 }) {
@@ -158,6 +150,7 @@ function StepDetail({
           {invocation.state === 'outcome_unknown' && (
             <SettleUnknown
               invocation={invocation}
+              owner={owner}
               onSettle={(outcome) => onSettle(invocation, outcome)}
             />
           )}
@@ -242,6 +235,7 @@ export function RunDetail({
   const id = show.artifact_id
   const [cancelling, setCancelling] = useState(false)
   const [problem, setProblem] = useState<string | undefined>()
+  const [settleProblem, setSettleProblem] = useState<string | undefined>()
   const [settling, setSettling] = useState<{
     invocation: RunInvocation
     outcome: WorkflowReconcileOutcome
@@ -287,7 +281,7 @@ export function RunDetail({
 
   const settle = useMutation({
     mutationFn: (pick: { invocation: RunInvocation; outcome: WorkflowReconcileOutcome }) =>
-      client.reconcileInvocation(runId, pick.invocation.id, pick.outcome),
+      client.reconcileInvocation(pick.invocation.run_id, pick.invocation.id, pick.outcome),
     onSuccess: async (result) => {
       setSettling(null)
       setProblem(undefined)
@@ -299,7 +293,7 @@ export function RunDetail({
         queryClient.invalidateQueries({ queryKey: RUN_KEY(id, runId) }),
       ])
     },
-    onError: (error: unknown) => setProblem(workflowError(error)),
+    onError: (error: unknown) => setSettleProblem(workflowError(error)),
   })
 
   const rerun = useMutation({
@@ -339,6 +333,58 @@ export function RunDetail({
 
   if (foreign) return <StateView state="loading" message="Opening the list…" />
   const detail = query.data
+  const settleDialog = (
+    <ConfirmAction
+      open={settling !== null}
+      title={settling?.outcome === 'accepted' ? 'Carry on, it was sent?' : 'Mark as not sent?'}
+      body={
+        settling?.outcome === 'accepted'
+          ? "The run carries on as if the send had worked. Nothing is sent again. This can't be changed afterwards."
+          : "The step fails and this run never sends it again. If it actually went out, a later run may send it again. This can't be changed afterwards."
+      }
+      tone={settling?.outcome === 'not_sent' ? 'danger' : 'primary'}
+      confirmLabel={settling?.outcome === 'accepted' ? 'Yes, it was sent' : 'Yes, mark as not sent'}
+      busyLabel="Saving…"
+      busy={settle.isPending}
+      error={settleProblem}
+      onCancel={() => {
+        setSettling(null)
+        setSettleProblem(undefined)
+      }}
+      onConfirm={() => settling && settle.mutate(settling)}
+    />
+  )
+  const ownerName = show.owner_name ?? show.owner_email ?? 'the workflow owner'
+  const onSettle = (invocation: RunInvocation, outcome: WorkflowReconcileOutcome) => {
+    setSettleProblem(undefined)
+    setSettling({ invocation, outcome })
+  }
+
+  if ((detail as { reduced?: boolean }).reduced) {
+    const waiting = detail.invocations as unknown as RunInvocation[]
+    return (
+      <div className="tw:flex tw:flex-col tw:gap-4">
+        {back}
+        <SectionCard
+          id="workflow-run-waiting"
+          title="Waiting for your answer"
+          description="You can settle these actions. Nothing else of the run is shown to you."
+        >
+          {waiting.map((invocation) => (
+            <div key={invocation.id} className="tw:flex tw:flex-col tw:gap-3">
+              <SettleUnknown
+                invocation={invocation}
+                owner={ownerName}
+                onSettle={(outcome) => onSettle(invocation, outcome)}
+              />
+              <InvocationFacts invocation={invocation} />
+            </div>
+          ))}
+        </SectionCard>
+        {settleDialog}
+      </div>
+    )
+  }
   const run = detail.run
   const steps = detail.steps as unknown as RunStep[]
   const invocations = detail.invocations as unknown as RunInvocation[]
@@ -360,10 +406,8 @@ export function RunDetail({
         <StepDetail
           step={step}
           invocations={invocations}
-          onSettle={(invocation, outcome) => {
-            setProblem(undefined)
-            setSettling({ invocation, outcome })
-          }}
+          owner={ownerName}
+          onSettle={onSettle}
           rerun={
             canRerun && step.run_id === run.id
               ? {
@@ -424,27 +468,7 @@ export function RunDetail({
           <CollapsibleList label="Steps of this run" items={items} initialCount={50} />
         )}
       </SectionCard>
-      <ConfirmAction
-        open={settling !== null}
-        title={settling?.outcome === 'accepted' ? 'It was sent?' : 'It was not sent?'}
-        body={
-          settling?.outcome === 'accepted'
-            ? 'The run carries on as if the send had worked. Nothing is sent again.'
-            : 'The run treats the send as failed. Nothing is sent again by this run.'
-        }
-        tone="primary"
-        confirmLabel={
-          settling?.outcome === 'accepted' ? 'Yes, it was sent' : 'Yes, it was not sent'
-        }
-        busyLabel="Saving…"
-        busy={settle.isPending}
-        error={problem}
-        onCancel={() => {
-          setSettling(null)
-          setProblem(undefined)
-        }}
-        onConfirm={() => settling && settle.mutate(settling)}
-      />
+      {settleDialog}
       <ConfirmAction
         open={cancelling}
         title="Cancel this run?"

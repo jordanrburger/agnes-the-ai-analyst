@@ -75517,6 +75517,12 @@
             "title": "Paths",
             "type": "object"
           },
+          "reduced": {
+            "default": false,
+            "description": "True when you may only settle actions of unknown outcome: nothing else of the run is shown.",
+            "title": "Reduced",
+            "type": "boolean"
+          },
           "run": {
             "$ref": "#/components/schemas/RunOut"
           },

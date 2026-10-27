@@ -375,3 +375,73 @@ def test_the_inspected_run_tells_the_viewer_whether_they_may_settle_each_invocat
     _reconcile(notify, OWNER)
     after = client.get(f"/api/workflow-runs/{notify['run_id']}", headers=tokens[OWNER]).json()
     assert {i["id"]: i["can_reconcile"] for i in after["invocations"]} == {notify["id"]: False, read["id"]: False}
+
+
+def test_a_lender_who_is_only_a_reader_sees_just_the_action_they_may_settle_and_settles_it(svc, api):
+    client, tokens = api
+    artifact_id, root, notify, read, _ = _unknown(svc)
+    _lend(notify, artifact_id)
+    seen = client.get(f"/api/workflow-runs/{root}", headers=tokens[LENDER])
+    assert seen.status_code == 200, seen.text
+    body = seen.json()
+    assert body["reduced"] is True
+    assert body["steps"] == [] and body["runs"] == [] and body["paths"] == {}
+    assert [i["id"] for i in body["invocations"]] == [notify["id"]]
+    shown = body["invocations"][0]
+    assert shown["can_reconcile"] is True and shown["contract_name"] == "slack.post_message"
+    assert shown["payload_hash"] and shown["destination_digest"]
+    assert read["id"] not in str(body)
+    assert client.get(f"/api/workflow-runs/{root}", headers=tokens[STRANGER]).status_code in (403, 404)
+    done = client.post(_path(notify), json={"outcome": "accepted"}, headers=tokens[LENDER])
+    assert done.status_code == 200, done.text
+
+
+def test_an_action_of_a_nested_run_is_settled_through_either_run_id(svc):
+    from src.repositories import workflow_dispatch_repo, workflow_runs_repo, workflows_repo
+
+    _, root, notify, _, _ = _unknown(svc)
+    parent = workflow_runs_repo().get(root)
+    child, _ = workflow_runs_repo().create_child_run(
+        parent_run_id=root, parent_invocation_key="c1", activation_id=parent["activation_id"]
+    )
+    with workflows_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE workflow_invocations SET run_id = :c WHERE id = :i"), {"c": child["id"], "i": notify["id"]}
+        )
+    nested = workflow_dispatch_repo().get_invocation(notify["id"])
+    assert nested["run_id"] == child["id"]
+    via_parent = _reconcile({**nested, "run_id": root}, OWNER, "accepted")
+    assert via_parent["run_id"] == child["id"] and via_parent["already_decided"] is False
+    again = _reconcile(nested, OWNER, "accepted")
+    assert again["already_decided"] is True
+    assert _states(notify["id"]) == ("succeeded", ["reconciled_accepted"])
+
+
+KEYED = """
+workflow: keyed-demo
+goal: "g"
+trigger: {{manual: true}}
+bindings:
+  doc: {{artifact: "{doc}"}}
+do:
+  - write: {{call: artifact.update, input: {{artifact: $bindings.doc, markdown: "hello"}}, approval: none}}
+"""
+
+
+def test_a_person_saying_not_sent_ends_a_keyed_action_for_good(svc):
+    from src.repositories import workflow_engine_repo
+
+    doc, _ = _save(svc, BASIC, activate=False)
+    _, activation = _save(svc, KEYED.format(doc=doc["artifact_id"]))
+    root = _root(activation)
+    scripted = Scripted(sends={"write": [SendResult("unknown", output={"v": 1}, error="timeout")]})
+    assert _tick(root, scripted).state == "outcome_unknown"
+    write = next(
+        i for i in workflow_engine_repo().invocations_for_root(root) if i["contract_name"] == "artifact.update"
+    )
+    assert _reconcile(write, OWNER, "not_sent")["receipt_state"] == "reconciled_not_sent"
+    assert _tick(root, scripted).state == "failed"
+    steps = {s["step_path"]: s for s in workflow_engine_repo().steps_for_root(root)}
+    assert "a person marked it as not sent" in str(steps["write"]["decision"])
+    assert len(_receipts(write["id"])) == 1
+    assert _reconcile(write, OWNER, "not_sent")["already_decided"] is True

@@ -90,7 +90,7 @@ def workflow_run_show(run_id: str = typer.Argument(..., metavar="RUN"), as_json:
         typer.echo(f"  {step['step_path']}  {step['state']}  attempts {step['attempts']}")
     for inv in body["invocations"]:
         hint = (
-            f"  settle it: agnes workflow reconcile {run['id']} {inv['id']} --sent|--not-sent"
+            f"  settle it: agnes workflow reconcile {inv['run_id']} {inv['id']} --sent|--not-sent"
             if inv.get("can_reconcile")
             else ""
         )
