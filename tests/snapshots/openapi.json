@@ -19,6 +19,16 @@
               }
             ],
             "title": "Guard Rails"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HarnessScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "title": "AcceptBody",
@@ -30290,6 +30300,16 @@
             ],
             "title": "Message"
           },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HarnessScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "session": {
             "anyOf": [
               {
@@ -47663,6 +47683,16 @@
             "minLength": 1,
             "title": "Markdown",
             "type": "string"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HarnessScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -47676,6 +47706,16 @@
           "markdown": {
             "title": "Markdown",
             "type": "string"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HarnessScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "updated_at": {
             "format": "date-time",
@@ -47791,6 +47831,40 @@
         "title": "HarnessConnectionOut",
         "type": "object"
       },
+      "HarnessOptionsOut": {
+        "properties": {
+          "collections": {
+            "default": 0,
+            "title": "Collections",
+            "type": "integer"
+          },
+          "connections": {
+            "items": {
+              "$ref": "#/components/schemas/HarnessConnectionOut"
+            },
+            "title": "Connections",
+            "type": "array"
+          },
+          "skills": {
+            "default": 0,
+            "title": "Skills",
+            "type": "integer"
+          },
+          "source": {
+            "const": "server",
+            "default": "server",
+            "title": "Source",
+            "type": "string"
+          },
+          "tables": {
+            "default": 0,
+            "title": "Tables",
+            "type": "integer"
+          }
+        },
+        "title": "HarnessOptionsOut",
+        "type": "object"
+      },
       "HarnessOut": {
         "properties": {
           "collections": {
@@ -47818,6 +47892,16 @@
             "default": 0,
             "title": "Memory Notes",
             "type": "integer"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HarnessScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "skills": {
             "default": 0,
@@ -47861,6 +47945,130 @@
           "usable"
         ],
         "title": "HarnessOut",
+        "type": "object"
+      },
+      "HarnessScope": {
+        "description": "What a member lends: the connections they picked by id (their read-only tools only), whether their tables and collections, and whether their Store skills. Nothing is lent that is not picked.",
+        "properties": {
+          "connections": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Connections",
+            "type": "array"
+          },
+          "data": {
+            "default": false,
+            "title": "Data",
+            "type": "boolean"
+          },
+          "skills": {
+            "default": false,
+            "title": "Skills",
+            "type": "boolean"
+          }
+        },
+        "title": "HarnessScope",
+        "type": "object"
+      },
+      "HarnessUseOut": {
+        "properties": {
+          "asker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "request": {
+            "title": "Request",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
+          }
+        },
+        "required": [
+          "id",
+          "tool",
+          "request",
+          "status",
+          "created_at"
+        ],
+        "title": "HarnessUseOut",
+        "type": "object"
+      },
+      "HarnessUsesOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/HarnessUseOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "source": {
+            "const": "server",
+            "default": "server",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "HarnessUsesOut",
         "type": "object"
       },
       "HasSecretResponse": {
@@ -203554,6 +203762,81 @@
         ]
       }
     },
+    "/api/v1/collaborative-sessions/{session_id}/harness-uses": {
+      "get": {
+        "description": "Every use of the caller's lent harness in this session, newest first, at most 200: the tool, a short form of its arguments, the outcome (`done`, `blocked`, `error`), the guard-rail decision and its reason, and who asked. Only the lender sees this list.",
+        "operationId": "list_my_harness_uses_api_v1_collaborative_sessions__session_id__harness_uses_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarnessUsesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List My Harness Uses",
+        "tags": [
+          "collaborative-sessions"
+        ]
+      }
+    },
     "/api/v1/collaborative-sessions/{session_id}/invitations": {
       "post": {
         "description": "Invite more people (owners and managers). Same invitee refusals as creation, plus `409 already_member` and `409 already_invited`, each naming the `invitee`.",
@@ -204445,6 +204728,62 @@
         "summary": "Update My Guard Rail",
         "tags": [
           "chat-channels"
+        ]
+      }
+    },
+    "/api/v1/me/harness-options": {
+      "get": {
+        "description": "What the caller could lend to a Collaborative Session right now, to pick their scope from: the connections they are signed in to with their read-only tool counts, how many tables and collections they can read, and how many Store skills they have.",
+        "operationId": "get_my_harness_options_api_v1_me_harness_options_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarnessOptionsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get My Harness Options",
+        "tags": [
+          "collaborative-sessions"
         ]
       }
     },

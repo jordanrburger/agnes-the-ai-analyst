@@ -30083,6 +30083,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/collaborative-sessions/{session_id}/harness-uses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List My Harness Uses
+         * @description Every use of the caller's lent harness in this session, newest first, at most 200: the tool, a short form of its arguments, the outcome (`done`, `blocked`, `error`), the guard-rail decision and its reason, and who asked. Only the lender sees this list.
+         */
+        get: operations["list_my_harness_uses_api_v1_collaborative_sessions__session_id__harness_uses_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/collaborative-sessions/{session_id}/invitations": {
         parameters: {
             query?: never;
@@ -30366,6 +30386,26 @@ export interface paths {
          * @description Edit a guard rail in your library. Items you already shared keep the guard rails they were shared with; change those per item.
          */
         patch: operations["update_my_guard_rail_api_v1_me_guard_rails__rail_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/me/harness-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get My Harness Options
+         * @description What the caller could lend to a Collaborative Session right now, to pick their scope from: the connections they are signed in to with their read-only tool counts, how many tables and collections they can read, and how many Store skills they have.
+         */
+        get: operations["get_my_harness_options_api_v1_me_harness_options_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/me/push-devices": {
@@ -35224,6 +35264,7 @@ export interface components {
             consent: boolean;
             /** Guard Rails */
             guard_rails?: string | null;
+            scope?: components["schemas"]["HarnessScope"] | null;
         };
         /** AccessCallBody */
         AccessCallBody: {
@@ -44998,6 +45039,7 @@ export interface components {
             invitees?: string[];
             /** Message */
             message?: string | null;
+            scope?: components["schemas"]["HarnessScope"] | null;
             session?: components["schemas"]["ExternalSessionIn"] | null;
             /** Title */
             title: string;
@@ -50839,11 +50881,13 @@ export interface components {
         GuardRailsBody: {
             /** Markdown */
             markdown: string;
+            scope?: components["schemas"]["HarnessScope"] | null;
         };
         /** GuardRailsOut */
         GuardRailsOut: {
             /** Markdown */
             markdown: string;
+            scope?: components["schemas"]["HarnessScope"] | null;
             /**
              * Updated At
              * Format: date-time
@@ -50902,6 +50946,32 @@ export interface components {
             /** Tools */
             tools: number;
         };
+        /** HarnessOptionsOut */
+        HarnessOptionsOut: {
+            /**
+             * Collections
+             * @default 0
+             */
+            collections: number;
+            /** Connections */
+            connections?: components["schemas"]["HarnessConnectionOut"][];
+            /**
+             * Skills
+             * @default 0
+             */
+            skills: number;
+            /**
+             * Source
+             * @default server
+             * @constant
+             */
+            source: "server";
+            /**
+             * Tables
+             * @default 0
+             */
+            tables: number;
+        };
         /** HarnessOut */
         HarnessOut: {
             /**
@@ -50923,6 +50993,7 @@ export interface components {
              * @default 0
              */
             memory_notes: number;
+            scope?: components["schemas"]["HarnessScope"] | null;
             /**
              * Skills
              * @default 0
@@ -50939,6 +51010,58 @@ export interface components {
             unusable_reason?: string | null;
             /** Usable */
             usable: boolean;
+        };
+        /**
+         * HarnessScope
+         * @description What a member lends: the connections they picked by id (their read-only tools only), whether their tables and collections, and whether their Store skills. Nothing is lent that is not picked.
+         */
+        HarnessScope: {
+            /** Connections */
+            connections?: string[];
+            /**
+             * Data
+             * @default false
+             */
+            data: boolean;
+            /**
+             * Skills
+             * @default false
+             */
+            skills: boolean;
+        };
+        /** HarnessUseOut */
+        HarnessUseOut: {
+            asker?: components["schemas"]["PersonOut"] | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Decision */
+            decision?: string | null;
+            /** Id */
+            id: string;
+            /** Reason */
+            reason?: string | null;
+            /** Request */
+            request: string;
+            /** Status */
+            status: string;
+            /** Tool */
+            tool: string;
+            /** Turn Id */
+            turn_id?: string | null;
+        };
+        /** HarnessUsesOut */
+        HarnessUsesOut: {
+            /** Data */
+            data: components["schemas"]["HarnessUseOut"][];
+            /**
+             * Source
+             * @default server
+             * @constant
+             */
+            source: "server";
         };
         /** HasSecretResponse */
         HasSecretResponse: {
@@ -135971,6 +136094,55 @@ export interface operations {
             };
         };
     };
+    list_my_harness_uses_api_v1_collaborative_sessions__session_id__harness_uses_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HarnessUsesOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     invite_to_collaborative_session_api_v1_collaborative_sessions__session_id__invitations_post: {
         parameters: {
             query?: never;
@@ -136582,6 +136754,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LibraryGuardRailOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_my_harness_options_api_v1_me_harness_options_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HarnessOptionsOut"];
                 };
             };
             /** @description Not authenticated */
