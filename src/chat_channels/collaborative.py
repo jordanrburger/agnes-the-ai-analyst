@@ -470,19 +470,12 @@ def invite(channel: dict, inviter: dict, people: list[dict], message: str | None
         return []
     from src.chat_channels import guard_rail_drafts
 
-    source = channel.get("source_conversation_id")
-    transcript = [
-        (str(getattr(m, "role", "") or ""), str(getattr(m, "content", "") or ""))
-        for m in (_conversation_messages(source) if source else [])
-        if getattr(m, "role", None) in ("user", "assistant")
-    ]
     drafts = guard_rail_drafts.draft_guard_rails(
         owner=inviter,
         invitees=people,
         title=cc._clean(str(channel.get("name") or "")),
         goal=str(channel.get("description") or ""),
         message=message,
-        transcript=transcript,
         channel_id=channel["id"],
     )
     try:
