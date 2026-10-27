@@ -1304,19 +1304,25 @@ class TestAConnectionSignInIsNamed:
             {"name": "Notion", "state": "expired", "href": href}
         ]
 
-    def test_an_oauth_source_links_straight_to_its_sign_in(self, reach, statuses):
-        statuses(
-            [{"id": "slack", "name": "Slack", "has_secret": False, "stored": False, "auth_kind": "oauth"}]
-        )
+    @pytest.mark.parametrize(
+        ("stored", "state", "href"),
+        [
+            (False, "not_connected", "/api/mcp/sources/slack/oauth/authorize"),
+            (True, "expired", "/library?view=connections&sel=mcp_source%3Aslack"),
+        ],
+    )
+    def test_only_a_never_connected_oauth_source_links_straight_to_sign_in(
+        self, reach, statuses, monkeypatch, stored, state, href
+    ):
+        monkeypatch.setattr("app.instance_config.get_plugins_destination_enabled", lambda: False)
+        statuses([{"id": "slack", "name": "Slack", "has_secret": False, "stored": stored, "auth_kind": "oauth"}])
         out = reach(
             [_agent(connections_mode="selected")],
             [PKG],
             status={"p1": "ready"},
             scope={"a1": [{"item_type": "connection", "item_id": "slack"}]},
         )
-        assert out["revenue"]["connection_issues"] == [
-            {"name": "Slack", "state": "not_connected", "href": "/api/mcp/sources/slack/oauth/authorize"}
-        ]
+        assert out["revenue"]["connection_issues"] == [{"name": "Slack", "state": state, "href": href}]
 
     def test_a_working_connection_raises_nothing(self, reach, statuses):
         statuses([{"id": "notion", "name": "Notion", "has_secret": True, "stored": True}])

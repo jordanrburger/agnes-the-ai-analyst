@@ -9195,7 +9195,7 @@ def _chat_agent_reach(
                     "state": "expired" if found.get("stored") else "not_connected",
                     "href": (
                         f"/api/mcp/sources/{quote(source_id, safe='')}/oauth/authorize"
-                        if found.get("auth_kind") == "oauth"
+                        if found.get("auth_kind") == "oauth" and not found.get("stored")
                         else connection_fix_href(source_id)
                     ),
                 }

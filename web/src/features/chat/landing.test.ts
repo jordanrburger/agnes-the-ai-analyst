@@ -131,11 +131,11 @@ describe('reachLine', () => {
 })
 
 describe('connectionIssuesLine sign-in wording', () => {
-  it('asks the reader to sign in when the org already has the connection', () => {
+  it('says the connection is missing for the reader, not for the organization', () => {
     expect(connectionIssuesLine([{ name: 'Slack', state: 'not_connected', href: '/a' }])).toEqual({
       kind: 'note',
-      text: 'Slack needs your sign-in',
-      link: { href: '/a', label: 'Sign in' },
+      text: 'Slack isn’t connected for you',
+      link: { href: '/a', label: 'Connect' },
     })
   })
 
@@ -144,7 +144,7 @@ describe('connectionIssuesLine sign-in wording', () => {
       { name: 'Slack', state: 'not_connected', href: '/a' },
       { name: 'Google', state: 'not_connected', href: '/b' },
     ])
-    expect(line.text).toBe('Slack and Google need your sign-in')
+    expect(line.text).toBe('Slack and Google aren’t connected for you')
   })
 })
 
