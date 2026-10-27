@@ -27,7 +27,7 @@ from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
-from src.llm_pricing import cost_usd, known_model
+from src.llm_pricing import aggregate_cost_usd, known_model
 from src.repositories import usage_repo
 
 logger = logging.getLogger(__name__)
@@ -53,13 +53,18 @@ def _add(into: dict[str, int], more: dict[str, int]) -> None:
         into[key] += more[key]
 
 
-def _unrounded_price(model: str | None, tokens: dict[str, int]) -> float:
-    return cost_usd(
+def _unrounded_price(model: str | None, tokens: dict[str, int], long_prompt: dict[str, int] | None = None) -> float:
+    long_prompt = long_prompt or _zero()
+    return aggregate_cost_usd(
         model=model,
         input_tokens=tokens["input"],
         output_tokens=tokens["output"],
         cache_read_tokens=tokens["cache_read"],
         cache_creation_tokens=tokens["cache_creation"],
+        long_prompt_input_tokens=long_prompt["input"],
+        long_prompt_output_tokens=long_prompt["output"],
+        long_prompt_cache_read_tokens=long_prompt["cache_read"],
+        long_prompt_cache_creation_tokens=long_prompt["cache_creation"],
     )
 
 
@@ -137,7 +142,7 @@ def _fold(rows: list[dict[str, Any]]) -> dict[str, Any]:
         )
         _add(bucket, tokens)
         bucket["sessions"].add((row["user_id"], row["session"]))
-        bucket["cost"] += _unrounded_price(model, tokens)
+        bucket["cost"] += _unrounded_price(model, tokens, row.get("long_prompt"))
         if row["basis"] == "turn":
             bucket["turns"] += int(row["turns"] or 0)
         else:

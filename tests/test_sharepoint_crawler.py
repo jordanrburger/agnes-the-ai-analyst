@@ -6263,10 +6263,10 @@ class TestDetectorUsageRecording:
     "no tokens spent", never a fabricated zero cost."""
 
     def test_detector_usage_prices_the_spend_through_the_shared_pricing_table(self):
-        """Priced via `src.llm_pricing.cost_usd` — the same single source of
+        """Priced via `src.llm_pricing` — the same single source of
         truth `facts_extraction._Report.render` already uses for its own
         stage — never a second, ad hoc price table."""
-        from src.llm_pricing import cost_usd
+        from src.llm_pricing import aggregate_cost_usd
 
         class FakeLLM:
             model = "claude-haiku-4-5"
@@ -6278,7 +6278,7 @@ class TestDetectorUsageRecording:
         detect.llm = FakeLLM()
         usage = crawler._detector_usage(detect)
         assert usage["estimated_cost_usd"] == round(
-            cost_usd(model="claude-haiku-4-5", input_tokens=1200, output_tokens=90), 4
+            aggregate_cost_usd(model="claude-haiku-4-5", input_tokens=1200, output_tokens=90), 4
         )
         assert usage["estimated_cost_usd"] > 0
 

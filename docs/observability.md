@@ -225,13 +225,18 @@ contributes a row per day and model it has turns on; any other session (turns
 not recorded yet, partly recorded, a turn key two people share, and every
 session on DuckDB) contributes its whole summary on its start day at its
 `primary_model`, when it started in the period. Cost is priced per row and
-summed. A model's long-prompt tier is decided on the row's prompt tokens, one
-session's day (or one whole session on the summary basis), not per request:
-the rollup does not keep single requests. Prompts, sessions and hours on the Adoption dashboard, and
+summed. Each row also keeps apart the tokens of the calls that crossed their
+model's long-prompt tier: `usage_turns.long_prompt` marks such a call when it
+is written (one `usage_turns` row is one call for a Claude Code session; a chat
+turn or a Codex turn can be several calls and is never marked), so the tier
+lands on those calls only and the rest of the row prices at the
+normal rate (see *Pricing invariant*). A row on the summary basis prices at the
+normal rate. Prompts, sessions and hours on the Adoption dashboard, and
 the digest, still count by session start. A session file that has turns but
 no rollup rows is read from `usage_turns` directly, with the same result, so
 the numbers never depend on how far the rollup has been filled. Migrations
-`0393_usage_turn_days` and `0409_usage_turn_days_model` fill it during the
+`0393_usage_turn_days`, `0409_usage_turn_days_model` and
+`0418_usage_turn_days_long_prompt` fill it during the
 upgrade when `usage_turns` has at most 5,000,000 rows; above that it logs a warning, and
 `python scripts/backfill_usage_turn_days.py` fills it in batches (idempotent,
 safe to re-run while sessions are processed). A turn without a model is
@@ -388,6 +393,19 @@ agent `token_budget_monthly` and the chat quota/daily cap) share one
 definition of a chargeable token, stated by `budget_tokens()`: input + output +
 cache writes, with cache reads excluded. The ledger row is priced with the same
 table when it is written (`src/observability/llm_record.py`).
+
+**Long-prompt tiers apply per call.** A model with a long-prompt tier (today
+`claude-haiku-5-5`: above 100,000 prompt tokens, cache reads and writes
+included, every token of that call costs 5x) is priced that way only for the
+single call that crossed it. `call_cost_usd` prices one call and picks the tier
+from that call's prompt; `aggregate_cost_usd` prices a sum of calls at the
+normal rate, except the part its caller names as tokens of calls that crossed
+(`long_prompt_*_tokens`). Where per-call usage exists it is priced per call: the
+`llm_calls` ledger, a Claude Code transcript's turn costs, and the Activity,
+Tokens and Adoption costs read from `usage_turn_days` (see *Turns per day*).
+A figure with no per-call data behind it (a chat or Codex turn, which is one or
+more calls; a session summary; this readout's per-session rows) prices at the
+normal tier, so a single call above the threshold inside it is underpriced.
 
 **Self-service, for the caller's own conversation.** A user who wants to
 gauge whether their own ongoing/long-term use is worth its cost is not an
