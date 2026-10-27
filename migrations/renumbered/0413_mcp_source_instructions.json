@@ -4,7 +4,8 @@
     "0414_agents_runtime",
     "0415_artifact_working_copy_chat",
     "0416_memory_item_source",
-    "0417_workflow_approval_decisions"
+    "0417_workflow_approval_decisions",
+    "0418_usage_turn_days_long_prompt"
   ],
-  "stamp": "0418_mcp_source_instructions"
+  "stamp": "0419_mcp_source_instructions"
 }
