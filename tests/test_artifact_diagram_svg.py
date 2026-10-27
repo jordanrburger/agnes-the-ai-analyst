@@ -159,7 +159,7 @@ def test_the_output_cap_counts_the_system_rules_and_document_actually_reserved(m
     from src.artifacts import editor_assistant_spend as spend
 
     monkeypatch.setattr(spend, "daily_limit", lambda: Decimal(2))
-    extractor = _AutoMode()
+    extractor = _Native()
     system = diagram.SYSTEM_PROMPT + diagram.DOCUMENT_RULES
     prompt = diagram.build_prompt("Draw a cat", "", "", None, "ž" * 14400)
     cap = diagram.output_cap(extractor, extractor._model, system, prompt)
