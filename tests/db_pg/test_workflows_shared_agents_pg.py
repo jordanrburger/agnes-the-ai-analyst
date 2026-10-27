@@ -680,3 +680,39 @@ def test_the_content_of_a_workflow_run_of_a_shared_agent_is_not_readable_by_the_
     assert readable(LENDER) is False
     assert agent_runtime._workflow_content_blocked(row, {"id": LENDER}) is True
     assert agent_runtime._workflow_content_blocked(row, {"id": OWNER}) is False
+
+
+def test_the_content_of_a_nested_step_needs_access_to_the_workflow_that_owns_it(lent_run, world):  # noqa: F811
+    from app.api import agent_runtime
+    from src.repositories import agent_runs_repo
+
+    child = workflows.create_workflow(
+        actor={"id": STRANGER}, title=None, raw=_definition(), artifacts_service=world.svc
+    )["artifact_id"]
+    _sql(
+        world,
+        "INSERT INTO workflow_runs (id, root_run_id, parent_run_id, parent_invocation_key, depth, artifact_id, "
+        "activation_id, owner_user_id, initiator_user_id, mode, trigger_kind, state, authority_epoch) "
+        "SELECT 'wfa-child', root_run_id, id, 'sub', 1, :child, activation_id, owner_user_id, initiator_user_id, "
+        "mode, 'nested', 'running', authority_epoch FROM workflow_runs WHERE id = :root",
+        child=child,
+        root=lent_run["id"],
+    )
+    _sql(
+        world,
+        "INSERT INTO workflow_step_runs (id, run_id, step_path, invocation_key, agent_run_id) "
+        "VALUES ('wfa-step', 'wfa-child', 'assess', 'k', 'wfa-run-3')",
+    )
+    _lender_agent(slug="analyst", agent_id="wfa-analyst")
+    agent_runs_repo().open_run(
+        "wfa-run-3",
+        "wfa-analyst",
+        LENDER,
+        "workflow",
+        "assess",
+        status="running",
+        trigger_ref=f"workflow:{lent_run['root_run_id']}",
+        triggered_by_user_id=OWNER,
+    )
+    row = agent_runs_repo().get("wfa-run-3")
+    assert agent_runtime._workflow_content_blocked(row, {"id": OWNER}) is True
