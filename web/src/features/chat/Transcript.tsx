@@ -143,9 +143,7 @@ export const Transcript = ({
   const from = hideAbove ? Math.max(hidden, clearedAt) : hidden
   const hasEarlier = clearedAt > 0 || hasOlder
   const toggleEarlier =
-    clearedId !== null && hasEarlier
-      ? () => setExpandedFor(expanded ? null : clearedId)
-      : null
+    clearedId !== null && hasEarlier ? () => setExpandedFor(expanded ? null : clearedId) : null
   const cardsAt = (slot: number | typeof END) =>
     [...placedRuns]
       .filter(([at]) =>
