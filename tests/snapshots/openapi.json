@@ -17952,6 +17952,235 @@
         "title": "BootstrapRequest",
         "type": "object"
       },
+      "BpmnBindingOut": {
+        "properties": {
+          "hints": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hints",
+            "type": "array"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "lane": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lane"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "placeholder": {
+            "title": "Placeholder",
+            "type": "string"
+          },
+          "used_by": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Used By",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "placeholder",
+          "used_by"
+        ],
+        "title": "BpmnBindingOut",
+        "type": "object"
+      },
+      "BpmnElementOut": {
+        "properties": {
+          "became": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Became"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "needs_binding": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Needs Binding",
+            "type": "array"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "name",
+          "outcome",
+          "needs_binding"
+        ],
+        "title": "BpmnElementOut",
+        "type": "object"
+      },
+      "BpmnImportBody": {
+        "properties": {
+          "process": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The id of the process to convert when the file holds several; the first executable one by default.",
+            "title": "Process"
+          },
+          "xml": {
+            "description": "The BPMN 2.0 file as XML text, at most 1 MB.",
+            "maxLength": 1048576,
+            "minLength": 1,
+            "title": "Xml",
+            "type": "string"
+          }
+        },
+        "required": [
+          "xml"
+        ],
+        "title": "BpmnImportBody",
+        "type": "object"
+      },
+      "BpmnImportOut": {
+        "properties": {
+          "draft": {
+            "additionalProperties": true,
+            "title": "Draft",
+            "type": "object"
+          },
+          "report": {
+            "$ref": "#/components/schemas/BpmnReportOut"
+          },
+          "validation": {
+            "$ref": "#/components/schemas/ValidationOut"
+          },
+          "yaml": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The draft as YAML; absent when the draft is not valid or too deeply nested.",
+            "title": "Yaml"
+          }
+        },
+        "required": [
+          "draft",
+          "report",
+          "validation"
+        ],
+        "title": "BpmnImportOut",
+        "type": "object"
+      },
+      "BpmnReportOut": {
+        "properties": {
+          "bindings_to_fill": {
+            "items": {
+              "$ref": "#/components/schemas/BpmnBindingOut"
+            },
+            "title": "Bindings To Fill",
+            "type": "array"
+          },
+          "elements": {
+            "items": {
+              "$ref": "#/components/schemas/BpmnElementOut"
+            },
+            "title": "Elements",
+            "type": "array"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "process": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Process",
+            "type": "object"
+          },
+          "summary": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Summary",
+            "type": "object"
+          }
+        },
+        "required": [
+          "process",
+          "summary",
+          "elements",
+          "bindings_to_fill",
+          "notes"
+        ],
+        "title": "BpmnReportOut",
+        "type": "object"
+      },
       "BriefBullet": {
         "properties": {
           "sources": {
@@ -203758,6 +203987,72 @@
           }
         },
         "summary": "Create Workflow",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/bpmn-drafts": {
+      "post": {
+        "description": "Convert a BPMN 2.0 file into a workflow draft and a report of what each element became. Saves nothing.",
+        "operationId": "import_bpmn_api_workflows_bpmn_drafts_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BpmnImportBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BpmnImportOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Bpmn",
         "tags": [
           "workflows"
         ]

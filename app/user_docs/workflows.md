@@ -81,6 +81,22 @@ definition of the latest version, or of the one you ask for with `--version`.
 The same actions are in the `workflow_*` tools of the MCP server and in the
 `/api/workflows` API.
 
+## Start from a BPMN diagram
+
+If your process is already drawn in a BPMN 2.0 tool, import the file instead of writing it again:
+
+```bash
+agnes workflow import-bpmn invoice-approval.bpmn --draft-out invoice-approval.yaml
+```
+
+Nothing is saved. You get a draft and a list of what every element of the diagram became. Tasks turn into
+steps for a person or an agent, exclusive gateways into a choice, parallel gateways into steps that run side by
+side, and sub-processes into a group of steps. Some things cannot be carried over: timers, messages, boundary
+events, calls to other processes and loops without a limit. Each one is listed with the reason, and your agent
+asks you what to do about it. Every person or agent the diagram implies is a placeholder called `unassigned` that
+you replace before you save the draft with `agnes workflow create`. The file is checked as untrusted text:
+files with external references or an unusual size are refused.
+
 ## Check it, then activate it
 
 ```bash
