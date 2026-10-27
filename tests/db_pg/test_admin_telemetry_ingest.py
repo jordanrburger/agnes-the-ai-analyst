@@ -74,6 +74,7 @@ def test_status_lists_counts(admin_client, stored_unassigned_session):
         "pending_bytes": 0,
         "oldest_pending_at": None,
         "oldest_pending_age_seconds": None,
+        "newest_pending_at": None,
         "failed": {},
     }
 
