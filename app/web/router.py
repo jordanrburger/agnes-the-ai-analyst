@@ -1078,13 +1078,13 @@ templates.env.globals["chrome_path"] = canonical_chrome_path
 
 
 def _embedded_view(request: Any) -> dict[str, Any] | None:
-    from app.middleware.frame_embedding import embedded_page, pane_patterns
+    from app.middleware.frame_embedding import QUIET_REQUESTS, embedded_page, pane_patterns
 
     scope = getattr(request, "scope", None)
     page = embedded_page(scope) if isinstance(scope, dict) else None
     if page is None:
         return None
-    return {"section": page.section, "pane": pane_patterns(page)}
+    return {"section": page.section, "pane": pane_patterns(page), "quiet": list(QUIET_REQUESTS)}
 
 
 templates.env.globals["embedded_view"] = _embedded_view

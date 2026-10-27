@@ -701,11 +701,17 @@
     }
   }
 
+  var unreadHeld = false;
+
+  function holdUnreadRefresh(held) {
+    unreadHeld = !!held;
+  }
+
   function wireUnreadRefresh(win, doc) {
     if (!doc.getElementById("nav-notifications")) return;
     var inFlight = false;
     function refresh() {
-      if (inFlight || doc.visibilityState === "hidden") return;
+      if (unreadHeld || inFlight || doc.visibilityState === "hidden") return;
       inFlight = true;
       win.fetch("/api/notifications/unread-count", { credentials: "same-origin", headers: { Accept: "application/json" } })
         .then(function (r) { return r.ok ? r.json() : null; })
@@ -721,7 +727,7 @@
     win.setInterval(refresh, UNREAD_REFRESH_MS);
   }
 
-  window.AgnesRailUnread = { sync: syncUnreadBadge, wire: wireUnreadRefresh, label: bellLabel };
+  window.AgnesRailUnread = { sync: syncUnreadBadge, wire: wireUnreadRefresh, label: bellLabel, hold: holdUnreadRefresh };
 
   function wireAgentUnreadDot() {
     var toggle = document.getElementById("rail-collapse-toggle");

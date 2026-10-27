@@ -45,7 +45,7 @@ import { SplitView } from '../../patterns/SplitView'
 import { InlineAnswer } from '../../patterns'
 import { agentFix } from '../agent-fixes/model'
 import { AgentsTodayLine } from '../agent-fixes/AgentsToday'
-import { syncRailBadge } from './railBadge'
+import { holdRailBadgeRefresh, syncRailBadge } from './railBadge'
 import { LeadResolve, NotificationResolve } from './ResolveActions'
 import { inlineKind, useInboxResolve } from './useInboxResolve'
 import { PHONE_QUERY, SPLIT_QUERY, useNarrow } from '../../patterns/useNarrow'
@@ -252,6 +252,11 @@ export function InboxPage({
   useEffect(() => {
     if (!inboxNext && bellNow) syncRailBadge(bellNow)
   }, [inboxNext, bellNow, bellAt])
+  useEffect(() => {
+    if (inboxNext) return
+    holdRailBadgeRefresh(true)
+    return () => holdRailBadgeRefresh(false)
+  }, [inboxNext])
   const decidingTab = !search.tab && firstTab.current === null
   const tab: InboxTab = search.tab ?? firstTab.current ?? 'needs_you'
   const refetchCounts = counts.refetch
@@ -263,8 +268,10 @@ export function InboxPage({
       (before.needs > 0 && needsYou.dataUpdatedAt !== before.needs) ||
       (before.updates > 0 && updates.dataUpdatedAt !== before.updates)
     listStamps.current = { needs: needsYou.dataUpdatedAt, updates: updates.dataUpdatedAt }
-    if (changedAfterLoad) void refetchCounts()
-  }, [needsYou.dataUpdatedAt, updates.dataUpdatedAt, refetchCounts])
+    if (!changedAfterLoad) return
+    if (Date.now() - bellAt < inboxTiming.staleMs) return
+    void refetchCounts({ cancelRefetch: false })
+  }, [needsYou.dataUpdatedAt, updates.dataUpdatedAt, refetchCounts, bellAt])
   const now = useMemo(() => (refreshedAt ? new Date(refreshedAt) : new Date()), [refreshedAt])
 
   const fail = (e: Error) => toast(failureText(e), 'error')

@@ -30,6 +30,12 @@ EMBEDDABLE_PAGES: tuple[EmbeddablePage, ...] = (
 
 _BY_ROUTE = {page.route: page for page in EMBEDDABLE_PAGES}
 
+QUIET_REQUESTS: tuple[str, ...] = (
+    r"^/api/chat/sessions/[^/]+/(ticket|prepare)$",
+    r"^/api/chat/status/ticket$",
+    r"^/api/telemetry/",
+)
+
 
 def embed_requested(query_string: str | bytes) -> bool:
     if isinstance(query_string, bytes):
