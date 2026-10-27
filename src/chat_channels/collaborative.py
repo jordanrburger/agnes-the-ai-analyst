@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -15,6 +16,7 @@ GUARD_RAILS_MAX_CHARS = 10_000
 INVITEES_MAX = 20
 INVITE_MESSAGE_MAX_CHARS = 2000
 GOAL_MAX_CHARS = 2000
+RETRY_ARGUMENTS_MAX_CHARS = 1500
 IMPORTED_MESSAGE_MAX_CHARS = 20_000
 IMPORTED_MESSAGES_MAX = 2000
 SESSION_TOOLS = ("claude_code", "codex")
@@ -951,10 +953,10 @@ def answer_question(channel: dict, user: dict, question_id: str, *, decision: st
             and not request.get("overturned")
         )
         if not (refused_by_function and decision == "allow"):
-            raise CollaborativeError(409, "question_not_open", status=question["status"])
+            raise CollaborativeError(409, "question_not_open", question_status=question["status"])
         overturned = repo.overturn_refusal(question_id, note=cleaned)
         if overturned is None:
-            raise CollaborativeError(409, "question_not_open", status=question["status"])
+            raise CollaborativeError(409, "question_not_open", question_status=question["status"])
         ids = {overturned["lender_user_id"]} | (
             {overturned["asker_user_id"]} if overturned.get("asker_user_id") else set()
         )
@@ -968,7 +970,7 @@ def answer_question(channel: dict, user: dict, question_id: str, *, decision: st
         call_note=f"{decision}ed by {cc.display_name(user)}" + (f": {cleaned}" if cleaned else ""),
     )
     if answered is None:
-        raise CollaborativeError(409, "question_not_open", status=question["status"])
+        raise CollaborativeError(409, "question_not_open", question_status=question["status"])
     ids = {answered["lender_user_id"]} | ({answered["asker_user_id"]} if answered.get("asker_user_id") else set())
     info = users_repo().get_info_by_ids(sorted(ids))
     return question_view(answered, info)
@@ -984,10 +986,20 @@ def retry_text(question: dict, decision: str, note: str | None) -> str:
         )
         if note:
             text += f" ({note})"
-        return text + ". Go ahead and retry it."
+        return text + ". " + _retry_instruction(question)
     verb = "allowed" if decision == "allow" else "refused"
     text = f"Guard rail answer: I {verb} the use of my {tool} for {asker}'s request"
     if note:
         text += f" ({note})"
-    text += ". " + ("Go ahead and retry it." if decision == "allow" else "Do not retry it; tell them it was refused.")
+    text += ". " + (
+        _retry_instruction(question) if decision == "allow" else "Do not retry it; tell them it was refused."
+    )
     return text
+
+
+def _retry_instruction(question: dict) -> str:
+    arguments = question.get("arguments") or {}
+    if not arguments:
+        return "Go ahead and retry it."
+    shown = json.dumps(arguments, ensure_ascii=False, sort_keys=True)[:RETRY_ARGUMENTS_MAX_CHARS]
+    return f"Go ahead and retry it with exactly these arguments, so my answer covers it: {shown}"
