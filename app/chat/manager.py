@@ -7293,7 +7293,6 @@ class ChatManager:
             return
         live.pending_tool_audits[tool_use_id] = (arrived, _producer_stamp(frame), details)
 
-    @staticmethod
     def _note_step_runner_refusal(self, live: LiveSession, frame: dict) -> None:
         from src.agent_action_policy import is_workflow_step_session
         from src.workflows.agent_claims import note_step_refusal
