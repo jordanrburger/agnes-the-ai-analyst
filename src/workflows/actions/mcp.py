@@ -76,16 +76,22 @@ def call_connected_tool(
     failure: str | None = None
     not_sent = False
     timed_out = False
+    busy = False
     result: Any = None
     try:
         result = future.result(timeout=CALL_TIMEOUT_SECONDS)
     except (PerUserCredentialUnavailable, ReaderCredentialRequired):
         not_sent = True
     except FutureTimeout:
-        future.cancel()
-        timed_out = True
+        if future.cancel():
+            not_sent = True
+            busy = True
+        else:
+            timed_out = True
     except Exception as exc:  # noqa: BLE001
         failure = _diagnosis(exc)
+    if busy:
+        raise NotSent("the connector is busy, so the call was not sent")
     if not_sent:
         raise NotSent(f"no usable credential for {source.get('name') or source.get('id')}")
     if timed_out:

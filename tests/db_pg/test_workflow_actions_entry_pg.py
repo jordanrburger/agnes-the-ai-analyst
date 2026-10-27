@@ -300,9 +300,33 @@ def test_timed_out_connector_calls_never_grow_the_worker_threads_past_the_bound(
     monkeypatch.setattr(mcp, "_pool", None)
     try:
         for _ in range(mcp.MAX_IN_FLIGHT_CALLS * 3):
-            with pytest.raises(TimeoutError):
+            with pytest.raises((TimeoutError, mcp.NotSent)):
                 mcp.call_connected_tool({"id": "s"}, "t", {}, subject_user_id=None)
         workers = [t for t in threading.enumerate() if t.name.startswith("workflow-mcp")]
         assert 0 < len(workers) <= mcp.MAX_IN_FLIGHT_CALLS
+    finally:
+        gate.set()
+
+
+def test_a_call_that_expires_in_the_queue_is_not_sent_and_makes_no_transport_call(monkeypatch):
+    from src.workflows.actions import mcp
+
+    gate = threading.Event()
+    started: list[str] = []
+
+    def blocked(source, tool, arguments, subject):
+        started.append(tool)
+        gate.wait(30)
+
+    monkeypatch.setattr(mcp, "CALL_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(mcp, "_call", blocked)
+    monkeypatch.setattr(mcp, "_pool", None)
+    try:
+        for _ in range(mcp.MAX_IN_FLIGHT_CALLS):
+            with pytest.raises(TimeoutError):
+                mcp.call_connected_tool({"id": "s"}, "occupy", {}, subject_user_id=None)
+        with pytest.raises(mcp.NotSent):
+            mcp.call_connected_tool({"id": "s"}, "write", {}, subject_user_id=None)
+        assert "write" not in started
     finally:
         gate.set()
