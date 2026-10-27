@@ -155,3 +155,12 @@ def with_owned_model_count(sources: Iterable[dict[str, Any]]) -> list[dict[str, 
 
 def is_source_owned(row: dict) -> bool:
     return row.get("source") != "manual" and row.get("sync_mode") != "detached"
+
+
+def is_owning_source_removed(row: dict) -> bool:
+    from src.repositories import semantic_source_repo
+
+    source_ref = row.get("source_ref")
+    if not str(row.get("source") or "").startswith("ossie_") or not source_ref:
+        return False
+    return semantic_source_repo().get(source_ref) is None
