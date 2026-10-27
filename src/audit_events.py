@@ -1074,6 +1074,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A running unattended agent asked one of its contacts a question about a task and went to wait for the answer.",
     ),
+    "agent.task.wait": AuditEvent(
+        "agent.task.wait",
+        "mutation",
+        "A running unattended agent paused its task until a later time, left itself a note and ended the run.",
+    ),
     "agent.question.answer": AuditEvent(
         "agent.question.answer", "mutation", "A person answered a question an agent asked them."
     ),
@@ -1715,6 +1720,12 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "agent_schedules.update": AuditEvent(
         "agent_schedules.update", "mutation", "A scheduled agent invocation was updated."
+    ),
+    "agent_schedules.self_set": AuditEvent(
+        "agent_schedules.self_set", "mutation", "An agent created or replaced one of its own schedules."
+    ),
+    "agent_schedules.self_delete": AuditEvent(
+        "agent_schedules.self_delete", "mutation", "An agent deleted one of its own schedules."
     ),
     "agent_schedules.create": AuditEvent(
         "agent_schedules.create", "mutation", "A scheduled agent invocation was created."

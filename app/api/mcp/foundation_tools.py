@@ -908,6 +908,10 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "task_continue",
     "agent_task_list",
     "ask_contact",
+    "task_wait",
+    "my_schedules_list",
+    "my_schedule_set",
+    "my_schedule_delete",
     "remember_standing_instruction",
     "agent_schedule_propose",
     "apify_search_actors",
@@ -2004,7 +2008,12 @@ def feature_hidden_tool_names() -> frozenset[str]:
     except Exception:  # noqa: BLE001
         autonomous_on = False
     if not autonomous_on:
-        hidden.update(("task_continue", "agent_task_list", "ask_contact"))
+        hidden.update(("task_continue", "agent_task_list", "ask_contact", "task_wait"))
+    from src.chief_of_staff.provisioning import CHIEF_OF_STAFF_TOOLS
+    from src.chief_of_staff.provisioning import enabled as chief_of_staff_enabled
+
+    if not chief_of_staff_enabled():
+        hidden.update(CHIEF_OF_STAFF_TOOLS)
     try:
         from src.standing_instructions.settings import enabled as standing_instructions_enabled
 
@@ -3938,6 +3947,80 @@ def register_foundation_tools(
         status, data = await _wallet_call("POST", "/api/v1/agent-tasks/ask", json_body=payload)
         if status == 200:
             return data
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}"}
+
+    @tool(read_only=False, idempotent=True)
+    async def task_wait(until: str, note: str = "") -> dict:
+        """Pause the task you hold until a later time and end this run, when you have to wait for something: replies to a question you sent, a time of day, an order to arrive. Pass `until` as a time: `2h`, `30m`, `3d`, `16:00`, `today 16:00`, `tomorrow 09:00`, `monday 09:00` (the person's own time zone) or an ISO time; at most 30 days ahead. Pass `note`: what you were doing, what you wait for and what to do next; the run that continues the task gets it as its own earlier note. After this call the task waits and this run must stop at once, because every further tool and model call of the run is refused; a new run continues the task at that time. Works only inside a live unattended agent session of the agent's owner, for a task you hold. Runs without a prompt.
+
+        Args:
+            until: When to continue: a relative value, a clock time, a weekday or an ISO time.
+            note: What the next run needs to know to continue.
+
+        Mirrors ``POST /api/v1/agent-tasks/wait``.
+        """
+        payload = {"until": until, "note": note}
+        status, data = await _wallet_call("POST", "/api/v1/agent-tasks/wait", json_body=payload)
+        if status == 200:
+            return data
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}"}
+
+    @tool(read_only=True)
+    async def my_schedules_list() -> dict:
+        """List the schedules of the agent you are running as: the routines it runs on its own (name, cadence in the person's time zone and in UTC, prompt, enabled, last run). Free and read-only. Works only inside a live session of the agent's owner.
+
+        Mirrors ``GET /api/v1/own-schedules``.
+        """
+        status, data = await _wallet_call("GET", "/api/v1/own-schedules")
+        if status == 200:
+            return data
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}"}
+
+    @tool(read_only=False, idempotent=True)
+    async def my_schedule_set(
+        name: str, schedule: str, prompt: str, enabled: bool = True, timezone: str = ""
+    ) -> dict:
+        """Create or replace one schedule of the agent you are running as, by name: a routine it runs on its own ("Morning brief", "Check the diet answers"). `schedule` is `daily HH:MM[,HH:MM]`, `every Nm` / `every Nh` or `cron <5 fields>`, with clock times in the person's own time zone (or in `timezone`). `prompt` is what the agent does on each run; write it for a run where no one is typing. Use it when the person asks for a routine or changes one, and for your own follow-ups that are not a task. An agent keeps at most 20 schedules. Works only inside a live session of the agent's owner. Runs without a prompt.
+
+        Args:
+            name: The schedule's name, as the person calls it (up to 64 characters); an existing one is replaced.
+            schedule: The cadence, clock times in the person's time zone.
+            prompt: What to do on each run.
+            enabled: Whether it runs; false keeps it but pauses it.
+            timezone: IANA time zone for the clock times, when not the person's own.
+
+        Mirrors ``PUT /api/v1/own-schedules/{name}``.
+        """
+        payload: dict[str, Any] = {"schedule": schedule, "prompt": prompt, "enabled": enabled}
+        if timezone.strip():
+            payload["timezone"] = timezone.strip()
+        status, data = await _wallet_call("PUT", f"/api/v1/own-schedules/{_path_segment(name)}", json_body=payload)
+        if status == 200:
+            return data
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}", "detail": detail}
+
+    @tool(read_only=False, idempotent=True)
+    async def my_schedule_delete(name: str) -> dict:
+        """Delete one schedule of the agent you are running as, by name. Deleting a name that does not exist is harmless. Works only inside a live session of the agent's owner. Runs without a prompt.
+
+        Args:
+            name: The schedule's name, as `my_schedules_list` shows it.
+
+        Mirrors ``DELETE /api/v1/own-schedules/{name}``.
+        """
+        status, data = await _wallet_call("DELETE", f"/api/v1/own-schedules/{_path_segment(name)}")
+        if status in (200, 204):
+            return {"status": "deleted", "name": name}
+        if status == 404:
+            return {"status": "not_found", "name": name}
         detail = data.get("detail") if isinstance(data, dict) else None
         reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
         return {"status": "denied", "reason": reason or f"http_{status}"}

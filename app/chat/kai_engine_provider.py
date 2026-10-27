@@ -261,6 +261,10 @@ _POSTING_TOOLS = frozenset(
         "task_continue",
         "agent_task_list",
         "ask_contact",
+        "task_wait",
+        "my_schedules_list",
+        "my_schedule_set",
+        "my_schedule_delete",
         "remember_standing_instruction",
         "agent_schedule_propose",
     )

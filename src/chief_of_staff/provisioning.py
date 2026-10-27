@@ -16,6 +16,7 @@ UNDELETABLE_CODE = "chief_of_staff_undeletable"
 SLUG = "chief-of-staff"
 NAME = "Chief of Staff"
 INSTRUCTIONS_PATH = Path(__file__).with_name("instructions.md")
+CHIEF_OF_STAFF_TOOLS: tuple[str, ...] = ("task_wait", "my_schedules_list", "my_schedule_set", "my_schedule_delete")
 GREETING = (
     "I am your Chief of Staff. Ask me about your data, your work and the people around you. "
     "Tell me how you want me to work, and I keep it."
@@ -27,6 +28,13 @@ def enabled() -> bool:
     from src.repositories import use_pg
 
     return use_pg() and bool(switch_value(SWITCH))
+
+
+def require_enabled() -> None:
+    from fastapi import HTTPException
+
+    if not enabled():
+        raise HTTPException(status_code=404, detail={"code": DISABLED_CODE})
 
 
 def instructions() -> str:

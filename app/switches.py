@@ -2233,7 +2233,7 @@ SWITCHES: tuple[Switch, ...] = (
             "that carries only the conversation title and a link, when Slack is set up and the person linked "
             "it; the message is kept in Agnes either way, a failed or impossible send leaves a note in the "
             "conversation. An unattended run can also keep one task per subject (`task_continue`, then "
-            "`post_to_conversation` with `final`), which a per-minute sweep starts and retries, and can ask one of the agent's contacts a question (`ask_contact`) and wait for the answer, with a reminder and an expiry in working days. Needs "
+            "`post_to_conversation` with `final`), which a per-minute sweep starts and retries, and can ask one of the agent's contacts a question (`ask_contact`) and wait for the answer, with a reminder and an expiry in working days, or pause its task until a later time with a note to itself (`task_wait`). Needs "
             "`agent_conversations`, `agent_topics` and `agent_job_durable_runs`. Off (the "
             "default): pausing answers `409 autonomous_agent_disabled`; a pause that already exists stays in "
             "force and can be resumed; no Slack message is sent and no new task starts. Postgres only. Turn on only once every "

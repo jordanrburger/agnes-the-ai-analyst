@@ -11,10 +11,7 @@ from app.auth.access import require_agent_profiles_enabled
 from app.auth.dependencies import require_own_person_credential
 from src.chief_of_staff import provisioning
 
-
-def require_chief_of_staff_enabled() -> None:
-    if not provisioning.enabled():
-        raise HTTPException(status_code=404, detail={"code": provisioning.DISABLED_CODE})
+require_chief_of_staff_enabled = provisioning.require_enabled
 
 
 router = APIRouter(

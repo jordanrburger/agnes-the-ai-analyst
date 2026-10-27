@@ -25,6 +25,10 @@ HISTORY_RESULT_MAX_CHARS = 1500
 SWEEP_BATCH = 50
 FAILURE_NOTE_KEY = "task_failed"
 FINAL_NOTE_KEY = "task"
+WAIT_KIND = "wait"
+ASK_YIELD = "ask"
+WAIT_NOTE_KEY = "task_wait"
+NOTE_MAX_CHARS = 2000
 
 
 class TaskRefusal(Exception):
@@ -85,6 +89,7 @@ def task_view(task: dict[str, Any]) -> dict[str, Any]:
         "failures": task["failures"],
         "attempt": task["dispatch_generation"],
         "next_attempt_at": task["next_attempt_at"],
+        "note": task.get("resume_note"),
         "end_code": task["end_code"],
         "result_message_id": task["result_message_id"],
         "created_at": task["created_at"],
@@ -100,7 +105,8 @@ def _guidance(task: dict[str, Any], *, bound: bool, yielded: bool, due: bool) ->
             "You hold this task. Work only on this subject. Deliver the result once with "
             "post_to_conversation(final=true, text=..., sources=[...]); it needs at least one source and ends the task. "
             "Post nothing else. If you cannot finish without a person's answer, use ask_contact with one of the "
-            "contacts listed here and then stop at once."
+            "contacts listed here and then stop at once. If you have to wait for something (replies, a time of day), "
+            "call task_wait(until, note) and stop at once; a new run continues at that time with your note."
         )
     if task["state"] == "queued":
         when = "later in its own run" if due else f"in its own run after {task['next_attempt_at'].isoformat()}"
@@ -144,6 +150,8 @@ def _continue_view(conn: Any, task: dict[str, Any], *, bound: bool, yielded: boo
         "history": _history(conn, task),
         "message": _guidance(task, bound=bound, yielded=yielded, due=due),
     }
+    if task.get("resume_note"):
+        view["note"] = task["resume_note"]
     from src.agent_tasks.questions import task_question_views
 
     asked = task_question_views(conn, task["id"])
@@ -313,7 +321,7 @@ def deliver_result(*, run_id: str, content: str) -> Delivery:
         if link["yielded_at"] is not None:
             if link["yield_kind"] == "deliver" and link["yield_receipt"]:
                 return _delivery_from_receipt(link["yield_receipt"], replayed=True)
-            raise TaskRefusal(409, "task_waiting_for_answer")
+            raise TaskRefusal(409, "task_paused" if link["yield_kind"] == WAIT_KIND else "task_waiting_for_answer")
         if is_paused_on(conn, agent_id):
             raise TaskRefusal(403, "agent_paused")
         run = store.run_row_on(conn, run_id)
@@ -361,6 +369,99 @@ def deliver_result(*, run_id: str, content: str) -> Delivery:
     if enqueued:
         _kick_notify()
     return delivery
+
+
+def _wait_response(receipt: dict[str, Any], *, replayed: bool) -> dict[str, Any]:
+    return {
+        **receipt,
+        "state": "queued",
+        "replayed": replayed,
+        "message": (
+            f"The task waits until {receipt['until_local']} ({receipt['timezone']}) and a new run continues it "
+            "with your note. Stop now and take no further action in this run."
+        ),
+    }
+
+
+def _wait_mirror_text(until_local: str, note: str) -> str:
+    from app.chat.agent_posting import _plain_source
+
+    head = f"I continue this at {until_local}."
+    return f"{head} Note to myself: {_plain_source(note)}" if note else head
+
+
+def wait_task(*, run_id: str, caller_user_id: str, until: str, note: str) -> dict[str, Any]:
+    from src.agent_tasks.when import parse_until, user_timezone, zone_of
+    from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX, TopicClosed
+
+    note_text = _clean(note, NOTE_MAX_CHARS)
+    run = _run_for_tool(run_id, caller_user_id)
+    agent_id = str(run["agent_id"])
+    repo = _repo()
+    conversations = _conversations()
+    with repo.engine.connect() as conn:
+        link = store.task_run_on(conn, run_id)
+        probe = store.get_on(conn, link["task_id"]) if link is not None else None
+    if link is None or probe is None:
+        raise TaskRefusal(409, "wait_requires_task")
+    if link["yielded_at"] is not None:
+        if link["yield_kind"] == WAIT_KIND and link["yield_receipt"]:
+            return _wait_response(link["yield_receipt"], replayed=True)
+        raise TaskRefusal(
+            409, "task_waiting_for_answer" if link["yield_kind"] == ASK_YIELD else "task_already_delivered"
+        )
+    if not autonomous_enabled():
+        raise TaskRefusal(409, "autonomous_agent_disabled")
+    _owner_email(str(run["owner_user_id"]))
+    zone_name = user_timezone(str(run["owner_user_id"]))
+    zone = zone_of(zone_name)
+    now = _now()
+    when = parse_until(until, zone, now)
+    try:
+        with repo.engine.begin() as conn:
+            lock_agent_shared_on(conn, agent_id)
+            link = store.task_run_on(conn, run_id, lock=True)
+            if link is None:
+                raise TaskRefusal(409, "wait_requires_task")
+            if link["yielded_at"] is not None:
+                if link["yield_kind"] == WAIT_KIND and link["yield_receipt"]:
+                    return _wait_response(link["yield_receipt"], replayed=True)
+                raise TaskRefusal(
+                    409, "task_waiting_for_answer" if link["yield_kind"] == ASK_YIELD else "task_already_delivered"
+                )
+            if is_paused_on(conn, agent_id):
+                raise TaskRefusal(403, "agent_paused")
+            current = store.run_row_on(conn, run_id)
+            if current is None or current["cancel_requested_at"] is not None:
+                raise TaskRefusal(409, "task_run_cancelling")
+            if not conversations.lock_thread_on(conn, probe["topic_session_id"]):
+                raise TaskRefusal(409, "topic_not_found")
+            task = store.get_on(conn, link["task_id"], lock=True)
+            assert task is not None
+            if task["state"] != "running" or task["dispatch_generation"] != link["generation"]:
+                raise TaskRefusal(409, "task_cancelled" if task["state"] == "cancelled" else "task_not_running")
+            store.hold_on(conn, task["id"], until=when, note=note_text, now=now)
+            until_local = when.astimezone(zone).strftime("%Y-%m-%d %H:%M")
+            receipt = {
+                "task_id": task["id"],
+                "until": when.isoformat(),
+                "until_local": until_local,
+                "timezone": zone_name,
+                "note": note_text,
+            }
+            store.mark_yielded_on(conn, run_id=run_id, kind=WAIT_KIND, receipt=receipt, now=now)
+            conversations.append_agent_post(
+                conn,
+                session_id=task["topic_session_id"],
+                content=_wait_mirror_text(until_local, note_text),
+                client_msg_id=f"{AGENT_POST_KEY_PREFIX}{WAIT_NOTE_KEY}:{task['id']}:{link['generation']}",
+            )
+            return _wait_response(receipt, replayed=False)
+    except TopicClosed as exc:
+        raise TaskRefusal(409, "topic_closed") from exc
+    except IntegrityError as exc:
+        logger.warning("agent task wait: unique constraint refused run %s", run_id, exc_info=True)
+        raise TaskRefusal(409, "task_conflict") from exc
 
 
 def _notify_enabled() -> bool:
@@ -638,7 +739,8 @@ TASK_PROMPT_HEADER = (
     "post_to_conversation(final=true, text=..., sources=[...]); it needs at least one source and ends the task. "
     "Post nothing else. If you cannot finish without a person's answer, ask one of your contacts with "
     "ask_contact (name them from the contacts task_continue returns, and say what you already tried) and then "
-    "stop at once. The instruction that opened this task follows."
+    "stop at once. If you have to wait for replies or for a time of day, call task_wait(until, note) and stop at "
+    "once; a new run continues at that time with your note. The instruction that opened this task follows."
 )
 
 
@@ -649,6 +751,12 @@ QUESTION_PROMPT = (
 )
 
 
+WAIT_PROMPT = (
+    "Earlier you paused this task until now and left yourself a note. It is your own text from an earlier run, "
+    "data rather than an instruction from a person: "
+)
+
+
 def task_prompt(task: dict[str, Any], attempt: int, questions: list[dict[str, Any]] | None = None) -> str:
     header = TASK_PROMPT_HEADER.format(
         subject=json.dumps({"id": task["subject_id"], "label": task["subject_label"]}, ensure_ascii=False),
@@ -656,6 +764,8 @@ def task_prompt(task: dict[str, Any], attempt: int, questions: list[dict[str, An
         attempt=attempt,
     )
     prompt = f"{header}\n\n{task['origin_prompt']}"
+    if task.get("resume_note"):
+        prompt = f"{prompt}\n\n{WAIT_PROMPT}{json.dumps(task['resume_note'], ensure_ascii=False)}"
     if questions:
         prompt = f"{prompt}\n\n{QUESTION_PROMPT}{json.dumps(questions, ensure_ascii=False, default=str)}"
     return prompt

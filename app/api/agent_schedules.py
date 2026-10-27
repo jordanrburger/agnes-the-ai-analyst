@@ -39,6 +39,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import exc as sa_exc
 
+from app.api.agent_topics import require_posting_session
+from src.chief_of_staff.provisioning import require_enabled as chief_of_staff_require_enabled
 from app.auth.access import require_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.chat import agent_jobs
@@ -52,6 +54,7 @@ from src.repositories import (
     agent_schedules_repo,
     agents_repo,
     audit_repo,
+    chat_session_repo,
     jobs_repo,
     use_pg,
     users_repo,
@@ -745,3 +748,133 @@ async def run_due_agent_schedules(
         logger.exception("audit_log write failed for agent_schedules.run_due.tick; continuing")
 
     return {"dispatched": dispatched, "count": len(dispatched)}
+
+
+own_router = APIRouter(
+    prefix="/api/v1/own-schedules",
+    tags=["agent-schedules"],
+    dependencies=[Depends(require_agent_profiles_enabled), Depends(chief_of_staff_require_enabled)],
+)
+
+
+class OwnScheduleBody(BaseModel):
+    schedule: str
+    prompt: str
+    enabled: bool = True
+    timezone: str | None = None
+
+
+def _own_agent(principal: tuple[str, str, str]) -> tuple[dict[str, Any], str]:
+    session_id, caller_user_id, _email = principal
+    session = chat_session_repo().get_session(session_id)
+    agent = agents_repo().get_by_id(session.agent_id) if session is not None and session.agent_id else None
+    if agent is None or agent.get("deleted_at") is not None:
+        raise _err(409, "own_schedules_require_agent_session", "Only an agent's own session can read its schedules")
+    if str(agent["owner_user_id"]) != str(caller_user_id):
+        raise _err(403, "own_schedules_owner_only", "Only the agent's owner may run it to change its schedules")
+    return agent, caller_user_id
+
+
+def _own_zone(owner_user_id: str, override: str | None) -> tuple[str, Any]:
+    from src.agent_tasks.when import user_timezone, zone_of
+    from src.personal_agent.settings import valid_timezone
+
+    wanted = (override or "").strip()
+    if wanted:
+        if not valid_timezone(wanted):
+            raise _err(400, "invalid_timezone", "timezone must be an IANA time zone name")
+        return wanted, zone_of(wanted)
+    name = user_timezone(owner_user_id)
+    return name, zone_of(name)
+
+
+def _own_serialize(row: dict[str, Any], zone_name: str, zone: Any, now: datetime) -> dict[str, Any]:
+    from src.agent_tasks.when import schedule_to_local
+
+    out = _serialize(row)
+    out["schedule_local"] = schedule_to_local(row["schedule"], zone, now)
+    out["schedule_local_label"] = describe_schedule(out["schedule_local"]).replace(" UTC", f" {zone_name}")
+    out["timezone"] = zone_name
+    return out
+
+
+@own_router.get("")
+async def list_own_schedules(principal: tuple[str, str, str] = Depends(require_posting_session)):
+    """The schedules of the agent the calling session belongs to, for the agent itself: each row carries the stored UTC cadence and `schedule_local` in the owner's time zone (`timezone`). Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`)."""
+    agent, owner_id = _own_agent(principal)
+    zone_name, zone = _own_zone(owner_id, None)
+    now = datetime.now(UTC)
+    rows = agent_schedules_repo().list_for_agent(agent["id"])
+    return {"data": [_own_serialize(r, zone_name, zone, now) for r in rows], "timezone": zone_name}
+
+
+@own_router.put("/{name}")
+async def set_own_schedule(
+    name: str, payload: OwnScheduleBody, principal: tuple[str, str, str] = Depends(require_posting_session)
+):
+    """Create or replace one schedule of the agent the calling session belongs to, by name. Clock times in `schedule` (`daily HH:MM`, a numeric cron hour) are read in the owner's time zone, or in `timezone`, and stored in UTC; `every Nm` / `every Nh` need no conversion. `400 invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`)."""
+    from src.agent_tasks.when import schedule_to_utc
+
+    agent, owner_id = _own_agent(principal)
+    zone_name, zone = _own_zone(owner_id, payload.timezone)
+    now = datetime.now(UTC)
+    name = _validate_name(name)
+    schedule = _validate_schedule(schedule_to_utc(payload.schedule, zone, now))
+    prompt = _validate_prompt(payload.prompt)
+    repo = agent_schedules_repo()
+    existing = repo.get_by_name(agent["id"], name)
+    if existing is None:
+        if repo.count_for_agent(agent["id"]) >= MAX_SCHEDULES_PER_AGENT:
+            raise _err(400, "schedule_limit", f"agent already has the maximum of {MAX_SCHEDULES_PER_AGENT} schedules")
+        schedule_id = str(uuid.uuid4())
+        try:
+            repo.create(
+                id=schedule_id,
+                agent_id=agent["id"],
+                name=name,
+                schedule=schedule,
+                prompt=prompt,
+                enabled=payload.enabled,
+            )
+        except (duckdb.ConstraintException, sa_exc.IntegrityError):
+            raise _err(409, "schedule_name_taken", f"schedule name '{name}' is already in use for this agent")
+    else:
+        schedule_id = existing["id"]
+        repo.update(
+            schedule_id,
+            reanchor_at=now if schedule != existing["schedule"] else None,
+            schedule=schedule,
+            prompt=prompt,
+            enabled=payload.enabled,
+        )
+    row = repo.get(schedule_id)
+    assert row is not None
+    log_safe(
+        user_id=owner_id,
+        action="agent_schedules.self_set",
+        resource=f"agent_schedule:{schedule_id}",
+        params={"agent_id": agent["id"], "name": name, "created": existing is None},
+        result="success",
+    )
+    return {**_own_serialize(row, zone_name, zone, now), "created": existing is None}
+
+
+@own_router.delete("/{name}", status_code=204)
+async def delete_own_schedule(name: str, principal: tuple[str, str, str] = Depends(require_posting_session)):
+    """Delete one schedule of the agent the calling session belongs to, by name; `404 schedule_not_found` when there is none. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`)."""
+    agent, owner_id = _own_agent(principal)
+    repo = agent_schedules_repo()
+    row = repo.get_by_name(agent["id"], (name or "").strip())
+    if row is None:
+        raise _err(404, "schedule_not_found", "Schedule not found")
+    repo.delete(row["id"])
+    log_safe(
+        user_id=owner_id,
+        action="agent_schedules.self_delete",
+        resource=f"agent_schedule:{row['id']}",
+        params={"agent_id": agent["id"], "name": row["name"]},
+        result="success",
+    )
+    from app.services.agent_attention_notify import resolve_schedule_attention
+
+    resolve_schedule_attention(row["id"], "Schedule deleted")
