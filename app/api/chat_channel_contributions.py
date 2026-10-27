@@ -814,7 +814,7 @@ def seat_read(
 
 @router.post("/channel-seat/context/{contribution_id}/call", response_model=SeatCallOut)
 async def seat_call(contribution_id: str, body: SeatCallBody, seat: tuple[Any, dict] = Depends(_seat)) -> dict:
-    """For the channel's agent only: call one tool of a contributed connection or a lent harness, as its contributor (their grants, their sign-in, never an admin short-circuit). A contributed connection offers only the read-only tools its contributor picked. A lent harness offers every tool of the member's connections, writes included: each call is first decided against the member's guard rails (`403 contribution_guard_rail` with `guard_rail_reason` is final, `409 contribution_guard_rail_pending` means the lender was asked and carries `question_id`, `lender` and `proposal`, `403 guard_rail_classifier_unavailable` when no decision could be made), and a call that changed something is noted in the main session. `403 contribution_tool_not_shared`, `403 contribution_tool_refused` with the gate's reason, `409 contribution_unusable`."""
+    """For the channel's agent only: call one tool of a contributed connection or a lent harness, as its contributor (their grants, their sign-in, never an admin short-circuit). A contributed connection offers only the read-only tools its contributor picked. A lent harness offers every tool of the member's connections, writes included: each call is first decided against the member's guard rails (`403 contribution_guard_rail` with `guard_rail_reason` is final, `409 contribution_guard_rail_pending` means the lender was asked and carries `question_id`, `lender` and `proposal`, `403 guard_rail_classifier_unavailable` when no decision could be made), and a call that changed something is noted in the main session, except your own harness used in your own member session. `403 contribution_tool_not_shared`, `403 contribution_tool_refused` with the gate's reason, `409 contribution_unusable`."""
     import asyncio
 
     principal, channel = seat
@@ -870,7 +870,8 @@ async def seat_call(contribution_id: str, body: SeatCallBody, seat: tuple[Any, d
         result=summary,
         **gate.record_fields(None, verdict),
     )
-    if mutating and not is_error and r.kind == cc.KIND_HARNESS and channel.get("main_thread_id"):
+    own_use = verdict is not None and verdict.engine == gate.ENGINE_OWN_SESSION
+    if mutating and not is_error and not own_use and r.kind == cc.KIND_HARNESS and channel.get("main_thread_id"):
         await asyncio.to_thread(
             _note_harness_write,
             channel["main_thread_id"],
