@@ -7106,6 +7106,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "default: new agent behavior on an existing managed surface."
             ),
         },
+        "admin_queue_skips_linked_reports": {
+            "kind": "bool",
+            "default": _flag_default("features", "admin_queue_skips_linked_reports", False),
+            "hint": (
+                "A report that reached the support tracker no longer waits in the admins' Needs you or the "
+                "Admin count. OFF by default. Takes effect on the next queue check."
+            ),
+        },
         "issue_reply_follow_up": {
             "kind": "bool",
             "default": _flag_default("features", "issue_reply_follow_up", False),

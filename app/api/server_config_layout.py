@@ -2195,6 +2195,15 @@ FIELDS: dict[str, _Field] = {
         "what they can decide now first. Off by default: separate Check and Next step columns, newest first.",
         "control": "toggle",
     },
+    "features.admin_queue_skips_linked_reports": {
+        "label": "Leave reports sent to the support tracker out of Needs you",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "A report that reached the support tracker is handled there, so it no longer waits in the "
+        "admins' Needs you or the Admin count. Clearing its tracker link brings it back. Off by default.",
+        "control": "toggle",
+    },
     "features.issue_reply_follow_up": {
         "label": "Open a follow-up ticket on a reply to a closed report",
         "area": "integrations",
