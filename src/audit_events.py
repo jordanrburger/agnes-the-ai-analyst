@@ -3624,6 +3624,45 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An Editor saved a new version of a workflow: its definition passed validation; nothing was activated.",
     ),
+    "workflow.activate": AuditEvent(
+        "workflow.activate",
+        "mutation",
+        "A workflow's owner activated a version after a green readiness check; the pinned digest, authority "
+        "epoch and the disclosures the owner acknowledged are recorded.",
+    ),
+    "workflow.deactivate": AuditEvent(
+        "workflow.deactivate", "mutation", "A workflow's owner retired its active activation."
+    ),
+    "workflow.pause": AuditEvent(
+        "workflow.pause", "mutation", "A workflow was paused by its owner or by an active deputy."
+    ),
+    "workflow.resume": AuditEvent(
+        "workflow.resume", "mutation", "A paused workflow was resumed by its owner or by an active deputy."
+    ),
+    "workflow.consent.grant": AuditEvent(
+        "workflow.consent.grant",
+        "mutation",
+        "A person agreed to lend their own connection to a workflow for named operations; the workflow's "
+        "authority epoch moved and the owner was told.",
+    ),
+    "workflow.consent.revoke": AuditEvent(
+        "workflow.consent.revoke",
+        "mutation",
+        "A consent was withdrawn by the person who gave it or by the workflow's owner; the authority epoch "
+        "moved and an active workflow was paused.",
+    ),
+    "workflow.deputy.set": AuditEvent(
+        "workflow.deputy.set", "mutation", "A workflow's owner named a deputy until an end date."
+    ),
+    "workflow.deputy.remove": AuditEvent(
+        "workflow.deputy.remove", "mutation", "A workflow's owner ended a deputy grant."
+    ),
+    "workflow.handover": AuditEvent(
+        "workflow.handover",
+        "mutation",
+        "A workflow's owner handed it to another person: it was paused, the authority epoch moved, pending "
+        "approvals were voided and consents that do not allow succession lapsed.",
+    ),
     "artifact.action.prepare": AuditEvent(
         "artifact.action.prepare",
         "mutation",

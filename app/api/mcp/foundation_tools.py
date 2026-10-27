@@ -1370,10 +1370,23 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_decision_suggest",
     "workflow_dsl",
     "workflow_validate",
+    "workflow_import_bpmn",
     "workflow_list",
     "workflow_show",
     "workflow_create",
     "workflow_update",
+    "workflow_readiness",
+    "workflow_activate",
+    "workflow_deactivate",
+    "workflow_pause",
+    "workflow_resume",
+    "workflow_consents",
+    "workflow_consent_grant",
+    "workflow_consent_revoke",
+    "workflow_deputies",
+    "workflow_deputy_set",
+    "workflow_deputy_remove",
+    "workflow_handover",
     "artifact_webhook_list",
     "artifact_webhook_remove",
     "artifact_tag_list",
@@ -1697,7 +1710,27 @@ DECISION_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
-    {"workflow_dsl", "workflow_validate", "workflow_list", "workflow_show", "workflow_create", "workflow_update"}
+    {
+        "workflow_dsl",
+        "workflow_validate",
+        "workflow_import_bpmn",
+        "workflow_list",
+        "workflow_show",
+        "workflow_create",
+        "workflow_update",
+        "workflow_readiness",
+        "workflow_activate",
+        "workflow_deactivate",
+        "workflow_pause",
+        "workflow_resume",
+        "workflow_consents",
+        "workflow_consent_grant",
+        "workflow_consent_revoke",
+        "workflow_deputies",
+        "workflow_deputy_set",
+        "workflow_deputy_remove",
+        "workflow_handover",
+    }
 )
 
 ARTIFACT_TOOL_NAMES: frozenset[str] = frozenset(
@@ -13934,6 +13967,26 @@ def register_foundation_tools(
         payload = {k: v for k, v in {"definition": definition, "yaml": yaml}.items() if v is not None}
         return await _artifact_call("post", "/api/workflows/validate", json=payload)
 
+    @tool(read_only=True, title="Read A BPMN File As A Workflow Draft")
+    async def workflow_import_bpmn(xml: str, process: str | None = None) -> dict:
+        """Convert a BPMN 2.0 file into a workflow draft plus a report of what every element became. Saves nothing.
+
+        Present the report to the person before saving: read each `approximated` and `not_carried` element aloud
+        with its `reason`, ask what to do about each one, and ask who or which agent fills every binding in
+        `bindings_to_fill` (they hold the placeholder "unassigned"). Fix the draft, check it with
+        ``workflow_validate`` and save it with ``workflow_create``.
+
+        Args:
+            xml:     The BPMN 2.0 file as XML text, at most 1 MB. DTDs, entities and external references are refused.
+            process: The id of the process to convert when the file holds several; the first executable one by default.
+
+        Returns ``{"draft", "yaml", "report": {"process", "summary", "elements": [{"id", "type", "name", "outcome",
+        "became", "reason", "step", "needs_binding"}], "bindings_to_fill", "notes"}, "validation"}``. Mirrors
+        ``POST /api/workflows/bpmn-drafts`` and ``agnes workflow import-bpmn``.
+        """
+        payload = {k: v for k, v in {"xml": xml, "process": process}.items() if v is not None}
+        return await _artifact_call("post", "/api/workflows/bpmn-drafts", json=payload)
+
     @tool(read_only=True, title="List Workflows")
     async def workflow_list(limit: int = 100) -> dict:
         """List the workflows you can open, newest change first.
@@ -14012,6 +14065,216 @@ def register_foundation_tools(
             {k: v for k, v in {"definition": definition, "yaml": yaml, "note": note}.items() if v is not None}
         )
         return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/versions", json=payload)
+
+    @tool(read_only=True, title="Check A Workflow Is Ready")
+    async def workflow_readiness(
+        artifact_id: str,
+        version: int | None = None,
+        probe: bool = True,
+        acknowledged: list[str] | None = None,
+    ) -> dict:
+        """Check whether a workflow can be activated: local checks plus bounded live checks of its connections.
+
+        Owner and active deputies. Costs no model tokens. Every red or unknown check blocks activation.
+
+        Args:
+            artifact_id:  The workflow's artifact id, share id, or reader link.
+            version:      The version to check; the active one, else the latest.
+            probe:        Also check the connections live (default true).
+            acknowledged: pair_id of each disclosure the owner acknowledges, as listed in ``disclosure``.
+
+        Returns ``{"ready", "version_number", "digest", "authority_epoch", "checks": [{"code", "status",
+        "kind", "message", "path", "subject"}], "disclosure", "duration_ms", "probed_connections"}``.
+        Mirrors ``GET /api/workflows/{id}/readiness`` and ``agnes workflow readiness``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        query: list[tuple[str, str]] = [("probe", "true" if probe else "false")]
+        if version is not None:
+            query.append(("version", str(int(version))))
+        query.extend(("acknowledged", item) for item in acknowledged or [])
+        return await _artifact_call("get", f"/api/workflows/{_path_segment(artifact_id)}/readiness?{urlencode(query)}")
+
+    @tool(read_only=False, title="Activate A Workflow")
+    async def workflow_activate(
+        artifact_id: str, version: int | None = None, acknowledged: list[str] | None = None
+    ) -> dict:
+        """Activate a version of a workflow — its owner only, and only a person, never an agent.
+
+        The readiness check must be green. ``acknowledged`` lists the pair_id of every disclosure the owner
+        accepts ("channel X may see project Y"); the activation records them. Activating pins the version,
+        the action contracts, the agents' configuration and the authority epoch.
+
+        Args:
+            artifact_id:  The workflow's artifact id, share id, or reader link.
+            version:      The version to activate; the latest when omitted.
+            acknowledged: pair_id of each disclosure acknowledged.
+
+        Returns the activation ``{"id", "version_number", "definition_digest", "authority_epoch", "state",
+        "acknowledgements"}``; ``422 not_ready`` carries the readiness report. Mirrors
+        ``POST /api/workflows/{id}/activation`` and ``agnes workflow activate``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        payload: dict[str, Any] = {"acknowledged": acknowledged or []}
+        if version is not None:
+            payload["version"] = version
+        return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/activation", json=payload)
+
+    @tool(read_only=False, idempotent=True, title="Deactivate A Workflow")
+    async def workflow_deactivate(artifact_id: str) -> dict:
+        """Retire a workflow's active activation — owner only. Saved versions are kept as evidence.
+
+        Returns ``{"ok": true}``. Mirrors ``DELETE /api/workflows/{id}/activation`` and
+        ``agnes workflow deactivate``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call("delete", f"/api/workflows/{_path_segment(artifact_id)}/activation")
+
+    @tool(read_only=False, idempotent=True, title="Pause A Workflow")
+    async def workflow_pause(artifact_id: str) -> dict:
+        """Pause a workflow — its owner or an active deputy. Nothing is dispatched while it is paused.
+
+        A deputy's pause is recorded under the deputy's name and the owner is told.
+
+        Returns ``{"paused", "changed", "by", "paused_reason"}``. Mirrors ``POST /api/workflows/{id}/pause``
+        and ``agnes workflow pause``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/pause", json={})
+
+    @tool(read_only=False, idempotent=True, title="Resume A Workflow")
+    async def workflow_resume(artifact_id: str) -> dict:
+        """Resume a paused workflow — the owner, or a deputy after a pause the owner or a failure limit set.
+
+        A workflow paused by a trash, a handover or a revoked consent is resumed by its owner, and is then
+        activated again before it runs. Returns ``{"paused", "changed", "by"}``. Mirrors
+        ``POST /api/workflows/{id}/resume`` and ``agnes workflow resume``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/resume", json={})
+
+    @tool(read_only=True, title="List Workflow Consents")
+    async def workflow_consents(artifact_id: str) -> dict:
+        """List the consents behind a workflow: who lends which connection, for what, until when.
+
+        Owner and active deputies. Returns ``{"data": [{"id", "person_user_id", "connection_ref", "scope",
+        "succession_allowed", "expires_at", "revoked_at", "live"}]}``. Mirrors
+        ``GET /api/workflows/{id}/consents`` and ``agnes workflow consent list``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call("get", f"/api/workflows/{_path_segment(artifact_id)}/consents")
+
+    @tool(read_only=False, title="Grant A Workflow Consent")
+    async def workflow_consent_grant(
+        artifact_id: str,
+        connection: str,
+        operations: list[str],
+        resources: list[str] | None = None,
+        outputs: dict[str, list[str]] | None = None,
+        expires_at: str | None = None,
+        succession_allowed: bool = False,
+    ) -> dict:
+        """Lend your own connection to a workflow that asks for it — only you can, and only a person, not an agent.
+
+        The workflow's definition lists who it asks and for which operations; a narrower scope is accepted,
+        a wider one is refused. Granting moves the workflow's authority epoch, so an active workflow has to
+        be activated again, and the owner is told.
+
+        Args:
+            artifact_id:        The workflow's artifact id, share id, or reader link.
+            connection:         The connection's name, as the workflow lists it.
+            operations:         The operations you allow, such as ``slack.post_message``.
+            resources:          Optional: only these destinations. Omitted means the workflow's own.
+            outputs:            Optional: per field, the only values that may be sent in it, such as
+                                ``{"channel": ["#alerts"]}``. Omitted means the workflow's own.
+            expires_at:         Optional ISO timestamp when the consent ends.
+            succession_allowed: Keep the consent when the workflow is handed to a new owner.
+
+        Mirrors ``POST /api/workflows/{id}/consents`` and ``agnes workflow consent grant``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        payload: dict[str, Any] = {
+            "connection": connection,
+            "operations": operations,
+            "succession_allowed": succession_allowed,
+        }
+        for key, value in (("resources", resources), ("outputs", outputs), ("expires_at", expires_at)):
+            if value is not None:
+                payload[key] = value
+        return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/consents", json=payload)
+
+    @tool(read_only=False, idempotent=True, title="Revoke A Workflow Consent")
+    async def workflow_consent_revoke(artifact_id: str, consent_id: str) -> dict:
+        """Withdraw a consent — the person who gave it or the workflow's owner. An active workflow is paused.
+
+        Returns ``{"ok": true}``. Mirrors ``DELETE /api/workflows/{id}/consents/{consent_id}``
+        and ``agnes workflow consent revoke``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call(
+            "delete", f"/api/workflows/{_path_segment(artifact_id)}/consents/{_path_segment(consent_id)}"
+        )
+
+    @tool(read_only=True, title="List Workflow Deputies")
+    async def workflow_deputies(artifact_id: str) -> dict:
+        """List a workflow's active deputies and everything they did — owner and deputies.
+
+        Returns ``{"deputies": [{"deputy_user_id", "ends_at"}], "events": [{"deputy_user_id", "action",
+        "run_id", "at", "owner_notified_at"}]}``. Mirrors ``GET /api/workflows/{id}/deputies`` and
+        ``agnes workflow deputy list``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call("get", f"/api/workflows/{_path_segment(artifact_id)}/deputies")
+
+    @tool(read_only=False, idempotent=True, title="Name A Workflow Deputy")
+    async def workflow_deputy_set(artifact_id: str, deputy_user_id: str, ends_at: str) -> dict:
+        """Name a deputy for a workflow until an end date — its owner only, and only a person.
+
+        A deputy can see runs and readiness, pause and resume, rerun a failed run, settle an unknown outcome
+        and answer approvals routed to the owner. A deputy cannot activate, change bindings or consents, or
+        use their own accounts. The end date is required and at most 366 days ahead.
+
+        Args:
+            artifact_id:    The workflow's artifact id, share id, or reader link.
+            deputy_user_id: The deputy's user id.
+            ends_at:        ISO timestamp when the grant ends.
+
+        Mirrors ``PUT /api/workflows/{id}/deputies/{user}`` and ``agnes workflow deputy add``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call(
+            "put",
+            f"/api/workflows/{_path_segment(artifact_id)}/deputies/{_path_segment(deputy_user_id)}",
+            json={"ends_at": ends_at},
+        )
+
+    @tool(read_only=False, idempotent=True, title="Remove A Workflow Deputy")
+    async def workflow_deputy_remove(artifact_id: str, deputy_user_id: str) -> dict:
+        """End a deputy grant — owner only. Returns ``{"ok": true}``. Mirrors
+        ``DELETE /api/workflows/{id}/deputies/{user}`` and ``agnes workflow deputy remove``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call(
+            "delete", f"/api/workflows/{_path_segment(artifact_id)}/deputies/{_path_segment(deputy_user_id)}"
+        )
+
+    @tool(read_only=False, title="Hand Over A Workflow")
+    async def workflow_handover(artifact_id: str, new_owner_user_id: str) -> dict:
+        """Hand a workflow to another person — its owner only, and only a person.
+
+        The workflow is paused, its authority epoch moves, pending approvals are void, deputies are removed
+        and every consent that does not allow succession lapses. The new owner resumes it, asks for the
+        consents it needs and activates it.
+
+        Returns ``{"artifact_id", "new_owner_user_id", "paused_reason", "approvals_voided",
+        "consents_lapsed", "deputies_removed"}``. Mirrors ``POST /api/workflows/{id}/handover`` and
+        ``agnes workflow handover``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call(
+            "post",
+            f"/api/workflows/{_path_segment(artifact_id)}/handover",
+            json={"new_owner_user_id": new_owner_user_id},
+        )
 
     @tool(read_only=True, title="List Artifact Decisions")
     async def artifact_decisions(artifact_id: str) -> dict:

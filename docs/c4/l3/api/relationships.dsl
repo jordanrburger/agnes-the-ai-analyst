@@ -285,6 +285,8 @@ apiArtifacts -> apiArtifactsService "Publishes, versions, comments, decisions, w
 apiWorkflows -> apiArtifactsService "Creates the workflow Artifact and its versions; the version row is written in the publish transaction" "in-process"
 apiWorkflows -> appState "Workflow definitions, activations, runs, approvals and receipts" "SQL"
 apiWorkflows -> apiAccess "Artifact level checks: Reader to show, Editor to save a version" "in-process"
+apiWorkflows -> apiNotify "Tells owners, deputies and new owners about consents, deputy actions and handovers" "in-process"
+apiWorkflows -> apiMcpSources "Reads whether a connection is enabled, granted and connected, and probes it before activation" "in-process"
 apiArtifactsService -> apiWorkflows "Pauses a trashed workflow and refuses to delete or purge what an activation pins" "in-process"
 apiArtifacts -> wkArtifactsJobs "Queues an admin-triggered GC" "job queue"
 apiArtifacts -> otlpCollector "Usage telemetry test send" "HTTPS"
