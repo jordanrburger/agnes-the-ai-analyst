@@ -277,6 +277,24 @@ def bq_query_parameters_from_policy_params(params: dict) -> list:
     return query_parameters
 
 
+def bq_date_array_parameter(name: str, days: list) -> Any:
+    from google.cloud import bigquery
+
+    return bigquery.ArrayQueryParameter(name, "DATE", list(days))
+
+
+def bq_timestamp_parameter(name: str, value: Any) -> Any:
+    from google.cloud import bigquery
+
+    return bigquery.ScalarQueryParameter(name, "TIMESTAMP", value)
+
+
+def bq_datetime_parameter(name: str, value: Any) -> Any:
+    from google.cloud import bigquery
+
+    return bigquery.ScalarQueryParameter(name, "DATETIME", value)
+
+
 _ROW_PARAMETER_SCALAR_TYPES = {
     "STRING": "STRING",
     "BYTES": "BYTES",
@@ -484,6 +502,22 @@ def bq_object_type(bq: BqAccess, project: str, dataset: str, table: str) -> str 
         logger.info("BigQuery object type of %s.%s.%s unavailable: %s", project, dataset, table, type(e).__name__)
         return None
     return str(found) if found else None
+
+
+def bq_table_metadata(bq: BqAccess, table_ref: str) -> dict[str, Any] | None:
+    try:
+        found = bq.client().get_table(table_ref)
+    except Exception as e:
+        logger.info("BigQuery metadata of %s unavailable: %s", table_ref, type(e).__name__)
+        return None
+    partitioning = getattr(found, "time_partitioning", None)
+    num_bytes = getattr(found, "num_bytes", None)
+    return {
+        "table_type": str(getattr(found, "table_type", "") or "") or None,
+        "num_bytes": int(num_bytes) if isinstance(num_bytes, (int, float)) else None,
+        "partition_field": getattr(partitioning, "field", None) if partitioning is not None else None,
+        "require_partition_filter": bool(getattr(found, "require_partition_filter", False)),
+    }
 
 
 def _is_storage_read_denied(exc: BaseException) -> bool:

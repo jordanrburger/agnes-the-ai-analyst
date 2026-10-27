@@ -2885,6 +2885,15 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 28,
     },
+    "features.memory_curator_tools": {
+        "label": "Curator review tools",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Curators get an Inbox item per domain they curate, Improvement in the main navigation, their "
+        "domains' open questions read-only, and can co-sign proposals that name two domains. Off by default.",
+        "control": "toggle",
+    },
     "features.improvement_five_tabs": {
         "label": "Show Improvement in five tabs",
         "area": "knowledge",

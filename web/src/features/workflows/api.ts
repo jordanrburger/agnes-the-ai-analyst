@@ -1,6 +1,6 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
-import { APPROVALS_CAP, RUNS_PAGE } from './keys'
+import { APPROVALS_CAP, RUNS_PAGE, TASKS_CAP } from './keys'
 import type {
   WorkflowActivation,
   WorkflowConsent,
@@ -9,6 +9,8 @@ import type {
   WorkflowHandover,
   WorkflowApproval,
   WorkflowApprovalDecision,
+  WorkflowTask,
+  WorkflowTaskAnswered,
   WorkflowListItem,
   WorkflowPause,
   WorkflowRun,
@@ -192,6 +194,23 @@ export function workflowsApi(api: ApiClient) {
         api.POST('/api/workflow-approvals/{approval_id}/decision', {
           params: { path: { approval_id: approvalId } },
           body: { decision, payload_hash: payloadHash, ...(reason ? { reason } : {}) },
+        }),
+      ),
+    tasks: async (id: string, q?: string): Promise<WorkflowTask[]> =>
+      (
+        await unwrap(
+          api.GET('/api/workflow-tasks', {
+            params: { query: { limit: TASKS_CAP, artifact_id: id, ...(q ? { q } : {}) } },
+          }),
+        )
+      ).data,
+    task: (taskId: string): Promise<WorkflowTask> =>
+      unwrap(api.GET('/api/workflow-tasks/{task_id}', { params: { path: { task_id: taskId } } })),
+    answerTask: (taskId: string, answer: Record<string, unknown>): Promise<WorkflowTaskAnswered> =>
+      unwrap(
+        api.POST('/api/workflow-tasks/{task_id}/answer', {
+          params: { path: { task_id: taskId } },
+          body: { answer },
         }),
       ),
     people: async (term: string): Promise<PersonMatch[]> =>

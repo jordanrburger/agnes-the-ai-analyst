@@ -17,7 +17,9 @@ import { DomainCell } from './DomainCell'
 import { EvidenceTable } from './evidence'
 import { canEditStatement } from './edit-statement'
 import { nextStepNoteActions } from './next-step-action'
+import { cosignableDomain, cosignText } from './cosign'
 import {
+  domainLabel,
   evidenceCountsText,
   label,
   proposalChange,
@@ -41,6 +43,8 @@ const REEVALUABLE = ['unverified', 'verified']
 
 export interface ProposalHandlers {
   isAdmin: boolean
+  curatedDomainIds?: readonly string[]
+  cosign?: (domainId: string) => void
   readable?: boolean
   approveLabel?: string
   approve: () => void
@@ -65,11 +69,24 @@ function rejectButton(proposal: Proposal, handlers: ProposalHandlers) {
   )
 }
 
-function primaryButton(proposal: Proposal, handlers: ProposalHandlers) {
+function cosignButton(proposal: Proposal, handlers: ProposalHandlers, domains: Domain[]) {
+  const domainId = cosignableDomain(proposal, handlers.curatedDomainIds ?? [])
+  const cosign = handlers.cosign
+  if (!domainId || !cosign) return undefined
+  return (
+    <Button onClick={() => cosign(domainId)}>
+      Looks right for {domainLabel(domains, domainId)}
+    </Button>
+  )
+}
+
+function primaryButton(proposal: Proposal, handlers: ProposalHandlers, domains: Domain[]) {
   if (proposal.target_kind !== 'source_gap')
     return proposal.can_decide ? (
       <Button onClick={handlers.approve}>{handlers.approveLabel ?? 'Approve'}</Button>
-    ) : undefined
+    ) : (
+      cosignButton(proposal, handlers, domains)
+    )
   return proposal.gap_kind === 'fix' ? undefined : (
     <Button onClick={handlers.promote}>Promote</Button>
   )
@@ -126,7 +143,7 @@ export function proposalHeader(
         ? [{ label: 'Decided', value: <Timestamp value={proposal.decided_at} /> }]
         : []),
     ],
-    primaryAction: open ? primaryButton(proposal, handlers) : undefined,
+    primaryAction: open ? primaryButton(proposal, handlers, domains) : undefined,
     secondaryAction: open && proposal.can_decide ? rejectButton(proposal, handlers) : undefined,
     menu: menu.length ? menu : undefined,
   }
@@ -485,6 +502,9 @@ export function proposalAside(proposal: Proposal, domains: Domain[]): DetailSect
                     value: decidedByText(proposal.who_decides, domains),
                   },
                 ]
+              : []),
+            ...(cosignText(proposal, domains)
+              ? [{ label: 'Co-signed', value: cosignText(proposal, domains) }]
               : []),
             ...(proposal.decided_by
               ? [

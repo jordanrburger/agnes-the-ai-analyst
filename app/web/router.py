@@ -4357,6 +4357,34 @@ def _memory_review_nav_enabled(user: dict | None) -> bool:
         return False
 
 
+def _memory_review_main_nav(user: dict | None) -> dict[str, int] | None:
+    if not user:
+        return None
+    try:
+        from app.auth.access import is_admin_session
+        from app.services.memory_queue_counts import cached_count
+        from src.corporate_memory.curation import (
+            curator_tools_on,
+            explicit_curated_domain_ids,
+            memory_review_reachable,
+            metric_owner_scope,
+        )
+        from src.corporate_memory.curator_queue import open_memory_proposals, ready_count
+
+        if not curator_tools_on() or is_admin_session(user):
+            return None
+        if memory_review_reachable(user):
+            curated = frozenset(explicit_curated_domain_ids(user))
+            count = cached_count(f"curator_ready:{user['id']}", lambda: ready_count(open_memory_proposals(), curated))
+            return {"ready": count or 0}
+        if metric_owner_scope(user):
+            return {"ready": 0}
+        return None
+    except Exception:
+        logger.warning("memory review main nav could not be resolved", exc_info=True)
+        return None
+
+
 def _agent_panel_nav_enabled() -> bool:
     from app.instance_config import get_agent_profiles_enabled
     from app.switches import switch_value
@@ -4480,6 +4508,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # is off, so the row goes with it.
         "can_data_apps": _data_apps_nav_enabled(),
         **rail_capabilities(user),
+        "memory_review_nav": _memory_review_main_nav(user),
         "personal_agent_conversation_agent_id": _personal_agent_conversation_agent_id(user),
         # "Report a problem" rail/user-menu entry + dialog — issue reports
         # are a Postgres-only table pair (A3 PG-first ratchet), so a

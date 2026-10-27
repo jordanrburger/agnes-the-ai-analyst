@@ -10,7 +10,14 @@ from typing import Any, Dict, List, Sequence
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.repositories.store_submissions import BLOCKING_SUBMISSION_STATUS_SQL
+from src.repositories.store_submissions import review_quarantine_sql
+
+_LIVE_SUBMISSION_ID_SQL = (
+    "(SELECT h->>'submission_id' FROM jsonb_array_elements(se.version_history) AS h"
+    " WHERE h->>'n' = se.version_no::text LIMIT 1)"
+)
+_HISTORY_SUBMISSION_IDS_SQL = "SELECT h->>'submission_id' AS sid FROM jsonb_array_elements(se.version_history) AS h"
+_QUARANTINED_SQL = review_quarantine_sql(_LIVE_SUBMISSION_ID_SQL, _HISTORY_SUBMISSION_IDS_SQL)
 
 
 class UserStoreInstallsPgRepository:
@@ -77,8 +84,7 @@ class UserStoreInstallsPgRepository:
                 keys.append(f":{key}")
             granted_sql = (
                 " OR (se.visibility_status = 'hidden' AND se.id IN (" + ",".join(keys) + ")"
-                " AND NOT EXISTS (SELECT 1 FROM store_submissions ss2 WHERE ss2.entity_id = se.id"
-                f" AND ss2.status IN ({BLOCKING_SUBMISSION_STATUS_SQL})))"
+                f" AND NOT {_QUARANTINED_SQL})"
             )
         with self._engine.connect() as conn:
             rows = (
@@ -100,11 +106,7 @@ class UserStoreInstallsPgRepository:
                            OR (
                              se.visibility_status = 'hidden'
                              AND se.owner_user_id = :u
-                             AND NOT EXISTS (
-                               SELECT 1 FROM store_submissions ss
-                               WHERE ss.entity_id = se.id
-                                 AND ss.status IN ({BLOCKING_SUBMISSION_STATUS_SQL})
-                             )
+                             AND NOT {_QUARANTINED_SQL}
                            )
                            {granted_sql}
                          )

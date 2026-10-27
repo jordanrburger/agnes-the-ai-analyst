@@ -163,7 +163,11 @@ or changed only by you, not by an agent working inside a chat.
 
 A skill, agent template or plugin you published can be updated in place:
 the new version goes through the same review, and people keep getting the
-previous approved version until the new one passes. Its type (skill, agent,
+previous approved version until the new one passes. The same holds for an
+item you keep to yourself (**Only me**): a version the review blocks is never
+used, you keep the last version that passed, and the next one that passes
+replaces it. Passing the review does not publish an item you kept to yourself;
+`agnes store update <id> --access everyone` does. Its type (skill, agent,
 plugin) cannot change.
 
 Plugins that your organization curates in a git repository are updated by

@@ -586,6 +586,15 @@ class TestMemoryReviewSmoke:
         assert r.status_code == 403, r.text
         assert r.json()["detail"] == {"error": "not_a_curator"}
 
+    def test_curator_tools_are_off_until_switched_on(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        responses = [
+            c.get("/api/memory/curated-questions", headers=h),
+            c.put("/api/memory/proposals/prop_x/cosign", json={"domain_id": "md_x"}, headers=h),
+        ]
+        assert [r.status_code for r in responses] == [404, 404], [r.text for r in responses]
+        assert {r.json()["detail"]["error"] for r in responses} == {"not_found"}
+
 
 class TestMemoryLoopReadsSmoke:
     def test_pipeline_and_impact_answer_on_both_backends(self, seeded_app_both):
@@ -5338,9 +5347,7 @@ class TestAgentInstructionRevisionsSmoke:
 
         env = seeded_app_both
         real = switches.switch_value
-        monkeypatch.setattr(
-            switches, "switch_value", lambda name: name == "agent_instruction_history" or real(name)
-        )
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "agent_instruction_history" or real(name))
         agent_id = str(_uuid.uuid4())
         agents_repo().create(
             id=agent_id, owner_user_id="analyst1", name="History Smoke", slug="history-smoke", system_prompt="Be brief."
@@ -5357,7 +5364,9 @@ class TestAgentInstructionRevisionsSmoke:
 
         edited = env["client"].put(f"/api/v1/agents/{agent_id}", json={"instructions": "Be thorough."}, headers=owner)
         assert edited.status_code == 200, edited.text
-        unchanged = env["client"].put(f"/api/v1/agents/{agent_id}", json={"instructions": "Be thorough."}, headers=owner)
+        unchanged = env["client"].put(
+            f"/api/v1/agents/{agent_id}", json={"instructions": "Be thorough."}, headers=owner
+        )
         assert unchanged.status_code == 200, unchanged.text
         body = env["client"].get(base, headers=owner).json()
         assert [r["source"] for r in body["data"]] == ["manual", "manual"]

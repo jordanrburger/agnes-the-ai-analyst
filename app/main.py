@@ -711,6 +711,7 @@ from app.api.artifact_actions import router as artifact_actions_router
 from app.api.artifact_comments import router as artifact_comments_router
 from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.workflow_approvals import router as workflow_approvals_router
+from app.api.workflow_tasks import router as workflow_tasks_router
 from app.api.workflow_runs import router as workflow_runs_router
 from app.api.workflows import router as workflows_router
 from app.api.workflows_authority import router as workflows_authority_router
@@ -834,6 +835,7 @@ from app.api.memory_domain_suggestions import (
     public_router as memory_domain_suggestions_public_router,
 )
 from app.api.memory_domains import router as memory_domains_router
+from app.api.memory_open_questions import curated_router as memory_curated_questions_router
 from app.api.memory_open_questions import router as memory_open_questions_router
 from app.api.memory_received import router as memory_received_router
 from app.api.memory_review import router as memory_review_router
@@ -3777,6 +3779,7 @@ def create_app() -> FastAPI:
     app.include_router(users_router)
     app.include_router(memory_signals_router)
     app.include_router(memory_open_questions_router)
+    app.include_router(memory_curated_questions_router)
     app.include_router(company_decisions_router)
     app.include_router(decision_requests_router)
     app.include_router(memory_review_router)
@@ -4031,6 +4034,7 @@ def create_app() -> FastAPI:
     app.include_router(artifact_decisions_router)
     app.include_router(workflows_router)
     app.include_router(workflow_approvals_router)
+    app.include_router(workflow_tasks_router)
     app.include_router(workflow_runs_router)
     app.include_router(workflows_authority_router)
     app.include_router(workflows_safety_router)

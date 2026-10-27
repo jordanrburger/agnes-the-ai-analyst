@@ -1535,9 +1535,11 @@ def _run_workflow_run(payload: dict, claim: ClaimContext) -> dict:
     from src.workflows.actions import install_action_executors
     from src.workflows.agent_steps import install_agent_executor
     from src.workflows.engine.jobs import run_workflow_job
+    from src.workflows.human_tasks import install_human_executor
 
     install_action_executors()
     install_agent_executor()
+    install_human_executor()
     return run_workflow_job(payload, claim)
 
 
