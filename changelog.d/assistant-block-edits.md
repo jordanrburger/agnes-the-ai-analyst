@@ -1,0 +1,5 @@
+### Added
+- **The Agnes assistant in the web editor can now move, delete and change any part of the document.** Ask it to "put the drawing under the first heading", "delete the second paragraph" or "fix the typos everywhere" and it lists every change: changed paragraphs show the old and new words, deleted blocks show what goes away, moved blocks show where they were and where they go, and the affected blocks are marked in the document. **Accept all N changes** applies them as one step that **Undo** reverts at once; if one change is unusable, or the document changed while the assistant worked, nothing is applied. Drawings, embedded blocks, horizontal rules and blocks holding an inline image can be moved or deleted, never rewritten. Behind the existing `artifact_web_editor` switch.
+
+### Changed
+- **The assistant message box now sends the addresses of your links and images to the AI model** (they used to be left out) so it can edit and move blocks faithfully. Drawings, embedded blocks and inline images are still sent as a short label only. The user guide (Artifacts) says so.
