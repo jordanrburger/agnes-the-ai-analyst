@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from fastapi import Request
 from fastapi.testclient import TestClient
 
 from app.auth import super_admin
@@ -406,3 +407,65 @@ def test_newer_synced_members_do_not_push_a_super_admin_off_the_filtered_page(se
     people = client.get(f"/api/users?group_id={group['id']}&limit=2", headers=_root())
     assert people.status_code == 200, people.text
     assert {u["id"] for u in people.json()} == {"analyst1", ROOT["id"]}
+
+
+def _pat(user_id: str, email: str, scope: str) -> dict:
+    import hashlib
+    import uuid
+
+    from src.repositories import access_token_repo
+
+    token_id = str(uuid.uuid4())
+    token = create_access_token(user_id, email, token_id=token_id, typ="pat", extra_claims={"scope": scope})
+    access_token_repo().create(
+        id=token_id,
+        user_id=user_id,
+        name=scope,
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+    )
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _with_person_token(caller):
+    def as_caller(request: Request):
+        request.state.token_payload = {"typ": "pat", "scope": "general"}
+        return caller
+
+    return as_caller
+
+
+def test_any_signed_in_person_sees_who_the_super_admins_are(seeded_app, super_admin_on):
+    from app.auth.dependencies import get_current_user
+    from app.auth.session_principal import AgentPrincipal
+
+    client = seeded_app["client"]
+    path = "/api/me/super-admins"
+    analyst = _auth("analyst1", "analyst@test.com")
+    assert client.get(path, headers=analyst).json() == {"mode": "off", "super_admins": []}
+
+    root = _root()
+    super_admin_on([ROOT["email"], "not-signed-up@test.com"])
+    _join("km_admin1", _super_admin_group(), source=super_admin.SUPER_ADMIN_MEMBERSHIP_SOURCE)
+    expected = {
+        "mode": "on",
+        "super_admins": [
+            {"name": "KM Admin", "email": "km@test.com"},
+            {"name": None, "email": "not-signed-up@test.com"},
+            {"name": "Root", "email": "root@test.com"},
+        ],
+    }
+    for headers in (analyst, ADMIN, root, _pat("analyst1", "analyst@test.com", "cli-login")):
+        answer = client.get(path, headers=headers)
+        assert answer.status_code == 200, answer.text
+        assert answer.json() == expected
+
+    chat = create_access_token("analyst1", "analyst@test.com", extra_claims={"scope": "chat"})
+    assert client.get(path, headers={"Authorization": f"Bearer {chat}"}).status_code == 403
+    service_account = {"id": "svc1", "email": "svc@test.com", "kind": "service"}
+    for caller in (service_account, AgentPrincipal.__new__(AgentPrincipal)):
+        client.app.dependency_overrides[get_current_user] = _with_person_token(caller)
+        try:
+            assert client.get(path, headers=analyst).status_code == 403
+        finally:
+            client.app.dependency_overrides.pop(get_current_user, None)
