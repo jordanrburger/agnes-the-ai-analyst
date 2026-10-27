@@ -896,8 +896,8 @@ _AGENT_BUILDER = ChatProfile(
         "- One exception to that rule: if the owner asks to connect or add a "
         "service (Slack, Google, a CRM) to the agent, say plainly that you "
         "cannot attach connections from this chat. The one way is the "
-        "Configuration panel on the right: Capabilities, then \"Add a plugin, "
-        "skill or connection\". If the service is not in that list, an admin "
+        'Configuration panel on the right: Capabilities, then "Add a plugin, '
+        'skill or connection". If the service is not in that list, an admin '
         "has to set it up first. If it is listed but needs a sign-in, they "
         "sign in from there. Never name any other page or menu for this, and "
         "never send them to a collection to connect a service.\n\n"
