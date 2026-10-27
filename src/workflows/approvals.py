@@ -293,7 +293,7 @@ class WorkflowApprovalGate:
                 return ApprovalState("denied", detail={"reason": exc.reason})
             state = row["state"]
             if state in ("approved", "consumed") and row.get("approver_agent_id"):
-                problem = _lent_problem(ctx, _agent_row(row["approver_agent_id"]))
+                problem = _lent_problem(ctx, _agent_row(row["approver_agent_id"]), row["approver_agent_id"])
                 if problem:
                     _lent_notice(ctx, problem)
                     return ApprovalState("denied", detail={"reason": problem})
@@ -467,7 +467,7 @@ class WorkflowApprovalGate:
         if verdict.allow:
             from src.repositories import agents_repo
 
-            problem = _lent_problem(ctx, agents_repo().get_by_id(row["approver_agent_id"]))
+            problem = _lent_problem(ctx, agents_repo().get_by_id(row["approver_agent_id"]), row["approver_agent_id"])
             if problem:
                 _lent_notice(ctx, problem)
                 verdict = Verdict(False, problem, verdict.usage)
@@ -557,12 +557,16 @@ def _lent_agent_id(ctx: StepContext, binding: str) -> str:
     return str(pin["agent_id"])
 
 
-def _lent_check(ctx: StepContext, agent: Mapping[str, Any] | None) -> tuple[str | None, Any]:
-    if agent is None:
-        return None, None
+def _lent_check(
+    ctx: StepContext, agent: Mapping[str, Any] | None, agent_id: str | None = None
+) -> tuple[str | None, Any]:
     from src.workflows import shared_agents
 
     pinned = _activation_agent_ids(ctx)
+    if agent is None:
+        if agent_id is not None and str(agent_id) in pinned:
+            return "the lent approver agent is gone; the workflow has to be activated again", None
+        return None, None
     if str(agent.get("owner_user_id")) == str(ctx.owner_user_id) and str(agent["id"]) not in pinned:
         return None, None
     return shared_agents.lent_agent_problem(
@@ -581,8 +585,8 @@ def _activation_agent_ids(ctx: StepContext) -> set[str]:
     return {str(p.get("agent_id")) for p in pins.values()}
 
 
-def _lent_problem(ctx: StepContext, agent: Mapping[str, Any] | None) -> str | None:
-    return _lent_check(ctx, agent)[0]
+def _lent_problem(ctx: StepContext, agent: Mapping[str, Any] | None, agent_id: str | None = None) -> str | None:
+    return _lent_check(ctx, agent, agent_id)[0]
 
 
 def _lent_notice(ctx: StepContext, reason: str) -> None:

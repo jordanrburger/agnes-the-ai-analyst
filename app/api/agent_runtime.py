@@ -1656,6 +1656,19 @@ def _owner_name(owner_id: str) -> str | None:
     return info.get("name") or info.get("email")
 
 
+def _workflow_content_blocked(run: dict[str, Any], user: dict[str, Any]) -> bool:
+    ref = str(run.get("trigger_ref") or "")
+    if not ref.startswith("workflow:"):
+        return False
+    try:
+        from src.workflows.engine.runs import authorize_run, run_for
+
+        authorize_run(user, run_for(ref[len("workflow:") :]), user["id"])
+    except Exception:
+        return True
+    return False
+
+
 def _run_content_readable(
     run: dict[str, Any],
     principal: AgentRuntimePrincipal,
@@ -1665,6 +1678,8 @@ def _run_content_readable(
     touched: bool,
     by_agent_pat: bool,
 ) -> bool:
+    if _workflow_content_blocked(run, principal.user):
+        return False
     if touched:
         return not by_agent_pat and started_and_ran_as(run, principal.agent, principal.user["id"], cache)
     return sees_all or started_and_ran_as(run, principal.agent, principal.user["id"], cache)
@@ -2083,6 +2098,10 @@ async def get_agent_run_transcript(
         )
     run = _load_own_run(principal.agent, run_id)
     user = principal.user
+    if _workflow_content_blocked(run, user):
+        raise HTTPException(
+            status_code=403, detail={"code": RUN_TRANSCRIPT_FORBIDDEN, "message": _RUN_TRANSCRIPT_FORBIDDEN_MESSAGE}
+        )
     provenance = run_provenance(run, principal.agent)
     basis = transcript_basis(provenance, user["id"], conn)
     audit_params = {"agent_id": principal.agent["id"], "run_id": run_id, "session_id": run.get("session_id")}

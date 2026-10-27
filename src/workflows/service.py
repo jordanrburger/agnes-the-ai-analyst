@@ -67,11 +67,17 @@ def _agent_profile_resolver(owner_user_id: str | None):
     if owner_user_id is None:
         return None
 
-    def resolve(slug: str) -> dict[str, Any] | None:
+    def resolve(slug: str, owner_email: str | None = None) -> dict[str, Any] | None:
         from app.agent_execution_policy import load_effective_profile
-        from src.repositories import agents_repo
+        from src.repositories import agents_repo, users_repo
 
-        agent = agents_repo().get_by_slug(owner_user_id, slug)
+        agent_owner = owner_user_id
+        if owner_email:
+            person = users_repo().get_by_email_ci(owner_email)
+            if person is None:
+                return None
+            agent_owner = str(person["id"])
+        agent = agents_repo().get_by_slug(agent_owner, slug)
         return load_effective_profile(agent["id"]) if agent else None
 
     return resolve
