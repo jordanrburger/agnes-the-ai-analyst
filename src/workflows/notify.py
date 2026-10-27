@@ -16,10 +16,12 @@ def deliver(user: str, payload: dict[str, Any]) -> bool:
     try:
         from src.repositories import notifications_inbox_repo
 
-        notifications_inbox_repo().add(user_id=user, **envelope)
+        added = notifications_inbox_repo().add(user_id=user, **envelope)
     except Exception:
         logger.warning("workflow notification for %s could not be stored", user, exc_info=True)
         return False
+    if added is False:
+        return True
     try:
         coordination().publish(notify_channel(user), json.dumps(payload))
     except Exception:

@@ -8644,6 +8644,134 @@
         "title": "ApprovalFinding",
         "type": "object"
       },
+      "ApprovalItem": {
+        "properties": {
+          "artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Id"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The exact destination, payload and evidence digests; null when the content cannot be verified.",
+            "title": "Content"
+          },
+          "contract": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contract"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "evidence_digest": {
+            "title": "Evidence Digest",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "owner_routed": {
+            "title": "Owner Routed",
+            "type": "boolean"
+          },
+          "payload_hash": {
+            "title": "Payload Hash",
+            "type": "string"
+          },
+          "policy": {
+            "title": "Policy",
+            "type": "string"
+          },
+          "policy_digest": {
+            "title": "Policy Digest",
+            "type": "string"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "integer"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          }
+        },
+        "required": [
+          "id",
+          "stage",
+          "policy",
+          "owner_routed",
+          "payload_hash",
+          "evidence_digest",
+          "policy_digest",
+          "expires_at",
+          "created_at"
+        ],
+        "title": "ApprovalItem",
+        "type": "object"
+      },
+      "ApprovalList": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ApprovalItem"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ApprovalList",
+        "type": "object"
+      },
       "ApprovalPreview": {
         "properties": {
           "canonical_sql": {
@@ -34538,6 +34666,43 @@
         "title": "DbStateResponse",
         "type": "object"
       },
+      "DecisionBody": {
+        "properties": {
+          "decision": {
+            "enum": [
+              "approve",
+              "reject"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "payload_hash": {
+            "description": "The payload_hash of the content you reviewed; a mismatch is refused.",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Payload Hash",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "decision",
+          "payload_hash"
+        ],
+        "title": "DecisionBody",
+        "type": "object"
+      },
       "DecisionCreate": {
         "properties": {
           "decided_at": {
@@ -34704,157 +34869,6 @@
           "source_thread_ids"
         ],
         "title": "DecisionDraft",
-        "type": "object"
-      },
-      "DecisionOut": {
-        "properties": {
-          "artifact_id": {
-            "title": "Artifact Id",
-            "type": "string"
-          },
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "decided_at": {
-            "format": "date-time",
-            "title": "Decided At",
-            "type": "string"
-          },
-          "decided_by_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Decided By Name"
-          },
-          "decided_by_user_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Decided By User Id"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "outcome": {
-            "enum": [
-              "accepted",
-              "rejected",
-              "deferred"
-            ],
-            "title": "Outcome",
-            "type": "string"
-          },
-          "rationale": {
-            "title": "Rationale",
-            "type": "string"
-          },
-          "recorded_by": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Recorded By"
-          },
-          "recorded_by_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Recorded By Name"
-          },
-          "source_threads": {
-            "items": {
-              "$ref": "#/components/schemas/DecisionSource"
-            },
-            "title": "Source Threads",
-            "type": "array"
-          },
-          "statement": {
-            "title": "Statement",
-            "type": "string"
-          },
-          "superseded": {
-            "title": "Superseded",
-            "type": "boolean"
-          },
-          "superseded_by_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Superseded By Id"
-          },
-          "supersedes_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Supersedes Id"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          },
-          "updated_at": {
-            "format": "date-time",
-            "title": "Updated At",
-            "type": "string"
-          },
-          "version_number": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Version Number"
-          }
-        },
-        "required": [
-          "id",
-          "artifact_id",
-          "title",
-          "statement",
-          "rationale",
-          "outcome",
-          "decided_at",
-          "superseded",
-          "source_threads",
-          "created_at",
-          "updated_at"
-        ],
-        "title": "DecisionOut",
         "type": "object"
       },
       "DecisionReading": {
@@ -35685,7 +35699,7 @@
           },
           "data": {
             "items": {
-              "$ref": "#/components/schemas/DecisionOut"
+              "$ref": "#/components/schemas/app__api__artifact_decisions__DecisionOut"
             },
             "title": "Data",
             "type": "array"
@@ -105068,6 +105082,157 @@
         "title": "CommentCreate",
         "type": "object"
       },
+      "app__api__artifact_decisions__DecisionOut": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decided_at": {
+            "format": "date-time",
+            "title": "Decided At",
+            "type": "string"
+          },
+          "decided_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By Name"
+          },
+          "decided_by_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By User Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "accepted",
+              "rejected",
+              "deferred"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "rationale": {
+            "title": "Rationale",
+            "type": "string"
+          },
+          "recorded_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded By"
+          },
+          "recorded_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded By Name"
+          },
+          "source_threads": {
+            "items": {
+              "$ref": "#/components/schemas/DecisionSource"
+            },
+            "title": "Source Threads",
+            "type": "array"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          },
+          "superseded": {
+            "title": "Superseded",
+            "type": "boolean"
+          },
+          "superseded_by_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Superseded By Id"
+          },
+          "supersedes_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supersedes Id"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Number"
+          }
+        },
+        "required": [
+          "id",
+          "artifact_id",
+          "title",
+          "statement",
+          "rationale",
+          "outcome",
+          "decided_at",
+          "superseded",
+          "source_threads",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "DecisionOut",
+        "type": "object"
+      },
       "app__api__claude_md__TemplateGetResponse": {
         "properties": {
           "content": {
@@ -105507,6 +105672,47 @@
           "default"
         ],
         "title": "TemplateGetResponse",
+        "type": "object"
+      },
+      "app__api__workflow_approvals__DecisionOut": {
+        "properties": {
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_via": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided Via"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state"
+        ],
+        "title": "DecisionOut",
         "type": "object"
       }
     }
@@ -148975,7 +149181,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DecisionOut"
+                  "$ref": "#/components/schemas/app__api__artifact_decisions__DecisionOut"
                 }
               }
             },
@@ -149094,7 +149300,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DecisionOut"
+                  "$ref": "#/components/schemas/app__api__artifact_decisions__DecisionOut"
                 }
               }
             },
@@ -149167,7 +149373,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DecisionOut"
+                  "$ref": "#/components/schemas/app__api__artifact_decisions__DecisionOut"
                 }
               }
             },
@@ -204252,6 +204458,149 @@
         "summary": "Api Whats New",
         "tags": [
           "whats-new"
+        ]
+      }
+    },
+    "/api/workflow-approvals": {
+      "get": {
+        "description": "Workflow approvals waiting for you: the actions you are the named approver of, or may answer as the owner or an active deputy.",
+        "operationId": "list_my_approvals_api_workflow_approvals_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List My Approvals",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflow-approvals/{approval_id}/decision": {
+      "post": {
+        "description": "Approve or reject one workflow action. Only a person in an interactive session may; tokens and agents are refused.",
+        "operationId": "decide_approval_api_workflow_approvals__approval_id__decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "approval_id",
+            "required": true,
+            "schema": {
+              "title": "Approval Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/app__api__workflow_approvals__DecisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decide Approval",
+        "tags": [
+          "workflows"
         ]
       }
     },

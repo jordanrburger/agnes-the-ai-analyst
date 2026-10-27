@@ -867,13 +867,3 @@ def _slice(js: str, start_marker: str, end_marker: str) -> str:
     the fix is to re-point the marker, not to change what is asserted."""
     start = js.index(start_marker)
     return js[start : js.index(end_marker, start)]
-
-
-
-
-
-
-
-
-
-

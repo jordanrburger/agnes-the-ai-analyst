@@ -29,8 +29,8 @@ first-time user asks for them before copying either file:
 
 2. Create virtual environment and install dependencies:
    ```bash
-   python3 -m venv .venv && source .venv/bin/activate
-   uv pip install ".[dev,server]"
+   uv sync --frozen --extra dev --extra server
+   source .venv/bin/activate
    ```
 
 3. Configure your instance:
