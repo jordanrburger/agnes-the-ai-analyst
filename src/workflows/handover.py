@@ -47,6 +47,7 @@ def hand_over(*, user_id: str, artifact_id: str, new_owner_user_id: str) -> dict
 
 
 def _notify(new_owner: str, previous: str, artifact_id: str) -> None:
+    from src.repositories import workflows_repo
     from src.workflows.notify import deliver
 
     epoch = (workflows_repo().get(artifact_id) or {}).get("authority_epoch")
