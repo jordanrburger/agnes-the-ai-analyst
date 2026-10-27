@@ -77,9 +77,11 @@ ask an administrator to enable that setting if your organization wants to
 use the knowledge graph. Signing in again or changing your groups won't
 enable it. Graph tools are not offered to connected AI tools while it is off.
 
-## The CLI says my token expired or I'm not logged in
+## The CLI says my token expired, was revoked, or I'm not logged in
 
-CLI login tokens last 90 days. When one expires:
+CLI login tokens last 90 days. When one expires, or the CLI says your token
+was revoked, your session was revoked or the server does not recognize your
+token:
 
 ```bash
 agnes auth login        # sign in again in your browser

@@ -120,7 +120,7 @@ exit when the stored credential is rejected — `whoami` surfaces that
 rejection as a typed error, one of `{"error": "not_signed_in"}` (no
 credential sent at all), `{"error": "credential_expired"}` (revoked,
 expired, or otherwise fixed by running `agnes auth login` again; the
-`message` field says which), or
+`message` field names the server's reason when it gives one), or
 `{"error": "credential_rejected"}` (a structural refusal — a wrong-surface
 agent PAT, a deactivated account — where re-running `agnes auth login`
 would fail again identically; the `message` field carries the server's own

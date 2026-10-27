@@ -131,9 +131,7 @@ def classify_401(body: Any) -> AuthError:
       `agnes auth login` would fail again in exactly the same way. A detail
       that is a bare machine code (no spaces — `_looks_like_prose` says no)
       falls back to `CredentialRejected`'s own canned message instead of
-      showing the raw code as the whole explanation. An empty/non-string
-      detail falls back to a `CredentialExpired` naming no reason rather than
-      an empty `CredentialRejected` message.
+      showing the raw code as the whole explanation.
     """
     detail = _detail_of(body)
     if detail == MISSING_AUTH_HEADER_DETAIL:
