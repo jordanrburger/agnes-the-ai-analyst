@@ -1283,7 +1283,7 @@ def _requested_facets(
     from app.services.improvement_waiting import one_count_on
 
     if not one_count_on():
-        return ProposalFacets(actions=tuple(action or ())[:1])
+        return ProposalFacets(actions=tuple(action or ())[-1:])
     return ProposalFacets(
         actions=tuple(action or ()), domain_ids=tuple(domain_id or ()), check_kinds=tuple(check or ())
     )
