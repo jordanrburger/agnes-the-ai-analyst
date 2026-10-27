@@ -2,7 +2,7 @@ import { humanize, isObj } from './present'
 
 export interface ApprovalText {
   who: string
-  verb: string
+  title: string
   exact: string
 }
 
@@ -25,11 +25,18 @@ export function describeApproval(value: unknown): ApprovalText | null {
     .filter((part) => part && part !== 'none')
   if (parts.length === 0) return null
   const groups = parts.map((part) => part.split(/\s+or\s+/i).map(approver))
-  return {
-    who: groups.map((group) => group.join(', or hands it to ')).join(' and '),
-    verb: groups.length > 1 ? 'approve' : 'approves',
-    exact: parts.join(' and '),
-  }
+  const who = groups.map((group) => group.join(', or hands it to ')).join(' and ')
+  const escalates = groups.some((group) => group.length > 1)
+  const title = escalates
+    ? groups
+        .map((group) =>
+          group.length > 1
+            ? `${group[0]} approves, or hands it to ${group.slice(1).join(' or ')}`
+            : `${group[0]} approves`,
+        )
+        .join('; ')
+    : `${who} ${groups.length > 1 ? 'approve' : 'approves'}`
+  return { who, title, exact: parts.join(' and ') }
 }
 
 const REFERENCE = /\$([A-Za-z_][A-Za-z0-9_]*)((?:\.[A-Za-z0-9_-]+|\[\d+\])*)/g

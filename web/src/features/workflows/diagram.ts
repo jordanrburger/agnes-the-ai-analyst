@@ -241,7 +241,7 @@ export function diagramModel(definition: Definition): DiagramModel {
               tone: 'person',
               glyph: 'approval',
               kindLabel: 'Approval',
-              title: `${approval.who} ${approval.verb}`,
+              title: approval.title,
               detail: `before ${clip(title, 32)}`,
               parent,
               openable: true,

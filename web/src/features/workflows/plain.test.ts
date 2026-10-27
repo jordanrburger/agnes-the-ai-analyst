@@ -14,13 +14,19 @@ describe('describeApproval', () => {
     expect(who('agent($bindings.reviewer) or person($bindings.owner)')).toBe(
       'Reviewer agent, or hands it to Owner',
     )
+    expect(describeApproval('agent($bindings.reviewer) or person($bindings.owner)')?.title).toBe(
+      'Reviewer agent approves, or hands it to Owner',
+    )
     const both = describeApproval(['agent($bindings.reviewer)', 'person($bindings.owner)'])
-    expect(both).toMatchObject({ who: 'Reviewer agent and Owner', verb: 'approve' })
+    expect(both).toMatchObject({
+      who: 'Reviewer agent and Owner',
+      title: 'Reviewer agent and Owner approve',
+    })
   })
 
   it('keeps the raw policy for the tooltip and says nothing for none', () => {
     expect(describeApproval('person($bindings.owner)')).toMatchObject({
-      verb: 'approves',
+      title: 'Owner approves',
       exact: 'person($bindings.owner)',
     })
     expect(describeApproval('none')).toBeNull()
