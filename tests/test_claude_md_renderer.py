@@ -845,10 +845,11 @@ class TestGraphSection:
 
 class TestWorkflowOffer:
     def test_offer_follows_the_agent_workflows_switch(self, conn, monkeypatch):
+        user = _admin_user(conn)
         monkeypatch.setattr("app.switches.switch_value", lambda name: name == "agent_workflows")
-        on = render_claude_md(conn, user=_admin_user(conn), server_url="https://example.com")
+        on = render_claude_md(conn, user=user, server_url="https://example.com")
         monkeypatch.setattr("app.switches.switch_value", lambda name: False)
-        off = render_claude_md(conn, user=_admin_user(conn), server_url="https://example.com")
+        off = render_claude_md(conn, user=user, server_url="https://example.com")
         assert "Shall I make this a" in on
         assert "workflow-designer" in on
         assert "workflow-designer" not in off
