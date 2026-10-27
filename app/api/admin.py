@@ -6947,6 +6947,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "default. Off: every workflow surface answers 404. Read on every request."
             ),
         },
+        "keboola_exact_decimals": {
+            "kind": "bool",
+            "default": _flag_default("features", "keboola_exact_decimals", False),
+            "hint": (
+                "Exact Keboola decimals: NUMBER, NUMERIC and DECIMAL columns with a declared precision "
+                "and scale are stored as exact decimals instead of floating-point numbers, for tables "
+                "that are fully re-extracted each sync. OFF by default. Changing it re-extracts each "
+                "Keboola table once. Read on every extraction."
+            ),
+        },
         "desktop_app_download": {
             "kind": "bool",
             "default": _flag_default("features", "desktop_app_download", False),
@@ -7121,6 +7131,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Knowledge and collection search return only results that match the query and show "
                 "each hit's own score. OFF by default: every candidate is returned and each source "
                 "is rescaled to 0 to 1. Takes effect on the next search."
+            ),
+        },
+        "memory_decision_effects": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_decision_effects", False),
+            "hint": (
+                "Memory review shows what each decision will do (who it reaches, what it retires, "
+                "whether checks are skipped) and records what happened (who retired an item and why, "
+                "what a proposal produced). OFF by default. Takes effect on the next page load."
             ),
         },
         "mcp_passthrough_cap": {

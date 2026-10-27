@@ -109,10 +109,21 @@ relying on it.
     "OTEL_LOG_USER_PROMPTS": "1",
     "OTEL_LOG_ASSISTANT_RESPONSES": "1",
     "OTEL_LOG_TOOL_DETAILS": "1",
-    "OTEL_LOG_TOOL_CONTENT": "1"
+    "OTEL_LOG_TOOL_CONTENT": "1",
+    "OTEL_EXPORTER_OTLP_TIMEOUT": "25000",
+    "CLAUDE_CODE_OTEL_SHUTDOWN_TIMEOUT_MS": "10000"
   }
 }
 ```
+
+The last two lines keep batches from being dropped:
+
+- **`OTEL_EXPORTER_OTLP_TIMEOUT`.** By default the exporter gives each batch 10 s and retries a busy answer only
+  when the retry fits into what is left of that time. At 25 s up to five retries fit. Do not set it above
+  30000: that is the batch processor's own export limit (`OTEL_BLRP_EXPORT_TIMEOUT`, `OTEL_BSP_EXPORT_TIMEOUT`).
+- **`CLAUDE_CODE_OTEL_SHUTDOWN_TIMEOUT_MS`.** By default Claude Code waits 2 s for the last batches when it exits,
+  and drops what is not sent by then. That cuts the end off short sessions and `claude -p` runs. The wait
+  only lasts that long when the server is slow or unreachable.
 
 This file is the same on every machine, so it carries no per-person line.
 Attribution to a person comes from `OTEL_RESOURCE_ATTRIBUTES`, which is

@@ -8916,6 +8916,7 @@ surface; the page is `/settings/notifications`.
 - /api/memory/open-questions/{question_id}
 - /api/memory/open-questions/{question_id}/answer
 - /api/memory/open-questions/{question_id}/dismissal
+- /api/memory/reach
 - /api/memory/open-questions/{question_id}/domain
 - /api/memory/open-questions/{question_id}/split
 - /api/memory/overview
@@ -9219,6 +9220,24 @@ the person who retired it. A retired
 item answers `409 target_not_active` on a second retire (which still closes a retire proposal left open), and an unknown one
 `404 item_not_found`. Every one of these routes is
 Postgres-only: the typed `501` on the DuckDB app-state backend.
+
+While the `memory_decision_effects` switch is on, decisions state their effect
+and leave a record. Every memory proposal (list and detail) carries `effects`:
+`{retires: [{id, title, active}], reason, result: {item_id, revision}, moved_to_memory, moved_to}`
+(`retires` names the items an approval retires, with `id` and `title` null for an
+item in a domain the reader cannot see; `reason` is a retire proposal's reason;
+`result` is the item and revision an applied proposal produced; `moved_to_memory`
+marks a semantic-layer finding an admin moved to memory, and `moved_to` names the
+memory proposal for an admin). A retired item's detail carries `retirement`,
+`{retired_by_name, note, proposal_id}`: who retired it, the retire note or the
+retire proposal's reason, and the proposal whose approval retired it when the
+reader may open it. `GET /api/memory/reach` (`scope`, default `all`, and
+repeated `domain_id`; admins, or a curator of every domain asked about) answers
+`{shared_with, reaches_almost_no_one}` for a scope and domains before they are
+approved, the same `shared_with` proposals and items carry;
+`reaches_almost_no_one` is true when the scope's group cannot read the domains.
+It answers `404` while the switch is off, when `effects` and `retirement` are
+`null`. The retire `note` is kept on the item either way.
 
 Source gaps found in conversations are kept apart from it as
 `target_kind=source_gap`: the improvement agent writes every proposal it draws
@@ -10437,7 +10456,12 @@ Spoken calls to an agent from the browser or by phone (design
 default behind the `voice_calls` switch; needs `agent_profiles` and the
 Postgres app-state backend (`501 requires_postgres_backend` on DuckDB). With
 the switch on but no Gemini key in the vault (or, for phone calls, no Twilio
-credentials), calls are refused with `503 voice_not_configured`. A call and
+credentials), calls are refused with `503 voice_not_configured`. With the
+switch off, `GET`/`PUT /api/v1/agents/{agent_id}/voice-settings`,
+and `GET /api/v1/agents/{agent_id}/instruction-artifact` answer
+`404 {"kind": "voice_calls_disabled"}` and no Agent Extension is allocated. A
+call already in progress when the switch goes off keeps running, and
+`GET /api/v1/voice/calls/current` still returns it to the caller. A call and
 its transcript are private to the caller; after it ends the caller gets a chat
 session with the transcript (its id, a UUID derived from the call id, is the
 call's `chat_session_id`) and, from the `voice-call-post`

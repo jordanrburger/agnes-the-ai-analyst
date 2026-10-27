@@ -1,7 +1,7 @@
 """agents.runtime: where an agent's unattended runs execute, sandbox or tools
 
-Revision ID: 0407_agents_runtime
-Revises: 0406_workflow_budget_checked_at
+Revision ID: 0408_agents_runtime
+Revises: 0407_memory_item_retired_by
 Create Date: 2026-10-26
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0407_agents_runtime"
-down_revision: str | Sequence[str] | None = "0406_workflow_budget_checked_at"
+revision: str = "0408_agents_runtime"
+down_revision: str | Sequence[str] | None = "0407_memory_item_retired_by"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

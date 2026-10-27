@@ -6,7 +6,7 @@ import {
 } from '@tanstack/react-router'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChartTile, KpiTiles } from './KpiCharts'
 
 describe('KpiTiles', () => {
@@ -69,6 +69,64 @@ describe('KpiTiles', () => {
 })
 
 describe('ChartTile', () => {
+  it.each(['bar', 'line', 'area'] as const)(
+    'TEAG-585: populated %s charts identify their metric and period at each keyboard stop',
+    async (kind) => {
+      const bounds = vi
+        .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+        .mockReturnValue(new DOMRect(0, 0, 800, 240))
+      try {
+        render(
+          <>
+            <ChartTile
+              title="Daily sessions"
+              label="Daily sessions in October"
+              kind={kind}
+              data={[
+                { day: 'Oct 1', sessions: 3 },
+                { day: 'Oct 2', sessions: 7 },
+              ]}
+              xKey="day"
+              series={[{ dataKey: 'sessions', name: 'Sessions' }]}
+              empty="No sessions."
+            />
+            <ChartTile
+              title="Daily prompts in October"
+              kind={kind}
+              data={[
+                { day: 'Oct 1', prompts: 11 },
+                { day: 'Oct 2', prompts: 23 },
+              ]}
+              xKey="day"
+              series={[{ dataKey: 'prompts', name: 'Prompts' }]}
+              empty="No prompts."
+            />
+          </>,
+        )
+        const charts = await screen.findAllByRole('application')
+        expect(charts).toHaveLength(2)
+        const sessions = screen.getByRole('table', { name: 'Daily sessions in October' })
+        expect(within(sessions).getByRole('row', { name: 'Oct 1 3' })).toBeInTheDocument()
+        expect(within(sessions).getByRole('row', { name: 'Oct 2 7' })).toBeInTheDocument()
+        const prompts = screen.getByRole('table', { name: 'Daily prompts in October' })
+        expect(within(prompts).getByRole('row', { name: 'Oct 1 11' })).toBeInTheDocument()
+        expect(within(prompts).getByRole('row', { name: 'Oct 2 23' })).toBeInTheDocument()
+        for (const chart of charts) {
+          expect(chart).toHaveAccessibleDescription(/\S/)
+        }
+        const user = userEvent.setup()
+        await user.tab()
+        expect(charts[0]).toHaveFocus()
+        expect.soft(charts[0]).toHaveAccessibleName(/sessions.*October/i)
+        await user.tab()
+        expect(charts[1]).toHaveFocus()
+        expect.soft(charts[1]).toHaveAccessibleName(/prompts.*October/i)
+      } finally {
+        bounds.mockRestore()
+      }
+    },
+  )
+
   it('shows the empty message instead of a chart when there is no data', () => {
     render(
       <ChartTile
