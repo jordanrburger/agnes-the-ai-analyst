@@ -41,6 +41,7 @@ ARM_NAMES = {
 A2_TOP_K = 10
 RELAY_BACKOFF_S = (30, 60, 0)
 TIERS_FILE = Path(__file__).with_name("tiers.yaml")
+SUPERSEDED = "superseded"
 _write_lock = threading.Lock()
 _session_tokens: dict[str, str] = {}
 
@@ -141,6 +142,20 @@ def _item_dir(settings: Settings, arm: str, item: Item) -> Path:
     return directory
 
 
+def _supersede(directory: Path, names: tuple[str, ...]) -> None:
+    present = [name for name in names if (directory / name).exists()]
+    if not present:
+        return
+    kept = directory / SUPERSEDED / uuid.uuid4().hex
+    kept.mkdir(parents=True)
+    for name in present:
+        (directory / name).rename(kept / name)
+
+
+def spend_records(directory: Path) -> list[Path]:
+    return [directory, *sorted((directory / SUPERSEDED).glob("*"))]
+
+
 def _e2e_questions(settings: Settings, item: Item) -> list[Question]:
     limit = int(settings.tier_config.get("e2e_questions_per_item", {}).get(item.dataset, 0))
     return [q for q in item.questions if not q.abstention][:limit]
@@ -192,7 +207,7 @@ def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, 
     if (directory / "notebook.json").exists() and not _e2e_missing(settings, arm, item):
         return
     directory.mkdir(parents=True, exist_ok=True)
-    (directory / "ingest.jsonl").unlink(missing_ok=True)
+    _supersede(directory, ("ingest.jsonl",))
     (directory / "failed.json").unlink(missing_ok=True)
     ingest_id = uuid.uuid4().hex
     agnes.reset_notebook(user.agent_id)
@@ -315,8 +330,8 @@ def _ingest_captured(settings: Settings, admin: agnes.Admin, user: agnes.BenchUs
     if (directory / "notebook.json").exists() and not _e2e_missing(settings, CAPTURE_ARM, item):
         return
     directory.mkdir(parents=True, exist_ok=True)
-    for name in ("ingest.jsonl", "failed.json", "capture.json"):
-        (directory / name).unlink(missing_ok=True)
+    _supersede(directory, ("ingest.jsonl", "capture.json"))
+    (directory / "failed.json").unlink(missing_ok=True)
     ingest_id = uuid.uuid4().hex
     agnes.require_capture(user)
     agnes.reset_notebook(user.agent_id)

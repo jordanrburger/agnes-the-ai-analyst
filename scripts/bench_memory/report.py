@@ -25,6 +25,7 @@ from scripts.bench_memory.run import (
     current_for,
     latest,
     read_jsonl,
+    spend_records,
     verdict_key,
 )
 
@@ -347,9 +348,9 @@ def measured_spend(settings: Settings, items: list[Item]) -> dict[str, float]:
     instance = 0.0
     for arm in NOTEBOOK_ARMS:
         for item in items:
-            directory = _item_dir(settings, arm, item)
-            instance += sum(r["cost"]["cost_usd"] for r in read_jsonl(directory / "ingest.jsonl"))
-            instance += _capture(directory).get("cost_usd", 0.0)
+            for records in spend_records(_item_dir(settings, arm, item)):
+                instance += sum(r["cost"]["cost_usd"] for r in read_jsonl(records / "ingest.jsonl"))
+                instance += _capture(records).get("cost_usd", 0.0)
     instance += sum(
         (r.get("cost") or {}).get("cost_usd", 0.0)
         for arm in E2E_ARMS

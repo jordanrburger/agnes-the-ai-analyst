@@ -148,7 +148,9 @@ notebook id, so a re-ingest of B2 makes them stale.
 
 A failed end-to-end question costs a whole B2 ingest on resume. The question cannot be asked again on its own,
 because the item's B2 conversations are archived as soon as its bench user starts the next item, so the resume
-replays and captures the item again, with a new notebook id, and asks all its questions again.
+replays and captures the item again, with a new notebook id, and asks all its questions again. The records it
+replaces move to the item's `superseded/` folder, so the measured spend and `--max-usd` still count what they cost
+(B1 re-ingests the same way).
 
 ```bash
 .venv/bin/python -m scripts.bench_memory all --tier regression-locomo --arms a2,b2,b2e2e
