@@ -565,6 +565,10 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
                     }
                 )
 
+    if applied:
+        from app.services.admin_queue_notify import request_refresh
+
+        request_refresh()
     if rejected:
         logger.warning(
             "support change push: %d change(s) rejected: %s",

@@ -241,6 +241,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="admin_queue_skips_linked_reports",
+        purpose="rollout",
+        issue=5736,
+        introduced="2026-10-27",
+        config_keys=("features", "admin_queue_skips_linked_reports"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An issue report that reached the support tracker no longer waits in the admins' Needs you: it gets "
+            "no admin item, an item already open for it is marked handled with 'Sent to the support tracker', "
+            "and the /admin count leaves it out. Clearing its tracker link while it is open brings it back as "
+            "new, which is also how a report with a stale link returns. It stays listed on /admin/issues. Off: "
+            "every report that is not resolved waits for the admins, as before."
+        ),
+    ),
+    Switch(
         name="issue_reply_follow_up",
         purpose="rollout",
         issue=5629,

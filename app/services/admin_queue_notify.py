@@ -321,6 +321,7 @@ _OUTCOMES: dict[str, dict[str, Callable[[str | None], str]]] = {
     },
     "issue_reports": {
         "resolved": lambda actor: _by("Resolved", actor),
+        "linked": lambda actor: "Sent to the support tracker",
     },
     "semantic_findings": {
         "applied": lambda actor: _by("Approved", actor),
@@ -528,11 +529,16 @@ def _run_queue(
     recipient_ids: list[str],
     last: int,
     rolled_out: bool,
-) -> int:
+    recheck: Callable[[], dict[str, Any]],
+) -> int | str:
     waiting_ids = items.waiting_ids(queue_key)
     if resolved is None and waiting_ids:
-        _reset_queue(inbox, state, queue_key)
-        return 0
+        resolved = recheck().get(queue_key)
+        if resolved is None:
+            _reset_queue(inbox, state, queue_key)
+            return 0
+        if resolved.failed:
+            return "unchecked"
     event_key = queue_event_key(queue_key)
     if not waiting_ids:
         inbox.resolve(event_key, "Queue cleared")
@@ -637,7 +643,12 @@ def run_admin_queue_notifications(payload: dict | None = None) -> dict[str, Any]
         items = admin_queue_items_repo()
         previous = state.counts()
         rolled_out = set(state.cutoffs())
-        waiting = {r.key: r for r in resolve_waiting_decisions()}
+
+        def decisions() -> dict[str, Any]:
+            return {r.key: r for r in resolve_waiting_decisions()}
+
+        waiting = decisions()
+        rechecked = functools.cache(decisions)
         report: dict[str, Any] = {}
         for queue_key in _decision_queue_keys():
             resolved = waiting.get(queue_key)
@@ -654,6 +665,7 @@ def run_admin_queue_notifications(payload: dict | None = None) -> dict[str, Any]
                     recipient_ids,
                     previous.get(queue_key, 0),
                     queue_key in rolled_out,
+                    rechecked,
                 )
             except Exception:
                 logger.exception("admin-queue-notifications: queue %s could not be updated", queue_key)

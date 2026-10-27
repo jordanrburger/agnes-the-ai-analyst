@@ -1893,6 +1893,7 @@ async def resolve_issue(
 
 
 @router.post("/api/admin/issues/{issue_id}/unlink-external")
+@refreshes_admin_queue
 async def unlink_external(
     issue_id: str,
     body: IssueUnlinkExternal,
