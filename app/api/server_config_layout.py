@@ -2080,6 +2080,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets people write, validate and list workflows: processes in a declarative language stored as "
         "Artifacts. Needs Artifacts. Off by default.",
     },
+    "features.workflow_shared_agents": {
+        "label": "Other people's agents in workflows",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets a person lend an agent to approve steps of a workflow, and lets a workflow's owner use "
+        "agents shared with them. Needs Agentic workflows. Off by default.",
+    },
     "features.desktop_app_download": {
         "label": "macOS app download",
         "area": "look",

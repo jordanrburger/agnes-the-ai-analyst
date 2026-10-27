@@ -2337,6 +2337,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="workflow_shared_agents",
+        purpose="rollout",
+        issue=5670,
+        introduced="2026-10-27",
+        config_keys=("features", "workflow_shared_agents"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Other people's agents in workflows: a person can lend one of their agents to approve named "
+            "steps of one workflow, by their own consent, and a workflow's owner can run steps with an "
+            "agent that someone shared with them. Needs agent_workflows. Off by default. Off: a workflow "
+            "that uses another person's agent is not ready and its steps and approvals stop. Read on "
+            "every call."
+        ),
+    ),
+    Switch(
         name="keboola_exact_decimals",
         purpose="rollout",
         issue=5723,

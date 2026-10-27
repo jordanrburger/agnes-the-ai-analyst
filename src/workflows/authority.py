@@ -8,7 +8,7 @@ from typing import Any
 from src.workflows import consents as consent_rules
 from src.workflows import contracts as contract_registry
 from src.workflows import definition_view as view
-from src.workflows import rights
+from src.workflows import rights, shared_agents
 
 logger = logging.getLogger(__name__)
 
@@ -295,10 +295,16 @@ def _check_agent(
     if snapshot is None or step is None or snapshot.get("slug") != op.agent_slug or step.slug != op.agent_slug:
         gate.refuse("agent_not_activated", f"agent {op.agent_slug} was not activated for step {op.step}")
         return {}
-    result, agent = rights.agent_rights(owner, op.agent_slug)
+    agent_owner = str(snapshot.get("agent_owner_user_id") or owner)
+    result, agent = rights.agent_rights(agent_owner, op.agent_slug)
     if not result.ok or agent is None:
         gate.refuse(result.code, result.message)
         return {}
+    if agent_owner != owner:
+        gap = shared_agents.shared_agent_problem(owner, agent)
+        if gap:
+            gate.refuse("agent_not_shared", gap)
+            return {}
     if agent["id"] != snapshot.get("agent_id") or rights.agent_digest(agent) != snapshot.get("agent_digest"):
         gate.refuse(
             "agent_changed",
@@ -488,8 +494,30 @@ def claim_check(conn: Any, inv: Any) -> None:
                 or agent["deleted_at"] is not None
                 or str(agent["status"] or "draft") != "ready"
                 or paused is not None
-                or agent["owner_user_id"] != head["owner_user_id"]
+                or agent["owner_user_id"] != (snap.get("agent_owner_user_id") or head["owner_user_id"])
                 or agent["slug"] != snap.get("slug")
                 or rights.agent_digest(dict(agent)) != snap["agent_digest"]
             ):
                 raise AuthorityRevoked(f"agent {snap.get('slug')} changed, was paused or is gone")
+            if snap.get("agent_owner_user_id") and snap["agent_owner_user_id"] != head["owner_user_id"]:
+                if not shared_agents.enabled() or not _agent_shared_in(conn, snap["agent_id"], head["owner_user_id"]):
+                    raise AuthorityRevoked(f"agent {snap.get('slug')} is no longer shared with the workflow's owner")
+
+
+def _agent_shared_in(conn: Any, agent_id: str, user_id: str) -> bool:
+    from sqlalchemy import text
+
+    from src.grant_scopes import EVERYONE
+    from src.service_accounts import HUMAN_KIND
+
+    return bool(
+        conn.execute(
+            text(
+                "SELECT EXISTS (SELECT 1 FROM resource_grants g JOIN user_group_members m ON m.group_id = g.group_id "
+                "WHERE g.resource_type = 'agent' AND g.resource_id = :a AND m.user_id = :u) "
+                "OR EXISTS (SELECT 1 FROM resource_grants g WHERE g.resource_type = 'agent' AND g.resource_id = :a "
+                "AND g.scope = :everyone AND EXISTS (SELECT 1 FROM users x WHERE x.id = :u AND x.kind = :human))"
+            ),
+            {"a": agent_id, "u": user_id, "everyone": EVERYONE, "human": HUMAN_KIND},
+        ).scalar()
+    )

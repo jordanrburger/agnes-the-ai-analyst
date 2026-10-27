@@ -6936,6 +6936,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "default. Off: every workflow surface answers 404. Read on every request."
             ),
         },
+        "workflow_shared_agents": {
+            "kind": "bool",
+            "default": _flag_default("features", "workflow_shared_agents", False),
+            "hint": (
+                "Other people's agents in workflows: a person can lend an agent to approve named steps of "
+                "one workflow, and a workflow's owner can run steps with an agent shared with them. Needs "
+                "agent_workflows. OFF by default. Off: such workflows are not ready and their steps and "
+                "approvals stop. Read on every call."
+            ),
+        },
         "keboola_exact_decimals": {
             "kind": "bool",
             "default": _flag_default("features", "keboola_exact_decimals", False),

@@ -22,6 +22,7 @@ from src.workflows.engine.executors import (
     StepWaiting,
     registry,
 )
+from src.workflows.shared_agents import shared_agent_problem
 
 logger = logging.getLogger(__name__)
 
@@ -232,8 +233,13 @@ class AgentStepExecutor:
         agent = agents_repo().get_by_id(str(snapshot["agent_id"]))
         if agent is None or agent.get("deleted_at") is not None:
             return StepBlocked("the step's agent no longer exists")
-        if str(agent.get("owner_user_id")) != str(ctx.owner_user_id):
-            return StepBlocked("the step's agent no longer belongs to the workflow's owner")
+        agent_owner = str(snapshot.get("agent_owner_user_id") or ctx.owner_user_id)
+        if str(agent.get("owner_user_id")) != agent_owner:
+            return StepBlocked("the step's agent no longer belongs to the person who owned it at activation")
+        if agent_owner != str(ctx.owner_user_id):
+            problem = shared_agent_problem(ctx.owner_user_id, agent)
+            if problem:
+                return StepBlocked(f"the step's agent cannot run: {problem}")
         block = agent_run_block(agent, ctx.owner_user_id)
         if block:
             return StepBlocked(f"the step's agent cannot run: {block}")

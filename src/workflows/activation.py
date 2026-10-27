@@ -96,6 +96,7 @@ def activate(
         execution_snapshot=_json_safe(report.execution_snapshot),
         acknowledgements=_json_safe(acknowledgements),
     )
+    _tell_agent_owners(activation, user_id, artifact_id)
     logger.info(
         "workflow activated artifact=%s version=%s activation=%s epoch=%s",
         artifact_id,
@@ -104,6 +105,28 @@ def activate(
         activation["authority_epoch"],
     )
     return activation
+
+
+def _tell_agent_owners(activation: dict[str, Any], activator: str, artifact_id: str) -> None:
+    from src.workflows.notify import deliver
+
+    snapshot = (activation.get("execution_snapshot") or {}).get("agents") or {}
+    for step, entry in snapshot.items():
+        owner = entry.get("agent_owner_user_id")
+        if not owner or owner == activator:
+            continue
+        deliver(
+            owner,
+            {
+                "kind": "workflow_shared_agent",
+                "title": "Your agent is used in a workflow",
+                "body": f"Agent {entry.get('slug')} runs step {step} of a workflow whose owner you shared it with",
+                "event_key": f"workflow-shared-agent:{activation['id']}:{entry.get('agent_id')}:{step}",
+                "url": f"/artifacts/{artifact_id}",
+                "target_type": "artifact",
+                "target_id": artifact_id,
+            },
+        )
 
 
 def deactivate(*, user_id: str, artifact_id: str) -> dict[str, Any]:

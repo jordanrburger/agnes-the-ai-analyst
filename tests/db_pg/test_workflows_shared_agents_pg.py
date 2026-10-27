@@ -122,11 +122,13 @@ def test_a_lent_approver_is_ready_only_with_the_switch_the_agent_and_a_live_cons
 
 def test_the_lenders_grant_is_refused_when_it_is_not_theirs_not_asked_or_switched_off(world, shared):  # noqa: F811
     aid = _save_raw(world, _lent_definition())
-    _lender_agent()
 
+    with pytest.raises(cons.ConsentConnectionUnavailable):
+        _lend(aid)
+    _lender_agent()
     with pytest.raises(cons.ConsentInvalid):
         _lend(aid, operations=["approve:other"])
-    with pytest.raises(cons.ConsentInvalid):
+    with pytest.raises(cons.ConsentNotRequested):
         _lend(aid, connection="agent:linear-reviewer")
     with pytest.raises(cons.ConsentNotRequested):
         _lend(aid, person_user_id=STRANGER)
