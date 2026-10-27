@@ -491,3 +491,36 @@ def test_reply_sources_are_the_recipients_of_the_referenced_send(email_on):
         {"kind": "email_reply", "value": "p@example.com"},
         {"kind": "email_reply", "value": "o@example.com"},
     ]
+
+
+def test_an_agent_step_may_carry_its_own_dollar_bound_and_a_bad_one_is_refused():
+    raw = _base()
+    raw["do"][1]["assess"]["budget"] = {"usd": 1.5, "minutes": 5}
+    assert _codes(raw) == []
+    raw["do"][1]["assess"]["budget"] = {"usd": 0}
+    assert "schema" in _codes(raw)
+
+
+def test_a_default_beside_switch_says_it_is_a_list_item():
+    raw = _base()
+    raw["do"][3]["route"]["default"] = "end"
+    messages = [i.message for i in validate_definition(raw).errors]
+    assert any("- default:" in m and "inside the switch list" in m for m in messages)
+
+
+def test_readiness_is_red_when_a_step_bound_cannot_fit_the_run_budget():
+    from src.workflows import readiness
+
+    raw = _base()
+    raw["budget"] = {"usd": 2}
+    agents = {"linear-reviewer": {"agent_id": "a1", "digest": "d", "profile": {}}}
+    run = readiness._Run("art", None)
+    readiness._step_budget_checks(run, raw, agents)
+    reds = [c for c in run.checks if c.code == "step_budget_exceeds_run"]
+    assert reds and "assess" in reds[0].message and "5" in reds[0].message and "2" in reds[0].message
+
+    raw["do"][0]["read"]["budget"] = {"usd": 1}
+    raw["do"][1]["assess"]["budget"] = {"usd": 1}
+    run = readiness._Run("art", None)
+    readiness._step_budget_checks(run, raw, agents)
+    assert run.checks == []

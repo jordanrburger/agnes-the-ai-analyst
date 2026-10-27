@@ -254,6 +254,7 @@ def _evaluate(
     _binding_checks(run, definition, owner, borrowed)
     _data_read_checks(run, report, definition, owner)
     agents = _agent_checks(run, report, definition, owner)
+    _step_budget_checks(run, definition, agents)
     _sandbox_checks(run, definition)
     connection_sources = _connection_checks(run, definition, owner)
     consent_pins = _consent_checks(run, report, definition, owner, connection_sources)
@@ -302,6 +303,44 @@ def _budget_check(run: _Run, definition: dict[str, Any]) -> None:
         run.red("budget_cap_missing", "the workflow has no dollar cap: add budget.usd", path="budget")
     else:
         run.ok("budget_cap", f"the run is capped at {cap} USD", path="budget")
+
+
+def _step_budget_checks(run: _Run, definition: dict[str, Any], agents: dict[str, dict[str, Any]]) -> None:
+    from decimal import Decimal, InvalidOperation
+
+    from app.agent_execution_policy import get_execution_policy
+    from src.workflows.agent_steps import DEFAULT_BOUND_USD
+    from src.workflows.profiles import compose_step_profile
+
+    raw_cap = (definition.get("budget") or {}).get("usd")
+    if raw_cap is None:
+        return
+    try:
+        cap = Decimal(str(raw_cap))
+        ceiling = Decimal(str(get_execution_policy().run_budget_usd_ceiling))
+    except (InvalidOperation, ValueError):
+        return
+    for step_name, body in view.iter_steps(definition.get("do") or []):
+        if not isinstance(body, dict) or "agent" not in body:
+            continue
+        agent = next((a for a in view.agent_steps(definition) if a.name == step_name), None)
+        data = agents.get(agent.slug) if agent else None
+        if data is None:
+            continue
+        profile = compose_step_profile(data["profile"], body.get("profile")) or {}
+        candidates = []
+        for value in (profile.get("run_budget_usd"), (body.get("budget") or {}).get("usd")):
+            if value is not None:
+                candidates.append(Decimal(str(value)))
+        bound = min([*candidates, ceiling]) if candidates else min(DEFAULT_BOUND_USD, ceiling)
+        if bound > cap:
+            run.red(
+                "step_budget_exceeds_run",
+                f"step {step_name} is bounded at {bound} USD but the workflow budget.usd is {cap} USD, so the step "
+                f"could not start: raise budget.usd or set a lower budget.usd on the step",
+                path=f"do.{step_name}.budget",
+                subject=step_name,
+            )
 
 
 def _borrowed_connections(definition: dict[str, Any]) -> set[tuple[str, str]]:
@@ -672,11 +711,12 @@ def _email_checks(
             run.red("mail_insecure", "the mail relay needs a login but TLS is off; no email is sent without TLS")
         from src.workflows import reply_mailbox as routing
 
-        problem = routing.routing_problem()
-        if problem:
-            run.red("replies_template_invalid", problem)
-        else:
-            run.ok("replies_template_set", "every email carries a reply address that the reply mailbox can search")
+        if si.REPLIES_CONTRACT not in used:
+            problem = routing.routing_problem()
+            if problem:
+                run.red("replies_template_invalid", problem)
+            else:
+                run.ok("replies_template_set", "every email carries a reply address that the reply mailbox can search")
     disclosure = getattr(validated, "disclosure", None) or {"acknowledgements_required": [], "blocked": []}
     email = si.sender_email(definition)
     user = rights.user_by_email(email) if email else None
