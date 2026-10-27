@@ -57716,6 +57716,8 @@ export interface components {
             error?: string | null;
             /** Group */
             group: string;
+            /** Row Verdict */
+            row_verdict?: ("all_rows" | "no_rows" | "some_rows") | null;
             /** Rows Visible */
             rows_visible?: number | null;
         };
@@ -57732,10 +57734,19 @@ export interface components {
              * @default []
              */
             job_ids: string[];
+            /** Sample Column */
+            sample_column?: string | null;
+            /**
+             * Sample Days
+             * @default []
+             */
+            sample_days: string[];
             /** Sample Method */
-            sample_method?: string | null;
+            sample_method?: ("tablesample" | "limit" | "partition_days") | null;
             /** Sample Percent */
             sample_percent?: number | null;
+            /** Sample Skipped Reason */
+            sample_skipped_reason?: ("identity_only_policy" | "sampling_unsupported" | "no_partitioned_window" | "window_too_expensive" | "window_failed") | null;
         };
         /** PolicyPreviewColumn */
         PolicyPreviewColumn: {
@@ -57831,6 +57842,8 @@ export interface components {
             /** Mapping Warning */
             mapping_warning?: string | null;
             native_execution?: components["schemas"]["PolicyNativeExecution"] | null;
+            /** Row Verdict */
+            row_verdict?: ("all_rows" | "no_rows" | "some_rows") | null;
             /** Rows Total */
             rows_total?: number | null;
             /** Rows Visible */

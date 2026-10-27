@@ -277,6 +277,18 @@ def bq_query_parameters_from_policy_params(params: dict) -> list:
     return query_parameters
 
 
+def bq_date_array_parameter(name: str, days: list) -> Any:
+    from google.cloud import bigquery
+
+    return bigquery.ArrayQueryParameter(name, "DATE", list(days))
+
+
+def bq_timestamp_parameter(name: str, value: Any) -> Any:
+    from google.cloud import bigquery
+
+    return bigquery.ScalarQueryParameter(name, "TIMESTAMP", value)
+
+
 _ROW_PARAMETER_SCALAR_TYPES = {
     "STRING": "STRING",
     "BYTES": "BYTES",
