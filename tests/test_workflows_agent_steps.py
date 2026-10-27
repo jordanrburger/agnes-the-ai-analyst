@@ -1193,3 +1193,55 @@ def test_a_write_dispatch_in_a_step_session_is_recorded_as_a_refusal(monkeypatch
     with pytest.raises(action_dispatch.DispatchRefused):
         action_dispatch.prepare_guard(authority, {"tool_id": "linear_create_comment"}, {}, {}, lambda *a: None)
     assert noted == [("chat1", "execution_retired", "linear_create_comment")]
+
+
+def test_the_shared_grant_gate_records_a_mutating_refusal_and_a_revoked_step(sessions, state, monkeypatch, noted):
+    sessions["chat1"] = _session()
+    authority = _authority()
+    tool = {"tool_id": "linear_create_comment", "mutating": True}
+
+    def mutating_refused(t, a, include_mutating=True):
+        raise mcp_policy.MutatingNotAllowed("no mutating grant")
+
+    monkeypatch.setattr(mcp_policy, "_run_access_gates", mutating_refused)
+    with pytest.raises(mcp_policy.MutatingNotAllowed):
+        mcp_policy._enforce_access_gates(tool, authority)
+    assert noted == [("chat1", "MutatingNotAllowed", "linear_create_comment")]
+
+    noted.clear()
+    state["run_state"] = "paused"
+    state["workflow_paused"] = True
+    sessions["chat1"] = _session()
+    monkeypatch.setattr(mcp_policy, "agent_tool_policy", lambda agent_id: {"linear_issues": {}})
+    with pytest.raises(mcp_policy.ToolNotInActionPolicy):
+        mcp_policy.enforce_agent_tool_policy({"tool_id": "linear_issues", "mutating": False}, authority)
+    assert noted and noted[0][0] == "chat1" and noted[0][1] == agent_claims.CLAIM_PAUSED
+
+
+def test_the_shared_sign_in_gate_records_a_refusal(monkeypatch, noted):
+    def refused(tool, source, authority):
+        raise mcp_policy.ReaderSignInRequired("Linear")
+
+    monkeypatch.setattr(mcp_policy, "_plan_personal_sign_in", refused)
+    with pytest.raises(mcp_policy.ReaderSignInRequired):
+        mcp_policy.enforce_personal_sign_in({"tool_id": "t9"}, {"id": "s"}, _authority())
+    assert noted == [("chat1", "ReaderSignInRequired", "t9")]
+
+
+def test_the_broker_records_a_paused_agent_and_a_scope_mismatch_for_a_step(sessions, state, monkeypatch, noted):
+    from app.api import broker
+
+    monkeypatch.setattr(broker, "note_step_refusal", lambda sid, code, tool=None: noted.append((sid, code, tool)))
+    row = {"session_id": "chat1", "scope": "main"}
+    monkeypatch.setattr(broker, "ticket_repo", lambda: types.SimpleNamespace(resolve=lambda token: dict(row)))
+    monkeypatch.setattr("app.auth.run_identity.agent_is_paused", lambda agent_id: True)
+    monkeypatch.setattr("app.auth.run_identity.session_run_is_yielded", lambda sid: False)
+    monkeypatch.setattr("app.chat.channel_turns.gate_broker_ticket", lambda r: None)
+    sessions["chat1"] = _session()
+    request = types.SimpleNamespace(headers={"authorization": "Bearer t"})
+    with pytest.raises(HTTPException):
+        broker.require_broker_ticket(request)
+    monkeypatch.setattr(broker, "audit_repo", lambda: types.SimpleNamespace(log=lambda **kw: None))
+    with pytest.raises(HTTPException):
+        broker._require_scope(row, "mcp")
+    assert [code for _, code, _ in noted] == ["agent_paused", "ticket_scope_mismatch"]
