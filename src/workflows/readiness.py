@@ -254,7 +254,7 @@ def _evaluate(
     _binding_checks(run, definition, owner, borrowed)
     _data_read_checks(run, report, definition, owner)
     agents = _agent_checks(run, report, definition, owner)
-    _step_budget_checks(run, definition, agents, 
+    _step_budget_checks(run, definition, agents)
     _sandbox_checks(run, definition)
     connection_sources = _connection_checks(run, definition, owner)
     consent_pins = _consent_checks(run, report, definition, owner, connection_sources)
