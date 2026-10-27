@@ -1927,7 +1927,7 @@ def test_batch_resume_treats_a_29_day_old_entry_as_expired_without_a_network_cal
 
 
 def test_batch_cost_uses_the_batch_price_multiplier(pg_env):
-    from src.llm_pricing import cost_usd
+    from src.llm_pricing import aggregate_cost_usd
 
     _seed_collection()
     _seed_connection()
@@ -1943,7 +1943,7 @@ def test_batch_cost_uses_the_batch_price_multiplier(pg_env):
     api = FakeBatchesAPI({"cf_1": ("succeeded", _stream(node))}, usage={"input_tokens": 2000, "output_tokens": 300})
     report = _run_batch(FakeBatchClient(api))
 
-    expected = cost_usd(model=report["model"], input_tokens=2000, output_tokens=300, batch=True)
+    expected = aggregate_cost_usd(model=report["model"], input_tokens=2000, output_tokens=300, batch=True)
     assert report["facts_usage"]["estimated_cost_usd"] == round(expected, 4)
     assert report["facts_usage"]["input_tokens"] == 2000
     assert report["facts_usage"]["output_tokens"] == 300

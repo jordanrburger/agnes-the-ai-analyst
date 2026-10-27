@@ -118,7 +118,7 @@ from app.services.journey import mark_journey_by_email
 from src.agent_runs import COMPLETION_UNVERIFIED, COMPLETIONS, completion_verified, summarize_answer
 from src.artifacts import action_dispatch
 from src.audit_helpers import log_safe
-from src.llm_pricing import cost_usd
+from src.llm_pricing import aggregate_cost_usd
 from src.observability import otel as _otel
 from src.product_events import emit as product_events
 from src.product_events.schema import client_kind_for_surface
@@ -2229,7 +2229,7 @@ class ChatManager:
                     "cache_creation_tokens": int(frame.get("cache_creation_tokens") or 0),
                 }
                 cost = round(
-                    cost_usd(
+                    aggregate_cost_usd(
                         model=frame.get("model"),
                         input_tokens=usage["input_tokens"],
                         output_tokens=usage["output_tokens"],
@@ -12148,7 +12148,7 @@ def daily_spend_usd(repo: ChatRepository, sender: str) -> float:
     # ChatManager._record_daily_tokens), priced here at the plain input rate
     # rather than 1.25x: the counter keeps one in-bucket, so the small
     # under-price is stated rather than hidden.
-    return cost_usd(
+    return aggregate_cost_usd(
         model=None,
         input_tokens=tokens_in,
         output_tokens=tokens_out,

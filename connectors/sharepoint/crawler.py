@@ -7093,7 +7093,7 @@ def _detector_usage(detector: Any) -> Dict[str, Any]:
     ``{}`` means "no tokens were spent" — the regex tier, or no anonymize
     scope in the run — which the UI keeps distinct from a computed $0.00.
     When tokens WERE spent, ``estimated_cost_usd`` is priced through
-    ``src.llm_pricing.cost_usd`` — the one place a token count becomes USD
+    ``src.llm_pricing`` — the one place a token count becomes USD
     (mirroring ``connectors.sharepoint.facts_extraction._Report.render``'s
     own pricing of its stage, the same field name and rounding). Never
     raises: usage is observability, not a gate."""
@@ -7107,10 +7107,10 @@ def _detector_usage(detector: Any) -> Dict[str, Any]:
     model = getattr(llm, "model", None)
     if model:
         out["model"] = str(model)
-        from src.llm_pricing import cost_usd
+        from src.llm_pricing import aggregate_cost_usd
 
         out["estimated_cost_usd"] = round(
-            cost_usd(
+            aggregate_cost_usd(
                 model=str(model),
                 input_tokens=int(usage.get("input_tokens") or 0),
                 output_tokens=int(usage.get("output_tokens") or 0),

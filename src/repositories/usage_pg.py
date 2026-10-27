@@ -43,7 +43,7 @@ from src.repositories.usage import (
     _token_group_rows,
     _top_skill_row,
 )
-from src.repositories.usage_turns_pg import TURN_DAY_AGGREGATES
+from src.repositories.usage_turns_pg import _TOKEN_COLUMNS, TURN_DAY_AGGREGATES
 from src.session_telemetry.folder import folder_counts
 
 logger = logging.getLogger(__name__)
@@ -121,6 +121,11 @@ _TOKENS_SUM = (
     "COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0) "
     "+ COALESCE(cache_read_tokens, 0) + COALESCE(cache_creation_tokens, 0)"
 )
+
+
+def _long_prompt_counts(values: Sequence) -> dict[str, int]:
+    return {key: int(value or 0) for key, value in zip(_TOKEN_COLUMNS, values, strict=True)}
+
 
 #: The export's SIGNATURE: an exported web-chat session is named after the
 #: id its own turns carry (`app/chat/session_export.py`), so basename ==
@@ -402,7 +407,11 @@ class UsagePgRepository:
                 r.input_tokens,
                 r.output_tokens,
                 r.cache_read_tokens,
-                r.cache_creation_tokens
+                r.cache_creation_tokens,
+                r.long_prompt_input_tokens,
+                r.long_prompt_output_tokens,
+                r.long_prompt_cache_read_tokens,
+                r.long_prompt_cache_creation_tokens
             FROM windowed w
             JOIN usage_turn_days r ON r.session_file = w.turn_key AND (r.user_id IS NULL OR r.user_id = w.user_id)
             UNION ALL
@@ -415,7 +424,11 @@ class UsagePgRepository:
                 t.input_tokens,
                 t.output_tokens,
                 t.cache_read_tokens,
-                t.cache_creation_tokens
+                t.cache_creation_tokens,
+                t.long_prompt_input_tokens,
+                t.long_prompt_output_tokens,
+                t.long_prompt_cache_read_tokens,
+                t.long_prompt_cache_creation_tokens
             FROM windowed w
             CROSS JOIN LATERAL (
                 SELECT model, {TURN_DAY_AGGREGATES}
@@ -474,7 +487,11 @@ class UsagePgRepository:
                 d.input_tokens,
                 d.output_tokens,
                 d.cache_read_tokens,
-                d.cache_creation_tokens
+                d.cache_creation_tokens,
+                d.long_prompt_input_tokens,
+                d.long_prompt_output_tokens,
+                d.long_prompt_cache_read_tokens,
+                d.long_prompt_cache_creation_tokens
             FROM turn_days d
             JOIN summaries s ON s.session = d.session AND s.has_turns
             WHERE d.day >= CAST(:since_day AS DATE) AND d.day <= CAST(:today AS DATE)
@@ -489,7 +506,11 @@ class UsagePgRepository:
                 CASE WHEN d.priced THEN s.input_tokens ELSE 0 END,
                 CASE WHEN d.priced THEN s.output_tokens ELSE 0 END,
                 CASE WHEN d.priced THEN s.cache_read_tokens ELSE 0 END,
-                CASE WHEN d.priced THEN s.cache_creation_tokens ELSE 0 END
+                CASE WHEN d.priced THEN s.cache_creation_tokens ELSE 0 END,
+                0,
+                0,
+                0,
+                0
             FROM summaries s
             CROSS JOIN LATERAL (
                 SELECT CAST(g AS DATE) AS day, CAST(g AS DATE) = s.start_day AND s.in_window AS priced
@@ -1320,7 +1341,11 @@ class UsagePgRepository:
                        SUM(COALESCE(input_tokens, 0)) AS i,
                        SUM(COALESCE(output_tokens, 0)) AS o,
                        SUM(COALESCE(cache_read_tokens, 0)) AS cr,
-                       SUM(COALESCE(cache_creation_tokens, 0)) AS cc
+                       SUM(COALESCE(cache_creation_tokens, 0)) AS cc,
+                       SUM(CASE WHEN long_prompt THEN input_tokens ELSE 0 END) AS li,
+                       SUM(CASE WHEN long_prompt THEN output_tokens ELSE 0 END) AS lo,
+                       SUM(CASE WHEN long_prompt THEN cache_read_tokens ELSE 0 END) AS lcr,
+                       SUM(CASE WHEN long_prompt THEN cache_creation_tokens ELSE 0 END) AS lcc
                 FROM usage_turns
                 WHERE session_file IN (SELECT turn_key FROM s)
                 GROUP BY session_file, model
@@ -1346,14 +1371,14 @@ class UsagePgRepository:
             ),
             g AS (
                 SELECT s.session_file, s.bucket, t.model, 'per_model' AS basis,
-                       t.i, t.o, t.cr, t.cc
+                       t.i, t.o, t.cr, t.cc, t.li, t.lo, t.lcr, t.lcc
                 FROM ok
                 JOIN s ON s.session_file = ok.session_file
                 JOIN t ON t.turn_key = ok.turn_key
                 WHERE t.i + t.o + t.cr + t.cc > 0
                 UNION ALL
                 SELECT s.session_file, s.bucket, s.primary_model, 'primary_model' AS basis,
-                       s.i, s.o, s.cr, s.cc
+                       s.i, s.o, s.cr, s.cc, 0, 0, 0, 0
                 FROM s
                 WHERE s.session_file NOT IN (SELECT session_file FROM ok)
             )"""
@@ -1374,7 +1399,8 @@ class UsagePgRepository:
                     f"""{cte}
                         SELECT bucket, model, basis,
                                SUM(i), SUM(o), SUM(cr), SUM(cc),
-                               COUNT(DISTINCT CASE WHEN i + o + cr + cc > 0 THEN session_file END)
+                               COUNT(DISTINCT CASE WHEN i + o + cr + cc > 0 THEN session_file END),
+                               SUM(li), SUM(lo), SUM(lcr), SUM(lcc)
                         FROM g
                         GROUP BY bucket, model, basis
                         ORDER BY bucket, model, basis"""
@@ -1391,6 +1417,7 @@ class UsagePgRepository:
                 "cache_read_tokens": int(r[5] or 0),
                 "cache_creation_tokens": int(r[6] or 0),
                 "measured_sessions": int(r[7] or 0),
+                "long_prompt": _long_prompt_counts(r[8:12]),
             }
             for r in rows
         ]
@@ -1425,7 +1452,7 @@ class UsagePgRepository:
             rows = conn.execute(
                 sa.text(
                     f"""{cte}
-                        SELECT session_file, model, i, o, cr, cc
+                        SELECT session_file, model, i, o, cr, cc, li, lo, lcr, lcc
                         FROM g
                         WHERE basis = 'per_model'
                         ORDER BY session_file, i + o + cr + cc DESC, model"""
@@ -1441,6 +1468,7 @@ class UsagePgRepository:
                     "output_tokens": int(r[3] or 0),
                     "cache_read_tokens": int(r[4] or 0),
                     "cache_creation_tokens": int(r[5] or 0),
+                    "long_prompt": _long_prompt_counts(r[6:10]),
                 }
             )
         return out

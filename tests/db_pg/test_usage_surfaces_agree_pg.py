@@ -31,7 +31,7 @@ from uuid import uuid4
 
 import pytest
 
-from src.llm_pricing import cost_usd
+from src.llm_pricing import aggregate_cost_usd
 from src.repositories import usage_repo, usage_turns_repo
 
 ANALYST_ID = "analyst1"
@@ -50,7 +50,7 @@ OTHER_TOKENS = {"input": 1000, "output": 2000, "cache_read": 3000, "cache_creati
 
 EXPECTED = {k: CLI_TOKENS[k] + CHAT_TOKENS[k] for k in CLI_TOKENS}
 EXPECTED_TOTAL = sum(EXPECTED.values())
-EXPECTED_COST = cost_usd(
+EXPECTED_COST = aggregate_cost_usd(
     model=MODEL,
     input_tokens=EXPECTED["input"],
     output_tokens=EXPECTED["output"],
