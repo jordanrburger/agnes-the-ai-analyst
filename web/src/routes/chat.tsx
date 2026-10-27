@@ -10,6 +10,7 @@ const KEYS: readonly (keyof ChatSearch)[] = [
   'session',
   'agent',
   'artifact',
+  'data_app',
   'ask',
   'v',
   'comment',
@@ -41,8 +42,10 @@ export const Route = createFileRoute('/chat')({
 
 function ChatRoute() {
   const { api, bootstrap, embedded } = Route.useRouteContext()
+  const framed = embedded === true || bootstrap.framed === true
   const search = Route.useSearch()
   const { session, agent, preview, channel, channel_thread: thread } = search
+  const paneAgent = framed && agent ? { agent } : {}
   const navigate = Route.useNavigate()
   const { user, instance } = bootstrap
   const onThreadChange = useCallback(
@@ -76,7 +79,7 @@ function ChatRoute() {
       branded={instance.has_logo ?? false}
       landingPreview={preview ?? null}
       viewer={{ name: user.name ?? undefined, email: user.email ?? undefined }}
-      embeddedAgent={embedded === true ? (agent ?? null) : null}
+      embeddedAgent={framed ? (agent ?? null) : null}
       agentConversations={bootstrap.agent_conversations === true}
       link={search}
       readerOrigin={bootstrap.artifacts?.origin ?? ''}
@@ -85,9 +88,10 @@ function ChatRoute() {
       admin={user.is_admin}
       userMemory={bootstrap.user_memory}
       mediaUpload={bootstrap.chat_media_upload}
+      pinToHome={bootstrap.chat_pin_to_home === true}
       voice={bootstrap.voice}
-      onCreated={(id) => void navigate({ search: { session: id }, replace: true })}
-      onOpen={(id) => void navigate({ search: { session: id } })}
+      onCreated={(id) => void navigate({ search: { session: id, ...paneAgent }, replace: true })}
+      onOpen={(id) => void navigate({ search: { session: id, ...paneAgent } })}
       onClearLink={() => void navigate({ search: {}, replace: true })}
       onClearQuestion={() =>
         void navigate({ search: (prev) => withoutKeys(prev, ['q']), replace: true })
@@ -95,7 +99,7 @@ function ChatRoute() {
       onClearAgent={() =>
         void navigate({ search: (prev) => withoutKeys(prev, ['agent', 'q']), replace: true })
       }
-      onNewChat={() => void navigate({ search: {} })}
+      onNewChat={() => void navigate({ search: { ...paneAgent } })}
     />
   )
 }

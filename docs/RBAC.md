@@ -679,6 +679,15 @@ authors all admit one without membership in `Admin`. A super admin can remove
 any non-listed super admin, whatever the membership source; only listed
 addresses are the operator's lock.
 
+Anyone may find out who the super admins are, so a person refused with
+`super_admin_required` knows whom to ask: `GET /api/me/super-admins` and
+`agnes super-admins` return each super admin's name and email and nothing else
+(no membership source), and say `mode: off` while the mode is off. They are
+open to every signed-in person with their own session or personal access
+token; an agent, a service account or a chat or MCP credential is refused. The
+`super_admin_required` refusals on the artifact routes carry a `hint` that
+points there.
+
 ### The two rights
 
 `transcript_access` and `audit_log_access` are `ResourceType` values (family

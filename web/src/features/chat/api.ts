@@ -44,6 +44,7 @@ const PickerAgentSchema = z.object({
   name: z.string().nullish(),
   slug: z.string().nullish(),
   role: z.string().nullish(),
+  greeting: z.string().nullish(),
   status: z.string().nullish(),
   is_default: z.boolean().nullish(),
   mine: z.boolean().nullish(),
@@ -173,6 +174,17 @@ export const chatApi = (api: ApiClient) => {
             memory_off: false,
             profile: 'artifact-discuss',
             profile_context: ask ? { artifact_id: artifact, ask: true } : { artifact_id: artifact },
+          },
+        }),
+      ),
+    createDataAppDiscuss: (slug: string): Promise<CreatedSession> =>
+      call(
+        api.POST('/api/chat/sessions', {
+          body: {
+            surface: 'web',
+            memory_off: false,
+            profile: 'data-app-discuss',
+            profile_context: { data_app_slug: slug },
           },
         }),
       ),

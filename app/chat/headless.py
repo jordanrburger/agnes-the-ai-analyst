@@ -275,6 +275,7 @@ async def run_one_shot(
     memory_off: bool = False,
     on_session_created: Callable[[str], None] | None = None,
     response_format: dict[str, Any] | None = None,
+    profile_context_json: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Create a FRESH session, send ``prompt``, and wait up to
     ``timeout_s`` seconds for the turn to complete.
@@ -332,6 +333,7 @@ async def run_one_shot(
         profile=profile,
         origin=origin,
         **({"memory_off": True} if memory_off else {}),
+        **({"profile_context_json": profile_context_json} if profile_context_json is not None else {}),
     )
     chat_id = session.id
     if on_session_created is not None:

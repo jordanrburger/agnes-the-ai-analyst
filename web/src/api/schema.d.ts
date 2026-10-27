@@ -13455,8 +13455,9 @@ export interface paths {
          *
          *     ``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a
          *     Commenter/Editor role or instance-wide visibility, not owned), ``all``
-         *     (both — the default), ``instance`` (every artifact; admins only, ``403``
-         *     otherwise). ``q`` searches title, owner name/email, the caller's own
+         *     (both — the default), ``instance`` (every artifact; admins only, or super
+         *     admins while super admin mode is on: ``403 super_admin_required`` for a
+         *     Content admin, ``403 admin_required`` for anyone else). ``q`` searches title, owner name/email, the caller's own
          *     tags, the head version's summary and keywords and the text of the head
          *     document, ranked by relevance unless ``sort`` says otherwise (each row
          *     then carries ``search_snippet``); ``tag`` filters to one
@@ -23177,6 +23178,32 @@ export interface paths {
          *     index — see ``src/db.py::_v94_to_v95`` for why).
          */
         get: operations["get_tokens_api_me_stats_tokens_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/super-admins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Super Admins
+         * @description Who the super admins are, so a person refused with ``super_admin_required`` knows whom to ask.
+         *
+         *     Each super admin's name and email and nothing else: the addresses listed in
+         *     ``access.super_admins`` and the active members of the Super Admin group.
+         *     ``mode`` is ``off`` with an empty list while super admin mode is off. Open
+         *     to any signed-in person with their own session or personal access token;
+         *     an agent, a service account or a chat or MCP credential gets ``403``.
+         */
+        get: operations["get_super_admins_api_me_super_admins_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -42905,6 +42932,13 @@ export interface components {
             /** Source Scope Id */
             source_scope_id: string;
         };
+        /** ConflictItemOut */
+        ConflictItemOut: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string | null;
+        };
         /** ConnectionAccessStatus */
         ConnectionAccessStatus: {
             /** Connection Id */
@@ -54194,6 +54228,11 @@ export interface components {
             check_wait?: components["schemas"]["MemoryCheckWaitOut"] | null;
             /** Conflict Item Ids */
             conflict_item_ids: string[];
+            /**
+             * Conflict Items
+             * @description For a `resolve_conflict` proposal, the items involved: its target first, then the items it retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other action, and while the `improvement_five_tabs` switch is off.
+             */
+            conflict_items?: components["schemas"]["ConflictItemOut"][];
             /** Created At */
             created_at: string | null;
             /** Decided At */
@@ -54339,6 +54378,11 @@ export interface components {
             check_wait?: components["schemas"]["MemoryCheckWaitOut"] | null;
             /** Conflict Item Ids */
             conflict_item_ids: string[];
+            /**
+             * Conflict Items
+             * @description For a `resolve_conflict` proposal, the items involved: its target first, then the items it retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other action, and while the `improvement_five_tabs` switch is off.
+             */
+            conflict_items?: components["schemas"]["ConflictItemOut"][];
             /** Created At */
             created_at: string | null;
             /** Decided At */
@@ -62712,9 +62756,9 @@ export interface components {
         SessionSubject: {
             /**
              * Kind
-             * @constant
+             * @enum {string}
              */
-            kind: "artifact";
+            kind: "artifact" | "data_app";
             /** Suggested Questions */
             suggested_questions?: string[];
             /** Title */
@@ -65100,6 +65144,23 @@ export interface components {
             suggestion_token?: string | null;
             /** Summary */
             summary?: string | null;
+        };
+        /** SuperAdminContact */
+        SuperAdminContact: {
+            /** Email */
+            email: string;
+            /** Name */
+            name?: string | null;
+        };
+        /** SuperAdminContactsResponse */
+        SuperAdminContactsResponse: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "on" | "off";
+            /** Super Admins */
+            super_admins: components["schemas"]["SuperAdminContact"][];
         };
         /** SuperAdminResponse */
         SuperAdminResponse: {
@@ -69319,6 +69380,8 @@ export interface components {
         };
         /** WorkflowShow */
         WorkflowShow: {
+            /** Active Activation Id */
+            active_activation_id?: string | null;
             /** Active Authority Epoch */
             active_authority_epoch?: number | null;
             /** Active Version */
@@ -117391,6 +117454,51 @@ export interface operations {
             };
         };
     };
+    get_super_admins_api_me_super_admins_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuperAdminContactsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_my_telemetry_api_me_telemetry_get: {
         parameters: {
             query?: never;
@@ -136906,6 +137014,8 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                /** @description Only this workflow's approvals. */
+                artifact_id?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -137970,6 +138080,8 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                /** @description A run id: only runs older than it. */
+                before?: string | null;
             };
             header?: {
                 authorization?: string | null;

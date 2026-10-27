@@ -7044,6 +7044,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "agnes update."
             ),
         },
+        "improvement_five_tabs": {
+            "kind": "bool",
+            "default": _flag_default("features", "improvement_five_tabs", False),
+            "hint": (
+                "Show Improvement in five tabs: Conflicts becomes a view of Review and Loop "
+                "health and Impact become one Health & impact page. OFF by default: the seven tabs."
+            ),
+        },
         "agnes_private_everywhere": {
             "kind": "bool",
             "default": _flag_default("features", "agnes_private_everywhere", False),
@@ -7095,6 +7103,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "A reply on an issue report whose support ticket was closed opens a follow-up ticket "
                 "instead of being refused. OFF by default. Turn it on only once the support intake "
                 "answers op rebind. Takes effect on the next reply."
+            ),
+        },
+        "review_status_column": {
+            "kind": "bool",
+            "default": _flag_default("features", "review_status_column", False),
+            "hint": (
+                "The Review list shows one Status per proposal, worked out for the person viewing, and lists "
+                "what they can decide now first. OFF by default: separate Check and Next step columns, newest "
+                "first. Takes effect on the next page load."
             ),
         },
         "knowledge_search_relevance_floor": {

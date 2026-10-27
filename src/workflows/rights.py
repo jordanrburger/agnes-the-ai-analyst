@@ -38,14 +38,20 @@ def norm_connection(name: str) -> str:
     return str(name).strip().casefold()
 
 
-def find_connection(name: str) -> dict[str, Any] | None:
+def resolve_connection(value: str) -> dict[str, Any] | None:
     from src.repositories import mcp_sources_repo
 
-    wanted = norm_connection(name)
-    for row in mcp_sources_repo().list_all():
-        if norm_connection(row.get("name") or "") == wanted:
-            return row
-    return None
+    repo = mcp_sources_repo()
+    found = repo.get(value) or repo.get_by_name(value)
+    if found is not None:
+        return found
+    wanted = norm_connection(value)
+    folded = [row for row in repo.list_all() if norm_connection(row.get("name") or "") == wanted]
+    return folded[0] if len(folded) == 1 else None
+
+
+def find_connection(name: str) -> dict[str, Any] | None:
+    return resolve_connection(name)
 
 
 def connection_rights(user_id: str, connection: str) -> RightsResult:
@@ -142,6 +148,18 @@ def agent_rights(owner_user_id: str, slug: str) -> tuple[RightsResult, dict[str,
     return _OK, agent
 
 
+def _instruction_source(agent: dict[str, Any]) -> dict[str, Any] | None:
+    from src.voice.instructions import InstructionsUnavailable, bound_artifact_id, resolve_agent_instructions
+
+    if bound_artifact_id(agent) is None:
+        return None
+    try:
+        resolved = resolve_agent_instructions(agent)
+    except InstructionsUnavailable as exc:
+        return {"unavailable": exc.code}
+    return {"artifact_id": resolved.artifact_id, "version": resolved.version, "sha256": resolved.sha256}
+
+
 def agent_digest(agent: dict[str, Any]) -> str:
     keys = (
         "system_prompt",
@@ -155,5 +173,8 @@ def agent_digest(agent: dict[str, Any]) -> str:
         "connections_mode",
     )
     fields = {k: agent.get(k) for k in keys}
+    source = _instruction_source(agent)
+    if source is not None:
+        fields["instructions"] = source
     payload = json.dumps(fields, sort_keys=True, separators=(",", ":"), default=str)
     return "sha256:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()

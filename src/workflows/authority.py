@@ -300,7 +300,10 @@ def _check_agent(
         gate.refuse(result.code, result.message)
         return {}
     if agent["id"] != snapshot.get("agent_id") or rights.agent_digest(agent) != snapshot.get("agent_digest"):
-        gate.refuse("agent_changed", f"agent {op.agent_slug} was edited since the workflow was activated")
+        gate.refuse(
+            "agent_changed",
+            f"agent {op.agent_slug} or its instructions were edited since the workflow was activated; reactivate it",
+        )
         return {}
     current = compose_step_profile(load_effective_profile(agent["id"]), step.profile)
     limits, problems = intersect_profiles(snapshot.get("profile"), current)
