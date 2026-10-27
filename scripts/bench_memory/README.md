@@ -138,12 +138,17 @@ scripts/bench_memory/stack.sh reset
 ```
 
 `b2e2e` measures notes plus the shipped search the way a person meets them (#4847 AC-1). `b1e2e` understates the
-search: B1 replays each session as one turn of 1,900–6,500 characters, and the search returns only the first 1,500
-characters of a turn (`app/api/me_conversations.py`). B2's conversations hold one owner line per turn, so a matching
-turn comes back whole. Once an item's capture is drained and its notebook frozen, each of the tier's
-`e2e_questions_per_item.locomo` questions is asked in a new web chat of the same bench user, while that item's B2
-conversations are still live, and each question's chat is archived once it is answered. Rows carry the B2
+search: B1 replays each session as one turn of 1,400–6,700 characters across LoCoMo, and the search returns only the
+first 1,500 characters of a turn (`app/api/me_conversations.py`). Each B2 turn is one owner line, with the partner
+lines since the owner's previous line quoted above it; across all ten LoCoMo conversations no B2 turn is longer than
+843 characters, so a matching turn comes back whole. Once an item's capture is drained and its notebook frozen, each
+of the tier's `e2e_questions_per_item.locomo` questions is asked in a new web chat of the same bench user, while that
+item's B2 conversations are still live, and each question's chat is archived once it is answered. Rows carry the B2
 notebook id, so a re-ingest of B2 makes them stale.
+
+A failed end-to-end question costs a whole B2 ingest on resume. The question cannot be asked again on its own,
+because the item's B2 conversations are archived as soon as its bench user starts the next item, so the resume
+replays and captures the item again, with a new notebook id, and asks all its questions again.
 
 ```bash
 .venv/bin/python -m scripts.bench_memory all --tier regression-locomo --arms a2,b2,b2e2e
@@ -167,7 +172,8 @@ notebook id, so a re-ingest of B2 makes them stale.
     earlier conversations, and each question's own chat is archived once it is answered, so a search finds only
     the item's relayed sessions. Each answer row lists the tools its turn called (`tools`), so the report can
     count the answers that searched.
-  - **`b2e2e` is the same over B2:** the automatic notes and the item's B2 conversations, one owner line per turn.
+  - **`b2e2e` is the same over B2:** the automatic notes and the item's B2 conversations, at most 843 characters a
+    turn, so no hit is shortened.
     The report counts its answers that searched separately from `b1e2e`'s.
   - **A2 is not the shipped search.** A2 is the bench's own BM25 (`retrieval.py`): same formula, `k1`, `b` and
     `\w+` tokenization, but it ranks every turn of one item with the speaker's name prepended and an exact

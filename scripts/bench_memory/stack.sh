@@ -28,14 +28,23 @@ wait_http() {
   return 1
 }
 
+owned_here() {
+  local name="$1" target="$2" want="$3" cmd="$4" source owner
+  docker ps -a --format '{{.Names}}' | grep -qx "$name" || return 0
+  source=$(docker inspect "$name" \
+    --format "{{range .Mounts}}{{if eq .Destination \"$target\"}}{{.Source}}{{end}}{{end}}")
+  [ "$source" = "$want" ] && return 0
+  owner="${source%/.bench-runs/instance/pg.secret}"
+  owner="${owner%/.bench-runs/ui-engine}"
+  echo "$name belongs to another checkout (${owner:-unknown: it has no $target mount}); run $cmd from there" >&2
+  return 1
+}
+
 require_own_stack() {
-  docker ps -a --format '{{.Names}}' | grep -qx agnes-bench-pg || return 0
-  local owner
-  owner=$(docker inspect agnes-bench-pg \
-    --format '{{range .Mounts}}{{if eq .Destination "/run/bench/pg.secret"}}{{.Source}}{{end}}{{end}}')
-  [ "$owner" = "$STATE/pg.secret" ] && return 0
-  echo "agnes-bench-pg belongs to another checkout (${owner%/.bench-runs/instance/pg.secret}); run $1 from there" >&2
-  exit 1
+  owned_here agnes-bench-pg /run/bench/pg.secret "$STATE/pg.secret" "$1" \
+    && owned_here agnes-bench-gateway /src "$REPO" "$1" \
+    && owned_here agnes-bench-engine /ui "$REPO/.bench-runs/ui-engine" "$1" \
+    || exit 1
 }
 
 secrets() {

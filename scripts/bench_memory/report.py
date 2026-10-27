@@ -524,7 +524,7 @@ def markdown(result: dict[str, Any]) -> str:
         searched = (result.get("e2e_searched") or {}).get(arm)
         if searched and searched["answers"]:
             lines += [
-                f"{ARM_NAMES[arm]} answers that searched past chats: {searched['searched']} of {searched['answers']}."
+                f"{ARM_NAMES[arm]}, answers that searched past chats: {searched['searched']} of {searched['answers']}."
             ]
     spend = result.get("spend") or {}
     if spend:
