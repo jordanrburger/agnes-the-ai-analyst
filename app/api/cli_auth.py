@@ -348,7 +348,7 @@ def max_rescope_ancestors() -> int:
         return DEFAULT_MAX_RESCOPE_ANCESTORS
     try:
         limit = int(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return DEFAULT_MAX_RESCOPE_ANCESTORS
     return min(max(limit, 0), MAX_RESCOPE_ANCESTORS_CEILING)
 

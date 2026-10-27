@@ -2774,6 +2774,14 @@ FIELDS: dict[str, _Field] = {
         "control": "chips",
         "essential": 2,
     },
+    "auth.max_rescope_ancestors": {
+        "label": "Admin CLI token rescope limit",
+        "area": "access",
+        "group": "Sign-in",
+        "tier": "advanced",
+        "help": "How many times in a row (0-32) a token from `agnes init --as-admin` can be rescoped again "
+        "before the server refuses and the person has to sign in with `agnes auth login`. Default 8.",
+    },
     "auth.keboola.stack_url": {
         "label": "Keboola address for sign-in",
         "area": "access",
