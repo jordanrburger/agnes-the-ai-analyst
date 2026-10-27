@@ -107,6 +107,7 @@ export function renderAt(
     routes: [
       { path: '/workflows', spa: true },
       { path: '/workflows/{artifact_id}', spa: true },
+      { path: '/workflow-runs/{run_id}/settle', spa: true },
     ],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))

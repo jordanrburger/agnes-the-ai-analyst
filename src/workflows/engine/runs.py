@@ -215,8 +215,82 @@ def _summary(run: dict[str, Any]) -> dict[str, Any]:
 
 
 def inspect_run(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, Any]:
-    from app.artifacts.access import at_least
+    run = run_for(run_id)
+    try:
+        return _inspect_full(user=user, caller_user_id=caller_user_id, run_id=run_id)
+    except RunRefused:
+        reduced = _settle_view(user, caller_user_id, run)
+        if reduced is None:
+            if _was_settler(user, caller_user_id, run):
+                raise RunRefused("nothing_to_settle", "Nothing here needs your answer any more.", 403) from None
+            raise
+        return reduced
+
+
+def _was_settler(user: Any, caller_user_id: str, run: dict[str, Any]) -> bool:
+    from app.artifacts.access import PRINCIPAL_TYPES
     from src.repositories import workflow_engine_repo
+    from src.workflows.reconcile import role_for
+
+    if isinstance(user, PRINCIPAL_TYPES):
+        return False
+    engine = workflow_engine_repo()
+    artifacts = {r["id"]: r["artifact_id"] for r in engine.tree(run["root_run_id"])}
+    return any(
+        role_for(caller_user_id, artifacts[i["run_id"]], i) is not None
+        for i in engine.invocations_for_root(run["root_run_id"])
+        if i["state"] != "planned"
+    )
+
+
+def can_settle_any(user: Any, caller_user_id: str, run: dict[str, Any]) -> bool:
+    return _settle_view(user, caller_user_id, run) is not None or _was_settler(user, caller_user_id, run)
+
+
+def _settle_view(user: Any, caller_user_id: str, run: dict[str, Any]) -> dict[str, Any] | None:
+    from app.artifacts.access import PRINCIPAL_TYPES
+    from src.repositories import workflow_engine_repo
+    from src.workflows.reconcile import can_reconcile
+
+    if isinstance(user, PRINCIPAL_TYPES):
+        return None
+    engine = workflow_engine_repo()
+    root_id = run["root_run_id"]
+    tree = engine.tree(root_id)
+    artifacts = {r["id"]: r["artifact_id"] for r in tree}
+    mine = [
+        i
+        for i in engine.invocations_for_root(root_id)
+        if i["state"] == "outcome_unknown" and can_reconcile(caller_user_id, artifacts[i["run_id"]], i)
+    ]
+    if not mine:
+        return None
+    root = tree[0]
+    keys = ("id", "run_id", "contract_name", "effect", "state", "payload_hash", "destination_digest", "created_at")
+    return {
+        "reduced": True,
+        "run": _summary(root) | {"error": None, "initiator_user_id": None},
+        "runs": [],
+        "steps": [],
+        "invocations": [
+            {k: i.get(k) for k in keys}
+            | {
+                "attempts": [],
+                "receipts": [
+                    {k: r.get(k) for k in ("id", "state", "provider_ref", "recorded_at")} for r in i["receipts"]
+                ],
+                "can_reconcile": True,
+            }
+            for i in mine
+        ],
+        "paths": {},
+    }
+
+
+def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, Any]:
+    from app.artifacts.access import PRINCIPAL_TYPES, at_least
+    from src.repositories import workflow_engine_repo
+    from src.workflows.reconcile import can_reconcile
 
     run = run_for(run_id)
     authorize_run(user, run, caller_user_id)
@@ -229,7 +303,13 @@ def inspect_run(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, Any
         if not at_least(_level(user, artifact_id), "manage"):
             raise RunRefused("insufficient_level", "this run includes a workflow you may not open as an Editor", 403)
     steps = [s for s in snapshot["steps"] if s["run_id"] in seen]
-    invocations = [i for i in snapshot["invocations"] if i["run_id"] in seen]
+    artifacts = {r["id"]: r["artifact_id"] for r in tree}
+    is_person = not isinstance(user, PRINCIPAL_TYPES)
+    invocations = [
+        i | {"can_reconcile": is_person and can_reconcile(caller_user_id, artifacts[i["run_id"]], i)}
+        for i in snapshot["invocations"]
+        if i["run_id"] in seen
+    ]
     definitions = {}
     for tree_run in tree:
         row = (

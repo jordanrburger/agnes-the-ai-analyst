@@ -1,7 +1,7 @@
 """OTLP outcome ledger: per-minute counts of how the receiver answered, the tokens it refused and database lock waits
 
-Revision ID: 0409_otlp_outcome_ledger
-Revises: 0408_session_events_ref_idx
+Revision ID: 0410_otlp_outcome_ledger
+Revises: 0409_usage_turn_days_model
 Create Date: 2026-10-27
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0409_otlp_outcome_ledger"
-down_revision: str | Sequence[str] | None = "0408_session_events_ref_idx"
+revision: str = "0410_otlp_outcome_ledger"
+down_revision: str | Sequence[str] | None = "0409_usage_turn_days_model"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

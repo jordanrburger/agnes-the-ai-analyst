@@ -155,7 +155,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "session_extraction_state": ["session_file"],
     "usage_session_summary": ["session_file"],
     "usage_tool_daily": ["day", "tool_name", "source"],
-    "usage_turn_days": ["session_file", "user_id", "day"],
+    "usage_turn_days": ["session_file", "user_id", "day", "model"],
     "usage_marketplace_item_daily": ["day", "source", "type", "parent_plugin", "name"],
     "usage_marketplace_item_window": ["period_label", "source", "type", "parent_plugin", "name"],
     "marketplace_plugins": ["marketplace_id", "name"],

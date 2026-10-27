@@ -53,6 +53,7 @@ export interface RunInvocation {
   state: string
   attempts: RunAttempt[]
   receipts: RunReceipt[]
+  can_reconcile?: boolean
 }
 
 export interface RunPaths {
@@ -63,6 +64,9 @@ export interface RunPaths {
   seeded: string[]
   deduped: string[]
 }
+
+export type WorkflowReconcileOutcome = 'accepted' | 'not_sent'
+export type WorkflowReconcile = components['schemas']['ReconcileOut']
 
 export type WorkflowApproval = components['schemas']['ApprovalItem']
 export type WorkflowApprovalDecision =
