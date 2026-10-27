@@ -16,6 +16,7 @@ from src.workflows.locks import lock_root
 
 TERMINAL = ("rejected", "failed", "cancelled", "succeeded")
 OPEN_RUN_STATES = ("queued", "running", "waiting_for_approval", "blocked", "outcome_unknown")
+WATCHED_STATES = ("failed", "blocked", "outcome_unknown")
 
 
 def _rows(result: Any) -> list[dict[str, Any]]:
@@ -635,6 +636,17 @@ class WorkflowEnginePgRepository:
                     "terminal": list(TERMINAL),
                 },
             )
+            if result.rowcount and run_id == root_run_id and to_state in WATCHED_STATES:
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO workflow_watch_items (run_id, artifact_id, outcome) "
+                        "SELECT id, artifact_id, CAST(:outcome AS VARCHAR) FROM workflow_runs "
+                        "WHERE id = :id AND mode = 'live' "
+                        "ON CONFLICT (run_id) DO UPDATE SET outcome = EXCLUDED.outcome, handled_at = NULL, "
+                        "created_at = CURRENT_TIMESTAMP WHERE workflow_watch_items.outcome <> EXCLUDED.outcome"
+                    ),
+                    {"id": run_id, "outcome": to_state},
+                )
         return bool(result.rowcount)
 
     def ensure_step(

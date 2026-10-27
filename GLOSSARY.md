@@ -1328,7 +1328,7 @@ A person the owner names, optionally until a date, to look after the Workflow's 
 _Avoid_: Delegate, substitute, backup owner
 
 **Workflow Watcher**:
-A person's agent that explains failures of the Workflows they own or look after and proposes fixes as new Workflow Versions; it never activates or approves anything. _(not built yet)_
+A person's agent that explains failures of the Workflows they own or look after, pauses a Workflow after repeated failures by a plain counter, and proposes fixes as new Workflow Versions; it never activates or approves anything.
 _Avoid_: Monitor, supervisor
 
 **Nested Workflow**:

@@ -28,6 +28,7 @@ def upgrade() -> None:
         sa.Column("paused_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("paused_reason", sa.String(), nullable=True),
         sa.Column("schema_version", sa.Integer(), server_default=sa.text("1"), nullable=False),
+        sa.Column("failure_streak_reset_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column(
             "created_at", sa.DateTime(timezone=True), server_default=sa.text("CURRENT_TIMESTAMP"), nullable=False
         ),
@@ -526,9 +527,36 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["receipt_id"], ["workflow_receipts.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("receipt_id", "seq"),
     )
+    op.create_table(
+        "workflow_watch_items",
+        sa.Column("run_id", sa.String(), nullable=False),
+        sa.Column("artifact_id", sa.String(), nullable=False),
+        sa.Column("outcome", sa.String(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("CURRENT_TIMESTAMP"), nullable=False),
+        sa.Column("handled_at", sa.DateTime(timezone=True), nullable=True),
+        sa.CheckConstraint(
+            "outcome IN ('failed', 'blocked', 'outcome_unknown')", name="ck_workflow_watch_items_outcome"
+        ),
+        sa.ForeignKeyConstraint(["run_id"], ["workflow_runs.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["artifact_id"], ["workflows.artifact_id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("run_id"),
+    )
+    op.create_index("ix_workflow_watch_items_artifact", "workflow_watch_items", ["artifact_id"], unique=False)
+    op.create_index(
+        "ix_workflow_watch_items_open",
+        "workflow_watch_items",
+        ["created_at"],
+        unique=False,
+        postgresql_where=sa.text("handled_at IS NULL"),
+    )
 
 
 def downgrade() -> None:
+    op.drop_index(
+        "ix_workflow_watch_items_open", table_name="workflow_watch_items", postgresql_where=sa.text("handled_at IS NULL")
+    )
+    op.drop_index("ix_workflow_watch_items_artifact", table_name="workflow_watch_items")
+    op.drop_table("workflow_watch_items")
     op.drop_table("workflow_receipt_events")
     op.drop_index("ix_workflow_receipts_invocation", table_name="workflow_receipts")
     op.drop_table("workflow_receipts")

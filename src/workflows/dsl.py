@@ -234,6 +234,11 @@ def workflow_json_schema() -> dict[str, Any]:
                     "minutes": {"type": "integer", "minimum": 1},
                 },
             },
+            "watch": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {"max_failures": {"type": "integer", "minimum": 1, "maximum": 20}},
+            },
             "do": step_list,
             "tests": {
                 "type": "array",

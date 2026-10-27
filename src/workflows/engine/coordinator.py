@@ -413,6 +413,8 @@ class Coordinator:
             self.finalize_cancel(root_run_id)
             return TickResult(True, None, "cancelled")
         if result.kind in ("failed", "rejected"):
+            if result.kind == "failed" and applied:
+                self.count_failure(run["artifact_id"])
             return TickResult(True, None, result.kind)
         if result.finished:
             self.release_leftovers(root_run_id, confirmed=True)
@@ -421,6 +423,15 @@ class Coordinator:
             return TickResult(True, None, "outcome_unknown")
         wake = result.wake or self.after(S.POLL_HUMAN_SECONDS)
         return TickResult(False, wake, "blocked" if result.kind == "blocked" else "running")
+
+    @staticmethod
+    def count_failure(artifact_id: str) -> None:
+        from src.workflows import watcher
+
+        try:
+            watcher.check_streak(artifact_id)
+        except Exception:
+            logger.warning("the failure counter of workflow %s will be retried by the sweep", artifact_id, exc_info=True)
 
     def resolve_orphans(self, root_run_id: str) -> None:
         for attempt in self.engine.inflight_attempts(root_run_id):
