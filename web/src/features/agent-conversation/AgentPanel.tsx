@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { SidePanel } from '../../patterns'
+import { useAsideWidth } from '../../patterns/AsideWidth'
 import type { AgentSchedulesApi } from '../agent-schedules/api'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentRun, AgentsListApi } from '../agents-list/api'
@@ -52,6 +53,7 @@ export function AgentPanel({
   const recipient = isRecipient(agent)
   const ownRuns = useRunHistory(client, agent.slug ?? '', recipient)
   const [picked, setTab] = useState<PanelTab | null>(recipient ? null : 'runs')
+  const asideWidth = useAsideWidth()
   const tab: PanelTab =
     picked ??
     (agent.slug && ownRuns.isPending
@@ -86,7 +88,10 @@ export function AgentPanel({
       }}
       tabs={{
         value: tab,
-        onChange: (next) => setTab(next as PanelTab),
+        onChange: (next) => {
+          asideWidth?.collapse()
+          setTab(next as PanelTab)
+        },
         items: [
           { value: 'runs', label: 'Runs' },
           { value: 'files', label: 'Files' },

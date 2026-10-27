@@ -70,7 +70,7 @@ describe('RunDetail · panel width', () => {
   it('toggles the panel between normal and wide', async () => {
     const toggle = vi.fn()
     render(
-      <AsideWidthContext.Provider value={{ wide: false, toggle }}>
+      <AsideWidthContext.Provider value={{ wide: false, toggle, collapse: vi.fn() }}>
         <QueryClientProvider client={new QueryClient()}>
           <RunDetail
             run={failed({})}
@@ -86,6 +86,28 @@ describe('RunDetail · panel width', () => {
     )
     await userEvent.click(screen.getByRole('button', { name: 'Expand panel' }))
     expect(toggle).toHaveBeenCalledOnce()
+  })
+
+  it('gives the width back when the run view closes', () => {
+    const collapse = vi.fn()
+    const { unmount } = render(
+      <AsideWidthContext.Provider value={{ wide: true, toggle: vi.fn(), collapse }}>
+        <QueryClientProvider client={new QueryClient()}>
+          <RunDetail
+            run={failed({})}
+            schedule={SCHEDULE}
+            owner="Dana"
+            slug="pipeline-digest"
+            client={{} as AgentsListApi}
+            onBack={vi.fn()}
+            onRunAgain={vi.fn()}
+          />
+        </QueryClientProvider>
+      </AsideWidthContext.Provider>,
+    )
+    expect(collapse).not.toHaveBeenCalled()
+    unmount()
+    expect(collapse).toHaveBeenCalledOnce()
   })
 
   it('has no expand control outside a resizable panel', () => {

@@ -5,6 +5,7 @@ import {
   type PanelImperativeHandle,
 } from '@keboola/design'
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -63,9 +64,10 @@ export function SplitView({
   const asideRef = useRef<PanelImperativeHandle | null>(null)
   const [wide, setWide] = useState(false)
   const settled = useRef(false)
+  const asideShown = resizableAside && !!aside && !!pane && asideOpen
   useEffect(() => {
-    if (!asideOpen) setWide(false)
-  }, [asideOpen])
+    if (!asideShown) setWide(false)
+  }, [asideShown])
   useEffect(() => {
     if (!settled.current) {
       settled.current = true
@@ -73,7 +75,11 @@ export function SplitView({
     }
     asideRef.current?.resize(wide ? ASIDE_WIDE : ASIDE_DEFAULT)
   }, [wide])
-  const asideWidth = useMemo(() => ({ wide, toggle: () => setWide((w) => !w) }), [wide])
+  const collapse = useCallback(() => setWide(false), [])
+  const asideWidth = useMemo(
+    () => ({ wide, toggle: () => setWide((w) => !w), collapse }),
+    [wide, collapse],
+  )
   const size = {
     '--split-view-height': height ? `${height}px` : undefined,
   } as CSSProperties
@@ -82,8 +88,8 @@ export function SplitView({
       ref={ref}
       className="split-view"
       style={size}
-      data-aside-open={resizableAside && aside && pane && asideOpen ? '' : undefined}
-      data-wide={resizableAside && wide && asideOpen ? '' : undefined}
+      data-aside-open={asideShown ? '' : undefined}
+      data-wide={asideShown && wide ? '' : undefined}
     >
       {narrow ? (
         <div className="split-view__column split-view__column--only">{pane ?? list}</div>
@@ -121,23 +127,23 @@ export function SplitView({
             </ResizablePanelGroup>
           ) : (
             <>
-          <div className="split-view__column split-view__column--pane">
-            <SplitPaneContext.Provider value={true}>
-              {pane ?? empty ?? null}
-            </SplitPaneContext.Provider>
-          </div>
-          {aside && pane ? (
-            <div
-              className="split-view__column split-view__column--aside"
-              data-open={asideOpen || undefined}
-              aria-hidden={asideOpen ? undefined : true}
-              inert={!asideOpen}
-            >
-              <div className="split-view__aside">
-                <SplitPaneContext.Provider value={true}>{aside}</SplitPaneContext.Provider>
+              <div className="split-view__column split-view__column--pane">
+                <SplitPaneContext.Provider value={true}>
+                  {pane ?? empty ?? null}
+                </SplitPaneContext.Provider>
               </div>
-            </div>
-          ) : null}
+              {aside && pane ? (
+                <div
+                  className="split-view__column split-view__column--aside"
+                  data-open={asideOpen || undefined}
+                  aria-hidden={asideOpen ? undefined : true}
+                  inert={!asideOpen}
+                >
+                  <div className="split-view__aside">
+                    <SplitPaneContext.Provider value={true}>{aside}</SplitPaneContext.Provider>
+                  </div>
+                </div>
+              ) : null}
             </>
           )}
         </>

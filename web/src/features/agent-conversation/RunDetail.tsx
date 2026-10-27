@@ -1,5 +1,6 @@
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
+import { useEffect } from 'react'
 import { ChevronLeftIcon, Maximize2Icon, Minimize2Icon } from '@keboola/design/icons'
 import { AppLink, dateTime, Note, relativeAgo, STATUS_WORDS } from '../../patterns'
 import { useAsideWidth } from '../../patterns/AsideWidth'
@@ -51,6 +52,8 @@ export function RunDetail({
   onStop?: ((runId: string) => void) | null
 }) {
   const width = useAsideWidth()
+  const collapse = width?.collapse
+  useEffect(() => () => collapse?.(), [collapse])
   const failed = isFailed(run.status)
   const error = failed ? plainError(run.error_message, run.error_code) : null
   const took = duration(run.duration_ms)
