@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0411_client_session_projections",
+    "0412_projection_dirty_trigger"
+  ],
+  "stamp": "0413_otlp_inbox"
+}
