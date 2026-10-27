@@ -19,7 +19,8 @@ export function itemsInvolved(row: ProposalSummary): string {
   const items = row.conflict_items ?? []
   const named = items.flatMap((item) => (item.title ? [item.title] : []))
   const hidden = items.length - named.length
-  const outside = hidden === 1 ? '1 item outside your domains' : `${hidden} items outside your domains`
+  const outside =
+    hidden === 1 ? '1 item outside your domains' : `${hidden} items outside your domains`
   return [...named, ...(hidden > 0 ? [outside] : [])].join(' · ')
 }
 

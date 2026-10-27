@@ -108,7 +108,9 @@ function HealthRoute() {
           <>
             <CheckBudgetNote pipeline={data} />
             {data.embeddings.available ? null : <EmbeddingsNote />}
-            {merged && impact.data ? <ImpactBasisNote impact={impact.data} /> : null}
+            {merged && impact.data ? (
+              <ImpactBasisNote impact={impact.data} fixShown={!data.embeddings.available} />
+            ) : null}
           </>
         ) : null
       }

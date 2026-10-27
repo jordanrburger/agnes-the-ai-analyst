@@ -59,7 +59,11 @@ const IMPACT = {
   items_delivered: 7,
   conversations_attributed: 0,
   attributed_success_rate: null,
-  comparison: { basis: 'same_topics', unattributed_conversations: 0, unattributed_success_rate: null },
+  comparison: {
+    basis: 'same_topics',
+    unattributed_conversations: 0,
+    unattributed_success_rate: null,
+  },
   topics: [],
   categories: [],
   themes: [],

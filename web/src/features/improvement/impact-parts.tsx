@@ -93,11 +93,21 @@ function basisNote(impact: Impact): string {
   return `${lead}: ${outcome}. ${corpusSentence(impact)}`
 }
 
-export function ImpactBasisNote({ impact }: { impact: Impact }) {
+export function ImpactBasisNote({
+  impact,
+  fixShown = false,
+}: {
+  impact: Impact
+  fixShown?: boolean
+}) {
   return (
     <Note
       tone="neutral"
-      actions={impact.comparison.basis === 'all_conversations' ? EMBEDDINGS_ACTIONS : undefined}
+      actions={
+        impact.comparison.basis === 'all_conversations' && !fixShown
+          ? EMBEDDINGS_ACTIONS
+          : undefined
+      }
     >
       {basisNote(impact)}
     </Note>

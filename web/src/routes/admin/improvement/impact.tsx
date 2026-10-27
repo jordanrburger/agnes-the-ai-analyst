@@ -48,7 +48,10 @@ export const Route = createFileRoute('/admin/improvement/impact')({
     if (!fiveTabsOn(context.bootstrap)) return
     throw redirect({
       to: '/admin/improvement/health',
-      search: { ...(search.days ? { days: search.days } : {}), ...(search.q ? { q: search.q } : {}) },
+      search: {
+        ...(search.days ? { days: search.days } : {}),
+        ...(search.q ? { q: search.q } : {}),
+      },
       hash: HELPING_ANCHOR,
       replace: true,
     })

@@ -70,7 +70,9 @@ export function improvementTabs(bootstrap: Bootstrap, path: string): SectionTab[
         (tab.href === IMPROVEMENT_PATH ||
           (roles.curator && (roles.isAdmin || !ADMIN_ONLY_TABS.has(tab.href)))),
     )
-    .map((tab) => (fiveTabs && tab.href === HEALTH_PATH ? { ...tab, label: HEALTH_AND_IMPACT } : tab))
+    .map((tab) =>
+      fiveTabs && tab.href === HEALTH_PATH ? { ...tab, label: HEALTH_AND_IMPACT } : tab,
+    )
 }
 
 export function topicFindingsOn(bootstrap: Bootstrap): boolean {
