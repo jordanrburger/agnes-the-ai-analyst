@@ -406,7 +406,7 @@ def test_history_copied_into_a_forked_session_counts_once_for_the_user(pg_instan
     ledger = usage_turns_repo().totals_for_user("u1", None)
     assert {column: ledger[column] for column in _ONCE_PER_MESSAGE} == _ONCE_PER_MESSAGE
     assert ledger["turns"] == 3
-    totals = token_totals("u1")
+    totals = token_totals("u1", 3650)
     assert {
         "input_tokens": totals["input"],
         "output_tokens": totals["output"],

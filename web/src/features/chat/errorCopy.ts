@@ -5,7 +5,9 @@ const say = (brand: string) => ({
   conversationCap:
     'You already have the maximum number of conversations running. ' +
     'Wait for one to finish, or delete it, then try again.',
-  monthlyBudget: 'This workspace has used its AI budget for the month. An admin can raise it.',
+  monthlyBudget:
+    'This agent has used up its monthly token budget, so it cannot answer until the next month. ' +
+    "The agent's owner can raise the monthly token cap in the agent's boundaries settings.",
   senderThrottle:
     "You're sending messages faster than this workspace allows. Wait a few minutes and try again.",
   upstreamRateLimit:
@@ -65,6 +67,11 @@ export const chatErrorTone = (raw: string, kind: string): NoticeTone => {
   if (ACTIONABLE.test(text)) return 'warn'
   return 'error'
 }
+
+const NOT_RETRYABLE =
+  /human_input_timeout|turn_paused|delivery_failed|agent_access|companion_access|session_plugins_changed|session_tokens|daily_budget|budget|job_session_busy|^artifact|^selection_/i
+
+export const chatErrorRetryable = (kind: string) => !NOT_RETRYABLE.test(kind.trim())
 
 export const chatErrorDetail = (raw: string, kind: string) =>
   kind && raw ? `${kind}: ${raw}` : kind || raw
@@ -131,6 +138,7 @@ export const chatErrorCopy = (
     return "You've reached your daily spend cap on this instance. Try again tomorrow, or ask an admin to raise it."
   }
   if (/rate_limit/i.test(k)) return words.senderThrottle
+  if (/run_budget_exhausted/i.test(both)) return words.runBudget
   if (/budget_exhausted/i.test(both) || /budget/i.test(k)) return words.monthlyBudget
   if (/(^|\D)(429|529)(\D|$)|rate.?limit|resource_exhausted|quota|overloaded/i.test(both)) {
     return words.upstreamRateLimit
@@ -169,6 +177,15 @@ export const artifactStartMessage = (brand: string, code: string, message: strin
   if (code === 'concurrency_cap') return say(brand).conversationCap
   if (code || message.includes('429')) return chatErrorCopy(brand, message, code)
   return ARTIFACT_START_FALLBACK
+}
+
+export const DATA_APP_START_FALLBACK =
+  'Could not open a conversation about this data app — you may not have access to build it.'
+
+export const dataAppStartMessage = (brand: string, code: string, message: string): string => {
+  if (code === 'concurrency_cap') return say(brand).conversationCap
+  if (code || message.includes('429')) return chatErrorCopy(brand, message, code)
+  return DATA_APP_START_FALLBACK
 }
 
 export const ACTION_START_FALLBACK =
@@ -246,6 +263,7 @@ export const refusalCopy = (
   const pick = (): string => {
     if (status === 429) {
       if (code === 'concurrency_cap') return words.conversationCap
+      if (code === 'run_budget_exhausted') return words.runBudget
       if (/budget/.test(code)) return words.monthlyBudget
       if (/rate_limit/.test(code)) return words.senderThrottle
       return words.upstreamRateLimit
@@ -283,6 +301,7 @@ export const requestErrorCopy = (
   const text = (() => {
     if (status === 429) {
       if (code === 'concurrency_cap') return words.conversationCap
+      if (code === 'run_budget_exhausted') return words.runBudget
       if (/budget/i.test(code)) return words.monthlyBudget
       if (code === 'rate_limit') return words.senderThrottle
       return words.upstreamRateLimit

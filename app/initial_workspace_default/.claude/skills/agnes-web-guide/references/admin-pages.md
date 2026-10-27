@@ -108,6 +108,18 @@ who receives it:
     approved, the share their memory checks verified, items delivered, and the
     success rate of chat and analyst conversations that used an item beside
     comparable ones that did not, per Conversation Theme, Category and Topic.
+  - With the `improvement_five_tabs` switch on there are five tabs: Conflicts
+    is Review filtered on the Resolve conflict action (an Items involved
+    column appears), and Loop health and Impact are one Health & impact tab
+    (`/admin/improvement/health`, "Is it running" and "Is it helping"). The
+    old Conflicts and Impact paths redirect there.
+  - Topic Findings (`/admin/improvement/findings`, admins only, while
+    `session_analysis.findings.enabled` is on): the Conversation Topics and
+    Categories a daily check found with low success, recurring missing
+    knowledge or repeated teaching, open ones apart from closed ones. Dismiss
+    one from its row; a finding closes itself once its condition stays clear
+    for a full window. `agnes admin session-analysis findings list|dismiss`
+    does the same from the CLI.
   The same work is in the CLI as `agnes admin memory
   proposals|items|questions|pipeline|impact`.
 

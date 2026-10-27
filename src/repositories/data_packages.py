@@ -370,7 +370,9 @@ class DataPackagesRepository:
             "WHERE dpt.package_id = ? ORDER BY tr.name",
             [pkg_id],
         ).fetchall()
-        return [{"id": r[0], "name": r[1]} for r in rows]
+        from connectors.internal.registry import switched_off_table
+
+        return [{"id": r[0], "name": r[1]} for r in rows if not switched_off_table(r[0])]
 
     # --- MCP tool junction (v64, RFC #461 §6) -----------------------------
     #
@@ -450,7 +452,9 @@ class DataPackagesRepository:
             "WHERE dp.deleted_at IS NULL AND dpt.package_id = ANY(?)",
             [list(package_ids)],
         ).fetchall()
-        return [r[0] for r in rows]
+        from connectors.internal.registry import switched_off_table
+
+        return [r[0] for r in rows if not switched_off_table(r[0])]
 
     def list_member_ids_bulk(self) -> Dict[str, List[str]]:
         """v54: single-query bulk fetch of the {package_id → [table_id, …]}

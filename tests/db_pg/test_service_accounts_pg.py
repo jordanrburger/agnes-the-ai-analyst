@@ -10,7 +10,6 @@ column must never crash a login for anyone, service account or not.
 
 from __future__ import annotations
 
-
 import pytest
 
 _SECRET = "test-secret-key-minimum-32-characters!!"
@@ -587,64 +586,35 @@ def test_telemetry_scope_mint_refuses_ttl_seconds(tmp_path, monkeypatch, pg_engi
     assert r.status_code == 400, r.text
 
 
-def test_protected_service_account_refuses_every_removal_until_released(tmp_path, monkeypatch, pg_engine):
-    import json
+def test_admin_can_manage_service_account_with_legacy_managed_by(tmp_path, monkeypatch, pg_engine):
+    from sqlalchemy import text
 
-    from scripts import managed_identity
-    from src.repositories import audit_repo, user_group_members_repo, user_groups_repo
+    from src.repositories import user_group_members_repo, user_groups_repo, users_repo
 
     client, admin_headers = _pg_admin_client(tmp_path, monkeypatch, pg_engine)
-    sa = _create_service_account(client, admin_headers, "ops-bot")
-    mint_url = f"/api/admin/service-accounts/{sa['id']}/tokens"
-    first = client.post(mint_url, json={"name": "first", "expires_in_days": 30}, headers=admin_headers).json()
+    account = _create_service_account(client, admin_headers, "ops-bot")
     group = user_groups_repo().create(name="ops-bot-group")
-    user_group_members_repo().add_member(sa["id"], group["id"], source="admin", added_by="admin1")
-    user_group_members_repo().add_member("analyst1", group["id"], source="admin", added_by="admin1")
+    members = user_group_members_repo()
+    members.add_member(account["id"], group["id"], source="admin", added_by="admin1")
+    members.add_member("analyst1", group["id"], source="admin", added_by="admin1")
+    with pg_engine.begin() as conn:
+        conn.execute(text("UPDATE users SET managed_by = 'legacy' WHERE id = :id"), {"id": account["id"]})
 
-    def audit_rows(action):
-        rows, _ = audit_repo().query(action=action, limit=100)
-        return rows
-
-    assert managed_identity.main(["protect", "--email", "analyst@test.com", "--label", "ops"]) == 2
-    assert managed_identity.main(["protect", "--email", sa["email"], "--label", "ops"]) == 0
-    assert managed_identity.main(["protect", "--email", sa["email"], "--label", "ops"]) == 0
-    assert len(audit_rows("identity.protected")) == 1
-
-    refusals = [
-        lambda: client.patch(f"/api/admin/service-accounts/{sa['id']}", json={"active": False}, headers=admin_headers),
-        lambda: client.patch(f"/api/users/{sa['id']}", json={"active": False}, headers=admin_headers),
-        lambda: client.post(f"/api/users/{sa['id']}/deactivate", headers=admin_headers),
-        lambda: client.delete(f"/api/users/{sa['id']}?hard=true", headers=admin_headers),
-        lambda: client.delete(f"/api/admin/groups/{group['id']}/members/{sa['id']}", headers=admin_headers),
-        lambda: client.delete(f"/api/admin/groups/{group['id']}", headers=admin_headers),
-    ]
-    for attempt in refusals:
-        r = attempt()
-        assert r.status_code == 409, r.text
-        assert r.json()["error"] == "protected_identity"
-
-    refused = audit_rows("identity.protected_refused")
-    assert len(refused) == len(refusals)
-    assert {r["user_id"] for r in refused} == {"admin1"}
-    assert {r["resource"] for r in refused} == {f"user:{sa['id']}"}
-    assert {
-        (json.loads(r["params"]) if isinstance(r["params"], str) else r["params"])["attempted"] for r in refused
-    } == {
-        "deactivate",
-        "delete",
-        "remove_from_group",
-    }
-    assert audit_rows("user.service_account_deactivate") == []
-    assert user_group_members_repo().count_members(group["id"]) == 2
-    assert client.get("/auth/tokens", headers={"Authorization": f"Bearer {first['token']}"}).status_code == 200
-
-    assert client.delete(f"/auth/admin/tokens/{first['id']}", headers=admin_headers).status_code == 204
-
-    assert managed_identity.main(["release", "--email", sa["email"]]) == 0
-    assert len(audit_rows("identity.released")) == 1
-    assert (
-        client.delete(f"/api/admin/groups/{group['id']}/members/{sa['id']}", headers=admin_headers).status_code == 204
+    response = client.delete(f"/api/admin/groups/{group['id']}/members/{account['id']}", headers=admin_headers)
+    assert response.status_code == 204, response.text
+    assert members.count_members(group["id"]) == 1
+    members.add_member(account["id"], group["id"], source="admin", added_by="admin1")
+    members.remove_user_from_all_groups(account["id"])
+    assert members.count_members(group["id"]) == 1
+    members.add_member(account["id"], group["id"], source="admin", added_by="admin1")
+    response = client.delete(f"/api/admin/groups/{group['id']}", headers=admin_headers)
+    assert response.status_code == 204, response.text
+    assert members.count_members(group["id"]) == 0
+    response = client.patch(
+        f"/api/admin/service-accounts/{account['id']}", json={"active": False}, headers=admin_headers
     )
-    r = client.patch(f"/api/admin/service-accounts/{sa['id']}", json={"active": False}, headers=admin_headers)
-    assert r.status_code == 200, r.text
-    assert client.delete(f"/api/users/{sa['id']}", headers=admin_headers).status_code == 204
+    assert response.status_code == 200, response.text
+    assert users_repo().get_by_id(account["id"])["active"] is False
+    response = client.delete(f"/api/users/{account['id']}?hard=true", headers=admin_headers)
+    assert response.status_code == 204, response.text
+    assert users_repo().get_by_id(account["id"]) is None

@@ -14,6 +14,7 @@ import {
   type ProseDocBlock,
 } from './ProseBlocks'
 import {
+  focusableTablesRemarkPlugin,
   outlineOf,
   proseRemarkPlugin,
   sectionsRemarkPlugin,
@@ -239,8 +240,8 @@ function ProseMarkdown({ source, outline, layout }: ProseMarkdownProps) {
   const plugins = useMemo(
     () =>
       layout === 'cards'
-        ? [proseRemarkPlugin(outline), sectionsRemarkPlugin()]
-        : [proseRemarkPlugin(outline)],
+        ? [proseRemarkPlugin(outline), focusableTablesRemarkPlugin, sectionsRemarkPlugin()]
+        : [proseRemarkPlugin(outline), focusableTablesRemarkPlugin],
     [outline, layout],
   )
   return (

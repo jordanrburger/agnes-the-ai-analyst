@@ -9,7 +9,9 @@
     "chrome": "app",
     "admin": false,
     "entity": "data_app",
-    "legacy": false
+    "detail_back": "data_app",
+    "legacy": false,
+    "guard": "data_apps"
   },
   "gate": {
     "maxDiffRatio": 0.001,

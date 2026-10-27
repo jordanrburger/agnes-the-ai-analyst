@@ -2,6 +2,7 @@ import { Button, Sheet, Tooltip, TooltipProvider } from '@keboola/design'
 import { Maximize2, X } from '@keboola/design/icons'
 import { useContext, useEffect, useId, useRef, type ReactNode, type Ref, type UIEvent } from 'react'
 import { createPortal } from 'react-dom'
+import { dialogOpener } from './DialogShell'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import { InlineSidePanelContext, usePaneHost } from './PaneHost'
 import { spaPortalContainer } from './spaPortalContainer'
@@ -166,8 +167,24 @@ export interface SidePanelProps {
   tabs?: SidePanelTabs
   bar?: SidePanelBar
   closeLabel?: string
+  fill?: boolean
   bodyRef?: Ref<HTMLDivElement>
   onBodyScroll?: (event: UIEvent<HTMLDivElement>) => void
+}
+
+const OPEN_DIALOG = '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'
+
+export function tooltipHoldsEscape(event: KeyboardEvent, panel: Element | null): boolean {
+  if (event.key !== 'Escape' || event.defaultPrevented) return false
+  const poppers = Array.from(document.querySelectorAll('[data-radix-popper-content-wrapper]'))
+  if (!poppers.some((popper) => popper.querySelector('[role="tooltip"]'))) return false
+  const otherLayer = (popper: Element) =>
+    !popper.querySelector('[role="tooltip"]') &&
+    !popper.querySelector(':scope > [data-state="closed"]')
+  if (poppers.some(otherLayer)) return false
+  return Array.from(document.querySelectorAll(OPEN_DIALOG)).every((dialog) =>
+    dialog.contains(panel),
+  )
 }
 
 const PANEL_STYLE = {
@@ -205,6 +222,7 @@ function SheetPanel({
   tabs,
   bar,
   closeLabel = 'Close',
+  fill = false,
   bodyRef,
   onBodyScroll,
 }: SidePanelProps) {
@@ -216,10 +234,30 @@ function SheetPanel({
   const openerRef = useRef<HTMLElement | null>(null)
   const wasOpenRef = useRef(open)
   if (open && !wasOpenRef.current) {
-    openerRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    openerRef.current = dialogOpener()
   }
   wasOpenRef.current = open
+  const contentRef = useRef<HTMLDivElement | null>(null)
+  const tooltipEscapeRef = useRef<KeyboardEvent | null>(null)
+  const latestRef = useRef({ onOpenChange, lockEscape })
+  latestRef.current = { onOpenChange, lockEscape }
+  useEffect(() => {
+    if (!open || inline) return
+    const onCapture = (event: KeyboardEvent) => {
+      if (latestRef.current.lockEscape || !contentRef.current) return
+      if (tooltipHoldsEscape(event, contentRef.current)) tooltipEscapeRef.current = event
+    }
+    const onBubble = (event: KeyboardEvent) => {
+      if (event !== tooltipEscapeRef.current || latestRef.current.lockEscape) return
+      latestRef.current.onOpenChange(false)
+    }
+    window.addEventListener('keydown', onCapture, true)
+    document.addEventListener('keydown', onBubble)
+    return () => {
+      window.removeEventListener('keydown', onCapture, true)
+      document.removeEventListener('keydown', onBubble)
+    }
+  }, [open, inline])
   const overPage = open && !inline && !contained
   useEffect(() => {
     if (!overPage) return
@@ -270,6 +308,7 @@ function SheetPanel({
           )
         : null}
       <Sheet.Content
+        ref={contentRef}
         data-side-panel
         side="right"
         container={contained ? (host.element ?? undefined) : spaPortalContainer()}
@@ -293,9 +332,12 @@ function SheetPanel({
         onInteractOutside={(event) => {
           if (contained) event.preventDefault()
         }}
-        onEscapeKeyDown={(event) => lockEscape && event.preventDefault()}
+        onEscapeKeyDown={(event) => {
+          if (lockEscape) event.preventDefault()
+          else if (event === tooltipEscapeRef.current) tooltipEscapeRef.current = null
+        }}
         onOpenAutoFocus={(event) => {
-          if (!tabs) return
+          if (!tabs && !bar) return
           event.preventDefault()
           ;(event.currentTarget as HTMLElement | null)?.focus()
         }}
@@ -334,11 +376,13 @@ function SheetPanel({
                 <Sheet.Body
                   ref={bodyRef}
                   onScroll={onBodyScroll}
-                  className={
-                    footer
-                      ? 'side-panel__tabbed-body'
-                      : 'side-panel__tabbed-body side-panel__body--end'
-                  }
+                  className={[
+                    'side-panel__tabbed-body',
+                    footer ? '' : 'side-panel__body--end',
+                    fill ? 'side-panel__body--fill' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
                 >
                   {content}
                 </Sheet.Body>
@@ -387,7 +431,11 @@ function SheetPanel({
             <Sheet.Body
               ref={bodyRef}
               onScroll={onBodyScroll}
-              className={footer ? undefined : 'side-panel__body--end'}
+              className={
+                [footer ? '' : 'side-panel__body--end', fill ? 'side-panel__body--fill' : '']
+                  .filter(Boolean)
+                  .join(' ') || undefined
+              }
             >
               {children}
             </Sheet.Body>
@@ -412,6 +460,7 @@ function DockedPanel({
   tabs,
   bar,
   closeLabel = 'Close',
+  fill = false,
   bodyRef,
   onBodyScroll,
 }: SidePanelProps) {
@@ -448,7 +497,15 @@ function DockedPanel({
             ) : undefined
           }
           body={(content) => (
-            <div ref={bodyRef} className="side-panel--docked__body" onScroll={onBodyScroll}>
+            <div
+              ref={bodyRef}
+              className={
+                fill
+                  ? 'side-panel--docked__body side-panel__body--fill'
+                  : 'side-panel--docked__body'
+              }
+              onScroll={onBodyScroll}
+            >
               {content}
             </div>
           )}
@@ -469,7 +526,13 @@ function DockedPanel({
             {leadEnd && <div className="side-panel__lead-end">{leadEnd}</div>}
             {!hasRow && close}
           </div>
-          <div ref={bodyRef} className="side-panel--docked__body" onScroll={onBodyScroll}>
+          <div
+            ref={bodyRef}
+            className={
+              fill ? 'side-panel--docked__body side-panel__body--fill' : 'side-panel--docked__body'
+            }
+            onScroll={onBodyScroll}
+          >
             {children}
           </div>
         </>

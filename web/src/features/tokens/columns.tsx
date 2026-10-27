@@ -7,6 +7,7 @@ import {
   CARD_STATUS,
   CHIP_MONO,
   NOWRAP,
+  OWNER_EMAIL,
   REVOKE_BUTTON,
   REVOKE_BUTTON_DISABLED,
   STRUCK,
@@ -29,8 +30,8 @@ const STATUS_INFO: Record<TokenStatus, { tone: StatusTone; label: string }> = {
   revoked: { tone: 'stopped', label: 'Revoked' },
 }
 
-function ownerEmailOf(t: AdminToken): string {
-  return t.user_email || t.user_id || '—'
+export function ownerEmailOf(t: AdminToken): string {
+  return t.user_email || 'Deleted user'
 }
 
 function StatusPill({ status }: { status: TokenStatus }) {
@@ -42,9 +43,13 @@ function Owner({ t }: { t: AdminToken }) {
   return (
     <span className="token-main" style={TOKEN_MAIN}>
       <span className="avatar-sm" style={AVATAR} aria-hidden="true">
-        {initialsFor(email)}
+        {initialsFor(t.user_email)}
       </span>
-      <span className="owner-email" style={t.revoked_at ? STRUCK : undefined}>
+      <span
+        className="owner-email"
+        style={t.revoked_at ? { ...OWNER_EMAIL, ...STRUCK } : OWNER_EMAIL}
+        title={t.user_email ? undefined : t.user_id}
+      >
         {email}
       </span>
     </span>

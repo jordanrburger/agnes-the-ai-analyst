@@ -13,6 +13,7 @@ chain, a standalone ``refresh-marketplace`` entry) are recognised by
 """
 
 import json
+import os
 from pathlib import Path
 
 
@@ -83,7 +84,10 @@ def test_all_installed_hooks_are_bash_wrapped(tmp_path):
 
 def test_install_idempotent(tmp_path):
     install_claude_hooks(tmp_path)
+    settings = tmp_path / ".claude" / "settings.json"
+    os.utime(settings, ns=(1_000_000_000, 1_000_000_000))
     install_claude_hooks(tmp_path)
+    assert settings.stat().st_mtime_ns == 1_000_000_000
     cfg = _read_settings(tmp_path)
     assert len(cfg["hooks"]["SessionStart"]) == 2
     assert len(cfg["hooks"]["SessionEnd"]) == 1

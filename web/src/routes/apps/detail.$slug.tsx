@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { detailBackFor } from '../../bootstrap'
 import { DetailPage, Note } from '../../patterns'
+import { useLookNext } from '../../patterns/look'
 import { useFormSections } from '../../patterns/FormPage'
 import { StateView } from '../../patterns/StateView'
 import { dataAppDetailApi } from '../../features/data-app-detail/api'
@@ -21,6 +22,11 @@ import { asideSections, mainSections } from '../../features/data-app-detail/sect
 import type { DataAppDetail } from '../../features/data-app-detail/types'
 
 const FALLBACK_BACK = { href: '/apps', label: 'All apps' }
+
+function returnTo(): string | null {
+  const target = new URLSearchParams(window.location.search).get('return')
+  return target && /^\/artifacts(?:[?#]|$)/.test(target) ? target : null
+}
 
 export const Route = createFileRoute('/apps/detail/$slug')({
   component: DataAppDetailRoute,
@@ -52,22 +58,30 @@ function DataAppDetailRoute() {
     }
   }, [deploying, readiness.data, queryClient, slug])
 
+  const lookNext = useLookNext()
   useEffect(() => {
     if (query.data) {
-      document.title = `${query.data.name} — Apps — ${bootstrap.instance.name}`
+      document.title = lookNext
+        ? `${query.data.name} — ${bootstrap.instance.name}`
+        : `${query.data.name} — Apps — ${bootstrap.instance.name}`
     }
-  }, [query.data, bootstrap.instance.name])
+  }, [query.data, bootstrap.instance.name, lookNext])
 
   const canManage =
     query.data !== undefined &&
     (query.data.can_edit ??
       (query.data.owner_user_id === bootstrap.user.id || bootstrap.user.is_admin))
+  const canDiscuss =
+    bootstrap.switches?.data_app_discuss_chat === true && bootstrap.user.can_chat !== false
 
   const form = useFormSections()
   const [editingDescription, setEditingDescription] = useState(false)
   const [editingCover, setEditingCover] = useState(false)
-  const actions = useDataAppHeaderActions(api, slug, query.data, canManage)
-  const back = detailBackFor(bootstrap, `/apps/detail/${slug}`) ?? FALLBACK_BACK
+  const actions = useDataAppHeaderActions(api, slug, query.data, canManage, canDiscuss)
+  const fromList = returnTo()
+  const back = fromList
+    ? { href: fromList, label: 'Artifacts' }
+    : (detailBackFor(bootstrap, `/apps/detail/${slug}`) ?? FALLBACK_BACK)
 
   return (
     <DetailPage<DataAppDetail>

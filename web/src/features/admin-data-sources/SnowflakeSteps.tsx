@@ -127,7 +127,6 @@ export function SnowflakeConnectBody({
         <Label htmlFor="ds-sf-auth">Authentication</Label>
         <Select
           id="ds-sf-auth"
-          sizing="medium"
           items={SF_AUTH_TYPES.map((a) => ({ value: a.value, label: a.label }))}
           value={form.authType}
           onValueChange={(value) => value && onForm({ ...form, authType: value as SfAuth })}

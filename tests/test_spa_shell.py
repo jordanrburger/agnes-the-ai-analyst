@@ -14,6 +14,7 @@ from fastapi import APIRouter, FastAPI
 from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
+from app.artifacts.edit_entry import EDIT_PROMPT_TEMPLATE
 from app.branding import DEFAULT_BRAND_PATH, _load_cached, brand_spa_tokens_css
 from app.web import spa
 from app.web.spa import (
@@ -802,6 +803,23 @@ def test_build_bootstrap_carries_settings_nav_flags_only_on_settings_pages() -> 
     assert "settings" not in spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
 
 
+def test_build_bootstrap_says_when_the_page_is_embedded_in_a_pane() -> None:
+    from starlette.requests import Request
+
+    chat = spa.SpaRoute(path="/chat", spa=True, title="Chat", guard="chat")
+
+    def request(query: bytes) -> Request:
+        from types import SimpleNamespace
+
+        scope = {"type": "http", "method": "GET", "path": "/chat", "query_string": query, "headers": []}
+        return Request({**scope, "route": SimpleNamespace(path="/chat")})
+
+    embedded = spa.build_bootstrap(PLAIN_USER, "tok", chat, [chat], request=request(b"agent=a1&embedded=1"))
+    assert embedded["framed"] is True
+    plain = spa.build_bootstrap(PLAIN_USER, "tok", chat, [chat], request=request(b"agent=a1"))
+    assert "framed" not in plain
+
+
 def test_build_bootstrap_carries_artifact_settings_only_on_artifact_pages(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -815,12 +833,51 @@ def test_build_bootstrap_carries_artifact_settings_only_on_artifact_pages(
     artifacts = spa.SpaRoute(path="/artifacts", spa=True, title="Artifacts", guard="artifacts")
     data = spa.build_bootstrap(PLAIN_USER, "tok", artifacts, [artifacts])
     assert data["artifacts"] == {
+        "web_editor": False,
+        "editor_assistant": {"enabled": False, "configured": False},
+        "edit_prompt": EDIT_PROMPT_TEMPLATE,
+        "static_previews": False,
         "public_links": False,
         "default_visibility": "public",
         "host": "hub.example.com",
         "origin": "https://hub.example.com",
+        "apps": False,
+        "metric_governance": False,
     }
     assert "artifacts" not in spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
+
+
+@pytest.mark.parametrize(
+    ("user", "switch_on", "view_as", "shown"),
+    [
+        (PLAIN_USER, True, False, True),
+        (None, True, False, False),
+        (PLAIN_USER, False, False, False),
+        (PLAIN_USER, True, True, False),
+    ],
+    ids=["signed-in", "anonymous", "switch-off", "view-as"],
+)
+def test_build_bootstrap_offers_pin_to_home_on_chat_only_to_a_signed_in_owner(
+    monkeypatch: pytest.MonkeyPatch, user: dict | None, switch_on: bool, view_as: bool, shown: bool
+) -> None:
+    monkeypatch.setattr(spa, "_chat_pin_to_home_enabled", lambda: switch_on)
+    monkeypatch.setattr(spa, "_is_view_as", lambda _user: view_as)
+    monkeypatch.setattr(spa, "_chat_user_memory", lambda _user: {"on": False})
+    chat = spa.SpaRoute(path="/chat", spa=True, title="Chat", chrome="app", admin=False, guard="chat")
+    data = spa.build_bootstrap(user, "tok", chat, [chat])
+    assert data.get("chat_pin_to_home", False) is shown
+
+
+def test_build_bootstrap_tells_home_which_features_it_can_show(monkeypatch: pytest.MonkeyPatch) -> None:
+    import dataclasses
+
+    home = dataclasses.replace(ROUTES[2], path="/dashboard")
+    monkeypatch.setattr(spa, "_artifacts_available", lambda: False)
+    monkeypatch.setattr(spa, "get_agent_profiles_enabled", lambda: True)
+    assert spa.build_bootstrap(PLAIN_USER, "tok", home, [home])["home"] == {"artifacts": False, "agents": True}
+    monkeypatch.setattr(spa, "_artifacts_available", lambda: (_ for _ in ()).throw(RuntimeError("down")))
+    assert spa.build_bootstrap(PLAIN_USER, "tok", home, [home])["home"]["artifacts"] is False
+    assert "home" not in spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
 
 
 def test_literal_siblings_lists_only_literal_get_paths_the_template_matches() -> None:
@@ -883,7 +940,6 @@ def test_route_entry_carries_its_stylesheets_so_a_hosted_page_can_load_them() ->
     assert "stylesheets" not in by_path["/admin/old"]
 
 
-
 def test_route_entry_marks_an_app_screen_so_the_inbox_keeps_it_out_of_its_pane() -> None:
     screen = spa.SpaRoute(path="/agents", spa=True, app_screen=True)
     plain = spa.SpaRoute(path="/inbox", spa=True)
@@ -891,6 +947,7 @@ def test_route_entry_marks_an_app_screen_so_the_inbox_keeps_it_out_of_its_pane()
     by_path = {r["path"]: r for r in boot["routes"]}
     assert by_path["/agents"]["app_screen"] is True
     assert "app_screen" not in by_path["/inbox"]
+
 
 # ---------------------------------------------------------------- shell rendering
 
@@ -1169,7 +1226,6 @@ class TestFlippedAppsIndexOnAFreshApp:
         assert _bootstrap(r) is not None
 
 
-
 @pytest.fixture
 def _app_detail_flipped(monkeypatch: pytest.MonkeyPatch) -> None:
     import app.main
@@ -1209,7 +1265,6 @@ class TestFlippedAppDetailOnAFreshApp:
         r = client("/apps/detail/no-such-app")
         assert r.status_code == 404
         assert r.json()["detail"] == "data_app_not_found"
-
 
 
 def test_dev_server_is_ignored_outside_local_dev_mode(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1441,9 +1496,7 @@ def _public_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClien
     return client
 
 
-def test_public_route_serves_the_bare_shell_without_a_session(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_public_route_serves_the_bare_shell_without_a_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(spa.REDIRECTS, "probe", lambda _request, _user: None)
     monkeypatch.setattr(spa, "get_instance_support", lambda: 'Mail <a href="mailto:a@example.com">us</a>')
     r = _public_client(tmp_path, monkeypatch).get("/public")

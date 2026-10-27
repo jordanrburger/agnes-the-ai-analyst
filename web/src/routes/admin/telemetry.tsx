@@ -69,6 +69,12 @@ function AdminTelemetryRoute() {
     queryKey: ['admin-telemetry', 'kpis', window, ''],
     queryFn: () => telemetryApi(api).kpis({ window, q: '' }),
   })
+  const quiet = useQuery({
+    queryKey: ['admin-telemetry', 'quiet'],
+    queryFn: () => telemetryApi(api).quiet(),
+    enabled: bootstrap.quiet_telemetry === true,
+    retry: false,
+  })
 
   useEffect(() => {
     document.title = `Telemetry — ${bootstrap.instance.name}`
@@ -105,6 +111,7 @@ function AdminTelemetryRoute() {
             }),
           llmWindow,
           onLlmWindowChange: setLlmWindow,
+          quiet: quiet.data,
         })
       }
       wide

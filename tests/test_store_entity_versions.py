@@ -3129,3 +3129,29 @@ class TestServerSideCoverHero:
         assert r.status_code == 200
         assert f'src="/api/store/entities/{eid}/photo?v=1&amp;w=480"' in r.text
         assert 'fetchpriority="high"' in r.text
+
+
+@pytest.mark.parametrize("mode_on", [False, True])
+def test_a_paused_or_content_admin_reads_no_one_elses_private_markdown(web_client, super_admin_on, mode_on):
+    from app.auth import elevation
+
+    _, owner = _create_user(web_client, "markdown-owner@x.com")
+    response = web_client.post(
+        "/api/store/entities",
+        files={"file": ("s.zip", _make_skill_zip("privmd"), "application/zip")},
+        data={"type": "skill", "description": _OK_DESC, "access": "private"},
+        cookies=owner,
+    )
+    assert response.status_code == 201, response.text
+    eid = response.json()["id"]
+    _, admin = _create_admin(web_client, "markdown-admin@x.com")
+    if mode_on:
+        super_admin_on(["someone-else@x.com"])
+
+    def read(cookies):
+        return web_client.get(f"/api/store/entities/{eid}/markdown", cookies=cookies).status_code
+
+    missing = web_client.get("/api/store/entities/no-such-entity/markdown", cookies=admin).status_code
+    assert read(owner) == 200
+    assert read(admin) == (404 if mode_on else 200)
+    assert read({**admin, elevation.ELEVATION_COOKIE: elevation.PAUSED}) == missing == 404

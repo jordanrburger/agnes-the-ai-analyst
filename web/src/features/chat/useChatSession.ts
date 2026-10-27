@@ -110,6 +110,7 @@ export interface ChatSession {
   loadOlder: () => void
   send: (text: string, taken?: TakenAttachments, context?: ComposerContext) => void
   localExchange: (text: string, reply: string) => void
+  localReply: (text: string) => void
   ensureChat: () => Promise<string>
   reconcile: (chatId: string) => Promise<boolean>
   currentChatId: () => string | null
@@ -902,6 +903,7 @@ export const useChatSession = ({
       await stream.send(clientMsgId, text, extras.artifacts, {
         ...(context.selection ? { selection: context.selection } : {}),
         ...(context.run ? { runId: context.run.runId } : {}),
+        ...(context.about ? { about: context.about.about } : {}),
       })
     },
     [stream, handleAccess, notice, ensureChat, uploads],
@@ -926,6 +928,7 @@ export const useChatSession = ({
           at: new Date().toISOString(),
           artifacts: extras.artifacts.map(artifactLabel),
           ...(context.selection ? { quote: quoteOf(context.selection) } : {}),
+          ...(context.about ? { about: context.about.about } : {}),
         })
         deliver(clientMsgId, body, extras, context).catch(() => {})
       }
@@ -1068,6 +1071,10 @@ export const useChatSession = ({
     })
   }, [])
 
+  const localReply = useCallback((text: string) => {
+    dispatch({ type: 'localReply', id: newClientMsgId(), text, at: new Date().toISOString() })
+  }, [])
+
   return {
     state,
     phase,
@@ -1077,6 +1084,7 @@ export const useChatSession = ({
     topNotice,
     hasOlder: cursor !== null,
     localExchange,
+    localReply,
     toolsNote: chatId ? (toolsNotes[chatId] ?? null) : null,
     loadOlder,
     send,

@@ -125,14 +125,21 @@ def test_service_calls_are_not_flagged() -> None:
 
 
 ACTOR_SITES: dict[str, frozenset[tuple[str, str]]] = {
-    "set_data_settings": frozenset({("app/api/artifacts.py", "set_data_settings")}),
+    "set_data_settings": frozenset(
+        {
+            ("app/api/artifacts.py", "set_data_settings"),
+            ("app/api/home_pins.py", "create_pin_from_query"),
+        }
+    ),
     "create": frozenset(
         {
             ("app/api/artifacts.py", "create_artifact"),
             ("app/api/collections.py", "publish_collection_file"),
             ("app/api/chat_session_files.py", "publish_session_file._publish"),
             ("app/api/content_system_examples.py", "_publish"),
+            ("app/api/home_pins.py", "create_pin_from_query"),
             ("src/artifacts/working_copies.py", "WorkingCopies._publish_row"),
+            ("src/workflows/service.py", "create_workflow"),
         }
     ),
 }

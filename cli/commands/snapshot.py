@@ -330,7 +330,11 @@ def create_cmd(
     limit: int = typer.Option(None, "--limit"),
     order_by: str = typer.Option(None, "--order-by", help="Comma-separated"),
     as_name: str = typer.Option(None, "--as", help="Local snapshot name (default: <table_id>)"),
-    estimate: bool = typer.Option(False, "--estimate", help="Run dry-run only, do not fetch"),
+    estimate: bool = typer.Option(
+        False,
+        "--estimate",
+        help="Run the estimate only, do not fetch. With --from-query, prices that statement on the server.",
+    ),
     no_estimate: bool = typer.Option(False, "--no-estimate", help="Skip the pre-fetch estimate"),
     force: bool = typer.Option(False, "--force", help="Overwrite existing snapshot of the same name"),
     from_query: str = typer.Option(

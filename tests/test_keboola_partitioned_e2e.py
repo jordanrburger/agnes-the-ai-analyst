@@ -40,6 +40,7 @@ def test_first_sync_chunked_writes_per_partition_files(tmp_path, monkeypatch):
     monkeypatch.setattr(KeboolaClient, "get_pyarrow_schema", lambda self, tid: fake_schema)
     monkeypatch.setattr(KeboolaClient, "get_pandas_dtypes", lambda self, tid: {"id": "Int64"})
     monkeypatch.setattr(KeboolaClient, "get_date_columns", lambda self, tid: ["date"])
+    monkeypatch.setattr("app.switches.switch_value", lambda name: True)
 
     out_dir = tmp_path / "data" / "sales"
     result = extract_partitioned(

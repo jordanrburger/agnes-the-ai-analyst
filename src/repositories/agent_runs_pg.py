@@ -385,14 +385,22 @@ def close_run_row_on(
                 WHEN CAST(:outcome AS JSONB) IS NULL THEN outcome_json
                 WHEN outcome_json IS NOT NULL
                      AND jsonb_typeof(CAST(outcome_json AS JSONB)) = 'object'
-                     AND (CAST(outcome_json AS JSONB) -> 'external_outcome') IS NOT NULL
+                     AND ((CAST(outcome_json AS JSONB) -> 'external_outcome') IS NOT NULL
+                          OR (CAST(outcome_json AS JSONB) -> '_agnes_step_refusal') IS NOT NULL)
                 THEN CAST(
                   (CASE
-                     WHEN jsonb_typeof(CAST(:outcome AS JSONB)) = 'object' THEN CAST(:outcome AS JSONB)
+                     WHEN jsonb_typeof(CAST(:outcome AS JSONB)) = 'object' THEN (CASE WHEN trigger_ref LIKE 'workflow:%' THEN CAST(:outcome AS JSONB) - '_agnes_step_refusal' ELSE CAST(:outcome AS JSONB) END)
                      ELSE jsonb_build_object('value', CAST(:outcome AS JSONB))
                    END)
-                  || jsonb_build_object('external_outcome', CAST(outcome_json AS JSONB) -> 'external_outcome')
+                  || (CASE WHEN (CAST(outcome_json AS JSONB) -> 'external_outcome') IS NOT NULL
+                           THEN jsonb_build_object('external_outcome', CAST(outcome_json AS JSONB) -> 'external_outcome')
+                           ELSE '{{}}'::jsonb END)
+                  || (CASE WHEN (CAST(outcome_json AS JSONB) -> '_agnes_step_refusal') IS NOT NULL
+                           THEN jsonb_build_object('_agnes_step_refusal', CAST(outcome_json AS JSONB) -> '_agnes_step_refusal')
+                           ELSE '{{}}'::jsonb END)
                   AS JSON)
+                WHEN jsonb_typeof(CAST(:outcome AS JSONB)) = 'object'
+                THEN CAST((CASE WHEN trigger_ref LIKE 'workflow:%' THEN CAST(:outcome AS JSONB) - '_agnes_step_refusal' ELSE CAST(:outcome AS JSONB) END) AS JSON)
                 ELSE CAST(:outcome AS JSON)
               END,
               attention_reason = COALESCE(:attention_reason, attention_reason),
@@ -976,6 +984,28 @@ class AgentRunsPgRepository:
                     """
                 ),
                 {"id": id, "patch": json.dumps(patch)},
+            )
+        return bool(res.rowcount)
+
+    def latch_step_refusal(self, session_id: str, refusal: dict[str, Any]) -> bool:
+        with self._engine.begin() as conn:
+            res = conn.execute(
+                sa.text(
+                    """
+                    UPDATE agent_runs SET outcome_json = CAST(
+                      (CASE
+                         WHEN outcome_json IS NULL THEN '{}'::jsonb
+                         WHEN jsonb_typeof(CAST(outcome_json AS JSONB)) = 'object' THEN CAST(outcome_json AS JSONB)
+                         ELSE jsonb_build_object('value', CAST(outcome_json AS JSONB))
+                       END) || jsonb_build_object('_agnes_step_refusal', CAST(:refusal AS JSONB))
+                      AS JSON)
+                    WHERE session_id = :sid
+                      AND (outcome_json IS NULL
+                           OR jsonb_typeof(CAST(outcome_json AS JSONB)) <> 'object'
+                           OR (CAST(outcome_json AS JSONB) -> '_agnes_step_refusal') IS NULL)
+                    """
+                ),
+                {"sid": session_id, "refusal": json.dumps(refusal)},
             )
         return bool(res.rowcount)
 
@@ -1634,6 +1664,34 @@ class AgentRunsPgRepository:
             )
         return {r["trigger_ref"]: _decode(r) for r in rows}
 
+    def recent_succeeded_for_triggers(
+        self, trigger_kind: str, trigger_refs: list[str], per: int = 2
+    ) -> dict[str, list[dict[str, Any]]]:
+        refs = [r for r in dict.fromkeys(trigger_refs) if r]
+        if not refs:
+            return {}
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_COLS} FROM ("
+                        f"SELECT {_COLS}, ROW_NUMBER() OVER ("
+                        "PARTITION BY trigger_ref ORDER BY finished_at DESC, id DESC) AS rn "
+                        "FROM agent_runs "
+                        "WHERE trigger_kind = :trigger_kind AND trigger_ref IN :refs "
+                        "AND status = 'succeeded' AND finished_at IS NOT NULL"
+                        ") ranked WHERE rn <= :per ORDER BY trigger_ref, rn"
+                    ).bindparams(sa.bindparam("refs", expanding=True)),
+                    {"trigger_kind": trigger_kind, "refs": refs, "per": per},
+                )
+                .mappings()
+                .all()
+            )
+        out: dict[str, list[dict[str, Any]]] = {}
+        for r in rows:
+            out.setdefault(r["trigger_ref"], []).append(_decode(r))
+        return out
+
     def newest_attention_by_schedule(self, owner_user_id: str) -> dict[str, dict[str, Any]]:
         """The newest asking run of EVERY schedule that has one, keyed by
         schedule id — the same predicate as :meth:`list_attention_for_owner`,
@@ -1689,6 +1747,25 @@ class AgentRunsPgRepository:
                         "ORDER BY started_at DESC, id DESC LIMIT :limit"
                     ),
                     {"o": owner_user_id, "limit": max(1, min(int(limit), MAX_LIMIT))},
+                )
+                .mappings()
+                .all()
+            )
+        return [d for d in (_decode(r) for r in rows) if d is not None]
+
+    def list_recent_for_owner(
+        self, owner_user_id: str, *, since: datetime, limit: int = MAX_LIMIT
+    ) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_COLS} FROM agent_runs WHERE owner_user_id = :o "
+                        "AND trigger_kind <> 'chat' "
+                        "AND COALESCE(finished_at, started_at) >= :since "
+                        "ORDER BY COALESCE(finished_at, started_at) DESC, id DESC LIMIT :limit"
+                    ),
+                    {"o": owner_user_id, "since": since, "limit": max(1, min(int(limit), MAX_LIMIT))},
                 )
                 .mappings()
                 .all()

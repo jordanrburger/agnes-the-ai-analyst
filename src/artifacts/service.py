@@ -63,7 +63,14 @@ from sqlalchemy.engine import Connection
 from src.artifacts import auth_header as auth_header_module
 from src.artifacts import covers, ids, usage_telemetry
 from src.artifacts.access_requests import ARTIFACT_BINNED, ARTIFACT_DELETED
-from src.artifacts.builder import BuildError, BuiltDocument, build_from_html, build_from_markdown
+from src.artifacts.builder import (
+    BuildError,
+    BuiltDocument,
+    build_from_html,
+    design_header_of,
+    page_settings_of,
+    slides_mode,
+)
 from src.artifacts.diff import FORMATS as DIFF_FORMATS
 from src.artifacts.diff import DiffError, VersionText, compute_diff
 from src.artifacts.errors import (
@@ -73,6 +80,7 @@ from src.artifacts.errors import (
     BuildFailed,
     ContentSystemInvalid,
     ContentSystemUnavailable,
+    DesignSystemConflict,
     DesignSystemInvalid,
     DesignSystemUnavailable,
     ExternalAccessDenied,
@@ -95,6 +103,7 @@ from src.artifacts.follows import follow_acting_user, follow_participants
 from src.artifacts.ids import prefixed
 from src.artifacts.links import enqueue_index
 from src.artifacts.mentions import mentionable_people, validate_mentions
+from src.artifacts.page_design import render_page
 from src.artifacts.queries import Manifest, validate_manifest
 from src.artifacts.reader_menu import normalize_reader_menu_hidden
 from src.artifacts.secrets import hash_secret, new_signing_key, password_active
@@ -170,6 +179,7 @@ WITHDRAWN_NOTE = "withdrawn by the author"
 MENTION_JOB_KIND = "artifact-mention-deliver"
 MENTION_JOB_ATTEMPTS = 5
 MENTION_STALE_SECONDS = 300
+_MAX_REFRESH_INTERVAL_S = 2**31 - 1
 
 
 def enqueue_mention_jobs(mention_ids: list[str]) -> None:
@@ -572,7 +582,9 @@ class ArtifactsService:
     # content
     # ------------------------------------------------------------------
     @classmethod
-    def _build(cls, content: Any, title: str | None) -> tuple[BuiltDocument, bytes | None, str | None]:
+    def _build(
+        cls, content: Any, title: str | None, design_systems: Any = None, design_store: Any = None
+    ) -> tuple[BuiltDocument, bytes | None, str | None]:
         """``(document, source bytes, source object name)`` from the input.
 
         Exactly one of ``html`` / ``markdown``. HTML published WITHOUT a
@@ -589,13 +601,94 @@ class ArtifactsService:
                 if isinstance(source, str) and source.strip():
                     return document, source.encode("utf-8"), "source.md"
                 return document, None, None
-            from app.switches import switch_value
-
             markdown = content["markdown"]
-            document = build_from_markdown(markdown, title, slides=bool(switch_value("artifact_web_editor")))
+            document = render_page(
+                markdown,
+                title,
+                design_systems=design_systems,
+                store=design_store,
+                web_editor=cls._web_editor_on(),
+            )
             return document, markdown.encode("utf-8"), "source.md"
         except BuildError as exc:
             raise BuildFailed(str(exc)) from exc
+
+    @classmethod
+    def _publish_attributes(cls, content: Any, publish_token: str | None) -> dict[str, Any]:
+        try:
+            if not cls._web_editor_on():
+                return {}
+            attrs: dict[str, Any] = {
+                "agnes.version.source": "web_editor" if str(publish_token or "").startswith("wc:") else "other"
+            }
+            if not (isinstance(content, dict) and isinstance(content.get("markdown"), str)):
+                return attrs
+            markdown = content["markdown"]
+            settings = page_settings_of(markdown)
+            try:
+                design = design_header_of(markdown).kind == "replace"
+            except DesignSystemInvalid:
+                design = False
+            attrs.update(
+                {
+                    "agnes.page.font.heading": settings.heading,
+                    "agnes.page.font.body": settings.body,
+                    "agnes.page.width": settings.width,
+                    "agnes.page.design_system_used": design,
+                    "agnes.page.slides": slides_mode(markdown),
+                    "agnes.page.settings_used": (
+                        settings.heading != "default"
+                        or settings.body != "default"
+                        or settings.width != "normal"
+                        or design
+                    ),
+                }
+            )
+            return attrs
+        except Exception:
+            log.warning("usage telemetry: could not derive page attributes", exc_info=True)
+            return {}
+
+    @staticmethod
+    def _web_editor_on() -> bool:
+        from app.switches import switch_value
+
+        return bool(switch_value("artifact_web_editor"))
+
+    @staticmethod
+    def _open_counts_on() -> bool:
+        from app.switches import switch_value
+
+        return bool(switch_value("open_counts"))
+
+    @classmethod
+    def _markdown_page(cls, content: Any) -> bool:
+        return isinstance(content, dict) and isinstance(content.get("markdown"), str) and cls._web_editor_on()
+
+    @classmethod
+    def _merge_design_header(cls, content: Any, change: RefChange, design_systems: Any) -> RefChange:
+        if not cls._markdown_page(content):
+            return change
+        header = design_header_of(content["markdown"])
+        if header.kind == "absent":
+            return change
+        if header.kind == "clear":
+            if change.kind == "replace":
+                raise DesignSystemConflict(
+                    "the document header clears the design system but the request names one",
+                    hint="remove design_system from the request, or change agnes.design_system in the header",
+                )
+            return RefChange("clear")
+        if change.kind == "omitted":
+            return RefChange("replace", header.ref)
+        if change.kind == "replace":
+            requested = cls._check_design_system_ref(change.value, design_systems)
+            if requested == header.ref:
+                return RefChange("replace", header.ref)
+        raise DesignSystemConflict(
+            "the document header and the request name different design systems",
+            hint="send the same design system in both places, or leave design_system out of the request",
+        )
 
     @staticmethod
     def _content_kind(content: Any) -> str:
@@ -661,6 +754,7 @@ class ArtifactsService:
         latest_version: int | None = None,
         design_system_ref: Any = None,
         design_systems: Any = None,
+        design_store: Any = None,
         content_system_ref: Any = None,
         content_system_viewer: str | None = None,
         writing_style_ref: Any = None,
@@ -680,7 +774,7 @@ class ArtifactsService:
         inherited bundle are checked against the artifact by the write.)"""
         cls._check_title(title)
         cls._check_note(note)
-        change = RefChange.of(design_system_ref)
+        change = cls._merge_design_header(content, RefChange.of(design_system_ref), design_systems)
         if change.kind == "replace":
             cls._check_design_system_ref(change.value, design_systems)
         content_change = RefChange.of(content_system_ref)
@@ -698,7 +792,8 @@ class ArtifactsService:
             "actions": cls._normalize_actions(actions),
             # The document as the write stores it: the built page (its
             # title cleaned by the builder), the retained source, its name.
-            "built": cls._build(content, title),
+            "built": cls._build(content, title, design_systems, design_store),
+            "design_change": change,
         }
 
     @staticmethod
@@ -725,6 +820,20 @@ class ArtifactsService:
         except ValueError as exc:
             raise InvalidContent(str(exc)) from exc
 
+    def check_built_sizes(self, document: BuiltDocument, source_bytes: bytes | None) -> bytes:
+        html_bytes = document.html.encode("utf-8")
+        if len(html_bytes) > self.limits["max_html_bytes"]:
+            raise TooLarge(
+                f"built HTML is {len(html_bytes)} bytes, over the {self.limits['max_html_bytes']} byte limit",
+                hint="split the document, or raise artifacts.limits.max_html_bytes in /admin/server-config",
+            )
+        if source_bytes is not None and len(source_bytes) > self.limits["max_html_bytes"]:
+            raise TooLarge(
+                f"source is {len(source_bytes)} bytes, over the {self.limits['max_html_bytes']} byte limit",
+                hint="shorten the markdown source, or raise artifacts.limits.max_html_bytes in /admin/server-config",
+            )
+        return html_bytes
+
     def _write_version(
         self,
         *,
@@ -742,9 +851,12 @@ class ArtifactsService:
         actions: list[dict] | None = None,
         summary: str | None = None,
         keywords: list[str] | None = None,
+        inherit_keywords: bool = False,
         rename_to: str | None = None,
         require_head: bool = False,
         publish_token: str | None = None,
+        snapshot_cover: covers.NormalizedCover | None = None,
+        in_version_txn: Callable[[Connection, str, int], None] | None = None,
     ) -> dict:
         """The two-phase publish, used by both :meth:`create` and
         :meth:`submit_version`. See the module docstring for the ordering.
@@ -767,17 +879,7 @@ class ArtifactsService:
         contract immutable with its content — a reader can never reach a
         version whose queries are half-recorded."""
         document, source_bytes, source_name = built
-        html_bytes = document.html.encode("utf-8")
-        if len(html_bytes) > self.limits["max_html_bytes"]:
-            raise TooLarge(
-                f"built HTML is {len(html_bytes)} bytes, over the {self.limits['max_html_bytes']} byte limit",
-                hint="split the document, or raise artifacts.limits.max_html_bytes in /admin/server-config",
-            )
-        if source_bytes is not None and len(source_bytes) > self.limits["max_html_bytes"]:
-            raise TooLarge(
-                f"source is {len(source_bytes)} bytes, over the {self.limits['max_html_bytes']} byte limit",
-                hint="shorten the markdown source, or raise artifacts.limits.max_html_bytes in /admin/server-config",
-            )
+        html_bytes = self.check_built_sizes(document, source_bytes)
         self._check_retention(artifact_id, state)
 
         actor_key = self._actor_key(actor)
@@ -821,6 +923,7 @@ class ArtifactsService:
                 writing_style_digest=writing_style[1],
                 summary=summary,
                 keywords=keywords,
+                inherit_keywords=inherit_keywords,
                 publish_token=publish_token,
             )
 
@@ -838,10 +941,12 @@ class ArtifactsService:
                 hint="the object store rejected the upload — retry, and check artifacts.object_store",
             ) from exc
 
-        cover_key, cover_sha256 = self._store_extracted_cover(artifact_id, number, document.html)
+        cover_key, cover_sha256 = self._store_version_cover(artifact_id, number, document.html, snapshot_cover)
 
         with (
-            self._aborting_on_unavailable_design_system(artifact_id, number, html_key, source_key, queries_key),
+            self._aborting_on_unavailable_design_system(
+                artifact_id, number, html_key, source_key, queries_key, cover_key
+            ),
             self.repo.engine.begin() as conn,
         ):
             if design_system_ref is not None and not self.repo.lock_design_system_version(
@@ -860,6 +965,7 @@ class ArtifactsService:
                     html_bytes=len(html_bytes),
                     source_bytes=len(source_bytes or b""),
                     html_sha256=hashlib.sha256(html_bytes).hexdigest(),
+                    inherit_keywords=inherit_keywords,
                     **({"cover_key": cover_key, "cover_sha256": cover_sha256} if cover_key else {}),
                 )
             except ReservationLost as exc:
@@ -885,6 +991,8 @@ class ArtifactsService:
                 self.repo.set_version_actions(
                     conn, artifact_id, number, actions=actions, actions_hash=actions_hash(actions)
                 )
+            if in_version_txn is not None:
+                in_version_txn(conn, artifact_id, number)
             if state == "live":
                 previous_head = (self.repo.get_in(conn, artifact_id, for_update=True) or {}).get("head_version")
                 head = self.repo.recompute_head(conn, artifact_id)
@@ -1010,26 +1118,44 @@ class ArtifactsService:
         except Exception:
             log.warning("artifacts: could not enqueue the first certified query check", exc_info=True)
 
-    def _store_extracted_cover(self, artifact_id: str, number: int, html: str) -> tuple[str | None, str | None]:
+    def _store_version_cover(
+        self, artifact_id: str, number: int, html: str, snapshot: covers.NormalizedCover | None = None
+    ) -> tuple[str | None, str | None]:
+        cover = None
         try:
             cover = covers.extract_cover(html)
-            if cover is None:
-                return None, None
-            key = f"artifacts/{artifact_id}/v{number}/cover.{cover.ext}"
-            self.store.put_bytes(key, cover.data, _md5(cover.data))
-            return key, cover.sha256
         except Exception:
-            log.exception("artifacts: cover extraction failed for %s/v%s; publishing without one", artifact_id, number)
+            log.exception("artifacts: cover extraction failed for %s/v%s", artifact_id, number)
+        cover = cover or snapshot
+        if cover is None:
             return None, None
+        key = f"artifacts/{artifact_id}/v{number}/cover.{cover.ext}"
+        try:
+            self.store.put_bytes(key, cover.data, _md5(cover.data))
+        except Exception:
+            log.exception("artifacts: cover upload failed for %s/v%s; publishing without one", artifact_id, number)
+            self._discard_blob(key)
+            return None, None
+        return key, cover.sha256
 
     @contextmanager
     def _aborting_on_unavailable_design_system(
-        self, artifact_id: str, number: int, html_key: str, source_key: str | None, queries_key: str | None
+        self,
+        artifact_id: str,
+        number: int,
+        html_key: str,
+        source_key: str | None,
+        queries_key: str | None,
+        cover_key: str | None = None,
     ) -> Iterator[None]:
         try:
             yield
         except DesignSystemUnavailable:
-            self._abort_reserved(artifact_id, number, html_key, source_key, queries_key)
+            self._abort_reserved(artifact_id, number, html_key, source_key, queries_key, cover_key)
+            raise
+        except Exception:
+            if cover_key:
+                self._discard_blob(cover_key)
             raise
 
     def head_summary(self, artifact: dict) -> dict:
@@ -1078,12 +1204,18 @@ class ArtifactsService:
             ensure_head_reviewed(artifact, repo=self.repo)
 
     def _abort_reserved(
-        self, artifact_id: str, number: int, html_key: str, source_key: str | None, queries_key: str | None = None
+        self,
+        artifact_id: str,
+        number: int,
+        html_key: str,
+        source_key: str | None,
+        queries_key: str | None = None,
+        cover_key: str | None = None,
     ) -> None:
         """Best-effort undo of transaction A. Every failure here is LOGGED
         and swallowed: the caller is already raising, and the worker's
         reserved-expiry and reconcile jobs are the durable backstop."""
-        for key in (html_key, source_key, queries_key):
+        for key in (html_key, source_key, queries_key, cover_key):
             if not key:
                 continue
             try:
@@ -1127,7 +1259,7 @@ class ArtifactsService:
         instance_audience: str,
         reader_menu: bool,
         password: str | None,
-        design_system_ref: str | None,
+        design_system_ref: Any,
         queries: list[dict] | None = None,
         actions: list[dict] | None = None,
         summary: str | None = None,
@@ -1139,13 +1271,18 @@ class ArtifactsService:
         reader_menu_hidden: list[str] | str | None = None,
         cover: Any = None,
         publish_token: str | None = None,
+        snapshot_cover: covers.NormalizedCover | None = None,
+        in_version_txn: Callable[[Connection, str, int], None] | None = None,
     ) -> dict:
         """Create an artifact and its first, ``live`` version."""
         self._check_visibility(visibility)
         normalized_cover = covers.normalize_image(cover) if cover else None
         _one_of("instance_audience", instance_audience, ARTIFACT_AUDIENCES)
+        requested = RefChange.of(design_system_ref)
+        design_repo = self._design_repo(content, requested)
+        design_change = self._merge_design_header(content, requested, design_repo)
         design_system_ref, design_system_state = self.resolve_design_system_ref(
-            RefChange.of(design_system_ref), None, self._design_systems_for(RefChange.of(design_system_ref))
+            design_change, None, self._design_systems_for(design_change)
         )
         content_system = self.resolve_content_system_ref(
             RefChange.of(content_system_ref), None, self.content_system_viewer(actor)
@@ -1158,7 +1295,7 @@ class ArtifactsService:
             self._require_public_for_password(visibility)
         summary, keywords = normalize_summary(summary), normalize_keywords(keywords)
         hidden = normalize_reader_menu_hidden(reader_menu_hidden)
-        built = self._build(content, title)
+        built = self._build(content, title, design_repo, self.store)
         # Validated BEFORE the artifact row exists: a bundle whose queries
         # do not validate must not leave a titled, empty artifact behind.
         manifest = self._validate_queries(queries, remote_allowed=False)
@@ -1188,6 +1325,8 @@ class ArtifactsService:
                 keywords=keywords,
                 preassign_id=cover_key is not None,
                 publish_token=publish_token,
+                snapshot_cover=snapshot_cover,
+                in_version_txn=in_version_txn,
             )
         except Exception:
             if cover_key is not None:
@@ -1200,7 +1339,11 @@ class ArtifactsService:
             usage_telemetry.EVENT_VERSION,
             created,
             actor=actor,
-            attributes={"agnes.version.action": "publish", "agnes.artifact.version": created.get("head_version")},
+            attributes={
+                "agnes.version.action": "publish",
+                "agnes.artifact.version": created.get("head_version"),
+                **self._publish_attributes(content, publish_token),
+            },
         )
         product_events.record(
             "artifact.created",
@@ -1234,6 +1377,8 @@ class ArtifactsService:
         keywords: Any,
         preassign_id: bool = False,
         publish_token: str | None = None,
+        snapshot_cover: covers.NormalizedCover | None = None,
+        in_version_txn: Callable[[Connection, str, int], None] | None = None,
     ) -> dict:
         preassigned = {"artifact_id": artifact_id} if preassign_id else {}
         artifact = self.repo.create(
@@ -1279,6 +1424,8 @@ class ArtifactsService:
             summary=summary,
             keywords=keywords,
             publish_token=publish_token,
+            snapshot_cover=snapshot_cover,
+            in_version_txn=in_version_txn,
         )
         return artifact
 
@@ -1300,6 +1447,8 @@ class ArtifactsService:
         content_system_ref: Any = None,
         writing_style_ref: Any = None,
         publish_token: str | None = None,
+        snapshot_cover: covers.NormalizedCover | None = None,
+        in_version_txn: Callable[[Connection, str, int], None] | None = None,
     ) -> dict:
         """Publish a new ``live`` version — Editors only (the owner, the
         ``manage`` level, an admin). Everyone else contributes a comment.
@@ -1317,6 +1466,10 @@ class ArtifactsService:
         artifact = self._require(artifact_id)
         self._refuse_if_finalized(artifact)
         self._refuse_if_trashed(artifact)
+        if in_version_txn is None:
+            from src.workflows.lifecycle import refuse_generic_publish
+
+            refuse_generic_publish(artifact_id)
         if not at_least(self._level(actor, artifact), "manage"):
             raise InsufficientLevel(
                 "only an Editor publishes versions of this artifact",
@@ -1335,7 +1488,8 @@ class ArtifactsService:
             base_version=base_version,
             latest_version=self._latest_version_number(artifact_id) if require_head else None,
             design_system_ref=change,
-            design_systems=self._design_systems_for(change),
+            design_systems=self._design_repo(content, change),
+            design_store=self.store,
             content_system_ref=RefChange.of(content_system_ref),
             content_system_viewer=self.content_system_viewer(actor),
             writing_style_ref=RefChange.of(writing_style_ref),
@@ -1344,13 +1498,17 @@ class ArtifactsService:
         # whose bundle is inherited below. A second lookup could miss a
         # non-head base deleted in between and take that for "no bundle".
         base = self._check_base_version(artifact_id, base_version)
-        design_ref, design_state = self.resolve_design_system_ref(change, base, self._design_systems_for(change, base))
+        effective = checked["design_change"]
+        design_ref, design_state = self.resolve_design_system_ref(
+            effective, base, self._design_systems_for(effective, base)
+        )
         content_system = self.resolve_content_system_ref(
             RefChange.of(content_system_ref), base, self.content_system_viewer(actor)
         )
         writing_style = self.resolve_writing_style_ref(
             RefChange.of(writing_style_ref), base, self.content_system_viewer(actor)
         )
+        keywords = checked["keywords"]
         built = checked["built"]
         manifest = checked["queries"]
         if manifest is None:
@@ -1379,17 +1537,24 @@ class ArtifactsService:
             queries=manifest,
             actions=sealed_actions,
             summary=checked["summary"],
-            keywords=checked["keywords"],
+            keywords=keywords,
+            inherit_keywords=keywords is None,
             rename_to=title.strip() if title is not None else None,
             require_head=require_head,
             publish_token=publish_token,
+            snapshot_cover=snapshot_cover,
+            in_version_txn=in_version_txn,
         )
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(
             usage_telemetry.EVENT_VERSION,
             artifact_id,
             actor=actor,
-            attributes={"agnes.version.action": "publish", "agnes.artifact.version": written.get("number")},
+            attributes={
+                "agnes.version.action": "publish",
+                "agnes.artifact.version": written.get("number"),
+                **self._publish_attributes(content, publish_token),
+            },
         )
         published_number = written.get("number")
         product_events.record(
@@ -1471,6 +1636,9 @@ class ArtifactsService:
             version = self._require_version(artifact_id, number)
             if version["state"] != "live":
                 raise InvalidState(f"v{number} is {version['state']}, not live")
+            from src.workflows.lifecycle import refuse_delete_of_pinned_version
+
+            refuse_delete_of_pinned_version(artifact_id, number)
             if artifact["head_version"] == number:
                 hint = (
                     "set the head back to latest first"
@@ -1792,7 +1960,15 @@ class ArtifactsService:
         except Exception:  # noqa: BLE001 - naming is advice; a count is the safe answer
             return False
 
-    def _write_settings(self, artifact_id: str, patch: dict[str, Any], *, bump: bool, actor: Any = None) -> dict:
+    def _write_settings(
+        self,
+        artifact_id: str,
+        patch: dict[str, Any],
+        *,
+        bump: bool,
+        actor: Any = None,
+        in_txn: Callable[[Connection], None] | None = None,
+    ) -> dict:
         """Apply a settings patch; with ``bump`` also move ``share_generation``
         in the SAME transaction, so every data token minted under the old
         reach dies with the write rather than when it expires.
@@ -1840,6 +2016,8 @@ class ArtifactsService:
                     )
                 )
                 self.repo.update_settings_in(conn, artifact_id, **patch)
+                if in_txn is not None:
+                    in_txn(conn)
                 if revision_bump:
                     self.repo.bump_expiry_revision(conn, artifact_id)
                 if bump:
@@ -1958,9 +2136,13 @@ class ArtifactsService:
             if effective_mode == "viewer" and (artifact.get("data_mode") or "none") != "viewer":
                 # Per-reader data hands each reader's rows to this artifact's
                 # script: only an approved author may switch it on.
+                from src.artifacts.owner_only_data import is_chat_pin, owner_only_chat_live_data
                 from src.artifacts.viewer_authors import require_approved_author
 
-                require_approved_author(self._user_id(actor, required=False))
+                if not is_chat_pin(artifact) or not owner_only_chat_live_data(
+                    artifact, self.repo.get_version(artifact_id, artifact.get("head_version") or 0), data_mode="viewer"
+                ):
+                    require_approved_author(self._user_id(actor, required=False))
             if effective_mode == "shared":
                 if not identity:
                     raise InvalidContent(
@@ -1975,7 +2157,15 @@ class ArtifactsService:
         if patch.get("data_mode") == "viewer":
             # Viewer data reaches the author's script; it waits for the
             # head version's security review (src/artifacts/code_review.py).
-            self._request_code_review(artifact_id)
+            from src.artifacts.owner_only_data import is_chat_pin, owner_only_chat_live_data
+
+            if not is_chat_pin(artifact):
+                self._request_code_review(artifact_id)
+            else:
+                fresh = self._require(artifact_id)
+                version = self.repo.get_version(artifact_id, fresh.get("head_version") or 0)
+                if not owner_only_chat_live_data(fresh, version):
+                    self._request_code_review(artifact_id)
         return self.data_settings(artifact_id)
 
     def _check_interval(self, value: Any) -> int:
@@ -1989,6 +2179,8 @@ class ArtifactsService:
                 f"refresh_min_interval_s must be at least {floor} seconds",
                 hint="a faster cadence would let every open tab re-query on its own schedule",
             )
+        if seconds > _MAX_REFRESH_INTERVAL_S:
+            raise InvalidContent(f"refresh_min_interval_s must be at most {_MAX_REFRESH_INTERVAL_S} seconds")
         return seconds
 
     def _head_manifest(self, artifact: dict) -> Manifest | None:
@@ -2168,6 +2360,7 @@ class ArtifactsService:
         """
         if queries is None:
             return None
+        from src.artifacts import reader_params
         from src.artifacts.certified_entries import pin_entry as pin_certified
         from src.artifacts.verified_metrics import pin_entry
         from src.repositories import table_registry_repo
@@ -2178,6 +2371,7 @@ class ArtifactsService:
             catalog=table_registry_repo(),
             metric_pinner=pin_entry,
             certified_pinner=pin_certified,
+            parameters_gate=reader_params.require_enabled,
         )
 
     @staticmethod
@@ -2191,9 +2385,7 @@ class ArtifactsService:
             report_actions.require_enabled()
         return normalized
 
-    def _sealed_actions(
-        self, actions: list[dict] | None, manifest: Manifest | None, actor: Any
-    ) -> list[dict] | None:
+    def _sealed_actions(self, actions: list[dict] | None, manifest: Manifest | None, actor: Any) -> list[dict] | None:
         if not actions:
             return None
         from src.artifacts import actions as report_actions
@@ -2263,15 +2455,19 @@ class ArtifactsService:
     def trash(self, *, actor: Any, artifact_id: str) -> dict:
         """Soft-delete: reader URLs stop answering, rows and blobs stay."""
         artifact = self._require(artifact_id)
+        from src.workflows.lifecycle import pause_on_trash, pause_on_trash_in
+
         if artifact["status"] == "trashed":
+            pause_on_trash(artifact_id)
             return self._decorated(artifact)
-        return self._decorated(
-            # Bump share_generation with the status: a data token minted
-            # before trashing must stay dead after a restore.
-            self._write_settings(
-                artifact_id, {"status": "trashed", "trashed_at": datetime.now(UTC)}, bump=True, actor=actor
-            )
+        trashed = self._write_settings(
+            artifact_id,
+            {"status": "trashed", "trashed_at": datetime.now(UTC)},
+            bump=True,
+            actor=actor,
+            in_txn=lambda conn: pause_on_trash_in(conn, artifact_id),
         )
+        return self._decorated(trashed)
 
     def restore(self, *, actor: Any, artifact_id: str) -> dict:
         """Bring it back out of the bin — as a ``draft``.
@@ -2308,6 +2504,9 @@ class ArtifactsService:
         artifact = self._require(artifact_id)
         if artifact["status"] != "trashed":
             raise InvalidState("only a trashed artifact can be purged", hint="trash it first, then purge")
+        from src.workflows.lifecycle import refuse_purge_of_activated_workflow
+
+        refuse_purge_of_activated_workflow(artifact_id)
         from src.artifacts.access_requests import pending_request_ids
 
         request_ids = pending_request_ids(artifact_id)
@@ -2315,6 +2514,9 @@ class ArtifactsService:
         with self.repo.engine.begin() as conn:
             keys = self.repo.delete_in(conn, artifact_id)
             self.repo.enqueue_blob_deletions(conn, artifact_id, list(dict.fromkeys([*keys, *derived])))
+        from src.repositories import resource_grants_repo
+
+        resource_grants_repo().delete_by_resource("artifact", artifact_id)
         _resolve_expiry_notices(artifact_id, "Deleted")
         _resolve_code_review_notices(artifact_id, "Deleted")
         _resolve_access_request_notices(artifact_id, ARTIFACT_DELETED, request_ids)
@@ -2972,16 +3174,11 @@ class ArtifactsService:
         anonymous: bool = False,
         source: str = "page",
     ) -> bool:
-        """Record one read, when the artifact opted in.
-
-        A no-op (returns ``False``) when ``readership_enabled`` is off — the
-        feature is off by default (spec §3), and a reader route that calls
-        this unconditionally must stay silent rather than branch on the
-        setting itself. Best-effort: a repository failure here must never
-        fail the document response it's riding on.
-        """
         artifact = self.repo.get(artifact_id)
-        if artifact is None or not artifact.get("readership_enabled"):
+        if artifact is None:
+            return False
+        named = bool(artifact.get("readership_enabled"))
+        if not named and not self._open_counts_on():
             return False
         try:
             recorded = self.reads.record(
@@ -2991,11 +3188,12 @@ class ArtifactsService:
                 anonymous=anonymous,
                 source=source,
                 window_s=READ_WINDOW_SECONDS,
+                named=named,
             )
         except Exception:
             log.exception("record_read failed for artifact=%s", artifact_id)
             return False
-        if recorded:
+        if recorded and named:
             self.notify_changed(artifact_id, "read")
         return recorded
 
@@ -3008,7 +3206,7 @@ class ArtifactsService:
         self._require(artifact_id)
         limit = int(self.limits.get("max_reads_listed", 200) or 200)
         return {
-            "summary": self.reads.summary(artifact_id),
+            "summary": self.reads.summary(artifact_id, every_read=self._open_counts_on()),
             "recent": self.reads.list(artifact_id, limit=limit),
             "readers": self._named_readers(artifact_id, self.reads.readers(artifact_id, limit=limit)),
         }
@@ -3804,6 +4002,11 @@ class ArtifactsService:
         if base_version is None:
             raise InvalidContent("base_version is required", hint="send the version number you started from")
         return self._require_version(artifact_id, int(base_version), servable=True)
+
+    def _design_repo(self, content: Any, change: RefChange) -> Any:
+        if self._markdown_page(content) and design_header_of(content["markdown"]).kind != "absent":
+            return self.design_systems
+        return self._design_systems_for(change)
 
     def _design_systems_for(self, change: RefChange, base: dict | None = None) -> Any:
         if change.kind == "replace" or (change.kind == "omitted" and base and base.get("design_system_ref")):

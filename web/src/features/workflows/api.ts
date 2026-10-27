@@ -1,0 +1,190 @@
+import type { ApiClient } from '../../api/client'
+import { unwrap } from '../../api/errors'
+import { APPROVALS_CAP, RUNS_PAGE } from './keys'
+import type {
+  WorkflowActivation,
+  WorkflowConsent,
+  WorkflowDeputies,
+  WorkflowDeputy,
+  WorkflowHandover,
+  WorkflowApproval,
+  WorkflowApprovalDecision,
+  WorkflowListItem,
+  WorkflowPause,
+  WorkflowRun,
+  WorkflowRunCancel,
+  WorkflowRunDetail,
+  WorkflowReadiness,
+  WorkflowShow,
+} from './types'
+
+export interface WorkflowList {
+  rows: WorkflowListItem[]
+  truncated: boolean
+}
+
+export interface PersonMatch {
+  user_id: string
+  email: string
+  name?: string | null
+}
+
+export function workflowsApi(api: ApiClient) {
+  return {
+    list: async (): Promise<WorkflowList> => {
+      const { data, truncated } = await unwrap(api.GET('/api/workflows'))
+      return { rows: data, truncated: truncated === true }
+    },
+    show: (id: string, version?: number | null, before?: number | null): Promise<WorkflowShow> =>
+      unwrap(
+        api.GET('/api/workflows/{artifact_id}', {
+          params: {
+            path: { artifact_id: id } as never,
+            query: {
+              ...(version ? { version } : {}),
+              ...(before ? { versions_before: before } : {}),
+            },
+          },
+        }),
+      ),
+    readiness: (
+      id: string,
+      probe: boolean,
+      version: number | null = null,
+      acknowledged: string[] = [],
+    ): Promise<WorkflowReadiness> =>
+      unwrap(
+        api.GET('/api/workflows/{artifact_id}/readiness', {
+          params: {
+            path: { artifact_id: id },
+            query: {
+              probe,
+              ...(version ? { version } : {}),
+              ...(acknowledged.length > 0 ? { acknowledged } : {}),
+            },
+          },
+        }),
+      ),
+    activate: (id: string, version: number, acknowledged: string[]): Promise<WorkflowActivation> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/activation', {
+          params: { path: { artifact_id: id } },
+          body: { version, acknowledged },
+        }),
+      ),
+    deactivate: (id: string) =>
+      unwrap(
+        api.DELETE('/api/workflows/{artifact_id}/activation', {
+          params: { path: { artifact_id: id } },
+        }),
+      ),
+    pause: (id: string): Promise<WorkflowPause> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/pause', { params: { path: { artifact_id: id } } }),
+      ),
+    resume: (id: string): Promise<WorkflowPause> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/resume', { params: { path: { artifact_id: id } } }),
+      ),
+    consents: async (id: string): Promise<WorkflowConsent[]> =>
+      (
+        await unwrap(
+          api.GET('/api/workflows/{artifact_id}/consents', {
+            params: { path: { artifact_id: id } },
+          }),
+        )
+      ).data,
+    grantConsent: (
+      id: string,
+      body: { connection: string; operations: string[]; resources?: string[] | null },
+    ): Promise<WorkflowConsent> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/consents', {
+          params: { path: { artifact_id: id } },
+          body: { ...body, succession_allowed: false },
+        }),
+      ),
+    revokeConsent: (id: string, consentId: string) =>
+      unwrap(
+        api.DELETE('/api/workflows/{artifact_id}/consents/{consent_id}', {
+          params: { path: { artifact_id: id, consent_id: consentId } },
+        }),
+      ),
+    deputies: (id: string): Promise<WorkflowDeputies> =>
+      unwrap(
+        api.GET('/api/workflows/{artifact_id}/deputies', { params: { path: { artifact_id: id } } }),
+      ),
+    setDeputy: (id: string, deputyId: string, endsAt: string): Promise<WorkflowDeputy> =>
+      unwrap(
+        api.PUT('/api/workflows/{artifact_id}/deputies/{deputy_user_id}', {
+          params: { path: { artifact_id: id, deputy_user_id: deputyId } },
+          body: { ends_at: endsAt },
+        }),
+      ),
+    removeDeputy: (id: string, deputyId: string) =>
+      unwrap(
+        api.DELETE('/api/workflows/{artifact_id}/deputies/{deputy_user_id}', {
+          params: { path: { artifact_id: id, deputy_user_id: deputyId } },
+        }),
+      ),
+    handover: (id: string, newOwner: string): Promise<WorkflowHandover> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/handover', {
+          params: { path: { artifact_id: id } },
+          body: { new_owner_user_id: newOwner },
+        }),
+      ),
+    runs: async (id: string, before?: string): Promise<WorkflowRun[]> =>
+      (
+        await unwrap(
+          api.GET('/api/workflows/{artifact_id}/runs', {
+            params: {
+              path: { artifact_id: id } as never,
+              query: { limit: RUNS_PAGE, ...(before ? { before } : {}) },
+            },
+          }),
+        )
+      ).data,
+    run: (runId: string): Promise<WorkflowRunDetail> =>
+      unwrap(api.GET('/api/workflow-runs/{run_id}', { params: { path: { run_id: runId } } })),
+    cancelRun: (runId: string): Promise<WorkflowRunCancel> =>
+      unwrap(
+        api.POST('/api/workflow-runs/{run_id}/cancel', { params: { path: { run_id: runId } } }),
+      ),
+    startTestRun: (
+      id: string,
+      from?: { fromStep: string; seedRunId: string },
+    ): Promise<WorkflowRun> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/test-runs', {
+          params: { path: { artifact_id: id } as never },
+          body: from ? { from_step: from.fromStep, seed_run_id: from.seedRunId } : {},
+        }),
+      ),
+    approvals: async (id: string): Promise<WorkflowApproval[]> =>
+      (
+        await unwrap(
+          api.GET('/api/workflow-approvals', {
+            params: { query: { limit: APPROVALS_CAP, artifact_id: id } },
+          }),
+        )
+      ).data,
+    decideApproval: (
+      approvalId: string,
+      decision: 'approve' | 'reject',
+      payloadHash: string,
+      reason?: string,
+    ): Promise<WorkflowApprovalDecision> =>
+      unwrap(
+        api.POST('/api/workflow-approvals/{approval_id}/decision', {
+          params: { path: { approval_id: approvalId } },
+          body: { decision, payload_hash: payloadHash, ...(reason ? { reason } : {}) },
+        }),
+      ),
+    people: async (term: string): Promise<PersonMatch[]> =>
+      (await unwrap(api.GET('/api/artifacts/people', { params: { query: { q: term } } }))).data ??
+      [],
+  }
+}
+
+export type WorkflowsApi = ReturnType<typeof workflowsApi>

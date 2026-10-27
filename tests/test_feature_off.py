@@ -51,25 +51,26 @@ def test_today_look_keeps_the_redirect_and_the_forbidden_answer(
     assert "feature_off" not in r.text
 
 
+@pytest.mark.parametrize(
+    ("user", "setting_href"),
+    [
+        pytest.param(PLAIN_USER, None, id="member-gets-no-switch-link"),
+        pytest.param(
+            ADMIN_USER, "/admin/server-config/knowledge#setting-company-decisions-enabled", id="admin-gets-deep-link"
+        ),
+    ],
+)
 @pytest.mark.usefixtures("switches_off")
-def test_a_member_gets_the_calm_page_without_the_switch_link(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    r = _client(tmp_path, monkeypatch, DECISIONS, PLAIN_USER).get("/decisions", follow_redirects=False)
+def test_an_off_feature_answers_with_the_calm_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, user: dict, setting_href: str | None
+) -> None:
+    r = _client(tmp_path, monkeypatch, DECISIONS, user).get("/decisions", follow_redirects=False)
     assert r.status_code == 404
     assert _bootstrap(r.text)["feature_off"] == {
         "name": "Decisions",
         "what": off_module.FEATURES["company_decisions"].what,
-        "setting_href": None,
+        "setting_href": setting_href,
     }
-
-
-@pytest.mark.usefixtures("switches_off")
-def test_an_admin_gets_a_deep_link_to_the_exact_switch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    r = _client(tmp_path, monkeypatch, DECISIONS, ADMIN_USER).get("/decisions", follow_redirects=False)
-    assert r.status_code == 404
-    assert (
-        _bootstrap(r.text)["feature_off"]["setting_href"]
-        == "/admin/server-config/knowledge#setting-company-decisions-enabled"
-    )
 
 
 @pytest.mark.usefixtures("switches_off")

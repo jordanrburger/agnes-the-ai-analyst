@@ -190,8 +190,8 @@
     font-weight: var(--fw-500, 500);
     letter-spacing: normal;
     text-transform: none;
-    background: var(--ds-text-primary);
-    color: var(--ds-text-inverse);
+    background: var(--ds-tip-bg, var(--ds-text-primary));
+    color: var(--ds-tip-ink, var(--ds-text-inverse));
     box-shadow: var(--ds-shadow-md);
     pointer-events: none;
     opacity: 0;

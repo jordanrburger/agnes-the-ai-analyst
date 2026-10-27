@@ -127,7 +127,7 @@ mount or absorb them.
 
 - [x] Enter sends, Shift+Enter adds a line — `#chat-input` keydown
 - [x] Composer grows with its text — `autosizeComposer`
-- [x] Placeholder "Ask a question…" (admin setup: "Ask how to get {brand} set up…") — `#chat-input` (admin setup placeholder not yet)
+- [x] Placeholder "Ask a question…" (admin setup: "Ask how to get {brand} set up…") — `#chat-input`
 - [x] `user_msg` carries `client_msg_id`; message echoed immediately — `submitUserMessage`, `_newSubmitId`
 - [x] First send on the empty state creates the conversation — `newChat`, `ensureWsReady`
 - [x] Session-create errors in readable copy — `chatErrorCopy`, `startNewChatFromGesture`
@@ -212,7 +212,7 @@ No @mentions or mode chips exist on the Jinja page.
 - [x] Sent message shows the selection as a quote above the question — `_decorateSelectionQuote`, `grounded_selection.js`
 - [x] Run reference chip "About: {headline}" with "Remove the reference to this run" — `#chat-run-reply`, `_createRunCards` (composer side done: chip, remove and `reply_to_run_id` on `user_msg` through `useComposerContext().setRun`; the run cards' "Ask about this" sets it, slice 4d)
 - [x] Sent message about a scheduled run shows its run context — `grounded_selection.js` `splitRunContext`
-- [ ] Composer reach line under the hero — `#chat-composer-reach`, `_renderAgentHero` (not done: it is painted from the capability snapshot under the slice-6 hero)
+- [x] Composer reach line under the hero — `#chat-composer-reach`, `_renderAgentHero` (slice 6: over the composer while the agent cannot reach its data or a connection needs signing in)
 
 ### Memory
 
@@ -387,70 +387,129 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Hero
 
-- [ ] Greeting "Good morning/afternoon/evening, {first name}" with sun/moon from the browser clock — `#rdb-greeting-tod`, `chat_dashboard.js` `fixGreeting`
-- [ ] Orb, brand mark or brand monogram — `#chat-hero`
-- [ ] Agent avatar in the hero (follows the cursor) — `#chat-hero-avatar`, `_paintHeroAvatar`
-- [ ] Agent name as the page heading and picker — `#chat-agent-select`
-- [ ] Agent description, fallback "{brand} answers from your company's own data…" — `#chat-agent-desc`, `_paintTopicDescription`
-- [ ] Reach line: "Everything you can reach", "Nothing connected yet", "Nothing shared with you yet", "Narrowed to specific tables.", connection issues; links Choose data, Check access, See its data, Check the source — `#chat-agent-reach`, `_paintReach`, `_paintConnectionIssues`
-- [ ] "Skills" line — `#chat-agent-skills`, `_paintSkills`
-- [ ] Shared-agent trust line ("Answers with your access…", "Paused because {owner} left…") — `#chat-trust`, `_paintTrustLine`
-- [ ] First-visit lede "Ask in plain language…" — `#chat-lede`
-- [ ] Admin setup state: "Set up {brand} for your team", lede, primary connect button — `admin_notice`
-- [ ] No-reach state lede "Nothing has been connected for you yet…" — `home_no_reach`
-- [ ] Embedded view with `?agent=` hides the hero — `#chat-capabilities`, `embedded_view`
+- [x] Greeting "Good morning/afternoon/evening, {first name}" with sun/moon from the browser clock — `#rdb-greeting-tod`, `chat_dashboard.js` `fixGreeting` (React: `greeting.ts`)
+- [x] Orb, brand mark or brand monogram — `#chat-hero` (decided: a branded instance shows the brand monogram through `LogoOrMonogram`; the bootstrap carries `has_logo`, not the mark SVG)
+- [x] Agent avatar in the hero (follows the cursor) — `#chat-hero-avatar`, `_paintHeroAvatar` (`AgentAvatar` `track`)
+- [x] Agent name as the page heading and picker — `#chat-agent-select` (slice 2's `AgentPicker`, moved into the hero as its `h1`)
+- [x] Agent description, fallback "{brand} answers from your company's own data…" — `#chat-agent-desc`, `_paintTopicDescription` (topic copy on an empty topic too)
+- [x] Reach line: "Everything you can reach", "Nothing connected yet", "Nothing shared with you yet", "Narrowed to specific tables.", connection issues; links Choose data, Check access, See its data, Check the source — `#chat-agent-reach`, `_paintReach`, `_paintConnectionIssues` (React: `reachLine.ts` from `GET /api/chat/landing`; names are `ResourceChip`s)
+- [x] "Skills" line — `#chat-agent-skills`, `_paintSkills`
+- [x] Shared-agent trust line ("Answers with your access…", "Paused because {owner} left…") — `#chat-trust`, `_paintTrustLine` (React: `trustLine.ts` over `GET /api/v1/agents/{id}/reach`)
+- [x] First-visit lede "Ask in plain language…" — `#chat-lede`
+- [x] Admin setup state: "Set up {brand} for your team", lede, primary connect button — `admin_notice`
+- [x] No-reach state lede "Nothing has been connected for you yet…" — `home_no_reach`
+- [x] Embedded view with `?agent=` hides the hero — `#chat-capabilities`, `embedded_view`
 
 ### Suggestions
 
-- [ ] "Starter questions" list, "Loading suggestions…" — `#rdb-actions`, `updateDashboardSuggestions`
-- [ ] Suggestion with blanks fills the composer; complete one sends — `_runAction`, `resolvePlaceholders`
-- [ ] Unavailable suggestion "Not available on this instance" — `_renderActionCard`
-- [ ] Admin zero-instance suggestions ("How do I connect our data?" …) — `zeroInstanceActions`
-- [ ] Agent starters — `updateDashboardSuggestions`
-- [ ] Failure with "Try again"; "No suggested questions for this data." — `showSuggestionFailure`, `_renderSuggestionNote`
-- [ ] Suggestion errors "That suggestion is missing its question…", "The composer isn't ready yet…", "The chat isn't ready yet…" — `_runAction`
-- [ ] Offer "Use this same knowledge in Claude Code, Cursor or your terminal" — `#chat-empty-extras`
-- [ ] Footer under the empty state — `_footer.html`
-- [ ] Hero and suggestions hide once a conversation starts and return on New chat — `hideCapabilities`, `showCapabilities`, `_markConversationStarted`
+- [x] "Starter questions" list, "Loading suggestions…" — `#rdb-actions`, `updateDashboardSuggestions` (AIKit `SuggestedPrompt`; loading is a skeleton, D19)
+- [x] Suggestion with blanks fills the composer; complete one sends — `_runAction`, `resolvePlaceholders` (React: the first blank is selected in the composer; the card marks a blank with a "Fill in" badge, since `SuggestedPrompt` takes a text label)
+- [x] Unavailable suggestion "Not available on this instance" — `_renderActionCard` (decided: no source marks a starter unavailable any more — the server gates starters and every client-side task is `available: true` — so React has no disabled row; starters are disabled only while the composer is locked)
+- [x] Admin zero-instance suggestions ("How do I connect our data?" …) — `zeroInstanceActions` (and the member pair)
+- [x] Agent starters — `updateDashboardSuggestions` (unscoped agents inherit the reader's own block; provenance "from X" unless the reach line names the one source)
+- [x] Failure with "Try again"; "No suggested questions for this data." — `showSuggestionFailure`, `_renderSuggestionNote` (React: a failed landing load; a failed send from a starter reports through the send notice like any send)
+- [x] Suggestion errors "That suggestion is missing its question…", "The composer isn't ready yet…", "The chat isn't ready yet…" — `_runAction` (decided: React cannot reach these — blank starters are dropped and the composer and send path render with the page)
+- [x] Offer "Use this same knowledge in Claude Code, Cursor or your terminal" — `#chat-empty-extras`
+- [x] Footer under the empty state — `_footer.html` (decided: the SPA shell draws the footer, D53)
+- [x] Hero and suggestions hide once a conversation starts and return on New chat — `hideCapabilities`, `showCapabilities`, `_markConversationStarted`
 
 ### New chat and history list
 
-- [ ] Rail "New chat" and the N shortcut start a fresh conversation — `#new-chat`, `startNewChatFromGesture`, `newChat`
-- [ ] Leaving an empty conversation releases it — `_releaseEmptyCurrentSession`
-- [ ] `?agent=` opens a conversation with that agent — `_takeAgentSlugFromUrl`, `openAgentConversation`
-- [ ] History list grouped Pinned, Today, Yesterday, Earlier this week, Earlier this month, Older — `loadSidebar`, `_groupSessionsByDate`
-- [ ] Row: agent mark, title, "Slack" / "Automated" badges, status shapes (spinner / triangle / octagon / dot) and the `Paused` word (#5341, replacing the "paused" badge), active highlight — `_makeSidebarItem`, `chat_session_status.js`, `components/agent_mark.js`, `markActiveSidebar`
-- [ ] Background runs kept out of the list — `_showsInRail`, `_isBackgroundRun`
-- [ ] Row "⋮" menu: Pin / Unpin, Rename, Archive, Delete, Restore — `components/chat_row_menu.js`
-- [ ] Rename dialog "Rename conversation"; archive confirm "Archive conversation?"; toast "Conversation archived" — `renameSessionPrompt`, `archiveSession`
-- [ ] Errors "Could not pin/unpin: …", "Could not rename: …", "Could not archive: …" — `setSessionPinned`, `renameSessionPrompt`, `archiveSession`
+- [x] Rail "New chat" and the N shortcut start a fresh conversation — `#new-chat`, `startNewChatFromGesture`, `newChat` (React: the rail link and N open a new chat in place, `railBridge.ts`)
+- [x] Leaving an empty conversation releases it — `_releaseEmptyCurrentSession` (React: `useReleaseEmpty`, archived when the reader moves on, never for main or topic threads)
+- [x] `?agent=` opens a conversation with that agent — `_takeAgentSlugFromUrl`, `openAgentConversation` (React: the SPA route applies the same server redirect, `chat_conversation`; embedded panes open the agent in place, slice 1)
+- [x] History list grouped Pinned, Today, Yesterday, Earlier this week, Earlier this month, Older — `loadSidebar`, `_groupSessionsByDate` (decided: the rail's own list, `rail_history.js`, draws it around the React page exactly as on every other page until the React rail (D53); React marks the open row active and reloads the list when conversations change)
+- [x] Row: agent mark, title, "Slack" / "Automated" badges, status shapes (spinner / triangle / octagon / dot) and the `Paused` word (#5341, replacing the "paused" badge), active highlight — `_makeSidebarItem`, `chat_session_status.js`, `components/agent_mark.js`, `markActiveSidebar` (decided: the rail's own list, `rail_history.js`, draws it around the React page exactly as on every other page until the React rail (D53); React marks the open row active and reloads the list when conversations change)
+- [x] Background runs kept out of the list — `_showsInRail`, `_isBackgroundRun` (decided: the rail's own list, `rail_history.js`, draws it around the React page exactly as on every other page until the React rail (D53); React marks the open row active and reloads the list when conversations change)
+- [x] Row "⋮" menu: Pin / Unpin, Rename, Archive, Delete, Restore — `components/chat_row_menu.js` (decided: the rail's own list, `rail_history.js`, draws it around the React page exactly as on every other page until the React rail (D53); React marks the open row active and reloads the list when conversations change)
+- [x] Rename dialog "Rename conversation"; archive confirm "Archive conversation?"; toast "Conversation archived" — `renameSessionPrompt`, `archiveSession` (the rail's dialogs; React toasts "Conversation archived" on the rail's change event and leaves an archived open chat)
+- [x] Errors "Could not pin/unpin: …", "Could not rename: …", "Could not archive: …" — `setSessionPinned`, `renameSessionPrompt`, `archiveSession` (`rail_history.js` now toasts them through `appToast` on every page instead of staying silent off the Jinja /chat)
 
 ### Onboarding
 
-- [ ] One-time greeting "Hi, I'm {brand}…", note when no machine is connected — `chat_onboarding.js` `greetOnce`
-- [ ] Coach-mark tour on the first visit (not for an admin mid-setup), taken down by the first send; "Replay the tour" — `maybeAutoLaunchTour`, `dismissTourIfShowing`, `replayTour`
-- [ ] "Set up {brand}" checklist: five steps, progress, collapse, close, "Hide getting started", "Restart getting started", "Complete ✓", "Getting started hidden…", "Getting started restarted" (#5341 wording) — `renderJourneyPanel`, `restartJourney`, `dismissJourney`
-- [ ] Gap resolver: recommends packages for a question, "Adding…", "Done — added N packages…", failure copy, then answers the question — `maybeShowGapResolver`
-- [ ] Long-run notify offer: Telegram code ("Verify", "Verifying…", wrong code), browser notifications, "Not now" — `showNotifyNudge`, `scheduleNudge`
+- [x] One-time greeting "Hi, I'm {brand}…", note when no machine is connected — `chat_onboarding.js` `greetOnce` (React: a local reply after the first message while the journey's `onboarded` is false; decided: no machine note — chat.js never passes `synced`, so the Jinja note cannot show)
+- [x] Coach-mark tour on the first visit (not for an admin mid-setup), taken down by the first send; "Replay the tour" — `maybeAutoLaunchTour`, `dismissTourIfShowing`, `replayTour` (React: `useWelcomeTour` launches the shared `tour.js` on a newcomer's first visit and the first send takes it down; Replay is the rail checklist's button)
+- [x] "Set up {brand}" checklist: five steps, progress, collapse, close, "Hide getting started", "Restart getting started", "Complete ✓", "Getting started hidden…", "Getting started restarted" (#5341 wording) — `renderJourneyPanel`, `restartJourney`, `dismissJourney` (decided: the rail mounts the same `chat_onboarding.js` checklist on the React page, as on every non-Jinja-chat page)
+- [x] Gap resolver: recommends packages for a question, "Adding…", "Done — added N packages…", failure copy, then answers the question — `maybeShowGapResolver` (React: `GapResolverCard`; decided: the question is sent again after the packages are added, so it shows twice — the Jinja page re-sent its own bubble)
+- [x] Long-run notify offer: Telegram code ("Verify", "Verifying…", wrong code), browser notifications, "Not now" — `showNotifyNudge`, `scheduleNudge` (React: `useNotifyNudge` + `NotifyOfferCard`)
 
 ### Team topics
 
-- [ ] Topic conversation: banner "This topic is done" with Reopen; placeholder "This topic is done" — `#chat-topic-banner`, `_paintTopicBanner`, `_syncTopicChrome`
-- [ ] Rename topic dialog, Mark done, Open as a separate chat — `renameOpenTopic`, `closeOpenTopic`, `_ensureThreadMoreMenu`
-- [ ] Topic errors — `_topicErrorMessage`
-- [ ] Opening a topic marks it read — `_markTopicRead`
+- [x] Topic conversation: banner "This topic is done" with Reopen; placeholder "This topic is done" — `#chat-topic-banner`, `_paintTopicBanner`, `_syncTopicChrome`
+- [x] Rename topic dialog, Mark done, Open as a separate chat — `renameOpenTopic`, `closeOpenTopic`, `_ensureThreadMoreMenu` (slice 1, in the ⋯ menu)
+- [x] Topic errors — `_topicErrorMessage` (React: `topicError.ts`; decided: the open-topic limit is stated without the number, as Jinja does when the server sends none)
+- [x] Opening a topic marks it read — `_markTopicRead` (React: marks the topic read on open and refreshes the rail)
 
 ### Channels (`can_chat_channels`)
 
-- [ ] Channel view: agent eyebrow, title, Settings — `#channel-view`, `chat_channels.js`
-- [ ] Members popover: filter people, list ("Only you so far", "You (…)"), "Add people" — `#cc-members`, `#cc-members-pop`
-- [ ] Status banner (archived, paused, restricted, removed) — `#cc-status`
-- [ ] Team topics list, "New team topic" + Start, "Done team topics" toggle, "No done team topics." — `#cc-new-thread`, `#cc-thread-list`, `#cc-closed-toggle`
-- [ ] Topic head: title, Rename (Save / Cancel), "Mark done" / "Reopen" — `#cc-thread-head`, `#cc-rename`
-- [ ] Messages with "Load earlier messages (N unread above)", "New since …" divider, Agent / Person labels — `#cc-messages`, `#cc-earlier`
-- [ ] Working line with Stop — `#cc-working`, `#cc-stop`
-- [ ] Composer with slash menu, Send, help line — `#cc-composer`, `#cc-menu`, `#cc-ask-help`
-- [ ] Channel error copy (not a member, archived, agent unavailable, too many open topics, message too long, "Write a message first." …) — `chat_channels.js`
+- [x] Channel view: agent eyebrow, title, Settings — `#channel-view`, `chat_channels.js` (React: `channel/ChannelView`, `/chat?channel=` and `?channel_thread=`; the agent name links to the agent panel page)
+- [x] Members popover: filter people, list ("Only you so far", "You (…)"), "Add people" — `#cc-members`, `#cc-members-pop`
+- [x] Status banner (archived, paused, restricted, removed) — `#cc-status`
+- [x] Team topics list, "New team topic" + Start, "Done team topics" toggle, "No done team topics." — `#cc-new-thread`, `#cc-thread-list`, `#cc-closed-toggle`
+- [x] Topic head: title, Rename (Save / Cancel), "Mark done" / "Reopen" — `#cc-thread-head`, `#cc-rename` (Mark done confirms through `ConfirmAction`)
+- [x] Messages with "Load earlier messages (N unread above)", "New since …" divider, Agent / Person labels — `#cc-messages`, `#cc-earlier`
+- [x] Working line with Stop — `#cc-working`, `#cc-stop`
+- [x] Composer with slash menu, Send, help line — `#cc-composer`, `#cc-menu`, `#cc-ask-help` (decided: the channel menu is the `@` mention menu, so it is `PromptInput` `mentions`)
+- [x] Channel error copy (not a member, archived, agent unavailable, too many open topics, message too long, "Write a message first." …) — `chat_channels.js`
+
+## Flip gate — new look (Evgeniia, #5344) and #5341
+
+Ticked only once React /chat renders it through her patterns on AIKit (agreed on #5344, comment 6360908679).
+
+- [x] Answer action row: Copy, Save as artifact, Make it an agent, thumbs (React: `AnswerFooter` fills AIKit `AnswerActions` `extraActions`, drawn right after Copy; hand-off through the same `agnes.newArtifact.draft` and `agnes.agentBuilder.brief` keys the Artifacts and Agents pages read, `answerHandoff.ts`)
+- [x] "How I got this": SQL, filters, documents (decided: folded into the answer's single process line, the AIKit step group above the text, whose step details show the raw query and results; the "Filtered by" line and the trail's own links to search hits, tables and terms are dropped, documents and tables stay reachable from the Sources row; steps parsed from the answer's tool calls by `trailSteps.ts`, the port of `chat_answer_trail.js`; still derives the source chips)
+- [x] Source chips built from what Agnes queried (React: `trailSteps.derivedClaims` merged into the declared claims before AIKit `AnswerSources`)
+- [x] Files as cards (React: every composer upload is an AIKit `AttachmentChip` card — `status` for uploading/failed, the PDF conversion `StatusMark` or the file size in `trailing`)
+- [x] @ mentions (React: AIKit `PromptInput` `mentions`; tables from `/api/catalog/tables`, artifacts from `/api/artifacts`, people for admins from `/api/users`; the pick inserts the `@Label [kind:id]` token the Jinja head writes, `mentions.ts`)
+- [x] Ask anywhere (⇧⌘O) with its context chip (React: her `AskPalette` island is already mounted by the rail on `/chat`; the sent question's "About" chip is parsed by `askContextBlock.ts` and drawn as a `ResourceChip` link)
+- [x] Failed answers that read calmly and survive a reload (React: a `turn_failed` history marker becomes a notice in `chatErrorCopy` words with Retry, and live error notices offer Retry too; `chatErrorRetryable` is the Jinja rule)
+- [x] Her `Composer` theming our `PromptInput`, and `AskPalette` (React: `AskPalette` is in; `PromptInput` wears her `Composer` box through `shellClassName={composerShellClass}` from `patterns/Composer`, inside her `AiBeam`, whose ready ring follows `onFocusChange`; @keboola/design 15.1)
+- [x] #5341 status language (React: every chat use of `StatusMark`, `Note` and `StateView` was re-checked against #5341 and already uses its words and shapes: conversion marks over `StatusMark`, loading and failure states over `StateView`; the new trail marks a failed step with `StatusMark` tone `failed`)
+
+## Flip gate — new-look layout (Evgeniia)
+
+- [x] Answer footer as one quiet row under a hairline: Sources · How I got this · Assumptions N "N on own judgment", each opening below the row (React: `ChatAnswerFoot`, `ChatFootToggle`, `ChatFootPanel` from `patterns/ChatThread`; AIKit `AnswerSources` stays the sources row)
+- [x] Suggested actions as outlined buttons under the action row (React: `ChatAnswerWithAfter` + `ChatSuggestions`)
+- [x] Compact thread header: title, agent chip, quiet Files and Copy transcript that fold to icons in a narrow pane (React: `ChatThreadHeader`, `ChatAgentChip`)
+- [x] User message without avatar or a copy row; its time is the bubble's tooltip (React: AIKit `MessageBubble` defaults)
+- [x] New chat: the composer under the headline, starter questions as centred chips under it; while setup is pending only the setup heading, lede and action show (React: `ChatLanding` `composer` slot, `ChatStarterChips`)
+- [x] One-line composer: + and the attach icon left, send right (React: AIKit `PromptInput` `variant="inline"`, tools in `prefix`)
+- [x] Approval card leads with "{brand} needs your OK" and the hand icon (React: `ChatCardEyebrow` as `ToolCallApproval` `eyebrow`)
+- [x] A chat opened in an agent's pane runs as that agent, shows its name and opens with its greeting, without per-message avatars (React: the shell's `framed` bootstrap flag, read only by the chat route so links in the pane still open in the main window; the pane's `agent` is the new session's `agent_slug`, the greeting comes from the picker row)
+
+## Decided changes from the Jinja chat (Evgeniia, 23 Oct)
+
+- [x] Reading column 720px, shared by the thread, its notices and the composer (`chatColumn`)
+- [x] No avatar on each answer; the header carries who answers
+- [x] Answer actions, muted, then the answer's time, show on hover or keyboard focus on every answer and stay visible on touch screens (`ChatAnswerFrame`, `ChatAnswerActions`)
+- [x] Suggested actions are quiet full-width rows under the latest answer only (`ChatSuggestions`)
+- [x] How I got this and Assumptions open as light panels with a hairline instead of filled cards
+- [x] The composer is the Composer pill: the new-look AIKit input override in `look-next.css` skips `.composer-shell > form`, so the beam follows its corners
+
+- [x] One process line above the answer instead of a step row between sentences and a second "How I got this" list: every tool step of the answer in one AIKit `InlineStepGroup`, live while it streams
+- [x] Assumptions: "N assumptions" in the footer row; only the ones made on Agnes's own judgment carry a mark
+- [x] A failed turn reads as one line in the reading column with Retry and Details (`ChatInlineNotice`), and the failed answer above it drops its action row
+- [x] Pending approvals and questions dock above the composer (all of them, capped and announced politely, `ChatDock`); once decided they stay in the thread as a record
+- [x] Files an answer made are cards that open the preview, with download and save on hover (`ChatFileCards`)
+
+## Boot hand-offs
+
+- [x] Home ask hand-off: question and files read once, 60 s old at most; a new chat with an empty box sends it (after the files are attached), otherwise it prefills above the draft — `_takeHomeAsk`, `_takeHomeFiles` (React: `takeHomeAsk`, `takeHomeFiles` in `patterns/askHandoff.ts`, applied by `useBootHandoffs.ts`)
+- [x] Toast when fewer files arrive than Home counted: "The files from Home did not arrive…" / "Some files from Home could not be attached…" (warn, 6 s) — `_takeHomeFiles` boot use (React: `homeFilesShortfall` in `useBootHandoffs.ts`; `addFiles` now returns how many it attached)
+- [x] `about` record: a sent question that starts with the Home text carries `about` on `user_msg` once, never on a run reply — `_homeAbout`, `pendingAbout` in `submitUserMessage` (React: `ComposerContext.about`, `aboutFor`, `SendContext.about`; `UserMsgFrame.about` is in the frame schema and its generated types)
+- [x] "About:" chip on the echoed bubble and after a reload: issue key, title, meeting start time, a link only for `https://` — `_dayContextChip`, `splitDayContext` (React: `dayContext.ts` `dayChip` read by `userBlocks.ts` and by `UserMessage` for the echo, drawn as the `ResourceChip` in `SentAttachments`; decided: a timed meeting shows date and time through `formatTimestamp`, not the clock alone)
+- [x] Home tool hand-off: `agnes.home.tool` read once for a new chat without `?q=`, draft prefilled when the box is empty, then the + menu dialog opens — `_takeHomeTool` (React: `takeHomeTool`, `useBootHandoffs.ts`, `ChatPage` owns the dialog the `Composer` shows)
+- [x] `?q=` seeded question: prefilled above any draft, never sent, then `q` is removed from the address — boot `_seededQ`, `_withLinkedQuestion` (React: `useBootHandoffs.ts`, `linkedQuestion.ts`, `onClearQuestion` in `routes/chat.tsx`)
+- [x] `?agent=<slug>` outside the embedded pane with agent conversations on: `GET /api/v1/agents/{ref}/conversation` and open the returned session in this chat (replace); 409 `agent_conversations_disabled` falls back to a new chat with that agent; 404 `conversation_not_found` creates the conversation with the `POST` of the same path (decided: the Jinja agent landing is not ported, its start is `openMainConversation(ref, {create:true})`, so the click opens the conversation directly) — `_takeAgentSlugFromUrl`, `openMainConversation` (React: `useAgentLink.ts` `openMainConversation`, `chatApi.mainConversation` and `ensureMainConversation`)
+- [x] `?agent=<slug>` with agent conversations off: an unknown agent is picked for the first session, a named non-default agent opens its page, `agent` is removed from the address — `_takeAgentSlugFromUrl` (React: `useAgentLink.ts` `agentLinkOutcome`)
+
+## Pin to Home and Discuss in Agnes (TEAG-944)
+
+- [x] Pin to Home on an answer whose query returned one number: the last such query of the turn, titled from the column alias or the question; shown for a finished answer only — `_notePinCandidate`, `_turnPinCandidates`, `pinCandidate`, `singleNumber`, `tileTitle` (React: `pinHome.ts` `pinCandidates`, `lastPinCandidate`, read from the message's tool parts through `trailSteps.parsedResult`; errored calls skipped)
+- [x] Pin to Home entry, "Pinned to Home" label after a pin, toast with an "Open Home" link, "Already on Home" on a 200, failure copy per `pin_limit`, `not_a_single_number`, `view_as_read_only` — `_buildPinToHomeButton`, `pinToHome`, `PIN_COPY`, `pinFailureCopy` (React: `AnswerFooter` `extraActions`, `pinHome.ts` `PIN_COPY` and `pinFailureCopy`, `homeDashboardApi.pinFromQuery` reading the 200 or 201 status)
+- [x] Pin to Home gate: Home dashboard on, artifacts on, Postgres, and not viewing as someone else — `_pinToHomeAvailable` (React: bootstrap `chat_pin_to_home`, set by `app/web/spa.py` from `_chat_pin_to_home_enabled()` and `is_view_as`; decided: the view-as check is folded into the server flag, since the Jinja head read the same state from `data-view-as`)
+- [x] `?data_app=<slug>` starts a `data-app-discuss` conversation with `profile_context.data_app_slug`, never with memory off, and removes the link from the address; a failed start toasts the cap or chat error copy, else "you may not have access to build it" — `_takeDataAppSlugFromUrl`, `_dataAppStartMessage`, `_memoryOffForNewChat` (React: `discussLink.ts` `data_app` intent, `useDiscussStart.ts`, `chatApi.createDataAppDiscuss`, `errorCopy.ts` `dataAppStartMessage`; `SessionSubject.kind` widened to `data_app` in `app/api/chat_models.py`)
+- [x] "Discussing: <title>" line for a data app: title "Untitled app", link for `https?://` or a same-origin `/path`, no version, no dock, no starter chips — `_syncSubjectLine` `kind === "data_app"` (React: `useDiscussSubject.ts` `dataAppSubject`, `ChatPage` `DiscussSubject`, `artifactTarget.ts` `dataAppTitle` and `subjectHref`)
 
 ## Not ported (decided)
 

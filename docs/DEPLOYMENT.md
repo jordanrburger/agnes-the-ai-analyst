@@ -625,6 +625,15 @@ keeps renewing, so settle these with them before `DOMAIN` changes:
   `agnes.example.com` that covers the instance and its apps; on `example.com`
   it is every host anyone ever creates under the domain. Moving off the apex
   later is another full domain migration.
+- **App subdomains trust app authors with viewers' sessions.** With
+  `subdomain_base` set, an app's own script can plant a second `access_token`
+  cookie for a parent domain. That signs a viewer out, or into the author's
+  account. With a dedicated hostname the planted session cookie reaches the
+  main host through its parent domain; with an apex `DOMAIN`, it reaches only
+  the other app hosts. Turn
+  subdomains on only when app authors are trusted that far; see
+  [Hosted Data Apps](architecture.md#hosted-data-apps) → *Session cookie on app
+  subdomains*.
 - **Google sign-in needs the domain verified.** The OAuth consent screen's
   *Authorized domains* must list the redirect URI's registrable domain, and
   Google's brand verification requires proving ownership of it in Search
@@ -704,6 +713,12 @@ to the hostname you are leaving and Caddy serves it too, with its own cert:
   itself — issuer, token endpoint, every URL inside the discovery documents —
   stays canonical on both hostnames; only the *resource* identifier follows
   whichever hostname the client dialled.
+- **Session telemetry** (`/api/otlp/*`) is passed to the app as well. The
+  OTLP exporters in Claude Code and Codex do not follow redirects, so a 308
+  would drop every batch from a machine still configured with the old address.
+  Repoint `OTEL_EXPORTER_OTLP_ENDPOINT` (and Codex's `endpoint`) at `DOMAIN`
+  anyway: the alias keeps telemetry arriving until then, it does not replace
+  the change.
 - **Everything else** — other API clients, the CLI, `agnes pull` — gets a
   **308** (permanent, method- and body-preserving; a 301 would turn a `POST`
   into a `GET` with the body dropped, breaking `agnes push`).

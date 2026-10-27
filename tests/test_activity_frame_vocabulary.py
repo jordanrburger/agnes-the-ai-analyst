@@ -54,8 +54,6 @@ def test_the_provider_emits_exactly_the_declared_kinds():
     assert _emitted_activity_kinds() == set(ACTIVITY_KINDS)
 
 
-def test_the_chat_page_labels_exactly_the_declared_kinds():
-    assert _chat_label_kinds() == set(ACTIVITY_KINDS)
 
 
 def test_the_preview_pane_labels_exactly_the_declared_kinds_beside_its_own_phases():

@@ -8,7 +8,7 @@ requires: notifications
 
 Your [Inbox](/inbox) holds your notifications in two tabs:
 
-- **Needs you** is work waiting on you: someone asked for access to an artifact you own, an artifact you own is about to expire, live data on your artifact is held for review, a company decision was recorded in your name and waits for you to confirm it, something waits on a metric you own, and, if you are an admin, the admin queues. An item stays here until the work is done, even after you have read it. An agent of yours that failed, runs too long or asks you something is not listed here: it shows on the [Agents](/agents) page, in its **Needs you** view and on the badge beside Agents.
+- **Needs you** is work waiting on you: someone asked for access to an artifact you own, an artifact you own is about to expire, live data on your artifact is held for review, a company decision was recorded in your name and waits for you to confirm it, something waits on a metric you own, and, if you are an admin, the admin queues. An item stays here until the work is done, even after you have read it. Your agents that failed or ask you something are listed here too, grouped under **Agents** at the head of the tab, with a count of what they did today.
 - **Updates** is everything that asks nothing of you: mentions, shares, news about problems you reported (a support reply, or the report resolved, waiting for you or closed to replies), a SharePoint folder reindex you started that finished or failed, a report action you ran that ended (it opens the run page), store verdicts, Agent Wallet notices and work that has already been handled. A handled item sits at the time it was handled.
 
 Each tab shows its count: how many things need you, and how many updates you have not read. Both tabs are one list, newest first.
@@ -83,7 +83,20 @@ On a phone, press and hold a row for about half a second to open the same action
 
 These keys do nothing while you are typing in a field or have a dialog open.
 
-Reading a notification does not approve, decline or resolve anything. Pending work, such as an access request, is still decided on its own page.
+Reading a notification does not approve, decline or resolve anything. To settle work, use the row's own buttons (below) or the page where the work lives.
+
+## Resolving right in the Inbox
+
+Many rows in **Needs you** can be settled without opening anything:
+
+- An **access request** has **Approve** and **Decline** on the row. With the row highlighted, **A** approves and **D** declines.
+- An **agent question** opens a small answer box under the row. Write your answer and send it.
+- A **failed agent task** has **Retry**.
+- An **agent that needs you** offers its one fix (**Retry**, **Allow tool**, or **Sign in again**, which opens a sign-in window) and **Done** to dismiss it.
+
+The row slides away and the counts drop at once. **Approve**, **Decline** and **Done** wait five seconds before anything is sent, with **Undo** in the toast, so a slip costs nothing.
+
+**J** and **K** move through the list like the arrow keys, and **Enter** acts only on the row that has focus.
 
 ## When the work is handled
 

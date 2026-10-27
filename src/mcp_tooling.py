@@ -954,6 +954,14 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 # Shared by both MCP surfaces (HTTP foundation + CLI stdio) so a tool cannot be
 # titled two different ways depending on how you connected.
 TITLE_OVERRIDES: dict[str, str] = {
+    "workflow_activate": "Activate A Workflow",
+    "workflow_deactivate": "Deactivate A Workflow",
+    "workflow_pause": "Pause A Workflow",
+    "workflow_resume": "Resume A Workflow",
+    "workflow_consent_grant": "Grant A Workflow Consent",
+    "workflow_consent_revoke": "Revoke A Workflow Consent",
+    "workflow_deputy_set": "Name A Workflow Deputy",
+    "workflow_handover": "Hand Over A Workflow",
     "admin_data_app_transfer": "Update App Owner",
     "admin_data_apps_gc": "List Or Delete Idle Apps",
     "directory_person": "Read A Person's Place In The Directory",
@@ -1047,6 +1055,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "agent_tools": "List Your Agent Tools",
     "data_app_logs": "Get Data App Logs",
     "data_app_usage": "Get Data App Usage",
+    "data_app_query_cost": "Get Data App Query Cost",
     "data_app_secret_unset": "Remove Data App Secret",
     "data_app_readiness": "Check Data App Readiness",
     "data_app_stop": "Stop Data App",
@@ -1074,6 +1083,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "agent_job_file_download": "Download Agent Job File",
     "agent_session_files": "List Agent Session Files",
     "agent_session_file_download": "Download Agent Session File",
+    "workflow_import_bpmn": "Read A BPMN File As A Workflow Draft",
 }
 
 

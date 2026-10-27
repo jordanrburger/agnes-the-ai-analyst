@@ -1,0 +1,50 @@
+"""Rebuild ``usage_turn_days``, the per-day rollup of ``usage_turns`` (migrations
+``0393_usage_turn_days`` and ``0409_usage_turn_days_model``), on an instance whose
+``usage_turns`` was too large for the migration to populate in place.
+
+Postgres only. Run it once, off-peak, from inside the app container::
+
+    python scripts/backfill_usage_turn_days.py [--batch-size 500]
+
+Recomputes the rollup one batch of session files at a time, one short
+transaction per batch, under the same per-file lock the writers take, so it is
+idempotent and safe to interrupt, re-run, or run while sessions are being
+processed. Activity reads stay correct throughout: a session file not yet
+rolled up is read from ``usage_turns``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+import time
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+log = logging.getLogger(__name__)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--batch-size", type=int, default=500, help="session files per transaction")
+    args = parser.parse_args(argv)
+    if args.batch_size <= 0:
+        parser.error("--batch-size must be positive")
+
+    from src.repositories import usage_turns_repo
+    from src.repository_errors import RequiresPostgresBackend
+
+    try:
+        repo = usage_turns_repo()
+    except RequiresPostgresBackend as exc:
+        log.error("%s: this backfill applies to the Postgres app-state backend only", exc)
+        return 2
+
+    started = time.monotonic()
+    rebuilt = repo.rebuild_turn_days(batch_size=args.batch_size)
+    log.info("backfill_usage_turn_days: rolled up %d session files in %.0fs", rebuilt, time.monotonic() - started)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

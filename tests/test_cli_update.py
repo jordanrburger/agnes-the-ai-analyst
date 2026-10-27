@@ -304,6 +304,7 @@ def test_default_mode_converges_and_writes_report(monkeypatch, tmp_path):
     log = workspace / ".claude" / "agnes" / "update.log"
     assert log.exists()
     entry = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
+    assert entry["started"] <= entry["ts"]
     stages = {s["stage"] for s in entry["steps"]}
     assert {"cli", "workspace", "agnes-owned", "marketplace", "content-export", "pull"} <= stages
     assert "push" not in stages

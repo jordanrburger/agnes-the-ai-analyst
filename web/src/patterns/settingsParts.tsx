@@ -749,7 +749,6 @@ function Control(props: ControlProps) {
     return (
       <Switch
         id={id}
-        size="small"
         checked={value === true}
         disabled={disabled}
         aria-label={item.label}
@@ -795,6 +794,7 @@ export interface RowProps {
   lastChange?: string
   compact?: boolean
   lockSaid?: boolean
+  readOnly?: boolean
   onEdit: (next: DraftEntry) => void
   onUndo: () => void
 }
@@ -808,12 +808,13 @@ export function SettingRow({
   lastChange,
   compact,
   lockSaid,
+  readOnly,
   onEdit,
   onUndo,
 }: RowProps) {
   const id = useId()
   const helpId = `${id}-help`
-  const editable = isEditable(item)
+  const editable = isEditable(item) && !readOnly
   const unsaved =
     item.kind === 'secret' || item.control === 'secret' ? secretEdited(entry) : !!entry
   const overridden = item.overridden ?? item.source === 'changed'

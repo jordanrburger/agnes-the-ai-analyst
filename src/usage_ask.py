@@ -447,6 +447,30 @@ def _validate_tree(s: str, read: str) -> AskSelect:
     return AskSelect(sql=normalized, tables=tables)
 
 
+TRANSCRIPT_DERIVED_EVENT_COLUMNS = frozenset({"cwd", "friction_tags"})
+TRANSCRIPT_DERIVED_TABLE = "usage_events"
+
+
+def transcript_column_refusal(sql: str, dialect: str = "duckdb") -> str | None:
+    read = _SQLGLOT_DIALECTS.get(dialect, "duckdb")
+    tree = _parse_single_query(sql, read)
+    sources = [t for t in tree.find_all(exp.Table) if t.name.lower() == TRANSCRIPT_DERIVED_TABLE]
+    if not sources:
+        return None
+    names = {t.alias_or_name.lower() for t in sources} | {TRANSCRIPT_DERIVED_TABLE}
+    message = "cwd and friction_tags of usage_events need the transcript access right"
+    for column in tree.find_all(exp.Column):
+        name = column.name.lower()
+        if name in TRANSCRIPT_DERIVED_EVENT_COLUMNS or isinstance(column.this, exp.Star):
+            return message
+        if not column.table and name in names:
+            return message
+    for star in tree.find_all(exp.Star):
+        if not isinstance(star.parent, exp.Count):
+            return message
+    return None
+
+
 def _parse_single_query(sql: str, read: str) -> exp.Expression:
     try:
         statements = sqlglot.parse(sql, read=read)

@@ -2587,8 +2587,8 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         width: max-content;
         padding: 5px 9px;
         border-radius: var(--ds-radius-btn, 9px);
-        background: var(--ds-text-primary);
-        color: var(--ds-text-inverse);
+        background: var(--ds-tip-bg, var(--ds-text-primary));
+        color: var(--ds-tip-ink, var(--ds-text-inverse));
         box-shadow: var(--ds-shadow-md);
         font-size: var(--fs-12, 12px);
         font-weight: var(--fw-500, 500);
@@ -2769,8 +2769,8 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         text-overflow: ellipsis;
         padding: 5px 9px;
         border-radius: var(--ds-radius-btn, 9px);
-        background: var(--ds-text-primary);
-        color: var(--ds-text-inverse);
+        background: var(--ds-tip-bg, var(--ds-text-primary));
+        color: var(--ds-tip-ink, var(--ds-text-inverse));
         box-shadow: var(--ds-shadow-md);
         font-size: var(--fs-12, 12px);
         font-weight: var(--fw-500, 500);

@@ -1,0 +1,646 @@
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+from src.repositories.workflow_engine_pg import CancelPending, settle_pending_in
+from src.workflows.dsl import BINDING_KINDS
+from src.workflows.engine import status as S
+from src.workflows.engine.evaluate import Scope, output_problems, resolve
+from src.workflows.engine.executors import (
+    ExecutorRegistry,
+    StepBlocked,
+    StepContext,
+    StepDone,
+    StepFailed,
+    StepOutcome,
+    StepWaiting,
+    registry,
+)
+from src.workflows.engine.walk import Ctx, Walk
+from src.workflows.errors import (
+    SWITCH_OFF_ERROR,
+    ActivationInactive,
+    NestingTooDeep,
+    RunCancelled,
+    WorkflowPaused,
+)
+from src.workflows.fence import Fence, LeaseLost
+
+logger = logging.getLogger(__name__)
+
+OPEN_STATES = ("queued", "running", "waiting_for_approval", "blocked", "outcome_unknown")
+TERMINAL_STATES = ("rejected", "failed", "cancelled", "succeeded")
+RESUMABLE_STATES = ("queued", "blocked", "waiting_for_approval", "outcome_unknown")
+INPUT_STEP = "__input"
+FROM_PREFIX = "from:"
+
+
+@dataclass(frozen=True)
+class TickResult:
+    done: bool
+    wake: datetime | None
+    state: str
+
+
+@dataclass
+class RunInfo:
+    run: dict[str, Any]
+    definition: dict[str, Any]
+    contract_fingerprints: dict[str, str]
+    execution_snapshot: dict[str, Any]
+    bindings: dict[str, dict[str, str]]
+    binding_values: dict[str, str]
+    input_value: Any = None
+    start_step: str | None = None
+    step_bodies: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+
+class RunBudget:
+    def __init__(self, repo: Any, root_run_id: str, run_id: str, fence: Fence | None = None):
+        self.root_run_id = root_run_id
+        self._repo = repo
+        self._fence = fence
+        self._run_id = run_id
+        self.opened: list[str] = []
+
+    def reserve(self, kind: str, bound_usd: Decimal, invocation_id: str | None = None) -> str | None:
+        reservation = self._repo.reserve(
+            root_run_id=self.root_run_id,
+            run_id=self._run_id,
+            invocation_id=invocation_id,
+            kind=kind,
+            bound_usd=bound_usd,
+            fence=self._fence,
+        )
+        if reservation is not None:
+            self.opened.append(reservation)
+        return reservation
+
+    def settle(self, reservation_id: str, actual_usd: Decimal) -> bool:
+        return bool(self._repo.settle(reservation_id, actual_usd, fence=self._fence))
+
+    def mark_unknown(self, reservation_id: str) -> bool:
+        return bool(self._repo.mark_unknown(reservation_id, fence=self._fence))
+
+    def release(self, reservation_id: str) -> bool:
+        return bool(self._repo.release(reservation_id, fence=self._fence))
+
+
+def parse_start_step(trigger_key: str | None) -> str | None:
+    if trigger_key and trigger_key.startswith(FROM_PREFIX):
+        parts = trigger_key.split(":", 2)
+        return parts[1] if len(parts) >= 2 and parts[1] else None
+    return None
+
+
+def rerun_key(step_name: str, client_key: str) -> str:
+    return f"{FROM_PREFIX}{step_name}:{client_key}"
+
+
+def step_names(definition: dict[str, Any]) -> list[str]:
+    from src.workflows.validator import iter_steps
+
+    return [name for name, _ in iter_steps(definition.get("do") or [])]
+
+
+def _bodies(items: list[dict[str, Any]], out: dict[str, dict[str, Any]]) -> None:
+    for item in items:
+        for name, body in item.items():
+            out[name] = body
+            if isinstance(body.get("do"), list):
+                _bodies(body["do"], out)
+            for case in body.get("switch") or []:
+                for key in ("do", "default"):
+                    if isinstance(case.get(key), list):
+                        _bodies(case[key], out)
+            for branch_name, branch in (body.get("fork") or {}).items():
+                _bodies([{branch_name: branch}], out)
+            loop = body.get("for")
+            if isinstance(loop, dict) and isinstance(loop.get("do"), list):
+                _bodies(loop["do"], out)
+
+
+class Coordinator:
+    def __init__(
+        self,
+        *,
+        fence: Fence | None = None,
+        clock: Callable[[], datetime] | None = None,
+        executors: ExecutorRegistry | None = None,
+        engine: Any = None,
+        runs: Any = None,
+        dispatcher: Any = None,
+        approvals: Any = None,
+        budgets: Any = None,
+        events: Any = None,
+        activations: Any = None,
+        switch: Callable[[], bool] | None = None,
+    ):
+        self.fence = fence
+        self._clock = clock or (lambda: datetime.now(UTC))
+        self._executors = executors
+        self._engine = engine
+        self._runs = runs
+        self._dispatcher = dispatcher
+        self._approvals = approvals
+        self._budgets = budgets
+        self._events = events
+        self._activations = activations
+        self._switch = switch
+        self.last_output: dict[str, Any] = {}
+
+    @property
+    def engine(self) -> Any:
+        if self._engine is None:
+            from src.repositories import workflow_engine_repo
+
+            self._engine = workflow_engine_repo()
+        return self._engine
+
+    @property
+    def runs(self) -> Any:
+        if self._runs is None:
+            from src.repositories import workflow_runs_repo
+
+            self._runs = workflow_runs_repo()
+        return self._runs
+
+    @property
+    def dispatcher(self) -> Any:
+        if self._dispatcher is None:
+            from src.repositories import workflow_dispatch_repo
+
+            self._dispatcher = workflow_dispatch_repo()
+        return self._dispatcher
+
+    @property
+    def approvals(self) -> Any:
+        if self._approvals is None:
+            from src.repositories import workflow_approvals_repo
+
+            self._approvals = workflow_approvals_repo()
+        return self._approvals
+
+    @property
+    def budgets(self) -> Any:
+        if self._budgets is None:
+            from src.repositories import workflow_budget_repo
+
+            self._budgets = workflow_budget_repo()
+        return self._budgets
+
+    @property
+    def events(self) -> Any:
+        if self._events is None:
+            from src.repositories import workflow_events_repo
+
+            self._events = workflow_events_repo()
+        return self._events
+
+    @property
+    def activations(self) -> Any:
+        if self._activations is None:
+            from src.repositories import workflow_activations_repo
+
+            self._activations = workflow_activations_repo()
+        return self._activations
+
+    @property
+    def registry(self) -> ExecutorRegistry:
+        return self._executors or registry()
+
+    @property
+    def worker(self) -> str:
+        return self.fence.worker if self.fence else "inline"
+
+    def now(self) -> datetime:
+        return self._clock()
+
+    def after(self, seconds: float) -> datetime:
+        return self.now() + timedelta(seconds=seconds)
+
+    def switch_on(self) -> bool:
+        if self._switch is not None:
+            return self._switch()
+        from app.instance_config import get_agent_workflows_enabled
+
+        return get_agent_workflows_enabled()
+
+    def budget_port(self, run: dict[str, Any]) -> RunBudget:
+        return RunBudget(self.budgets, run["root_run_id"], run["id"], self.fence)
+
+    def settle_reservations(self, budget: Any, outcome: StepOutcome) -> None:
+        if isinstance(outcome, StepWaiting):
+            return
+        for reservation in budget.opened:
+            if self.engine.reservation_state(reservation) != "reserved":
+                continue
+            if isinstance(outcome, StepDone) and outcome.cost_usd is not None and len(budget.opened) == 1:
+                budget.settle(reservation, outcome.cost_usd)
+            elif isinstance(outcome, (StepFailed, StepBlocked)) and not outcome.__dict__.get("retryable", False):
+                budget.mark_unknown(reservation)
+            else:
+                budget.mark_unknown(reservation)
+
+    def seed_outputs(self, run: dict[str, Any]) -> dict[str, Any]:
+        from src.workflows.grants import SeedGrant
+
+        grant = SeedGrant(
+            reader_user_id=run["initiator_user_id"] or run["owner_user_id"], artifact_id=run["artifact_id"]
+        )
+        return self.runs.seed_outputs(run["id"], grant=grant)
+
+    def seed_states(self, run: dict[str, Any]) -> dict[str, str]:
+        source = self.engine.get_run(run["seeded_from_run_id"])
+        if source is None:
+            return {}
+        return {
+            step["invocation_key"]: step["state"]
+            for step in self.engine.steps_for_root(source["root_run_id"])
+            if step["run_id"] == source["id"]
+        }
+
+    def load_info(self, run: dict[str, Any]) -> RunInfo | S.Status:
+        row = self.engine.definition_for(run["activation_id"])
+        if row is None:
+            return S.failed("the activation of this run no longer exists")
+        if row["version_digest"] != row["definition_digest"]:
+            return S.failed("the saved definition no longer matches the activation's digest")
+        if row["paused_at"] is not None:
+            return S.blocked(f"the workflow is paused ({row['paused_reason']})", self.after(S.BLOCKED_RECHECK_SECONDS))
+        if (
+            row["activation_state"] != "active"
+            or row["activation_epoch"] != row["current_epoch"]
+            or run["authority_epoch"] != row["current_epoch"]
+        ):
+            return S.failed("the activation was replaced or its authority changed")
+        definition = row["definition"]
+        bindings: dict[str, dict[str, str]] = {}
+        values: dict[str, str] = {}
+        for name, spec in (definition.get("bindings") or {}).items():
+            kind = next((k for k in spec if k in BINDING_KINDS), None)
+            if kind is not None:
+                bindings[name] = {"kind": kind, "value": spec[kind]}
+                values[name] = spec[kind]
+        bodies: dict[str, dict[str, Any]] = {}
+        _bodies(definition.get("do") or [], bodies)
+        info = RunInfo(
+            run=run,
+            definition=definition,
+            contract_fingerprints=row["contract_fingerprints"] or {},
+            execution_snapshot=row["execution_snapshot"] or {},
+            bindings=bindings,
+            binding_values=values,
+            start_step=parse_start_step(run["trigger_key"]) if run["seeded_from_run_id"] else None,
+            step_bodies=bodies,
+        )
+        if run["parent_run_id"] is not None:
+            marker = self.engine.ensure_step(run["root_run_id"], run["id"], INPUT_STEP, "", 0, 1, fence=self.fence)
+            info.input_value = marker["output"]
+        return info
+
+    def tick(self, root_run_id: str) -> TickResult:
+        try:
+            return self.run_tick(root_run_id)
+        except CancelPending:
+            self.finalize_cancel(root_run_id)
+            return TickResult(True, None, "cancelled")
+
+    def run_tick(self, root_run_id: str) -> TickResult:
+        run = self.engine.get_run(root_run_id)
+        if run is None or run["parent_run_id"] is not None:
+            return TickResult(True, None, "missing")
+        if run["state"] in TERMINAL_STATES:
+            return TickResult(True, None, run["state"])
+        if run["cancel_requested_at"] is not None:
+            self.finalize_cancel(root_run_id)
+            return TickResult(True, None, "cancelled")
+        if not self.switch_on():
+            self.engine.set_run_state(
+                root_run_id,
+                root_run_id,
+                OPEN_STATES,
+                "blocked",
+                error=SWITCH_OFF_ERROR,
+                fence=self.fence,
+            )
+            return TickResult(False, self.after(S.SWITCH_OFF_RECHECK_SECONDS), "blocked")
+        self.resolve_orphans(root_run_id)
+        run = self.engine.get_run(root_run_id) or run
+        info = self.load_info(run)
+        if isinstance(info, S.Status):
+            return self.conclude(root_run_id, run, info)
+        problem = self.access_problem(run)
+        if problem is not None:
+            return self.conclude(root_run_id, run, S.failed(problem))
+        if run["state"] != "running":
+            self.engine.set_run_state(
+                root_run_id,
+                root_run_id,
+                RESUMABLE_STATES,
+                "running",
+                clear_error=True,
+                fence=self.fence,
+            )
+            run = self.engine.get_run(root_run_id) or run
+            if run["cancel_requested_at"] is not None:
+                self.finalize_cancel(root_run_id)
+                return TickResult(True, None, "cancelled")
+            info.run = run
+        exhausted = self.time_budget_problem(info)
+        if exhausted:
+            return self.conclude(root_run_id, run, S.failed(exhausted))
+        result = Walk(self, info).execute()
+        return self.conclude(root_run_id, run, result)
+
+    def time_budget_problem(self, info: RunInfo) -> str | None:
+        minutes = (info.definition.get("budget") or {}).get("minutes")
+        started = info.run["started_at"]
+        if minutes and started and self.now() > started + timedelta(minutes=int(minutes)):
+            return f"the run used its {minutes} minute budget"
+        return None
+
+    def access_problem(self, run: dict[str, Any]) -> str | None:
+        if run["seeded_from_run_id"] is None:
+            return None
+        from app.artifacts.access import at_least, effective_level
+        from src.repositories import artifacts_repo
+
+        initiator = run["initiator_user_id"]
+        artifact = artifacts_repo().get(run["artifact_id"])
+        level = effective_level({"id": initiator}, artifact) if initiator and artifact else None
+        if not at_least(level, "manage"):
+            return "the person who started this test run can no longer open the workflow as an Editor"
+        return None
+
+    def apply(self, root_run_id: str, run_id: str, result: S.Status) -> bool:
+        kind = result.kind
+        target = {
+            "done": "succeeded",
+            "ended": "succeeded",
+            "failed": "failed",
+            "rejected": "rejected",
+            "approval": "waiting_for_approval",
+            "wait": "running",
+            "blocked": "blocked",
+            "unknown": "outcome_unknown",
+        }.get(kind)
+        if target is None:
+            return False
+        return self.engine.set_run_state(
+            root_run_id,
+            run_id,
+            OPEN_STATES,
+            target,
+            error=result.reason if target in ("failed", "rejected", "blocked", "outcome_unknown") else None,
+            clear_error=target in ("running", "waiting_for_approval"),
+            fence=self.fence,
+        )
+
+    def conclude(self, root_run_id: str, run: dict[str, Any], result: S.Status) -> TickResult:
+        if result.kind == "cancel":
+            self.finalize_cancel(root_run_id)
+            return TickResult(True, None, "cancelled")
+        if result.kind in ("failed", "rejected"):
+            self.stop_open_work(root_run_id, result.kind)
+            self.reconcile_agent_costs(root_run_id)
+        applied = self.apply(root_run_id, root_run_id, result)
+        fresh = self.engine.get_run(root_run_id) or run
+        if fresh["cancel_requested_at"] is not None and fresh["state"] not in TERMINAL_STATES:
+            self.finalize_cancel(root_run_id)
+            return TickResult(True, None, "cancelled")
+        if result.kind in ("failed", "rejected"):
+            if result.kind == "failed" and applied:
+                self.count_failure(run["artifact_id"])
+            return TickResult(True, None, result.kind)
+        if result.finished:
+            self.release_leftovers(root_run_id, confirmed=True)
+            return TickResult(True, None, "succeeded" if applied or fresh["state"] == "succeeded" else fresh["state"])
+        if result.kind == "unknown":
+            return TickResult(True, None, "outcome_unknown")
+        wake = result.wake or self.after(S.POLL_HUMAN_SECONDS)
+        return TickResult(False, wake, "blocked" if result.kind == "blocked" else "running")
+
+    @staticmethod
+    def count_failure(artifact_id: str) -> None:
+        from src.workflows import watcher
+
+        try:
+            watcher.check_streak(artifact_id)
+        except Exception:
+            logger.warning("the failure counter of workflow %s will be retried by the sweep", artifact_id, exc_info=True)
+
+    def resolve_orphans(self, root_run_id: str) -> None:
+        for attempt in self.engine.inflight_attempts(root_run_id):
+            write = attempt["effect"] == "write"
+            if attempt["state"] == "sent" and write:
+                outcome, why = "unknown", "the worker that held this attempt was lost while sending"
+            elif attempt["state"] == "claimed" and write and attempt["retry"] == "once":
+                outcome, why = (
+                    "unknown",
+                    (
+                        "claimed but not sent: the worker was lost before sending, and this action cannot be "
+                        "resent safely; check the destination, then reconcile"
+                    ),
+                )
+            else:
+                outcome, why = "rejected", "the worker that held this attempt was lost before it sent anything"
+            release = outcome == "rejected"
+            self.dispatcher.record_result(
+                attempt["id"],
+                outcome,
+                error=why,
+                fence=self.fence,
+                in_txn=(lambda conn, receipt, owner=attempt["invocation_id"]: settle_pending_in(conn, owner, False))
+                if release
+                else None,
+            )
+
+    def cancel_step(
+        self, info: RunInfo, name: str, body: dict[str, Any], kind: str, sr: dict[str, Any], scope: Scope
+    ) -> bool:
+        executor = self.registry.step_executor(kind) if kind in ("agent", "human") else None
+        if executor is None:
+            return kind not in ("agent", "human")
+        walk = Walk(self, info)
+        context = walk.context(name, body, kind, Ctx(sr["branch"], sr["iteration"]), sr, {})
+        try:
+            executor.cancel(context)
+        except Exception:
+            logger.warning("workflow step %s: the executor could not cancel it", sr["step_path"], exc_info=True)
+            return False
+        return True
+
+    def cleanup(self, root_run_id: str) -> bool:
+        confirmed = True
+        for step in self.engine.open_step_runs(root_run_id):
+            stopped = self.cancel_open_step(step)
+            if not stopped:
+                self.engine.update_step(
+                    root_run_id,
+                    step["id"],
+                    fence=self.fence,
+                    decision={**(step["decision"] or {}), "stop_unconfirmed": True},
+                )
+            confirmed = stopped and confirmed
+        confirmed = confirmed and not self.engine.unconfirmed_stops(root_run_id)
+        self.approvals.cancel_open_for_root(root_run_id, fence=self.fence)
+        self.release_leftovers(root_run_id, confirmed=confirmed)
+        return confirmed
+
+    def stop_open_work(self, root_run_id: str, reason: str) -> None:
+        self.cleanup(root_run_id)
+        for step in self.engine.open_step_runs(root_run_id):
+            self.engine.finish_step(
+                root_run_id,
+                step["id"],
+                "failed",
+                {"cancelled": True, "error": f"the run {reason}"},
+                None,
+                fence=self.fence,
+                respect_cancel=False,
+            )
+        for run in self.engine.tree(root_run_id):
+            if run["state"] not in TERMINAL_STATES and run["id"] != root_run_id:
+                self.engine.set_run_state(
+                    root_run_id, run["id"], OPEN_STATES, "failed", error=f"the root run {reason}", fence=self.fence
+                )
+
+    def reconcile_agent_costs(self, root_run_id: str) -> None:
+        try:
+            from src.workflows.agent_steps import reconcile_unknown_costs
+
+            reconcile_unknown_costs(
+                root_run_id, lambda reservation, actual: self.budgets.settle(reservation, actual, fence=self.fence)
+            )
+        except LeaseLost:
+            raise
+        except Exception:
+            logger.warning("workflow run %s: unknown agent costs could not be reconciled", root_run_id, exc_info=True)
+
+    def release_leftovers(self, root_run_id: str, *, confirmed: bool) -> None:
+        self.reconcile_agent_costs(root_run_id)
+        for reservation in self.engine.open_reservations(root_run_id):
+            if confirmed:
+                self.budgets.release(reservation, fence=self.fence)
+            else:
+                self.budgets.mark_unknown(reservation, fence=self.fence)
+
+    def finalize_cancel(self, root_run_id: str) -> None:
+        self.resolve_orphans(root_run_id)
+        self.cleanup(root_run_id)
+        self.engine.finalize_cancel(root_run_id, fence=self.fence)
+
+    def cancel_open_step(self, step: dict[str, Any]) -> bool:
+        try:
+            info = self.load_for_cancel(step)
+            body = info.step_bodies.get(step["step_path"]) if info else None
+            kind = _kind_of(body or {})
+            if body is None or kind not in ("agent", "human"):
+                return True
+            executor = self.registry.step_executor(kind)
+            if info is None or executor is None:
+                return False
+            context = Walk(self, info).context(
+                step["step_path"], body, kind, Ctx(step["branch"], step["iteration"]), step, {}
+            )
+            executor.cancel(context)
+            return True
+        except Exception:
+            logger.warning("workflow step %s: the executor could not cancel it", step["step_path"], exc_info=True)
+            return False
+
+    def load_for_cancel(self, step: dict[str, Any]) -> RunInfo | None:
+        row = self.engine.definition_for(step["activation_id"])
+        if row is None:
+            return None
+        bodies: dict[str, dict[str, Any]] = {}
+        _bodies(row["definition"].get("do") or [], bodies)
+        run = self.engine.get_run(step["run_id"])
+        if run is None:
+            return None
+        return RunInfo(
+            run=run,
+            definition=row["definition"],
+            contract_fingerprints=row["contract_fingerprints"] or {},
+            execution_snapshot=row["execution_snapshot"] or {},
+            bindings={},
+            binding_values={},
+            step_bodies=bodies,
+        )
+
+    def nested_step(self, walk: Walk, name: str, body: dict[str, Any], sr: dict[str, Any], scope: Scope) -> S.Status:
+        activation = self.activations.get_active(body["workflow"])
+        if activation is None or activation["definition_digest"] != body["digest"]:
+            return S.blocked(
+                "the nested workflow is not active at its pinned digest", self.after(S.BLOCKED_RECHECK_SECONDS)
+            )
+        try:
+            child, _ = self.runs.create_child_run(
+                parent_run_id=walk.run["id"],
+                parent_invocation_key=walk.full_key(sr),
+                activation_id=activation["id"],
+                fence=self.fence,
+            )
+        except NestingTooDeep as exc:
+            return walk.fail_step(sr, exc.message)
+        except RunCancelled:
+            return S.CANCEL
+        except WorkflowPaused:
+            return S.blocked("the nested workflow is paused", self.after(S.BLOCKED_RECHECK_SECONDS))
+        except ActivationInactive as exc:
+            return S.blocked(exc.message, self.after(S.BLOCKED_RECHECK_SECONDS))
+        root = walk.root_id
+        resolved_input = resolve(body.get("input") or {}, scope)
+        marker = self.engine.ensure_step(root, child["id"], INPUT_STEP, "", 0, 1, fence=self.fence)
+        if marker["finished_at"] is None:
+            self.engine.finish_step(
+                root,
+                marker["id"],
+                "succeeded",
+                None,
+                resolved_input if isinstance(resolved_input, dict) else {"value": resolved_input},
+                fence=self.fence,
+            )
+        self.engine.set_run_state(root, child["id"], RESUMABLE_STATES, "running", clear_error=True, fence=self.fence)
+        child = self.engine.get_run(child["id"]) or child
+        info = self.load_info(child)
+        if isinstance(info, S.Status):
+            result = info
+            outputs: dict[str, Any] = {}
+        else:
+            sub = Walk(self, info)
+            result = sub.execute()
+            outputs = sub.outputs
+        self.apply(root, child["id"], result)
+        if result.finished:
+            if "output_schema" in body:
+                problems = output_problems(body["output_schema"], outputs)
+                if problems:
+                    return walk.fail_step(sr, "invalid output: " + "; ".join(problems[:3]))
+            walk.finish(sr, "succeeded", {"child_run_id": child["id"]}, outputs)
+            walk.record_step(scope, name, "succeeded", outputs)
+            return S.DONE
+        if result.kind in ("failed", "rejected"):
+            walk.finish(
+                sr,
+                "failed",
+                {"child_run_id": child["id"], "error": result.reason, "rejected": result.kind == "rejected"},
+            )
+            return result
+        return result
+
+
+def _kind_of(body: dict[str, Any]) -> str:
+    for key in ("agent", "human"):
+        if key in body:
+            return key
+    return "other"
+
+
+_ = StepContext

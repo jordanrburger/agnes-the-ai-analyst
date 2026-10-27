@@ -4,7 +4,8 @@ import pytest
 
 from tests.remote import _corpus_agnes_content as content
 from tests.remote._admin import delete_action, feature_flags
-from tests.remote._client import brief, json_or_none
+from tests.remote._artifacts import remove_artifact
+from tests.remote._client import brief, error_code, json_or_none
 
 pytestmark = pytest.mark.remote
 
@@ -44,7 +45,7 @@ def _publish(client, seeder, remote_config, entry: dict, **extra) -> dict:
     response = client.post(ARTIFACTS, json=payload)
     assert response.status_code == 201, f"artifacts: publish {entry['path']}; {brief(response)}"
     body = _body(response)
-    seeder.register_cleanup(f"artifact ({body['id']})", delete_action(client, f"{ARTIFACTS}/{body['id']}/purge"))
+    seeder.register_cleanup(f"artifact ({body['id']})", remove_artifact(client, body["id"]))
     return body
 
 
@@ -84,6 +85,12 @@ def test_artifact_publish_version_pin_trash_restore_purge(
     assert restored.status_code == 200, f"artifacts: restore from trash must succeed; {brief(restored)}"
     found = content.planted_tokens(entry)[0] in _content_text(client, artifact_id)
     assert found, "artifacts: restore keeps content"
+    refused = client.delete(f"{ARTIFACTS}/{artifact_id}/purge")
+    assert (refused.status_code, error_code(refused)) == (409, "invalid_state"), (
+        f"artifacts: only a trashed artifact can be purged; {brief(refused)}"
+    )
+    retrashed = client.delete(f"{ARTIFACTS}/{artifact_id}")
+    assert retrashed.status_code == 204, f"artifacts: a restored artifact must trash again; {brief(retrashed)}"
     purged = client.delete(f"{ARTIFACTS}/{artifact_id}/purge")
     assert purged.status_code == 204, f"artifacts: purge must succeed; {brief(purged)}"
     gone = client.get(f"{ARTIFACTS}/{artifact_id}")
@@ -112,7 +119,7 @@ def test_design_system_version_fork_delete(analyst_a_session, seeder, remote_con
     )
     detail = _body(client.get(f"{DESIGN_SYSTEMS}/{slug}"))
     assert [v.get("number") for v in detail.get("versions") or []] == [1], "design systems: one version listed"
-    fork_slug = content.prefixed_slug(remote_config.prefix, "kestrel-fork")[: content.DESIGN_SLUG_MAX].rstrip("-")
+    fork_slug = content.hashed_slug(remote_config.prefix, "kestrel-fork")
     fork = client.post(
         f"{DESIGN_SYSTEMS}/{slug}/fork",
         json={"slug": fork_slug, "name": content.prefixed_label(remote_config.prefix, "Kestrel fork")},
@@ -131,10 +138,11 @@ def test_artifact_uses_the_corpus_design_system(analyst_a_session, seeder, remot
     slug = design_system["create"]["slug"]
     version = analyst_a_session.post(f"{DESIGN_SYSTEMS}/{slug}/versions", json={"bundle": design_system["bundle"]})
     assert version.status_code == 201, f"design systems: the corpus bundle must be accepted; {brief(version)}"
-    ref = f"{slug}@{_body(version)['number']}"
+    number = _body(version)["number"]
+    canonical = f"{design_system['body']['id']}@{number}"
     entry = next(e for e in ARTIFACT_ENTRIES if e["format"] == "html")
-    body = _publish(analyst_a_session, seeder, remote_config, entry, design_system=ref)
+    body = _publish(analyst_a_session, seeder, remote_config, entry, design_system=f"{slug}@{number}")
     detail = _body(analyst_a_session.get(f"{ARTIFACTS}/{body['id']}"))
-    assert detail.get("design_system_ref") == ref, (
+    assert detail.get("design_system_ref") == canonical, (
         f"artifacts: the artifact must record its design system, got {detail.get('design_system_ref')!r}"
     )

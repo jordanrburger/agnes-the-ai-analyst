@@ -640,16 +640,9 @@
       "text": "Table name (optional, defaults to filename)",
       "vars": [],
       "web": {
-        "file": "app/web/templates/chat.html",
-        "selector": ".cloud-chat-upload-table-name-label"
-      }
-    },
-    "chat.upload_confirm": {
-      "text": "Upload",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/chat.html",
-        "selector": "#chat-data-submit"
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
       }
     },
     "search.searching": {
@@ -1699,6 +1692,11 @@
     }
   },
   "desktop_only": {
+    "chat.upload_confirm": {
+      "text": "Upload",
+      "vars": [],
+      "rationale": "The native composer's upload panel confirms a picked file with a button; the web composer attaches a picked file straight away as a chip and has no confirm step."
+    },
     "library.title": {
       "text": "Library",
       "vars": [],

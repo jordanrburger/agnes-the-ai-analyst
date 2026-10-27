@@ -1,0 +1,181 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from app.api.workflows import require_workflows_enabled
+from app.artifacts import access as pub_access
+from app.artifacts.access import human_id, require_artifact_level
+from app.auth.dependencies import get_current_user
+from src.audit_helpers import log_safe
+from src.workflows.engine import runs as engine_runs
+from src.workflows.engine.runs import RunRefused
+
+
+def require_artifacts(user: Any = Depends(get_current_user)) -> None:
+    pub_access.ensure_artifacts_enabled()
+
+
+router = APIRouter(tags=["workflows"], dependencies=[Depends(require_artifacts)])
+
+_require_manage = require_artifact_level("manage")
+
+
+class RunStart(BaseModel):
+    idempotency_key: str | None = Field(
+        default=None,
+        max_length=200,
+        description="Send the same key again to get the same run back instead of starting another.",
+    )
+
+
+class TestRunStart(RunStart):
+    from_step: str | None = Field(
+        default=None, max_length=64, description="Start at this step; earlier steps take their saved outputs."
+    )
+    seed_run_id: str | None = Field(
+        default=None, max_length=100, description="The saved run whose step outputs seed the test run."
+    )
+
+
+class RunOut(BaseModel):
+    id: str
+    artifact_id: str
+    activation_id: str
+    mode: str
+    state: str
+    trigger_kind: str
+    owner_user_id: str
+    initiator_user_id: str | None = None
+    seeded_from_run_id: str | None = None
+    error: str | None = None
+    cancel_requested_at: datetime | None = None
+    created_at: datetime
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    created: bool | None = None
+
+
+class RunListOut(BaseModel):
+    data: list[RunOut]
+
+
+class RunDetailOut(BaseModel):
+    run: RunOut
+    runs: list[dict[str, Any]]
+    steps: list[dict[str, Any]]
+    invocations: list[dict[str, Any]]
+    paths: dict[str, Any]
+
+
+class CancelOut(BaseModel):
+    run_id: str
+    state: str
+    already_finished: bool
+
+
+def _refused(exc: RunRefused) -> HTTPException:
+    return HTTPException(status_code=exc.status, detail={"error": exc.code, "message": exc.message})
+
+
+@router.post("/api/workflows/{artifact_id}/runs", status_code=201, response_model=RunOut)
+def start_run(
+    body: RunStart | None = None,
+    ctx: Any = Depends(_require_manage),
+    _enabled: None = Depends(require_workflows_enabled),
+) -> dict:
+    """Start a run of the workflow's active version with its owner's authority. Only the owner may."""
+    user, pub, _level = ctx
+    pub_access.require_person(user)
+    try:
+        run = engine_runs.start_run(
+            caller_user_id=human_id(user),
+            artifact_id=pub["id"],
+            idempotency_key=(body.idempotency_key if body else None),
+        )
+    except RunRefused as exc:
+        raise _refused(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="workflow.run.start",
+        resource=run["id"],
+        params={"artifact_id": pub["id"], "created": run["created"]},
+    )
+    return run
+
+
+@router.post("/api/workflows/{artifact_id}/test-runs", status_code=201, response_model=RunOut)
+def start_test_run(
+    body: TestRunStart | None = None,
+    ctx: Any = Depends(_require_manage),
+    _enabled: None = Depends(require_workflows_enabled),
+) -> dict:
+    """Start a test run: reads run live, writes are simulated. With from_step and seed_run_id it starts at that step."""
+    user, pub, _level = ctx
+    pub_access.require_person(user)
+    request = body or TestRunStart()
+    try:
+        run = engine_runs.start_test_run(
+            user=user,
+            caller_user_id=human_id(user),
+            artifact_id=pub["id"],
+            from_step=request.from_step,
+            seed_run_id=request.seed_run_id,
+            idempotency_key=request.idempotency_key,
+        )
+    except RunRefused as exc:
+        raise _refused(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="workflow.run.test",
+        resource=run["id"],
+        params={
+            "artifact_id": pub["id"],
+            "from_step": request.from_step,
+            "seed_run_id": request.seed_run_id,
+            "created": run["created"],
+        },
+    )
+    return run
+
+
+@router.get("/api/workflows/{artifact_id}/runs", response_model=RunListOut)
+def list_runs(
+    limit: int = Query(default=50, ge=1, le=200),
+    before: str | None = Query(default=None, max_length=100, description="A run id: only runs older than it."),
+    ctx: Any = Depends(_require_manage),
+) -> dict:
+    """The workflow's runs, newest first. An Editor sees them; stays available when workflows are turned off."""
+    _user, pub, _level = ctx
+    return {"data": engine_runs.list_runs(artifact_id=pub["id"], limit=limit, before=before)}
+
+
+@router.get("/api/workflow-runs/{run_id}", response_model=RunDetailOut)
+def show_run(run_id: str, user: Any = Depends(get_current_user)) -> dict:
+    """One run: its steps, nested runs, every attempt and receipt, and which paths it exercised."""
+    try:
+        return engine_runs.inspect_run(user=user, caller_user_id=human_id(user), run_id=run_id)
+    except RunRefused as exc:
+        raise _refused(exc) from exc
+
+
+@router.post("/api/workflow-runs/{run_id}/cancel", response_model=CancelOut)
+def cancel_run(run_id: str, user: Any = Depends(get_current_user)) -> dict:
+    """Stop a run and every run nested in it. An attempt in flight becomes outcome-unknown and is never retried."""
+    try:
+        result = engine_runs.cancel_run(user=user, caller_user_id=human_id(user), run_id=run_id)
+    except RunRefused as exc:
+        raise _refused(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="workflow.run.cancel",
+        resource=result["run_id"],
+        params={"already_finished": result["already_finished"]},
+    )
+    return result
+
+
+__all__ = ["router"]

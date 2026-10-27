@@ -1,5 +1,6 @@
 """Base protocol for structured extraction from LLMs."""
 
+from collections.abc import Callable
 from typing import Protocol
 
 
@@ -20,6 +21,8 @@ class StructuredExtractor(Protocol):
         system: str | None = None,
         *,
         timeout_s: float | None = None,
+        max_attempts: int | None = None,
+        before_attempt: Callable[[], None] | None = None,
     ) -> dict:
         """Extract structured JSON from a prompt.
 
@@ -49,6 +52,11 @@ class StructuredExtractor(Protocol):
             schema_name: Human-readable name for the schema (used in
                 logging and error messages).
             timeout_s: Optional whole-call wall-clock budget in seconds.
+            before_attempt: Optional callable run before every provider request, retries included; an
+                exception it raises ends the call without sending that request.
+            max_attempts: Optional cap on provider requests per call, and when set a
+                truncated response is raised instead of retried with a larger budget.
+                ``None`` leaves the normal retry mechanics unchanged.
 
         Returns:
             Parsed JSON dictionary conforming to the provided schema.

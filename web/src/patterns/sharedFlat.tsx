@@ -48,6 +48,7 @@ export interface FlatList<F> {
   nested?: IndexBodyProps<F>['nested']
   rowProps?: IndexBodyProps<F>['rowProps']
   onRowActivate?: (row: F) => void
+  onRowModifiedActivate?: IndexBodyProps<F>['onRowModifiedActivate']
   selectedKey?: string | null
   rowClassName?: (row: F) => string | undefined
   selection?: IndexBodyProps<F>['selection']
@@ -151,6 +152,7 @@ export function FlatBody({ flat, state }: { flat: FlatList<unknown>; state: Shar
       nested={flat.nested}
       rowProps={flat.rowProps}
       onRowActivate={flat.onRowActivate}
+      onRowModifiedActivate={flat.onRowModifiedActivate}
       selectedKey={flat.selectedKey}
       rowClassName={flat.rowClassName}
       selection={flat.selection}

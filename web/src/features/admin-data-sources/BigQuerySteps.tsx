@@ -94,7 +94,6 @@ export function BigQueryConnectBody({
             <Label htmlFor="ds-bq-enforcement">Enforcement mode</Label>
             <Select
               id="ds-bq-enforcement"
-              sizing="medium"
               items={ENFORCEMENT_MODES.map((m) => ({ value: m.value, label: m.label }))}
               value={mode}
               onValueChange={(value) => value && onMode(value as EnforcementMode)}

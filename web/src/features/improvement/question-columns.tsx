@@ -27,9 +27,7 @@ export function questionSearchText(row: OpenQuestion): string[] {
   return [...row.wordings.map((wording) => wording.subject), row.domain?.name ?? '']
 }
 
-export const questionColumns = (
-  openHref: (questionId: string) => string,
-): Column<OpenQuestion>[] => [
+const baseQuestionColumns = (openHref: (questionId: string) => string): Column<OpenQuestion>[] => [
   {
     id: 'question',
     header: 'Question',
@@ -78,6 +76,45 @@ export const questionColumns = (
   },
   { id: 'last', header: 'Last asked', cell: (row) => <Timestamp value={row.last_seen_at} /> },
 ]
+
+const TOPIC_COLUMN: Column<OpenQuestion> = {
+  id: 'topic',
+  header: 'Conversation Topic',
+  headTitle: 'The Conversation Topic most of the conversations asking it sit in',
+  compact: 'hide',
+  cell: (row) => {
+    const flagged = row.topics.find((topic) => topic.finding_id)
+    const topic = flagged ?? row.topics[0]
+    if (!topic) return '–'
+    return (
+      <>
+        {topic.topic_name ?? 'Not named yet'}
+        {flagged && (
+          <>
+            {' '}
+            <Badge
+              variant="pill"
+              color="orange-inverse"
+              title="People in this Topic keep running into knowledge nobody wrote down"
+            >
+              Topic Finding
+            </Badge>
+          </>
+        )}
+      </>
+    )
+  },
+}
+
+export function questionColumns(
+  openHref: (questionId: string) => string,
+  showTopic = false,
+): Column<OpenQuestion>[] {
+  const columns = baseQuestionColumns(openHref)
+  if (!showTopic) return columns
+  const [question, ...rest] = columns
+  return question ? [question, TOPIC_COLUMN, ...rest] : [TOPIC_COLUMN]
+}
 
 export function questionActions(
   row: OpenQuestion,

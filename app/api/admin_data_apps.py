@@ -21,9 +21,11 @@ from app.api.data_apps import (
 )
 from app.auth.access import can_access, require_admin
 from app.auth.dependencies import reject_keboola_header_credential
+from app.auth.super_admin import require_super_admin
 from src.audit_helpers import log_safe
 from src.data_apps.identity import data_identity_of
 from src.data_apps.runner_client import RunnerError, RunnerUnavailable
+from src.data_apps.usage import counts_every_open
 from src.repositories import (
     RequiresPostgresBackend,
     data_app_collaborators_repo,
@@ -194,16 +196,20 @@ def admin_data_apps_usage(_admin: dict = Depends(require_admin)) -> AdminUsageRe
     _feature_gate()
     rows = _list_apps()
     emails = _owner_emails(rows)
-    tracked = [r["id"] for r in rows if r.get("usage_tracking")]
+    every_open = counts_every_open()
+    if every_open:
+        counted = {r["id"] for r in rows if r.get("repo_mode") != "linked"}
+    else:
+        counted = {r["id"] for r in rows if r.get("usage_tracking")}
     try:
-        totals = data_app_usage_repo().totals(tracked)
+        totals = data_app_usage_repo().totals(list(counted), every_open=every_open)
     except RequiresPostgresBackend:
         totals = {}
     table_counts = _table_counts()
     now = datetime.now(UTC)
     apps = []
     for r in rows:
-        found = totals.get(r["id"])
+        found = totals.get(r["id"], {}) if r["id"] in counted else None
         apps.append(
             AdminAppRow(
                 slug=r["slug"],
@@ -215,10 +221,10 @@ def admin_data_apps_usage(_admin: dict = Depends(require_admin)) -> AdminUsageRe
                 created_at=_aware(r.get("created_at")),
                 last_deploy_at=_aware(r.get("last_deploy_at")),
                 last_request_at=_aware(r.get("last_request_at")),
-                idle_days=_idle_days(r, now),
+                idle_days=None if r.get("repo_mode") == "linked" else _idle_days(r, now),
                 usage_tracking=bool(r.get("usage_tracking")),
-                opens_total=found["opens"] if found else None,
-                opens_unique=found["unique"] if found else None,
+                opens_total=None if found is None else found.get("opens", 0),
+                opens_unique=None if found is None else found.get("unique", 0),
                 tables=table_counts.get(r["id"], 0),
             )
         )
@@ -233,7 +239,7 @@ def admin_data_apps_usage(_admin: dict = Depends(require_admin)) -> AdminUsageRe
 def transfer_data_app_ownership(
     slug: str,
     payload: TransferRequest,
-    admin: dict = Depends(require_admin),
+    admin: dict = Depends(require_super_admin),
 ) -> TransferResponse:
     _feature_gate()
     row = _get_row_or_404(slug)

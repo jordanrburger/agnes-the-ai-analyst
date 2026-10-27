@@ -1,5 +1,7 @@
 import { IconButton } from '../../patterns/IconButton'
 import { Pencil } from '@keboola/design/icons'
+import { KindTile } from '../../patterns'
+import { useLookNext } from '../../patterns/look'
 import { AppThumb } from '../data-apps-index/appArt'
 import type { DataAppDetail } from './types'
 
@@ -12,15 +14,20 @@ export function CoverMark({
   canEdit: boolean
   onEdit: () => void
 }) {
+  const lookNext = useLookNext()
   return (
     <span style={{ position: 'relative', display: 'inline-block', flexShrink: 0 }}>
-      <AppThumb
-        name={app.name}
-        slug={app.slug}
-        description={app.effective_description}
-        coverUrl={app.cover_url}
-        size={44}
-      />
+      {app.cover_url || !lookNext ? (
+        <AppThumb
+          name={app.name}
+          slug={app.slug}
+          description={app.effective_description}
+          coverUrl={app.cover_url}
+          size={44}
+        />
+      ) : (
+        <KindTile kind="app" size={44} />
+      )}
       {canEdit && (
         <IconButton
           variant="secondary"

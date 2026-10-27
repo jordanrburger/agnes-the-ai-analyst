@@ -88,6 +88,7 @@ jobs:
       main_groups: ${{ steps.scope.outputs.main_groups }}
       pg_groups: ${{ steps.scope.outputs.pg_groups }}
       web: ${{ steps.scope.outputs.web }}
+      docker_build: ${{ steps.scope.outputs.docker_build }}
       light: ${{ steps.scope.outputs.light }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -148,7 +149,7 @@ jobs:
           # already passed on; a bypass merge or a failed lookup falls through
           # to the full suite.
           if [ "$EVENT" = push ] && [ "$GITHUB_REF" = refs/heads/main ] &&
-             [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=merge_group&status=success" --jq '.total_count > 0')" = true ]; then
+             python3 -m scripts.ci.queue_job_passed --repo "$GITHUB_REPOSITORY" --workflow ci.yml --job test --sha "$GITHUB_SHA"; then
             echo "the merge queue's run already passed on $GITHUB_SHA"
             printf 'scope=tested\ntests=\nmain_groups=[]\npg_groups=[]\nweb=false\n' >> "$GITHUB_OUTPUT"
             exit 0
@@ -284,6 +285,37 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           REPO: ${{ github.repository }}
 
+  guards:
+    needs: decide
+    if: >
+      github.event_name == 'pull_request' &&
+      (needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
+       needs.decide.outputs.scope == 'sample')
+    timeout-minutes: 15
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1p5cpu' || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          enable-cache: true
+          prune-cache: true
+
+      - name: Install dependencies
+        run: scripts/ci/install-from-lock.sh dev server extraction
+
+      - name: Guards lane
+        env:
+          TESTING: "1"
+        run: pytest tests/ connectors/ --lane guards -v --tb=short -n logical
+
   test-shard:
     # A shard normally finishes in ~15 min; a degraded runner (2026-09-07: every
     # test 4.5x slower, 78% done after 59 min) or a genuine hang would otherwise
@@ -353,7 +385,7 @@ jobs:
           fi
           python3 scripts/ci/shard_files.py --splits ${{ strategy.job-total }} --group ${{ matrix.group }} "${only[@]}" --ignore tests/db_pg tests connectors > "$shard_list"
           echo "shard ${{ matrix.group }} ($SCOPE): $(wc -l < "$shard_list") test files"
-          if grep -qE '^tests/(test_phone_width_[a-z_]+|test_rc_ui_offenders)\.py(::.*)?$' "$shard_list"; then
+          if grep -qE '^tests/(test_narrow_width_[a-z_]+|test_rc_ui_offenders)\.py(::.*)?$' "$shard_list"; then
             python -m playwright install --with-deps chromium
             export AGNES_REQUIRE_BROWSER=1
           fi
@@ -777,7 +809,7 @@ jobs:
         run: python3 scripts/ci/suite_cpu_ratchet.py "$PR_BASE" "$PR_HEAD"
 
   test:
-    needs: [decide, docs-tests, queue-guards, test-shard, test-pg, lock-check, web-static, web-unit, suite-cost]
+    needs: [decide, docs-tests, queue-guards, guards, test-shard, test-pg, lock-check, web-static, web-unit, suite-cost]
     if: always()
     runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     steps:
@@ -817,6 +849,11 @@ jobs:
           pg_want=$(expected "${{ needs.decide.outputs.pg_groups != '[]' }}")
           web_want=$(expected "${{ needs.decide.outputs.web }}")
           guards_want=$(expected "${{ github.event_name == 'merge_group' }}")
+          lane_want=$(expected "${{ github.event_name == 'pull_request' }}")
+          if [ "${{ needs.guards.result }}" != "$lane_want" ]; then
+            echo "::error::guards result was '${{ needs.guards.result }}', expected '$lane_want' — a guard or registry sweep failed; reproduce with 'pytest tests/ connectors/ --lane guards -n 4 -q'"
+            exit 1
+          fi
           if [ "${{ needs.queue-guards.result }}" != "$guards_want" ]; then
             echo "::error::queue-guards result was '${{ needs.queue-guards.result }}', expected '$guards_want' — a merge-queue guard failed (sync-map, alembic heads, or a repo-wide guard test); see that job's log"
             exit 1
@@ -839,7 +876,7 @@ jobs:
               exit 1
             fi
           done
-          echo "Scope '$scope': test-shard $shard_want, test-pg $pg_want, web $web_want, queue-guards $guards_want; the uv.lock check passed."
+          echo "Scope '$scope': test-shard $shard_want, test-pg $pg_want, web $web_want, queue-guards $guards_want, guards $lane_want; the uv.lock check passed."
 
   ejection-retest:
     needs: [decide, test-shard, test-pg]
@@ -1009,12 +1046,14 @@ jobs:
     needs: decide
     if: >
       !inputs.suite_only && (needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
-       needs.decide.outputs.scope == 'sample') && needs.decide.outputs.light != 'true'
+       needs.decide.outputs.scope == 'sample') && needs.decide.outputs.light != 'true' &&
+      (github.event_name != 'pull_request' || needs.decide.outputs.docker_build != 'false')
     runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu-docker' || 'ubuntu-latest' }}
     timeout-minutes: 20
     permissions:
       contents: read
       actions: write
+      packages: read
     env:
       DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USER }}
     steps:
@@ -1033,8 +1072,17 @@ jobs:
             | grep -E '^([a-z0-9_-]+/)?[a-z0-9._-]+[:@]' | sort -u \
             | xargs -n1 docker pull
 
+      - name: Log in to GHCR for the layer cache
+        continue-on-error: true
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          GHCR_ACTOR: ${{ github.actor }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_ACTOR" --password-stdin
+
       - name: Build Docker image
-        run: docker build -t data-analyst:test .
+        env:
+          DOCKER_BUILDKIT: "1"
+        run: docker build --cache-from "ghcr.io/${GITHUB_REPOSITORY}:stable" -t data-analyst:test .
 
       # Boot the image the way a deployed VM runs it and render the pages.
       # Building alone proved nothing about runtime: an image whose every HTML

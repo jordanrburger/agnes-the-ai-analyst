@@ -639,9 +639,9 @@
      why the ambient layers stay this faint — at these opacities a pale halo is
      imperceptible rather than wrong. */
   box-shadow:
-    0 40px 80px -24px color-mix(in srgb, var(--ds-text-primary) 6%, transparent),
-    0 14px 28px -12px color-mix(in srgb, var(--ds-text-primary) 5%, transparent),
-    0 3px 6px -2px color-mix(in srgb, var(--ds-text-primary) 8%, transparent),
+    0 40px 80px -24px color-mix(in srgb, var(--ds-shadow-color) 6%, transparent),
+    0 14px 28px -12px color-mix(in srgb, var(--ds-shadow-color) 5%, transparent),
+    0 3px 6px -2px color-mix(in srgb, var(--ds-shadow-color) 8%, transparent),
     inset 0 1px 0 color-mix(in srgb, white 55%, transparent),
     inset 0 0 0 1px color-mix(in srgb, white 22%, transparent);
 }
@@ -779,9 +779,9 @@ body:has(.fbar-dock) footer { margin-bottom: 140px; }
      for the body of the lift, and a wide spread-in bottom layer that does the
      "this is off the page" work. */
   box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--ds-text-primary) 5%, transparent),
-    0 4px 12px color-mix(in srgb, var(--ds-text-primary) 10%, transparent),
-    0 18px 40px -12px color-mix(in srgb, var(--ds-text-primary) 26%, transparent);
+    0 0 0 1px color-mix(in srgb, var(--ds-shadow-color) 5%, transparent),
+    0 4px 12px color-mix(in srgb, var(--ds-shadow-color) 10%, transparent),
+    0 18px 40px -12px color-mix(in srgb, var(--ds-shadow-color) 26%, transparent);
 }
 /* The tally. Tabular so it doesn't jitter as rows are ticked. */
 .fbar-bulk__n {

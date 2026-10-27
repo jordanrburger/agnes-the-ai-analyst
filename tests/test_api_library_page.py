@@ -114,6 +114,7 @@ def test_envelope_keys(seeded):
         "lede",
         "destination",
         "folder_peek",
+        "knowledge_map",
         "is_admin",
         "user_id",
     }
@@ -327,6 +328,44 @@ def test_facets_alias(seeded, monkeypatch):
     assert set(alias.json()) == {"values"}
 
 
+
+
+@pytest.mark.parametrize(
+    ("named", "plugins", "query", "expected"),
+    [
+        (False, True, "sel=mcp_source%3Alin", None),
+        (False, False, "view=plugins&sel=plugin%3Ax", "/library?view=skills&sel=plugin%3Ax"),
+        (True, True, "sel=mcp_source%3Alin&connected=lin", "/settings/connections?source=lin&connected=lin"),
+    ],
+)
+def test_plugins_keeps_the_named_destinations_layout(named, plugins, query, expected, monkeypatch):
+    from starlette.requests import Request
+
+    from app.web.spa import REDIRECTS
+
+    monkeypatch.setattr("app.instance_config.get_named_browse_destinations_enabled", lambda: named)
+    monkeypatch.setattr("app.web.spa.get_plugins_destination_enabled", lambda: plugins)
+    request = Request(
+        {"type": "http", "method": "GET", "path": "/plugins", "query_string": query.encode(), "headers": []}
+    )
+    assert REDIRECTS["plugins_named"](request, None) == expected
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [("section=skill", "/plugins?view=skills"), ("view=apps", "/apps"), ("section=files", None)],
+)
+def test_old_library_links_open_plugins_when_it_is_on(query, expected, monkeypatch):
+    from starlette.requests import Request
+
+    from app.web.spa import REDIRECTS
+
+    monkeypatch.setattr("app.instance_config.get_named_browse_destinations_enabled", lambda: False)
+    monkeypatch.setattr("app.web.spa.get_plugins_destination_enabled", lambda: True)
+    request = Request(
+        {"type": "http", "method": "GET", "path": "/library", "query_string": query.encode(), "headers": []}
+    )
+    assert REDIRECTS["library_named"](request, None) == expected
 
 
 @pytest.mark.parametrize(

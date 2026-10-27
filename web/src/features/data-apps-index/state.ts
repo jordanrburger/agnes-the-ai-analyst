@@ -55,7 +55,9 @@ export function validateAppsSearch(raw: Record<string, unknown>): AppsSearch {
 export function inView(view: ViewId, row: DataAppRow, userId: string): boolean {
   const collaborates = row.my_role === 'collaborator'
   if (view === 'mine') return row.owner_user_id === userId || collaborates
-  if (view === 'shared') return row.owner_user_id !== userId && !collaborates
+  if (view === 'shared') {
+    return row.owner_user_id !== userId && !collaborates && row.visible_as_admin !== true
+  }
   if (view === 'hosted') return row.kind === 'hosted'
   if (view === 'linked') return row.kind === 'linked'
   return true

@@ -102,7 +102,7 @@
      put the pill a few pixels above the name it labels.) Only the horizontal
      margin pulls the 26px trigger into the card's padding. */
   .ag-card-side { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; height: 38px; margin: 0 -8px 0 0; }
-  .ag-card-side .ag-status { font-size: 11px; padding: 1px 8px; line-height: 1.5; }
+  .ag-card-side .ag-status { font-size: var(--fs-11, 11px); line-height: 1.5; }
   .ag-card-menu { flex: 0 0 auto; display: flex; align-items: center; }
   /* A draft card as a whole: a dashed outline says "not finished yet" before
      the pill is read, in the same surface as every other card — a different
@@ -218,11 +218,6 @@
   /* Body ink: the run's red "failed" chip already carries the colour — red on
      the sentence too made one failure read as two (the Schedules tab rule). */
   .aa-err-text { color: var(--ds-text-primary); }
-  .aa-tone--ok { color: var(--ds-accent-success-ink); background: var(--ds-accent-success-bg); border: 1px solid var(--ds-accent-success-line); }
-  .aa-tone--bad { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); border: 1px solid var(--ds-accent-danger-line); }
-  .aa-tone--warn { color: var(--ds-accent-warn-ink); background: var(--ds-accent-warn-bg); border: 1px solid var(--ds-accent-warn-line); }
-  .aa-tone--info { color: var(--ds-accent-info-ink); background: var(--ds-accent-info-bg); border: 1px solid var(--ds-accent-info-line); }
-  .aa-tone--muted { color: var(--ds-text-secondary); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); }
   .aa-chipset { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .ag-field .aa-chipset input.aa-chip-in { width: auto; flex: 1 1 160px; min-width: 120px; padding: 6px 10px; }
   .aa-chip { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-12-5, 12.5px); font-family: var(--ds-font-mono); color: var(--ds-text-primary); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-pill); padding: 1px 4px 1px 9px; }
@@ -328,6 +323,8 @@
   .ag-more-sum:focus-visible { outline: var(--ds-focus-outline); outline-offset: 2px; border-radius: var(--ds-radius-btn); }
   .ag-more-addr { padding: 0 4px 14px; }
   .ag-more-note { margin: 0 0 14px; }
+  .ag-aih-current { margin-left: 6px; font-size: 12px; font-weight: 500; color: var(--ds-accent-info-ink); }
+  .ag-aih-text { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 13px; color: var(--ds-text-muted); max-height: 320px; overflow: auto; }
 {% if builder_only %}
   .idx-head, #ag-list-notice, #ag-list-view { display: none; }
 {% endif %}
@@ -401,6 +398,7 @@
 
 <script type="application/json" id="ag-action-config">{{ {'report_actions': (true if report_actions_enabled is defined and report_actions_enabled else false)} | tojson }}</script>
 {% if standing_instructions_enabled is defined and standing_instructions_enabled %}<script type="application/json" id="ag-standing-config">true</script>{% endif %}
+{% if instruction_history_enabled is defined and instruction_history_enabled %}<script type="application/json" id="ag-instruction-history-config">true</script>{% endif %}
 {% if agent_artifact_reach is defined and agent_artifact_reach %}<script type="application/json" id="ag-artifact-reach-config">true</script>{% endif %}
 <script type="application/json" id="ag-voice-config">{{ {'available': (voice_state.available if voice_state is defined and voice_state else false), 'ready': (voice_state.ready if voice_state is defined and voice_state else false), 'worklet_url': static_url('js/voice_worklet.js')} | tojson }}</script>
 <script type="application/json" id="ag-viewer">{{ {'is_admin': (true if (session and session.user and session.user.is_admin) else false), 'chat_enabled': (true if chat_enabled else false), 'can_chat': (true if can_chat_here else false), 'builder_only': (true if builder_only else false)} | tojson }}</script>
@@ -434,6 +432,7 @@
 <script src="{{ static_url('js/agents_voice.js') }}"></script>
 <script src="{{ static_url('js/agents_action_policy.js') }}"></script>
 <script src="{{ static_url('js/agents_channels.js') }}"></script>
+<script src="{{ static_url('js/agents_instruction_history.js') }}"></script>
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
 <script src="{{ static_url('js/components/agent_mark.js') }}" defer></script>
 {# The card's "⋮" is the same row menu the chat list and the Activity table
@@ -569,6 +568,30 @@
     return JSON.stringify(o);
   }
   function setBaseline() { baseline = snapshot(current()); }
+  function historyHooks() {
+    return {
+      isCollapsed: function (k) { return !!collapsed[k]; },
+      hasUnsaved: function () { return isDirty(); },
+      onRestored: function (agentId, text, before) {
+        var a = agents.filter(function (x) { return x.id === agentId; })[0];
+        if (!a) return;
+        var untouched = (a.instructions || '') === before;
+        if (untouched) {
+          a.instructions = text;
+          a.system_prompt = text;
+        }
+        if (a !== current()) return;
+        if (baseline !== null) {
+          var saved = JSON.parse(baseline);
+          saved.instructions = text;
+          baseline = JSON.stringify(saved);
+        }
+        touch();
+        renderBuilder();
+      }
+    };
+  }
+  AgentInstructionHistory.configure(historyHooks());
   function isDirty() {
     var a = current();
     return !!a && baseline !== null && snapshot(a) !== baseline;
@@ -648,6 +671,7 @@
       // the local copy must pick it up, or the card's Chat link (built from
       // `a.slug`) keeps pointing at the pre-rename address until a reload.
       if (updated && updated.slug) a.slug = updated.slug;
+      document.dispatchEvent(new CustomEvent('agnes:agent-looks-stale'));
       // The status toggle (`data-ag-status`) mutates `a.status` locally and
       // saves immediately — refresh `a.card` from the server's own response
       // too, or statusPill/the Ready-Drafts split (which read `a.card.status`)
@@ -1617,6 +1641,7 @@
       AgentVoice.close();
       AgentActionPolicy.close();
       AgentChannels.close();
+      AgentInstructionHistory.close();
       loadReach(opened);
       loadStanding(opened);
       renderBuilder();
@@ -1640,6 +1665,7 @@
     AgentVoice.KEYS.forEach(function (k) { collapsed[k] = true; });
     collapsed[AgentActionPolicy.KEY] = true;
     collapsed[AgentChannels.KEY] = true;
+    collapsed[AgentInstructionHistory.KEY] = true;
     if (STANDING_ON) collapsed.standing = true;
     /* `opts.section` opens one section instead of the default Identity — the
        row menu's "Edit schedule", which named a section it then did not open.
@@ -1688,6 +1714,8 @@
     if (!isNewAgent) AgentActionPolicy.open(current(), { isCollapsed: function (k) { return !!collapsed[k]; } });
     AgentChannels.close();
     if (!isNewAgent) AgentChannels.open(current(), { isCollapsed: function (k) { return !!collapsed[k]; } });
+    AgentInstructionHistory.close();
+    if (!isNewAgent) AgentInstructionHistory.open(current(), historyHooks());
     // Late-arriving skills only swap the <select> options in place — a full
     // re-render here could pull the caret out of a form someone is typing in.
     loadSkills().then(refreshSkillSelect);
@@ -1731,6 +1759,7 @@
     AgentVoice.close();
     AgentActionPolicy.close();
     AgentChannels.close();
+    AgentInstructionHistory.close();
     currentId = null; baseline = null; isNewAgent = false; prefilledDraft = '';
     agents = agents.filter(function (x) { return x.id !== LOCAL_DRAFT_ID; });
     document.documentElement.removeAttribute('data-rail-hold');
@@ -2203,7 +2232,9 @@
     } else if (!mine) {
       line = {
         each_person: 'Signs in with <strong>your own account</strong>. If it does not work, connect your account in ' +
-          '<a href="/library?view=connections&sel=' + encodeURIComponent('mcp_source:' + c.id) + '">Library</a>.',
+          (document.getElementById('nav-plugins')
+            ? '<a href="/plugins?sel=' + encodeURIComponent('mcp_source:' + c.id) + '">Plugins</a>.'
+            : '<a href="/library?view=connections&sel=' + encodeURIComponent('mcp_source:' + c.id) + '">Library</a>.'),
         owner: 'Signs in with <strong>its owner’s account</strong> — here you act as them.',
         owner_only: 'Kept to its owner — these tools are not available to you in this agent.'
       }[signInMode(a, c.id)];
@@ -4049,6 +4080,7 @@
     var voice = AgentVoice.sectionsHtml(a, voiceNo, isNewAgent);
     var actionPolicy = AgentActionPolicy.sectionsHtml(a, voiceNo + voice.count, isNewAgent);
     var channels = AgentChannels.sectionsHtml(a, voiceNo + voice.count + actionPolicy.count, isNewAgent);
+    var instrHistory = AgentInstructionHistory.sectionsHtml(a, voiceNo + voice.count + actionPolicy.count + channels.count, isNewAgent);
     var core = section('identity', 1, 'Identity', '', 'Who it is and how it behaves.',
         (a.name || 'Unnamed') + ' · ' + a.tone, identityBody(a)) +
       (standingOn ? standingSectionHtml(2) : '') +
@@ -4070,7 +4102,8 @@
       voice.html +
       actionPolicy.html +
       channels.html +
-      boundariesSection(voiceNo + voice.count + actionPolicy.count + channels.count);
+      instrHistory.html +
+      boundariesSection(voiceNo + voice.count + actionPolicy.count + channels.count + instrHistory.count);
     return core +
       '<details class="ag-more" data-ag-more' + (moreOpen(a) ? ' open' : '') + '>' +
         '<summary class="ag-more-sum">More settings</summary>' + more +

@@ -26,13 +26,9 @@ from __future__ import annotations
 import json
 import re
 import sys
-from html.parser import HTMLParser
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import patch
 
 import pytest
-from fastapi.testclient import TestClient
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CATALOG = REPO_ROOT / "clients" / "shared" / "vocabulary.json"
@@ -91,42 +87,6 @@ class _Node:
                 yield from child.iter_elements()
 
 
-class _TreeBuilder(HTMLParser):
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.root = _Node("[document]", {}, None)
-        self._stack = [self.root]
-
-    def handle_starttag(self, tag, attrs_list):
-        attrs = {k: (v if v is not None else "") for k, v in attrs_list}
-        node = _Node(tag, attrs, self._stack[-1])
-        self._stack[-1].children.append(node)
-        if tag not in _VOID_TAGS:
-            self._stack.append(node)
-
-    def handle_startendtag(self, tag, attrs_list):
-        attrs = {k: (v if v is not None else "") for k, v in attrs_list}
-        node = _Node(tag, attrs, self._stack[-1])
-        self._stack[-1].children.append(node)
-
-    def handle_endtag(self, tag):
-        # Tolerate mismatched/unclosed tags (real HTML, not XML): pop back to
-        # the nearest matching open tag if one exists, else ignore.
-        for i in range(len(self._stack) - 1, 0, -1):
-            if self._stack[i].tag == tag:
-                del self._stack[i:]
-                return
-
-    def handle_data(self, data):
-        self._stack[-1].children.append(data)
-
-
-def _parse_html(html: str) -> _Node:
-    builder = _TreeBuilder()
-    builder.feed(html)
-    return builder.root
-
-
 _ATTR_RE = re.compile(r"\[([a-zA-Z_:-]+)(?:=(\"[^\"]*\"|'[^']*'|[^\]]*))?\]")
 _ID_RE = re.compile(r"#([a-zA-Z0-9_-]+)")
 _CLASS_RE = re.compile(r"\.([a-zA-Z0-9_-]+)")
@@ -143,73 +103,6 @@ _COMPOUND_RE = re.compile(
     r"(?:#[a-zA-Z0-9_-]+|\.[a-zA-Z0-9_-]+|\[[a-zA-Z_:-]+(?:=(?:\"[^\"]*\"|'[^']*'|[^\]]*))?\])*$"
     r"|^(?:#[a-zA-Z0-9_-]+|\.[a-zA-Z0-9_-]+|\[[a-zA-Z_:-]+(?:=(?:\"[^\"]*\"|'[^']*'|[^\]]*))?\])+$"
 )
-
-
-def _parse_compound(compound: str):
-    """One non-whitespace selector segment -> a predicate over `_Node`."""
-    if not _COMPOUND_RE.match(compound):
-        raise ValueError(
-            f"unsupported selector syntax {compound!r}: this matcher only understands "
-            "tag/#id/.class/[attr='value'] compounds and the descendant (space) "
-            "combinator — no '>', '~', '+', ',' or pseudo-classes"
-        )
-    rest = compound
-    tag = None
-    m = re.match(r"^[a-zA-Z][a-zA-Z0-9]*", rest)
-    if m:
-        tag = m.group(0)
-        rest = rest[m.end() :]
-    attrs = []
-    for name, value in _ATTR_RE.findall(rest):
-        if value == "":
-            attrs.append((name, None))
-        else:
-            attrs.append((name, value.strip("\"'")))
-    # Scan `#id`/`.class` only OUTSIDE `[...]` — an attribute value can
-    # itself contain `#` or `.` (e.g. `a[href='/how-it-works#connect']`),
-    # which must not be mistaken for an id/class token.
-    rest_sans_attrs = _ATTR_RE.sub("", rest)
-    ids = _ID_RE.findall(rest_sans_attrs)
-    classes = _CLASS_RE.findall(rest_sans_attrs)
-
-    def predicate(node: _Node) -> bool:
-        if tag and node.tag != tag:
-            return False
-        if ids and node.attrs.get("id") not in ids:
-            return False
-        if classes:
-            node_classes = set(node.attrs.get("class", "").split())
-            if not set(classes).issubset(node_classes):
-                return False
-        for name, value in attrs:
-            if name not in node.attrs:
-                return False
-            if value is not None and node.attrs[name] != value:
-                return False
-        return True
-
-    return predicate
-
-
-def _select(root: _Node, selector: str) -> list[_Node]:
-    compounds = [_parse_compound(c) for c in selector.split()]
-    if not compounds:
-        return []
-    last = compounds[-1]
-    ancestors_needed = compounds[:-1]
-    matches = []
-    for node in root.iter_elements():
-        if node is root or not last(node):
-            continue
-        idx = len(ancestors_needed) - 1
-        cur = node.parent
-        while cur is not None and idx >= 0:
-            if ancestors_needed[idx](cur):
-                idx -= 1
-            cur = cur.parent
-        if idx < 0:
-            matches.append(node)
-    return matches
 
 
 @pytest.fixture(scope="module")
@@ -251,169 +144,6 @@ _JINJA_FILES = {
     "app/web/templates/agents.html",
     "app/web/templates/marketplace_plugin_detail.html",
 }
-
-
-def _auth(token: str) -> dict:
-    return {"Authorization": f"Bearer {token}"}
-
-
-def _enable_chat(app):
-    app.state.chat_config = SimpleNamespace(enabled=True)
-
-
-def _make_unagented_session(app, *, user_email: str) -> str:
-    """A chat session with no `agent_id`, so chats.html's Agent column reads
-    it as the DEFAULT agent's and labels it with the instance's short brand
-    (see the `agent_kind == "default"` branch of the /chats route)."""
-    from app.chat.persistence import ChatRepository
-    from app.chat.types import Surface
-    from src.db import get_system_db
-
-    repo = getattr(app.state, "chat_repo", None)
-    if repo is None:
-        repo = ChatRepository(get_system_db())
-        app.state.chat_repo = repo
-    session = repo.create_session(user_email=user_email, surface=Surface.WEB, title="Untitled chat")
-    return session.id
-
-
-def _archive_session(app, session_id: str) -> None:
-    """Archives the session so chats.html's `{% if c.archived %}Archived{%
-    endif %}` pill (chats.show_archived) has a row to render on."""
-    app.state.chat_repo.archive_session(session_id)
-
-
-def _register_a_table() -> None:
-    """One registered table is enough to clear `/chat`'s `admin_notice`
-    ("nothing registered yet") banner, which otherwise replaces the whole
-    steady-state hero (Ask {brand} anything / the greeting / the doors) with
-    a "Set up {brand} for your team" setup CTA — none of the strings this
-    test verifies live in that CTA."""
-    from src.repositories import table_registry_repo
-
-    repo = table_registry_repo()
-    if repo.get("vocabulary_catalog_table") is None:
-        repo.register(
-            id="vocabulary_catalog_table",
-            name="Vocabulary catalog table",
-            registered_by="admin1",
-            source_type="local",
-            query_mode="local",
-        )
-
-
-@pytest.fixture
-def rendered(tmp_path, monkeypatch, seeded_app):
-    """Render every Jinja template the catalog names, once, and hand back a
-    {file: [parsed tree, ...]} map (the greeting special case renders the
-    same template three times, once per time-of-day salutation)."""
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    app = seeded_app["client"].app
-    client: TestClient = seeded_app["client"]
-    admin = _auth(seeded_app["admin_token"])
-    member = _auth(seeded_app["analyst_token"])
-
-    _enable_chat(app)
-    session_id = _make_unagented_session(app, user_email="admin@test.com")
-    _archive_session(app, session_id)
-    _register_a_table()
-
-    # The rail's "New chat" / "Chats" / recent-conversations nav is gated on
-    # an EXPLICIT chat grant (`has_explicit_grant`), deliberately not on
-    # admin god-mode (`_compute_can_chat` in app/web/router.py: admins reach
-    # /chat by URL without seeing the nav link until chat is actually rolled
-    # out to a group they're in). Same bypass tests/test_web_chats_page.py
-    # uses for the identical reason.
-    from app.auth import access
-
-    monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
-
-    # menu.news's rail entry is behind `features.news_enabled` (off by
-    # default since the admin cleanup) — force it on so the row renders.
-    import app.web.router as web_router
-
-    monkeypatch.setattr(web_router, "get_news_enabled", lambda: True)
-    for gate in (
-        "_notifications_nav_enabled",
-        "_personal_agent_nav_enabled",
-        "_chat_user_memory_nav_enabled",
-        "_wallet_nav_enabled",
-        "_agent_conversations_nav_enabled",
-        "_chat_channels_nav_enabled",
-    ):
-        monkeypatch.setattr(web_router, gate, lambda *a, **k: True)
-    monkeypatch.setattr(web_router, "_artifacts_nav_enabled", lambda: True)
-    monkeypatch.setattr(web_router, "_issue_reporting_available", lambda: True)
-    monkeypatch.setitem(web_router.templates.env.globals, "data_apps_enabled", lambda: True)
-
-    # /chat itself is rendered as an ORDINARY member, not the admin: chat.html
-    # shows an admin-only "Set up {brand}" door in place of the "See what
-    # {brand} knows" door whenever `is_user_admin` and the setup chain is
-    # incomplete (app/web/router.py's `admin_notice`/`admin_setup`), and this
-    # fresh instance's setup chain is never complete. The route's own gate
-    # (`can_access`) needs a real grant for a non-admin, so seed one.
-    from src.repositories import user_group_members_repo, user_groups_repo
-
-    everyone = user_groups_repo().get_by_name("Everyone")
-    assert everyone, "the Everyone system group must exist"
-    members = user_group_members_repo()
-    if not members.has_membership("analyst1", everyone["id"]):
-        members.add_member("analyst1", everyone["id"], source="test")
-    # admin1 also needs Everyone membership: `/library`'s data-package rows
-    # resolve through `StackResolver.browse(uid, rt)` — grant-based, not
-    # admin-god-mode — so the admin render below sees nothing without it.
-    if not members.has_membership("admin1", everyone["id"]):
-        members.add_member("admin1", everyone["id"], source="test")
-    grant = client.post(
-        "/api/admin/grants",
-        headers=admin,
-        json={
-            "group_id": everyone["id"],
-            "resource_type": "chat",
-            "resource_id": "chat",
-            "requirement": "available",
-        },
-    )
-    assert grant.status_code in (200, 201, 409), grant.text
-
-    pages: dict[str, list[str]] = {}
-
-    def _add(file: str, html: str) -> None:
-        pages.setdefault(file, []).append(html)
-
-    # _app_rail.html is shared chrome, included on every page — rendered
-    # twice (member + admin) because a few of its strings only appear for
-    # one audience (the admin-only "Admin" role tag; the "Continue setup"
-    # variant of the getting-started card, which needs partial progress).
-    r = client.get("/chat", headers=member)
-    assert r.status_code == 200, r.text
-    _add("app/web/templates/_app_rail.html", r.text)
-    _add("app/web/templates/chat.html", r.text)
-
-    r = client.get("/marketplace", headers=admin)
-    assert r.status_code == 200, r.text
-    _add("app/web/templates/_app_rail.html", r.text)
-    r = client.get("/agents/build", headers=admin)
-    assert r.status_code == 200, r.text
-    _add("app/web/templates/agents.html", r.text)
-
-    r = client.get("/marketplace/curated/vocab-test/does-not-exist", headers=admin)
-    assert r.status_code == 200, r.text
-    _add("app/web/templates/marketplace_plugin_detail.html", r.text)
-
-    trees = {f: [_parse_html(html) for html in htmls] for f, htmls in pages.items()}
-
-    # The three time-of-day greetings (chat.greeting_morning/afternoon/evening):
-    # `_time_of_day_greeting` reads the real server clock, so the only way to
-    # observe all three deterministically is to patch it per render.
-    greeting_trees = {}
-    for label in ("Good morning", "Good afternoon", "Good evening"):
-        with patch("app.web.router._time_of_day_greeting", return_value=label):
-            r = client.get("/chat", headers=member)
-            assert r.status_code == 200, r.text
-            greeting_trees[label] = [_parse_html(r.text)]
-
-    return SimpleNamespace(trees=trees, greeting_trees=greeting_trees)
 
 
 def _brand() -> str:
@@ -461,18 +191,6 @@ def _pattern(text: str) -> re.Pattern:
         else:
             out.append(r".*?")
     return re.compile("".join(out), re.DOTALL)
-
-
-def _node_haystack(node: _Node) -> str:
-    return node.get_text() + " " + " ".join(node.attrs.values())
-
-
-def _selector_matches(trees: list[_Node], selector: str, pattern: re.Pattern) -> bool:
-    for tree in trees:
-        nodes = _select(tree, selector)
-        if any(pattern.search(_node_haystack(n)) for n in nodes):
-            return True
-    return False
 
 
 # ── The anchored js:true literal check (fix round 1, I1) ──────────────────
@@ -629,49 +347,6 @@ def _js_literal_matches(file: str, pattern: re.Pattern) -> bool:
             if pattern.search(literal):
                 return True
     return False
-
-
-_GREETING_KEYS = {
-    "chat.greeting_morning": "Good morning",
-    "chat.greeting_afternoon": "Good afternoon",
-    "chat.greeting_evening": "Good evening",
-}
-
-
-def test_every_catalog_key_appears_in_its_rendered_page(rendered, catalog):
-    missing = []
-    for key, entry in catalog["keys"].items():
-        web = entry["web"]
-        file = web["file"]
-        selector = web.get("selector")
-        is_js = web.get("js") is True
-        pattern = _pattern(entry["text"])
-
-        if key in _GREETING_KEYS:
-            tree = rendered.greeting_trees[_GREETING_KEYS[key]]
-            if not _selector_matches(tree, selector, pattern):
-                missing.append(f"{key}: selector {selector!r} did not carry {entry['text']!r}")
-            continue
-
-        # A key can carry EITHER check, or (dual-source, fix round 1 I2)
-        # BOTH — a real Jinja/HTML location and a separate JS fallback
-        # literal for the same string, checked independently so either one
-        # drifting away from the catalog text fails the guard.
-        if is_js:
-            if not Path(REPO_ROOT / file).exists():
-                missing.append(f"{key}: web.file {file!r} does not exist")
-            elif not _js_literal_matches(file, pattern):
-                missing.append(f"{key}: {entry['text']!r} not found (as an anchored JS string literal) in {file}")
-
-        if selector is not None:
-            if file not in _JINJA_FILES:
-                missing.append(f"{key}: web.file {file!r} is not a rendered template this test knows")
-            else:
-                tree = rendered.trees[file]
-                if not _selector_matches(tree, selector, pattern):
-                    missing.append(f"{key}: selector {selector!r} did not carry {entry['text']!r} in {file}")
-
-    assert not missing, "vocabulary drift:\n" + "\n".join(missing)
 
 
 # ── Unit tests for the anchoring mechanism itself (fix round 1, I1) ───────

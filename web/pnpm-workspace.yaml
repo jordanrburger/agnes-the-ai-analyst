@@ -1,8 +1,10 @@
 allowBuilds:
   esbuild: false
 minimumReleaseAgeExclude:
-  - '@keboola/design@14.0.0'
+  - '@keboola/design@15.1.0'
   - '@keboola/brand-registry@2.1.0'
 overrides:
   dompurify: '>=3.4.16'
   source-map-js: '>=1.2.2'
+patchedDependencies:
+  '@keboola/design@15.1.0': patches/@keboola__design@15.1.0.patch

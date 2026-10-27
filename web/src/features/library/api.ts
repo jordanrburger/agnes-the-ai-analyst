@@ -1,13 +1,17 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
-import type { FolderFiles, LibraryDestinationKey, LibraryPage } from './types'
+import type { FolderFiles, LibraryDestinationKey, LibraryPage, PluginDetail } from './types'
 
 export const KEYS = {
   all: ['library'] as const,
   page: (destination?: LibraryDestinationKey) => ['library', 'page', destination ?? ''] as const,
   folder: (id: string, q: string) => ['library', 'folder', id, q] as const,
   folderRows: (id: string, q: string) => ['library', 'folder-rows', id, q] as const,
+  plugin: (detailPath: string) => ['library', 'plugin', detailPath] as const,
 }
+
+const CURATED = /^\/marketplace\/curated\/([^/?#]+)\/([^/?#]+)/
+const FLEA = /^\/marketplace\/flea\/([^/?#]+)/
 
 const formBody = (fields: Record<string, string | File[]>) => {
   const form = new FormData()
@@ -42,6 +46,28 @@ export function libraryApi(api: ApiClient) {
           params: { query: destination ? { destination } : {} },
         }),
       ),
+    pluginDetail: async (detailPath: string): Promise<PluginDetail | null> => {
+      const curated = CURATED.exec(detailPath)
+      if (curated)
+        return unwrap(
+          api.GET('/api/marketplace/curated/{marketplace_id}/{plugin_name}', {
+            params: {
+              path: {
+                marketplace_id: decodeURIComponent(curated[1]!),
+                plugin_name: decodeURIComponent(curated[2]!),
+              },
+            },
+          }),
+        )
+      const flea = FLEA.exec(detailPath)
+      if (flea)
+        return unwrap(
+          api.GET('/api/marketplace/flea/{entity_id}/detail', {
+            params: { path: { entity_id: decodeURIComponent(flea[1]!) } },
+          }),
+        )
+      return null
+    },
     folderFiles,
     folderPeek: async (id: string, q: string): Promise<FolderPeek> => {
       const matches = await folderFiles(id, q)

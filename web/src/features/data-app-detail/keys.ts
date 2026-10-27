@@ -1,6 +1,11 @@
 export const DETAIL_QUERY_KEY = (slug: string) => ['data-app', slug]
 export const LOGS_QUERY_KEY = (slug: string) => ['data-app-logs', slug]
 export const USAGE_QUERY_KEY = (slug: string) => ['data-app-usage', slug]
+export const QUERY_COST_QUERY_KEY = (slug: string, period: string) => [
+  'data-app-query-cost',
+  slug,
+  period,
+]
 export const SECRETS_QUERY_KEY = (slug: string) => ['data-app-secrets', slug]
 export const DEPLOYMENTS_QUERY_KEY = (slug: string) => ['data-app-deployments', slug]
 export const DEPLOYMENT_DETAIL_QUERY_KEY = (slug: string, deploymentId: string) => [

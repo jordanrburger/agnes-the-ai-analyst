@@ -1,5 +1,6 @@
 import { ConfirmAction } from '../../patterns'
 import { changeSummary, warningSummary } from './bulk'
+import { retiresAcross } from './effects'
 import type { RejectProgress } from './RejectDialog'
 import type { ProposalSummary } from './types'
 
@@ -22,6 +23,7 @@ export function BulkApproveDialog({
 }: BulkApproveDialogProps) {
   const total = proposals.length
   const warnings = warningSummary(proposals)
+  const retires = retiresAcross(proposals)
   return (
     <ConfirmAction
       open={open}
@@ -29,6 +31,7 @@ export function BulkApproveDialog({
       body={
         <div className="tw:flex tw:flex-col tw:gap-2">
           <p>{changeSummary(proposals)}</p>
+          {retires && <p>{`Retires: ${retires}.`}</p>}
           {warnings && <p>{`Check first: ${warnings}`}</p>}
         </div>
       }

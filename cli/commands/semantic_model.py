@@ -447,7 +447,7 @@ def context(
     model: list[str] | None = typer.Option(
         None,
         "--model",
-        help="Restrict to this model id, slug, or name (the `[model]` label shown in output) — "
+        help="Restrict to this model id, slug, or name (the `\\[model]` label shown in output) — "
         "repeatable, case-insensitive. Omit for every accessible model.",
     ),
     limit: int = typer.Option(0, "--limit", min=0, help="Cap objects shown per type (0 = no cap)."),

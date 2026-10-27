@@ -28,8 +28,10 @@ from src.db_pg import bounded_statements, exceeded_statement_bound
 from src.marketplace_item_index import BareNameIndex, load_bare_name_index
 from src.repositories.session_facets_pg import category_filter_sql
 from src.repositories.usage import (
+    _ACTIVE_FROM_TOKEN_GROUPS,
     _ACTIVITY_BY_DAY,
     _ACTIVITY_ROLLUP,
+    _TOKEN_GROUPS,
     _activity_days,
     _activity_params,
     _activity_rows,
@@ -38,7 +40,11 @@ from src.repositories.usage import (
     _merge_top_tables,
     _registry_identity_keys,
     _slow_actions_from_raw,
+    _token_group_rows,
+    _top_skill_row,
 )
+from src.repositories.usage_turns_pg import TURN_DAY_AGGREGATES
+from src.session_telemetry.folder import folder_counts
 
 logger = logging.getLogger(__name__)
 
@@ -358,16 +364,23 @@ class UsagePgRepository:
         return {r[0]: int(r[1]) for r in rows}
 
     _ACTIVE_SESSION_DAYS = f"""
+        shared_keys AS (
+            SELECT {_TURN_KEY} AS turn_key
+            FROM usage_session_summary
+            WHERE user_id IS NOT NULL AND (session_file NOT LIKE '%/%' OR session_file LIKE '%/chat-%.jsonl')
+            GROUP BY 1
+            HAVING COUNT(*) > 1
+        ),
         owned AS (
             SELECT
                 user_id,
                 session_file AS session,
                 {_TURN_KEY} AS turn_key,
-                COUNT(*) OVER (PARTITION BY {_TURN_KEY}) AS key_owners,
                 started_at,
                 ended_at,
                 user_messages,
                 distinct_tools,
+                primary_model,
                 COALESCE(input_tokens, 0) AS input_tokens,
                 COALESCE(output_tokens, 0) AS output_tokens,
                 COALESCE(cache_read_tokens, 0) AS cache_read_tokens,
@@ -382,16 +395,36 @@ class UsagePgRepository:
         turn_days AS (
             SELECT
                 w.session,
-                CAST((t.occurred_at AT TIME ZONE 'UTC') AS DATE) AS day,
-                COUNT(*) AS turns,
-                COUNT(t.occurred_at) AS placed,
-                SUM(t.input_tokens) AS input_tokens,
-                SUM(t.output_tokens) AS output_tokens,
-                SUM(t.cache_read_tokens) AS cache_read_tokens,
-                SUM(t.cache_creation_tokens) AS cache_creation_tokens
+                r.day,
+                NULLIF(r.model, '') AS model,
+                r.turns,
+                r.placed,
+                r.input_tokens,
+                r.output_tokens,
+                r.cache_read_tokens,
+                r.cache_creation_tokens
             FROM windowed w
-            JOIN usage_turns t ON t.session_file = w.turn_key AND (t.user_id IS NULL OR t.user_id = w.user_id)
-            GROUP BY 1, 2
+            JOIN usage_turn_days r ON r.session_file = w.turn_key AND (r.user_id IS NULL OR r.user_id = w.user_id)
+            UNION ALL
+            SELECT
+                w.session,
+                t.day,
+                t.model,
+                t.turns,
+                t.placed,
+                t.input_tokens,
+                t.output_tokens,
+                t.cache_read_tokens,
+                t.cache_creation_tokens
+            FROM windowed w
+            CROSS JOIN LATERAL (
+                SELECT model, {TURN_DAY_AGGREGATES}
+                FROM usage_turns
+                WHERE usage_turns.session_file = w.turn_key
+                    AND (usage_turns.user_id IS NULL OR usage_turns.user_id = w.user_id)
+                GROUP BY 1, 2
+            ) t
+            WHERE NOT EXISTS (SELECT 1 FROM usage_turn_days r WHERE r.session_file = w.turn_key)
         ),
         turn_totals AS (
             SELECT
@@ -418,7 +451,7 @@ class UsagePgRepository:
                 ) AS end_day,
                 w.started_at >= :since AS in_window,
                 COALESCE(
-                    w.key_owners = 1
+                    k.turn_key IS NULL
                     AND tt.placed = tt.turns
                     AND tt.input_tokens = w.input_tokens
                     AND tt.output_tokens = w.output_tokens
@@ -428,37 +461,73 @@ class UsagePgRepository:
                 ) AS has_turns
             FROM windowed w
             LEFT JOIN turn_totals tt ON tt.session = w.session
+            LEFT JOIN shared_keys k ON k.turn_key = w.turn_key
         ),
-        active AS (
+        token_groups AS (
             SELECT
                 s.user_id,
                 s.session,
                 d.day,
-                d.input_tokens + d.output_tokens + d.cache_read_tokens + d.cache_creation_tokens AS tokens
+                d.model,
+                'turn' AS basis,
+                d.turns,
+                d.input_tokens,
+                d.output_tokens,
+                d.cache_read_tokens,
+                d.cache_creation_tokens
             FROM turn_days d
             JOIN summaries s ON s.session = d.session AND s.has_turns
             WHERE d.day >= CAST(:since_day AS DATE) AND d.day <= CAST(:today AS DATE)
             UNION ALL
-            SELECT s.user_id, s.session, d.day, CASE WHEN d.day = s.start_day AND s.in_window THEN s.tokens ELSE 0 END
+            SELECT
+                s.user_id,
+                s.session,
+                d.day,
+                CASE WHEN d.priced THEN s.primary_model END,
+                CASE WHEN d.priced THEN 'session' ELSE 'span' END,
+                NULL,
+                CASE WHEN d.priced THEN s.input_tokens ELSE 0 END,
+                CASE WHEN d.priced THEN s.output_tokens ELSE 0 END,
+                CASE WHEN d.priced THEN s.cache_read_tokens ELSE 0 END,
+                CASE WHEN d.priced THEN s.cache_creation_tokens ELSE 0 END
             FROM summaries s
             CROSS JOIN LATERAL (
-                SELECT CAST(g AS DATE) AS day
-                FROM generate_series(
+                SELECT CAST(g AS DATE) AS day, CAST(g AS DATE) = s.start_day AND s.in_window AS priced
+                FROM unnest(ARRAY(SELECT generate_series(
                     CAST(GREATEST(s.start_day, CAST(:since_day AS DATE)) AS TIMESTAMP),
                     CAST(s.end_day AS TIMESTAMP),
                     INTERVAL '1 day'
-                ) AS g
+                ))) AS g
             ) d
             WHERE NOT s.has_turns
         ),
+        {{active}},
         active_sessions AS (
             SELECT DISTINCT user_id, session FROM active
         )
     """
 
-    def _active_session_days(self, since: datetime, user_id: str | None) -> tuple[str, dict]:
-        user_filter = "" if user_id is None else "AND user_id = :user_id"
-        return self._ACTIVE_SESSION_DAYS.format(user_filter=user_filter), _activity_params(since, user_id)
+    def _active_session_days(
+        self, since: datetime, user_id: str | None = None, *, user_ids: Sequence[str] | None = None
+    ) -> tuple[str, dict]:
+        params = _activity_params(since, user_id)
+        if user_ids is not None:
+            params["user_ids"] = list(user_ids)
+            user_filter = "AND user_id = ANY(CAST(:user_ids AS text[]))"
+        else:
+            user_filter = "" if user_id is None else "AND user_id = :user_id"
+        return self._ACTIVE_SESSION_DAYS.format(user_filter=user_filter, active=_ACTIVE_FROM_TOKEN_GROUPS), params
+
+    def _activity_read(self, sql: str, params: dict) -> Sequence:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("SET LOCAL jit = off"))
+            return conn.execute(sa.text(sql), params).fetchall()
+
+    def activity_token_groups(self, since: datetime, user_ids: Sequence[str] | None = None) -> list[dict]:
+        if user_ids is not None and not user_ids:
+            return []
+        ctes, params = self._active_session_days(since, user_ids=user_ids)
+        return _token_group_rows(self._activity_read(f"WITH {ctes} {_TOKEN_GROUPS}", params))
 
     def summary_active_days_by_user(self, since: datetime, user_id: str | None = None) -> list[dict]:
         """Mirrors ``UsageRepository.summary_active_days_by_user``, except that
@@ -474,17 +543,13 @@ class UsagePgRepository:
         ``prompted_sessions`` stay keyed on session start: ``usage_turns``
         holds assistant turns only."""
         ctes, params = self._active_session_days(since, user_id)
-        with self._engine.connect() as conn:
-            rows = conn.execute(sa.text(f"WITH {ctes}, {_ACTIVITY_ROLLUP}"), params).fetchall()
-        return _activity_rows(rows)
+        return _activity_rows(self._activity_read(f"WITH {ctes}, {_ACTIVITY_ROLLUP}", params))
 
     def summary_activity_by_day(self, user_id: str, since: datetime) -> list[dict]:
         """Mirrors ``UsageRepository.summary_activity_by_day`` with the turn
         days of :meth:`summary_active_days_by_user`."""
         ctes, params = self._active_session_days(since, user_id)
-        with self._engine.connect() as conn:
-            rows = conn.execute(sa.text(f"WITH {ctes} {_ACTIVITY_BY_DAY}"), params).fetchall()
-        return _activity_days(rows)
+        return _activity_days(self._activity_read(f"WITH {ctes} {_ACTIVITY_BY_DAY}", params))
 
     def summary_slow_actions(self, cutoff: datetime, limit: int = 10) -> list[dict]:
         # PG has no approx_quantile; pull raw durations and reuse the shared
@@ -892,31 +957,44 @@ class UsagePgRepository:
                 sa.text(
                     """
                     SELECT
-                        COUNT(*)                                 AS sessions,
-                        COALESCE(SUM(user_messages), 0)          AS prompts,
-                        COALESCE(SUM(input_tokens), 0)            AS input_tokens,
-                        COALESCE(SUM(output_tokens), 0)           AS output_tokens,
-                        COALESCE(SUM(cache_read_tokens), 0)       AS cache_read,
-                        COALESCE(SUM(cache_creation_tokens), 0)   AS cache_creation
-                    FROM usage_session_summary
-                    WHERE (user_id = :uid OR username = :uname)
-                      AND started_at >= :since
+                        COUNT(*) FILTER (WHERE s.counted)                          AS sessions,
+                        COALESCE(SUM(s.user_messages) FILTER (WHERE s.counted), 0) AS prompts,
+                        COALESCE(SUM(s.input_tokens) FILTER (WHERE s.counted), 0)  AS input_tokens,
+                        COALESCE(SUM(s.output_tokens) FILTER (WHERE s.counted), 0) AS output_tokens,
+                        COALESCE(SUM(s.cache_read_tokens) FILTER (WHERE s.counted), 0) AS cache_read,
+                        COALESCE(SUM(s.cache_creation_tokens) FILTER (WHERE s.counted), 0) AS cache_creation,
+                        ARRAY_AGG(s.session_file ORDER BY s.session_file)          AS files,
+                        ARRAY_AGG(cs.folder ORDER BY s.session_file)               AS folders,
+                        ARRAY_AGG(s.counted ORDER BY s.session_file)               AS counted
+                    FROM (
+                        SELECT *, started_at >= :since AS counted FROM usage_session_summary
+                        WHERE (user_id = :uid OR username = :uname)
+                          AND (started_at >= :since OR ended_at >= :since)
+                    ) s
+                    LEFT JOIN client_sessions cs ON cs.legacy_key = s.session_file
                     """
                 ),
                 {"uid": user_id, "uname": username, "since": since},
-            ).first()
-            proj = conn.execute(
-                sa.text(
-                    """
-                    SELECT COUNT(DISTINCT cwd) FROM usage_events
+            ).one()
+            cwds = (
+                conn.execute(
+                    sa.text(
+                        """
+                    SELECT DISTINCT session_file, cwd FROM usage_events
                     WHERE (user_id = :uid OR username = :uname)
                       AND cwd IS NOT NULL
                       AND occurred_at >= :since
                     """
-                ),
-                {"uid": user_id, "uname": username, "since": since},
-            ).first()
-        sessions, prompts, input_t, output_t, cache_read, cache_creation = (int(x or 0) for x in sess)
+                    ),
+                    {"uid": user_id, "uname": username, "since": since},
+                )
+                .tuples()
+                .all()
+            )
+        sessions, prompts, input_t, output_t, cache_read, cache_creation = (int(x or 0) for x in sess[:6])
+        projects, covered = folder_counts(
+            zip(sess.files or [], sess.folders or [], sess.counted or [], strict=True), cwds
+        )
         return {
             "sessions": sessions,
             "prompts": prompts,
@@ -924,7 +1002,8 @@ class UsagePgRepository:
             "output_tokens": output_t,
             "cache_read": cache_read,
             "cache_creation": cache_creation,
-            "projects": int((proj[0] if proj else 0) or 0),
+            "projects": projects,
+            "projects_covered": covered,
         }
 
     # ------------------------------------------------------------------
@@ -1586,95 +1665,11 @@ class UsagePgRepository:
     # Keyed on ``user_id`` (see list_sessions_for_user_self).
     # ------------------------------------------------------------------
 
-    def tokens_daily_series(self, user_id: str, days: int, since: datetime | None = None) -> list[dict]:
-        """Mirrors ``UsageRepository.tokens_daily_series`` (explicit ``since``
-        boundary, else the rolling last ``days`` days)."""
-        # PARITY: PG interval window mirrors delete_older_than's dialect.
-        if since is not None:
-            window, params = "started_at >= :since", {"uid": user_id, "since": since}
-        else:
-            window, params = (
-                "started_at >= (CURRENT_TIMESTAMP - (:days * INTERVAL '1 day'))",
-                {"uid": user_id, "days": days},
-            )
-        with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.text(
-                    f"""
-                    SELECT
-                        CAST((started_at AT TIME ZONE 'UTC') AS DATE) AS day,
-                        COALESCE(SUM(input_tokens), 0)          AS input_tokens,
-                        COALESCE(SUM(output_tokens), 0)         AS output_tokens,
-                        COALESCE(SUM(cache_read_tokens), 0)     AS cache_read,
-                        COALESCE(SUM(cache_creation_tokens), 0) AS cache_creation,
-                        COUNT(*) AS sessions
-                    FROM usage_session_summary
-                    WHERE user_id = :uid
-                      AND {window}
-                    GROUP BY 1
-                    ORDER BY 1
-                    """
-                ),
-                params,
-            ).fetchall()
-        return [
-            {
-                "day": d.isoformat() if hasattr(d, "isoformat") else str(d),
-                "input": int(i or 0),
-                "output": int(o or 0),
-                "cache_read": int(cr or 0),
-                "cache_creation": int(cc or 0),
-                "sessions": int(s or 0),
-                "total": int((i or 0) + (o or 0) + (cr or 0) + (cc or 0)),
-            }
-            for (d, i, o, cr, cc, s) in rows
-        ]
-
-    def tokens_by_model(self, user_id: str) -> list[dict]:
-        with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.text(
-                    """
-                    SELECT
-                        COALESCE(primary_model, '(unknown)') AS model,
-                        COALESCE(SUM(input_tokens), 0)          AS input_tokens,
-                        COALESCE(SUM(output_tokens), 0)         AS output_tokens,
-                        COALESCE(SUM(cache_read_tokens), 0)     AS cache_read,
-                        COALESCE(SUM(cache_creation_tokens), 0) AS cache_creation,
-                        COUNT(*) AS sessions
-                    FROM usage_session_summary
-                    WHERE user_id = :uid
-                    GROUP BY 1
-                    ORDER BY (
-                        COALESCE(SUM(input_tokens), 0)
-                        + COALESCE(SUM(output_tokens), 0)
-                        + COALESCE(SUM(cache_read_tokens), 0)
-                        + COALESCE(SUM(cache_creation_tokens), 0)
-                    ) DESC
-                    """
-                ),
-                {"uid": user_id},
-            ).fetchall()
-        return [
-            {
-                "model": m,
-                "input": int(i or 0),
-                "output": int(o or 0),
-                "cache_read": int(cr or 0),
-                "cache_creation": int(cc or 0),
-                "sessions": int(s or 0),
-                "total": int((i or 0) + (o or 0) + (cr or 0) + (cc or 0)),
-            }
-            for (m, i, o, cr, cc, s) in rows
-        ]
-
     def tokens_top_sessions(self, user_id: str, limit: int = 10, since: datetime | None = None) -> list[dict]:
-        """Mirrors ``UsageRepository.tokens_top_sessions`` (``since`` narrows
-        to sessions started at or after it; ``None`` is the lifetime read)."""
         where = ["user_id = :uid"]
         params: dict = {"uid": user_id, "lim": limit}
         if since is not None:
-            where.append("started_at >= :since")
+            where.append("(started_at >= :since OR ended_at >= :since)")
             params["since"] = since
         with self._engine.connect() as conn:
             rows = conn.execute(
@@ -1709,33 +1704,6 @@ class UsagePgRepository:
             }
             for (sf, sid, st, pm, i, o, cr, cc, tt) in rows
         ]
-
-    def tokens_totals(self, user_id: str) -> dict:
-        with self._engine.connect() as conn:
-            row = conn.execute(
-                sa.text(
-                    """
-                    SELECT
-                        COALESCE(SUM(input_tokens), 0),
-                        COALESCE(SUM(output_tokens), 0),
-                        COALESCE(SUM(cache_read_tokens), 0),
-                        COALESCE(SUM(cache_creation_tokens), 0),
-                        COUNT(*)
-                    FROM usage_session_summary
-                    WHERE user_id = :uid
-                    """
-                ),
-                {"uid": user_id},
-            ).fetchone()
-        ti, to, tcr, tcc, tses = row or (0, 0, 0, 0, 0)
-        return {
-            "input": int(ti or 0),
-            "output": int(to or 0),
-            "cache_read": int(tcr or 0),
-            "cache_creation": int(tcc or 0),
-            "total": int((ti or 0) + (to or 0) + (tcr or 0) + (tcc or 0)),
-            "sessions": int(tses or 0),
-        }
 
     # ------------------------------------------------------------------
     # adoption dashboard reads (Postgres).  Mirrors UsageRepository.
@@ -1844,65 +1812,6 @@ class UsagePgRepository:
             ).fetchall()
         return {r[0]: {"active_users": int(r[1] or 0), "skill_events": int(r[2] or 0)} for r in rows}
 
-    def tokens_by_model_for_users(self, since: datetime, user_ids: list[str]) -> list[dict]:
-        """Windowed per-model token sums for one or more users, in ONE query.
-
-        Exists because the windowed by-model read used to be a Python fold
-        over each user's FULL session list — fine for one user's own page,
-        ruinous for a leaderboard that repeated it per row (Devin Review on
-        #2375: ~3-4 reads per row, one of them unpaginated, up to 100 rows).
-
-        Keyed on ``user_id`` only, like every pricing read: a legacy row with
-        no id has no user to attribute spend to. Rows are grouped by
-        ``(user_id, primary_model)`` because prices are per model, and a
-        caller that needs one number sums the priced groups rather than
-        pricing a lump total.
-
-        **No ``REAL_SESSION_PREDICATE``, deliberately.** That predicate drops
-        an EMPTY ``<synthetic>`` placeholder (synthetic, no tool calls, no
-        active time) and belongs to the ADOPTION reads — ``adoption_kpis``,
-        ``adoption_top_users``, ``adoption_user_kpis`` and the two series —
-        which count activity. Not one of the four summary reads the per-user
-        pricing path uses applies it (``tokens_totals``, ``tokens_by_model``,
-        ``tokens_daily_series``, ``list_sessions_for_user_self``), so adding
-        it here made the leaderboard's cost column drop a token-bearing
-        placeholder that the drill-down's cost still prices — the two
-        surfaces disagreeing about one user's spend in one window (Devin
-        review on #2520). Whether such a row should be priced at all is a
-        real question; it is the same question for both surfaces and belongs
-        in the change that moves both.
-        """
-        if not user_ids:
-            return []
-        with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.text(
-                    """SELECT user_id, primary_model,
-                               COALESCE(SUM(input_tokens), 0),
-                               COALESCE(SUM(output_tokens), 0),
-                               COALESCE(SUM(cache_read_tokens), 0),
-                               COALESCE(SUM(cache_creation_tokens), 0),
-                               COUNT(*)
-                          FROM usage_session_summary
-                         WHERE started_at >= :since
-                           AND user_id IN :uids
-                      GROUP BY user_id, primary_model"""
-                ).bindparams(sa.bindparam("uids", expanding=True)),
-                {"since": since, "uids": list(user_ids)},
-            ).fetchall()
-        return [
-            {
-                "user_id": r[0],
-                "model": r[1],
-                "input": int(r[2] or 0),
-                "output": int(r[3] or 0),
-                "cache_read": int(r[4] or 0),
-                "cache_creation": int(r[5] or 0),
-                "sessions": int(r[6] or 0),
-            }
-            for r in rows
-        ]
-
     def adoption_top_users(self, since: datetime, limit: int = 10, q: str | None = None) -> list[dict]:
         # adoption stays anchored on started_at (usage-over-time semantics)
         where = ["started_at >= :since", self.REAL_SESSION_PREDICATE]
@@ -1952,6 +1861,26 @@ class UsagePgRepository:
                 {"since": since, "lim": limit},
             ).fetchall()
         return [{"skill_name": r[0], "invocations": int(r[1]), "distinct_users": int(r[2])} for r in rows]
+
+    def activity_top_skills(self, since: datetime, limit: int = 10, *, min_users: int) -> list[dict]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    """SELECT skill_name, COUNT(*) AS n,
+                              COUNT(DISTINCT user_id) AS users,
+                              COUNT(DISTINCT CASE WHEN source IN ('curated', 'flea')
+                                                  THEN source || ':' || COALESCE(ref_id, '') END),
+                              MIN(CASE WHEN source IN ('curated', 'flea') THEN source END),
+                              MIN(CASE WHEN source IN ('curated', 'flea') THEN COALESCE(ref_id, '') END)
+                         FROM usage_events
+                         WHERE occurred_at >= :since AND skill_name IS NOT NULL
+                         GROUP BY skill_name
+                         HAVING COUNT(DISTINCT user_id) >= :min_users
+                         ORDER BY n DESC, skill_name LIMIT :lim"""
+                ),
+                {"since": since, "min_users": min_users, "lim": limit},
+            ).fetchall()
+        return [_top_skill_row(r) for r in rows]
 
     # ── per-user variants ─────────────────────────────────────────────
 

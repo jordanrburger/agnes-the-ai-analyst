@@ -73,7 +73,13 @@ from app.chat.artifact_sources import (
 )
 from app.chat.audit import hash_args, write_audit
 from app.chat.channel_seat import ChannelBufferSink, ChannelSeatRefused
-from app.chat.config import ChatConfig, concurrency_cap_for, foundation_mcp_enabled, sandbox_rails_url
+from app.chat.config import (
+    ChatConfig,
+    concurrency_cap_for,
+    daily_spend_cap_for,
+    foundation_mcp_enabled,
+    sandbox_rails_url,
+)
 from app.chat.document_links import attach_document_urls
 from app.chat.durable_turns import ChatTurnQuiescing, DurableTurns, TurnAlreadySettled
 from app.chat.frame_seq import stamp_frame
@@ -252,6 +258,25 @@ _ARTIFACT_STATE_RECHECK_S = 0.25
 # interval (app/coordination/leases.py) — a single missed reaper tick must
 # not lose the lease.
 _ROUTING_LEASE_TTL_SEC = 180
+TURN_FAILED_REASON = "turn_failed"
+_UNPERSISTED_TURN_ERRORS = frozenset(
+    {
+        "human_input_timeout",
+        "delivery_failed",
+        "agent_access",
+        "companion_access",
+        "job_session_busy",
+        "session_plugins_changed",
+    }
+)
+
+
+def _is_budget_refusal(kind: str) -> bool:
+    from app.api.broker_agent_policy import BUDGET_REFUSAL_CODES
+
+    return kind in BUDGET_REFUSAL_CODES
+
+
 _ASSISTANT_MESSAGE_FIELDS = (
     "content",
     "tool_calls",
@@ -4283,8 +4308,14 @@ class ChatManager:
     def _action_claude_md(self, session: ChatSession) -> str:
         from src.voice.instructions import resolve_agent_instructions
 
-        agent_row = self._load_agent_row(session.agent_id)
-        text = resolve_agent_instructions(agent_row).text.strip() if agent_row else ""
+        from src.workflows.agent_claims import claim_from_session
+
+        step_claim = claim_from_session(session)
+        if step_claim is not None:
+            text = (step_claim.instructions or "").strip()
+        else:
+            agent_row = self._load_agent_row(session.agent_id)
+            text = resolve_agent_instructions(agent_row).text.strip() if agent_row else ""
         if not text:
             return ACTION_MODE_CLAUDE_MD
         return f"{ACTION_MODE_CLAUDE_MD}\n# Agent instructions\n\n{text}\n"
@@ -6231,7 +6262,7 @@ class ChatManager:
             "AGNES_SERVER": agnes_server_url(getattr(self._config, "provider", "")),
             "AGNES_SESSION_ID": session.id,
             "AGNES_USER_EMAIL": session.user_email,
-            "AGNES_DAILY_BUDGET_USD": str(self._config.daily_anthropic_spend_usd),
+            "AGNES_DAILY_BUDGET_USD": str(daily_spend_cap_for(self._config, session.user_email)),
             "AGNES_PER_TOOL_CALL_SECONDS": str(self._config.per_tool_call_seconds),
             "AGNES_TOOL_CALLS_PER_TURN": str(self._config.tool_calls_per_turn_budget),
             # ApprovalGate window for a pending approval_request (runner
@@ -6328,7 +6359,13 @@ class ChatManager:
         if agent_id:
             from app import agent_execution_policy as _exec_policy
 
-            exec_profile = await asyncio.to_thread(_exec_policy.load_effective_profile, agent_id)
+            from src.workflows.agent_claims import claim_from_session
+
+            step_claim = claim_from_session(session)
+            if step_claim is not None:
+                exec_profile = step_claim.profile
+            else:
+                exec_profile = await asyncio.to_thread(_exec_policy.load_effective_profile, agent_id)
             env.update(_exec_policy.runner_env_overrides(exec_profile))
             sandbox_template = (exec_profile or {}).get("sandbox_template")
             # Git broker (§D): tells the runner to route `https://github.com/`
@@ -7058,6 +7095,21 @@ class ChatManager:
                         {"interrupted": True, "reason": interrupted_reason},
                         *(frame.get("tool_calls") or []),
                     ]
+                elif (
+                    live.turn_error_kind
+                    and live.turn_error_kind not in _UNPERSISTED_TURN_ERRORS
+                    and (not str(frame.get("content") or "").strip() or _is_budget_refusal(live.turn_error_kind))
+                ):
+                    interrupted_reason = TURN_FAILED_REASON
+                    frame["tool_calls"] = [
+                        {
+                            "interrupted": True,
+                            "reason": TURN_FAILED_REASON,
+                            "error_kind": live.turn_error_kind,
+                            "error_message": live.turn_error_message or live.turn_error_kind,
+                        },
+                        *(frame.get("tool_calls") or []),
+                    ]
                 # Broker-observed usage: drain once per turn, hydrate a
                 # usage-less frame BEFORE persist so chat_messages, the
                 # daily counters and usage_turns all see one set of numbers.
@@ -7144,6 +7196,7 @@ class ChatManager:
                 # The executing turn is over; the next queued one (if any)
                 # starts now, with its own delegation budget.
                 finished_turn_id = _executing_turn_id(live)
+                await self._persist_turn_failure(live, finished_turn_id)
                 answered_turn = bool(live.turns_undone)
                 self._capture_bound_turn_end(live, finished_turn_id)
                 self._record_turn_completion(live, finished_turn_id, frame.get("completion"), answered_turn)
@@ -7192,6 +7245,7 @@ class ChatManager:
                 self._open_tool_span(live, frame)
             elif ftype == "tool_result":
                 self._close_tool_span(live, frame)
+                await self._note_step_runner_refusal(live, frame)
                 self._audit_tool_call_finished(live, frame, arrived)
             if ftype in _STATUS_FRAME_TYPES:
                 # One publish point for the whole frame taxonomy, AFTER every
@@ -7238,6 +7292,18 @@ class ChatManager:
             )
             return
         live.pending_tool_audits[tool_use_id] = (arrived, _producer_stamp(frame), details)
+
+    async def _note_step_runner_refusal(self, live: LiveSession, frame: dict) -> None:
+        from src.agent_action_policy import is_workflow_step_session
+        from src.workflows.agent_claims import note_step_refusal
+
+        if not frame.get("is_error") or not is_workflow_step_session(live):
+            return
+        pending = live.pending_tool_audits.get(str(frame.get("tool_use_id") or ""))
+        tool = str(pending[2].get("tool") or "") if pending else ""
+        if tool.startswith("mcp__agnes__"):
+            return
+        await asyncio.to_thread(note_step_refusal, live.chat_id, "runner_confinement", tool or None)
 
     def _audit_tool_call_finished(self, live: LiveSession, frame: dict, arrived: float) -> None:
         """Write the paired ``chat.tool_call`` row for a ``tool_result``,
@@ -10602,7 +10668,9 @@ class ChatManager:
         async with self._get_session_lock(chat_id):
             await self._kill_locked(chat_id, reason=reason, revoke_preview_tokens=revoke_preview_tokens)
 
-    async def _persist_interrupted_message(self, live: LiveSession, *, reason: str, content: str) -> bool:
+    async def _persist_interrupted_message(
+        self, live: LiveSession, *, reason: str, content: str, marker: dict[str, str] | None = None
+    ) -> bool:
         """Persist one assistant row for a turn that did not end normally:
         ``tool_calls=[{"interrupted": True, "reason": reason}]`` ahead of the
         ordered ``parts`` of whatever tool calls the turn had already made
@@ -10625,7 +10693,7 @@ class ChatManager:
         persist and leave the turn with none at all.
         """
         parts = build_message_parts(live.turn_buffer) if live.turn_buffer else None
-        tool_calls: list[dict] = [{"interrupted": True, "reason": reason}]
+        tool_calls: list[dict] = [{"interrupted": True, "reason": reason, **(marker or {})}]
         if parts:
             tool_calls.extend(parts_to_tool_calls(parts) or [])
         try:
@@ -10656,6 +10724,24 @@ class ChatManager:
             logger.exception("interrupted-turn persist failed for %s (reason=%s)", live.chat_id, reason)
             return False
         return stored
+
+    async def _persist_turn_failure(self, live: LiveSession, turn_id: str | None) -> None:
+        kind = live.turn_error_kind
+        if (
+            not kind
+            or kind in _UNPERSISTED_TURN_ERRORS
+            or not live.turn_in_flight
+            or live.turn_last_assistant is not None
+            or live.turn_interrupted_notice_persisted
+            or self._agent_job_turns.get(live.chat_id, turn_id) is not None
+        ):
+            return
+        await self._persist_interrupted_message(
+            live,
+            reason=TURN_FAILED_REASON,
+            content="",
+            marker={"error_kind": kind, "error_message": live.turn_error_message or kind},
+        )
 
     async def _save_crashed_lifetime(self, live: LiveSession) -> None:
         if not live.turn_in_flight and not live.turn_buffer:
@@ -12040,17 +12126,16 @@ async def enforce_sender_limits(
     # Enforce daily Anthropic spend cap — see daily_token_totals. ``0``
     # disables it, and then the day's counters are not even read (no
     # coordination round trip, no DB re-seed).
-    if config.daily_anthropic_spend_usd > 0:
+    spend_cap = daily_spend_cap_for(config, sender)
+    if spend_cap > 0:
         spent_usd = daily_spend_usd(repo, sender)
-        if spent_usd >= config.daily_anthropic_spend_usd:
+        if spent_usd >= spend_cap:
             if on_limit is not None:
                 await on_limit(
                     {
                         "type": "error",
                         "kind": "daily_budget",
-                        "message": (
-                            f"Daily spend cap of ${config.daily_anthropic_spend_usd:.2f} reached. Try again tomorrow."
-                        ),
+                        "message": f"Daily spend cap of ${spend_cap:.2f} reached. Try again tomorrow.",
                     }
                 )
             raise RuntimeError("daily_budget_exhausted")

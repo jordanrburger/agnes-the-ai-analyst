@@ -52,7 +52,7 @@ import os
 import re
 import uuid
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 import duckdb
@@ -81,6 +81,7 @@ from app.api.chat_session_files import (
 )
 from app.auth.access import (
     can_access,
+    ensure_agent_profiles_enabled,
     is_user_admin,
     require_agent_profiles_enabled,
     require_wallet_spending_enabled,
@@ -95,6 +96,7 @@ from app.auth.dependencies import (
     _get_db,
     get_current_user,
     refuse_driving_another_session,
+    request_credential_anchor_claims,
     require_human_credential,
     require_session_token,
     revocable_credential_id,
@@ -103,6 +105,7 @@ from app.auth.pat_resolver import agent_id_from_request, session_revoked
 from app.auth.public_url import shareable_origin
 from app.auth.session_binding import request_chat_session_id
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.auth.super_admin import is_super_admin, user_reaches_private_content
 from app.chat import agent_jobs, agent_outcome
 from app.chat.agent_run_cards import run_fix
 from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
@@ -174,6 +177,12 @@ router = APIRouter(
     prefix="/api/v1",
     tags=["agent-runtime"],
     dependencies=[Depends(require_agent_profiles_enabled)],
+)
+
+shared_files_router = APIRouter(
+    prefix="/api/v1",
+    tags=["agent-runtime"],
+    dependencies=[Depends(ensure_agent_profiles_enabled)],
 )
 
 #: `jobs.kind` for both the background-from-the-start path and the
@@ -1662,7 +1671,7 @@ def _run_content_readable(
 
 
 def _caller_sees_all_runs(principal: AgentRuntimePrincipal, conn: duckdb.DuckDBPyConnection) -> bool:
-    return principal.agent["owner_user_id"] == principal.user["id"] or is_user_admin(principal.user["id"], conn)
+    return principal.agent["owner_user_id"] == principal.user["id"] or is_super_admin(principal.user["id"], conn)
 
 
 def _encode_cursor(row: dict[str, Any]) -> str:
@@ -2075,7 +2084,7 @@ async def get_agent_run_transcript(
     run = _load_own_run(principal.agent, run_id)
     user = principal.user
     provenance = run_provenance(run, principal.agent)
-    basis = transcript_basis(provenance, user["id"], is_user_admin(user["id"], conn))
+    basis = transcript_basis(provenance, user["id"], conn)
     audit_params = {"agent_id": principal.agent["id"], "run_id": run_id, "session_id": run.get("session_id")}
     touched_by_pat = (
         agent_id_from_request(request) is not None
@@ -2240,6 +2249,14 @@ class ScheduleRowOut(BaseModel):
     last_run_at: str | None = None
     last_job_id: str | None = None
     last_run: ScheduleRunOut | None = None
+    last_success: ScheduleRunOut | None = Field(
+        default=None,
+        description="The schedule's newest succeeded run, only when `include_last_success` is set.",
+    )
+    previous_success: ScheduleRunOut | None = Field(
+        default=None,
+        description="The succeeded run before `last_success`, only when `include_last_success` is set.",
+    )
     attention_count: int
     attention_run_ids: list[str]
     attention_summary: AttentionSummaryOut | None = None
@@ -2257,6 +2274,10 @@ class OwnerSchedulesOut(BaseModel):
 @router.get("/agent-schedules", response_model=OwnerSchedulesOut)
 async def list_owner_schedules(
     user: dict = Depends(get_current_user),
+    include_last_success: bool = Query(
+        False,
+        description="Also return each schedule's newest succeeded run as `last_success` and the one before it as `previous_success`.",
+    ),
 ) -> dict:
     """Every schedule you own, across every agent — the activity view's read.
 
@@ -2282,7 +2303,7 @@ async def list_owner_schedules(
     except Exception:
         logger.exception("agent-schedules: reading per-user connections failed")
         connections = None
-    result = owner_schedules(user["id"], connections=connections)
+    result = owner_schedules(user["id"], connections=connections, with_last_success=include_last_success)
     # No re-serialisation: `owner_schedules` already hands back wire-ready rows
     # (timestamps as strings, the run narrowed to what a listing shows). It did
     # not always, and the page — which consumes the same rows and does NOT run
@@ -2491,6 +2512,48 @@ async def list_agent_run_attention(
     rows = repo.list_attention_for_owner(user["id"], limit=limit)
     links = await _conversation_links(user, rows)
     return {"count": repo.count_attention_for_owner(user["id"]), "data": [_serialize_run(r, links) for r in rows]}
+
+
+RECENT_RUNS_MAX_DAYS = 7
+
+
+class AgentRunRecentOut(BaseModel):
+    """Body of `GET /api/v1/agent-runs/recent` — the caller's agent runs since a moment."""
+
+    since: str
+    data: list[AgentRunOut]
+
+
+@router.get("/agent-runs/recent", response_model=AgentRunRecentOut)
+async def list_recent_agent_runs(
+    since: datetime = Query(..., description="Start of the window, e.g. the caller's local midnight."),
+    limit: int = Query(default=MAX_RUN_LIMIT, ge=1, le=MAX_RUN_LIMIT),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    """What your own agents did since a moment — the Agents page's "Today" digest.
+
+    Every run of an agent you own that started or finished at or after
+    `since`, newest first, whatever started it except a chat turn (a person
+    typing at the agent is not work the agent did on its own). Scoped to
+    `owner_user_id`, like `GET /agent-runs/attention`: an agent shared with
+    you reports to its owner. `since` without a timezone is read as UTC and
+    is clamped to the last seven days. A person only: an agent's or a
+    sandbox's credential gets `403 session_required`.
+    """
+    from app.instance_config import get_agents_inbox_next_enabled
+
+    if not get_agents_inbox_next_enabled():
+        raise HTTPException(status_code=404, detail="Not found")
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(status_code=403, detail={"code": "session_required"})
+    now = datetime.now(UTC)
+    moment = since if since.tzinfo else since.replace(tzinfo=UTC)
+    moment = min(max(moment, now - timedelta(days=RECENT_RUNS_MAX_DAYS)), now)
+    rows = await asyncio.to_thread(
+        lambda: agent_runs_repo().list_recent_for_owner(user["id"], since=moment, limit=limit)
+    )
+    links = await _conversation_links(user, rows)
+    return {"since": moment.isoformat(), "data": [_serialize_run(r, links) for r in rows]}
 
 
 class AttentionAcknowledgeRequest(BaseModel):
@@ -2708,7 +2771,9 @@ async def cancel_agent_run(
     if state not in _CANCEL_STATUS:
         raise _cancel_not_found()
     refreshed = await asyncio.to_thread(runs.get, run_id) or run
-    payments = await asyncio.to_thread(_run_payments, refreshed, user["id"], caller_is_admin)
+    payments = await asyncio.to_thread(
+        _run_payments, refreshed, user["id"], caller_is_admin and user_reaches_private_content(user["id"], conn)
+    )
     response.status_code = _CANCEL_STATUS[state]
     return {"state": state, "run": _cancel_run_block(decision), "payments": payments}
 
@@ -3046,6 +3111,7 @@ async def create_agent_session_file_link(
         session_id=session_id,
         path=rel,
         parent_token_id=revocable_credential_id(request),
+        anchor_claims=request_credential_anchor_claims(request),
     )
     log_safe(
         user_id=user.get("id"),
@@ -3087,7 +3153,20 @@ def _link_expired_response(request: Request) -> Response:
     return PlainTextResponse(_LINK_EXPIRED_TEXT, status_code=410, headers=_SHARED_LINK_HEADERS)
 
 
-@router.get(
+def _shared_link_owner(claims: dict) -> dict | None:
+    owner = users_repo().get_by_id(claims["sub"])
+    if owner is None or not bool(owner.get("active", True)) or owner.get("email") != claims["email"]:
+        return None
+    if session_revoked(owner, claims.get("iat")):
+        return None
+    if not file_link_parent_alive(claims, owner):
+        return None
+    if not can_access(owner["id"], ResourceType.CHAT.value, "chat"):
+        return None
+    return owner
+
+
+@shared_files_router.get(
     "/files/shared/{token}",
     response_class=Response,
     responses={
@@ -3122,14 +3201,8 @@ async def download_shared_agent_file(token: str, request: Request) -> Response:
         raise _link_not_found() from None
     if not rel.startswith(OUTPUTS_PREFIX):
         raise _link_not_found()
-    owner = users_repo().get_by_id(claims["sub"])
-    if owner is None or not bool(owner.get("active", True)) or owner.get("email") != claims["email"]:
-        raise _link_not_found()
-    if session_revoked(owner, claims.get("iat")):
-        raise _link_not_found()
-    if not file_link_parent_alive(claims):
-        raise _link_not_found()
-    if not can_access(owner["id"], ResourceType.CHAT.value, "chat"):
+    owner = await asyncio.to_thread(_shared_link_owner, claims)
+    if owner is None:
         raise _link_not_found()
     repo = getattr(request.app.state, "chat_repo", None)
     session = repo.get_session(claims["sid"]) if repo is not None else None

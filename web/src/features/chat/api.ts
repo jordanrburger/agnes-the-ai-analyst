@@ -44,6 +44,7 @@ const PickerAgentSchema = z.object({
   name: z.string().nullish(),
   slug: z.string().nullish(),
   role: z.string().nullish(),
+  greeting: z.string().nullish(),
   status: z.string().nullish(),
   is_default: z.boolean().nullish(),
   mine: z.boolean().nullish(),
@@ -146,7 +147,13 @@ export const chatApi = (api: ApiClient) => {
         ),
       ).messages,
     sessions: async (): Promise<SessionRow[]> => {
-      const body = await call(api.GET('/api/chat/sessions'))
+      const body = await call(
+        api.GET('/api/chat/sessions', {
+          params: {
+            query: document.documentElement.dataset.look === 'next' ? { collapse: true } : {},
+          },
+        }),
+      )
       return Array.isArray(body) ? body : body.sessions
     },
     create: (agentSlug?: string, memoryOff = false): Promise<CreatedSession> =>
@@ -167,6 +174,17 @@ export const chatApi = (api: ApiClient) => {
             memory_off: false,
             profile: 'artifact-discuss',
             profile_context: ask ? { artifact_id: artifact, ask: true } : { artifact_id: artifact },
+          },
+        }),
+      ),
+    createDataAppDiscuss: (slug: string): Promise<CreatedSession> =>
+      call(
+        api.POST('/api/chat/sessions', {
+          body: {
+            surface: 'web',
+            memory_off: false,
+            profile: 'data-app-discuss',
+            profile_context: { data_app_slug: slug },
           },
         }),
       ),
@@ -344,6 +362,18 @@ export const chatApi = (api: ApiClient) => {
       call(
         api.GET('/api/chat/agents/{agent_ref}/conversations', {
           params: { path: { agent_ref: agentRef } },
+        }),
+      ),
+    mainConversation: (agentRef: string) =>
+      call(
+        api.GET('/api/v1/agents/{agent_id}/conversation', {
+          params: { path: { agent_id: agentRef } },
+        }),
+      ),
+    ensureMainConversation: (agentRef: string) =>
+      call(
+        api.POST('/api/v1/agents/{agent_id}/conversation', {
+          params: { path: { agent_id: agentRef } },
         }),
       ),
     runConversation: (agentRef: string, runId: string) =>

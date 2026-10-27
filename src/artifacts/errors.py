@@ -159,6 +159,11 @@ class DesignSystemInvalid(_Coded):
     STATUS = 422
 
 
+class DesignSystemConflict(_Coded):
+    CODE = "design_system_conflict"
+    STATUS = 409
+
+
 class DesignSystemUnavailable(_Coded):
     CODE = "design_system_unavailable"
     STATUS = 409
@@ -251,7 +256,6 @@ class BaseNotHead(_Coded):
 
 
 class StaleRevision(_Coded):
-
     CODE = "stale_revision"
     STATUS = 409
 
@@ -260,7 +264,6 @@ class StaleRevision(_Coded):
 
 
 class PublishInProgress(_Coded):
-
     CODE = "publish_in_progress"
     STATUS = 409
 
@@ -270,13 +273,56 @@ class WorkingCopyNotFound(_Coded):
     STATUS = 404
 
 
+class WorkingCopyLimit(_Coded):
+    CODE = "working_copy_limit"
+    STATUS = 409
+
+
 class EditorDisabled(_Coded):
     CODE = "artifact_web_editor_disabled"
     STATUS = 404
 
 
-class NotMarkdownSource(_Coded):
+class AssistantNotConfigured(_Coded):
+    CODE = "llm_not_configured"
+    STATUS = 409
 
+
+class AssistInProgress(_Coded):
+    CODE = "assist_in_progress"
+    STATUS = 409
+
+
+class AssistHistoryInvalid(_Coded):
+    CODE = "assist_history_invalid"
+    STATUS = 400
+
+
+class AssistDailyLimit(_Coded):
+    CODE = "daily_limit"
+    STATUS = 429
+
+    def __init__(self, message: str, hint: str | None = None, extra: dict[str, Any] | None = None) -> None:
+        ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
+
+
+class ProposalRejected(_Coded):
+    CODE = "proposal_rejected"
+    STATUS = 422
+
+    def __init__(self, message: str, hint: str | None = None, extra: dict[str, Any] | None = None) -> None:
+        ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
+
+
+class AssistFailed(_Coded):
+    CODE = "llm_failed"
+    STATUS = 502
+
+    def __init__(self, message: str, hint: str | None = None, extra: dict[str, Any] | None = None) -> None:
+        ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
+
+
+class NotMarkdownSource(_Coded):
     CODE = "source_not_markdown"
     STATUS = 409
 
@@ -342,6 +388,7 @@ CODE_STATUS: dict[str, int] = {
         PasswordWrong,
         PasswordRequiresPublicLink,
         DesignSystemInvalid,
+        DesignSystemConflict,
         DesignSystemUnavailable,
         ContentSystemInvalid,
         ContentSystemUnavailable,
@@ -364,5 +411,12 @@ CODE_STATUS: dict[str, int] = {
         EditorDisabled,
         NotMarkdownSource,
         ModeMismatch,
+        WorkingCopyLimit,
+        AssistantNotConfigured,
+        AssistInProgress,
+        AssistHistoryInvalid,
+        AssistDailyLimit,
+        ProposalRejected,
+        AssistFailed,
     )
 }

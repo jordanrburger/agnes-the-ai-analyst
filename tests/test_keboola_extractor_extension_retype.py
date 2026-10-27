@@ -196,3 +196,33 @@ def test_extension_path_skips_retype_without_credentials(tmp_path, monkeypatch):
 
     assert called["n"] == 0
     assert pq.read_table(pq_path).num_rows == 1
+
+
+def test_streaming_retype_casts_decimals_like_the_arrow_fallback(tmp_path):
+    from connectors.keboola.extractor import _retype_parquet_streaming
+    from connectors.keboola.parquet_io import apply_schema_to_table
+
+    values = ["1.235", "-1.235", "123456", "abc", "", "7"]
+    target = pa.schema([pa.field("v", pa.decimal128(5, 2))])
+    src = tmp_path / "t.parquet"
+    pq.write_table(pa.table({"v": pa.array(values, pa.string())}), src)
+
+    _retype_parquet_streaming(src, target)
+
+    streamed = pq.read_table(src)
+    arrow = apply_schema_to_table(pa.table({"v": pa.array(values, pa.string())}), target)
+    assert streamed.schema.field("v").type == pa.decimal128(5, 2)
+    assert streamed.column("v").to_pylist() == arrow.column("v").to_pylist()
+
+
+def test_streaming_retype_warns_when_a_decimal_target_arrives_as_floating_point(tmp_path, caplog):
+    from connectors.keboola.extractor import _retype_parquet_streaming
+
+    src = tmp_path / "t.parquet"
+    pq.write_table(pa.table({"id": pa.array([1234567890123456789.0], pa.float64())}), src)
+
+    with caplog.at_level(logging.WARNING):
+        _retype_parquet_streaming(src, pa.schema([pa.field("id", pa.decimal128(19, 0))]))
+
+    assert pq.read_table(src).schema.field("id").type == pa.decimal128(19, 0)
+    assert "['id'] arrived as floating point" in caplog.text

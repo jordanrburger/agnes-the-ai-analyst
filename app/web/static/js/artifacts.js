@@ -701,6 +701,36 @@
       toast("success", "Renamed");
     });
 
+    const editBtn = $("pd-edit");
+    async function openEditor() {
+      if (editBtn.disabled) return;
+      setBusy(editBtn, true, "Opening…");
+      try {
+        const res = await postJSON("/api/artifacts/working-copies", { artifact_id: pubId });
+        if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not open the editor")); return; }
+        const copy = await res.json();
+        window.location.assign("/artifacts/edit/" + encodeURIComponent(copy.id));
+      } catch (err) {
+        await window.alertModal("Could not open the editor. Check your connection and try again.");
+      } finally {
+        setBusy(editBtn, false, "Edit");
+      }
+    }
+    if (editBtn && editBtn.tagName === "BUTTON") editBtn.addEventListener("click", openEditor);
+    const editParams = new URLSearchParams(window.location.search);
+    if (editParams.get("edit") === "1") {
+      editParams.delete("edit");
+      const rest = editParams.toString();
+      window.history.replaceState(null, "", window.location.pathname + (rest ? "?" + rest : "") + window.location.hash);
+      if (editBtn && editBtn.tagName === "BUTTON") {
+        openEditor();
+      } else if (editBtn && editBtn.getAttribute("href")) {
+        window.location.assign(editBtn.getAttribute("href"));
+      } else {
+        toast("error", "This page cannot be edited from here right now. It may be final, or editing may not be available to you.");
+      }
+    }
+
     const tagsList = $("pd-tags-list");
     const tagsInput = $("pd-tags-input");
     if (tagsList && tagsInput) {
@@ -1555,7 +1585,12 @@
           if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not generate a summary")); return; }
           const s = await res.json();
           $("pd-summary-input").value = s.summary || "";
-          $("pd-keywords-input").value = (s.keywords || []).join(", ");
+          const tagsInput = $("pd-public-tags-input");
+          if (tagsInput && s.keywords && s.keywords.length) {
+            tagsInput.value = s.keywords.join(", ");
+            $("pd-public-tags-form").hidden = false;
+            $("pd-public-tags-edit").hidden = true;
+          }
           suggestionToken = s.suggestion_token || null;
           toast("success", "Suggestion ready — review it, then save");
           $("pd-summary-input").focus();
@@ -1568,13 +1603,16 @@
       });
       const saveSummaryBtn = $("pd-summary-save");
       saveSummaryBtn.addEventListener("click", async function () {
-        const keywords = $("pd-keywords-input").value.split(",")
-          .map(function (k) { return k.trim(); })
-          .filter(function (k) { return k; });
         setBusy(saveSummaryBtn, true, "Saving…");
         try {
-          const body = { summary: $("pd-summary-input").value.trim() || null, keywords: keywords };
+          const body = { summary: $("pd-summary-input").value.trim() || null };
           if (suggestionToken) body.suggestion_token = suggestionToken;
+          const tagsField = $("pd-public-tags-input");
+          if (tagsField && !$("pd-public-tags-form").hidden) {
+            body.keywords = tagsField.value.split(",")
+              .map(function (k) { return k.trim(); })
+              .filter(function (k) { return k; });
+          }
           const res = await patchJSON(
             base + "/versions/" + encodeURIComponent(summaryEditBtn.dataset.version) + "/summary",
             body
@@ -1584,6 +1622,38 @@
           await reload();
         } finally {
           setBusy(saveSummaryBtn, false, "Save summary");
+        }
+      });
+    }
+
+    const tagsEditBtn = $("pd-public-tags-edit");
+    const tagsForm = $("pd-public-tags-form");
+    if (tagsEditBtn && tagsForm) {
+      tagsEditBtn.addEventListener("click", function () {
+        tagsForm.hidden = false;
+        tagsEditBtn.hidden = true;
+        $("pd-public-tags-input").focus();
+      });
+      $("pd-public-tags-cancel").addEventListener("click", function () {
+        tagsForm.hidden = true;
+        tagsEditBtn.hidden = false;
+      });
+      const saveTagsBtn = $("pd-public-tags-save");
+      saveTagsBtn.addEventListener("click", async function () {
+        const keywords = $("pd-public-tags-input").value.split(",")
+          .map(function (k) { return k.trim(); })
+          .filter(function (k) { return k; });
+        setBusy(saveTagsBtn, true, "Saving…");
+        try {
+          const res = await patchJSON(
+            base + "/versions/" + encodeURIComponent(tagsEditBtn.dataset.version) + "/summary",
+            { keywords: keywords }
+          );
+          if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not save the tags")); return; }
+          toast("success", "Tags saved");
+          await reload();
+        } finally {
+          setBusy(saveTagsBtn, false, "Save tags");
         }
       });
     }

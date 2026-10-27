@@ -1010,6 +1010,42 @@ class TestMergingAnOutcome:
     def test_an_unknown_run_is_a_no_op(self, repo):
         assert repo.merge_outcome("run_nope", {"external_outcome": {}}) is False
 
+    def test_the_first_step_refusal_wins_and_survives_the_close(self, repo):
+        _open(repo, "run_1", session_id="s1")
+        assert repo.latch_step_refusal("s1", {"code": "a", "tool": "t1"}) is True
+        assert repo.latch_step_refusal("s1", {"code": "b", "tool": "t2"}) is False
+        repo.merge_outcome("run_1", {"external_outcome": {"kind": "pr_merged"}})
+        assert repo.close_run("run_1", "succeeded", outcome={"pr": 1}) is True
+        assert repo.get("run_1")["outcome_json"] == {
+            "pr": 1,
+            "external_outcome": {"kind": "pr_merged"},
+            "_agnes_step_refusal": {"code": "a", "tool": "t1"},
+        }
+
+    def test_a_refusal_latched_before_a_non_object_close_is_kept(self, repo):
+        _open(repo, "run_1", session_id="s1")
+        repo.latch_step_refusal("s1", {"code": "a", "tool": "t1"})
+        repo.close_run("run_1", "succeeded", outcome=["x"])  # type: ignore[arg-type]
+        assert repo.get("run_1")["outcome_json"] == {"value": ["x"], "_agnes_step_refusal": {"code": "a", "tool": "t1"}}
+
+    def test_a_refusal_latched_after_the_run_closed_still_lands(self, repo):
+        _open(repo, "run_1", session_id="s1")
+        assert repo.close_run("run_1", "succeeded", outcome={"pr": 1}) is True
+        assert repo.latch_step_refusal("s1", {"code": "a", "tool": "t1"}) is True
+        assert repo.get("run_1")["outcome_json"] == {"pr": 1, "_agnes_step_refusal": {"code": "a", "tool": "t1"}}
+
+    def test_a_step_answer_cannot_forge_or_block_the_step_refusal(self, repo):
+        _open(repo, "run_1", session_id="s1", kind="event", trigger_ref="workflow:r1")
+        repo.close_run("run_1", "succeeded", outcome={"_agnes_step_refusal": {"code": "forged"}, "ok": True})
+        assert repo.get("run_1")["outcome_json"] == {"ok": True}
+        assert repo.latch_step_refusal("s1", {"code": "a", "tool": "t1"}) is True
+        assert repo.get("run_1")["outcome_json"] == {"ok": True, "_agnes_step_refusal": {"code": "a", "tool": "t1"}}
+
+    def test_an_ordinary_run_keeps_a_field_with_that_name(self, repo):
+        _open(repo, "run_1", session_id="s1")
+        repo.close_run("run_1", "succeeded", outcome={"_agnes_step_refusal": "mine", "ok": True})
+        assert repo.get("run_1")["outcome_json"] == {"_agnes_step_refusal": "mine", "ok": True}
+
 
 class TestRunReport:
     def test_close_stores_the_report(self, repo):
@@ -1047,3 +1083,20 @@ class TestRunReport:
         repo.close_run("r_ok", "succeeded", finished_at=_T0 + timedelta(hours=1, minutes=1))
         assert repo.next_success_id("s1", _T0) == "r_ok"
         assert repo.next_success_id("s1", _T0 + timedelta(hours=2)) is None
+
+
+def test_list_recent_for_owner_keeps_the_owners_agent_work_in_the_window(repo):
+    _open(repo, "r_old", started=_T0 - timedelta(days=1))
+    repo.close_run("r_old", "succeeded", finished_at=_T0 - timedelta(days=1, minutes=-5))
+    _open(repo, "r_late_finish", started=_T0 - timedelta(hours=1))
+    repo.close_run("r_late_finish", "failed", finished_at=_T0 + timedelta(minutes=10))
+    _open(repo, "r_today", started=_T0 + timedelta(hours=1))
+    _open(repo, "r_chat", kind="chat", started=_T0 + timedelta(hours=2))
+    _open(repo, "r_other", owner="u_other", started=_T0 + timedelta(hours=3))
+    _open(repo, "r_long", started=_T0 - timedelta(hours=3))
+    repo.close_run("r_long", "succeeded", finished_at=_T0 + timedelta(hours=2))
+
+    ids = [r["id"] for r in repo.list_recent_for_owner("u_owner", since=_T0)]
+
+    assert ids == ["r_long", "r_today", "r_late_finish"]
+    assert [r["id"] for r in repo.list_recent_for_owner("u_owner", since=_T0, limit=1)] == ["r_long"]

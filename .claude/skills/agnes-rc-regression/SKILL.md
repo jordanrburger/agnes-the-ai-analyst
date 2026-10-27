@@ -8,8 +8,8 @@ allowed-tools: Bash, Read, Write, Edit, Grep, Glob, Agent, Monitor
 # agnes-rc-regression
 
 The deterministic part of release testing is `tests/remote/` (run from this
-repository's nightly workflow once the fleet has deployed the candidate to the
-test instance; the fleet only deploys and hands over, and the run never blocks
+repository's `rc-acceptance.yml` workflow once the fleet has deployed the candidate to the
+test instance, see `docs/RELEASING.md` § RC acceptance suite; the fleet only deploys and hands over, and the run never blocks
 anything). This skill is
 the other part: an exploratory, change-driven regression a person starts by
 hand for one release candidate. Its output is information and never blocks the
@@ -142,8 +142,8 @@ copy the token anywhere.
    another run is active, stop and ask the operator: two runs on one instance
    measure each other, and flags one run toggles break the other's checks.
    Upstream's suites write to the same instances: nothing is written until
-   neither runs (`gh run list -R keboola/agnes-the-ai-analyst --workflow rc-nightly.yml --status in_progress`,
-   the same for `rc-baseline.yml` and `--status queued`). The release session
+   neither runs (`gh run list -R keboola/agnes-the-ai-analyst --workflow rc-acceptance.yml --status in_progress`,
+   the same for `rc-acceptance-baseline.yml` and `--status queued`). The release session
    dispatches them first; this run starts writing after both finished. The
    `rcqa-gh-<run id>-*` users a finished suite left behind are not activity;
    leave them to the release's cleanup.
@@ -187,9 +187,9 @@ copy the token anywhere.
      --out $RUN/baseline/summary.md
    ```
 
-   When upstream's `rc-nightly.yml` and `rc-baseline.yml` both tested this
+   When upstream's `rc-acceptance.yml` and `rc-acceptance-baseline.yml` both tested this
    candidate's commit (each run's `test-commit.txt` artifact names it;
-   `rc-baseline.yml` tests the commit it was dispatched on, so a baseline run
+   `rc-acceptance-baseline.yml` tests the commit it was dispatched on, so a baseline run
    from a later `main` does not count) after both instances reached the converged
    configuration of step 1 (convergence enables features, such as agent
    profiles, whose tests skip without them), use their results instead of a
@@ -408,7 +408,7 @@ Then, in full mode only, the ISTQB wave, after C1–C8 have reported (it reuses 
 | Wave | Technique |
 |---|---|
 | W2A | Boundary values and decision tables (persona × resource × surface; limits at n−1, n, n+1) |
-| W2B | Accessibility (WCAG 2.2 AA via axe + keyboard), compatibility (Chromium/WebKit/Firefox, 375 px), usability |
+| W2B | Accessibility (WCAG 2.2 AA via axe + keyboard), compatibility (Chromium/WebKit/Firefox at desktop and tablet widths), usability |
 | W2C | Performance (p50/p95 of the hot routes, a small concurrent load, no stall on pathological input) |
 
 Budget LLM spend: chat checks use the fewest turns that prove the point.
@@ -543,6 +543,16 @@ finding, blocked with the main reasons, n/a) into a reason of
 `$RUN/triage/coverage_final.csv` next to the report. Publish it
 privately (or attach it) and link it from the regression comment.
 
+## 7b. Findings in Linear
+
+Only when the operator asks for it. The findings go to one parent issue (a QA
+epic, labelled `QA` like every earlier one) as self-contained child issues: Urgent for regressions and blockers,
+High for security, Medium for other majors, Low for the rest; duplicates of
+existing issues get a comment with the new evidence instead, and findings with one
+root cause become one issue. The parent and its Urgent and High children are
+filed during the run, the rest after triage, with `scripts/linear_issues.py`.
+Procedure and format: [`references/linear.md`](references/linear.md).
+
 ## 8. Regression comment on the cut PR
 
 Only when the operator asks for it. Post one comment on the release-cut PR (template in `references/report.md`):
@@ -601,9 +611,12 @@ stay out here too.
    state restores it in `finally`.
 4. Add the entry to `tests/remote/known_issues.yaml`, keyed by the node id
    relative to `tests/remote`:
-   `<node id>: {finding: <id>, issue: <url or "">, note: <one line>}`.
-   The list only shrinks: when a fix lands, the summary shows the entry under
-   "now passing", and the fix PR removes it.
+   `<node id>: {issue: <TEAG-n or owner/repo#n>, note: <one line>, match: <regex>}`.
+   `issue` names the open tracker (file it first); `match` is searched in the
+   failure (`ExceptionType: message`), so a different failure of the same
+   test still fails the run. The list only shrinks: when a fix lands, the
+   night turns AMBER with the entry under "now passing", and the fix PR
+   removes it.
 5. Run the new test against `<rc-instance>` (it must fail as a known issue,
    not error) and, when comparable, against `<baseline-instance>` (its result
    there confirms the regression class). Run it once with no env: it must

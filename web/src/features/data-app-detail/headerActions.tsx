@@ -11,6 +11,8 @@ import { ShareDialog } from '../share-dialog/ShareDialog'
 import { dataAppDetailApi } from './api'
 import { CollaboratorsEditor } from './collaborators'
 import { DETAIL_QUERY_KEY, LOGS_QUERY_KEY, SHARING_QUERY_KEYS, TABLES_QUERY_KEY } from './keys'
+import { canOpenApp } from '../artifacts-filters/appRows'
+import { useLookNext } from '../../patterns/look'
 import type { DataAppDetail } from './types'
 
 export interface DataAppHeaderActions {
@@ -30,6 +32,7 @@ export function useDataAppHeaderActions(
   slug: string,
   app: DataAppDetail | undefined,
   canManage: boolean,
+  canDiscuss: boolean,
 ): DataAppHeaderActions | undefined {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
@@ -45,6 +48,7 @@ export function useDataAppHeaderActions(
   })
   const tableCount = ownedTables.data?.tables.length ?? 0
   const navigate = useNavigate()
+  const lookNext = useLookNext()
   const invalidate = () =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(slug) }),
@@ -89,11 +93,13 @@ export function useDataAppHeaderActions(
 
   if (!app) return undefined
 
-  const secondaryAction = app.reachable ? (
-    <IconButton asChild variant="secondary" label="Open the app in a new tab">
-      <Link href={app.url}>Open ↗</Link>
-    </IconButton>
-  ) : undefined
+  const openButton = (variant: 'primary' | 'secondary') =>
+    canOpenApp(app) ? (
+      <IconButton asChild variant={variant} label="Open the app in a new tab">
+        <Link href={app.url}>Open ↗</Link>
+      </IconButton>
+    ) : undefined
+  const secondaryAction = openButton('secondary')
   const copyLinkItem: OverflowMenuItem = {
     label: 'Copy link',
     onSelect: () => {
@@ -102,8 +108,15 @@ export function useDataAppHeaderActions(
         .then(() => toast('Link copied', 'success'))
     },
   }
+  const discussItem: OverflowMenuItem | null =
+    canDiscuss && app.kind === 'hosted'
+      ? { label: 'Discuss in Agnes', href: `/chat?data_app=${encodeURIComponent(app.slug)}` }
+      : null
 
-  if (!canManage) return { secondaryAction, menu: [copyLinkItem], dialog: null }
+  if (!canManage)
+    return lookNext
+      ? { primaryAction: openButton('primary'), menu: [copyLinkItem], dialog: null }
+      : { secondaryAction, menu: [copyLinkItem], dialog: null }
 
   const canOwn = app.my_role === undefined || app.my_role === 'owner' || app.my_role === 'admin'
   const shareItem: OverflowMenuItem = { label: 'Share…', onSelect: () => setSharing(true) }
@@ -162,7 +175,11 @@ export function useDataAppHeaderActions(
       <ConfirmAction
         open={confirmingDelete}
         title={`Delete "${app.name}"?`}
-        body="This permanently removes the app, its deployments, secrets and files. Type the app's slug to confirm."
+        body={
+          app.is_draft
+            ? "This permanently removes the app, its deployments, secrets and files. Type the app's slug to confirm."
+            : "This permanently removes the app, the code and git history Agnes hosts for it, its deployments, secrets, files and sharing. Type the app's slug to confirm."
+        }
         confirmLabel="Delete"
         busyLabel="Deleting…"
         busy={remove.isPending}
@@ -196,6 +213,7 @@ export function useDataAppHeaderActions(
     secondaryAction,
     openShare,
     menu: [
+      ...(discussItem ? [discussItem] : []),
       shareItem,
       copyLinkItem,
       ...(app.state === 'stopped'

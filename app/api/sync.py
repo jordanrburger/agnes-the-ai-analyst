@@ -520,7 +520,10 @@ def _run_materialized_pass(
     # The stack URL each cached client was built for — the change check
     # binds its records to stack + project, and only the URL says which.
     keboola_urls: dict = {}
-    kb_change_check = _KeboolaMaterializedChangeCheck(kb_output_dir)
+    from connectors.keboola.exact_decimals import exact_decimals_enabled
+
+    kb_exact_decimals = exact_decimals_enabled()
+    kb_change_check = _KeboolaMaterializedChangeCheck(kb_output_dir, kb_exact_decimals)
 
     # Targeted-trigger filter. Compare against both id and name so an admin
     # who passes either form (the registry id slug, or the human-friendly
@@ -700,6 +703,7 @@ def _run_materialized_pass(
                     source_query=row.get("source_query"),
                     storage_client=keboola_access,
                     output_dir=kb_output_dir,
+                    exact_decimals=kb_exact_decimals,
                 )
                 kb_change_check.record_extracted(row, keboola_access, keboola_urls.get(conn_id), kb_started_at)
                 # Normalize Keboola materialize_query output to the shape the
@@ -957,6 +961,7 @@ def _invoke_keboola_extractor_subprocess(
     collected_errors: list[dict],
     synced_table_names: set,
     merge: bool = False,
+    exact_decimals: bool = False,
 ) -> None:
     """Run the Keboola extractor subprocess once for ``table_configs``
     against ``env`` (must carry ``KEBOOLA_STACK_URL`` + ``KEBOOLA_STORAGE_
@@ -1020,7 +1025,10 @@ def _invoke_keboola_extractor_subprocess(
     serializable = []
     for tc in table_configs:
         serializable.append(
-            {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in tc.items() if v is not None}
+            {
+                **{k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in tc.items() if v is not None},
+                "__exact_decimals__": exact_decimals,
+            }
         )
 
     # Run extractor subprocess with table configs via stdin
@@ -1322,7 +1330,7 @@ def _keboola_extract_surface(registry_rows: list) -> list:
     return [r for r in registry_rows if _is_keboola_row(r) and (r.get("query_mode") or "local") in ("local", "remote")]
 
 
-def _drop_unchanged_keboola_rows(table_configs: list, state_repo) -> list[dict]:
+def _drop_unchanged_keboola_rows(table_configs: list, state_repo, exact_decimals: bool = False) -> list[dict]:
     """Remove from ``table_configs`` (in place) every due Keboola ``local``
     row whose ``sync_schedule`` requests the ``on_change`` refresh mode AND
     whose Storage table has not changed since its parquet was extracted, and
@@ -1428,6 +1436,7 @@ def _drop_unchanged_keboola_rows(table_configs: list, state_repo) -> list[dict]:
                 data_present=lambda name: local_data_present(extract_dir, name),
                 fingerprints=fingerprints,
                 connection_identity=identity,
+                exact_decimals=exact_decimals,
             )
             skipped.extend(group_skipped)
             skipped_names = {s["table"] for s in group_skipped}
@@ -1485,7 +1494,8 @@ class _KeboolaMaterializedChangeCheck:
     stamped as checked. Fail-open throughout: any error means
     "materialize"."""
 
-    def __init__(self, kb_output_dir: Path) -> None:
+    def __init__(self, kb_output_dir: Path, exact_decimals: bool = False) -> None:
+        self._exact_decimals = exact_decimals
         self._data_dir = kb_output_dir
         self._extract_dir = kb_output_dir.parent
         self._checked_at_iso = datetime.now(UTC).isoformat()
@@ -1564,6 +1574,7 @@ class _KeboolaMaterializedChangeCheck:
                 data_present=lambda n: (self._data_dir / f"{n}.parquet").exists(),
                 fingerprints=fingerprints,
                 connection_identity=identity,
+                exact_decimals=self._exact_decimals,
             )
             times = upstream.get(keboola_table_id(row) or "")
             record_change_checks(
@@ -1594,7 +1605,11 @@ class _KeboolaMaterializedChangeCheck:
             if identity is None:
                 return
             write_extraction_fingerprints(
-                self._extract_dir, [row], connection_identity=identity, extracted_at=started_at
+                self._extract_dir,
+                [row],
+                connection_identity=identity,
+                extracted_at=started_at,
+                exact_decimals=self._exact_decimals,
             )
             self._status = None  # re-read lazily on the next check
         except Exception:
@@ -1623,6 +1638,7 @@ def _record_keboola_extraction_fingerprints(
     table_configs: list,
     synced_table_names: set,
     group_identities: dict,
+    exact_decimals: bool = False,
 ) -> None:
     """After the extractor ran, record what each Keboola ``local`` table it
     produced was extracted WITH (``connectors.keboola.change_detection``), so
@@ -1653,7 +1669,9 @@ def _record_keboola_extraction_fingerprints(
             identity = group_identities.get(conn_id)
             if identity is None:
                 continue
-            write_extraction_fingerprints(extract_dir, group, connection_identity=identity)
+            write_extraction_fingerprints(
+                extract_dir, group, connection_identity=identity, exact_decimals=exact_decimals
+            )
     except Exception:
         logger.exception("keboola change detection: recording extraction fingerprints failed")
 
@@ -1819,6 +1837,10 @@ def _run_sync(
         effective_source_type = source_type_filter or source_type
         data_dir = _get_data_dir()
 
+        from connectors.keboola.exact_decimals import exact_decimals_enabled as _exact_decimals_enabled
+
+        _exact_decimals = _exact_decimals_enabled()
+
         # Reclaim orphaned `kbc-export-*` staging dirs left behind when a
         # previous sync worker was hard-killed mid-export (SIGKILL / OOM /
         # auto-upgrade container recreate) so TemporaryDirectory.__exit__
@@ -1906,7 +1928,7 @@ def _run_sync(
             # tables sit unchanged for days would never run them.
             any_local_due = any((tc.get("query_mode") or "local") == "local" for tc in table_configs)
             # Due is not the same as changed: ask Storage before downloading.
-            skipped_unchanged = _drop_unchanged_keboola_rows(table_configs, state_repo)
+            skipped_unchanged = _drop_unchanged_keboola_rows(table_configs, state_repo, _exact_decimals)
 
         if not table_configs:
             # Auto-discover tables on first sync when registry is empty.
@@ -2079,6 +2101,7 @@ def _run_sync(
                         collected_errors,
                         synced_table_names,
                         merge=not (_first_group and _covers_keboola_surface),
+                        exact_decimals=_exact_decimals,
                     )
                     _first_group = False
                     continue
@@ -2103,10 +2126,13 @@ def _run_sync(
                     collected_errors,
                     synced_table_names,
                     merge=not (_first_group and _covers_keboola_surface),
+                    exact_decimals=_exact_decimals,
                 )
                 _first_group = False
 
-            _record_keboola_extraction_fingerprints(keboola_configs, synced_table_names, _group_identities)
+            _record_keboola_extraction_fingerprints(
+                keboola_configs, synced_table_names, _group_identities, _exact_decimals
+            )
 
         # Whether or not anything was extracted this pass, records for tables
         # the registry no longer holds as Keboola local rows can never match
@@ -2279,7 +2305,8 @@ def _run_sync(
         # system.duckdb lock semantics stay single-writer: the worker
         # returns the profile dict, the parent persists it.
         try:
-            from src._subprocess_runner import SubprocessJobError, run_subprocess_job
+            from src._profiler_worker import run_profiler_worker
+            from src._subprocess_runner import SubprocessJobError
 
             data_dir = Path(os.environ.get("DATA_DIR", "./data"))
             extracts_dir = data_dir / "extracts"
@@ -2292,15 +2319,7 @@ def _run_sync(
                     if not pq_path.exists():
                         continue
                     try:
-                        profile = run_subprocess_job(
-                            "src._profiler_worker",
-                            {
-                                "table_name": table_name,
-                                "table_id": table_name,
-                                "parquet_path": str(pq_path),
-                            },
-                            timeout_sec=600,
-                        )
+                        profile = run_profiler_worker(table_name, table_name, str(pq_path), timeout_sec=600)
                         profiles.save(table_name, profile)
                         profiled += 1
                     except SubprocessJobError as pe:

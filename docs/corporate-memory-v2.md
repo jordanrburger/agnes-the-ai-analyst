@@ -907,22 +907,26 @@ finds nothing changed writes nothing. The judge reads the
 whole answer; an answer over 60,000 characters is not judged and makes the
 attempt an error. The day's budget counts those rows and also any `llm_calls`
 row whose session is a check attempt's session, so a missing label can only
-over-count, never under-count. The runner is also bound by the chat per-sender
-cap (`chat.daily_anthropic_spend_usd`) like any other sender, so raising the
-check budget above that cap has no effect until the chat cap is raised too.
+over-count, never under-count. The check budget is the only spend cap on the
+runner: the chat per-sender cap (`chat.daily_anthropic_spend_usd`) is for
+people and does not apply to `memory-check-runner@system.local`, so a person's
+cap never stops a check and the check budget alone decides how much checks
+spend.
 
-The check budget is checked before each attempt starts and the chat cap before
-each proposal is claimed, so attempts already running when a cap is reached
-finish and are counted: a day's check spend can exceed `check_daily_budget_usd`
-by up to `check_parallel_attempts` attempts, since that many can pass the check
-together before any of their costs are recorded.
+The check budget is checked before each attempt starts. An attempt that starts
+holds back one attempt's estimate until it finishes and for 90 seconds after,
+until its cost is in the ledger, so parallel attempts never pass the budget
+together. When only those held-back estimates stand in the way, the next
+attempt waits for them to clear and the evaluation goes on; an attempt that
+failed in the engine and spent nothing never makes the budget look spent.
+Attempts already running when the budget is spent finish and are counted.
 
-When either cap is reached the job claims no new proposals; they stay
-`drafted` for the next day. The evaluation running when a cap is reached is
-scored from the attempts it finished when every arm already has the completed
-attempts a result needs (two of three); otherwise it ends `unverified` with
-`budget_exhausted`. Either way the run stops there rather than moving on to
-the next proposal.
+When the day's recorded spend leaves no room for another attempt, the job
+claims no new proposals; they stay `drafted` for the next day. The evaluation
+running then is scored from the attempts it finished when every arm already
+has the completed attempts a result needs (two of three); otherwise it ends
+`unverified` with `budget_exhausted`. Either way the run stops there rather
+than moving on to the next proposal.
 
 ### The runner
 
@@ -957,7 +961,13 @@ scored: a proposal is scored from the attempts that completed when each check's
 arm completed at least two thirds of its `check_runs_per_arm` runs, rounded up
 (all of one or two, two of three, three of four). Once an arm has lost more
 positions than that allows, the evaluation stops and ends `unverified` with
-reason `error`, and the proposal waits in Review, never applied. A
+reason `error`. A proposal whose first evaluation ended `error` is checked
+again on the next tick; after a second it waits in Review, never applied. An
+attempt's error names its cause: `turn_failed` (with the engine's error kind
+when it reported one, as in `turn_failed:engine_error`), `timeout`,
+`concurrency_cap`, or `chat_limit` when a sending limit refused the turn (the
+message length, the conversation's token budget or the sender's rate), never
+`budget_exhausted`, which only the check budget sets. A
 proposal has one to four checks (up to two drafted and up to two regression
 checks), so with `check_runs_per_arm: 3` its evaluation is 6 to 24 attempts;
 an explicit capture's proposal then finishes in a few rounds of parallel
@@ -1056,6 +1066,14 @@ strip (nav label "Improvement", under Library in the admin sidebar):
 | Loop health | `/admin/improvement/health` | admins | Whether each job of the loop runs, what memory costs, the signals arriving and how reviewers judged each kind; see *Loop health and Impact* below. |
 | Impact | `/admin/improvement/impact` | admins | Spec §10 criterion 7: proposals created and approved, the share verified, items delivered, and conversations that used an item beside comparable ones, per Conversation Theme, Category and Topic. |
 
+With the `improvement_five_tabs` switch on (TEAG-956) the strip is five tabs:
+Review, Corporate memory, Open questions, Source gaps and Health & impact.
+Conflicts is Review filtered on the Resolve conflict action, with an Items
+involved column from the proposal's `conflict_items`; Health & impact is
+`/admin/improvement/health` with Loop health under "Is it running" and Impact
+under "Is it helping", one window for both (14 days by default).
+`/admin/improvement/conflicts` and `/admin/improvement/impact` redirect there.
+
 Who reaches the page is the `memory_reviewer` check: an admin, or anyone
 holding a `memory_domain_curation` grant on at least one domain. Curators who
 are not admins have no admin sidebar; the `/memory` Library page shows them a
@@ -1151,8 +1169,8 @@ A memory item's adopted checks are run again, so an item that stopped being
 true, or stopped changing the answer, reaches a reviewer. A **Memory
 Re-check** runs only the baseline arm: the check runner's chat session
 receives the delivered bundle, which already contains the item, and no
-overlay. It shares M4's runner identity, `CHECK_RUN_LOCK`, daily budget and
-chat cap, so re-checks and proposal checks never run at the same time and
+overlay. It shares M4's runner identity, `CHECK_RUN_LOCK` and daily budget,
+so re-checks and proposal checks never run at the same time and
 never spend more than `check_daily_budget_usd` between them.
 
 **When an item is due.** An active item with at least one active check is
@@ -1186,7 +1204,7 @@ with `trigger = 'recheck'`, `item_id` and `item_revision` (no
 | every check passed every run | `verified` / `recheck_passed` | `verified` | not due until the interval passes again |
 | a check never passed | `unverified` / `recheck_failed` | `failing` | one `update` proposal, unless one is already open for the item |
 | a check passed some runs | `unverified` / `recheck_flaky` | unchanged | not due until the interval passes again |
-| an attempt errored, the budget or chat cap ran out, the lease or deadline ran out | `unverified` with that reason, or paused and resumed next tick | unchanged | the item stays due and keeps its request |
+| an attempt errored, the budget ran out, the lease or deadline ran out | `unverified` with that reason, or paused and resumed next tick | unchanged | the item stays due and keeps its request |
 
 The `update` proposal carries the item's current statement unchanged, the
 reason "its memory check stopped passing: <question>", and one `recheck`
@@ -1297,7 +1315,6 @@ Enabling an instance is an admin action on that instance: settings in `/admin/se
 | `corporate_memory_v2.trust_upstream_approval` | `memory_trust_upstream_approval` | `false` | Kai's approval does not count as review by default (spec row 9). |
 | `semantic_layer.annotations_enabled` | `semantic_annotations` | `true` | Source-gap proposals can be applied as semantic annotations (spec §5.10). |
 | `features.chat_user_memory` | `chat_user_memory` | `true` | **Suggest for everyone** on the chat line needs a personal notebook (spec row 19). |
-| `chat.daily_anthropic_spend_usd` | — | ≥ `check_daily_budget_usd` (default `20` is fine) | The check runner is bound by it too (spec row 34). |
 
 ### Operator steps after the settings
 

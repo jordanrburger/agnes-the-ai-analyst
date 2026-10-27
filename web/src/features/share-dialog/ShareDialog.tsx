@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNo
 import type { ApiClient } from '../../api/client'
 import { agentsListApi } from '../agents-list/api'
 import { toast } from '../../patterns/toast'
+import { dialogOpener } from '../../patterns/DialogShell'
 import {
   addGroup,
   applyAct,
@@ -128,6 +129,7 @@ export function ShareDialog({
   const [notReady, setNotReady] = useState(false)
   const listRef = useRef<HTMLUListElement | null>(null)
   const focusAfter = useRef<string | null>(null)
+  const opener = useRef<HTMLElement | null>(null)
 
   useEffect(() => {
     if (pickerKey > 0) document.getElementById('share-dialog-search')?.focus()
@@ -309,6 +311,16 @@ export function ShareDialog({
         <Modal.Content
           size="medium"
           className="share-dialog-react"
+          onOpenAutoFocus={() => {
+            opener.current = dialogOpener()
+          }}
+          onCloseAutoFocus={(e) => {
+            if (opener.current?.isConnected) {
+              e.preventDefault()
+              opener.current.focus()
+            }
+            opener.current = null
+          }}
           onEscapeKeyDown={(e) => {
             if (summary?.dirty) {
               e.preventDefault()
@@ -373,7 +385,6 @@ export function ShareDialog({
                 <Combobox<ShareGroup>
                   key={pickerKey}
                   id="share-dialog-search"
-                  variant="primary"
                   prefix={<Search aria-hidden size={16} />}
                   placeholder="Search groups, or Everyone"
                   items={options}
@@ -623,7 +634,6 @@ function ShareRow({
         {r.level && (
           <Select
             aria-label={`Access for ${r.name}`}
-            sizing="small"
             items={LEVELS.map(([value, label]) => ({ value, label }))}
             value={r.level}
             onValueChange={(v) => v && onLevel(v)}

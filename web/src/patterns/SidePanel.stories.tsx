@@ -242,3 +242,64 @@ export const DockedWithActionBar: Story = {
     await expect(canvas.getByRole('link', { name: 'Open full page' })).toBeVisible()
   },
 }
+
+export const DockedFill: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          '`fill`: the body is a column that never scrolls itself. A child with flex 1 and min-height 0 takes the free height and scrolls inside, while the last child stays pinned to the bottom (a chat with its composer).',
+      },
+    },
+  },
+  render: () => (
+    <div style={{ display: 'flex', height: 420, border: '1px solid var(--ds-border)' }}>
+      <div style={{ flex: '0 0 380px', borderLeft: '1px solid var(--ds-border)' }}>
+        <SidePanel open docked fill onOpenChange={() => {}} title="Ask Agnes">
+          <div style={{ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0 }}>
+            <div style={{ flex: '1 1 0', minHeight: 0, overflowY: 'auto' }}>
+              {Array.from({ length: 30 }, (_, i) => (
+                <p key={i}>{`Message ${i + 1}`}</p>
+              ))}
+            </div>
+            <div style={{ flex: 'none', paddingBottom: 12 }}>
+              <input aria-label="Message" style={{ width: '100%' }} />
+            </div>
+          </div>
+        </SidePanel>
+      </div>
+    </div>
+  ),
+}
+
+export const DockedFillShort: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'A short panel: the block above the pinned footer scrolls on its own, so the footer stays on screen.',
+      },
+    },
+  },
+  render: () => (
+    <div style={{ display: 'flex', height: 280, border: '1px solid var(--ds-border)' }}>
+      <div style={{ flex: '0 0 380px', borderLeft: '1px solid var(--ds-border)' }}>
+        <SidePanel open docked fill onOpenChange={() => {}} title="Ask Agnes">
+          <div style={{ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0 }}>
+            <div style={{ flex: '1 1 0', minHeight: 0, overflowY: 'auto' }}>
+              <p>Message 1</p>
+            </div>
+            <div style={{ flex: '0 1 auto', minHeight: 0, overflowY: 'auto' }}>
+              {Array.from({ length: 12 }, (_, i) => (
+                <p key={i}>{`Chip row ${i + 1}`}</p>
+              ))}
+            </div>
+            <div style={{ flex: 'none', paddingBottom: 12 }}>
+              <input aria-label="Message" style={{ width: '100%' }} />
+            </div>
+          </div>
+        </SidePanel>
+      </div>
+    </div>
+  ),
+}

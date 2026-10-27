@@ -12,6 +12,7 @@ export type FolderFiles = Schemas['LibraryFolderFilesResponse']
 export type FolderFile = Schemas['LibraryFolderFile']
 export type AddMenu = Schemas['LibraryPageAddMenu']
 export type AgentRef = Schemas['LibraryAgentRef']
+export type PluginDetail = Schemas['PluginDetailResponse']
 export type LibraryDestination = Schemas['LibraryPageDestination']
 type PageQuery = operations['get_library_page_api_library_page_get']['parameters']['query']
 export type LibraryDestinationKey = NonNullable<NonNullable<PageQuery>['destination']>
@@ -59,7 +60,9 @@ export interface Entry {
   parentId?: string
 }
 
-export type ViewId = 'all' | 'data' | 'files' | 'memory' | 'skills' | 'apps' | 'connections'
+export type ViewId = 'data' | 'files' | 'memory' | 'skills' | 'plugins' | 'connections'
+
+export type Surface = 'library' | 'plugins'
 
 export const IN_STACK = 'in_stack'
 export const AVAILABLE = 'available'

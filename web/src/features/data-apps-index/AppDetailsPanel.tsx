@@ -20,7 +20,7 @@ import { dataAppDetailApi } from '../data-app-detail/api'
 import type { DataAppDeployment, DataAppDetail } from '../data-app-detail/types'
 import { AppThumb } from './appArt'
 import { stateBadge } from './columns'
-import { opensOf, type DataAppRow } from './types'
+import { opensOf, ownerOf, type DataAppRow } from './types'
 
 const ICON = 16
 
@@ -133,6 +133,7 @@ export function AppDetailsPanel({
   const app = detail.data
   const access = accessOf(app)
   const opens = row ? opensOf(row) : null
+  const owner = row ? ownerOf(row) : null
 
   const activity: ActivityItem[] = []
   if (hosted) {
@@ -231,7 +232,7 @@ export function AppDetailsPanel({
                 {access.label}
               </Property>
             )}
-            <Property label="Owner">{row.kind === 'linked' ? 'Keboola' : row.owner_email}</Property>
+            {owner && <Property label="Owner">{owner}</Property>}
             {hosted && (
               <Property label="Data and files">{dataAndFiles(row, files.data?.count)}</Property>
             )}

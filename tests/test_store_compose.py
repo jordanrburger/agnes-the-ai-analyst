@@ -241,6 +241,7 @@ class TestComposeRefusals:
 
         r = _compose(web_client, bob, components=[s1])
         assert r.status_code == 404, r.text
+        assert r.json()["detail"] == {"code": "component_not_found", "component_id": s1}
 
     def test_plugin_component_is_refused_by_name(self, web_client):
         _, cookies = _create_user(web_client, "alice@x.com")

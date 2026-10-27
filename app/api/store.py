@@ -51,6 +51,7 @@ from fastapi import (
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
+from sqlalchemy import exc as sa_exc
 
 from app.auth.access import (
     granted_store_entity_ids,
@@ -62,6 +63,7 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.auth.human_witnessed import deny_non_human
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.chat.session_principal_guard import refuse_principal_read
+from app.cursor import MAX_OFFSET
 from app.instance_config import (
     get_guardrails_enabled,
     get_guardrails_llm_provider_ready,
@@ -74,10 +76,11 @@ from app.instance_config import (
 from app.services.admin_queue_notify import refreshes_admin_queue
 from app.services.journey import mark_journey
 from app.utils import get_store_dir
+from src import skill_pitch
 from src.audit_helpers import log_safe
 from src.content_systems.schema import content_kind, selection_description
-from src import skill_pitch
 from src.db import get_system_db
+from src.filenames import NAME_MAX_BYTES, bounded_suffix, fit_filename, truncate_utf8
 from src.images.variants import ALLOWED_WIDTHS, coerce_width, variant_path
 from src.repositories import (
     audit_repo,
@@ -997,7 +1000,7 @@ def entity_cover_url(entity: dict[str, Any]) -> str | None:
     ``?v=<version_no>`` is the cache-busting fingerprint: ``version_no`` is a
     monotonic counter (schema v37) bumped on every re-upload, so the URL
     changes exactly when the underlying bytes change. Pairs with the
-    ``Cache-Control: public, max-age=2592000, immutable`` header served by
+    ``Cache-Control: private, max-age=2592000, immutable`` header served by
     ``get_entity_photo`` below. Single source of truth for this scheme —
     every caller that needs an entity's cover URL goes through here instead
     of re-deriving it.
@@ -1815,8 +1818,8 @@ async def list_owners(
     # JOIN (which was empty on a Postgres instance).
     from src.repositories import store_entities_repo, users_repo
 
-    visibility = None if is_user_admin(user["id"]) else ["approved"]
-    items, _ = store_entities_repo().list(visibility_status=visibility, limit=100_000)
+    visibility, own = admin_listing_scope(user) if is_user_admin(user["id"]) else (["approved"], None)
+    items, _ = store_entities_repo().list(visibility_status=visibility, include_owner_id=own, limit=100_000)
 
     counts: dict[str, int] = {}
     fallback_username: dict[str, str] = {}
@@ -1845,7 +1848,7 @@ async def list_owners(
 
 @router.get("/entities", response_model=StoreEntityListResponse)
 async def list_entities(
-    skip: int = Query(0, ge=0),
+    skip: int = Query(0, ge=0, le=MAX_OFFSET),
     limit: int = Query(24, ge=1, le=100),
     type: str | None = Query(None),
     category: str | None = Query(None),
@@ -1886,8 +1889,10 @@ async def list_entities(
     include_granted: list[str] = []
     is_admin = is_user_admin(user["id"], conn)
     is_self_owner = bool(owner and owner == user["id"])
-    if is_admin or is_self_owner:
+    if is_self_owner:
         visibility_filter = None
+    elif is_admin:
+        visibility_filter, include_owner_id = admin_listing_scope(user, conn)
     else:
         visibility_filter = ["approved"]
         # ...and so does a group the entity was granted to: an admin who
@@ -1989,11 +1994,31 @@ def _enforce_visibility(entity: dict, user: dict, conn) -> None:
         raise HTTPException(status_code=404, detail="entity_not_found")
     if entity.get("owner_user_id") == user.get("id"):
         return
-    if is_user_admin(user["id"], conn):
+    if admin_reads_entity(entity, user, conn):
         return
     if _is_granted(str(entity.get("id") or ""), user, conn) and granted_entity_readable(entity):
         return
     raise HTTPException(status_code=404, detail="entity_not_found")
+
+
+NOT_PRIVATE_STATUSES = ["approved"]
+
+
+def admin_listing_scope(user: dict, conn: Any = None) -> tuple[list[str] | None, str | None]:
+    from app.auth.super_admin import user_reaches_private_content
+
+    if user_reaches_private_content(user["id"], conn):
+        return None, None
+    return NOT_PRIVATE_STATUSES, user["id"]
+
+
+def admin_reads_entity(entity: dict, user: dict, conn: Any = None) -> bool:
+    from app.auth.elevation import elevation_paused
+    from app.auth.super_admin import admin_reaches_item
+
+    if not is_user_admin(user["id"], conn) or elevation_paused(user["id"]):
+        return False
+    return admin_reaches_item(entity.get("owner_user_id"), user["id"], conn)
 
 
 def entity_detail_payload(entity_id: str, user: dict, conn: duckdb.DuckDBPyConnection) -> StoreEntityResponse | None:
@@ -2082,7 +2107,9 @@ async def get_entity_markdown(
     if isinstance(user, PRINCIPAL_TYPES):
         _enforce_visibility(entity, user, conn)
         refuse_principal_read(user)
-    if entity["owner_user_id"] != user["id"] and not is_user_admin(user["id"], conn):
+    if entity["owner_user_id"] != user["id"] and not (
+        is_user_admin(user["id"], conn) and admin_reads_entity(entity, user, conn)
+    ):
         raise HTTPException(status_code=404, detail="entity_not_found")
 
     type_ = str(entity.get("type") or "")
@@ -2233,7 +2260,8 @@ async def get_entity_status(
     entity = store_entities_repo().get(entity_id)
     if not entity:
         raise HTTPException(status_code=404, detail="entity_not_found")
-    if entity["owner_user_id"] != user["id"] and not is_user_admin(user["id"], conn):
+    if entity["owner_user_id"] != user["id"] and not admin_reads_entity(entity, user, conn):
+        _enforce_visibility(entity, user, conn)
         raise HTTPException(status_code=403, detail="not_owner")
 
     sub = store_submissions_repo().latest_for_entity(entity_id)
@@ -2273,17 +2301,10 @@ async def get_entity_photo(
     w: str | None = Query(
         None, description="Serve a resized WebP variant (480 or 960); any other value serves the original"
     ),
-    _user: dict = Depends(get_current_user),
+    user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Serve a flea-market entity's cover photo.
-
-    **Auth model: login-only, no per-entity visibility check.** Cover
-    photos are uploader-designed showcase images — they exist to be seen
-    and carry no PII / source / secrets. The previous
-    ``_enforce_visibility`` check serialized every request through a DB
-    join (same ``_system_db_lock`` rationale as
-    ``app/api/marketplace.py:curated_asset``). Login still required.
+    """Serve a flea-market entity's cover photo to a caller who can see the entity.
 
     Cache: bytes change exactly when ``store_entities.version_no`` bumps,
     and listing endpoints append ``?v=<version_no>`` to the photo URL,
@@ -2293,10 +2314,20 @@ async def get_entity_photo(
     entity = store_entities_repo().get(entity_id)
     if not entity or not entity.get("photo_path"):
         raise HTTPException(status_code=404, detail="photo_not_found")
+    try:
+        _enforce_visibility(entity, user, conn)
+    except HTTPException:
+        installed_archive = (
+            entity.get("visibility_status") == "archived"
+            and not isinstance(user, PRINCIPAL_TYPES)
+            and user_store_installs_repo().is_installed(user["id"], entity_id)
+        )
+        if not installed_archive:
+            raise HTTPException(status_code=404, detail="photo_not_found")
     abs_path = _entity_dir(entity_id) / entity["photo_path"]
     if not abs_path.is_file():
         raise HTTPException(status_code=404, detail="photo_not_found")
-    photo_headers = {"Cache-Control": "public, max-age=2592000, immutable"}
+    photo_headers = {"Cache-Control": "private, max-age=2592000, immutable"}
     width = coerce_width(w)
     if width in ALLOWED_WIDTHS:
         variant = await run_in_threadpool(variant_path, abs_path, width)
@@ -3118,12 +3149,16 @@ def _resolve_components(component_ids: list[str], user: dict, conn) -> list[dict
             )
         seen.add(cid)
         entity = repo.get(cid)
+        if entity:
+            try:
+                _enforce_visibility(entity, user, conn)
+            except HTTPException:
+                entity = None
         if not entity:
             raise HTTPException(
                 status_code=404,
                 detail={"code": "component_not_found", "component_id": cid},
             )
-        _enforce_visibility(entity, user, conn)
         if entity.get("type") not in _COMPOSABLE_TYPES:
             raise HTTPException(
                 status_code=422,
@@ -3717,25 +3752,32 @@ async def create_entity(
         photo_rel = await _save_photo(photo, entity_id) if photo else None
         doc_rels = await _save_docs(docs, entity_id)
 
-        repo.create(
-            id=entity_id,
-            owner_user_id=user["id"],
-            owner_username=username,
-            type=type,
-            name=final_name,
-            title=final_title,
-            synthetic_name=suffixed,
-            description=final_description,
-            category=category,
-            version=version,
-            photo_path=photo_rel,
-            video_url=video_url,
-            doc_paths=doc_rels,
-            file_size=file_size,
-            visibility_status=initial_visibility,
-            tagline=final_tagline,
-            publisher_kind=publisher_kind,
-        )
+        try:
+            repo.create(
+                id=entity_id,
+                owner_user_id=user["id"],
+                owner_username=username,
+                type=type,
+                name=final_name,
+                title=final_title,
+                synthetic_name=suffixed,
+                description=final_description,
+                category=category,
+                version=version,
+                photo_path=photo_rel,
+                video_url=video_url,
+                doc_paths=doc_rels,
+                file_size=file_size,
+                visibility_status=initial_visibility,
+                tagline=final_tagline,
+                publisher_kind=publisher_kind,
+            )
+        except (duckdb.ConstraintException, duckdb.TransactionException, sa_exc.IntegrityError):
+            shutil.rmtree(_entity_dir(entity_id), ignore_errors=True)
+            conflicting = repo.get_by_owner_and_name(user["id"], final_name)
+            if not conflicting:
+                raise
+            raise _owner_name_conflict(conflicting) from None
         _audit(
             conn,
             user["id"],
@@ -3807,6 +3849,10 @@ async def create_entity(
             logger.exception("store: could not mark entity %s private", entity_id)
     if template_for_everyone:
         _share_template_by_access(entity_id, "everyone", user, conn, background_tasks)
+    try:
+        add_for_author(entity_id)
+    except Exception:
+        logger.exception("store: could not add entity %s for its author", entity_id)
 
     _invalidate_etag()
     entity = store_entities_repo().get(entity_id)
@@ -3942,6 +3988,7 @@ async def _update_entity_locked(
     if not entity:
         raise HTTPException(status_code=404, detail="entity_not_found")
     if entity["owner_user_id"] != user["id"] and not is_user_admin(user["id"], conn):
+        _enforce_visibility(entity, user, conn)
         raise HTTPException(status_code=403, detail="not_owner")
 
     if access is not None and access not in ("private", "everyone"):
@@ -4567,6 +4614,7 @@ async def _restore_version_locked(
     if not entity:
         raise HTTPException(status_code=404, detail="entity_not_found")
     if entity["owner_user_id"] != user["id"] and not is_user_admin(user["id"], conn):
+        _enforce_visibility(entity, user, conn)
         raise HTTPException(status_code=403, detail="not_owner")
     _refuse_content_system_from_agent(user, request, entity_id=entity_id)
 
@@ -5081,6 +5129,7 @@ async def request_entity_verification(
     if not entity:
         raise HTTPException(status_code=404, detail="entity_not_found")
     if entity.get("owner_user_id") != user["id"]:
+        _enforce_visibility(entity, user, conn)
         raise HTTPException(status_code=403, detail="not_owner")
     # Until the audience axis lands (see the skill-sharing audience spec), a
     # store entity is discoverable exactly when it is approved — that is the
@@ -5196,6 +5245,27 @@ def is_own_unflagged_private(entity: dict[str, Any], user_id: str) -> bool:
     return not _entity_review_blocked(row_id)
 
 
+def add_for_author(entity_id: str) -> bool:
+    from app.instance_config import get_plugins_destination_enabled
+
+    if not get_plugins_destination_enabled():
+        return False
+    repo = store_entities_repo()
+    entity = repo.get(entity_id)
+    if not entity or entity.get("type") not in ("skill", "plugin"):
+        return False
+    owner = entity.get("owner_user_id") or ""
+    if not owner:
+        return False
+    if entity.get("visibility_status") != "approved" and not is_own_unflagged_private(entity, owner):
+        return False
+    if not user_store_installs_repo().install(owner, entity_id):
+        return False
+    repo.bump_install_count(entity_id, +1)
+    _invalidate_etag()
+    return True
+
+
 # ---------------------------------------------------------------------------
 # Delete — DELETE /api/store/entities/{id}
 # ---------------------------------------------------------------------------
@@ -5265,6 +5335,7 @@ async def delete_entity(
         raise HTTPException(status_code=404, detail="entity_not_found")
     is_admin_caller = is_user_admin(user["id"], conn)
     if entity["owner_user_id"] != user["id"] and not is_admin_caller:
+        _enforce_visibility(entity, user, conn)
         raise HTTPException(status_code=403, detail="not_owner")
 
     # Hard delete is admin-only. Owners (or admins without ?hard=true)
@@ -5450,11 +5521,12 @@ def install_store_entity(entity_id: str, user: dict, conn: duckdb.DuckDBPyConnec
     entity = repo.get(entity_id)
     if not entity:
         raise HTTPException(status_code=404, detail="entity_not_found")
+    _enforce_visibility(entity, user, conn)
     _status = entity.get("visibility_status")
     if (
         _status != "approved"
         and not is_own_unflagged_private(entity, user["id"])
-        and not is_user_admin(user["id"], conn)
+        and not admin_reads_entity(entity, user, conn)
         and not (
             _status == "hidden"
             and _is_granted(entity_id, user, conn)
@@ -5778,6 +5850,14 @@ async def export_bundle(
             break
         skip += page
 
+    if is_admin:
+        items = [
+            item
+            for item in items
+            if item.get("visibility_status") == "approved"
+            or item.get("owner_user_id") == user["id"]
+            or admin_reads_entity(item, user, conn)
+        ]
     payload = _build_bundle_zip(conn, items)
     log_safe(
         user_id=user["id"],
@@ -6097,11 +6177,12 @@ async def _save_docs(docs: list[UploadFile], entity_id: str) -> list[str]:
         safe_name = Path(upload.filename).name
         if not safe_name or safe_name.startswith("."):
             continue
+        safe_name = fit_filename(safe_name)
         target = _unique_doc_path(docs_dir, safe_name)
         tmp, _ = await _stream_to_temp(
             upload,
             MAX_DOC_SIZE,
-            suffix=Path(safe_name).suffix or ".tmp",
+            suffix=bounded_suffix(safe_name) or ".tmp",
         )
         try:
             tmp.close()
@@ -6140,7 +6221,8 @@ def _unique_doc_path(docs_dir: Path, filename: str) -> Path:
     suffix = target.suffix
     i = 2
     while True:
-        candidate = docs_dir / f"{stem}-{i}{suffix}"
+        tail = f"-{i}{suffix}"
+        candidate = docs_dir / f"{truncate_utf8(stem, NAME_MAX_BYTES - len(tail.encode('utf-8')))}{tail}"
         if not candidate.exists():
             return candidate
         i += 1

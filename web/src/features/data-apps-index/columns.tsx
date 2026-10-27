@@ -1,6 +1,9 @@
 import type { ReactNode } from 'react'
 import { Badge } from '@keboola/design'
 import { Link2, Server } from '@keboola/design/icons'
+import { fromMarkdown } from 'mdast-util-from-markdown'
+import { gfmFromMarkdown } from 'mdast-util-gfm'
+import { gfm } from 'micromark-extension-gfm'
 import {
   IndexCardLink,
   OverflowMenu,
@@ -10,7 +13,7 @@ import {
 } from '../../patterns'
 import { appState } from '../data-app-detail/present'
 import { AppArt } from './appArt'
-import { opensOf, type DataAppRow } from './types'
+import { opensOf, ownerOf, type DataAppRow } from './types'
 import { StatusMark } from '../../patterns/StatusMark'
 
 function kindBadge(row: DataAppRow) {
@@ -52,7 +55,7 @@ export const dataAppColumns: Column<DataAppRow>[] = [
   {
     id: 'owner',
     header: 'Owner',
-    cell: (r) => (r.kind === 'linked' ? <Muted>Keboola</Muted> : r.owner_email),
+    cell: (r) => ownerOf(r) ?? <Muted>—</Muted>,
   },
   {
     id: 'last_deployed',
@@ -73,14 +76,30 @@ export const dataAppColumns: Column<DataAppRow>[] = [
   },
 ]
 
+interface MarkdownNode {
+  type: string
+  value?: unknown
+  alt?: string | null
+  children?: MarkdownNode[]
+}
+
+const BLOCK_PARENTS = new Set(['root', 'blockquote', 'list', 'listItem', 'table', 'tableRow'])
+
+function markdownText(node: MarkdownNode): string {
+  if (typeof node.value === 'string') return node.value
+  if (node.type === 'image' || node.type === 'imageReference') return node.alt ?? ''
+  if (node.type === 'break') return ' '
+  if (node.type === 'footnoteDefinition') return ''
+  const parts = (node.children ?? []).map(markdownText)
+  return parts.join(BLOCK_PARENTS.has(node.type) ? ' ' : '')
+}
+
 export function plainDescription(source: string | null | undefined): string {
-  return (source ?? '')
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/^\s{0,3}#{1,6}\s*/gm, '')
-    .replace(/[*_`>~]+/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
+  const tree = fromMarkdown(source ?? '', {
+    extensions: [gfm()],
+    mdastExtensions: [gfmFromMarkdown()],
+  })
+  return markdownText(tree).replace(/\s+/g, ' ').trim()
 }
 
 export function stateLabel(row: DataAppRow): string {
@@ -94,8 +113,9 @@ export function dataAppCard(
 ) {
   const deployed = row.kind === 'linked' ? null : row.last_deploy_at
   const opens = opensOf(row)
+  const owner = ownerOf(row)
   const meta: ReactNode[] = [
-    row.kind === 'linked' ? 'Keboola' : row.owner_email,
+    ...(owner ? [owner] : []),
     ...(row.visible_as_admin ? ['Visible as admin'] : []),
     ...(deployed ? [<Timestamp key="deployed" value={deployed} />] : []),
     ...(opens ? [`${opens.total} ${opens.total === 1 ? 'open' : 'opens'}`] : []),

@@ -14,6 +14,8 @@ import type {
   Impact,
   OpenQuestion,
   Pipeline,
+  TopicFinding,
+  TopicFindings,
   Proposal,
   ProposalListParams,
   ProposalPage,
@@ -25,6 +27,7 @@ import type {
   StatementEdit,
   StatementEditBody,
   ShareTarget,
+  ReachPreview,
   UsageResponse,
 } from './types'
 
@@ -108,6 +111,12 @@ export function improvementApi(api: ApiClient) {
           body: note ? { note } : {},
         }),
       ),
+    reach: (scope: string, domainIds: readonly string[]): Promise<ReachPreview> =>
+      unwrap(
+        api.GET('/api/memory/reach', {
+          params: { query: { scope, domain_id: [...domainIds] } },
+        }),
+      ),
     domains: async (): Promise<Domain[]> => (await unwrap(api.GET('/api/memory/domains'))).domains,
     audiences: (): Promise<ShareTarget[]> => unwrap(api.GET('/api/sharing/groups')),
     openQuestions: async (includeDecided: boolean): Promise<OpenQuestion[]> =>
@@ -158,6 +167,18 @@ export function improvementApi(api: ApiClient) {
         }),
       )
     },
+    findings: (status: TopicFinding['status'][]): Promise<TopicFindings> =>
+      unwrap(
+        api.GET('/api/admin/session-analysis/taxonomy/findings', {
+          params: { query: { status, limit: 1000 } },
+        }),
+      ),
+    dismissFinding: (id: string): Promise<TopicFinding> =>
+      unwrap(
+        api.POST('/api/admin/session-analysis/taxonomy/findings/{finding_id}/dismiss', {
+          params: { path: { finding_id: id } },
+        }),
+      ),
     setQuestionDomain: (id: string, domainId: string | null): Promise<OpenQuestion> =>
       unwrap(
         api.PUT('/api/memory/open-questions/{question_id}/domain', {

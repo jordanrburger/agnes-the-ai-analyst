@@ -5,19 +5,19 @@ section: Working with data
 order: 10
 ---
 
-The [Library](/library) is where you see everything your agents can draw on: data packages, files, memory, skills, plugins and more. This page covers the data side: finding a table, knowing whether you can use it, and getting access when you can't.
+The [Library](/library) is where you see what your agents know: data packages, files, memory and definitions. Skills, plugins and connections to other tools live in [Plugins](/plugins). This page covers the data side: finding a table, knowing whether you can use it, and getting access when you can't.
 
 ## The Library in one minute
 
-Open [Library](/library). It opens on **Overview**: one search across everything, a note when a connection needs you to sign in, what Agnes can use, counted by kind (hover a count such as "9 data sources", or tap it on a phone, to see what is in it), a short list of skills your team uses that your agents don't have yet, and what your team added recently. The other tabs list one kind each:
+Open [Library](/library). It has a tab per kind and opens on the first one that holds something, usually **Data**:
 
-- **Skills**: skills and plugins (see [Skills and plugins](/documentation/skills-and-plugins)).
 - **Data**: data packages, recipes and, if your instance has them turned on, the tables hosted apps collect.
 - **Files**: your files and folders, and artifacts shared with you.
-- **Apps**: hosted apps, if your instance has them turned on.
-- **Connections**: connections to other systems.
+- **Memory**: your organization's curated knowledge.
 
-Tabs you have nothing in are hidden. **Definitions**, beside the tabs, opens the organization's metrics and glossary. Use the search box to find something by name or description, and the **Filter** menu to narrow the list. Click a row to open its details beside the list: what it is, who owns it, who it is shared with, which of your agents use it, and its actions.
+Skills, plugins and connections are in [Plugins](/plugins) (see [Skills and plugins](/documentation/skills-and-plugins)), and hosted apps on the [Apps](/apps) page.
+
+Tabs you have nothing in are hidden. **Definitions**, beside the tabs, opens the organization's metrics and glossary. Use the search box to find something by name or description, and the **Filter** menu to narrow the list. While you search, each tab shows how many matches it has; when the tab you are on has none, the page links to the tabs that do, to Definitions and to Plugins. Click a row to open its details beside the list: what it is, who owns it, who it is shared with, which of your agents use it, and its actions.
 
 Search queries for document content and unified knowledge search can contain up to 2,000 characters. If a query is longer, shorten it before retrying; the API rejects it with a validation error.
 
@@ -51,6 +51,8 @@ Open a package to see:
 - its tables, with a short description of each and, where the admin has added them, example questions and gotchas
 - when it was last updated and how large it is
 - its **Availability**, which says whether the package is also copied to your computer (see below)
+
+To find the package that holds a table you know, search the [Library](/library) for the table's name or id: search matches a data package by the names and ids of its tables as well as its own name and description.
 
 From the {{ brand }} CLI, `agnes library show data_package <id>` lists the same tables by name, each with its sync state and, where it differs from the name, the table's id. `agnes library list` gives the package's id.
 
@@ -99,7 +101,7 @@ With live (`remote`) tables, the question you ask is what counts:
 - Very large scans are stopped by a safety cap. If that happens, narrow the question and try again. The agent can also take a filtered snapshot and work from that.
 - Refer to a live table by its name from the catalog. A query that names a warehouse table by its own path (`dataset.table`) only runs when that path is a registered table you have access to; otherwise it is refused, and a table with an access policy is only available under its catalog name. While some warehouse tables read as each person, paths are refused altogether; the refusal then names the catalog name to use for the paths (up to ten) that point at a table you can read.
 
-A query over {{ brand }}'s own usage tables (sessions, telemetry, audit) returns only your own rows unless you are an admin, and the answer says so in a scope note, the same note a table with an access policy gives. An admin gets everyone's rows only from the browser, a regular personal access token or a workspace set up with `agnes init --as-admin`; from a chat, an MCP connector or a default `agnes init` workspace an admin also gets only their own rows. Treat such a result as your slice, not the whole table. Even an admin does not get another person's rows from the LLM calls table (`agnes_llm_calls`) for calls made for that person's own memory, so a sum over it is lower than the cost report in [Telemetry](/admin/telemetry).
+A query over {{ brand }}'s own usage tables (sessions, telemetry, audit) returns only your own rows unless you are an admin, and the answer says so in a scope note, the same note a table with an access policy gives. An admin gets everyone's rows only from the browser, a regular personal access token or a workspace set up with `agnes init --as-admin`; from a chat, an MCP connector or a default `agnes init` workspace an admin also gets only their own rows. Your admin can let everyone see everyone's sessions. Then a second sessions table, `agnes_sessions_everyone`, lists all people's sessions to you from the browser, your own chat, the command line or an MCP connector alike, except the sessions their owner marked private, and its scope note says those are left out. `agnes_sessions` stays your own sessions, and telemetry, turns, LLM calls, the audit log and issue reports stay your own too. A conversation shared with other people, or run by an agent with narrower access than yours, cannot read the everyone table. Treat such a result as your slice, not the whole table. Even an admin does not get another person's rows from the LLM calls table (`agnes_llm_calls`) for calls made for that person's own memory, so a sum over it is lower than the cost report in [Telemetry](/admin/telemetry).
 
 ## Bringing a SharePoint folder up to date
 

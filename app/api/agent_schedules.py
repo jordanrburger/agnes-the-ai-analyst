@@ -77,7 +77,7 @@ MAX_SCHEDULES_PER_AGENT = 20
 #: refused (they would break a terminal listing and every rendering of it).
 #: Every name the old rule allowed is still valid.
 _NAME_MAX = 64
-_NAME_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+_NAME_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 
 #: The existing background job kind a schedule fires — see
 #: `app/worker/kinds.py::_run_agent_response` for the payload shape this
@@ -150,8 +150,9 @@ def _has_invisible_format(name: str) -> bool:
 
 
 def _validate_name(name: str) -> str:
-    name = (name or "").strip()
-    if not name or len(name) > _NAME_MAX or _NAME_CONTROL_RE.search(name) or _has_invisible_format(name):
+    raw = name or ""
+    name = raw.strip()
+    if not name or len(name) > _NAME_MAX or _NAME_CONTROL_RE.search(raw) or _has_invisible_format(name):
         raise _err(
             400,
             "invalid_name",

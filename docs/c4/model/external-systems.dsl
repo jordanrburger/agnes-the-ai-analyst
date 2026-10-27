@@ -50,7 +50,15 @@ anthropic = softwareSystem "Anthropic API" "Claude models, reached through the b
     tags "Vendor" "AI"
 }
 
-vertex = softwareSystem "Google Vertex AI" "Claude models on Vertex with workload identity." {
+vertex = softwareSystem "Google Vertex AI" "Claude models on Vertex with workload identity, and Gemini models for the in-process LLM runtime." {
+    tags "Vendor" "AI"
+}
+
+geminiApi = softwareSystem "Google Gemini API" "Gemini models the in-process LLM runtime reaches with the AI key." {
+    tags "Vendor" "AI"
+}
+
+openaiApi = softwareSystem "OpenAI API" "OpenAI models the in-process LLM runtime reaches with the AI key." {
     tags "Vendor" "AI"
 }
 
@@ -83,10 +91,6 @@ duckdbExtensions = softwareSystem "DuckDB extension repository" "Community and c
 }
 
 acmeCa = softwareSystem "Public ACME CA" "The certificate authority Caddy obtains and renews TLS certificates from over ACME, unless the instance loads its own certificate." {
-    tags "Vendor"
-}
-
-googleFonts = softwareSystem "Google Fonts" "fonts.googleapis.com: design-system font stylesheets on the default font-host allowlist, loaded by a reader's browser for an artifact." {
     tags "Vendor"
 }
 

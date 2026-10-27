@@ -255,6 +255,12 @@ def _step_cli(*, quiet: bool, report: list[dict]) -> None:
         )
         return
 
+    relocation = su.relocate_out_of_package(quiet=quiet)
+    if relocation is not None:
+        status = relocation["status"] if relocation["status"] in ("staged", "deferred") else "error"
+        report.append({"stage": "cli", "status": status, "detail": relocation["detail"]})
+        return
+
     info = su._resolve_info(force=False)
     if isinstance(info, su._Redirected):
         # THIS is the unattended path: `agnes init` installs one detached
@@ -346,7 +352,10 @@ def _step_cli(*, quiet: bool, report: list[dict]) -> None:
             }
         )
     else:
-        report.append({"stage": "cli", "status": "error", "detail": "install failed; rolled back to current"})
+        from cli.upgrade_status import read_status
+
+        reason = read_status().get("last_failure_reason") or "install failed"
+        report.append({"stage": "cli", "status": "error", "detail": reason})
 
 
 # --------------------------------------------------------------------------- #
@@ -488,7 +497,7 @@ def _step_workspace_template(workspace: Path, *, server_url: str, token: str, re
             report.append({"stage": "env", "status": "error", "detail": f"{type(exc).__name__}: {exc}"})
         else:
             if env_path is not None:
-                report.append({"stage": "env", "status": "ok", "detail": f"wrote {env_path.name}"})
+                report.append({"stage": "env", "status": "ok", "detail": f"{env_path.name} matches the server"})
             else:
                 report.append(
                     {
@@ -794,7 +803,7 @@ def _step_telemetry(*, report: list[dict]) -> None:
     token_ok = record is not None and str(record.get("server") or "").rstrip("/") == server
     rows: list[dict] = []
     if isinstance(grants.get("claude-code"), dict):
-        row = telemetry_setup.apply_claude(server, force=False, previous=grants["claude-code"])
+        row = telemetry_setup.install_claude(server, force=False, previous=grants["claude-code"])
         if not token_ok and row["status"] in ("installed", "unchanged"):
             owner = (
                 f"the token belongs to {record.get('server') or 'another server'}"
@@ -1020,6 +1029,7 @@ def update(
             if not quiet and not as_json:
                 typer.echo("Another `agnes update` is already running — exiting.")
             raise typer.Exit(0)
+        started = _utc_stamp()
 
         # `agnes update` is the repair path, so read ALL persisted-config
         # values under the best-effort boundary: get_server_url/get_token AND
@@ -1136,6 +1146,7 @@ def update(
         _run_step("telemetry", lambda: _step_telemetry(report=report), report)
 
         entry = {
+            "started": started,
             "ts": _utc_stamp(),
             "agnes_version": _agnes_version(),
             "workspace": str(workspace) if workspace else None,

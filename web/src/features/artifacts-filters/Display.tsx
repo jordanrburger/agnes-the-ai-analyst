@@ -1,14 +1,16 @@
 import { useState } from 'react'
 import { DisplayMenu } from '../../patterns'
 import type { ArtifactRowData } from './types'
-import { accessShort, ownerName } from './columns'
+import { NOT_PUBLISHED, isUnpublished, kindOf } from './appRows'
+import { accessShort, ownerName, statusMark } from './columns'
 import { SORT_LABELS, YOU, defaultSort, sortOf, type FiltersSearch, type Sort } from './state'
 
-export type Grouping = 'none' | 'status' | 'owner' | 'agent' | 'access' | 'edited' | 'tags'
+export type Grouping = 'none' | 'kind' | 'status' | 'owner' | 'agent' | 'access' | 'edited' | 'tags'
 
 export const PROPERTIES = [
   'status',
   'made_by',
+  'topics',
   'tags',
   'access',
   'summary',
@@ -21,7 +23,8 @@ export type Property = (typeof PROPERTIES)[number]
 
 export const PROPERTY_LABELS: Record<Property, string> = {
   status: 'Status',
-  tags: 'Tags',
+  topics: 'Tags',
+  tags: 'My labels',
   summary: 'Summary',
   marks: 'Marks',
   made_by: 'Made by',
@@ -33,7 +36,7 @@ export const PROPERTY_LABELS: Record<Property, string> = {
 
 const PROPERTY_HINTS: Partial<Record<Property, string>> = {
   marks: 'New, live data, open comments and link warnings',
-  opens: 'How often it was opened, on artifacts you manage',
+  opens: 'How often it was opened, where you can see the count',
 }
 
 export type Layout = 'list' | 'grid'
@@ -42,7 +45,11 @@ export interface DisplayPrefs {
   group: Grouping
   hidden: readonly Property[]
   layout?: Layout
+  cardShown?: readonly Property[]
+  cardHidden?: readonly Property[]
 }
+
+export const CARD_OPT_IN: readonly Property[] = ['summary', 'topics', 'tags', 'marks']
 
 export function layoutOf(prefs: DisplayPrefs): Layout {
   return prefs.layout === 'grid' ? 'grid' : 'list'
@@ -52,10 +59,11 @@ export const DEFAULT_DISPLAY: DisplayPrefs = { group: 'none', hidden: ['created'
 
 const GROUPINGS: { value: Grouping; label: string }[] = [
   { value: 'none', label: 'No grouping' },
+  { value: 'kind', label: 'Kind' },
   { value: 'status', label: 'Status' },
   { value: 'owner', label: 'Owner' },
   { value: 'agent', label: 'Agent' },
-  { value: 'tags', label: 'Tags' },
+  { value: 'tags', label: 'My labels' },
   { value: 'access', label: 'Access' },
   { value: 'edited', label: 'Last edited' },
 ]
@@ -75,14 +83,31 @@ export function storedDisplay(prefs: DisplayPrefs): DisplayPrefs & { shown: Prop
 
 export function parseDisplay(value: unknown): DisplayPrefs {
   if (!value || typeof value !== 'object') return DEFAULT_DISPLAY
-  const parsed = value as { group?: unknown; hidden?: unknown; layout?: unknown; shown?: unknown }
+  const parsed = value as {
+    group?: unknown
+    hidden?: unknown
+    layout?: unknown
+    shown?: unknown
+    cardShown?: unknown
+    cardHidden?: unknown
+  }
   const group = GROUPINGS.find((g) => g.value === parsed.group)?.value ?? DEFAULT_DISPLAY.group
   const raw = parsed.hidden
   const shown = Array.isArray(parsed.shown) ? parsed.shown : []
   const hidden = Array.isArray(raw)
     ? PROPERTIES.filter((p) => raw.includes(p) || (OPT_IN.includes(p) && !shown.includes(p)))
     : DEFAULT_DISPLAY.hidden
-  return parsed.layout === 'grid' ? { group, hidden, layout: 'grid' } : { group, hidden }
+  const rawCard = Array.isArray(parsed.cardShown) ? parsed.cardShown : []
+  const cardShown = CARD_OPT_IN.filter((p) => rawCard.includes(p))
+  const rawCardHidden = Array.isArray(parsed.cardHidden) ? parsed.cardHidden : []
+  const cardHidden = CARD_OPT_IN.filter((p) => rawCardHidden.includes(p) && !cardShown.includes(p))
+  return {
+    group,
+    hidden,
+    ...(parsed.layout === 'grid' ? { layout: 'grid' as const } : {}),
+    ...(cardShown.length > 0 ? { cardShown } : {}),
+    ...(cardHidden.length > 0 ? { cardHidden } : {}),
+  }
 }
 
 function storageKey(place: string): string {
@@ -143,13 +168,54 @@ export function useDisplay(place: string): [DisplayPrefs, (next: DisplayPrefs) =
   ]
 }
 
-export function shows(prefs: DisplayPrefs, property: Property): boolean {
+export function shows(
+  prefs: DisplayPrefs,
+  property: Property,
+  layout: Layout = 'list',
+  cardTags = false,
+): boolean {
+  if (layout === 'grid' && CARD_OPT_IN.includes(property)) {
+    if ((prefs.cardHidden ?? []).includes(property)) return false
+    if ((prefs.cardShown ?? []).includes(property)) return true
+    return cardTags && property === 'topics'
+  }
   return !prefs.hidden.includes(property)
+}
+
+export function withShown(
+  prefs: DisplayPrefs,
+  shown: readonly string[],
+  layout: Layout,
+  cardTags = false,
+): DisplayPrefs {
+  const card = layout === 'grid'
+  const hidden = PROPERTIES.filter((p) =>
+    card && CARD_OPT_IN.includes(p) ? prefs.hidden.includes(p) : !shown.includes(p),
+  )
+  const cardShown = card
+    ? CARD_OPT_IN.filter(
+        (p) =>
+          shown.includes(p) &&
+          (!(cardTags && p === 'topics') || (prefs.cardShown ?? []).includes(p)),
+      )
+    : (prefs.cardShown ?? []).filter((p) => CARD_OPT_IN.includes(p))
+  const cardHidden = card
+    ? cardTags
+      ? CARD_OPT_IN.filter((p) => p === 'topics' && !shown.includes(p))
+      : (prefs.cardHidden ?? []).filter((p) => CARD_OPT_IN.includes(p) && !shown.includes(p))
+    : (prefs.cardHidden ?? []).filter((p) => CARD_OPT_IN.includes(p))
+  const next: DisplayPrefs = { group: prefs.group, hidden }
+  if (prefs.layout) next.layout = prefs.layout
+  if (cardShown.length > 0) next.cardShown = cardShown
+  if (cardHidden.length > 0) next.cardHidden = cardHidden
+  return next
 }
 
 export function isDefaultDisplay(prefs: DisplayPrefs): boolean {
   return (
     prefs.group === DEFAULT_DISPLAY.group &&
+    (prefs.cardShown ?? []).length === 0 &&
+    (prefs.cardHidden ?? []).length === 0 &&
     prefs.hidden.length === DEFAULT_DISPLAY.hidden.length &&
     prefs.hidden.every((p) => DEFAULT_DISPLAY.hidden.includes(p))
   )
@@ -162,7 +228,17 @@ export interface RowGroup {
 }
 
 const DAY_MS = 86_400_000
-const STATUS_ORDER = ['Draft', 'Final', 'In trash']
+const KIND_ORDER = ['Page', 'App']
+const STATUS_ORDER = [
+  'Draft',
+  'Final',
+  'Running',
+  'Publishing',
+  'Stopped',
+  'Failed',
+  NOT_PUBLISHED,
+  'In trash',
+]
 const ACCESS_ORDER = ['Private', 'Selected', 'Everyone', 'Public link']
 const EDITED_ORDER = ['Today', '1 to 7 days ago', '8 to 30 days ago', 'Over 30 days ago', 'Never']
 const NO_AGENT = '\u0000no-agent'
@@ -171,7 +247,7 @@ const UNKNOWN = '\u0000unknown'
 const LAST = new Set([NO_AGENT, NO_TAGS, UNKNOWN])
 const SENTINEL_LABELS: Record<string, string> = {
   [NO_AGENT]: 'Not made by an agent',
-  [NO_TAGS]: 'No tags',
+  [NO_TAGS]: 'No labels',
   [UNKNOWN]: 'Unknown',
 }
 
@@ -186,12 +262,23 @@ function editedBucket(iso: string | null | undefined, now: Date): string {
   return 'Over 30 days ago'
 }
 
-function keysOf(row: ArtifactRowData, group: Grouping, me: string | null, now: Date): string[] {
+function keysOf(
+  row: ArtifactRowData,
+  group: Grouping,
+  me: string | null,
+  now: Date,
+  readable: boolean,
+): string[] {
   switch (group) {
+    case 'kind':
+      return [kindOf(row)]
     case 'status':
-      return [row.status === 'final' ? 'Final' : row.status === 'trashed' ? 'In trash' : 'Draft']
+      return [
+        statusMark(row)?.label ??
+          (row.app ? (isUnpublished(row.app) ? NOT_PUBLISHED : 'Running') : 'Draft'),
+      ]
     case 'owner':
-      return [ownerName(row, me)]
+      return [ownerName(row, me, readable)]
     case 'agent':
       return [row.created_by_agent_name || NO_AGENT]
     case 'access':
@@ -206,6 +293,7 @@ function keysOf(row: ArtifactRowData, group: Grouping, me: string | null, now: D
 }
 
 function fixedOrder(group: Grouping, first: readonly string[]): readonly string[] {
+  if (group === 'kind') return KIND_ORDER
   if (group === 'status') return STATUS_ORDER
   if (group === 'access') return ACCESS_ORDER
   if (group === 'edited') return EDITED_ORDER
@@ -225,11 +313,12 @@ export function groupRows(
   me: string | null,
   first: readonly string[] = [],
   now = new Date(),
+  readable = false,
 ): RowGroup[] | undefined {
   if (group === 'none') return undefined
   const byKey = new Map<string, ArtifactRowData[]>()
   for (const row of rows)
-    for (const key of keysOf(row, group, me, now)) {
+    for (const key of keysOf(row, group, me, now, readable)) {
       const list = byKey.get(key)
       if (list) list.push(row)
       else byKey.set(key, [row])
@@ -255,6 +344,9 @@ export function ArtifactDisplayMenu({
   layout,
   search,
   compact = false,
+  kinds = false,
+  cards = false,
+  cardTags = false,
   onChange,
   onLayout,
   onPatch,
@@ -263,6 +355,9 @@ export function ArtifactDisplayMenu({
   layout: Layout
   search: FiltersSearch
   compact?: boolean
+  kinds?: boolean
+  cards?: boolean
+  cardTags?: boolean
   onChange: (next: DisplayPrefs) => void
   onLayout: (next: Layout) => void
   onPatch: (next: Partial<FiltersSearch>) => void
@@ -281,7 +376,7 @@ export function ArtifactDisplayMenu({
         },
       }}
       grouping={{
-        items: GROUPINGS,
+        items: kinds ? GROUPINGS : GROUPINGS.filter((g) => g.value !== 'kind'),
         value: prefs.group,
         onChange: (next) => {
           const group = GROUPINGS.find((g) => g.value === next)?.value
@@ -295,12 +390,13 @@ export function ArtifactDisplayMenu({
           label: PROPERTY_LABELS[key],
           hint: PROPERTY_HINTS[key],
         })),
-        shown: PROPERTIES.filter((p) => shows(prefs, p)),
+        shown: PROPERTIES.filter((p) => shows(prefs, p, cards ? layout : 'list', cardTags)),
         onChange: (shown) =>
-          onChange({
-            ...prefs,
-            hidden: PROPERTIES.filter((p) => !shown.includes(p)),
-          }),
+          onChange(
+            cards
+              ? withShown(prefs, shown, layout, cardTags)
+              : { ...prefs, hidden: PROPERTIES.filter((p) => !shown.includes(p)) },
+          ),
       }}
       changed={!isDefaultDisplay(prefs) || sortChanged}
       onReset={() => {
