@@ -600,6 +600,25 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/watches/{watch_id}": ("artifact watch remove", "artifact_watch_remove"),
     "/api/me/artifact-follows": ("artifact follow add", "artifact_follow_add"),
     "/api/me/artifact-follows/{artifact_id}": ("artifact follow remove", "artifact_follow_remove"),
+    "/api/v1/collaborative-sessions": ("collab list", "collaborative_sessions_list"),
+    "/api/v1/collaborative-sessions/{session_id}": ("collab show", "collaborative_session_get"),
+    "/api/v1/collaborative-sessions/{session_id}/invitations": ("collab invite", "collaborative_session_invite"),
+    "/api/v1/collaborative-sessions/{session_id}/invitations/{invitation_id}": (
+        "collab cancel-invitation",
+        "collaborative_session_invitation_cancel",
+    ),
+    "/api/v1/collaborative-sessions/{session_id}/invitations/{invitation_id}/accept": (
+        "collab accept",
+        "collaborative_session_accept",
+    ),
+    "/api/v1/collaborative-sessions/{session_id}/invitations/{invitation_id}/decline": (
+        "collab decline",
+        "collaborative_session_decline",
+    ),
+    "/api/v1/collaborative-sessions/{session_id}/guard-rails/me": (
+        "collab guard-rails",
+        "collaborative_session_guard_rails_get",
+    ),
     "/api/me/artifact-events": ("artifact events", "artifact_events"),
     "/api/me/personal-agent/settings": ("artifact follow settings", "personal_agent_settings"),
     "/api/me/personal-agent": ("personal-agent runs", "personal_agent_status"),

@@ -865,6 +865,42 @@ changes, who can do what and the checklist to follow before enabling it are in
 [`RBAC.md`](RBAC.md#super-admin-mode); the switch row is in
 [`feature-flags.md`](feature-flags.md).
 
+### Collaborative Sessions guard rails
+
+In a Collaborative Session (switch `collaborative_sessions`, see
+[`feature-flags.md`](feature-flags.md)) every use of a member's lent harness
+is decided against that member's guard rails before it runs: allow, refuse,
+or ask the member. These keys choose what decides. Both are in the AI group
+of `/admin/server-config` and are read on every call, so a save applies to
+the next use without a restart. User guide: `app/user_docs/collaborative-sessions.md`.
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| What decides: `llm` (the instance's configured model) or `jev` (a decision model at the URL below); any other value means `llm` | `chat_channels.guard_rail_classifier` | `llm` | `src.chat_channels.config.guard_rail_classifier_engine()` |
+| Base URL of the decision model used with `jev`, `http://` or `https://`; Agnes posts to `<url>/v1/systemone` (a URL that already ends in `/v1/systemone` is used as it is) | `chat_channels.guard_rail_classifier_url` | unset | `src.chat_channels.config.guard_rail_classifier_url()` |
+
+The check fails closed. With `llm` and no model configured, with `jev` and no
+usable URL, or when the model errors, times out (30 seconds) or gives an
+answer that cannot be read, the use is refused with
+`403 guard_rail_classifier_unavailable` and a `reason`: `llm_not_configured`,
+`llm_failed`, `jev_not_configured`, `jev_failed` or `unparseable`.
+
+**Secret.** The decision model's API key, when it needs one, is the vault row
+`guard_rail_classifier_key`, never `instance.yaml` or an environment
+variable. Agnes sends it as `Authorization: Bearer <key>` and reads it on
+every call, so a rotation applies to the next use; a row that no longer
+decrypts (the vault key changed) refuses every use with `jev_failed`. No admin
+page or command writes this row yet: an operator stores it from inside the
+app container, with the key in a file rather than on the command line:
+
+```bash
+docker compose exec -T app python -c "import sys; from src.repositories import system_secrets_repo; system_secrets_repo().upsert('guard_rail_classifier_key', sys.stdin.read().strip())" < guard-rail-key.txt
+```
+
+`python scripts/dev/guard_rail_eval.py`, run in the same container, sends a
+fixed set of cases through the configured engine and reports its answers, so
+a new engine or URL can be checked before members rely on it.
+
 ## Annotated `instance.yaml` examples
 
 The main configuration file lives at `config/instance.yaml`. See

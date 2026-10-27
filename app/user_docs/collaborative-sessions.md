@@ -85,3 +85,7 @@ agnes collab guard-rails <session id> --file rails.md   # replace them
 ```
 
 Read and write in the main session or a member session with `agnes channel messages <thread id>` and `agnes channel post <thread id> "<text>"`. Leave with `agnes channel member remove <session id> <your user id>`. Every command takes `--json`.
+
+## From your AI assistant
+
+An AI assistant connected to Agnes over MCP can do the same for you with these tools: `collaborative_sessions_list`, `collaborative_session_get`, `collaborative_session_promote`, `collaborative_session_invite`, `collaborative_session_accept`, `collaborative_session_decline`, `collaborative_session_invitation_cancel`, `collaborative_session_guard_rails_get`, `collaborative_session_guard_rails_set`, `collaborative_session_questions` and `collaborative_session_answer`. It acts as you, with your access, and it is told to promote a conversation, accept an invitation or answer a guard-rail question only once you have said yes in the conversation.
