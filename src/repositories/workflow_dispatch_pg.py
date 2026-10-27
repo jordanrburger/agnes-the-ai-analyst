@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.repositories.workflow_approvals_pg import consume_in
+from src.repositories.workflow_engine_pg import settle_pending_in
 from src.workflows.errors import (
     ActivationInactive,
     AlreadyCompleted,
@@ -20,7 +22,10 @@ from src.workflows.errors import (
     WorkflowPaused,
     new_id,
 )
+from src.workflows.fence import Fence, assert_fence
 from src.workflows.locks import (
+    chain_gates,
+    chain_problem,
     lock_root,
     root_of_invocation,
     run_chain_ids,
@@ -72,10 +77,12 @@ class WorkflowDispatchPgRepository:
         evidence_digest: str | None = None,
         policy_digest: str | None = None,
         step_run_id: str | None = None,
+        fence: Fence | None = None,
     ) -> tuple[dict[str, Any], bool]:
         max_attempts = _UNKEYED_ATTEMPTS if retry == "once" else _RETRYABLE_ATTEMPTS
         with self._engine.begin() as conn:
             lock_root(conn, root_run_id)
+            assert_fence(conn, fence)
             inserted = conn.execute(
                 sa.text(
                     "INSERT INTO workflow_invocations (id, root_run_id, run_id, invocation_key, step_run_id, "
@@ -130,8 +137,22 @@ class WorkflowDispatchPgRepository:
                 .first()
             )
 
-    def claim_attempt(self, invocation_id: str, *, worker: str, approval_ids: tuple[str, ...] = ()) -> dict[str, Any]:
+    def claim_attempt(
+        self,
+        invocation_id: str,
+        *,
+        worker: str,
+        approval_ids: tuple[str, ...] = (),
+        fence: Fence | None = None,
+        in_claim: Callable[[Any, dict[str, Any]], None] | None = None,
+    ) -> dict[str, Any]:
         attempt_id = new_id("wfp")
+        from src.workflows.authority import claim_precheck
+
+        first = self.get_invocation(invocation_id)
+        if first is None:
+            raise WorkflowError("no such invocation")
+        claim_precheck(first)
         with self._engine.begin() as conn:
             head = (
                 conn.execute(
@@ -144,6 +165,7 @@ class WorkflowDispatchPgRepository:
             if head is None:
                 raise WorkflowError("no such invocation")
             lock_root(conn, head["root_run_id"])
+            assert_fence(conn, fence)
             chain_ids = run_chain_ids(conn, head["run_id"])
             share_chain_workflows(conn, chain_ids)
             inv = (
@@ -153,34 +175,16 @@ class WorkflowDispatchPgRepository:
                 .mappings()
                 .one()
             )
-            gates = (
-                conn.execute(
-                    sa.text(
-                        "SELECT r.id, r.state AS run_state, r.mode, r.authority_epoch AS run_epoch, "
-                        "r.cancel_requested_at, w.authority_epoch AS current_epoch, w.paused_at, "
-                        "a.state AS activation_state, a.authority_epoch AS activation_epoch "
-                        "FROM workflow_runs r JOIN workflows w ON w.artifact_id = r.artifact_id "
-                        "JOIN workflow_activations a ON a.id = r.activation_id "
-                        "WHERE r.id = ANY(CAST(:ids AS VARCHAR[]))"
-                    ),
-                    {"ids": chain_ids},
-                )
-                .mappings()
-                .all()
-            )
+            gates = chain_gates(conn, chain_ids)
             gate = next(g for g in gates if g["id"] == inv["run_id"])
-            if any(g["cancel_requested_at"] is not None or g["run_state"] == "cancelled" for g in gates):
+            problem = chain_problem(gates)
+            if problem == "cancel":
                 raise RunCancelled("the run is being cancelled")
             if gate["run_state"] != "running":
                 raise ActivationInactive(f"the run is {gate['run_state']}, not running")
-            if any(g["paused_at"] is not None for g in gates):
+            if problem == "paused":
                 raise WorkflowPaused("the workflow or one of its parents is paused")
-            if any(
-                g["current_epoch"] != g["run_epoch"]
-                or g["activation_epoch"] != g["run_epoch"]
-                or g["activation_state"] != "active"
-                for g in gates
-            ):
+            if problem == "authority":
                 raise ActivationInactive("the run's authority epoch is no longer current")
             if inv["effect"] == "write" and gate["mode"] == "test":
                 raise DryRunWrite("a test run sends nothing")
@@ -200,6 +204,9 @@ class WorkflowDispatchPgRepository:
             )
             if used >= inv["max_attempts"]:
                 raise AttemptsExhausted("no attempts are left for this invocation")
+            from src.workflows.authority import claim_check
+
+            claim_check(conn, inv)
             approval_link = None
             if inv["approvals_required"]:
                 already = (
@@ -252,6 +259,8 @@ class WorkflowDispatchPgRepository:
                 ),
                 {"id": invocation_id},
             )
+            if in_claim is not None:
+                in_claim(conn, dict(inv))
         attempt = self.get_attempt(attempt_id)
         assert attempt is not None
         return attempt
@@ -264,7 +273,7 @@ class WorkflowDispatchPgRepository:
                 .first()
             )
 
-    def mark_sent(self, attempt_id: str) -> bool:
+    def mark_sent(self, attempt_id: str, *, fence: Fence | None = None) -> bool:
         with self._engine.begin() as conn:
             invocation_id = conn.execute(
                 sa.text("SELECT invocation_id FROM workflow_attempts WHERE id = :id"), {"id": attempt_id}
@@ -272,6 +281,7 @@ class WorkflowDispatchPgRepository:
             if invocation_id is None:
                 return False
             _lock_invocation_path(conn, invocation_id)
+            assert_fence(conn, fence)
             row = conn.execute(
                 sa.text(
                     "UPDATE workflow_attempts SET state = 'sent', sent_at = CURRENT_TIMESTAMP "
@@ -297,6 +307,8 @@ class WorkflowDispatchPgRepository:
         provider_ref: str | None = None,
         response_digest: str | None = None,
         error: str | None = None,
+        fence: Fence | None = None,
+        in_txn: Callable[[Any, dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
         if outcome not in _RESULT_STATES:
             raise WorkflowError(f"unknown outcome {outcome!r}")
@@ -307,6 +319,7 @@ class WorkflowDispatchPgRepository:
             if owner_invocation is None:
                 raise WorkflowError("no such attempt")
             _lock_invocation_path(conn, owner_invocation)
+            assert_fence(conn, fence)
             attempt = (
                 conn.execute(sa.text("SELECT * FROM workflow_attempts WHERE id = :id FOR UPDATE"), {"id": attempt_id})
                 .mappings()
@@ -362,6 +375,8 @@ class WorkflowDispatchPgRepository:
                 ),
                 {"id": attempt["invocation_id"], "state": _RESULT_STATES[outcome]},
             )
+            if in_txn is not None:
+                in_txn(conn, dict(receipt))
         return dict(receipt)
 
     def reconcile(
@@ -405,6 +420,7 @@ class WorkflowDispatchPgRepository:
                 .mappings()
                 .one()
             )
+            settle_pending_in(conn, receipt["invocation_id"], to_state == "reconciled_accepted")
             conn.execute(
                 sa.text(
                     "UPDATE workflow_invocations SET state = :state, updated_at = CURRENT_TIMESTAMP WHERE id = :id"

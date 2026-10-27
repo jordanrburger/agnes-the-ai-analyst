@@ -40,6 +40,18 @@ configuration passes only when TLC finds no error.
 | `AgentStart`, `ModelCall`, `AgentCommit` | 7: a root-budget reservation taken in the admission transaction; an attempt left behind by a crash is charged at its upper bound |
 | `Cancel`, `Handover` | cancel of the run tree; an ownership handover bumps the epoch |
 
+## Actions to engine functions
+
+| Actions | Engine |
+|---|---|
+| `Schedule`, `ChildDone` | `Walk.steps`, `Walk.control_fork` and `Coordinator.nested_step`: decisions and outputs are saved by `finish_step` before the next step is read; the join waits for all branches |
+| `Pick`, `Abandon`, `ExpireDead`, `Stall`, `Crash` | `run_workflow_job`, `Coordinator.tick`, `Coordinator.resolve_orphans`; every write calls `assert_fence` in `src/workflows/fence.py` |
+| `ActStart`, `Authorize` | `Walk.dispatch` and `WorkflowDispatchPgRepository.claim_attempt` |
+| `Send`, `Accept`, `LoseRequest`, `LoseReply`, `RecvReply`, `Timeout`, `DropReply` | `Walk.attempt` and `Walk.record` (send errors are unknown for a write; `record_result` writes the receipt and the step together) |
+| `Approve`, `RejectApproval` | `ApprovalGate.evaluate` and `claim_attempt` |
+| `AgentStart`, `ModelCall`, `AgentCommit` | `Walk.do_executor`, `Coordinator.settle_reservations` |
+| `Cancel`, `Handover` | `Coordinator.finalize_cancel`, `Coordinator.load_info` |
+
 ## Properties
 
 | Property | Meaning |

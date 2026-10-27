@@ -127,6 +127,7 @@ Shared page building blocks (index, detail and form pages, dialogs, facet filter
 
 - Used by:
   - ← `spaWallet` Wallet pages — Page patterns [in-process]
+  - ← `spaWorkflows` Workflow pages — Page patterns [in-process]
   - ← `spaAdminData` Admin pages for data, sources, agents and tokens — Page patterns [in-process]
   - ← `spaAdminStore` Admin pages for the store and marketplaces — Page patterns [in-process]
   - ← `spaImprovement` Improvement page — Page patterns [in-process]
@@ -215,6 +216,17 @@ The /admin/improvement route family where admins and memory curators work the Im
 - Uses:
   - → `apiKnowledgeApi` Corporate memory and knowledge API — Proposals, decisions, retargeting, checks, items, item usage, memory domains and open knowledge questions [HTTPS]
   - → `apiSemanticApi` Semantic layer API — Semantic annotations [HTTPS]
+  - → `spaPatterns` Page patterns — Page patterns [in-process]
+
+##### Workflow pages — `spaWorkflows`
+
+*Component · React*
+
+The /workflows list and the /workflows/{id} page: the saved definition drawn in lanes with a plain description of each step, the readiness check, the definition with its versions and a line comparison, and the settings where the owner activates, pauses and resumes, a person lends or withdraws a consent, and the owner names deputies and hands the workflow over. Behind the agent_workflows switch.
+
+- Uses:
+  - → `apiWorkflows` Workflows API — Workflows, their versions, readiness, activation, consents, deputies and handover [HTTPS]
+  - → `apiArtifacts` Artifacts API — Searches people to name as deputy or new owner [HTTPS]
   - → `spaPatterns` Page patterns — Page patterns [in-process]
 
 ##### Personal pages — `spaPersonal`
@@ -1111,6 +1123,7 @@ Registration, introspection and grants of upstream MCP servers, member access, p
   - → `appState` App state — mcp_sources, tool_registry, tool grants and source status [SQL]
 - Used by:
   - ← `apiAgentAuthority` Agent authority and runs — MCP passthrough and tool policy for agent sessions [in-process]
+  - ← `apiWorkflows` Workflows API — Reads whether a connection is enabled, granted and connected, and probes it before activation [in-process]
   - ← `cliMcp` Stdio MCP server — Passthrough tools and the caller's own source credentials [HTTPS]
   - ← `cliAdminData` Admin commands for data, access and the instance — MCP sources and tool grants [HTTPS]
   - ← `spaAdminData` Admin pages for data, sources, agents and tokens — MCP sources and tool grants [HTTPS]
@@ -1160,6 +1173,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
   - ← `gwArtifactChat` Ask Agnes in artifacts — Checks the reader's role on the artifact [in-process]
   - ← `cliPublish` Publishing commands — Artifacts, design systems and content systems [HTTPS]
   - ← `cliAdminContent` Admin commands for content and observability — Artifacts administration [HTTPS]
+  - ← `spaWorkflows` Workflow pages — Searches people to name as deputy or new owner [HTTPS]
   - ← `spaArtifacts` Artifacts pages — Artifacts, design systems and content systems [HTTPS]
   - ← `spaPersonal` Personal pages — Personal artifact agent status, settings, digests and missed-change reports [HTTPS]
 
@@ -1167,14 +1181,17 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
 
 *Component · FastAPI*
 
-/api/workflows: the declarative workflow language (JSON Schema, bounded expressions, agent, call, human, nested-workflow and dedupe steps joined by do, switch, fork and for), its pure validator, the action contract registry (reviewed outside actions with destination fields, retry class and a schema fingerprint, checked for drift) and the workflow artifact kind: a validated definition and its digest are stored in the same transaction as the Artifact version through ArtifactsService, so saving a version never activates it. Owns the data model for activations, authority epochs, consents, deputies, runs, invocations, approvals, receipts, budget reservations and cross-run event keys. Behind the agent_workflows switch; Postgres-only.
+/api/workflows: the declarative workflow language (JSON Schema, bounded expressions, agent, call, human, nested-workflow and dedupe steps joined by do, switch, fork and for), its pure validator, a BPMN 2.0 importer that turns an uploaded file into a draft and a mapping report without saving, the action contract registry (reviewed outside actions with destination fields, retry class and a schema fingerprint, checked for drift) and the workflow artifact kind: a validated definition and its digest are stored in the same transaction as the Artifact version through ArtifactsService, so saving a version never activates it. Owns the data model for activations, authority epochs, consents, deputies, runs, invocations, approvals, receipts, budget reservations and cross-run event keys. Behind the agent_workflows switch; Postgres-only.
 
 - Uses:
   - → `apiArtifactsService` Artifacts service — Creates the workflow Artifact and its versions; the version row is written in the publish transaction [in-process]
   - → `appState` App state — Workflow definitions, activations, runs, approvals and receipts [SQL]
   - → `apiAccess` Access gates — Artifact level checks: Reader to show, Editor to save a version [in-process]
+  - → `apiNotify` Notifications and operator mirrors — Tells owners, deputies and new owners about consents, deputy actions and handovers [in-process]
+  - → `apiMcpSources` MCP sources — Reads whether a connection is enabled, granted and connected, and probes it before activation [in-process]
 - Used by:
   - ← `apiArtifactsService` Artifacts service — Pauses a trashed workflow and refuses to delete or purge what an activation pins [in-process]
+  - ← `spaWorkflows` Workflow pages — Workflows, their versions, readiness, activation, consents, deputies and handover [HTTPS]
 
 ##### Artifacts reader host — `apiArtifactsReader`
 
@@ -1706,6 +1723,7 @@ publish_notification stores an inbox row and publishes on notify:{user}, which t
   - → `apiConfig` Runtime configuration, switches and secrets — Support intake URL, secret and cutover settings [in-process]
 - Used by:
   - ← `apiDecisions` Company decisions API — Confirmation requests, rejections, retirements, routed and drafted decision requests and their outcomes [in-process]
+  - ← `apiWorkflows` Workflows API — Tells owners, deputies and new owners about consents, deputy actions and handovers [in-process]
   - ← `apiArtifactsService` Artifacts service — Mention and decision notifications [in-process]
   - ← `apiArtifactsSharing` Artifacts sharing — Grantee, access-request and mention notifications [in-process]
   - ← `apiMarketplaceApi` Marketplace and Store API — Review verdict and verification notices to submitters and authors [in-process]
@@ -3471,7 +3489,7 @@ agnes agent (profiles, execution profile, triggers, memories, runs, schedules), 
 
 *Component · Python*
 
-agnes artifact (versions, access requests, decisions, watches), agnes workflow (dsl, validate, list, show, create, update), design-system, content-system and agnes app for hosted data apps. REST clients only; authorization stays on the server.
+agnes artifact (versions, access requests, decisions, watches), agnes workflow (dsl, validate, import-bpmn, list, show, create, update), design-system, content-system and agnes app for hosted data apps. REST clients only; authorization stays on the server.
 
 - Uses:
   - → `apiArtifacts` Artifacts API — Artifacts, design systems and content systems [HTTPS]

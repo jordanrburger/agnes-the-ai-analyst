@@ -1,0 +1,275 @@
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import typer
+
+from cli.client import api_delete, api_get, api_post, api_put
+from cli.commands.workflow import _fail, _resolve, workflow_app
+
+consent_app = typer.Typer(
+    help="Lend your own connection to a workflow, list consents, withdraw one.", no_args_is_help=True
+)
+deputy_app = typer.Typer(help="Name, list and remove a workflow's deputies.", no_args_is_help=True)
+workflow_app.add_typer(consent_app, name="consent", rich_help_panel="People")
+workflow_app.add_typer(deputy_app, name="deputy", rich_help_panel="People")
+
+_WORKFLOW = typer.Argument(
+    ..., metavar="WORKFLOW", callback=_resolve, help="The workflow's artifact id, share id, or link."
+)
+_STATUS_MARK = {"ok": "ok", "red": "RED", "unknown": "UNKNOWN"}
+
+
+def _print(body: Any, as_json: bool) -> bool:
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+    return as_json
+
+
+@workflow_app.command("readiness", rich_help_panel="Read")
+def workflow_readiness(
+    artifact_id: str = _WORKFLOW,
+    version: int | None = typer.Option(
+        None, "--version", min=1, help="The version to check; the active one, else the latest."
+    ),
+    no_probe: bool = typer.Option(False, "--no-probe", help="Skip the live check of the connections."),
+    acknowledge: list[str] = typer.Option(
+        [], "--acknowledge", help="pair_id of a disclosure to acknowledge; repeatable."
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Check whether a workflow can be activated. Costs no model tokens."""
+    params: list[tuple[str, Any]] = [("probe", "false" if no_probe else "true")]
+    if version is not None:
+        params.append(("version", version))
+    params.extend(("acknowledged", item) for item in acknowledge)
+    resp = api_get(f"/api/workflows/{artifact_id}/readiness", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if _print(body, as_json):
+        if not body["ready"]:
+            raise typer.Exit(1)
+        return
+    _echo_readiness(body)
+    if not body["ready"]:
+        raise typer.Exit(1)
+
+
+def _echo_readiness(body: dict[str, Any]) -> None:
+    verdict = "READY" if body["ready"] else "NOT READY"
+    typer.echo(f"{verdict}: v{body['version_number']} {body['digest']} ({body['duration_ms']} ms)")
+    for check in body["checks"]:
+        if check["status"] != "ok":
+            where = f" {check['path']}" if check["path"] else ""
+            typer.echo(f"  {_STATUS_MARK[check['status']]}{where}: {check['message']} [{check['code']}]")
+    for pair in body["disclosure"]["acknowledgements_required"]:
+        typer.echo(f"  acknowledge with --acknowledge {pair['pair_id']}: {pair['text']}")
+
+
+@workflow_app.command("activate", rich_help_panel="Run and own")
+def workflow_activate(
+    artifact_id: str = _WORKFLOW,
+    version: int | None = typer.Option(
+        None, "--version", min=1, help="The version to activate; the latest by default."
+    ),
+    acknowledge: list[str] = typer.Option(
+        [], "--acknowledge", help="pair_id of a disclosure to acknowledge; repeatable."
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Activate a version (owner only). The readiness check has to be green."""
+    payload: dict[str, Any] = {"acknowledged": list(acknowledge)}
+    if version is not None:
+        payload["version"] = version
+    resp = api_post(f"/api/workflows/{artifact_id}/activation", json=payload)
+    if (
+        resp.status_code == 422
+        and isinstance(resp.json().get("detail"), dict)
+        and resp.json()["detail"].get("readiness")
+    ):
+        if _print(resp.json()["detail"]["readiness"], as_json):
+            raise typer.Exit(1)
+        _echo_readiness(resp.json()["detail"]["readiness"])
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if _print(body, as_json):
+        return
+    typer.echo(
+        f"Activated v{body['version_number']} ({body['definition_digest']}), authority epoch {body['authority_epoch']}"
+    )
+
+
+@workflow_app.command("deactivate", rich_help_panel="Run and own")
+def workflow_deactivate(artifact_id: str = _WORKFLOW):
+    """Retire the active activation (owner only)."""
+    resp = api_delete(f"/api/workflows/{artifact_id}/activation")
+    if resp.status_code != 204:
+        _fail(resp)
+    typer.echo("Deactivated.")
+
+
+@workflow_app.command("pause", rich_help_panel="Run and own")
+def workflow_pause(artifact_id: str = _WORKFLOW, as_json: bool = typer.Option(False, "--json")):
+    """Pause a workflow (the owner or an active deputy)."""
+    resp = api_post(f"/api/workflows/{artifact_id}/pause", json={})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if not _print(body, as_json):
+        typer.echo("Paused." if body["changed"] else "It was already paused.")
+
+
+@workflow_app.command("resume", rich_help_panel="Run and own")
+def workflow_resume(artifact_id: str = _WORKFLOW, as_json: bool = typer.Option(False, "--json")):
+    """Resume a paused workflow."""
+    resp = api_post(f"/api/workflows/{artifact_id}/resume", json={})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if not _print(body, as_json):
+        typer.echo("Resumed." if body["changed"] else "It was not paused.")
+
+
+@workflow_app.command("handover", rich_help_panel="Run and own")
+def workflow_handover(
+    artifact_id: str = _WORKFLOW,
+    new_owner: str = typer.Option(..., "--to", help="The new owner's user id."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Hand a workflow to another person (owner only)."""
+    resp = api_post(f"/api/workflows/{artifact_id}/handover", json={"new_owner_user_id": new_owner})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if _print(body, as_json):
+        return
+    typer.echo(f"Handed to {body['new_owner_user_id']}; the workflow is paused.")
+    typer.echo(
+        f"  approvals voided: {body.get('approvals_voided')}, consents lapsed: {body.get('consents_lapsed')}, "
+        f"deputies removed: {body.get('deputies_removed')}"
+    )
+
+
+@consent_app.command("list")
+def consent_list(artifact_id: str = _WORKFLOW, as_json: bool = typer.Option(False, "--json")):
+    """List who lends which connection to a workflow."""
+    resp = api_get(f"/api/workflows/{artifact_id}/consents")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if _print(body, as_json):
+        return
+    for row in body["data"]:
+        state = "live" if row.get("live") else "ended"
+        typer.echo(
+            f"[{row['id']}] {row['person_user_id']} lends {row['connection_ref']} for "
+            f"{', '.join(row['scope'].get('operations') or [])} ({state})"
+        )
+    if not body["data"]:
+        typer.echo("No consents.")
+
+
+@consent_app.command("grant")
+def consent_grant(
+    artifact_id: str = _WORKFLOW,
+    connection: str = typer.Option(..., "--connection", help="The connection's name, as the workflow lists it."),
+    operation: list[str] = typer.Option(..., "--operation", help="An operation you allow; repeatable."),
+    resource: list[str] = typer.Option(
+        [], "--resource", help="Only this destination; repeatable. Omitted: the workflow's own."
+    ),
+    output: list[str] = typer.Option(
+        [], "--output", help="FIELD=VALUE: the only value that may be sent in that field; repeatable."
+    ),
+    expires_at: str | None = typer.Option(None, "--expires-at", help="ISO timestamp when the consent ends."),
+    succession: bool = typer.Option(False, "--succession", help="Keep the consent when the workflow is handed over."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Lend your own connection to a workflow that asks for it."""
+    payload: dict[str, Any] = {
+        "connection": connection,
+        "operations": list(operation),
+        "succession_allowed": succession,
+    }
+    if resource:
+        payload["resources"] = list(resource)
+    if output:
+        outputs: dict[str, list[str]] = {}
+        for item in output:
+            field_name, _, value = item.partition("=")
+            if not field_name or not value:
+                typer.echo(f"--output wants FIELD=VALUE, got {item!r}", err=True)
+                raise typer.Exit(2)
+            outputs.setdefault(field_name, []).append(value)
+        payload["outputs"] = outputs
+    if expires_at:
+        payload["expires_at"] = expires_at
+    resp = api_post(f"/api/workflows/{artifact_id}/consents", json=payload)
+    if resp.status_code != 201:
+        _fail(resp)
+    body = resp.json()
+    if _print(body, as_json):
+        return
+    typer.echo(f"Consent {body['id']} given.")
+    if body.get("reactivation_required"):
+        typer.echo("The workflow's owner has to activate it again before it runs.")
+
+
+@consent_app.command("revoke")
+def consent_revoke(
+    artifact_id: str = _WORKFLOW,
+    consent_id: str = typer.Argument(..., metavar="CONSENT", help="The consent's id."),
+):
+    """Withdraw a consent."""
+    resp = api_delete(f"/api/workflows/{artifact_id}/consents/{consent_id}")
+    if resp.status_code != 204:
+        _fail(resp)
+    typer.echo(f"Consent {consent_id} withdrawn.")
+
+
+@deputy_app.command("list")
+def deputy_list(artifact_id: str = _WORKFLOW, as_json: bool = typer.Option(False, "--json")):
+    """List a workflow's deputies and what they did."""
+    resp = api_get(f"/api/workflows/{artifact_id}/deputies")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if _print(body, as_json):
+        return
+    for row in body["deputies"]:
+        typer.echo(f"{row['deputy_user_id']} until {row['ends_at']}")
+    if not body["deputies"]:
+        typer.echo("No active deputies.")
+    for event in body["events"]:
+        typer.echo(f"  {event['at']} {event['deputy_user_id']}: {event['action']}")
+
+
+@deputy_app.command("add")
+def deputy_add(
+    artifact_id: str = _WORKFLOW,
+    deputy: str = typer.Argument(..., metavar="USER", help="The deputy's user id."),
+    until: str = typer.Option(..., "--until", help="ISO timestamp when the grant ends (at most 366 days ahead)."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Name a deputy until an end date (owner only)."""
+    resp = api_put(f"/api/workflows/{artifact_id}/deputies/{deputy}", json={"ends_at": until})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if not _print(body, as_json):
+        typer.echo(f"{deputy} is a deputy until {body['ends_at']}.")
+
+
+@deputy_app.command("remove")
+def deputy_remove(
+    artifact_id: str = _WORKFLOW,
+    deputy: str = typer.Argument(..., metavar="USER", help="The deputy's user id."),
+):
+    """End a deputy grant (owner only)."""
+    resp = api_delete(f"/api/workflows/{artifact_id}/deputies/{deputy}")
+    if resp.status_code != 204:
+        _fail(resp)
+    typer.echo("Removed.")

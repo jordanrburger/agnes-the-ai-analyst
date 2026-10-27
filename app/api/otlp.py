@@ -25,8 +25,8 @@ router = APIRouter(prefix="/api/otlp/v1", tags=["otlp"])
 
 _MAX_BODY_BYTES = 8 * 1024 * 1024
 _MAX_CONCURRENT = 8
-_SLOT_WAIT_SECONDS = 5.0
-_RETRY_AFTER = "5"
+_SLOT_WAIT_SECONDS = 4.0
+_RETRY_AFTER = "1"
 _PROTOBUF = "application/x-protobuf"
 _slots = asyncio.Semaphore(_MAX_CONCURRENT)
 _TRANSIENT = (OSError, OperationalError, PoolTimeoutError, NoResultFound)

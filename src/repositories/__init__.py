@@ -322,6 +322,7 @@ __all__ = [
     "workflow_approvals_repo",
     "workflow_budget_repo",
     "workflow_events_repo",
+    "workflow_engine_repo",
     "report_action_runs_repo",
     "report_action_dispatches_repo",
     # Session facets (0122_session_facets) — Postgres-only
@@ -1213,6 +1214,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "workflow_events": {
         PG: ("src.repositories.workflow_events_pg", "WorkflowEventsPgRepository"),
+    },
+    "workflow_engine": {
+        PG: ("src.repositories.workflow_engine_pg", "WorkflowEnginePgRepository"),
     },
     "artifact_events": {
         PG: ("src.repositories.artifact_events_pg", "ArtifactEventsPgRepository"),
@@ -2343,6 +2347,10 @@ def workflow_budget_repo() -> Any:
 
 def workflow_events_repo() -> Any:
     return _build("workflow_events")
+
+
+def workflow_engine_repo() -> Any:
+    return _build("workflow_engine")
 
 
 def report_action_runs_repo() -> Any:
