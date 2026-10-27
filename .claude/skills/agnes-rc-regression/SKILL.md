@@ -543,6 +543,16 @@ finding, blocked with the main reasons, n/a) into a reason of
 `$RUN/triage/coverage_final.csv` next to the report. Publish it
 privately (or attach it) and link it from the regression comment.
 
+## 7b. Findings in Linear
+
+Only when the operator asks for it. The findings go to one parent issue (a QA
+epic, labelled `QA` like every earlier one) as self-contained child issues: Urgent for regressions and blockers,
+High for security, Medium for other majors, Low for the rest; duplicates of
+existing issues get a comment with the new evidence instead, and findings with one
+root cause become one issue. The parent and its Urgent and High children are
+filed during the run, the rest after triage, with `scripts/linear_issues.py`.
+Procedure and format: [`references/linear.md`](references/linear.md).
+
 ## 8. Regression comment on the cut PR
 
 Only when the operator asks for it. Post one comment on the release-cut PR (template in `references/report.md`):
