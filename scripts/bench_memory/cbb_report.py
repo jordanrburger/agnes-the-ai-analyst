@@ -68,7 +68,6 @@ DISCLOSURES = (
     ),
     "Annotation scenarios (§9, source gap → annotation) are left out: semantic annotations are slice 1 only (#3839).",
 )
-CONFIRMED_ORIGIN = "explicit_capture"
 
 
 def _load_json(path: Path, default: Any) -> Any:
@@ -76,7 +75,8 @@ def _load_json(path: Path, default: Any) -> Any:
 
 
 def _stated(state: Any) -> list[dict[str, Any]]:
-    from src.repositories.improvement_proposals_pg import normalise_statement
+    from src.repositories.improvement_proposals_pg import STATUS_APPLIED, normalise_statement
+    from src.repositories.memory_signals_pg import ORIGIN_EXPLICIT_CAPTURE
 
     rows = []
     for conversation, stated in sorted((state.stated or {}).items()):
@@ -87,12 +87,12 @@ def _stated(state: Any) -> list[dict[str, Any]]:
                 {
                     **row,
                     "conversation": conversation,
-                    "confirmed_by_author": row.get("origin") == CONFIRMED_ORIGIN
+                    "confirmed_by_author": row.get("origin") == ORIGIN_EXPLICIT_CAPTURE
                     and row.get("confirmed_by_user") is True
                     and row.get("signal_user_id") == row["author_user_id"],
                     "word_for_word": word_for_word,
                     "owner_resolved": row.get("proposal_action") == "resolve_conflict"
-                    and row.get("proposal_status") == "applied"
+                    and row.get("proposal_status") == STATUS_APPLIED
                     and row.get("decided_by") == row["author_user_id"],
                 }
             )

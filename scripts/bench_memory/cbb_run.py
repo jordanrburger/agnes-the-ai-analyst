@@ -135,14 +135,15 @@ def _upload_all(driver: Any, uploads: tuple[Upload, ...], people: dict) -> None:
         driver.upload(people[conversation.author], conversation.id, conversation.path)
 
 
-def _state_all(driver: Any, uploads: tuple[Upload, ...], people: dict, state: RunState) -> None:
+def _state_all(driver: Any, uploads: tuple[Upload, ...], people: dict, state: RunState, save: Any) -> None:
     from src.repositories.memory_signals_pg import NOTE_THREAD_PREFIX
 
     for upload in uploads:
-        if not upload.statements or upload.conversation.id in state.stated:
-            continue
-        rows = []
+        rows = state.stated.setdefault(upload.conversation.id, []) if upload.statements else []
+        done = {(row["lesson"], row["channel"]) for row in rows}
         for statement in upload.statements:
+            if (statement.lesson_id, statement.channel) in done:
+                continue
             person = people[statement.author]
             note = driver.state_note(person, statement.text)
             rows.append(
@@ -158,7 +159,7 @@ def _state_all(driver: Any, uploads: tuple[Upload, ...], people: dict, state: Ru
                     "thread_id": f"{NOTE_THREAD_PREFIX}{note['id']}",
                 }
             )
-        state.stated[upload.conversation.id] = rows
+            save()
 
 
 def stated_threads(state: RunState) -> dict[str, str]:
@@ -254,8 +255,7 @@ def ingest_epoch(ctx: Context, name: str, uploads: tuple[Upload, ...], *, seed_p
     before = ctx.driver.instance_cost()
     try:
         _upload_all(ctx.driver, uploads, ctx.people)
-        _state_all(ctx.driver, uploads, ctx.people, ctx.state)
-        ctx.save()
+        _state_all(ctx.driver, uploads, ctx.people, ctx.state, ctx.save)
         ctx.state.improve_runs.append({"epoch": name, "session_analysis": ctx.driver.drain_session_analysis()})
         _check_threads(ctx.driver, uploads, ctx.state)
         _improve(ctx.driver, ctx.state, name)

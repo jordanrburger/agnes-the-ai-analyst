@@ -211,7 +211,10 @@ class Driver:
         from src.repositories.memory_signals_pg import EXPLICIT_SIGNAL_KIND
 
         body = self.call("GET", "/api/memory/signals", params={"limit": SIGNAL_PAGE, "kind": EXPLICIT_SIGNAL_KIND})
-        return next((row for row in body["signals"] if row["id"] == signal_id), None)
+        found = next((row for row in body["signals"] if row["id"] == signal_id), None)
+        if found is None and len(body["signals"]) >= SIGNAL_PAGE:
+            raise IngestFailed(f"signal {signal_id} is not on the first {SIGNAL_PAGE} {EXPLICIT_SIGNAL_KIND} signals")
+        return found
 
     def drain_session_analysis(self, *, busy_wait_s: float = 10.0, max_calls: int = 200) -> list[dict]:
         batches: list[dict] = []
