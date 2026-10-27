@@ -17,7 +17,7 @@ import {
 import { SectionCard } from '../../patterns/SectionCard'
 import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
-import { isForbidden, workflowError } from './errors'
+import { isForbidden, isNothingToSettle, workflowError } from './errors'
 import { ALL_OF, RUNS_KEY, RUN_KEY } from './keys'
 import {
   attemptWord,
@@ -322,9 +322,11 @@ export function RunDetail({
         <StateView
           state={isForbidden(query.error) ? 'blocked' : 'failed'}
           message={
-            isForbidden(query.error)
-              ? 'Only an Editor of this workflow, or the person who started the run, can open it.'
-              : workflowError(query.error)
+            isNothingToSettle(query.error)
+              ? 'Nothing here needs your answer any more.'
+              : isForbidden(query.error)
+                ? 'Only an Editor of this workflow, or the person who started the run, can open it.'
+                : workflowError(query.error)
           }
         />
       </div>
@@ -336,7 +338,7 @@ export function RunDetail({
   const settleDialog = (
     <ConfirmAction
       open={settling !== null}
-      title={settling?.outcome === 'accepted' ? 'Carry on, it was sent?' : 'Mark as not sent?'}
+      title={settling?.outcome === 'accepted' ? 'Confirm it was sent?' : 'Mark as not sent?'}
       body={
         settling?.outcome === 'accepted'
           ? "The run carries on as if the send had worked. Nothing is sent again. This can't be changed afterwards."
@@ -360,7 +362,7 @@ export function RunDetail({
     setSettling({ invocation, outcome })
   }
 
-  if ((detail as { reduced?: boolean }).reduced) {
+  if (detail.reduced) {
     const waiting = detail.invocations as unknown as RunInvocation[]
     return (
       <div className="tw:flex tw:flex-col tw:gap-4">
@@ -370,6 +372,9 @@ export function RunDetail({
           title="Waiting for your answer"
           description="You can settle these actions. Nothing else of the run is shown to you."
         >
+          {waiting.length === 0 && (
+            <StateView state="empty" message="Nothing is waiting for you. The run carries on." />
+          )}
           {waiting.map((invocation) => (
             <div key={invocation.id} className="tw:flex tw:flex-col tw:gap-3">
               <SettleUnknown

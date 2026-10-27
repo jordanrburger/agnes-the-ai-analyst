@@ -221,8 +221,26 @@ def inspect_run(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, Any
     except RunRefused:
         reduced = _settle_view(user, caller_user_id, run)
         if reduced is None:
+            if _was_settler(user, caller_user_id, run):
+                raise RunRefused("nothing_to_settle", "Nothing here needs your answer any more.", 403) from None
             raise
         return reduced
+
+
+def _was_settler(user: Any, caller_user_id: str, run: dict[str, Any]) -> bool:
+    from app.artifacts.access import PRINCIPAL_TYPES
+    from src.repositories import workflow_engine_repo
+    from src.workflows.reconcile import role_for
+
+    if isinstance(user, PRINCIPAL_TYPES):
+        return False
+    engine = workflow_engine_repo()
+    artifacts = {r["id"]: r["artifact_id"] for r in engine.tree(run["root_run_id"])}
+    return any(
+        role_for(caller_user_id, artifacts[i["run_id"]], i) is not None
+        for i in engine.invocations_for_root(run["root_run_id"])
+        if i["state"] != "planned"
+    )
 
 
 def _settle_view(user: Any, caller_user_id: str, run: dict[str, Any]) -> dict[str, Any] | None:

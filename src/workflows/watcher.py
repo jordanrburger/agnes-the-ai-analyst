@@ -452,7 +452,7 @@ def _deliver(
     budget = (INBOX_BODY_MAX - (PER_NOTICE - 1)) // PER_NOTICE
     sent = 0
     for item in live:
-        for lender in _lenders(item, set(by_person)):
+        for lender in _lenders(item, set(_recipients(str(item["artifact_id"]), owner, now))):
             link = f"/workflows/{item['artifact_id']}?tab=runs&run={item['run_id']}"
             key = f"workflow-watch:{batch_key}:{lender}:lender:{item['run_id']}:{item['generation']}"
             body = f"{_clip(item['title'], 60)} sent something through your connection and its result is not known. Check it, then say whether it was sent."

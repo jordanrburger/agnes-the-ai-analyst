@@ -482,3 +482,56 @@ def test_the_lender_gets_a_minimal_notice_with_the_reduced_view_link_and_nobody_
     assert inbox(STRANGER) == [] and inbox(DEPUTY) == []
     again = watcher._deliver(OWNER, "b1", [item], {}, [], datetime.now(UTC))
     assert again == 2 and len(inbox(LENDER)) == 1
+
+
+def test_a_lender_who_is_a_deputy_elsewhere_in_the_batch_still_gets_the_notice_for_their_own_send(svc, pg_engine):
+    from datetime import UTC, datetime
+
+    from src.workflows import watcher
+
+    artifact_id, root, notify, _, _ = _unknown(svc)
+    _lend(notify, artifact_id)
+    other_artifact, _ = _save(svc, BASIC)
+    operators.set_deputy(
+        owner_user_id=OWNER,
+        artifact_id=other_artifact["artifact_id"],
+        deputy_user_id=LENDER,
+        ends_at=datetime.now(UTC) + timedelta(days=3),
+    )
+    base = {"paused_reason": None, "error": "x", "generation": 1, "title": "Engine demo"}
+    items = [
+        {
+            **base,
+            "outcome": "failed",
+            "run_id": "other-run",
+            "artifact_id": other_artifact["artifact_id"],
+            "run_state": "failed",
+        },
+        {
+            **base,
+            "outcome": "outcome_unknown",
+            "run_id": root,
+            "artifact_id": artifact_id,
+            "run_state": "outcome_unknown",
+        },
+    ]
+    watcher._deliver(OWNER, "b2", items, {}, [], datetime.now(UTC))
+    with pg_engine.connect() as conn:
+        titles = sorted(
+            conn.execute(
+                sa.text("SELECT title FROM notifications WHERE user_id = :u AND kind = 'workflow_watch'"),
+                {"u": LENDER},
+            ).scalars()
+        )
+    assert titles == ["A workflow needs a look", "An action needs your answer"]
+
+
+def test_a_lender_reopening_a_settled_run_is_told_nothing_is_left_to_answer(svc, api):
+    client, tokens = api
+    artifact_id, root, notify, _, _ = _unknown(svc)
+    _lend(notify, artifact_id)
+    assert client.post(_path(notify), json={"outcome": "accepted"}, headers=tokens[LENDER]).status_code == 200
+    again = client.get(f"/api/workflow-runs/{root}", headers=tokens[LENDER])
+    assert (again.status_code, again.json()["detail"]["error"]) == (403, "nothing_to_settle")
+    stranger = client.get(f"/api/workflow-runs/{root}", headers=tokens[STRANGER])
+    assert stranger.json()["detail"]["error"] != "nothing_to_settle"

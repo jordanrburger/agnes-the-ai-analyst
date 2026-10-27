@@ -215,7 +215,8 @@ repositories already enforce.
    through `POST /api/workflow-runs/{run}/invocations/{invocation}/reconcile`: the workflow's owner, an active
    deputy (re-checked in the reconcile transaction) or, for a write made with a lent connection, the lender. Under the
    root-run lock the unknown receipt moves once; the same answer again reports `already_decided`, the opposite one is
-   refused, and the run is woken.
+   refused, and the run is woken. A lender whose consent was revoked later may still settle their own unknown send: it
+   left from their account, and revoking stops only future sends.
 7. **Budget.** One reservation row per model call, approver or child, under the
    root-run lock: a reservation is refused when settled amounts plus
    outstanding reservations plus the new upper bound would pass the root run's
