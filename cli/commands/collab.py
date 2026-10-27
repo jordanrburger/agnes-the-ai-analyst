@@ -199,7 +199,7 @@ def _promoted(body: dict) -> str:
     allowed = " (now allowed in channels)" if body.get("agent_allowed_in_channels") else ""
     lines.append(f"Agent: {agent.get('name') or agent.get('slug') or agent.get('id')}{allowed}")
     imported = body.get("imported_messages")
-    count = f", starting with {imported} message(s) of the conversation" if imported is not None else ""
+    count = f", starting with {imported} imported message(s)" if imported else ""
     lines.append(f"Main session: {body.get('main_thread_id')}{count}")
     invited = [_who(inv) for inv in body.get("invitations") or [] if inv.get("status") == "pending"]
     if invited:
@@ -207,9 +207,35 @@ def _promoted(body: dict) -> str:
     return "\n".join(lines)
 
 
+def _local_session(session: str, *, as_json: bool) -> Any:
+    from cli.lib.private_list import is_private
+    from cli.lib.session_promote import SessionNotFound, read_session
+    from cli.lib.workspace_resolve import resolve_data_workspace
+
+    try:
+        local = read_session(session)
+    except SessionNotFound as exc:
+        _typed_error(exc.code, str(exc), as_json=as_json)
+    workspace = resolve_data_workspace() or Path.cwd().resolve()
+    if is_private(workspace, local.session_id):
+        _typed_error(
+            "session_private",
+            f"Session {local.session_id} is marked private (`agnes mark-private`); it is not shared.",
+            as_json=as_json,
+        )
+    if not as_json:
+        typer.echo(f"Read {len(local.messages)} message(s) of {local.tool} session {local.session_id}.", err=True)
+    return local
+
+
 @collab_app.command("promote", rich_help_panel=_SECTION_SESSIONS)
 def collab_promote(
-    conversation: str = typer.Option(..., "--conversation", help="Id of your conversation to promote"),
+    conversation: str | None = typer.Option(None, "--conversation", help="Id of your Agnes conversation to promote"),
+    session: str | None = typer.Option(
+        None,
+        "--session",
+        help="A Claude Code or Codex session to promote: its id, or 'current' for the session this command runs in",
+    ),
     title: str = typer.Option(..., "--title", help="Title of the session"),
     goal: str | None = typer.Option(None, "--goal", help="What the session is for (default: the title)"),
     invite: list[str] | None = typer.Option(
@@ -228,16 +254,23 @@ def collab_promote(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Promote one of your conversations into a Collaborative Session.
+    """Promote an Agnes conversation, or a Claude Code or Codex session, into a Collaborative Session.
 
-    The conversation stays as it is; the session's main session starts with its messages. You become the owner and
-    lend your whole harness under your own guard rails (give exactly one of --guard-rails and --guard-rails-file),
-    and every person in --invite gets an invitation. --consent is required.
+    Give --conversation for an Agnes conversation or --session for a Claude Code or Codex session on this machine
+    (`--session current` inside one); with neither the main session starts empty. The source stays as it is; the
+    main session starts with its user and assistant messages (tool calls and their output are left out, secrets
+    are redacted). You become the owner and lend your whole harness under your own guard rails (give exactly one
+    of --guard-rails and --guard-rails-file), and every person in --invite gets an invitation. --consent is
+    required.
     """
+    if conversation and session:
+        _typed_error("promote_source_ambiguous", "Give --conversation or --session, not both.", as_json=as_json)
     rails = _guard_rails_input(guard_rails, guard_rails_file, required=True, as_json=as_json)
     _require_consent(consent, "see `agnes collab show` for the consent text", as_json=as_json)
+    local = _local_session(session, as_json=as_json) if session else None
     payload: dict[str, Any] = {
         "conversation_id": conversation,
+        "session": local.payload() if local else None,
         "title": title,
         "goal": goal,
         "invitees": invite or [],

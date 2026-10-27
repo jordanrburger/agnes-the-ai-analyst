@@ -154,8 +154,22 @@ class SessionListOut(BaseModel):
     invitations: list[MyInvitationOut]
 
 
+class SessionMessageIn(BaseModel):
+    role: Literal["user", "assistant"]
+    text: str = Field(min_length=1, max_length=cs.IMPORTED_MESSAGE_MAX_CHARS)
+
+
+class ExternalSessionIn(BaseModel):
+    """A Claude Code or Codex session to start the main session from: the tool, its session id and its user and assistant messages in order."""
+
+    tool: Literal["claude_code", "codex"]
+    session_id: str = Field(min_length=1, max_length=150, pattern=r"^[A-Za-z0-9_\-]+$")
+    messages: list[SessionMessageIn] = Field(min_length=1, max_length=cs.IMPORTED_MESSAGES_MAX)
+
+
 class CreateBody(BaseModel):
-    conversation_id: str = Field(min_length=1, max_length=200)
+    conversation_id: str | None = Field(default=None, min_length=1, max_length=200)
+    session: ExternalSessionIn | None = None
     title: str = Field(min_length=1, max_length=400)
     goal: str | None = Field(default=None, max_length=cs.GOAL_MAX_CHARS)
     invitees: list[str] = Field(default_factory=list, max_length=cs.INVITEES_MAX)
@@ -261,7 +275,7 @@ def _require_open(channel: dict) -> None:
 
 @router.post("/collaborative-sessions", response_model=SessionOut, status_code=201)
 def create_collaborative_session(body: CreateBody, user: dict = Depends(_person)) -> dict:
-    """Promote one of the caller's conversations into a Collaborative Session: a contributed channel of kind `collaborative_session` whose main session starts with the conversation's transcript (each imported message carries `imported_from_conversation_id`), with the caller as owner lending their whole harness under their own `guard_rails` (required, Markdown, no secrets), their member session, and one pending invitation per invitee (emails or user ids, at most 20, each notified in their inbox and by Slack or Telegram where linked). The agent is the conversation's agent when the caller may run it and its owner allows channels, else the caller's default agent, which is allowed in channels on the spot (`agent_allowed_in_channels`). `goal` defaults to the title; `artifact_id` must be one the conversation wrote. `consent` must be true. The conversation stays as it is. `404 conversation_not_found`, `409 conversation_not_promotable` (a co-session, a channel seat or an agent's conversation, with `reason`), `409 conversation_already_promoted` with `collaborative_session_id`, `409 collaborative_session_agent_unavailable`, `422 guard_rails_required|guard_rails_too_long|guard_rails_contains_secret`, `422 contribution_consent_required`, `422 invitee_not_found|invitee_lacks_chat|invitee_is_you|too_many_invitees` naming the `invitee`, `422 artifact_not_in_conversation`."""
+    """Promote one of the caller's conversations, or a Claude Code or Codex session (`session`: its tool, session id and user and assistant messages; `source_conversation_id` becomes `<tool>:<session id>`), into a Collaborative Session; with neither, the main session starts empty. Giving both is `422 promote_source_ambiguous`. A Collaborative Session is a contributed channel of kind `collaborative_session` whose main session starts with the conversation's transcript (each imported message carries `imported_from_conversation_id`), with the caller as owner lending their whole harness under their own `guard_rails` (required, Markdown, no secrets), their member session, and one pending invitation per invitee (emails or user ids, at most 20, each notified in their inbox and by Slack or Telegram where linked). The agent is the conversation's agent when the caller may run it and its owner allows channels, else the caller's default agent, which is allowed in channels on the spot (`agent_allowed_in_channels`). `goal` defaults to the title; `artifact_id` must be one the conversation wrote. `consent` must be true. The conversation stays as it is. `404 conversation_not_found`, `409 conversation_not_promotable` (a co-session, a channel seat or an agent's conversation, with `reason`), `409 conversation_already_promoted` with `collaborative_session_id`, `409 collaborative_session_agent_unavailable`, `422 guard_rails_required|guard_rails_too_long|guard_rails_contains_secret`, `422 contribution_consent_required`, `422 invitee_not_found|invitee_lacks_chat|invitee_is_you|too_many_invitees` naming the `invitee`, `422 artifact_not_in_conversation`."""
     try:
         result = cs.promote(
             user,
@@ -273,6 +287,7 @@ def create_collaborative_session(body: CreateBody, user: dict = Depends(_person)
             guard_rails=body.guard_rails,
             artifact_id=body.artifact_id,
             consent=body.consent,
+            session=body.session.model_dump() if body.session else None,
         )
     except cs.CollaborativeError as exc:
         raise _from(exc) from exc
@@ -283,6 +298,7 @@ def create_collaborative_session(body: CreateBody, user: dict = Depends(_person)
         channel["id"],
         {
             "conversation_id": body.conversation_id,
+            "source": channel.get("source_conversation_id"),
             "agent_id": channel["agent_id"],
             "imported_messages": result["imported"],
             "invitations": len(result["invitations"]),

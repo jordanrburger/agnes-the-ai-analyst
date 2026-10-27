@@ -13,6 +13,9 @@ GUARD_RAILS_MAX_CHARS = 10_000
 INVITEES_MAX = 20
 INVITE_MESSAGE_MAX_CHARS = 2000
 GOAL_MAX_CHARS = 2000
+IMPORTED_MESSAGE_MAX_CHARS = 20_000
+IMPORTED_MESSAGES_MAX = 2000
+SESSION_TOOLS = ("claude_code", "codex")
 NOTE_MEMBER_JOINED = "member_joined"
 SYSTEM_THREADS_MAX = 2**31 - 1
 PAGE = 500
@@ -116,6 +119,39 @@ def _not_promotable(conversation: Any) -> str | None:
     if getattr(conversation, "ephemeral", False):
         return "ephemeral"
     return None
+
+
+def _promotable_conversation(conversation_id: str, user: dict) -> Any:
+    from src.repositories import chat_session_repo
+
+    conversation = chat_session_repo().get_session(conversation_id)
+    if conversation is None or str(conversation.user_email or "").lower() != str(user.get("email") or "").lower():
+        raise CollaborativeError(404, "conversation_not_found")
+    reason = _not_promotable(conversation)
+    if reason:
+        raise CollaborativeError(409, "conversation_not_promotable", reason=reason)
+    return conversation
+
+
+def _session_source(session: dict | None) -> str | None:
+    if not session:
+        return None
+    tool = str(session.get("tool") or "")
+    session_id = str(session.get("session_id") or "").strip()
+    if tool not in SESSION_TOOLS or not session_id:
+        raise CollaborativeError(422, "session_invalid")
+    return f"{tool}:{session_id}"
+
+
+def _session_messages(session: dict | None) -> list[Any]:
+    from types import SimpleNamespace
+
+    if not session:
+        return []
+    return [
+        SimpleNamespace(role=m.get("role"), content=str(m.get("text") or "")[:IMPORTED_MESSAGE_MAX_CHARS])
+        for m in (session.get("messages") or [])[:IMPORTED_MESSAGES_MAX]
+    ]
 
 
 def _conversation_messages(conversation_id: str) -> list[Any]:
@@ -415,7 +451,7 @@ def invite(channel: dict, inviter: dict, people: list[dict], message: str | None
 def promote(
     user: dict,
     *,
-    conversation_id: str,
+    conversation_id: str | None,
     title: str,
     goal: str | None,
     invitees: list[str],
@@ -423,34 +459,33 @@ def promote(
     guard_rails: str,
     artifact_id: str | None,
     consent: bool,
+    session: dict | None = None,
 ) -> dict:
-    from src.repositories import chat_session_repo
     from src.repositories.chat_channel_contributions_pg import MODE_CONTRIBUTED
     from src.repositories.collaborative_sessions_pg import KIND_COLLABORATIVE
 
     if not consent:
         raise CollaborativeError(422, "contribution_consent_required")
-    conversation = chat_session_repo().get_session(conversation_id)
-    if conversation is None or str(conversation.user_email or "").lower() != str(user.get("email") or "").lower():
-        raise CollaborativeError(404, "conversation_not_found")
-    reason = _not_promotable(conversation)
-    if reason:
-        raise CollaborativeError(409, "conversation_not_promotable", reason=reason)
-    existing = _repo().get_by_conversation(conversation_id)
-    if existing is not None:
-        raise CollaborativeError(409, "conversation_already_promoted", collaborative_session_id=existing["id"])
+    if conversation_id and session:
+        raise CollaborativeError(422, "promote_source_ambiguous")
+    conversation = _promotable_conversation(conversation_id, user) if conversation_id else None
+    source = conversation_id or _session_source(session)
+    if source:
+        existing = _repo().get_by_conversation(source)
+        if existing is not None:
+            raise CollaborativeError(409, "conversation_already_promoted", collaborative_session_id=existing["id"])
     rails = clean_guard_rails(guard_rails)
     name = channel_config.normalize_name(title)
     if not name:
         raise CollaborativeError(422, "title_required")
     goal_text = _clean_line(goal, GOAL_MAX_CHARS) or name
     people = resolve_invitees(invitees, caller=user)
-    messages = _conversation_messages(conversation_id)
+    messages = _conversation_messages(conversation_id) if conversation_id else _session_messages(session)
     artifact = (artifact_id or "").strip() or None
     if artifact:
         from app.chat.artifact_state_notes import chat_artifact_ids
 
-        if artifact not in chat_artifact_ids(messages, engine=_engine_tools()):
+        if conversation is None or artifact not in chat_artifact_ids(messages, engine=_engine_tools()):
             raise CollaborativeError(422, "artifact_not_in_conversation", artifact_id=artifact)
     agent, allowed = _session_agent(conversation, user)
     channels = _channels()
@@ -462,7 +497,7 @@ def promote(
         scope_items=[],
         context_mode=MODE_CONTRIBUTED,
         kind=KIND_COLLABORATIVE,
-        source_conversation_id=conversation_id,
+        source_conversation_id=source,
         artifact_id=artifact,
     )
     main = channels.create_thread(
@@ -473,7 +508,7 @@ def promote(
     )
     channels.set_main_thread(channel["id"], main["id"])
     imported = channels.import_messages(
-        main["id"], _import_rows(messages, owner_id=user["id"], agent_id=agent["id"]), conversation_id=conversation_id
+        main["id"], _import_rows(messages, owner_id=user["id"], agent_id=agent["id"]), conversation_id=source or ""
     )
     _repo().put_member_guard_rails(channel["id"], user["id"], rails)
     lend_harness(channel, user)
