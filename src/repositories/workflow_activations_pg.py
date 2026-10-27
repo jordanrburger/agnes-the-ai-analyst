@@ -65,6 +65,16 @@ class WorkflowActivationsPgRepository:
                 raise NotEligible("only the workflow's owner activates it")
             if int(workflow["authority_epoch"]) != expected_epoch:
                 raise EpochMismatch("the authority epoch moved since the readiness check")
+            for pinned in (pins or {}).get("consents") or []:
+                still = conn.execute(
+                    sa.text(
+                        "SELECT 1 FROM workflow_consents WHERE id = :id AND revoked_at IS NULL "
+                        "AND (expires_at IS NULL OR expires_at > clock_timestamp())"
+                    ),
+                    {"id": pinned["consent_id"]},
+                ).first()
+                if still is None:
+                    raise ActivationConflict("a consent this activation depends on has ended")
             version = (
                 conn.execute(
                     sa.text("SELECT digest FROM workflow_versions WHERE artifact_id = :id AND version_number = :n"),
@@ -144,7 +154,7 @@ class WorkflowActivationsPgRepository:
             ).mappings()
             return [dict(r) for r in rows]
 
-    def retire(self, activation_id: str) -> bool:
+    def retire(self, activation_id: str, by_owner: str | None = None) -> bool:
         with self._engine.begin() as conn:
             artifact_id = conn.execute(
                 sa.text("SELECT artifact_id FROM workflow_activations WHERE id = :id"), {"id": activation_id}
@@ -155,6 +165,12 @@ class WorkflowActivationsPgRepository:
             conn.execute(
                 sa.text("SELECT 1 FROM workflows WHERE artifact_id = :id FOR UPDATE"), {"id": artifact_id}
             ).all()
+            if by_owner is not None:
+                owner = conn.execute(
+                    sa.text("SELECT owner_user_id FROM workflows WHERE artifact_id = :id"), {"id": artifact_id}
+                ).scalar()
+                if owner != by_owner:
+                    raise NotEligible("only the workflow's owner can do this")
             result = conn.execute(
                 sa.text(
                     "UPDATE workflow_activations SET state = 'retired', retired_at = CURRENT_TIMESTAMP "

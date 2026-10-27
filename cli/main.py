@@ -102,6 +102,7 @@ from cli.commands.agent import agent_app
 from cli.commands.artifact import artifact_app
 from cli.commands.workflow import workflow_app
 from cli.commands import workflow_runs as _workflow_runs  # noqa: F401
+from cli.commands import workflow_authority as _workflow_authority  # noqa: F401
 from cli.commands.attachment import attachment_app
 from cli.commands.auth import auth_app
 from cli.commands.catalog import catalog_app

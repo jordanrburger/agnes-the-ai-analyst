@@ -246,9 +246,9 @@ class WorkflowApprovalsPgRepository:
             conn.execute(
                 sa.text(
                     "SELECT 1 FROM workflow_deputies d JOIN workflow_runs r ON r.artifact_id = d.artifact_id "
-                    "WHERE r.id = :root AND d.deputy_user_id = :user AND d.ends_at > :now"
+                    "WHERE r.id = :root AND d.deputy_user_id = :user AND d.ends_at > clock_timestamp()"
                 ),
-                {"root": approval["root_run_id"], "user": user_id, "now": now},
+                {"root": approval["root_run_id"], "user": user_id},
             ).first()
         )
 

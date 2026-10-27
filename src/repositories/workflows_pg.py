@@ -162,8 +162,18 @@ class WorkflowsPgRepository:
         with self._engine.begin() as conn:
             return self.pause_in(conn, artifact_id, reason)
 
-    def handover_in(self, conn: Connection, artifact_id: str, new_owner_user_id: str) -> bool:
+    def handover_in(
+        self, conn: Connection, artifact_id: str, new_owner_user_id: str, expected_owner: str | None = None
+    ) -> bool:
         lock_workflow(conn, artifact_id)
+        if expected_owner is not None:
+            current = conn.execute(
+                sa.text("SELECT owner_user_id FROM workflows WHERE artifact_id = :id"), {"id": artifact_id}
+            ).scalar()
+            if current != expected_owner:
+                from src.workflows.errors import NotEligible
+
+                raise NotEligible("only the workflow's owner hands it over")
         result = conn.execute(
             sa.text(
                 "UPDATE workflows SET owner_user_id = :owner, authority_epoch = authority_epoch + 1, "
