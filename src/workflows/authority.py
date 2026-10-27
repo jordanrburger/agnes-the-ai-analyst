@@ -352,14 +352,6 @@ def claim_precheck(inv: Any) -> None:
         raise AuthorityRevoked("the run's activation is gone")
     subject, _pin = _permitted(activation["pins"] or {}, contract, workflow["owner_user_id"])
     if contract.credential_source == "owner_service":
-        if contract.name == "artifact.update":
-            for step, name, _input in view.call_steps(version["definition"]):
-                if name != "artifact.update":
-                    continue
-                for artifact in view.step_destinations(version["definition"], step, name) or ():
-                    access = rights.artifact_rights(workflow["owner_user_id"], artifact, "manage")
-                    if not access.ok:
-                        raise AuthorityRevoked(access.message)
         return
     source_id = _pinned_source(activation, contract.provider)
     if source_id is None:
@@ -381,9 +373,11 @@ def claim_check(conn: Any, inv: Any) -> None:
     head = (
         conn.execute(
             text(
-                "SELECT w.owner_user_id, a.pins, a.execution_snapshot FROM workflow_runs r "
+                "SELECT w.owner_user_id, a.pins, a.execution_snapshot, v.definition FROM workflow_runs r "
                 "JOIN workflows w ON w.artifact_id = r.artifact_id "
-                "JOIN workflow_activations a ON a.id = r.activation_id WHERE r.id = :run"
+                "JOIN workflow_activations a ON a.id = r.activation_id "
+                "JOIN workflow_versions v ON v.artifact_id = a.artifact_id AND v.version_number = a.version_number "
+                "WHERE r.id = :run"
             ),
             {"run": inv["run_id"]},
         )
@@ -401,9 +395,10 @@ def claim_check(conn: Any, inv: Any) -> None:
         subject = permitted
     if subject != permitted:
         raise AuthorityRevoked("the invocation names a credential subject the activation does not allow")
-    active = conn.execute(text("SELECT active FROM users WHERE id = :u"), {"u": subject}).scalar()
-    if active is False or active is None:
-        raise AuthorityRevoked("the person whose credentials this uses is no longer active")
+    for account in {subject, head["owner_user_id"]}:
+        active = conn.execute(text("SELECT active FROM users WHERE id = :u"), {"u": account}).scalar()
+        if active is False or active is None:
+            raise AuthorityRevoked("the workflow's owner or the person whose credentials this uses is not active")
     if pin is None and inv["consent_id"] is not None:
         raise AuthorityRevoked("the invocation carries a consent the activation does not pin")
     if pin is not None:
@@ -448,6 +443,23 @@ def claim_check(conn: Any, inv: Any) -> None:
         ).scalar()
         if not visible:
             raise AuthorityRevoked("the connection is no longer granted to this person")
+    if contract.name == "artifact.update":
+        definition = head["definition"]
+        for step, name, _input in view.call_steps(definition):
+            if name != "artifact.update":
+                continue
+            for artifact in view.step_destinations(definition, step, name) or ():
+                manages = conn.execute(
+                    text(
+                        "SELECT EXISTS (SELECT 1 FROM artifacts WHERE id = :a AND owner_user_id = :u) "
+                        "OR EXISTS (SELECT 1 FROM artifact_user_grants WHERE artifact_id = :a AND user_id = :u "
+                        "AND level = 'manage') OR EXISTS (SELECT 1 FROM artifact_grants g JOIN user_group_members m "
+                        "ON m.group_id = g.group_id WHERE g.artifact_id = :a AND m.user_id = :u AND g.level = 'manage')"
+                    ),
+                    {"a": artifact, "u": head["owner_user_id"]},
+                ).scalar()
+                if not manages:
+                    raise AuthorityRevoked(f"the owner can no longer change artifact {artifact}")
     if contract.name == "agent.start":
         for snap in ((head["execution_snapshot"] or {}).get("agents") or {}).values():
             agent = (
@@ -461,6 +473,8 @@ def claim_check(conn: Any, inv: Any) -> None:
                 or agent["deleted_at"] is not None
                 or str(agent["status"] or "draft") != "ready"
                 or paused is not None
+                or agent["owner_user_id"] != head["owner_user_id"]
+                or agent["slug"] != snap.get("slug")
                 or rights.agent_digest(dict(agent)) != snap["agent_digest"]
             ):
                 raise AuthorityRevoked(f"agent {snap.get('slug')} changed, was paused or is gone")

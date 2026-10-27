@@ -1127,3 +1127,45 @@ def test_a_lent_connection_needs_a_consent_for_every_operation_that_uses_it(worl
     report = readiness(aid, 1, acknowledged=_acks(aid, Prober()), prober=Prober())
     uncovered = [c for c in report.checks if c.code == "consent_operation_uncovered"]
     assert [c.subject for c in uncovered] == ["linear.read_issues"]
+
+
+def test_the_claim_rechecks_the_artifact_level_agent_owner_and_the_owner_account_in_its_transaction(world):
+    from src.repositories import workflow_dispatch_repo
+
+    target = _save(world)
+    raw = _definition(consent=True)
+    raw["bindings"]["doc"] = {"artifact": target}
+    raw["do"].append(
+        {
+            "publish": {
+                "call": "artifact.update",
+                "input": {"artifact": "$bindings.doc", "markdown": "x"},
+                "approval": "none",
+            }
+        }
+    )
+    aid = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=raw, artifacts_service=world.svc)[
+        "artifact_id"
+    ]
+    consent = _grant(aid)
+    run = _run(_activate(aid))
+    dispatch = workflow_dispatch_repo()
+
+    _sql(world, "UPDATE agents SET owner_user_id = :o WHERE id = 'wfa-agent'", o=STRANGER)
+    with pytest.raises(E.AuthorityRevoked):
+        dispatch.claim_attempt(_plan_slack(run, "agent", contract_name="agent.start")["id"], worker="w1")
+    _sql(world, "UPDATE agents SET owner_user_id = :o WHERE id = 'wfa-agent'", o=OWNER)
+
+    _sql(world, "UPDATE users SET active = FALSE WHERE id = :u", u=OWNER)
+    with pytest.raises(E.AuthorityRevoked):
+        dispatch.claim_attempt(
+            _plan_slack(run, "lent", credential_subject_user_id=LENDER, consent_id=consent["id"])["id"], worker="w1"
+        )
+    _sql(world, "UPDATE users SET active = TRUE WHERE id = :u", u=OWNER)
+    assert dispatch.claim_attempt(
+        _plan_slack(run, "lent2", credential_subject_user_id=LENDER, consent_id=consent["id"])["id"], worker="w1"
+    )
+
+    _sql(world, "UPDATE artifacts SET owner_user_id = :o WHERE id = :a", o=STRANGER, a=target)
+    with pytest.raises(E.AuthorityRevoked):
+        dispatch.claim_attempt(_plan_slack(run, "doc", contract_name="artifact.update")["id"], worker="w1")
