@@ -1,3 +1,4 @@
+import { useRouterState } from '@tanstack/react-router'
 import { lazy, Suspense, useCallback, useMemo, useState } from 'react'
 import { FactList, StateView, type Fact } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
@@ -28,6 +29,11 @@ export function DiagramTab({ show, api }: { show: WorkflowShow; api: ApiClient }
   const definition = show.version?.definition as Definition | null | undefined
   const model = useMemo(() => (definition ? diagramModel(definition) : null), [definition])
   const steps = useMemo(() => (definition ? summarizeSteps(definition) : []), [definition])
+  const search = useRouterState({ select: (state) => state.location.search }) as Record<
+    string,
+    unknown
+  >
+  const fromUrl = typeof search.run === 'string' && search.run !== ''
   const [selected, setSelected] = useState<string | null>(null)
   const open = useCallback(
     (id: string) => {
@@ -70,7 +76,7 @@ export function DiagramTab({ show, api }: { show: WorkflowShow; api: ApiClient }
         title="Workflow diagram"
         description={`Version ${show.version.version_number}, drawn from its definition. Select a step to jump to its description below.`}
       >
-        {show.can_manage === true ? (
+        {show.can_manage === true || fromUrl ? (
           <RunOverlayDiagram
             api={api}
             show={show}

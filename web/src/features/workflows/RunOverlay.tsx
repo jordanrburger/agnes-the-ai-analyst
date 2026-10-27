@@ -167,7 +167,7 @@ export function RunOverlayDiagram({
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
-      {pickerRows.length > 0 && (
+      {show.can_manage === true && pickerRows.length > 0 && (
         <div className="tw:flex tw:flex-col tw:gap-1">
           <Label htmlFor={selectId}>Run shown</Label>
           <Select
