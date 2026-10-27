@@ -28,6 +28,16 @@ wait_http() {
   return 1
 }
 
+require_own_stack() {
+  docker ps -a --format '{{.Names}}' | grep -qx agnes-bench-pg || return 0
+  local owner
+  owner=$(docker inspect agnes-bench-pg \
+    --format '{{range .Mounts}}{{if eq .Destination "/run/bench/pg.secret"}}{{.Source}}{{end}}{{end}}')
+  [ "$owner" = "$STATE/pg.secret" ] && return 0
+  echo "agnes-bench-pg belongs to another checkout (${owner%/.bench-runs/instance/pg.secret}); run $1 from there" >&2
+  exit 1
+}
+
 secrets() {
   mkdir -p "$STATE/data/state" "$STATE/config"
   chmod 700 "$STATE"
@@ -251,6 +261,7 @@ case "$cmd" in
     [ -n "$KEY_FROM" ] && [ -f "$KEY_FROM" ] && grep -q '^ANTHROPIC_API_KEY=' "$KEY_FROM" || usage
     [ -n "$UI_REPO" ] && [ -d "$UI_REPO/.git" ] || [ -f "$UI_REPO/.git" ] || usage
     [ -n "$ENGINE_MODEL" ] || usage
+    require_own_stack up
     secrets
     postgres
     sandbox_image
@@ -260,8 +271,8 @@ case "$cmd" in
     bootstrap
     status
     ;;
-  reset) reset ;;
-  down) down ;;
+  reset) require_own_stack reset; reset ;;
+  down) require_own_stack down; down ;;
   status) status ;;
   *) usage ;;
 esac
