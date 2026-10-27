@@ -535,7 +535,7 @@ do:
     clock.advance_to(clock.now + timedelta(minutes=3))
     result = _tick(root, scripted, clock=clock)
     assert result.state == "failed" and "time budget" in (_steps(root)["slow"]["decision"]["error"])
-    assert scripted.cancelled == ["slow"], _steps(root)
+    assert scripted.cancelled == ["slow"]
 
 
 APPROVED = BASIC.replace("approval: none", "approval: person")
@@ -725,7 +725,7 @@ do:
     root = _root(activation)
     scripted = Scripted(steps={"slow": [StepWaiting("agent_run", agent_run_id="a1")], "bad": [StepFailed("no")]})
     assert _tick(root, scripted).state == "failed"
-    assert scripted.cancelled == ["slow"]
+    assert scripted.cancelled == ["slow"], {k: (v["state"], v["finished_at"] is None) for k, v in _steps(root).items()}
 
 
 def test_a_test_run_never_returns_or_kicks_a_live_run(svc):
