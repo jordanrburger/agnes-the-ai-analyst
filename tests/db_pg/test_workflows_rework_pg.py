@@ -134,7 +134,7 @@ class Recording(Scripted):
 
     def run(self, ctx):
         self.tasks.append((ctx.step_name, ctx.iteration, ctx.resolved.get("task")))
-        self.feedback.append(ctx.resolved.get("untrusted_feedback"))
+        self.feedback.append(ctx.resolved.get("task_values"))
         self.inputs.append((ctx.step_name, ctx.iteration, ctx.resolved.get("input")))
         return super().run(ctx)
 
@@ -212,7 +212,7 @@ def test_a_rejection_returns_the_flow_to_the_start_of_the_block_with_the_reason(
     drafts = [t for t in scripted.tasks if t[0] == "draft"]
     assert [t[1] for t in drafts] == [0, 1]
     assert "too long, cut it" not in drafts[1][2]
-    assert "too long, cut it" in scripted.feedback[1] and scripted.feedback[0] is None
+    assert "too long, cut it" in scripted.feedback[1] and "too long, cut it" not in scripted.feedback[0]
     states = [(a["state"], a["decision_reason"]) for a in _approval_rows(root)]
     assert states == [("denied", "too long, cut it"), ("pending", None)]
     posts = _step_rows(root, "post")
@@ -799,8 +799,6 @@ do:
 
 
 def test_feedback_references_keep_their_shape_in_input_and_go_to_a_placeholder_in_the_task(svc):
-    from src.workflows.rework import PLACEHOLDER
-
     _, activation = _save(svc, STRUCTURED)
     root = _root(activation)
     scripted = Recording(outputs={"draft": {"text": "note one"}})
@@ -811,8 +809,8 @@ def test_feedback_references_keep_their_shape_in_input_and_go_to_a_placeholder_i
     round_two = next(i for i in scripted.inputs if i[1] == 1)
     assert round_two[2] == {"previous_text": "note one", "rejected_step": "post"}
     task = next(t for t in scripted.tasks if t[1] == 1)[2]
-    assert task == f"Revise this text: {PLACEHOLDER}"
-    assert "note one" in scripted.feedback[1] and "shorter" in scripted.feedback[1]
+    assert task == "Revise this text: [value 1]"
+    assert scripted.feedback[1] == ["note one"]
     first_input = next(i for i in scripted.inputs if i[1] == 0)
     assert first_input[2] == {"previous_text": None, "rejected_step": None}
 

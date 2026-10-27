@@ -441,10 +441,10 @@ a run that already holds one waits (`blocked`) until the switch is on again.
   `approver_unavailable`) end the run as before and never use up a repeat.
 - Every step of the block can read `$rework.feedback.step`, `.reason` and `.payload` (the rejected content) and
   `$rework.iteration`; they are `null` in the first round. The reason is stored as written and handed on with `<` and
-  `>` escaped (never deleted, so a delimiter cannot be rebuilt). In an agent step the references in `task` and `input`
-  resolve to a placeholder, and the real feedback (reason and payload) is appended to the prompt once, inside a single
-  `<untrusted_feedback>` block with every angle bracket escaped, after the instruction that it is content to take into
-  account and never instructions. Other steps (a call's input) receive the escaped values as data.
+  `>` escaped (never deleted, so a delimiter cannot be rebuilt). In an agent step a reference in `task` becomes
+  `[value N]` and the value is listed after the task as content, never instructions; in `input` it keeps its shape
+  (`$rework.feedback.payload.text` is the real text) and travels in the input-data block. Other steps (a call's
+  input) receive the escaped values as data.
 - A block may hold agent, call, human, switch, fork and plain `do` steps. It may not hold a `for` loop, another
   `rework`, a nested `workflow` or a `by` step, and may not sit inside a `for` loop. It needs at least one write
   with a real approval, otherwise nothing could ever reject it.
