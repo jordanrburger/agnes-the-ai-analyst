@@ -933,7 +933,7 @@ def test_liveness_is_read_again_just_before_the_tool_dispatch(sessions, state):
     assert agent_claims.refresh_ticket_refusal(plain) is None
 
 
-def test_a_step_session_shares_one_session_and_one_liveness_read_per_request(monkeypatch):
+def test_a_step_session_reads_its_session_once_and_its_liveness_once_more_at_the_tool_call(monkeypatch):
     reads = []
     session_reads = []
     step_session = _session()
@@ -958,7 +958,7 @@ def test_a_step_session_shares_one_session_and_one_liveness_read_per_request(mon
         mcp_policy.enforce_agent_tool_policy(tool, authority)
         mcp_policy.enforce_agent_tool_arguments(tool, authority, {})
         assert mcp_policy.filter_by_agent_tool_policy([tool], authority) == [tool]
-    assert len(reads) == 1 and session_reads == ["chat1"]
+    assert len(reads) == 2 and session_reads == ["chat1"]
 
 
 def test_an_ordinary_ticket_reads_its_session_once_and_gains_no_failure_path(sessions, state, monkeypatch):
