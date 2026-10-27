@@ -8904,6 +8904,11 @@ surface; the page is `/settings/notifications`.
 - /api/memory/checks
 - /api/memory/checks/{check_id}
 - /api/memory/domains
+- /api/memory/curated-questions
+  The open knowledge questions in the domains the caller curates, read-only
+  (no conversation samples, no merge suggestions); `404 not_found` while
+  `memory_curator_tools` is off, `403 not_a_curator` without a curation
+  grant. An admin with transcript access sees every question with a domain.
 - /api/memory/domains/{slug}
   The domain's metadata and the active memory items in it that reach the
   caller (an admin sees every active item), each
@@ -8930,6 +8935,12 @@ surface; the page is `/settings/notifications`.
 - /api/memory/pipeline
 - /api/memory/proposals
 - /api/memory/proposals/{proposal_id}
+- /api/memory/proposals/{proposal_id}/cosign
+  `PUT {domain_id}`: a curator of one domain of a proposal that no one
+  curator may decide records that it looks right for that domain; it shows in
+  the proposal's `cosigns`, and an admin still decides. `404 not_found` while
+  `memory_curator_tools` is off; `409 curator_decides`, `409 admin_decides`,
+  `409 proposal_not_open`, `403 not_a_curator`.
 - /api/memory/proposals/{proposal_id}/evaluations
 - /api/memory/proposals/{proposal_id}/merge
 - /api/memory/proposals/{proposal_id}/promotion

@@ -128,6 +128,10 @@ SWEEP: dict[str, SweptFlag] = {
             MarkerProbe("analyst_a", "/home", 'id="rail-report-issue"'),
         ),
     ),
+    "memory_curator_tools": SweptFlag(
+        ("features", "memory_curator_tools"),
+        (StatusProbe("admin", "/api/memory/curated-questions", (404,), (200, 403, 501)),),
+    ),
     "studio": SweptFlag(
         ("studio", "enabled"),
         (
