@@ -1243,6 +1243,16 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "The sender, an owner or a manager cancelled a pending invitation to a Collaborative Session.",
     ),
+    "collaborative_session.artifact_create": AuditEvent(
+        "collaborative_session.artifact_create",
+        "mutation",
+        "The main session's agent created the session's artifact as the member who asked; every member got editor access.",
+    ),
+    "collaborative_session.artifact_update": AuditEvent(
+        "collaborative_session.artifact_update",
+        "mutation",
+        "The main session's agent published a new version of the session's artifact as the member who asked.",
+    ),
     "collaborative_session.guard_rail_answer": AuditEvent(
         "collaborative_session.guard_rail_answer",
         "mutation",
@@ -1252,6 +1262,26 @@ CATALOG: dict[str, AuditEvent] = {
         "collaborative_session.guard_rails_update",
         "mutation",
         "A member replaced the guard rails document their lent harness is used under.",
+    ),
+    "collaborative_session.post_to_main": AuditEvent(
+        "collaborative_session.post_to_main",
+        "mutation",
+        "A member session's agent posted a text its member agreed to into the main session.",
+    ),
+    "collaborative_session.message_session": AuditEvent(
+        "collaborative_session.message_session",
+        "mutation",
+        "A session's agent sent a message into another member's session.",
+    ),
+    "collaborative_session.request_create": AuditEvent(
+        "collaborative_session.request_create",
+        "mutation",
+        "The main session's agent addressed a request to a member of the session.",
+    ),
+    "collaborative_session.request_done": AuditEvent(
+        "collaborative_session.request_done",
+        "mutation",
+        "The main session's agent marked a member request done.",
     ),
     "agent.allow_in_channels": AuditEvent(
         "agent.allow_in_channels", "mutation", "An agent's owner allowed or stopped allowing it in team channels."

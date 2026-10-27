@@ -1243,6 +1243,42 @@ _Avoid_: Topic (an Agent Topic is private to one person), room, post, session (a
 The data a Channel Thread's answers may have been built from; a member reads the thread only while they can read all of it. In this version it is the whole Channel Scope.
 _Avoid_: Thread scope, thread permissions
 
+**Collaborative Session**:
+One session that several people work in together, made by promoting a person's own chat and inviting people. Everyone who accepts lends their Agnes setup to it under their own Guard Rails and gets their own Member Session. Every member reads everything in it. Exists only where collaborative sessions are turned on.
+_Avoid_: Shared chat, co-session (a temporary co-driven fork of one person's chat), channel, room
+
+**Main Session**:
+The conversation of a Collaborative Session where its agent does the shared work. People read it but do not write in it; their agents carry what they agreed on into it from their Member Sessions.
+_Avoid_: Parent session, master thread
+
+**Member Session**:
+One person's own conversation inside a Collaborative Session: what changed since they last looked, what is asked of them, and their view, which their agent carries into the Main Session once they agree. Every member can read it; only its person writes in it.
+_Avoid_: Child session, sub-session, private thread
+
+**Guard Rails**:
+A person's own words for what a Collaborative Session may use of their Agnes setup, and when. Every use of their setup is checked against them before it runs, and a use that does not fit is refused or asked of the person first.
+_Avoid_: Permissions, grants (those are access control), policy, Sharing Rules (what an answering agent may share)
+
+**Harness**:
+What a member lends to a Collaborative Session when they accept: the connections they are signed in to with every tool, the data they can read, their Store skills, and their view (memory notes, standing instructions, Job Description). It is one contribution of kind `harness`, resolved live at every use, and every use runs as the lender.
+_Avoid_: Context, toolbox, credentials, account
+
+**Decision Function**:
+The model that decides every use of a lent Harness against the lender's Guard Rails Document before it runs: allow, refuse, or ask the lender with a proposed answer. It writes nothing in the session; the agent does. The lender's answers are kept as precedents. Also called JEV after the first model of this kind.
+_Avoid_: Classifier (in user-facing text), approval, moderator, guard
+
+**Guard Rail Question**:
+What the Decision Function asks a lender when it is not sure: the use it would run, why it is unsure and the answer it expects. The lender answers allow or refuse; the use is retried when allowed.
+_Avoid_: Approval request, permission prompt, escalation
+
+**Member Request**:
+Something the Main Session asks one member for ("confirm the September numbers"). It reaches the member's Member Session as a message, stays open until the agent closes it, and is listed under "what is required of me".
+_Avoid_: Task, ticket, assignment, action item
+
+**Message Between Sessions**:
+A message one session's agent sends into another session of the same Collaborative Session (a Member Session into the Main Session, or into another member's Member Session). It carries which session sent it and on whose behalf; the receiving session's agent answers it once.
+_Avoid_: Mention, notification, hand-off, delegation
+
 ## Voice
 
 Spoken conversations with an agent, from the browser or by phone.

@@ -338,6 +338,9 @@ class ChatChannelMessageOut(BaseModel):
     contributions_used: list[ChatChannelUsedContributionOut] | None = None
     tool_calls: list[ChatChannelToolCallOut] | None = None
     imported_from_conversation_id: str | None = None
+    from_thread_id: str | None = None
+    on_behalf_of_user_id: str | None = None
+    reply_to_message_id: str | None = None
 
 
 class ChatChannelMessageListOut(BaseModel):
@@ -561,6 +564,9 @@ def _message_view(message: dict, names: dict[str, str | None]) -> dict:
         "turn_id": message["turn_id"],
         "created_at": message["created_at"],
         "imported_from_conversation_id": message.get("imported_from_conversation_id"),
+        "from_thread_id": message.get("from_thread_id"),
+        "on_behalf_of_user_id": message.get("on_behalf_of_user_id"),
+        "reply_to_message_id": message.get("reply_to_message_id"),
     }
 
 
@@ -934,7 +940,10 @@ def set_member_role(
 
 @router.delete("/chat-channels/{channel_id}/members/{member_user_id}", status_code=204)
 def remove_member(channel_id: str, member_user_id: str, user: dict = Depends(_person)) -> Response:
-    """Remove a member, or leave the channel yourself. Owners and managers remove others (only owners remove owners); access ends at once, past messages stay attributed and a running turn started by the removed person is cancelled. `409 last_owner` when the last owner would go."""
+    """Remove a member, or leave the channel yourself. Owners and managers remove others (only owners remove owners); access ends at once, past messages stay attributed and a running turn started by the removed person is cancelled. In a Collaborative Session their editor access to the session's artifact ends too. `409 last_owner` when the last owner would go."""
+    from src.chat_channels.collaborative import revoke_artifact_access
+    from src.chat_channels.contributions import is_collaborative
+
     _channel, member, _items = _channel_ctx(channel_id, user, require_readable=False)
     leaving = member_user_id == user["id"]
     if not leaving:
@@ -950,6 +959,7 @@ def remove_member(channel_id: str, member_user_id: str, user: dict = Depends(_pe
         raise _error(409, "last_owner") from exc
     channel_turns.schedule_revocation(cancelled)
     ended = _end_contributions_of(_channel, member_user_id, user)
+    revoked = revoke_artifact_access(_channel, member_user_id) if is_collaborative(_channel) else False
     _audit(
         user,
         "chat_channel.member_remove",
@@ -959,6 +969,7 @@ def remove_member(channel_id: str, member_user_id: str, user: dict = Depends(_pe
             "left": leaving,
             "cancelled_turns": len(cancelled),
             "withdrawn_contributions": ended,
+            "artifact_access_revoked": revoked,
         },
     )
     return Response(status_code=204)

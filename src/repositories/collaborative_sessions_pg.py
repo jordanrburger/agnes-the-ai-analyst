@@ -205,3 +205,62 @@ class CollaborativeSessionsPgRepository:
                 {"ids": ids},
             ).all()
         return {str(r[0]): r[1] for r in rows}
+
+    def create_request(self, channel_id: str, user_id: str, text: str, created_by_turn_id: str | None) -> dict:
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO chat_channel_member_requests (id, channel_id, user_id, text, created_by_turn_id) "
+                        "VALUES (:id, :c, :u, :t, :turn) RETURNING *"
+                    ),
+                    {
+                        "id": f"req_{secrets.token_hex(8)}",
+                        "c": channel_id,
+                        "u": user_id,
+                        "t": text,
+                        "turn": created_by_turn_id,
+                    },
+                )
+                .mappings()
+                .one()
+            )
+        return _row(row)
+
+    def get_request(self, request_id: str) -> dict | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(sa.text("SELECT * FROM chat_channel_member_requests WHERE id = :id"), {"id": request_id})
+                .mappings()
+                .first()
+            )
+        return _row(row) if row else None
+
+    def list_requests(self, channel_id: str, *, user_id: str | None = None, status: str | None = None) -> list[dict]:
+        sql = "SELECT * FROM chat_channel_member_requests WHERE channel_id = :c"
+        params: dict[str, Any] = {"c": channel_id}
+        if user_id is not None:
+            sql += " AND user_id = :u"
+            params["u"] = user_id
+        if status is not None:
+            sql += " AND status = :s"
+            params["s"] = status
+        sql += " ORDER BY created_at, id"
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text(sql), params).mappings().all()
+        return [_row(r) for r in rows]
+
+    def mark_request_done(self, request_id: str) -> dict | None:
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "UPDATE chat_channel_member_requests SET status = 'done', done_at = now() "
+                        "WHERE id = :id AND status = 'open' RETURNING *"
+                    ),
+                    {"id": request_id},
+                )
+                .mappings()
+                .first()
+            )
+        return _row(row) if row else None

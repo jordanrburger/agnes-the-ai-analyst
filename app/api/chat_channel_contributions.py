@@ -865,12 +865,10 @@ async def seat_call(contribution_id: str, body: SeatCallBody, seat: tuple[Any, d
         **gate.record_fields(None, verdict),
     )
     if mutating and not is_error and r.kind == cc.KIND_HARNESS and channel.get("main_thread_id"):
-        from src.repositories import chat_channel_repo
-
         await asyncio.to_thread(
-            chat_channel_repo().post_system_message,
+            _note_harness_write,
             channel["main_thread_id"],
-            body=f"harness_write:{body.tool}:{r.contribution['contributed_by_user_id']}:{principal.actor_user_id}",
+            f"harness_write:{body.tool}:{r.contribution['contributed_by_user_id']}:{principal.actor_user_id}",
         )
     await asyncio.to_thread(
         cc.record_use,
@@ -881,6 +879,12 @@ async def seat_call(contribution_id: str, body: SeatCallBody, seat: tuple[Any, d
         how=f"tool:{body.tool}",
     )
     return {"id": r.id, "tool": body.tool, "contributed_by": r.contributor_name, "is_error": is_error, "text": text}
+
+
+def _note_harness_write(thread_id: str, body: str) -> None:
+    from src.repositories import chat_channel_repo
+
+    chat_channel_repo().post_system_message(thread_id, body=body)
 
 
 def _library_view(rail: dict) -> dict:

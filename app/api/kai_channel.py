@@ -13,7 +13,15 @@ from fastapi.responses import JSONResponse
 
 from app.chat import channel_turns
 from src.audit_helpers import hash_args, log_safe
-from src.chat_channels.mcp_tools import ToolArgumentError, build_request, channel_tool, channel_tools
+from src.chat_channels.contributions import is_collaborative
+from src.chat_channels.mcp_tools import (
+    COLLABORATIVE_TOOL_NAMES,
+    COLLABORATIVE_WRITE_TOOL_NAMES,
+    ToolArgumentError,
+    build_request,
+    channel_tool,
+    channel_tools,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -23,11 +31,19 @@ RESULT_MAX_CHARS = 200_000
 LATEST_PROTOCOL_VERSION = "2025-06-18"
 SUPPORTED_PROTOCOL_VERSIONS = frozenset({"2025-06-18", "2025-03-26", "2024-11-05"})
 SERVER_NAME = "agnes-channel"
-CONTRIBUTED_TOOL_NAMES = frozenset({"channel_context", "channel_context_read", "channel_contributed_tool"})
+CONTRIBUTED_TOOL_NAMES = (
+    frozenset({"channel_context", "channel_context_read", "channel_contributed_tool"}) | COLLABORATIVE_TOOL_NAMES
+)
 READ_ONLY_ANNOTATIONS = {
     "readOnlyHint": True,
     "destructiveHint": False,
     "idempotentHint": True,
+    "openWorldHint": False,
+}
+WRITE_ANNOTATIONS = {
+    "readOnlyHint": False,
+    "destructiveHint": False,
+    "idempotentHint": False,
     "openWorldHint": False,
 }
 
@@ -86,15 +102,15 @@ def _initialize(message_id: Any, params: Any) -> dict[str, Any]:
     )
 
 
-def _tools_list(message_id: Any, contributed: bool) -> dict[str, Any]:
+def _tools_list(message_id: Any, channel: dict | None) -> dict[str, Any]:
     tools = [
         {
             "name": tool.name,
             "description": tool.description,
             "inputSchema": tool.input_schema,
-            "annotations": READ_ONLY_ANNOTATIONS,
+            "annotations": WRITE_ANNOTATIONS if tool.name in COLLABORATIVE_WRITE_TOOL_NAMES else READ_ONLY_ANNOTATIONS,
         }
-        for tool in channel_tools(contributed=contributed)
+        for tool in channel_tools(contributed=channel is not None, collaborative=is_collaborative(channel))
     ]
     return _result(message_id, {"tools": tools})
 
@@ -167,7 +183,7 @@ async def _call_tool(
     if not isinstance(params, dict):
         return _error(message_id, INVALID_PARAMS, "params must be an object")
     name = params.get("name")
-    tool = channel_tool(name, contributed=channel is not None)
+    tool = channel_tool(name, contributed=channel is not None, collaborative=is_collaborative(channel))
     if tool is None:
         return _error(message_id, INVALID_PARAMS, "unknown tool")
     arguments = params.get("arguments")
@@ -212,7 +228,7 @@ async def _dispatch(request: Request, row: dict[str, Any], message: Any, channel
     if method == "ping":
         return _result(message_id, {})
     if method == "tools/list":
-        return _tools_list(message_id, channel is not None)
+        return _tools_list(message_id, channel)
     if method == "tools/call":
         return await _call_tool(request, row, message_id, message.get("params"), channel)
     return _error(message_id, METHOD_NOT_FOUND, "method not available in a team channel")

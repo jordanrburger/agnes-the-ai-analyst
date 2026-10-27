@@ -42,6 +42,16 @@ Never put a password, token or key in your guard rails; text that looks like one
 
 The agent says whose harness it relies on, so you can see which person's access an answer came from.
 
+## Your member session
+
+Your member session is where you work in the Collaborative Session. You talk with the session's agent there, and it keeps you up to date and carries your work to the others.
+
+- **What changed since you last looked.** When you open your member session and ask the agent, it starts from what is new since you last read the main session and the other members' sessions, and what is asked of you. Ask it "what changed since yesterday?" or "what is required of me?".
+- **Requests for you.** The main session's agent can address a request to you, such as "confirm the GCP numbers for September". It arrives in your member session as a message from the main session, you get a notice in your inbox, and the request stays open until the main session's agent receives your answer and closes it.
+- **Carry your view into the main session.** Work out your view with the agent. When you agree with a text, the agent shows it to you and, on your yes, posts it into the main session as a message from your member session. The main session's agent then works with it.
+- **Messages between sessions.** The agent in your member session can send a message into another member's session, for example to ask Petr's session about the finance numbers. That member gets a notice, and the agent in their session answers; when it is not sure what they would say, it asks them first and answers once they agree. An answer to such a message does not start another answer in return, so two sessions never keep answering each other.
+- **Other people's member sessions.** You can read every member session, and the agent can read them for you to see who works on the same part. Only the member writes in their own member session.
+
 ## Leaving
 
 You can leave at any time. **Your harness stops at once**: the agent can no longer use anything of yours. What was already said in the session stays, including for people who join later. Your harness is what you can use right now: sign out of a connection or lose access to a table, and it drops out of your harness until you have it again.

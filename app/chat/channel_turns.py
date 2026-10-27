@@ -108,15 +108,49 @@ regardless of the persona above.
 - Use a member's harness as that member would, inside the guard rails document
   that member wrote. It binds you for every member's request, the owner's
   included: if a request would break it, refuse that part and name the rule.
+- Every use of a member's harness is first decided against their guard rails.
+  A refusal that names the lender's guard rails (contribution_guard_rail) is
+  final for that request: say whose rules decided and why.
+  contribution_guard_rail_pending means the lender was asked and the use waits
+  for their answer: go on with the rest of the work, say what waits and for
+  whom, and do not retry it in this turn. guard_rail_classifier_unavailable
+  means the decision could not be made: treat it as refused.
 - Read a member's notes, skills, standing instructions or Job Description with
   `channel_context_read` (`agnes channel context read <id> --item <value>`),
   using the item values the harness listing shows (`note:<id>`, `skill:<id>`,
   `instructions`, `job_description`).
 - The main session is where the shared work happens. A member session belongs
-  to one member; every member can read it, and you answer there from the same
-  shared context.
+  to one member; every member can read it, only its member writes in it, and
+  you answer there from the same shared context. The members' work reaches the
+  main session through their member sessions.
+- Writing into this session's own main session and member sessions with the
+  tools below is the one exception to "no posting elsewhere".
+- In a member session, work out the member's view with them. When they agree
+  with a text for the main session, show it to them and post it on their yes
+  with `post_to_main` (`agnes channel collab post-to-main "<text>"`).
+  `session_changes_since` (`agnes channel collab changes`) shows what changed
+  since they last looked, `session_requests_for_me`
+  (`agnes channel collab requests`) what the main session asks of them, and
+  `member_session_read` (`agnes channel collab read-session <user_id>`) reads
+  another member's session.
+- `message_session` (`agnes channel collab message <user_id> "<text>"`) sends
+  a message into another member's session: its member is notified and their
+  session's agent answers. When a message from another session asks you
+  something and you are not sure what your member would say, ask your member
+  in their session first and send the answer once they agree.
+- In the main session, `member_request_create`
+  (`agnes channel collab request <user_id> "<text>"`) addresses a request to a
+  member, and `member_request_done` (`agnes channel collab request-done <id>`)
+  closes it when the answer from their session arrives.
+- Answer a message from another session once, with `message_session` or
+  `post_to_main`, never twice. A `message_session` or a request sent from a
+  turn that another session's message started lands without starting a turn
+  there; do not wait for its answer in this turn. `post_to_main` always starts
+  a main-session turn.
 - Say whose harness you used and which guard rails allowed it.
 """
+
+SINCE_MAX_CHARS = 15_000
 
 _RUNNING: dict[str, asyncio.Task] = {}
 
@@ -414,8 +448,13 @@ def _build_prompt(turn: dict) -> tuple[str, int]:
     )
     fed_upto = max([fed, upto])
     fresh_seat = fed == 0
+    collaborative = cc.is_collaborative(channel)
+    labels = _session_labels(channel, names) if collaborative else {}
     lines: list[str] = []
     for message in messages:
+        if message["author_kind"] == "agent" and message.get("from_thread_id"):
+            lines.append(f"{_cross_session_label(message, labels, names)}: {_clean_body(message['body'])}")
+            continue
         if message["author_kind"] == "agent" and fresh_seat:
             lines.append(f"You (your earlier answer): {_clean_body(message['body'])}")
             continue
@@ -431,7 +470,6 @@ def _build_prompt(turn: dict) -> tuple[str, int]:
     roster = ", ".join(sorted(set(names.values())))
     description = _clean_body(channel["description"]) if channel and channel["description"] else ""
     channel_name = _display_name({"name": channel["name"]})
-    collaborative = cc.is_collaborative(channel)
     if collaborative:
         goal = description.rstrip(".") or channel_name
         parts = [f'[Collaborative Session "{channel_name}"] Goal: {goal}. Members: {roster}.']
@@ -446,22 +484,116 @@ def _build_prompt(turn: dict) -> tuple[str, int]:
     )
     parts.append(history or "(none)")
     if collaborative:
+        parts.append(
+            "Members by user id, for the session tools: "
+            + ", ".join(f"{names.get(m['user_id']) or 'Someone'} ({m['user_id']})" for m in members)
+            + "."
+        )
         member_id = thread.get("member_session_user_id")
         if member_id:
             member_name = names.get(member_id) or _display_name(users_repo().get_by_id(member_id))
+            since = _since_you_last_looked(channel, member_id, thread, fed)
+            if since:
+                parts.append(since)
             parts.append(
-                f"This is {member_name}'s member session; the other members can read it. "
-                f"Answer {member_name} from the shared context."
+                f"This is {member_name}'s member session; the other members can read it. Work out "
+                f"{member_name}'s view together with {member_name}. When {member_name} agrees with a text for the main session, "
+                "show it and post it with post_to_main on their yes. When another session asks you something "
+                f"and you are not sure what {member_name} would say, ask {member_name} here first. Answer a "
+                "message from another session once, with message_session or post_to_main, never twice."
             )
         else:
             parts.append("This is the main session of the Collaborative Session.")
+            parts.append(_open_requests_block(channel))
+    sender = (
+        _cross_session_label(trigger, labels, names, with_member=False)
+        if collaborative and trigger is not None and trigger["author_kind"] == "agent" and trigger.get("from_thread_id")
+        else None
+    )
+    opening = f"A message from {sender} arrived. Answer it" if sender else f"{actor_name} mentioned you. Answer them"
+    if sender and trigger is not None and thread.get("member_session_user_id"):
+        parts.append(_reply_hint(trigger, names.get(thread["member_session_user_id"]) or "your member"))
     context = _contributed_context_block(channel)
     if context:
         parts.append(context)
-        parts.append(f"{actor_name} mentioned you. Answer them, using the channel context and your tools.")
+        parts.append(f"{opening}, using the channel context and your tools.")
     else:
-        parts.append(f"{actor_name} mentioned you. Answer them, using only the data your tools show you.")
+        parts.append(f"{opening}, using only the data your tools show you.")
     return "\n\n".join(parts), fed_upto
+
+
+def _reply_hint(trigger: dict, member_name: str) -> str:
+    sender_id = trigger.get("on_behalf_of_user_id")
+    unsure = f"If you are not sure what {member_name} would say, ask {member_name} here first."
+    if sender_id:
+        return (
+            f"Your answer here reaches only {member_name}: send it back with message_session "
+            f"(user_id {sender_id}) once you are sure what {member_name} would say. {unsure}"
+        )
+    return (
+        f"Your answer here reaches only {member_name}: send it to the main session with post_to_main once "
+        f"{member_name} agreed to it. {unsure}"
+    )
+
+
+def _session_labels(channel: dict, names: dict[str, str]) -> dict[str, str]:
+    from src.repositories import chat_channel_repo, users_repo
+
+    labels: dict[str, str] = {}
+    for thread in chat_channel_repo().list_threads(channel["id"], include_closed=True):
+        owner = thread.get("member_session_user_id")
+        if owner:
+            name = names.get(owner) or _display_name(users_repo().get_by_id(owner))
+            labels[thread["id"]] = f"{name}'s session"
+    if channel.get("main_thread_id"):
+        labels[channel["main_thread_id"]] = "the main session"
+    return labels
+
+
+def _cross_session_label(
+    message: dict, labels: dict[str, str], names: dict[str, str], *, with_member: bool = True
+) -> str:
+    from src.repositories import users_repo
+
+    label = labels.get(message.get("from_thread_id") or "", "another session")
+    behalf = message.get("on_behalf_of_user_id")
+    if with_member and behalf:
+        member = names.get(behalf) or _display_name(users_repo().get_by_id(behalf))
+        label = f"{label} (for {member})"
+    return label[:1].upper() + label[1:] if with_member else label
+
+
+def _since_you_last_looked(channel: dict, member_id: str, thread: dict, fed: int) -> str:
+    from src.chat_channels import member_sessions as ms
+    from src.repositories import chat_channel_repo
+
+    try:
+        newer_than = None
+        if fed > 0:
+            rows = chat_channel_repo().list_messages_window(thread["id"], after_seq=fed - 1, upto_seq=fed, limit=1)
+            newer_than = rows[0]["created_at"] if rows else None
+        return ms.render(ms.changes_since(channel, member_id, newer_than=newer_than), max_chars=SINCE_MAX_CHARS)
+    except Exception:
+        logger.warning("since-you-last-looked summary failed for %s", channel.get("id"), exc_info=True)
+        return ""
+
+
+def _open_requests_block(channel: dict) -> str:
+    from src.chat_channels import member_sessions as ms
+
+    guidance = (
+        "Address a request to a member with member_request_create and close it with member_request_done when "
+        "the answer from their session arrives."
+    )
+    try:
+        rows = ms.list_requests(channel, user_id=None)
+    except Exception:
+        logger.warning("open member requests unavailable for %s", channel.get("id"), exc_info=True)
+        return guidance
+    if not rows:
+        return "Open member requests: none. " + guidance
+    listed = "\n".join(f"- {r['id']} for {r['name']} ({r['user_id']}): {_clean_body(r['text'])}" for r in rows)
+    return f"Open member requests:\n{listed}\n{guidance}"
 
 
 def _contributed_context_block(channel: dict | None) -> str:

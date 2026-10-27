@@ -22,6 +22,16 @@ CHANNEL_CAPABILITIES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("GET", re.compile(r"^/api/v1/channel-seat/context$")),
     ("GET", re.compile(r"^/api/v1/channel-seat/context/[^/]+$")),
     ("POST", re.compile(r"^/api/v1/channel-seat/context/[^/]+/call$")),
+    ("GET", re.compile(r"^/api/v1/channel-seat/collab/changes$")),
+    ("GET", re.compile(r"^/api/v1/channel-seat/collab/requests$")),
+    ("GET", re.compile(r"^/api/v1/channel-seat/collab/member-sessions/[^/]+$")),
+    ("GET", re.compile(r"^/api/v1/channel-seat/collab/artifact$")),
+    ("POST", re.compile(r"^/api/v1/channel-seat/collab/artifact$")),
+    ("PUT", re.compile(r"^/api/v1/channel-seat/collab/artifact$")),
+    ("POST", re.compile(r"^/api/v1/channel-seat/collab/post-to-main$")),
+    ("POST", re.compile(r"^/api/v1/channel-seat/collab/message-session$")),
+    ("POST", re.compile(r"^/api/v1/channel-seat/collab/requests$")),
+    ("POST", re.compile(r"^/api/v1/channel-seat/collab/requests/[^/]+/done$")),
 )
 
 CHANNEL_TICKET_SCOPES = frozenset({"main", "llm", "kai_mcp", "kai_otlp"})

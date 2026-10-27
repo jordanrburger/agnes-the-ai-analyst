@@ -16,6 +16,7 @@ GOAL_MAX_CHARS = 2000
 NOTE_MEMBER_JOINED = "member_joined"
 SYSTEM_THREADS_MAX = 2**31 - 1
 PAGE = 500
+ARTIFACT_EDITOR_LEVEL = "manage"
 
 CONSENT_TEXT = (
     "Accepting lends your whole Agnes harness to this session: the connections you are signed in to, the data "
@@ -220,6 +221,124 @@ def ensure_member_session(channel: dict, user: dict) -> dict:
     )
 
 
+def session_artifact(channel: dict) -> dict | None:
+    from src.repositories import artifacts_repo
+
+    artifact_id = channel.get("artifact_id")
+    if not artifact_id:
+        return None
+    return artifacts_repo().get(str(artifact_id))
+
+
+def set_session_artifact(channel: dict, artifact_id: str) -> bool:
+    return bool(_channels().set_artifact(channel["id"], artifact_id))
+
+
+def _artifact_grantor(channel: dict, artifact: dict) -> dict | None:
+    from src.repositories import users_repo
+
+    owner_id = str(artifact.get("owner_user_id") or "")
+    if not owner_id or _channels().get_member(channel["id"], owner_id) is None:
+        return None
+    return users_repo().get_by_id(owner_id)
+
+
+def _audit_artifact_access(
+    actor_id: str, artifact_id: str, channel_id: str, *, added: str | None, removed: str | None
+) -> None:
+    from src.audit_helpers import log_safe
+
+    log_safe(
+        user_id=actor_id,
+        action="artifact.share.update",
+        resource=f"artifact:{artifact_id}",
+        params={
+            "user_ids": [added] if added else [],
+            "removed_user_ids": [removed] if removed else [],
+            "levels": {added: ARTIFACT_EDITOR_LEVEL} if added else {},
+            "collaborative_session_id": channel_id,
+        },
+    )
+
+
+def grant_artifact_access(channel: dict, user: dict) -> bool:
+    from app.api.sharing import add_artifact_user_grant
+    from app.artifacts.access import at_least, effective_level
+
+    try:
+        artifact = session_artifact(channel)
+        if artifact is None or str(artifact.get("owner_user_id")) == str(user["id"]):
+            return False
+        if at_least(effective_level({"id": user["id"]}, artifact), ARTIFACT_EDITOR_LEVEL):
+            return False
+        grantor = _artifact_grantor(channel, artifact)
+        if grantor is None:
+            logger.warning(
+                "collaborative session %s: the owner of artifact %s is not a member, no editor access for %s",
+                channel.get("id"),
+                artifact["id"],
+                user["id"],
+            )
+            return False
+        diff = add_artifact_user_grant(artifact["id"], user["id"], ARTIFACT_EDITOR_LEVEL, actor=grantor)
+    except Exception:
+        logger.warning(
+            "collaborative session %s: editor access to its artifact failed for %s",
+            channel.get("id"),
+            user.get("id"),
+            exc_info=True,
+        )
+        return False
+    if not (diff.added or diff.raised):
+        return False
+    _audit_artifact_access(grantor["id"], artifact["id"], channel["id"], added=user["id"], removed=None)
+    return True
+
+
+def grant_artifact_access_to_members(channel: dict) -> list[str]:
+    granted: list[str] = []
+    for member in _channels().list_members(channel["id"]):
+        if grant_artifact_access(channel, {"id": member["user_id"]}):
+            granted.append(member["user_id"])
+    return granted
+
+
+def revoke_artifact_access(channel: dict, user_id: str) -> bool:
+    from app.api.sharing import SetSharesRequest, ShareUser, _locked_validate_and_write_shares
+    from src.repositories import artifacts_repo, users_repo
+
+    try:
+        artifact = session_artifact(channel)
+        if artifact is None or str(artifact.get("owner_user_id")) == str(user_id):
+            return False
+        grants = artifacts_repo().user_grants_for(artifact["id"])
+        held = next((g for g in grants if g["user_id"] == user_id), None)
+        if held is None or held["level"] != ARTIFACT_EDITOR_LEVEL:
+            return False
+        owner = users_repo().get_by_id(str(artifact["owner_user_id"]))
+        if owner is None:
+            logger.warning(
+                "collaborative session %s: artifact %s has no owner account", channel.get("id"), artifact["id"]
+            )
+            return False
+        keep = [ShareUser(email=g["email"], level=g["level"]) for g in grants if g["user_id"] != user_id]
+        _result, diff = _locked_validate_and_write_shares(
+            "artifact", artifact["id"], SetSharesRequest(users=keep), None, owner, False
+        )
+    except Exception:
+        logger.warning(
+            "collaborative session %s: removing editor access to its artifact failed for %s",
+            channel.get("id"),
+            user_id,
+            exc_info=True,
+        )
+        return False
+    if diff is None or not diff.removed:
+        return False
+    _audit_artifact_access(owner["id"], artifact["id"], channel["id"], added=None, removed=user_id)
+    return True
+
+
 def _notify_invited(channel: dict, inviter: dict, person: dict, invitation: dict) -> None:
     from app.notifications import clip_text, publish_notification
     from src.artifacts.share_notify import send_user_chat
@@ -360,6 +479,8 @@ def promote(
     lend_harness(channel, user)
     ensure_member_session(channel, user)
     channel = channels.get_channel(channel["id"]) or channel
+    if artifact:
+        grant_artifact_access(channel, user)
     invitations = invite(channel, user, people, message)
     return {"channel": channel, "imported": imported, "agent_allowed_in_channels": allowed, "invitations": invitations}
 
@@ -406,6 +527,7 @@ def accept(invitation_id: str, user: dict, *, session_id: str, guard_rails: str 
     _repo().put_member_guard_rails(channel["id"], user["id"], rails)
     lend_harness(channel, user)
     ensure_member_session(channel, user)
+    grant_artifact_access(channel, user)
     _repo().answer_invitation(invitation_id, status=INVITATION_ACCEPTED)
     if channel.get("main_thread_id"):
         try:

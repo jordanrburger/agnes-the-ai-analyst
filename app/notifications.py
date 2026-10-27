@@ -47,6 +47,7 @@ _REASONS: dict[str, str] = {
     "artifact_mention": "You were mentioned",
     "channel_mention": "You were mentioned in a team channel",
     "collaborative_session_invitation": "You were invited to a Collaborative Session",
+    "collaborative_session_message": "Another member's session wrote to your member session",
     "collaborative_session_question": "The session asked you about a use of your harness",
     "artifact_watch": "You watch this artifact",
     "personal_agent_message": "Your artifact agent wrote this",
@@ -91,6 +92,8 @@ _REASONS: dict[str, str] = {
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
         "admin_queue",
+        "collaborative_session_question",
+        "collaborative_session_invitation",
         "artifact_access_request",
         "agent_schedule_attention",
         "agent_task_failed",

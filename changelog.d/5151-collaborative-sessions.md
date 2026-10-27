@@ -4,11 +4,17 @@
   `collaborative_sessions` (default off, needs `channel_shared_context`):
   `POST /api/v1/collaborative-sessions` turns one of your conversations into a contributed channel
   of kind `collaborative_session` whose main session starts with the transcript, invites people
-  (inbox notice and Slack or Telegram), and lends your harness under the guard rails you write.
-  Each person who accepts (`…/invitations/{id}/accept`, with their guard rails and consent) lends
-  everything they can use now as one `harness` contribution, resolved live at every use: their
-  signed-in connections, their data reach, their Store skills, their memory notes, standing
-  instructions and Job Description, each read by the agent through `channel_context_read` with
-  `item=`; they get their own member session beside the main session, which everyone reads and
-  only they write in. Leaving stops the harness at once. `agnes collab …` on the CLI, the user guide
-  page *Collaborative Sessions*, migration `0396_collaborative_sessions`. Postgres only.
+  (inbox notice and Slack or Telegram, with guard rails drafted from your message), and lends your
+  harness under the guard rails you write. Each person who accepts lends everything they can use
+  now as one `harness` contribution, resolved live at every use: their signed-in connections with
+  every tool (writes included), their data reach, their Store skills, their memory notes, standing
+  instructions and Job Description. Before every use of a lent harness a decision function reads
+  the lender's guard rails and answers allow, refuse or ask: a refusal is final, an ask reaches the
+  lender as a question with a proposed answer (`…/guard-rail-questions`), and their answer is kept
+  as a precedent and retried. Every member gets a member session beside the main session, which
+  everyone reads and only they write in; their agent carries what they agree on into the main
+  session, sessions' agents message each other, and the main session can address requests to a
+  member. Leaving stops the harness at once. `agnes collab …` and `agnes channel collab …` on the
+  CLI, the user guide page *Collaborative Sessions*, migrations `0396_collaborative_sessions` and
+  `0398_member_sessions`, settings `chat_channels.guard_rail_classifier` and
+  `guard_rail_classifier_url`. Postgres only.
