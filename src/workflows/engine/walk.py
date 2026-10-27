@@ -683,6 +683,8 @@ class Walk:
             decision = dict(current["decision"] or {})
             if state == "failed":
                 self.repo.settle_pending(invocation["id"], False, fence=self.co.fence)
+                if self.marked_not_sent(invocation):
+                    return self.fail_step(sr, "a person marked it as not sent")
                 if int(current["attempts"]) >= int(current["max_attempts"]):
                     return self.fail_step(sr, decision.get("last_error") or "the action was refused")
                 retry_after = parse_time(decision.get("retry_after"))
@@ -894,6 +896,13 @@ class Walk:
             decision={**(current["decision"] or {}), "last_error": error, "retry_after": retry_at.isoformat()},
         )
         return None
+
+    def marked_not_sent(self, invocation: dict[str, Any]) -> bool:
+        dispatcher = self.co.dispatcher
+        latest = dispatcher.latest_receipt(invocation["id"])
+        if latest is None or latest["state"] != "reconciled_not_sent":
+            return False
+        return len(dispatcher.list_attempts(invocation["id"])) >= int(invocation["max_attempts"])
 
     def read_problems(self, body: dict[str, Any], contract: contract_registry.ActionContract, output: Any) -> list[str]:
         problem = reject_unstorable(output)
