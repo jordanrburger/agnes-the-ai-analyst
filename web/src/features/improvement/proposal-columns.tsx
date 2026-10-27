@@ -185,24 +185,20 @@ export function waitingColumns(
       cell: (row) => <StatusCell proposal={row} domains={domains} />,
     },
     { id: 'why', header: 'Why', compact: 'hide', cell: (row) => whyText(row) },
-    reachesColumn(domains),
     {
-      id: 'domain',
-      header: 'Domain',
-      compact: 'hide',
+      id: 'reaches',
+      header: 'Reaches · Domain',
       cell: (row) => (
-        <DomainCell
-          domainIds={row.domain_ids}
-          unsharedIds={row.shared_with.unshared_domains}
-          domains={domains}
-        />
+        <span className="tw:inline-flex tw:flex-col tw:gap-1">
+          <ReachCell shared={row.shared_with} domains={domains} showReason={false} />
+          <DomainCell
+            domainIds={row.domain_ids}
+            unsharedIds={row.shared_with.unshared_domains}
+            domains={domains}
+            emptyText=""
+          />
+        </span>
       ),
-    },
-    {
-      id: 'created',
-      header: 'Created',
-      compact: 'hide',
-      cell: (row) => <Timestamp value={row.created_at} />,
     },
   ]
   if (showTopic) columns.splice(3, 0, TOPIC_COLUMN)
