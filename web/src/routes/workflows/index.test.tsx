@@ -25,12 +25,16 @@ describe('Workflows list', () => {
     expect(rowOf('Nightly sync').getByText('Paused')).toBeInTheDocument()
   })
 
-  it('loads the list in one request and says when it was cut', async () => {
-    renderAt('/workflows', {
+  it('loads the list in one request and flags it only when it was cut', async () => {
+    const cut = renderAt('/workflows', {
       'GET /api/workflows': () => json({ data: LIST, truncated: true }),
     })
     await screen.findByText('Weekly digest')
-    expect(screen.getByText(/the list may be incomplete/)).toBeInTheDocument()
+    expect(document.getElementById('workflows-incomplete')).not.toBeNull()
     expect(requestsTo('GET', '/api/workflows')).toHaveLength(1)
+    cut.unmount()
+    renderAt('/workflows', { 'GET /api/workflows': () => json({ data: LIST, truncated: false }) })
+    await screen.findByText('Weekly digest')
+    expect(document.getElementById('workflows-incomplete')).toBeNull()
   })
 })

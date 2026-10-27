@@ -109,7 +109,7 @@ function WorkflowsRoute() {
       }}
       notice={
         workflows.data?.truncated ? (
-          <Note tone="warn">
+          <Note id="workflows-incomplete" tone="warn">
             Showing the most recently changed workflows; the list may be incomplete. Narrow it with
             the search and filters.
           </Note>

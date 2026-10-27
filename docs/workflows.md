@@ -2,8 +2,8 @@
 
 A workflow is a process written down as data: a goal, a trigger, bindings (the
 agents, people, channels and projects it uses) and steps. Agnes checks it before
-it can run, stores it as an [Artifact](artifacts.md) and, in later releases,
-runs it with the rights of one named person. Agents decide freely inside a step;
+it can run, stores it as an [Artifact](artifacts.md) and, in later
+releases, runs it with the rights of one named person. Agents decide freely inside a step;
 the shape of the process, the goal and everything the workflow may do outside
 are written in the definition.
 
@@ -16,8 +16,9 @@ Needs Artifacts and the Postgres app-state backend. The decision record is
 The foundation: the language and its validator, the workflow Artifact kind, the
 action contracts and the data model that later releases fill in. A person or an
 agent can write, check, save, list and read workflows through REST, `agnes
-workflow` and the `workflow_*` MCP tools. Nothing can be activated or run yet;
-saving a version never makes it run.
+workflow` and the `workflow_*` MCP tools. The owner can check readiness and activate
+a version (see Authority below); nothing runs yet, and saving a version never
+makes it run or activates it.
 
 | Surface | What it does |
 |---|---|
@@ -28,6 +29,13 @@ saving a version never makes it run.
 | `POST /api/workflows/{id}/versions`, `agnes workflow update`, `workflow_update` | Saves a new version (an Editor); a stale `base_version` is refused with `409` |
 | `GET /api/workflows`, `agnes workflow list`, `workflow_list` | The workflows you can open |
 | `GET /api/workflows/{id}`, `agnes workflow show`, `workflow_show` | Versions, pause state, one version's definition and any contract drift |
+
+The `workflow-designer` built-in plugin (skill and a Linear-watch example in
+`src/_builtin_marketplace/plugins/workflow-designer/`) teaches an agent to
+interview, write, validate and save a draft; it is listed only while the switch
+is on, and its trigger description carries the offer ("Shall I make this a
+workflow?"). An agent never saves without the user's yes and never
+activates.
 
 While the switch is off every route answers `404 feature_disabled`, the CLI says
 workflows are not turned on, and the MCP tools are hidden from the tool list.
@@ -280,4 +288,4 @@ Deactivating, pausing and withdrawing a consent only reduce authority and keep w
 
 ## Not built yet
 
-Runs and test runs, the engine, approvals and their surfaces, the workflow watcher, the Runs and Approvals tabs of the web pages and the designer agent's skill. They land one release at a time behind the same switch.
+Runs and test runs, the engine, approvals and their surfaces, the workflow watcher and the Runs and Approvals tabs of the web pages. They land one release at a time behind the same switch.
