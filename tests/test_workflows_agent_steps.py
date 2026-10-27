@@ -785,6 +785,7 @@ def test_a_shared_agent_of_another_person_runs_only_while_it_is_shared_with_the_
 
     shared_problem = {"value": None}
     monkeypatch.setattr(agent_steps, "shared_agent_problem", lambda user_id, agent: shared_problem["value"])
+    monkeypatch.setattr("src.workflows.shared_agents.live_shared_problem", lambda user_id, agent_id: shared_problem["value"])
     ctx = _ctx(execution_snapshot=_shared_snapshot())
     assert isinstance(world.executor().run(ctx), StepWaiting) and len(world.created) == 1
     claim = StepClaim.from_context(world.created[0]["payload"]["workflow_step"])
