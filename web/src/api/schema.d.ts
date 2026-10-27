@@ -35076,47 +35076,6 @@ export interface components {
             /** Version */
             version?: number | null;
         };
-        /** ActivateBody */
-        ActivateBody: {
-            /**
-             * Acknowledged
-             * @description pair_id of every disclosure the owner acknowledges, as listed by the readiness check.
-             */
-            acknowledged?: string[];
-            /**
-             * Version
-             * @description The version to activate; the latest when omitted.
-             */
-            version?: number | null;
-        };
-        /** ActivationOut */
-        ActivationOut: {
-            /** Acknowledgements */
-            acknowledgements: {
-                [key: string]: unknown;
-            }[];
-            /**
-             * Activated At
-             * Format: date-time
-             */
-            activated_at: string;
-            /** Activated By */
-            activated_by: string;
-            /** Artifact Id */
-            artifact_id: string;
-            /** Authority Epoch */
-            authority_epoch: number;
-            /** Definition Digest */
-            definition_digest: string;
-            /** Id */
-            id: string;
-            /** Owner User Id */
-            owner_user_id: string;
-            /** State */
-            state: string;
-            /** Version Number */
-            version_number: number;
-        };
         /** ActivityCount */
         ActivityCount: {
             /** Count */
@@ -41879,24 +41838,6 @@ export interface components {
             /** Words */
             words?: number | null;
         };
-        /** CheckOut */
-        CheckOut: {
-            /** Code */
-            code: string;
-            /** Kind */
-            kind: string;
-            /** Message */
-            message: string;
-            /**
-             * Path
-             * @default
-             */
-            path: string;
-            /** Status */
-            status: string;
-            /** Subject */
-            subject?: string | null;
-        };
         /** CheckRequest */
         CheckRequest: {
             /**
@@ -42946,24 +42887,6 @@ export interface components {
              */
             schema_version: number;
         };
-        /** ConsentBody */
-        ConsentBody: {
-            /** Connection */
-            connection: string;
-            /** Expires At */
-            expires_at?: string | null;
-            /** Operations */
-            operations: string[];
-            /** Outputs */
-            outputs?: string[] | null;
-            /** Resources */
-            resources?: string[] | null;
-            /**
-             * Succession Allowed
-             * @default false
-             */
-            succession_allowed: boolean;
-        };
         /** ConsentCheckReport */
         ConsentCheckReport: {
             /** Checks */
@@ -42983,50 +42906,6 @@ export interface components {
             ok: boolean | null;
             /** Status */
             status: number | null;
-        };
-        /** ConsentListOut */
-        ConsentListOut: {
-            /** Data */
-            data: components["schemas"]["ConsentOut"][];
-        };
-        /** ConsentOut */
-        ConsentOut: {
-            /** Artifact Id */
-            artifact_id: string;
-            /** Connection Ref */
-            connection_ref: string;
-            /** Expires At */
-            expires_at?: string | null;
-            /**
-             * Granted At
-             * Format: date-time
-             */
-            granted_at: string;
-            /** Id */
-            id: string;
-            /** Live */
-            live?: boolean | null;
-            /** Person User Id */
-            person_user_id: string;
-            /** Reactivation Required */
-            reactivation_required?: boolean | null;
-            /** Revoked At */
-            revoked_at?: string | null;
-            /** Revoked By */
-            revoked_by?: string | null;
-            /** Scope */
-            scope: {
-                [key: string]: unknown;
-            };
-            /** Succession Allowed */
-            succession_allowed: boolean;
-        };
-        /** ConsentRevokedOut */
-        ConsentRevokedOut: {
-            /** Consent Id */
-            consent_id: string;
-            /** Revoked */
-            revoked: boolean;
         };
         /**
          * ConsolidateCollectionsBody
@@ -45538,13 +45417,6 @@ export interface components {
             /** Url Redacted */
             url_redacted?: string | null;
         };
-        /** DeactivateOut */
-        DeactivateOut: {
-            /** Activation Id */
-            activation_id?: string | null;
-            /** Deactivated */
-            deactivated: boolean;
-        };
         /** DecisionCreate */
         DecisionCreate: {
             /**
@@ -46056,70 +45928,6 @@ export interface components {
         DeploymentNoteRequest: {
             /** Note */
             note: string;
-        };
-        /** DeputiesOut */
-        DeputiesOut: {
-            /** Deputies */
-            deputies: components["schemas"]["DeputyOut"][];
-            /** Events */
-            events: components["schemas"]["DeputyEventOut"][];
-        };
-        /** DeputyBody */
-        DeputyBody: {
-            /**
-             * Ends At
-             * Format: date-time
-             * @description When the deputy grant ends. Required; at most 366 days ahead.
-             */
-            ends_at: string;
-        };
-        /** DeputyEventOut */
-        DeputyEventOut: {
-            /** Action */
-            action: string;
-            /** Artifact Id */
-            artifact_id: string;
-            /**
-             * At
-             * Format: date-time
-             */
-            at: string;
-            /** Deputy User Id */
-            deputy_user_id: string;
-            /** Detail */
-            detail: {
-                [key: string]: unknown;
-            };
-            /** Id */
-            id: string;
-            /** Owner Notified At */
-            owner_notified_at?: string | null;
-            /** Run Id */
-            run_id?: string | null;
-        };
-        /** DeputyOut */
-        DeputyOut: {
-            /** Artifact Id */
-            artifact_id: string;
-            /** Deputy User Id */
-            deputy_user_id: string;
-            /**
-             * Ends At
-             * Format: date-time
-             */
-            ends_at: string;
-            /**
-             * Granted At
-             * Format: date-time
-             */
-            granted_at: string;
-            /** Granted By */
-            granted_by?: string | null;
-        };
-        /** DeputyRemovedOut */
-        DeputyRemovedOut: {
-            /** Removed */
-            removed: boolean;
         };
         /** DesignSystemCreate */
         DesignSystemCreate: {
@@ -49483,26 +49291,6 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
-        };
-        /** HandoverBody */
-        HandoverBody: {
-            /** New Owner User Id */
-            new_owner_user_id: string;
-        };
-        /** HandoverOut */
-        HandoverOut: {
-            /** Approvals Voided */
-            approvals_voided?: number | null;
-            /** Artifact Id */
-            artifact_id: string;
-            /** Consents Lapsed */
-            consents_lapsed?: number | null;
-            /** Deputies Removed */
-            deputies_removed?: number | null;
-            /** New Owner User Id */
-            new_owner_user_id: string;
-            /** Paused Reason */
-            paused_reason: string;
         };
         /** HasSecretResponse */
         HasSecretResponse: {
@@ -56969,17 +56757,6 @@ export interface components {
             /** Stopped Turns */
             stopped_turns: number;
         };
-        /** PauseOut */
-        PauseOut: {
-            /** By */
-            by: string;
-            /** Changed */
-            changed: boolean;
-            /** Paused */
-            paused: boolean;
-            /** Paused Reason */
-            paused_reason?: string | null;
-        };
         /** PausedOut */
         PausedOut: {
             /**
@@ -58864,29 +58641,6 @@ export interface components {
             state?: ("expired" | "not_connected") | null;
             /** Type */
             type: string;
-        };
-        /** ReadinessOut */
-        ReadinessOut: {
-            /** Artifact Id */
-            artifact_id: string;
-            /** Authority Epoch */
-            authority_epoch?: number | null;
-            /** Checks */
-            checks: components["schemas"]["CheckOut"][];
-            /** Digest */
-            digest?: string | null;
-            /** Disclosure */
-            disclosure: {
-                [key: string]: unknown;
-            };
-            /** Duration Ms */
-            duration_ms: number;
-            /** Probed Connections */
-            probed_connections: number;
-            /** Ready */
-            ready: boolean;
-            /** Version Number */
-            version_number?: number | null;
         };
         /** ReasonBody */
         ReasonBody: {
@@ -68938,6 +68692,132 @@ export interface components {
             /** Version */
             version: string;
         };
+        /** WorkflowActivateBody */
+        WorkflowActivateBody: {
+            /**
+             * Acknowledged
+             * @description pair_id of every disclosure the owner acknowledges, as listed by the readiness check.
+             */
+            acknowledged?: string[];
+            /**
+             * Version
+             * @description The version to activate; the latest when omitted.
+             */
+            version?: number | null;
+        };
+        /** WorkflowActivationOut */
+        WorkflowActivationOut: {
+            /** Acknowledgements */
+            acknowledgements: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Activated At
+             * Format: date-time
+             */
+            activated_at: string;
+            /** Activated By */
+            activated_by: string;
+            /** Artifact Id */
+            artifact_id: string;
+            /** Authority Epoch */
+            authority_epoch: number;
+            /** Definition Digest */
+            definition_digest: string;
+            /** Id */
+            id: string;
+            /** Owner User Id */
+            owner_user_id: string;
+            /** State */
+            state: string;
+            /** Version Number */
+            version_number: number;
+        };
+        /** WorkflowCheckOut */
+        WorkflowCheckOut: {
+            /** Code */
+            code: string;
+            /** Kind */
+            kind: string;
+            /** Message */
+            message: string;
+            /**
+             * Path
+             * @default
+             */
+            path: string;
+            /** Status */
+            status: string;
+            /** Subject */
+            subject?: string | null;
+        };
+        /** WorkflowConsentBody */
+        WorkflowConsentBody: {
+            /** Connection */
+            connection: string;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Operations */
+            operations: string[];
+            /**
+             * Outputs
+             * @description Per field, the only values that may be sent in it.
+             */
+            outputs?: {
+                [key: string]: string[];
+            } | null;
+            /** Resources */
+            resources?: string[] | null;
+            /**
+             * Succession Allowed
+             * @default false
+             */
+            succession_allowed: boolean;
+        };
+        /** WorkflowConsentListOut */
+        WorkflowConsentListOut: {
+            /** Data */
+            data: components["schemas"]["WorkflowConsentOut"][];
+        };
+        /** WorkflowConsentOut */
+        WorkflowConsentOut: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Connection Ref */
+            connection_ref: string;
+            /** Expires At */
+            expires_at?: string | null;
+            /**
+             * Granted At
+             * Format: date-time
+             */
+            granted_at: string;
+            /** Id */
+            id: string;
+            /** Live */
+            live?: boolean | null;
+            /** Person User Id */
+            person_user_id: string;
+            /** Reactivation Required */
+            reactivation_required?: boolean | null;
+            /** Revoked At */
+            revoked_at?: string | null;
+            /** Revoked By */
+            revoked_by?: string | null;
+            /** Scope */
+            scope: {
+                [key: string]: unknown;
+            };
+            /** Succession Allowed */
+            succession_allowed: boolean;
+        };
+        /** WorkflowConsentRevokedOut */
+        WorkflowConsentRevokedOut: {
+            /** Consent Id */
+            consent_id: string;
+            /** Revoked */
+            revoked: boolean;
+        };
         /** WorkflowCreate */
         WorkflowCreate: {
             /**
@@ -68957,6 +68837,97 @@ export interface components {
              * @description The workflow as YAML text. Send this or definition.
              */
             yaml?: string | null;
+        };
+        /** WorkflowDeactivateOut */
+        WorkflowDeactivateOut: {
+            /** Activation Id */
+            activation_id?: string | null;
+            /** Deactivated */
+            deactivated: boolean;
+        };
+        /** WorkflowDeputiesOut */
+        WorkflowDeputiesOut: {
+            /** Deputies */
+            deputies: components["schemas"]["WorkflowDeputyOut"][];
+            /** Events */
+            events: components["schemas"]["WorkflowDeputyEventOut"][];
+        };
+        /** WorkflowDeputyBody */
+        WorkflowDeputyBody: {
+            /**
+             * Ends At
+             * Format: date-time
+             * @description When the deputy grant ends. Required; at most 366 days ahead.
+             */
+            ends_at: string;
+        };
+        /** WorkflowDeputyEventOut */
+        WorkflowDeputyEventOut: {
+            /** Action */
+            action: string;
+            /** Artifact Id */
+            artifact_id: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Deputy User Id */
+            deputy_user_id: string;
+            /** Detail */
+            detail: {
+                [key: string]: unknown;
+            };
+            /** Id */
+            id: string;
+            /** Owner Notified At */
+            owner_notified_at?: string | null;
+            /** Run Id */
+            run_id?: string | null;
+        };
+        /** WorkflowDeputyOut */
+        WorkflowDeputyOut: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Deputy User Id */
+            deputy_user_id: string;
+            /**
+             * Ends At
+             * Format: date-time
+             */
+            ends_at: string;
+            /**
+             * Granted At
+             * Format: date-time
+             */
+            granted_at: string;
+            /** Granted By */
+            granted_by?: string | null;
+        };
+        /** WorkflowDeputyRemovedOut */
+        WorkflowDeputyRemovedOut: {
+            /** Removed */
+            removed: boolean;
+        };
+        /** WorkflowHandoverBody */
+        WorkflowHandoverBody: {
+            /** New Owner User Id */
+            new_owner_user_id: string;
+        };
+        /** WorkflowHandoverOut */
+        WorkflowHandoverOut: {
+            /** Approvals Voided */
+            approvals_voided?: number | null;
+            /** Artifact Id */
+            artifact_id: string;
+            /** Consents Lapsed */
+            consents_lapsed?: number | null;
+            /** Deputies Removed */
+            deputies_removed?: number | null;
+            /** New Owner User Id */
+            new_owner_user_id: string;
+            /** Paused Reason */
+            paused_reason: string;
         };
         /** WorkflowListItem */
         WorkflowListItem: {
@@ -68982,6 +68953,40 @@ export interface components {
         WorkflowListResponse: {
             /** Data */
             data: components["schemas"]["WorkflowListItem"][];
+        };
+        /** WorkflowPauseOut */
+        WorkflowPauseOut: {
+            /** By */
+            by: string;
+            /** Changed */
+            changed: boolean;
+            /** Paused */
+            paused: boolean;
+            /** Paused Reason */
+            paused_reason?: string | null;
+        };
+        /** WorkflowReadinessOut */
+        WorkflowReadinessOut: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Authority Epoch */
+            authority_epoch?: number | null;
+            /** Checks */
+            checks: components["schemas"]["WorkflowCheckOut"][];
+            /** Digest */
+            digest?: string | null;
+            /** Disclosure */
+            disclosure: {
+                [key: string]: unknown;
+            };
+            /** Duration Ms */
+            duration_ms: number;
+            /** Probed Connections */
+            probed_connections: number;
+            /** Ready */
+            ready: boolean;
+            /** Version Number */
+            version_number?: number | null;
         };
         /** WorkflowSaved */
         WorkflowSaved: {
@@ -136754,7 +136759,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ActivateBody"];
+                "application/json": components["schemas"]["WorkflowActivateBody"];
             };
         };
         responses: {
@@ -136764,7 +136769,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ActivationOut"];
+                    "application/json": components["schemas"]["WorkflowActivationOut"];
                 };
             };
             /** @description Not authenticated */
@@ -136811,7 +136816,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConsentListOut"];
+                    "application/json": components["schemas"]["WorkflowConsentListOut"];
                 };
             };
             /** @description Not authenticated */
@@ -136852,7 +136857,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ConsentBody"];
+                "application/json": components["schemas"]["WorkflowConsentBody"];
             };
         };
         responses: {
@@ -136862,7 +136867,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConsentOut"];
+                    "application/json": components["schemas"]["WorkflowConsentOut"];
                 };
             };
             /** @description Not authenticated */
@@ -136910,7 +136915,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConsentRevokedOut"];
+                    "application/json": components["schemas"]["WorkflowConsentRevokedOut"];
                 };
             };
             /** @description Not authenticated */
@@ -136957,7 +136962,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeactivateOut"];
+                    "application/json": components["schemas"]["WorkflowDeactivateOut"];
                 };
             };
             /** @description Not authenticated */
@@ -137004,7 +137009,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeputiesOut"];
+                    "application/json": components["schemas"]["WorkflowDeputiesOut"];
                 };
             };
             /** @description Not authenticated */
@@ -137046,7 +137051,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DeputyBody"];
+                "application/json": components["schemas"]["WorkflowDeputyBody"];
             };
         };
         responses: {
@@ -137056,7 +137061,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeputyOut"];
+                    "application/json": components["schemas"]["WorkflowDeputyOut"];
                 };
             };
             /** @description Not authenticated */
@@ -137104,7 +137109,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeputyRemovedOut"];
+                    "application/json": components["schemas"]["WorkflowDeputyRemovedOut"];
                 };
             };
             /** @description Not authenticated */
@@ -137145,7 +137150,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["HandoverBody"];
+                "application/json": components["schemas"]["WorkflowHandoverBody"];
             };
         };
         responses: {
@@ -137155,7 +137160,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HandoverOut"];
+                    "application/json": components["schemas"]["WorkflowHandoverOut"];
                 };
             };
             /** @description Not authenticated */
@@ -137202,7 +137207,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PauseOut"];
+                    "application/json": components["schemas"]["WorkflowPauseOut"];
                 };
             };
             /** @description Not authenticated */
@@ -137255,7 +137260,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReadinessOut"];
+                    "application/json": components["schemas"]["WorkflowReadinessOut"];
                 };
             };
             /** @description Not authenticated */
@@ -137302,7 +137307,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PauseOut"];
+                    "application/json": components["schemas"]["WorkflowPauseOut"];
                 };
             };
             /** @description Not authenticated */
