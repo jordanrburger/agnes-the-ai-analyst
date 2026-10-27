@@ -310,6 +310,10 @@ What one run does, every write through the instance's HTTP API:
 4. **Walks the timeline in epochs.** An epoch ends where a question falls before the next conversation, so each
    question is asked after every conversation dated before it and before any dated after it. Per epoch:
    - uploads each conversation as its author with `POST /api/upload/sessions`;
+   - for a lesson whose conversation reference names `states: organization_note`, has that author also state the
+     lesson word for word as a Memory Note suggested for everyone (`POST /api/me/memory/notes`, scope
+     `organization`), a confirmed signal; the gift-card correction goes this way, because a Decision Owner resolves a
+     contradiction only through what they typed and confirmed, and session-analysis signals never are;
    - drains `POST /api/admin/session-analysis/run?corpus=analyst` exactly as the spec's §5.2 loop gives it;
    - checks every uploaded thread at both stages: its facets row through the admin API, and its
      `memory_signal_captures` status, read in-process because no API exposes it. A missing row or an incomplete
@@ -323,7 +327,9 @@ What one run does, every write through the instance's HTTP API:
      `memory_item_usage` rows (read in-process).
 5. **Judges** every in-audience answer (`--judge-model`) against the lesson's statement; a `must_not_contain` hit
    fails an answer whatever the judge says.
-6. **Reports** `bench.md` and `bench.json` in `.bench-runs/cbb/<tier>-<policy>/`.
+6. **Reports** `bench.md` and `bench.json` in `.bench-runs/cbb/<tier>-<policy>/`. A statement made through a
+   confirmed channel gets its own table: whether its signal is confirmed and its author's, the proposal it became,
+   whether that proposal kept the statement word for word, and whether its Decision Owner resolved the contradiction.
 
 Before step 3, the A0 and A1 baselines are asked by a twin of each asker (`<name>+baseline@`, the same groups) while
 corporate memory and session analysis are off, so nothing they say reaches the M3 askers.

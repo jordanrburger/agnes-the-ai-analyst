@@ -58,12 +58,45 @@ DISCLOSURES = (
         "once per lesson, and sets its domains to the lesson's audience; it rejects everything else. A source-gap "
         "lesson routed to a semantic annotation has no memory item to approve."
     ),
+    (
+        "A lesson whose conversation reference names `states: organization_note` is also stated, word for word, by the "
+        "conversation's author right after its upload, as a Memory Note suggested for everyone through "
+        "`POST /api/me/memory/notes` (scope `organization`): a confirmed `explicit_capture` signal, the channel through "
+        "which a Decision Owner's correction can resolve a contradiction. The conversation is still uploaded, and the "
+        "funnel's signal stage counts only the conversation's signals; the note's proposal is matched to a lesson "
+        "through the conversation."
+    ),
     "Annotation scenarios (§9, source gap → annotation) are left out: semantic annotations are slice 1 only (#3839).",
 )
+CONFIRMED_ORIGIN = "explicit_capture"
 
 
 def _load_json(path: Path, default: Any) -> Any:
     return json.loads(path.read_text()) if path.exists() else default
+
+
+def _stated(state: Any) -> list[dict[str, Any]]:
+    from src.repositories.improvement_proposals_pg import normalise_statement
+
+    rows = []
+    for conversation, stated in sorted((state.stated or {}).items()):
+        for row in stated:
+            proposed = row.get("proposal_statement")
+            word_for_word = bool(proposed) and normalise_statement(proposed) == normalise_statement(row["text"])
+            rows.append(
+                {
+                    **row,
+                    "conversation": conversation,
+                    "confirmed_by_author": row.get("origin") == CONFIRMED_ORIGIN
+                    and row.get("confirmed_by_user") is True
+                    and row.get("signal_user_id") == row["author_user_id"],
+                    "word_for_word": word_for_word,
+                    "owner_resolved": row.get("proposal_action") == "resolve_conflict"
+                    and row.get("proposal_status") == "applied"
+                    and row.get("decided_by") == row["author_user_id"],
+                }
+            )
+    return rows
 
 
 def build(ctx: Any, elapsed_s: float) -> dict[str, Any]:
@@ -132,6 +165,7 @@ def build(ctx: Any, elapsed_s: float) -> dict[str, Any]:
                 sum(float((p.get("verification") or {}).get("cost_usd") or 0) for p in proposals), 2
             ),
         },
+        "stated": _stated(state),
         "funnel": funnel,
         "funnel_counts": cbb_score.stage_counts(funnel, cbb_score.INGEST_STAGES),
         "annotation_questions_skipped": sum(1 for q in tier.questions if q.kind == ANNOTATION),
@@ -241,6 +275,8 @@ def markdown(result: dict[str, Any]) -> str:
             f"{_yes(row['approved'])} | {', '.join(row['actions']) or '—'} | {_yes(row['agent_domain_right'])} | "
             f"{failed} |"
         )
+    if result.get("stated"):
+        lines += _stated_lines(result["stated"])
     if result.get("answers"):
         lines += _answer_lines(result)
     if result.get("workload_costs"):
@@ -249,6 +285,26 @@ def markdown(result: dict[str, Any]) -> str:
     lines += ["", "## Disclosed", "", *[f"- {text}" for text in DISCLOSURES]]
     lines.append(f"- Annotation questions skipped: {result['annotation_questions_skipped']}.")
     return "\n".join(lines) + "\n"
+
+
+def _stated_lines(stated: list[dict[str, Any]]) -> list[str]:
+    lines = [
+        "",
+        "## Statements made through a confirmed channel",
+        "",
+        (
+            "| Lesson | Author | Channel | Confirmed signal by its author | Proposal | Status | Word for word | "
+            "Resolved by its Decision Owner |"
+        ),
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for row in stated:
+        proposal = f"{row['proposal_id']} ({row.get('proposal_action')})" if row.get("proposal_id") else "—"
+        lines.append(
+            f"| {row['lesson']} | {row['author']} | {row['channel']} | {_yes(row['confirmed_by_author'])} | {proposal} | "
+            f"{row.get('proposal_status') or '—'} | {_yes(row['word_for_word'])} | {_yes(row['owner_resolved'])} |"
+        )
+    return lines
 
 
 def _gate(value: int, total: int | None = None, expected: int | None = None) -> str:

@@ -203,6 +203,16 @@ class Driver:
         files = {"file": (f"{conversation_id}.jsonl", path.read_bytes(), "application/x-ndjson")}
         self.admin.request("POST", "/api/upload/sessions", token=person.pat, files=files)
 
+    def state_note(self, person: Person, text: str) -> dict:
+        body = {"content": text, "scope": "organization"}
+        return dict(self.admin.request("POST", "/api/me/memory/notes", token=person.pat, json=body).json())
+
+    def direct_signal(self, signal_id: str) -> dict | None:
+        from src.repositories.memory_signals_pg import EXPLICIT_SIGNAL_KIND
+
+        body = self.call("GET", "/api/memory/signals", params={"limit": SIGNAL_PAGE, "kind": EXPLICIT_SIGNAL_KIND})
+        return next((row for row in body["signals"] if row["id"] == signal_id), None)
+
     def drain_session_analysis(self, *, busy_wait_s: float = 10.0, max_calls: int = 200) -> list[dict]:
         batches: list[dict] = []
         for _ in range(max_calls):
