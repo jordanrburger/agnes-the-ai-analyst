@@ -2463,6 +2463,15 @@ FIELDS: dict[str, _Field] = {
         "its limit, how far the reports are behind and who is covered. The receiver counts either way.",
         "control": "toggle",
     },
+    "features.session_projection_incremental": {
+        "label": "Project long telemetry sessions incrementally",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Builds the usage rows of a live Claude Code or Codex session from its last few minutes instead "
+        "of the whole session on every batch, with the same result. Each projection job names the path it took.",
+        "control": "toggle",
+    },
     "features.directory": {
         "label": "Directory",
         "area": "privacy",

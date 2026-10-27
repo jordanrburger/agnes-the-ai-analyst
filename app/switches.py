@@ -2863,6 +2863,29 @@ SWITCHES: tuple[Switch, ...] = (
             "process and worker runs this release."
         ),
     ),
+    Switch(
+        name="session_projection_incremental",
+        purpose="rollout",
+        issue=5359,
+        introduced="2026-10-26",
+        config_keys=("features", "session_projection_incremental"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Incremental session projection: the worker job that turns a Claude Code or Codex telemetry session "
+            "into its usage rows (`usage_turns`, `usage_events`, `usage_session_summary`) re-reads only the events "
+            "from 15 minutes before the newest one it already projected, carrying what came before in "
+            "`client_session_projections`, instead of the whole session on every batch. The rows are the same as "
+            "a full projection; a run falls back to the full projection whenever it cannot prove that, and every "
+            "job result says which path it took and why (`projection`, `fallback`). Sessions with an uploaded "
+            "transcript merged in always project in full. Off: every run projects the whole session, as before. "
+            "Postgres only. Read on every job."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

@@ -73,93 +73,122 @@ def _usage(row: Mapping[str, Any]) -> dict[str, int]:
     }
 
 
-def _named_agents(rows: Sequence[Mapping[str, Any]]) -> Sequence[Mapping[str, Any]]:
+def agent_names(rows: Sequence[Mapping[str, Any]]) -> dict[str, str]:
     names: dict[str, str] = {}
     for row in rows:
         agent_id = (row.get("attrs") or {}).get("agent_id")
         if agent_id and row.get("agent") and row["agent"] != agent_id:
             names[agent_id] = row["agent"]
+    return names
+
+
+def rename_agents(rows: Sequence[Mapping[str, Any]], names: Mapping[str, str]) -> Sequence[Mapping[str, Any]]:
     if not names:
         return rows
     return [{**row, "agent": names[row["agent"]]} if row.get("agent") in names else row for row in rows]
 
 
-def _cwd(row: Mapping[str, Any]) -> str | None:
+def cwd_of(row: Mapping[str, Any]) -> str | None:
     return (row.get("attrs") or {}).get("cwd")
 
 
-def legacy_turns(
-    rows: Sequence[Mapping[str, Any]],
-    *,
-    client_session_id: str,
-    include_agents: bool = True,
-    client: str = "claude_code",
-) -> list[dict]:
-    rows = _named_agents(rows)
-    lines: list[dict] = []
-    by_ref: dict[str, dict] = {}
-    current: dict[str | None, dict] = {}
+def first_cwds(rows: Sequence[Mapping[str, Any]]) -> dict[str | None, str]:
     cwds: dict[str | None, str] = {}
     for row in rows:
-        if value := _cwd(row):
+        if value := cwd_of(row):
             cwds.setdefault(row.get("agent") or None, value)
+    return cwds
 
-    def base(kind: str, row: Mapping[str, Any]) -> dict:
+
+OpenLine = tuple[str | None, str | None, dict]
+
+
+class TurnBuilder:
+    def __init__(
+        self,
+        *,
+        client_session_id: str,
+        client: str = "claude_code",
+        include_agents: bool = True,
+        cwds: Mapping[str | None, str] | None = None,
+        open_lines: Sequence[OpenLine] = (),
+    ) -> None:
+        self.lines: list[dict] = []
+        self.missed_refs: set[str] = set()
+        self._client_session_id = client_session_id
+        self._client = client
+        self._include_agents = include_agents
+        self._cwds: dict[str | None, str] = dict(cwds or {})
+        self._current: dict[str | None, dict] = {}
+        self._by_ref: dict[str, dict] = {}
+        for agent, ref, line in open_lines:
+            self._current[agent] = line
+            if ref:
+                self._by_ref[ref] = line
+
+    def open_lines(self) -> list[OpenLine]:
+        refs = {id(line): ref for ref, line in self._by_ref.items()}
+        return [(agent, refs.get(id(line)), line) for agent, line in self._current.items()]
+
+    def _base(self, kind: str, row: Mapping[str, Any]) -> dict:
         line = {
             "type": kind,
             "uuid": row["event_key"],
             "timestamp": _iso(row["occurred_at"]),
-            "sessionId": client_session_id,
-            "client": client,
+            "sessionId": self._client_session_id,
+            "client": self._client,
         }
-        cwd = cwds.get(row.get("agent") or None) or cwds.get(None)
+        cwd = self._cwds.get(row.get("agent") or None) or self._cwds.get(None)
         if cwd:
             line["cwd"] = cwd
         if row.get("agent"):
             line["agent"] = row["agent"]
         return line
 
-    def assistant(row: Mapping[str, Any], message_id: str) -> dict:
-        line = base("assistant", row)
+    def _assistant(self, row: Mapping[str, Any], message_id: str) -> dict:
+        line = self._base("assistant", row)
         line["message"] = {"id": message_id, "role": "assistant", "model": row.get("model"), "content": []}
-        lines.append(line)
+        self.lines.append(line)
         return line
 
-    for row in rows:
+    def feed(self, row: Mapping[str, Any]) -> None:
         agent = row.get("agent")
-        if value := _cwd(row):
-            cwds[agent or None] = value
-        if agent and not include_agents:
-            continue
+        if value := cwd_of(row):
+            self._cwds[agent or None] = value
+        if agent and not self._include_agents:
+            return
         kind = row["kind"]
         if kind == "prompt":
-            line = base("user", row)
+            line = self._base("user", row)
             line["promptId"] = row["event_key"][2:]
             command = (row.get("attrs") or {}).get("command_name")
             text = f"<command-name>/{command}</command-name>" if command else (row.get("content") or "")
             line["message"] = {"role": "user", "content": text}
-            lines.append(line)
+            self.lines.append(line)
         elif kind == "usage":
             message_id = (row.get("attrs") or {}).get("message_id") or row.get("ref") or row["event_key"]
-            line = assistant(row, message_id)
+            line = self._assistant(row, message_id)
             line["message"]["usage"] = _usage(row)
             if row.get("ref"):
-                by_ref[row["ref"]] = line
-            current[agent] = line
+                self._by_ref[row["ref"]] = line
+            self._current[agent] = line
         elif kind in ("response", "thinking"):
-            target = by_ref.get(row.get("ref") or "") or current.get(agent) or assistant(row, row["event_key"])
+            target = self._by_ref.get(row.get("ref") or "")
+            if target is None and row.get("ref"):
+                self.missed_refs.add(row["ref"])
+            target = target or self._current.get(agent) or self._assistant(row, row["event_key"])
             if kind == "response":
                 block = {"type": "text", "text": row.get("content") or ""}
             else:
                 block = {"type": "thinking", "thinking": row.get("content") or ""}
             target["message"]["content"].append(block)
         elif kind == "tool_call":
-            target = current.get(agent) or assistant(row, row["event_key"])
+            target = self._current.get(agent) or self._assistant(row, row["event_key"])
             target["message"]["content"].append(
                 {"type": "tool_use", "id": row.get("ref"), "name": row.get("tool_name"), "input": _tool_input(row)}
             )
         elif kind == "tool_result":
-            line = base("user", row)
+            line = self._base("user", row)
             line["message"] = {
                 "role": "user",
                 "content": [
@@ -171,5 +200,20 @@ def legacy_turns(
                     }
                 ],
             }
-            lines.append(line)
-    return lines
+            self.lines.append(line)
+
+
+def legacy_turns(
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    client_session_id: str,
+    include_agents: bool = True,
+    client: str = "claude_code",
+) -> list[dict]:
+    rows = rename_agents(rows, agent_names(rows))
+    builder = TurnBuilder(
+        client_session_id=client_session_id, client=client, include_agents=include_agents, cwds=first_cwds(rows)
+    )
+    for row in rows:
+        builder.feed(row)
+    return builder.lines
