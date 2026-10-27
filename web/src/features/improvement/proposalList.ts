@@ -2,12 +2,7 @@ import type { ImprovementApi } from './api'
 import { WAITING_STATUSES } from './format'
 import type { FacetSelection } from '../../patterns'
 import type { ReviewRoles } from './paths'
-import {
-  kindRequest,
-  requestFilters,
-  type CountedPage,
-  type KindFacet,
-} from './reviewFilters'
+import { kindRequest, requestFilters, type CountedPage, type KindFacet } from './reviewFilters'
 import type { Domain, ProposalListParams, ProposalSummary } from './types'
 
 export const PROPOSAL_PAGE_SIZE = 100

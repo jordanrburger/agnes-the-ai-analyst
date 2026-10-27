@@ -182,6 +182,8 @@ export const labelledFacetCounts = (
 ): FacetCounts | undefined =>
   sources
     ? mergeFacetCounts(
-        sources.map((source) => kindFacetCounts(source.kind, source.page, domains, status, source.only)),
+        sources.map((source) =>
+          kindFacetCounts(source.kind, source.page, domains, status, source.only),
+        ),
       )
     : undefined
