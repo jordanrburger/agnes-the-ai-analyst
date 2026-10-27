@@ -232,6 +232,7 @@ class UsageTurnDay(Base):
         UniqueConstraint(
             "session_file", "user_id", "day", "model", name="uq_usage_turn_days", postgresql_nulls_not_distinct=True
         ),
+        Index("ix_usage_turn_days_unmodelled", "session_file", postgresql_where=text("model IS NULL")),
     )
     __mapper_args__: ClassVar[dict[str, Any]] = {"primary_key": [session_file, user_id, day, model]}
 

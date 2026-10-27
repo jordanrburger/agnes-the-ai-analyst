@@ -396,7 +396,7 @@ class UsagePgRepository:
             SELECT
                 w.session,
                 r.day,
-                r.model,
+                NULLIF(r.model, '') AS model,
                 r.turns,
                 r.placed,
                 r.input_tokens,

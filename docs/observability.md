@@ -234,7 +234,12 @@ the numbers never depend on how far the rollup has been filled. Migrations
 `0393_usage_turn_days` and `0407_usage_turn_days_model` fill it during the
 upgrade when `usage_turns` has at most 5,000,000 rows; above that it logs a warning, and
 `python scripts/backfill_usage_turn_days.py` fills it in batches (idempotent,
-safe to re-run while sessions are processed). The leaderboard's per-person
+safe to re-run while sessions are processed). A turn without a model is
+rolled up with an empty `model`, so a NULL `model` only comes from a writer
+older than `0407` (a worker still on the previous release during the
+upgrade); every rollup write also recomputes up to 100 such files, found
+through the partial index `ix_usage_turn_days_unmodelled`, so they get their
+models back without the backfill. The leaderboard's per-person
 rows are cached per period in the coordination store (shared by every app
 process when `coordination.backend` is `redis`, per process otherwise) and kept
 for 26 hours. A view of rows older than 10 minutes, or computed for an earlier

@@ -495,7 +495,7 @@ _ROLLUP = (
     "cache_creation_tokens FROM usage_turn_days ORDER BY 1, 2 NULLS FIRST, 3 NULLS FIRST, 4 NULLS FIRST"
 )
 _FROM_TURNS = (
-    "SELECT session_file, user_id, CAST((occurred_at AT TIME ZONE 'UTC') AS DATE), model, COUNT(*), "
+    "SELECT session_file, user_id, CAST((occurred_at AT TIME ZONE 'UTC') AS DATE), COALESCE(model, ''), COUNT(*), "
     "COUNT(occurred_at), CAST(SUM(input_tokens) AS bigint), CAST(SUM(output_tokens) AS bigint), "
     "CAST(SUM(cache_read_tokens) AS bigint), CAST(SUM(cache_creation_tokens) AS bigint) FROM usage_turns "
     "GROUP BY 1, 2, 3, 4 ORDER BY 1, 2 NULLS FIRST, 3 NULLS FIRST, 4 NULLS FIRST"
@@ -551,6 +551,23 @@ def test_the_day_rollup_follows_every_write_to_usage_turns(repo, pg_engine_with_
         conn.execute(sa.text("DELETE FROM usage_turns"))
     assert repo.rebuild_turn_days() == 0
     assert _rollup_matches_turns(pg_engine_with_schema) == []
+
+
+def test_a_write_rebuilds_the_days_a_writer_without_the_model_column_rolled_up(repo, pg_engine_with_schema):
+    repo.insert_batch([_turn(turn_uuid="t1"), _turn(turn_uuid="t2", model=None)])
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(sa.text("DELETE FROM usage_turn_days"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO usage_turn_days (session_file, user_id, day, turns, placed, input_tokens, "
+                "output_tokens, cache_read_tokens, cache_creation_tokens) "
+                "SELECT session_file, user_id, CAST((occurred_at AT TIME ZONE 'UTC') AS DATE), COUNT(*), "
+                "COUNT(occurred_at), SUM(input_tokens), SUM(output_tokens), SUM(cache_read_tokens), "
+                "SUM(cache_creation_tokens) FROM usage_turns GROUP BY 1, 2, 3"
+            )
+        )
+    repo.insert_batch([_turn(session_file="u2/s2.jsonl", user_id="u2")])
+    assert len(_rollup_matches_turns(pg_engine_with_schema)) == 3
 
 
 def test_a_write_to_a_session_another_transaction_is_rolling_up_waits_for_it(repo, pg_engine_with_schema):

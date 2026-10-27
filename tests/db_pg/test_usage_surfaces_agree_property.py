@@ -127,8 +127,9 @@ def _seed(backend: str, sessions: list[dict], orphans: list[tuple]) -> None:
         usage_turns_repo().insert_batch(turns)
 
 
-def _assert_surfaces_agree() -> None:
+def _assert_surfaces_agree() -> dict:
     repo = usage_repo()
+    seen = {}
     for period in PERIODS:
         since = usage_stats.period_start(period)
         board = {r["user_id"]: r for r in repo.summary_active_days_by_user(since)}
@@ -143,8 +144,17 @@ def _assert_surfaces_agree() -> None:
             mine = usage_stats.summed_cost([usage[user]])
             assert mine == pytest.approx(view["cost_usd"], abs=USD)
             assert usage_stats.cost_usd_for_user(user, period) == pytest.approx(view["cost_usd"], abs=USD)
+            seen[user, period] = view
         instance = usage_stats.cost_usd_for_user(None, period)
         assert instance == pytest.approx(usage_stats.summed_cost(usage.values()), abs=USD * len(USERS))
+    return seen
+
+
+def _drop_rollup() -> None:
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("DELETE FROM usage_turn_days"))
 
 
 @settings(
@@ -158,4 +168,67 @@ def _assert_surfaces_agree() -> None:
 def test_every_surface_reports_the_same_tokens_and_cost(backend, sessions, orphans):
     _clear(backend)
     _seed(backend, sessions, orphans)
-    _assert_surfaces_agree()
+    rolled_up = _assert_surfaces_agree()
+    if backend == "pg":
+        _drop_rollup()
+        assert _assert_surfaces_agree() == rolled_up
+
+
+def test_a_straddling_session_is_priced_per_model_from_its_turns(backend):
+    if backend != "pg":
+        pytest.skip("turns are recorded on Postgres only")
+    today = usage_stats.period_start(1)
+    started = today - timedelta(days=3) + timedelta(hours=10)
+    turns = [
+        (started, MODELS[0], 1_000, 0),
+        (today, MODELS[0], 2_000, 100),
+        (today, MODELS[1], 3_000, 0),
+    ]
+    _clear(backend)
+    usage_repo().upsert_summary(
+        {
+            "session_file": "u1/s.jsonl",
+            "session_id": "s",
+            "username": "u1",
+            "user_id": "u1",
+            "started_at": started,
+            "ended_at": today,
+            "user_messages": 1,
+            "primary_model": MODELS[0],
+            "input_tokens": 6_000,
+            "output_tokens": 100,
+        },
+        processor_version=13,
+    )
+    usage_turns_repo().insert_batch(
+        [
+            {
+                "session_file": "u1/s.jsonl",
+                "session_id": "s",
+                "user_id": "u1",
+                "turn_uuid": f"t{k}",
+                "model": model,
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "occurred_at": at,
+            }
+            for k, (at, model, input_tokens, output_tokens) in enumerate(turns)
+        ]
+    )
+
+    def tokens(input_tokens, output_tokens=0):
+        return {"input": input_tokens, "output": output_tokens, "cache_read": 0, "cache_creation": 0}
+
+    want = {
+        1: {MODELS[0]: tokens(2_000, 100), MODELS[1]: tokens(3_000)},
+        7: {MODELS[0]: tokens(3_000, 100), MODELS[1]: tokens(3_000)},
+    }
+    for rollup in (True, False):
+        if not rollup:
+            _drop_rollup()
+        for period, by_model in want.items():
+            view = usage_stats.tokens_view("u1", period)
+            assert {r["model"]: {k: r[k] for k in usage_stats.TOKEN_KEYS} for r in view["by_model"]} == by_model
+            cost = sum(usage_stats.price(model, counts) for model, counts in by_model.items())
+            assert view["cost_usd"] == pytest.approx(cost, abs=USD), (rollup, period)
+            assert view["tokens_source"] == "turns"

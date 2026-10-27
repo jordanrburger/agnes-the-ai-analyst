@@ -53,16 +53,23 @@ def upgrade() -> None:
     op.execute(sa.text("TRUNCATE usage_turn_days"))
     op.drop_constraint("uq_usage_turn_days", "usage_turn_days", type_="unique")
     op.add_column("usage_turn_days", sa.Column("model", sa.String(), nullable=True))
-    _refill("session_file, user_id, day, model", f"session_file, user_id, {_DAY}, model")
+    _refill("session_file, user_id, day, model", f"session_file, user_id, {_DAY}, COALESCE(model, '')")
     op.create_unique_constraint(
         "uq_usage_turn_days",
         "usage_turn_days",
         ["session_file", "user_id", "day", "model"],
         postgresql_nulls_not_distinct=True,
     )
+    op.create_index(
+        "ix_usage_turn_days_unmodelled",
+        "usage_turn_days",
+        ["session_file"],
+        postgresql_where=sa.text("model IS NULL"),
+    )
 
 
 def downgrade() -> None:
+    op.drop_index("ix_usage_turn_days_unmodelled", table_name="usage_turn_days")
     op.execute(sa.text("TRUNCATE usage_turn_days"))
     op.drop_constraint("uq_usage_turn_days", "usage_turn_days", type_="unique")
     op.drop_column("usage_turn_days", "model")

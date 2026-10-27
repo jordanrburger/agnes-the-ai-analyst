@@ -93,13 +93,19 @@ TURN_DAY_AGGREGATES = (
 
 _TURN_DAYS_INSERT_SQL = sa.text(
     f"INSERT INTO usage_turn_days (session_file, user_id, model, day, turns, placed, {', '.join(_TOKEN_COLUMNS)}) "
-    f"SELECT session_file, user_id, model, {TURN_DAY_AGGREGATES} "
+    f"SELECT session_file, user_id, COALESCE(model, ''), {TURN_DAY_AGGREGATES} "
     "FROM usage_turns WHERE session_file = ANY(CAST(:files AS text[])) GROUP BY 1, 2, 3, 4"
 )
 
 _TURN_DAYS_NEXT_FILES_SQL = sa.text(
     "SELECT DISTINCT session_file FROM usage_turns WHERE session_file > :after ORDER BY session_file LIMIT :limit"
 )
+
+_TURN_DAYS_UNMODELLED_FILES_SQL = sa.text(
+    "SELECT DISTINCT session_file FROM usage_turn_days WHERE model IS NULL ORDER BY session_file LIMIT :limit"
+)
+
+_TURN_DAYS_HEAL_BATCH = 100
 
 _TURN_DAYS_ORPHAN_FILES_SQL = sa.text(
     "SELECT DISTINCT d.session_file FROM usage_turn_days d "
@@ -108,9 +114,11 @@ _TURN_DAYS_ORPHAN_FILES_SQL = sa.text(
 
 
 def refresh_turn_days_in(conn: sa.Connection, session_files: Iterable[str]) -> None:
-    files = list({f for f in session_files if f})
-    if not files:
+    wanted = {f for f in session_files if f}
+    if not wanted:
         return
+    wanted.update(conn.execute(_TURN_DAYS_UNMODELLED_FILES_SQL, {"limit": _TURN_DAYS_HEAL_BATCH}).scalars())
+    files = list(wanted)
     for key in conn.execute(_TURN_DAYS_LOCK_KEYS_SQL, {"files": files}).scalars().all():
         conn.execute(sa.text("SELECT pg_advisory_xact_lock(:ns, :key)"), {"ns": _TURN_DAYS_LOCK_NAMESPACE, "key": key})
     conn.execute(_TURN_DAYS_DELETE_SQL, {"files": files})
