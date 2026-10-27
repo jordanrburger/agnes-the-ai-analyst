@@ -5784,8 +5784,11 @@ def register_foundation_tools(
     async def store_status(entity_id: str) -> dict:
         """Check the review-pipeline status of a flea-market entity you own (owner or admin only).
 
-        After ``store upload`` the guardrail review runs asynchronously; the
-        entity stays hidden until it passes. This returns the latest submission's
+        After ``store upload`` the guardrail review runs asynchronously; an
+        item shared with everyone stays pending until it passes. A Private item
+        (``visibility_status`` ``hidden``) stays Private after it passes: only
+        its owner and groups it is shared with can install it, and
+        ``store_update(access="everyone")`` publishes it. This returns the latest submission's
         status (``pending_llm`` / ``approved`` / ``blocked_llm`` /
         ``review_error`` / ``overridden``) plus an actionable hint. Mirrors
         ``agnes store status <id>``.

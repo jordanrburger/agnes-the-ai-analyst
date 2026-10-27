@@ -1281,24 +1281,6 @@ class TestPrivateItemPromotion:
         assert response.status_code == 201, response.text
         return response.json()["id"]
 
-    def _submit_v2_and_review(self, web_client, cookies, eid, name):
-        from src.repositories import store_submissions_repo
-        from src.store_guardrails.runner import run_llm_review
-
-        response = web_client.put(
-            f"/api/store/entities/{eid}",
-            files={"file": ("v2.zip", _make_skill_zip(name, body="v2 " * 80), "application/zip")},
-            cookies=cookies,
-        )
-        assert response.status_code == 200, response.text
-        sub_id = store_submissions_repo().latest_for_entity(eid)["id"]
-        run_llm_review(
-            sub_id,
-            plugin_dir=Path(get_store_dir()) / eid / "versions" / "v2" / "plugin",
-            api_key_loader=lambda: "sk-test",
-            model_loader=lambda: "claude-haiku-4-5-20251001",
-        )
-
     def _entity(self, eid):
         from src.repositories import store_entities_repo
 
@@ -1310,7 +1292,7 @@ class TestPrivateItemPromotion:
         eid = self._upload_private(web_client, cookies, "privv2")
         assert self._entity(eid)["visibility_status"] == "hidden"
 
-        self._submit_v2_and_review(web_client, cookies, eid, "privv2")
+        self._submit_and_review(web_client, cookies, eid, "privv2", 2, monkeypatch)
 
         entity = self._entity(eid)
         assert entity["version_no"] == 2
@@ -1319,7 +1301,7 @@ class TestPrivateItemPromotion:
         assert live.status_code == 200, live.text
         assert "v2 v2 v2" in live.json()["skill_md"]
 
-    def test_new_version_of_quarantined_private_item_is_not_promoted(self, web_client, monkeypatch):
+    def test_new_version_of_quarantined_private_item_replaces_the_blocked_bundle(self, web_client, monkeypatch):
         from src.repositories import store_submissions_repo
 
         self._enable_guardrails(monkeypatch)
@@ -1332,13 +1314,121 @@ class TestPrivateItemPromotion:
             allow_terminal_overwrite=True,
         )
 
-        self._submit_v2_and_review(web_client, cookies, eid, "privq")
+        self._submit_and_review(web_client, cookies, eid, "privq", 2, monkeypatch)
 
         entity = self._entity(eid)
-        assert entity["version_no"] == 1
+        assert entity["version_no"] == 2
         assert entity["visibility_status"] == "hidden"
         live = web_client.get(f"/api/store/entities/{eid}/markdown", cookies=cookies)
-        assert "v2 v2 v2" not in live.json()["skill_md"]
+        assert "v2 v2 v2" in live.json()["skill_md"]
+
+    def _submit_and_review(self, web_client, cookies, eid, name, n, monkeypatch, risk_level="safe"):
+        from src.repositories import store_submissions_repo
+        from src.store_guardrails.runner import run_llm_review
+
+        monkeypatch.setattr(
+            "src.store_guardrails.llm_review.review_bundle",
+            lambda *a, **kw: {
+                "risk_level": risk_level,
+                "summary": "ok",
+                "findings": [],
+                "template_placeholders_found": 0,
+                "reviewed_by_model": "mock",
+                "error": None,
+            },
+        )
+        response = web_client.put(
+            f"/api/store/entities/{eid}",
+            files={"file": (f"v{n}.zip", _make_skill_zip(name, body=f"v{n} " * 80), "application/zip")},
+            cookies=cookies,
+        )
+        assert response.status_code == 200, response.text
+        sub_id = store_submissions_repo().latest_for_entity(eid)["id"]
+        run_llm_review(
+            sub_id,
+            plugin_dir=Path(get_store_dir()) / eid / "versions" / f"v{n}" / "plugin",
+            api_key_loader=lambda: "sk-test",
+            model_loader=lambda: "claude-haiku-4-5-20251001",
+        )
+        return sub_id
+
+    def test_a_blocked_version_does_not_freeze_a_private_item_for_its_owner(self, web_client, monkeypatch):
+        from src.repositories import user_store_installs_repo
+
+        self._enable_guardrails(monkeypatch)
+        owner_id, cookies = _create_user(web_client, "privheal@x.com")
+        eid = self._upload_private(web_client, cookies, "privheal")
+        self._submit_and_review(web_client, cookies, eid, "privheal", 2, monkeypatch)
+        self._submit_and_review(web_client, cookies, eid, "privheal", 3, monkeypatch, risk_level="high")
+        self._submit_and_review(web_client, cookies, eid, "privheal", 4, monkeypatch)
+
+        entity = self._entity(eid)
+        assert (entity["version_no"], entity["visibility_status"]) == (4, "hidden")
+        assert web_client.post(f"/api/store/entities/{eid}/install", cookies=cookies).status_code == 200
+        assert [r["id"] for r in user_store_installs_repo().list_for_user(owner_id)] == [eid]
+        detail = web_client.get(f"/api/marketplace/flea/{eid}/detail", cookies=cookies).json()
+        assert detail["installable"] is True
+        from app.api.store import _PRIVATE_LIVE_HINT
+
+        status = web_client.get(f"/api/store/entities/{eid}/status", cookies=cookies).json()
+        assert status["hint"] == _PRIVATE_LIVE_HINT.format(entity_id=eid)
+
+    def test_override_and_rescan_keep_a_private_item_private(self, web_client, monkeypatch):
+        self._enable_guardrails(monkeypatch)
+        _, cookies = _create_user(web_client, "privovr@x.com")
+        eid = self._upload_private(web_client, cookies, "privovr")
+        blocked = self._submit_and_review(web_client, cookies, eid, "privovr", 2, monkeypatch, risk_level="high")
+        _, admin_cookies = _create_admin(web_client)
+
+        r = web_client.post(
+            f"/api/admin/store/submissions/{blocked}/override",
+            json={"reason": "false positive"},
+            cookies=admin_cookies,
+        )
+        assert r.status_code == 200, r.text
+        assert (self._entity(eid)["version_no"], self._entity(eid)["visibility_status"]) == (2, "hidden")
+
+        r = web_client.post(f"/api/admin/store/submissions/{blocked}/rescan", cookies=admin_cookies)
+        assert r.status_code == 200, r.text
+        assert self._entity(eid)["visibility_status"] == "hidden"
+
+    def test_rescan_refuses_to_reopen_a_blocked_private_bundle(self, web_client, monkeypatch):
+        from src.repositories import store_submissions_repo
+
+        self._enable_guardrails(monkeypatch)
+        _, cookies = _create_user(web_client, "privrsc@x.com")
+        eid = self._upload_private(web_client, cookies, "privrsc")
+        subs = store_submissions_repo()
+        live = subs.latest_for_entity(eid)["id"]
+        assert subs.update_status(live, status="blocked_llm", allow_terminal_overwrite=True)
+        _, admin_cookies = _create_admin(web_client)
+
+        for action in ("rescan", "retry"):
+            r = web_client.post(f"/api/admin/store/submissions/{live}/{action}", cookies=admin_cookies)
+            assert r.status_code == 409, r.text
+        assert subs.get(live)["status"] == "blocked_llm"
+
+    @pytest.mark.parametrize(("live_status", "after"), [("blocked_inline", "pending"), ("approved", "approved")])
+    def test_an_older_approval_republishes_only_a_clean_live_bundle(self, web_client, monkeypatch, live_status, after):
+        from src.repositories import store_entities_repo, store_submissions_repo
+        from src.store_guardrails.runner import run_llm_review
+
+        self._enable_guardrails(monkeypatch)
+        _, cookies = _create_user(web_client, "held@x.com")
+        eid = _upload_clean(web_client, cookies, name="held")
+        subs = store_submissions_repo()
+        v1 = subs.latest_for_entity(eid)["id"]
+        v1_dir = Path(get_store_dir()) / eid / "versions" / "v1" / "plugin"
+        run_llm_review(v1, plugin_dir=v1_dir, api_key_loader=lambda: "k", model_loader=lambda: "m")
+        v2 = self._submit_and_review(web_client, cookies, eid, "held", 2, monkeypatch)
+        assert self._entity(eid)["version_no"] == 2
+        assert subs.update_status(v2, status=live_status, allow_terminal_overwrite=True)
+        store_entities_repo().set_visibility(eid, "pending")
+        assert subs.update_status(v1, status="pending_llm", allow_terminal_overwrite=True)
+
+        run_llm_review(v1, plugin_dir=v1_dir, api_key_loader=lambda: "k", model_loader=lambda: "m")
+
+        assert self._entity(eid)["visibility_status"] == after
 
 
 class TestAdminQueueShowsVersion:

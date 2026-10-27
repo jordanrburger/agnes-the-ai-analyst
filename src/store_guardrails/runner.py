@@ -31,6 +31,7 @@ from typing import Any, Callable, Dict, Optional
 
 from app.coordination import CoordinationUnavailable
 from src.repositories.store_submissions import TERMINAL_STATUSES
+from src.store_versions import review_quarantined, version_no_for_submission
 
 from . import (
     content_check,
@@ -402,19 +403,21 @@ def run_llm_review(
             promoted_to: Optional[int] = None
             superseded_reason: Optional[str] = None
             if entity_id:
-                visibility_flipped = ents_repo.set_visibility_if_pending(
-                    entity_id,
-                    "approved",
-                )
+                before = ents_repo.get(entity_id) or {}
+                approved_n = version_no_for_submission(before, submission_id)
+                if (
+                    approved_n is None
+                    or approved_n > int(before.get("version_no") or 0)
+                    or not review_quarantined(before, subs_repo.list_for_entity(entity_id))
+                ):
+                    visibility_flipped = ents_repo.set_visibility_if_pending(
+                        entity_id,
+                        "approved",
+                    )
                 ent_row = ents_repo.get(entity_id) or {}
                 current_visibility = ent_row.get("visibility_status")
-                # Only promote when the entity is actually in a
-                # serve-able state. Archive / hidden-by-admin paths
-                # leave alone.
-                from app.api.store import is_own_unflagged_private
-
                 owner_id = ent_row.get("owner_user_id") or ""
-                if current_visibility == "approved" or (bool(owner_id) and is_own_unflagged_private(ent_row, owner_id)):
+                if current_visibility == "approved" or (current_visibility == "hidden" and bool(owner_id)):
                     # v48 (#329): attribution lookup is live — the next
                     # UsageProcessor tick preloads the approved entity by
                     # name against marketplace_plugins / store_entities;

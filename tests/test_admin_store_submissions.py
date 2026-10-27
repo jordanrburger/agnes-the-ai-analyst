@@ -1442,7 +1442,7 @@ class TestAdminRescan:
 
         conn = get_system_db()
         ent = StoreEntitiesRepository(conn).get(eid)
-        assert ent["visibility_status"] == "hidden"
+        assert ent["visibility_status"] == "pending"
         sub = StoreSubmissionsRepository(conn).get(sid)
         assert sub["status"] == "blocked_inline"
         # Static-security finding from the new bash-eval is captured.
@@ -2473,8 +2473,7 @@ class TestQuarantineGates:
         Reading only the LATEST submission let an author walk out of the gate:
         re-upload once, and the fresh `pending_llm` row becomes "latest" while
         the `blocked_llm` verdict stops counting — exactly the withdrawal this
-        refusal exists to prevent. The sibling predicate
-        `_entity_review_blocked` scans the whole chain for the same reason.
+        refusal exists to prevent.
         """
         from src.db import get_system_db
         from src.repositories.store_submissions import StoreSubmissionsRepository
