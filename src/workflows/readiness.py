@@ -252,11 +252,14 @@ def _evaluate(
     report.pins["contracts"] = contract_registry.fingerprints_for(contracts_used)
     borrowed = _borrowed_connections(definition)
     _binding_checks(run, definition, owner, borrowed)
+    _data_read_checks(run, report, definition, owner)
     agents = _agent_checks(run, report, definition, owner)
+    _step_budget_checks(run, definition, agents)
     _sandbox_checks(run, definition)
     connection_sources = _connection_checks(run, definition, owner)
     consent_pins = _consent_checks(run, report, definition, owner, connection_sources)
     report.pins["consents"] = consent_pins
+    _email_checks(run, report, definition, owner, validated, probe)
     report.pins["connections"] = {
         rights.norm_connection(name): source["id"] for (_who, name), source in connection_sources.items()
     }
@@ -300,6 +303,44 @@ def _budget_check(run: _Run, definition: dict[str, Any]) -> None:
         run.red("budget_cap_missing", "the workflow has no dollar cap: add budget.usd", path="budget")
     else:
         run.ok("budget_cap", f"the run is capped at {cap} USD", path="budget")
+
+
+def _step_budget_checks(run: _Run, definition: dict[str, Any], agents: dict[str, dict[str, Any]]) -> None:
+    from decimal import Decimal, InvalidOperation
+
+    from app.agent_execution_policy import get_execution_policy
+    from src.workflows.agent_steps import DEFAULT_BOUND_USD
+    from src.workflows.profiles import compose_step_profile
+
+    raw_cap = (definition.get("budget") or {}).get("usd")
+    if raw_cap is None:
+        return
+    try:
+        cap = Decimal(str(raw_cap))
+        ceiling = Decimal(str(get_execution_policy().run_budget_usd_ceiling))
+    except (InvalidOperation, ValueError):
+        return
+    for step_name, body in view.iter_steps(definition.get("do") or []):
+        if not isinstance(body, dict) or "agent" not in body:
+            continue
+        agent = next((a for a in view.agent_steps(definition) if a.name == step_name), None)
+        data = agents.get(agent.slug) if agent else None
+        if data is None:
+            continue
+        profile = compose_step_profile(data["profile"], body.get("profile")) or {}
+        candidates = []
+        for value in (profile.get("run_budget_usd"), (body.get("budget") or {}).get("usd")):
+            if value is not None:
+                candidates.append(Decimal(str(value)))
+        bound = min([*candidates, ceiling]) if candidates else min(DEFAULT_BOUND_USD, ceiling)
+        if bound > cap:
+            run.red(
+                "step_budget_exceeds_run",
+                f"step {step_name} is bounded at {bound} USD but the workflow budget.usd is {cap} USD, so the step "
+                f"could not start: raise budget.usd or set a lower budget.usd on the step",
+                path=f"do.{step_name}.budget",
+                subject=step_name,
+            )
 
 
 def _borrowed_connections(definition: dict[str, Any]) -> set[tuple[str, str]]:
@@ -348,10 +389,63 @@ def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed:
                 run.ok("binding_connection", f"connection {value} is available to the owner", path=path)
             else:
                 run.red("binding_connection", result.message, path=path)
-        elif kind == "agent":
+        elif kind in ("agent", "collection"):
             continue
         else:
             run.ok("binding_resolves", f"{kind} {value} is fixed in the definition", path=path)
+
+
+def _data_read_checks(run: _Run, report: ReadinessReport, definition: dict[str, Any], owner: str) -> None:
+    from src.workflows import data_sources
+    from src.workflows.actions.errors import ActionRefused
+
+    if not data_sources.enabled():
+        return
+    tables: dict[str, list[str]] = {}
+    for name, contract_name, call_input in view.call_steps(definition):
+        if contract_name != data_sources.QUERY:
+            continue
+        where = f"do.{name}.input.sql"
+        sql = call_input.get("sql") if isinstance(call_input, dict) else None
+        problem = data_sources.static_sql_problem(sql)
+        if problem is not None:
+            run.red("data_sql_invalid", problem, path=where, subject=name)
+            continue
+        try:
+            found = data_sources.table_identities(str(sql))
+        except ActionRefused as exc:
+            run.red("data_tables_unresolved", exc.message, path=where, subject=name)
+            continue
+        except Exception:
+            logger.warning("workflow readiness: the tables of step %s could not be read", name, exc_info=True)
+            run.red("data_tables_unresolved", "the tables this query reads could not be looked up", path=where)
+            continue
+        denied = sorted(table for table in found if not data_sources.owner_can_read_table(owner, table))
+        if denied:
+            run.red(
+                "data_table_access",
+                f"the workflow's owner cannot read {', '.join(denied)}",
+                path=where,
+                subject=name,
+            )
+            continue
+        tables[name] = sorted(found.values())
+        run.ok(
+            "data_tables_pinned", f"{name} reads {len(found)} table(s), pinned by identity", path=where, subject=name
+        )
+    collections: dict[str, str] = {}
+    for binding, entry in (definition.get("bindings") or {}).items():
+        if not isinstance(entry, dict) or "collection" not in entry:
+            continue
+        collection = str(entry["collection"])
+        path = f"bindings.{binding}"
+        if data_sources.owner_can_read_collection(owner, collection):
+            collections[binding] = collection
+            run.ok("binding_collection", f"the owner can read collection {collection}", path=path)
+        else:
+            run.red("binding_collection", f"the owner cannot read collection {collection}", path=path)
+    report.pins["tables"] = tables
+    report.pins["collections"] = collections
 
 
 def _agent_owner(definition: dict[str, Any], step: view.AgentStep, owner: str) -> tuple[str | None, str | None]:
@@ -582,6 +676,107 @@ def _consent_checks(
                     subject=operation,
                 )
     return pins
+
+
+def _email_checks(
+    run: _Run,
+    report: ReadinessReport,
+    definition: dict[str, Any],
+    owner: str,
+    validated: Any,
+    probe: bool,
+) -> None:
+    from app.auth._common import smtp_configured
+    from app.switches import switch_value
+    from src.repositories import workflow_authority_repo
+    from src.workflows import sender_identity as si
+
+    used = view.used_contracts(definition) & {si.SEND_CONTRACT, si.REPLIES_CONTRACT}
+    if not used:
+        return
+    if not switch_value(contract_registry.EMAIL_SWITCH):
+        run.red("email_switched_off", "sending email from workflows is not turned on on this instance")
+        return
+    if si.SEND_CONTRACT in used:
+        if smtp_configured():
+            run.ok("mail_relay_configured", "the instance has a mail relay")
+        else:
+            run.red(
+                "mail_not_configured",
+                "the instance has no usable mail relay configured (host missing or SMTP_PORT malformed), so no email can be sent",
+            )
+        from app.auth._common import smtp_settings
+
+        if smtp_settings().insecure_login:
+            run.red("mail_insecure", "the mail relay needs a login but TLS is off; no email is sent without TLS")
+        from src.workflows import reply_mailbox as routing
+
+        if si.REPLIES_CONTRACT not in used:
+            problem = routing.routing_problem()
+            if problem:
+                run.red("replies_template_invalid", problem)
+            else:
+                run.ok("replies_template_set", "every email carries a reply address that the reply mailbox can search")
+    if si.REPLIES_CONTRACT in used:
+        _reply_mailbox_checks(run, probe)
+    disclosure = getattr(validated, "disclosure", None) or {"acknowledgements_required": [], "blocked": []}
+    email = si.sender_email(definition)
+    user = rights.user_by_email(email) if email else None
+    if email is None or user is None:
+        run.red("sender_unknown", "the sender person is not a known account", subject=email)
+        return
+    if not rights.user_is_active(user["id"]):
+        run.red("sender_inactive", f"{email} is not an active account", subject=email)
+        return
+    req = si.requirement(definition, disclosure) if si.SEND_CONTRACT in used else None
+    if user["id"] == owner:
+        run.ok("sender_is_owner", "the email is sent in the owner's own name")
+    elif req is not None:
+        live = workflow_authority_repo().live_consents(run.artifact_id, run.now)
+        row = si.live_sender_row(live, req)
+        recipients = ", ".join(req.recipients)
+        if row is None:
+            run.red(
+                "sender_consent_missing",
+                f"{email} has not agreed to send to {recipients}; with the consent the sender confirms workflow "
+                f"version {report.version_number}, the email action {req.contract_fingerprint}, that replies are "
+                f"received and processed by Agnes at {req.reply_domain or 'no reply domain'} and the digest "
+                f"{req.disclosure_digest} of the data that can reach the email",
+                subject=email,
+            )
+        else:
+            run.ok("sender_consent_given", f"{email} agreed to send to {recipients}", subject=email)
+            report.pins["sender_identity"] = si.pin_for(req, row)
+
+
+def _reply_mailbox_checks(run: _Run, probe: bool) -> None:
+    from src.workflows import reply_mailbox as rm
+
+    problem = rm.routing_problem()
+    if problem:
+        run.red("replies_template_invalid", problem)
+    else:
+        run.ok("replies_template_set", "replies are received at the configured reply address")
+    if not rm.trusted_authserv_id():
+        run.red(
+            "replies_authserv_missing",
+            "workflows.email_trusted_authserv_id is not set, so no reply can be accepted",
+        )
+    else:
+        run.ok("replies_authserv_set", "replies are accepted only with a DMARC pass from the trusted server")
+    secret = rm.load_secret()
+    if secret is None:
+        run.red("replies_mailbox_missing", "the reply mailbox credentials are not set")
+        return
+    if not probe:
+        run.ok("replies_mailbox_configured", "the reply mailbox credentials are set")
+        return
+    try:
+        rm.open_mailbox(secret).close()
+    except rm.MailboxError as exc:
+        run.red("replies_mailbox_unreachable", str(exc))
+    else:
+        run.ok("replies_mailbox_reachable", "the reply mailbox accepts the login and opens read-only")
 
 
 def _mutation_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:

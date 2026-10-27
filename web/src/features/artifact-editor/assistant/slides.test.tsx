@@ -7,6 +7,7 @@ import type { EditorSlotContext } from '../slots'
 import { insertSlideBreaks } from '../transaction'
 import { buildOutline, slideBreakPositions, slideBreaksShown } from './slides'
 import { storeFor } from './store'
+import { chatMocks } from './chatMocks'
 
 const made: Editor[] = []
 
@@ -45,6 +46,7 @@ function harness(
         ? 'refused'
         : insertSlideBreaks(editor, positions, editorExtensions),
     api: {
+      ...chatMocks(),
       assistSlides: vi.fn(async () => ({
         turn_id: 't1',
         reply: 'Three sections.',
@@ -63,7 +65,7 @@ afterEach(() => {
 })
 
 describe('splitting into slides', () => {
-  it('reports accepted once on Accept and nothing when an un-appliable proposal is rejected', async () => {
+  it('reports accepted once on Accept and reports a rejection even when the breaks can no longer be applied', async () => {
     const editor = open(DOCUMENT)
     const { ctx, store } = harness(editor, [2])
     const report = vi.fn(async () => undefined)
@@ -72,7 +74,7 @@ describe('splitting into slides', () => {
     await vi.waitFor(() => expect(store.get().phase).toBe('slides'))
     store.accept(ctx)
     expect(report).toHaveBeenCalledTimes(1)
-    expect(report).toHaveBeenCalledWith('wc', 't1', 'accepted')
+    expect(report).toHaveBeenCalledWith('wc', 't1', 'accepted', 0)
 
     const refused = harness(open(DOCUMENT), [2], { insert: 'refused' })
     const skipped = vi.fn(async () => undefined)
@@ -82,7 +84,23 @@ describe('splitting into slides', () => {
     refused.store.accept(refused.ctx)
     expect(refused.store.get().canApply).toBe(false)
     refused.store.reject(refused.ctx)
-    expect(skipped).not.toHaveBeenCalled()
+    expect(skipped).toHaveBeenCalledTimes(1)
+    expect(skipped).toHaveBeenCalledWith('wc', 't1', 'rejected', 0)
+  })
+
+  it('records a typed summary of the proposal in the transcript instead of an empty proposal', async () => {
+    const editor = open(DOCUMENT)
+    const { ctx, store } = harness(editor, [2, 4])
+    store.sendSlides(ctx)
+    await vi.waitFor(() => expect(store.get().phase).toBe('slides'))
+    const entry = store.get().transcript.at(-1)
+    expect(entry?.proposal).toBe('3 slides, 2 page breaks')
+    expect(entry?.turnId).toBe('t1')
+    expect(entry?.outcome).toBe('open')
+    expect(store.get().activeProposalTurnId).toBe('t1')
+    expect(store.get().liveEntry).toBe(store.get().transcript.length - 1)
+    store.accept(ctx)
+    expect(store.get().transcript.at(-1)?.outcome).toBe('accepted')
   })
 
   it('marks the proposed breaks, Accept makes them one step and one Undo removes only the breaks', async () => {
@@ -137,6 +155,8 @@ describe('splitting into slides', () => {
         slides: 2,
         base_revision: 1,
         charged: 'settled' as const,
+        saved: true,
+        save_failed: false,
       }
     })
     store.sendSlides(ctx)

@@ -32,7 +32,7 @@ export type OutlineResult =
   | { ok: true; blocks: SlideBlock[]; starts: number[] }
   | { ok: false; reason: string }
 
-function typeOf(node: PmNode): SlideBlockType {
+export function blockType(node: PmNode): SlideBlockType {
   switch (node.type.name) {
     case 'heading':
       return 'heading'
@@ -86,7 +86,7 @@ export function buildOutline(doc: PmNode): OutlineResult {
   if (doc.childCount > MAX_BLOCKS) return { ok: false, reason: TOO_LONG }
   const raw: SlideBlock[] = []
   doc.forEach((node) => {
-    const type = typeOf(node)
+    const type = blockType(node)
     raw.push({ type, text: TEXTLESS.has(type) ? '' : plainText(node) })
   })
   for (const limit of EXCERPT_STEPS) {

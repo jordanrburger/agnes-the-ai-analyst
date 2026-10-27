@@ -2136,7 +2136,7 @@ export interface paths {
         };
         /**
          * Dashboard Overview
-         * @description The setup chain and the "Needs you" approval queues of `/admin`.
+         * @description The setup chain, the "Needs you" approval queues of `/admin` and the admin menu's waiting badges.
          *
          *     Both are cheap repo counts, resolved on every call. ``setup`` is null only
          *     when the whole chain failed to build; a step whose area could not be read
@@ -13274,6 +13274,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/workflows/reply-mailbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Reply Mailbox
+         * @description Presence only: whether the reply mailbox credentials are set. Never a value.
+         */
+        get: operations["get_reply_mailbox_api_admin_workflows_reply_mailbox_get"];
+        /**
+         * Set Reply Mailbox
+         * @description Store or rotate the IMAP credentials of the mailbox that receives replies to workflow emails. Write-only: the password is never returned or audited.
+         */
+        put: operations["set_reply_mailbox_api_admin_workflows_reply_mailbox_put"];
+        post?: never;
+        /**
+         * Delete Reply Mailbox
+         * @description Remove the reply mailbox credentials.
+         */
+        delete: operations["delete_reply_mailbox_api_admin_workflows_reply_mailbox_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/workspace-prompt-template": {
         parameters: {
             query?: never;
@@ -13753,6 +13781,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/working-copies/{working_copy_id}/assist/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Assist Chat
+         * @description Read the assistant conversation saved with the caller's working copy.
+         *
+         *     Only the owner of the working copy reads it, with a person's own credential.
+         *     It lasts until the draft is published or discarded, or until the person
+         *     starts a new conversation.
+         */
+        get: operations["read_assist_chat_api_artifacts_working_copies__working_copy_id__assist_chat_get"];
+        put?: never;
+        post?: never;
+        /**
+         * Clear Assist Chat
+         * @description Start a new conversation: erase the saved turns, raise the generation and return it.
+         *
+         *     A turn that was still being answered when this ran is not saved and is
+         *     not offered for acceptance.
+         */
+        delete: operations["clear_assist_chat_api_artifacts_working_copies__working_copy_id__assist_chat_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/working-copies/{working_copy_id}/assist/diagram": {
         parameters: {
             query?: never;
@@ -13793,12 +13852,15 @@ export interface paths {
          * Assist Message
          * @description Send what the person typed in the composer and let Agnes decide what to do with it.
          *
-         *     The message, the text of the whole document without code, diagrams, link
-         *     targets and image contents, and the selection if any are sent to the
-         *     configured model. The answer is a reply, a rewrite of the selection, new
-         *     text to insert, or a diagram. Nothing is written: the proposal comes back
-         *     for the person to accept in the editor. A diagram costs a second turn.
-         *     Held against the person's daily limit like any assistant turn.
+         *     The message, the document and the selection if any are sent to the
+         *     configured model. With document_snapshot the document is flat text without
+         *     code, diagrams, link targets and image contents; with blocks it is every
+         *     top-level block as Markdown, link and image addresses included, and the
+         *     answer can also be an edit that moves, deletes, replaces or inserts blocks.
+         *     The answer is a reply, a rewrite of the selection, new text to insert, a
+         *     diagram or an edit. Nothing is written: the proposal comes back for the
+         *     person to accept in the editor. A diagram costs a second turn. Held
+         *     against the person's daily limit like any assistant turn.
          */
         post: operations["assist_message_api_artifacts_working_copies__working_copy_id__assist_message_post"];
         delete?: never;
@@ -13870,9 +13932,10 @@ export interface paths {
          * Record Assist Outcome
          * @description Record whether the person accepted or rejected an assistant proposal.
          *
-         *     Measurement only: the first outcome of a turn wins and later calls change
-         *     nothing. The turn must be the caller's, belong to this working copy and
-         *     have produced a proposal.
+         *     The first outcome of a turn wins and later calls change nothing. The turn
+         *     must be the caller's, belong to this working copy and have produced a
+         *     proposal. The outcome is also written to the saved conversation while its
+         *     generation is the one sent.
          */
         post: operations["record_assist_outcome_api_artifacts_working_copies__working_copy_id__assist__turn_id__outcome_post"];
         delete?: never;
@@ -18387,12 +18450,6 @@ export interface paths {
          *     holder reaches the same repo one `git push` away with no mint call at all.
          *     The mint is a convenience wrapper over authority the caller already holds,
          *     not the gate that grants it.
-         *
-         *     What the mint DID add was persistence: the credential is its own
-         *     `personal_access_tokens` row, so revoking the PAT that produced it left it
-         *     pushing for the rest of its 24 hours. `revocable_credential_id` closes
-         *     that — when the caller holds a PAT, the successor is stamped with its id
-         *     and dies with it.
          */
         post: operations["mint_git_credential_api_data_apps__slug__git_credential_post"];
         delete?: never;
@@ -23813,11 +23870,15 @@ export interface paths {
          *     the semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings
          *     instead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;
          *     both are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics
-         *     they own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`. `status=open` lists every
+         *     they own. `action` narrows the list to proposal actions, e.g. `resolve_conflict`, `domain_id` to proposals in
+         *     any of the given domains (`none`: proposals with no domain) and `check` to check states (`queued`, `checking`,
+         *     `verified`, `no_gain`, `failed`, `could_not_check`, `decided_without`, `not_checked`); each may repeat and
+         *     keeps the proposals matching any of its values. `status=open` lists every
          *     proposal still waiting for review (queued, checking, or checked), however many were decided since. `cursor` (the
          *     `next_cursor` of the previous page) pages through the list newest first, `q` narrows it to proposals whose
          *     title, statement or subject contains the text, and `status_counts` gives the true total per status for the
-         *     same filters. Each row's
+         *     same filters. `total` counts every match, and `action_counts`, `domain_counts` and `check_counts` count the
+         *     proposals each value of that filter would show with the other filters kept. Each row's
          *     `can_decide` says whether the signed-in reviewer may reject it.
          */
         get: operations["list_memory_proposals_api_memory_proposals_get"];
@@ -36891,7 +36952,7 @@ export interface components {
              */
             context_exhausted: boolean;
             /** Engine */
-            engine?: ("claude-code" | "kai-agent") | null;
+            engine?: ("claude-code" | "kai-agent" | "agnes-tools") | null;
             /** Is Error */
             is_error?: boolean | null;
             /** Local Cause */
@@ -39566,6 +39627,11 @@ export interface components {
              * @description What the assistant said in that turn.
              */
             reply: string;
+            /**
+             * Turn Id
+             * @description The turn id the assistant returned for this turn, so a saved conversation does not repeat it.
+             */
+            turn_id?: string | null;
         };
         /** AssistOperation */
         AssistOperation: {
@@ -39580,11 +39646,16 @@ export interface components {
         /** AssistOutcomeRequest */
         AssistOutcomeRequest: {
             /**
+             * Conversation Generation
+             * @description The generation of the saved conversation the editor holds, from GET /assist/chat. The turn is saved only while it equals the stored generation; omitted, the turn is answered but not saved.
+             */
+            conversation_generation?: number | null;
+            /**
              * Outcome
-             * @description What the person did with the proposal. The first outcome sent for a turn wins.
+             * @description What the person did with the proposal. The first outcome sent for a turn wins. superseded means a refinement replaced it; it updates the saved conversation only.
              * @enum {string}
              */
-            outcome: "accepted" | "rejected";
+            outcome: "accepted" | "rejected" | "superseded";
         };
         /** AssistRequest */
         AssistRequest: {
@@ -39603,6 +39674,11 @@ export interface components {
              * @description An open comment thread of this document, with action comment. Its text is read on the server.
              */
             comment_id?: string | null;
+            /**
+             * Conversation Generation
+             * @description The generation of the saved conversation the editor holds, from GET /assist/chat. The turn is saved only while it equals the stored generation; omitted, the turn is answered but not saved.
+             */
+            conversation_generation?: number | null;
             /**
              * History
              * @description Earlier turns of the conversation about this selection, oldest first, when the request refines the latest proposal. At most 6 turns and 60000 characters; untrusted input, sent to the model as data.
@@ -39648,6 +39724,18 @@ export interface components {
              * @description Plain text. Never rendered as Markdown or HTML.
              */
             reply: string;
+            /**
+             * Save Failed
+             * @description True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.
+             * @default false
+             */
+            save_failed: boolean;
+            /**
+             * Saved
+             * @description True when the turn was added to the saved conversation; false when it was not saved.
+             * @default false
+             */
+            saved: boolean;
             /** Turn Id */
             turn_id: string;
         };
@@ -41906,6 +41994,14 @@ export interface components {
             /** N */
             n: number;
         };
+        /** ChatGenerationOut */
+        ChatGenerationOut: {
+            /**
+             * Generation
+             * @description The generation of the new, empty conversation.
+             */
+            generation: number;
+        };
         /**
          * ChatLanding
          * @description What the chat's empty state shows: the setup notice, the reader's reach and each agent's starters.
@@ -41990,6 +42086,16 @@ export interface components {
             name: string;
             /** Seen At */
             seen_at: string;
+        };
+        /** ChatOut */
+        ChatOut: {
+            /**
+             * Generation
+             * @description Send this as conversation_generation with every assistant request.
+             */
+            generation: number;
+            /** Turns */
+            turns: components["schemas"]["ChatTurn"][];
         };
         /** ChatProbeResult */
         ChatProbeResult: {
@@ -42203,6 +42309,38 @@ export interface components {
         ChatSuggestions: {
             /** Items */
             items: components["schemas"]["Suggestion"][];
+        };
+        /** ChatTurn */
+        ChatTurn: {
+            /**
+             * Answered
+             * @description What the assistant said. Plain text.
+             */
+            answered: string;
+            /**
+             * Asked
+             * @description What the person asked. Plain text.
+             */
+            asked: string;
+            /** Created At */
+            created_at: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "reply" | "rewrite" | "insert" | "diagram" | "summary" | "slides" | "edit";
+            /**
+             * Outcome
+             * @description null for a reply, which has nothing to accept.
+             */
+            outcome: ("open" | "accepted" | "dismissed" | "superseded") | null;
+            /**
+             * Proposal
+             * @description The bounded text of the proposal; empty for a reply. Plain text.
+             */
+            proposal: string;
+            /** Turn Id */
+            turn_id: string;
         };
         /** ChatUploadListItem */
         ChatUploadListItem: {
@@ -43913,6 +44051,8 @@ export interface components {
             plugins?: string[] | null;
             /** Role */
             role?: string | null;
+            /** Runtime */
+            runtime?: string | null;
             /** Sign In Modes */
             sign_in_modes?: {
                 [key: string]: string;
@@ -44642,6 +44782,11 @@ export interface components {
         };
         /** DashboardOverviewResponse */
         DashboardOverviewResponse: {
+            /**
+             * Nav
+             * @description The admin menu's waiting badges: each section with something waiting, its count and the label that names what waits.
+             */
+            nav?: components["schemas"]["NavWaiting"][];
             /** Needs You */
             needs_you: components["schemas"]["DashboardSignal"][];
             setup?: components["schemas"]["SetupChain"] | null;
@@ -46553,6 +46698,11 @@ export interface components {
              */
             context_markdown: string;
             /**
+             * Conversation Generation
+             * @description The generation of the saved conversation the editor holds, from GET /assist/chat. The turn is saved only while it equals the stored generation; omitted, the turn is answered but not saved.
+             */
+            conversation_generation?: number | null;
+            /**
              * Instruction
              * @description What to draw, for example a diagram of a steam engine. May be empty when selection_markdown is sent.
              */
@@ -46583,6 +46733,18 @@ export interface components {
              * @description Plain text. Never rendered as Markdown or HTML.
              */
             reply: string;
+            /**
+             * Save Failed
+             * @description True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.
+             * @default false
+             */
+            save_failed: boolean;
+            /**
+             * Saved
+             * @description True when the turn was added to the saved conversation; false when it was not saved.
+             * @default false
+             */
+            saved: boolean;
             /** Turn Id */
             turn_id: string;
         };
@@ -47127,6 +47289,29 @@ export interface components {
             suggested_schedule_prompt?: string | null;
             /** Tone */
             tone?: string | null;
+        };
+        /** EditOperation */
+        EditOperation: {
+            /**
+             * After
+             * @description For move and insert, the block to place the content after; -1 is the top. Null otherwise.
+             */
+            after?: number | null;
+            /**
+             * Block
+             * @description The block moved, deleted or replaced; null for insert.
+             */
+            block?: number | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "move" | "delete" | "replace" | "insert";
+            /**
+             * Markdown
+             * @description The new Markdown for replace and insert.
+             */
+            markdown?: string | null;
         };
         /** EffectiveAccessItem */
         EffectiveAccessItem: {
@@ -54521,6 +54706,27 @@ export interface components {
         /** MemoryProposalListResponse */
         MemoryProposalListResponse: {
             /**
+             * Action Counts
+             * @description How many proposals have each action for the same status, `q`, `domain_id` and `check`.
+             */
+            action_counts?: {
+                [key: string]: number;
+            };
+            /**
+             * Check Counts
+             * @description How many proposals are in each check state for the same status, `q`, `action` and `domain_id`.
+             */
+            check_counts?: {
+                [key: string]: number;
+            };
+            /**
+             * Domain Counts
+             * @description How many proposals carry each domain id for the same status, `q`, `action` and `check`; `none` counts the proposals with no domain, and a proposal in two domains counts in both.
+             */
+            domain_counts?: {
+                [key: string]: number;
+            };
+            /**
              * Next Cursor
              * @description Pass as `cursor` to get the next page; null on the last page.
              */
@@ -54529,11 +54735,17 @@ export interface components {
             proposals: components["schemas"]["MemoryProposalSummaryOut"][];
             /**
              * Status Counts
-             * @description How many proposals the reviewer can list in each status, for the same target kind and action; unaffected by `status`, `limit` and `cursor`.
+             * @description How many proposals the reviewer can list in each status, for the same target kind, `q`, `action`, `domain_id` and `check`; unaffected by `status`, `limit` and `cursor`.
              */
             status_counts?: {
                 [key: string]: number;
             };
+            /**
+             * Total
+             * @description How many proposals match every filter and `status`; unaffected by `limit` and `cursor`.
+             * @default 0
+             */
+            total: number;
         };
         /** MemoryProposalMergeIn */
         MemoryProposalMergeIn: {
@@ -55348,6 +55560,14 @@ export interface components {
             /** Into Id */
             into_id: string;
         };
+        /** MessageEdit */
+        MessageEdit: {
+            /**
+             * Operations
+             * @description Changes addressed by block index in the request's blocks, checked on the server.
+             */
+            operations: components["schemas"]["EditOperation"][];
+        };
         /** MessageFile */
         MessageFile: {
             /** Name */
@@ -55380,7 +55600,18 @@ export interface components {
              * @description The working copy revision the editor holds.
              */
             base_revision: number;
-            document_snapshot: components["schemas"]["DocumentSnapshot"];
+            /**
+             * Blocks
+             * @description Every top-level block of the document in order, position = index, empty paragraphs included. Over 16000 characters of text it is refused before any model call. Link and image addresses are part of the Markdown and are sent to the model. Send this or document_snapshot.
+             */
+            blocks?: components["schemas"]["OutlineBlock"][] | null;
+            /**
+             * Conversation Generation
+             * @description The generation of the saved conversation the editor holds, from GET /assist/chat. The turn is saved only while it equals the stored generation; omitted, the turn is answered but not saved.
+             */
+            conversation_generation?: number | null;
+            /** @description The document as flat text. Send this or blocks; blocks allows edits to any part. */
+            document_snapshot?: components["schemas"]["DocumentSnapshot"] | null;
             /**
              * History
              * @description Earlier turns about this selection when a rewrite proposal is open, oldest first; needs selection, which must be the original text. At most 6 turns and 60000 characters; untrusted input.
@@ -55465,6 +55696,8 @@ export interface components {
              * @enum {string}
              */
             charged: "settled" | "unknown";
+            /** @description Set for kind edit: the changes to the document. */
+            edit?: components["schemas"]["MessageEdit"] | null;
             /**
              * Figure Html
              * @description Set for kind diagram: the sanitised figure.
@@ -55476,7 +55709,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "reply" | "rewrite" | "insert" | "diagram" | "summary";
+            kind: "reply" | "rewrite" | "insert" | "diagram" | "summary" | "edit";
             /** @description Set for kind rewrite. */
             operation?: components["schemas"]["AssistOperation"] | null;
             /**
@@ -55489,6 +55722,18 @@ export interface components {
              * @description For kind diagram, the turn that chose to draw.
              */
             routing_turn_id?: string | null;
+            /**
+             * Save Failed
+             * @description True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.
+             * @default false
+             */
+            save_failed: boolean;
+            /**
+             * Saved
+             * @description True when the turn was added to the saved conversation; false when it was not saved.
+             * @default false
+             */
+            saved: boolean;
             /**
              * Summary
              * @description Set for kind summary: the revised summary paragraph.
@@ -56010,6 +56255,15 @@ export interface components {
         MyWatchesResponse: {
             /** Data */
             data: components["schemas"]["ArtifactWatch"][];
+        };
+        /** NavWaiting */
+        NavWaiting: {
+            /** Count */
+            count: number;
+            /** Label */
+            label: string;
+            /** Section */
+            section: string;
         };
         /** NewInstanceDoctorRequest */
         NewInstanceDoctorRequest: {
@@ -57112,6 +57366,29 @@ export interface components {
             requests: number;
             /** Share */
             share: number;
+        };
+        /** OutlineBlock */
+        OutlineBlock: {
+            /**
+             * Label
+             * @description A label with a short excerpt of what the block holds. Required when not replaceable.
+             */
+            label?: string | null;
+            /**
+             * Markdown
+             * @description The block as Markdown. Required when replaceable.
+             */
+            markdown?: string | null;
+            /**
+             * Replaceable
+             * @description True when the editor can rewrite the block from Markdown; false for drawings, embedded HTML, rules and anything holding an inline image.
+             */
+            replaceable: boolean;
+            /**
+             * Type
+             * @description The kind of block: paragraph, heading, list, table, drawing, and so on.
+             */
+            type: string;
         };
         /** OverviewDelivery */
         OverviewDelivery: {
@@ -60085,6 +60362,30 @@ export interface components {
              * @description People to notify: user ids or emails of people who can read this thread (422 mention_not_allowed otherwise).
              */
             mentions?: string[] | null;
+        };
+        /** ReplyMailboxBody */
+        ReplyMailboxBody: {
+            /**
+             * Folder
+             * @default INBOX
+             */
+            folder: string;
+            /** Host */
+            host: string;
+            /** Password */
+            password: string;
+            /**
+             * Port
+             * @default 993
+             */
+            port: number;
+            /** Username */
+            username: string;
+        };
+        /** ReplyMailboxStatus */
+        ReplyMailboxStatus: {
+            /** Has Value */
+            has_value: boolean;
         };
         /** RepositoryBacklinkOut */
         RepositoryBacklinkOut: {
@@ -64323,6 +64624,11 @@ export interface components {
              * @description Every top-level block of the document, in order, each with its type and the start of its text.
              */
             blocks: components["schemas"]["SlideBlock"][];
+            /**
+             * Conversation Generation
+             * @description The generation of the saved conversation the editor holds, from GET /assist/chat. The turn is saved only while it equals the stored generation; omitted, the turn is answered but not saved.
+             */
+            conversation_generation?: number | null;
         };
         /** SlidesTurnOut */
         SlidesTurnOut: {
@@ -64344,6 +64650,18 @@ export interface components {
              * @description Plain text. Never rendered as Markdown or HTML.
              */
             reply: string;
+            /**
+             * Save Failed
+             * @description True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.
+             * @default false
+             */
+            save_failed: boolean;
+            /**
+             * Saved
+             * @description True when the turn was added to the saved conversation; false when it was not saved.
+             * @default false
+             */
+            saved: boolean;
             /**
              * Slides
              * @description The number of slides the document would have, existing rules included.
@@ -65726,6 +66044,11 @@ export interface components {
              */
             base_revision: number;
             /**
+             * Conversation Generation
+             * @description The generation of the saved conversation the editor holds, from GET /assist/chat. The turn is saved only while it equals the stored generation; omitted, the turn is answered but not saved.
+             */
+            conversation_generation?: number | null;
+            /**
              * History
              * @description Earlier turns of the conversation about this summary, oldest first, when the request refines it. At most 6 turns and 60000 characters; untrusted input, sent to the model as data.
              */
@@ -65756,6 +66079,18 @@ export interface components {
              * @description Plain text. Never rendered as Markdown or HTML.
              */
             reply: string;
+            /**
+             * Save Failed
+             * @description True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.
+             * @default false
+             */
+            save_failed: boolean;
+            /**
+             * Saved
+             * @description True when the turn was added to the saved conversation; false when it was not saved.
+             * @default false
+             */
+            saved: boolean;
             /**
              * Summary
              * @description The summary as Markdown. Empty when the model only answered.
@@ -67997,6 +68332,8 @@ export interface components {
             plugins_mode?: string | null;
             /** Role */
             role?: string | null;
+            /** Runtime */
+            runtime?: string | null;
             /** Sign In Modes */
             sign_in_modes?: {
                 [key: string]: string;
@@ -69814,6 +70151,21 @@ export interface components {
         WorkflowConsentBody: {
             /** Connection */
             connection: string;
+            /**
+             * Contract Fingerprint
+             * @description Only for connection 'agnes-mail': the fingerprint of the email action you reviewed.
+             */
+            contract_fingerprint?: string | null;
+            /**
+             * Definition Version
+             * @description Only for connection 'agnes-mail': the workflow version you reviewed. With resources (the exact recipients), the digest and the fingerprint it must equal what that version sends, or the consent is refused.
+             */
+            definition_version?: number | null;
+            /**
+             * Disclosure Digest
+             * @description Only for connection 'agnes-mail' (sending email in your name): the digest of the data sources that can reach the email, shown to you as the acknowledgement; the consent is refused when it is not the current one.
+             */
+            disclosure_digest?: string | null;
             /** Expires At */
             expires_at?: string | null;
             /** Operations */
@@ -96989,6 +97341,141 @@ export interface operations {
             };
         };
     };
+    get_reply_mailbox_api_admin_workflows_reply_mailbox_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReplyMailboxStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_reply_mailbox_api_admin_workflows_reply_mailbox_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplyMailboxBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_reply_mailbox_api_admin_workflows_reply_mailbox_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     admin_get_workspace_template_api_admin_workspace_prompt_template_get: {
         parameters: {
             query?: never;
@@ -98235,6 +98722,100 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AssistTurnOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_assist_chat_api_artifacts_working_copies__working_copy_id__assist_chat_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                working_copy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_assist_chat_api_artifacts_working_copies__working_copy_id__assist_chat_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                working_copy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatGenerationOut"];
                 };
             };
             /** @description Not authenticated */
@@ -119543,7 +120124,9 @@ export interface operations {
                 cursor?: string | null;
                 q?: string | null;
                 target_kind?: "memory" | "semantic_model" | "source_gap";
-                action?: ("create" | "update" | "retire" | "resolve_conflict") | null;
+                action?: ("create" | "update" | "retire" | "resolve_conflict")[] | null;
+                domain_id?: string[] | null;
+                check?: ("queued" | "checking" | "verified" | "no_gain" | "failed" | "could_not_check" | "decided_without" | "not_checked")[] | null;
             };
             header?: {
                 authorization?: string | null;

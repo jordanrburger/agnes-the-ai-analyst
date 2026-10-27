@@ -388,3 +388,179 @@ def test_the_shipped_linear_watch_example_validates_and_dedupes_before_the_agent
     assert result.warnings == []
     names = [next(iter(step)) for step in raw["do"]]
     assert names.index("fresh") < names.index("assess")
+
+
+def _mail_definition(*, approval, to=None, cc=None) -> dict:
+    step = {
+        "action": "email.send",
+        "input": {"to": to if to is not None else ["$bindings.partner"], "subject": "Hello", "body": "Hi there"},
+        "approval": approval,
+    }
+    if cc is not None:
+        step["input"]["cc"] = cc
+    return {
+        "workflow": "partner-note",
+        "version": 1,
+        "owner": "owner@example.com",
+        "goal": "Send one note to a partner",
+        "trigger": {"schedule": "every 3h"},
+        "bindings": {
+            "sender_person": {"person": "ann@example.com"},
+            "partner": {"email": "p@example.com"},
+            "other": {"email": "o@example.com"},
+        },
+        "do": [{"note": step}],
+    }
+
+
+@pytest.fixture
+def email_on(monkeypatch):
+    monkeypatch.setattr("app.switches.switch_value", lambda name: name == "workflow_email_send")
+
+
+def test_email_send_is_unknown_while_its_switch_is_off():
+    raw = _mail_definition(approval="person($bindings.sender_person)")
+    assert "unknown_action" in _codes(raw)
+
+
+def test_email_send_validates_with_the_sender_person_approving(email_on):
+    raw = _mail_definition(approval=["agent($bindings.sender_person)", "person($bindings.sender_person)"])
+    assert "approval_person_required" not in _codes(raw)
+    raw = _mail_definition(approval="person($bindings.sender_person)", cc=["$bindings.other"])
+    assert _codes(raw) == []
+
+
+@pytest.mark.parametrize(
+    ("approval", "to", "code"),
+    [
+        ("none", None, "approval_person_required"),
+        ("person($bindings.partner)", None, "invalid_approval"),
+        ("person($bindings.sender_person)", ["a@x.com"] * 6, "recipient_count"),
+        ("person($bindings.sender_person)", [], "recipient_count"),
+        ("person($bindings.sender_person)", ["$step.output.mail"], "destination_from_data"),
+    ],
+)
+def test_email_send_refuses(email_on, approval, to, code):
+    assert code in _codes(_mail_definition(approval=approval, to=to))
+
+
+def test_email_send_needs_a_sender_person_binding(email_on):
+    raw = _mail_definition(approval="person($bindings.sender_person)")
+    del raw["bindings"]["sender_person"]
+    assert "sender_missing" in _codes(raw)
+
+
+def test_an_address_in_to_and_cc_is_refused(email_on):
+    raw = _mail_definition(approval="person($bindings.sender_person)", cc=["p@example.com"])
+    assert "recipient_duplicate" in _codes(raw)
+
+
+def _replies_definition(send_ref="$note.output"):
+    raw = _mail_definition(approval="person($bindings.sender_person)", to=["$bindings.partner", "$bindings.other"])
+    raw["do"].append({"replies": {"call": "email.find_replies", "input": {"send": send_ref}}})
+    return raw
+
+
+def test_find_replies_takes_the_output_of_an_email_send_step(email_on):
+    assert _codes(_replies_definition()) == []
+
+
+@pytest.mark.parametrize(
+    "send_ref",
+    ["$bindings.partner", "$note.output.message_id", "$missing.output", "plain text", "$run.id"],
+)
+def test_find_replies_refuses_anything_but_a_direct_send_reference(email_on, send_ref):
+    assert "send_reference_invalid" in _codes(_replies_definition(send_ref))
+
+
+def test_find_replies_refuses_a_step_that_is_not_an_email_send(email_on):
+    raw = _replies_definition("$reader.output")
+    raw["do"].insert(0, {"reader": {"agent": "writer-agent", "task": "x"}})
+    assert "send_reference_invalid" in _codes(raw)
+
+
+def test_find_replies_is_unknown_while_the_switch_is_off():
+    assert "unknown_action" in _codes(_replies_definition())
+
+
+def test_reply_sources_are_the_recipients_of_the_referenced_send(email_on):
+    from src.workflows.actions.disclosure import read_sources_of
+
+    sources = read_sources_of(_replies_definition())
+    assert sources == [
+        {"kind": "email_reply", "value": "p@example.com"},
+        {"kind": "email_reply", "value": "o@example.com"},
+    ]
+
+
+def test_an_agent_step_may_carry_its_own_dollar_bound_and_a_bad_one_is_refused():
+    raw = _base()
+    raw["do"][1]["assess"]["budget"] = {"usd": 1.5, "minutes": 5}
+    assert _codes(raw) == []
+    raw["do"][1]["assess"]["budget"] = {"usd": 0}
+    assert "schema" in _codes(raw)
+
+
+def test_a_default_beside_switch_says_it_is_a_list_item():
+    raw = _base()
+    raw["do"][3]["route"]["default"] = "end"
+    messages = [i.message for i in validate_definition(raw).errors]
+    assert any("'default'" in m and "switch" in m for m in messages)
+
+
+def test_readiness_is_red_when_a_step_bound_cannot_fit_the_run_budget():
+    from src.workflows import readiness
+
+    raw = _base()
+    raw["budget"] = {"usd": 2}
+    agents = {"linear-reviewer": {"agent_id": "a1", "digest": "d", "profile": {}}}
+    run = readiness._Run("art", None)
+    readiness._step_budget_checks(run, raw, agents)
+    reds = [c for c in run.checks if c.code == "step_budget_exceeds_run"]
+    assert {c.subject for c in reds} == {"read", "assess"}
+    assert all(c.path == f"do.{c.subject}.budget" for c in reds)
+
+    raw["do"][0]["read"]["budget"] = {"usd": 1}
+    raw["do"][1]["assess"]["budget"] = {"usd": 1}
+    run = readiness._Run("art", None)
+    readiness._step_budget_checks(run, raw, agents)
+    assert run.checks == []
+
+
+def test_an_inactive_sender_still_reports_the_reply_template_once(monkeypatch):
+    from app.auth import _common
+    from src.workflows import definition_view as view
+    from src.workflows import readiness, rights
+    from src.workflows import reply_mailbox as rm
+    from src.workflows import sender_identity as si
+
+    monkeypatch.setattr(view, "used_contracts", lambda d: {si.SEND_CONTRACT, si.REPLIES_CONTRACT})
+    monkeypatch.setattr("app.switches.switch_value", lambda s: True)
+    monkeypatch.setattr(_common, "smtp_configured", lambda: True)
+    monkeypatch.setattr(_common, "smtp_settings", lambda: type("S", (), {"insecure_login": False})())
+    monkeypatch.setattr(rm, "reply_address_template", lambda: "replies@example.com")
+    monkeypatch.setattr(rm, "trusted_authserv_id", lambda: "mx")
+    monkeypatch.setattr(rm, "load_secret", lambda: None)
+    monkeypatch.setattr(si, "sender_email", lambda d: "gone@example.com")
+    monkeypatch.setattr(rights, "user_by_email", lambda e: {"id": "u1"})
+    monkeypatch.setattr(rights, "user_is_active", lambda u: False)
+    run = readiness._Run("art", None)
+    readiness._email_checks(run, readiness.ReadinessReport("art", 1, None, False, None), {}, "owner", None, False)
+    reds = [c.code for c in run.checks if c.status == "red"]
+    assert reds.count("replies_template_invalid") == 1
+    assert "sender_inactive" in reds
+
+
+def test_a_raised_agent_budget_above_the_run_budget_is_red():
+    from src.workflows import readiness
+
+    raw = _base()
+    raw["budget"] = {"usd": 2}
+    agents = {"linear-reviewer": {"agent_id": "a1", "digest": "d", "profile": {"run_budget_usd": 1}}}
+    run = readiness._Run("art", None)
+    readiness._step_budget_checks(run, raw, agents)
+    assert run.checks == []
+    agents["linear-reviewer"]["profile"] = {"run_budget_usd": 10}
+    run = readiness._Run("art", None)
+    readiness._step_budget_checks(run, raw, agents)
+    assert {c.subject for c in run.checks} == {"read", "assess"}

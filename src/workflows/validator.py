@@ -12,6 +12,7 @@ from jsonschema import Draft202012Validator
 
 from app.agent_execution_policy import ExecutionPolicy, ProfileValidationError
 from src.workflows import contracts as contract_registry
+from src.workflows import data_sources
 from src.workflows.canonical import canonical_json, definition_digest
 from src.workflows.dsl import (
     BINDING_KINDS,
@@ -49,6 +50,7 @@ _AGENT_SLUG = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
 _APPROVAL = re.compile(r"^(none|agent|person)(?:\((\$bindings\.[a-z][a-z0-9_]*)\))?$")
 _SCHEDULE_INTERVAL = re.compile(r"^every (\d+)([mh])$")
 _SCHEDULE_CRON = re.compile(r"^cron ((?:\S+\s+){4}\S+)$")
+_SEND_REF = re.compile(r"^\$([a-z][a-z0-9_]*)\.output$")
 _BINDING_REF = re.compile(r"^\$bindings\.([a-z][a-z0-9_]*)$")
 
 _ALLOWED_KEYS: dict[str, frozenset[str]] = {
@@ -65,7 +67,11 @@ _ALLOWED_KEYS: dict[str, frozenset[str]] = {
     "do": frozenset({"do"}),
 }
 
-SUPPORTED_DISCLOSURE_PAIRS = frozenset({("linear_project", "slack_channel")})
+SUPPORTED_DISCLOSURE_PAIRS = frozenset(
+    {("linear_project", "slack_channel"), ("linear_project", "email"), ("email_reply", "email")}
+)
+MAX_TO = 5
+MAX_CC = 5
 JIRA_DISCLOSURE_PAIRS = frozenset({("linear_project", "jira_project")})
 
 
@@ -76,9 +82,10 @@ def jira_actions_enabled() -> bool:
 
 
 def supported_disclosure_pairs() -> frozenset[tuple[str, str]]:
+    pairs = SUPPORTED_DISCLOSURE_PAIRS
     if jira_actions_enabled():
-        return SUPPORTED_DISCLOSURE_PAIRS | JIRA_DISCLOSURE_PAIRS
-    return SUPPORTED_DISCLOSURE_PAIRS
+        pairs = pairs | JIRA_DISCLOSURE_PAIRS
+    return pairs | data_sources.data_disclosure_pairs()
 
 
 @dataclass(frozen=True)
@@ -184,6 +191,7 @@ class _Walk:
         self.untyped_agents: set[str] = set()
         self.loop_vars: set[str] = set()
         self.read_sources: list[tuple[str, dict[str, Any]]] = []
+        self.step_calls: dict[str, tuple[str, dict[str, Any]]] = {}
         self.nested_sources: list[dict[str, Any]] = []
 
     def error(self, code: str, path: str, message: str) -> None:
@@ -321,6 +329,8 @@ class _Walk:
                 self.error("invalid_binding", path, f"{value!r} is not an agent slug")
             if kind == "person" and value.startswith("$"):
                 self.error("invalid_binding", path, "a person binding names a person, not a reference")
+            if kind == "collection" and not data_sources.enabled():
+                self.error("invalid_binding", path, "collection bindings are not turned on for this instance")
             self.bindings[name] = kind
             self.binding_values[name] = value
             out[name] = dict(binding)
@@ -452,7 +462,7 @@ class _Walk:
                 out[key] = copy.deepcopy(body[key])
         tools = []
         for tool in body.get("tools") or []:
-            contract = contract_registry.get_contract(tool)
+            contract = contract_registry.available_contract(tool)
             if contract is None:
                 self.error("unknown_tool", f"{path}.tools", f"{tool!r} has no action contract")
             elif contract.effect != "read":
@@ -460,6 +470,12 @@ class _Walk:
                     "tool_not_read_only",
                     f"{path}.tools",
                     f"{tool!r} writes outside; an agent step may only read, writes go through a call step",
+                )
+            elif not contract.mcp_tool:
+                self.error(
+                    "tool_not_agent_readable",
+                    f"{path}.tools",
+                    f"{tool!r} is not a tool an agent can call; run it in a call step and pass the result as input",
                 )
             else:
                 self.used_contracts.add(tool)
@@ -497,7 +513,7 @@ class _Walk:
     def kind_call(self, name, body, path, scope, control_depth, loop_depth) -> dict[str, Any]:
         tool = body.get("call") or body.get("action")
         out: dict[str, Any] = {"call": tool}
-        contract = contract_registry.get_contract(tool)
+        contract = contract_registry.available_contract(tool)
         if contract is None:
             self.error(
                 "unknown_action",
@@ -514,7 +530,12 @@ class _Walk:
         out["input"] = copy.deepcopy(input_value)
         self.check_references(input_value, scope, f"{path}.input")
         self.check_input_shape(contract, input_value, path)
-        self.check_destinations(contract, input_value, path)
+        if contract.derived_sources:
+            self.check_send_reference(input_value, path)
+        else:
+            self.check_destinations(contract, input_value, path)
+        self.step_calls[name] = (tool, out["input"])
+        self.check_data_read(contract, input_value, path)
         if contract.effect == "write":
             for ref in references_in(input_value):
                 if ref.root in self.untyped_agents:
@@ -533,6 +554,7 @@ class _Walk:
             self.check_expression(body["dedupe_by"], scope, f"{path}.dedupe_by")
             out["dedupe_by"] = body["dedupe_by"]
         out["approval"] = self.approval(contract, body.get("approval"), path)
+        self.check_sender_contract(contract, input_value, out["approval"], path)
         if "retry" in body:
             if contract.effect == "write":
                 self.error(
@@ -546,7 +568,7 @@ class _Walk:
             self.write_calls.append((tool, out["input"]))
         else:
             self.read_contracts.add(tool)
-            self.read_sources.append((tool, out["input"]))
+            self.read_sources.append((tool, self.source_input(contract, out["input"])))
         self.common(body, out, path, scope)
         return out
 
@@ -569,9 +591,52 @@ class _Walk:
                     f"{contract.name} takes {field_.name!r} as {field_.schema}",
                 )
 
+    def send_step_name(self, input_value: dict[str, Any]) -> str | None:
+        ref = input_value.get("send")
+        match = _SEND_REF.match(ref) if isinstance(ref, str) else None
+        if match is None:
+            return None
+        called = self.step_calls.get(match.group(1))
+        return match.group(1) if called is not None and called[0] == "email.send" else None
+
+    def check_send_reference(self, input_value: dict[str, Any], path: str) -> None:
+        if self.send_step_name(input_value) is None:
+            self.error(
+                "send_reference_invalid",
+                f"{path}.input.send",
+                "email.find_replies takes send: $<step>.output of an earlier email.send step, nothing else",
+            )
+
+    def source_input(self, contract, input_value: dict[str, Any]) -> dict[str, Any]:
+        if not contract.derived_sources:
+            return input_value
+        name = self.send_step_name(input_value)
+        if name is None:
+            return {"from": []}
+        sent = self.step_calls[name][1]
+        return {"from": [*(sent.get("to") or []), *(sent.get("cc") or [])]}
+
+    def check_data_read(self, contract, input_value: dict[str, Any], path: str) -> None:
+        if contract.name != data_sources.QUERY:
+            return
+        sql = input_value.get("sql")
+        where = f"{path}.input.sql"
+        if not isinstance(sql, str):
+            return
+        if references_in(sql):
+            self.error(
+                "sql_not_literal", where, "the query is written in the definition and takes no values from steps"
+            )
+            return
+        problem = data_sources.static_sql_problem(sql)
+        if problem is not None:
+            self.error("sql_not_select", where, problem)
+
     def check_destinations(self, contract, input_value: dict[str, Any], path: str) -> None:
         for destination in contract.destinations:
             values = _values_at(input_value, destination.path)
+            if values is None and not destination.required:
+                continue
             if values is None:
                 self.error(
                     "destination_missing",
@@ -606,6 +671,65 @@ class _Walk:
                     self.error("destination_from_data", where, "a destination does not embed references")
                 elif not destination.allow_literal:
                     self.error("destination_not_bound", where, "this destination must be a binding")
+
+    def recipient_values(self, input_value: dict[str, Any], key: str) -> list[str]:
+        found: list[str] = []
+        raw = input_value.get(key)
+        for item in raw if isinstance(raw, list) else []:
+            if not isinstance(item, str):
+                continue
+            match = _BINDING_REF.match(item)
+            if match is not None:
+                bound = self.binding_values.get(match.group(1))
+                if bound is not None and self.bindings.get(match.group(1)) == "email":
+                    found.append(bound.strip().lower())
+            elif not item.startswith("$"):
+                found.append(item.strip().lower())
+        return found
+
+    def check_sender_contract(self, contract, input_value: dict[str, Any], approval: Any, path: str) -> None:
+        if contract.sender_binding is None:
+            return
+        name = contract.sender_binding
+        if self.bindings.get(name) != "person":
+            self.error(
+                "sender_missing",
+                f"{path}.call",
+                f"{contract.name} acts in a person's name: declare a person binding named {name!r}",
+            )
+        else:
+            self.used_bindings.add(name)
+        limits = {"to": (1, MAX_TO), "cc": (0, MAX_CC), "from": (1, MAX_TO)}
+        seen: dict[str, str] = {}
+        for key, (low, high) in limits.items():
+            if key not in {f.name for f in contract.inputs}:
+                continue
+            raw = input_value.get(key)
+            items = raw if isinstance(raw, list) else []
+            if not (low <= len(items) <= high):
+                self.error(
+                    "recipient_count",
+                    f"{path}.input.{key}",
+                    f"{contract.name} takes {low} to {high} addresses in {key!r}, not {len(items)}",
+                )
+            for address in self.recipient_values(input_value, key):
+                if not _EMAIL.match(address) or not address.isascii():
+                    self.error("recipient_invalid", f"{path}.input.{key}", f"{address!r} is not an email address")
+                elif address in seen and seen[address] != key:
+                    self.error(
+                        "recipient_duplicate",
+                        f"{path}.input.{key}",
+                        f"{address} is in both {seen[address]!r} and {key!r}",
+                    )
+                seen.setdefault(address, key)
+        if contract.requires_person_approval:
+            stages = approval if isinstance(approval, list) else [approval]
+            if f"person($bindings.{name})" not in stages:
+                self.error(
+                    "approval_person_required",
+                    f"{path}.approval",
+                    f"{contract.name} needs the approval of person($bindings.{name}), the person it is sent for",
+                )
 
     def approval(self, contract, raw: Any, path: str) -> str | list[str]:
         where = f"{path}.approval"
@@ -921,7 +1045,18 @@ def _schema_issues(definition: Any) -> list[Issue]:
         parts: list[str] = []
         for part in error.absolute_path:
             parts.append(f"[{part}]" if isinstance(part, int) else (f".{part}" if parts else str(part)))
-        issues.append(Issue("schema", "".join(parts) or "(root)", error.message[:300]))
+        message = error.message[:300]
+        if (
+            error.validator == "additionalProperties"
+            and isinstance(error.instance, dict)
+            and "switch" in error.instance
+            and "default" in error.instance
+        ):
+            message = (
+                "'default' is not a sibling of 'switch'; put it inside the switch list as its last item: "
+                "- default: <step list or end>"
+            )
+        issues.append(Issue("schema", "".join(parts) or "(root)", message))
     return issues
 
 
@@ -930,6 +1065,11 @@ def _disclosure(walk: _Walk) -> dict[str, Any]:
     for tool, read_input in walk.read_sources:
         contract = contract_registry.get_contract(tool)
         if contract is None or contract.source_label is None:
+            continue
+        if contract.name == data_sources.QUERY:
+            for entry in data_sources.query_sources(read_input.get("sql")):
+                if entry not in sources:
+                    sources.append(entry)
             continue
         found = False
         for field_ in contract.destinations:
@@ -996,6 +1136,8 @@ def _min_cron_gap(fields: list[set[int]]) -> int:
 
 
 def _literal_matches(schema: str, value: Any) -> bool:
+    if schema == "string_list":
+        return isinstance(value, list) and all(isinstance(item, str) for item in value)
     if isinstance(value, str):
         return schema == "string" or REFERENCE_PATTERN.fullmatch(value) is not None
     if schema == "string":

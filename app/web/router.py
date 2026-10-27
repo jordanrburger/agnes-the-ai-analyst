@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import quote, urlencode
 
 import duckdb
 import jinja2
@@ -1003,16 +1003,12 @@ templates.env.globals["admin_nav_holder_entries"] = _admin_nav_holder_entries
 @jinja2.pass_context
 def _admin_nav_attention(ctx) -> dict[str, int]:
     try:
-        from app.services.admin_dashboard import resolve_waiting_decisions
+        from app.services.admin_dashboard import nav_signals, resolve_waiting_decisions
 
         resolved = ctx.get("needs_you")
         if resolved is None:
             resolved = resolve_waiting_decisions()
-        return attention_counts(
-            (urlsplit(item.signal.href).path, item.count)
-            for item in resolved
-            if item.signal is not None and not item.failed and item.severity == "action"
-        )
+        return attention_counts((item.path, item.count) for item in nav_signals(resolved))
     except Exception:
         logger.warning("rail: admin attention counts unavailable", exc_info=True)
         return {}
@@ -1024,23 +1020,31 @@ templates.env.globals["admin_nav_attention"] = _admin_nav_attention
 @jinja2.pass_context
 def _admin_nav_attention_hints(ctx) -> dict[str, str]:
     try:
-        from app.services.admin_dashboard import resolve_waiting_decisions
-        from app.services.admin_queue_notify import waiting_phrase
+        from app.services.admin_dashboard import nav_signals, resolve_waiting_decisions
 
         resolved = ctx.get("needs_you")
         if resolved is None:
             resolved = resolve_waiting_decisions()
-        return attention_hints(
-            (urlsplit(item.signal.href).path, waiting_phrase(item.key, item.count, item.title))
-            for item in resolved
-            if item.signal is not None and not item.failed and item.severity == "action"
-        )
+        return attention_hints((item.path, item.phrase) for item in nav_signals(resolved))
     except Exception:
         logger.warning("rail: admin attention hints unavailable", exc_info=True)
         return {}
 
 
 templates.env.globals["admin_nav_attention_hints"] = _admin_nav_attention_hints
+
+
+def _admin_nav_labelled() -> bool:
+    try:
+        from app.services.improvement_waiting import one_count_on
+
+        return one_count_on()
+    except Exception:
+        logger.warning("rail: admin attention labels unavailable", exc_info=True)
+        return False
+
+
+templates.env.globals["admin_nav_labelled"] = _admin_nav_labelled
 
 
 @jinja2.pass_context
@@ -2886,6 +2890,7 @@ async def agents_page(
     # The builder's Triggers section warns when the public fire route is off:
     # no API reports the flag (the management routes work either way), and
     # without the warning an owner would hand a sender a URL that 404s.
+    from app.chat.tool_runtime import tools_runtime_available
     from app.instance_config import get_agent_inbound_triggers_enabled
     from app.services.agent_activity import attention_by_agent
 
@@ -2897,6 +2902,7 @@ async def agents_page(
         can_chat_here=can_chat_here,
         active_tab="agents",
         inbound_triggers_enabled=get_agent_inbound_triggers_enabled(),
+        tools_runtime=tools_runtime_available(),
         # Which cards to mark "N schedules need you" — the rail badge's number,
         # split by agent (decision D2 of the scheduled-agents UX plan: the
         # badge lands here, so this page has to show where the problem is).
@@ -9209,6 +9215,8 @@ def _chat_agent_reach(
             except Exception:
                 logger.debug("chat empty state: connection states unavailable", exc_info=True)
                 _viewer_connections["by_id"] = {}
+        from urllib.parse import quote
+
         from app.services.per_user_connections import connection_fix_href
 
         issues = []
@@ -9220,7 +9228,11 @@ def _chat_agent_reach(
                 {
                     "name": found.get("name") or source_id,
                     "state": "expired" if found.get("stored") else "not_connected",
-                    "href": connection_fix_href(source_id),
+                    "href": (
+                        f"/api/mcp/sources/{quote(source_id, safe='')}/oauth/authorize"
+                        if found.get("auth_kind") == "oauth" and not found.get("stored")
+                        else connection_fix_href(source_id)
+                    ),
                 }
             )
         return issues

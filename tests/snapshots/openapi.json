@@ -6465,7 +6465,8 @@
               {
                 "enum": [
                   "claude-code",
-                  "kai-agent"
+                  "kai-agent",
+                  "agnes-tools"
                 ],
                 "type": "string"
               },
@@ -16202,6 +16203,19 @@
             "maxLength": 600,
             "title": "Reply",
             "type": "string"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The turn id the assistant returned for this turn, so a saved conversation does not repeat it.",
+            "title": "Turn Id"
           }
         },
         "required": [
@@ -16233,11 +16247,25 @@
       },
       "AssistOutcomeRequest": {
         "properties": {
+          "conversation_generation": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The generation of the saved conversation the editor holds, from GET /assist/chat. The turn is saved only while it equals the stored generation; omitted, the turn is answered but not saved.",
+            "title": "Conversation Generation"
+          },
           "outcome": {
-            "description": "What the person did with the proposal. The first outcome sent for a turn wins.",
+            "description": "What the person did with the proposal. The first outcome sent for a turn wins. superseded means a refinement replaced it; it updates the saved conversation only.",
             "enum": [
               "accepted",
-              "rejected"
+              "rejected",
+              "superseded"
             ],
             "title": "Outcome",
             "type": "string"
@@ -16288,6 +16316,19 @@
             ],
             "description": "An open comment thread of this document, with action comment. Its text is read on the server.",
             "title": "Comment Id"
+          },
+          "conversation_generation": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The generation of the saved conversation the editor holds, from GET /assist/chat. The turn is saved only while it equals the stored generation; omitted, the turn is answered but not saved.",
+            "title": "Conversation Generation"
           },
           "history": {
             "description": "Earlier turns of the conversation about this selection, oldest first, when the request refines the latest proposal. At most 6 turns and 60000 characters; untrusted input, sent to the model as data.",
@@ -16384,6 +16425,18 @@
             "description": "Plain text. Never rendered as Markdown or HTML.",
             "title": "Reply",
             "type": "string"
+          },
+          "save_failed": {
+            "default": false,
+            "description": "True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.",
+            "title": "Save Failed",
+            "type": "boolean"
+          },
+          "saved": {
+            "default": false,
+            "description": "True when the turn was added to the saved conversation; false when it was not saved.",
+            "title": "Saved",
+            "type": "boolean"
           },
           "turn_id": {
             "title": "Turn Id",
@@ -22722,6 +22775,20 @@
         "title": "ChatFacetOption",
         "type": "object"
       },
+      "ChatGenerationOut": {
+        "properties": {
+          "generation": {
+            "description": "The generation of the new, empty conversation.",
+            "title": "Generation",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "generation"
+        ],
+        "title": "ChatGenerationOut",
+        "type": "object"
+      },
       "ChatLanding": {
         "description": "What the chat's empty state shows: the setup notice, the reader's reach and each agent's starters.",
         "properties": {
@@ -23047,6 +23114,28 @@
           "seen_at"
         ],
         "title": "ChatModel",
+        "type": "object"
+      },
+      "ChatOut": {
+        "properties": {
+          "generation": {
+            "description": "Send this as conversation_generation with every assistant request.",
+            "title": "Generation",
+            "type": "integer"
+          },
+          "turns": {
+            "items": {
+              "$ref": "#/components/schemas/ChatTurn"
+            },
+            "title": "Turns",
+            "type": "array"
+          }
+        },
+        "required": [
+          "generation",
+          "turns"
+        ],
+        "title": "ChatOut",
         "type": "object"
       },
       "ChatProbeResult": {
@@ -23668,6 +23757,75 @@
           "items"
         ],
         "title": "ChatSuggestions",
+        "type": "object"
+      },
+      "ChatTurn": {
+        "properties": {
+          "answered": {
+            "description": "What the assistant said. Plain text.",
+            "title": "Answered",
+            "type": "string"
+          },
+          "asked": {
+            "description": "What the person asked. Plain text.",
+            "title": "Asked",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "reply",
+              "rewrite",
+              "insert",
+              "diagram",
+              "summary",
+              "slides",
+              "edit"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "enum": [
+                  "open",
+                  "accepted",
+                  "dismissed",
+                  "superseded"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null for a reply, which has nothing to accept.",
+            "title": "Outcome"
+          },
+          "proposal": {
+            "description": "The bounded text of the proposal; empty for a reply. Plain text.",
+            "title": "Proposal",
+            "type": "string"
+          },
+          "turn_id": {
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id",
+          "kind",
+          "asked",
+          "answered",
+          "proposal",
+          "outcome",
+          "created_at"
+        ],
+        "title": "ChatTurn",
         "type": "object"
       },
       "ChatUploadListItem": {
@@ -28699,6 +28857,17 @@
             ],
             "title": "Role"
           },
+          "runtime": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runtime"
+          },
           "sign_in_modes": {
             "anyOf": [
               {
@@ -30948,6 +31117,14 @@
       },
       "DashboardOverviewResponse": {
         "properties": {
+          "nav": {
+            "description": "The admin menu's waiting badges: each section with something waiting, its count and the label that names what waits.",
+            "items": {
+              "$ref": "#/components/schemas/NavWaiting"
+            },
+            "title": "Nav",
+            "type": "array"
+          },
           "needs_you": {
             "items": {
               "$ref": "#/components/schemas/DashboardSignal"
@@ -36987,6 +37164,19 @@
             "title": "Context Markdown",
             "type": "string"
           },
+          "conversation_generation": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The generation of the saved conversation the editor holds, from GET /assist/chat. The turn is saved only while it equals the stored generation; omitted, the turn is answered but not saved.",
+            "title": "Conversation Generation"
+          },
           "instruction": {
             "description": "What to draw, for example a diagram of a steam engine. May be empty when selection_markdown is sent.",
             "maxLength": 500,
@@ -37038,6 +37228,18 @@
             "description": "Plain text. Never rendered as Markdown or HTML.",
             "title": "Reply",
             "type": "string"
+          },
+          "save_failed": {
+            "default": false,
+            "description": "True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.",
+            "title": "Save Failed",
+            "type": "boolean"
+          },
+          "saved": {
+            "default": false,
+            "description": "True when the turn was added to the saved conversation; false when it was not saved.",
+            "title": "Saved",
+            "type": "boolean"
           },
           "turn_id": {
             "title": "Turn Id",
@@ -38554,6 +38756,61 @@
           }
         },
         "title": "EditAgentTemplateRequest",
+        "type": "object"
+      },
+      "EditOperation": {
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For move and insert, the block to place the content after; -1 is the top. Null otherwise.",
+            "title": "After"
+          },
+          "block": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The block moved, deleted or replaced; null for insert.",
+            "title": "Block"
+          },
+          "kind": {
+            "enum": [
+              "move",
+              "delete",
+              "replace",
+              "insert"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "markdown": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new Markdown for replace and insert.",
+            "title": "Markdown"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "EditOperation",
         "type": "object"
       },
       "EffectiveAccessItem": {
@@ -58615,6 +58872,30 @@
       },
       "MemoryProposalListResponse": {
         "properties": {
+          "action_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many proposals have each action for the same status, `q`, `domain_id` and `check`.",
+            "title": "Action Counts",
+            "type": "object"
+          },
+          "check_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many proposals are in each check state for the same status, `q`, `action` and `domain_id`.",
+            "title": "Check Counts",
+            "type": "object"
+          },
+          "domain_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many proposals carry each domain id for the same status, `q`, `action` and `check`; `none` counts the proposals with no domain, and a proposal in two domains counts in both.",
+            "title": "Domain Counts",
+            "type": "object"
+          },
           "next_cursor": {
             "anyOf": [
               {
@@ -58638,9 +58919,15 @@
             "additionalProperties": {
               "type": "integer"
             },
-            "description": "How many proposals the reviewer can list in each status, for the same target kind and action; unaffected by `status`, `limit` and `cursor`.",
+            "description": "How many proposals the reviewer can list in each status, for the same target kind, `q`, `action`, `domain_id` and `check`; unaffected by `status`, `limit` and `cursor`.",
             "title": "Status Counts",
             "type": "object"
+          },
+          "total": {
+            "default": 0,
+            "description": "How many proposals match every filter and `status`; unaffected by `limit` and `cursor`.",
+            "title": "Total",
+            "type": "integer"
           }
         },
         "required": [
@@ -61038,6 +61325,23 @@
         "title": "MergeRequest",
         "type": "object"
       },
+      "MessageEdit": {
+        "properties": {
+          "operations": {
+            "description": "Changes addressed by block index in the request's blocks, checked on the server.",
+            "items": {
+              "$ref": "#/components/schemas/EditOperation"
+            },
+            "title": "Operations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "operations"
+        ],
+        "title": "MessageEdit",
+        "type": "object"
+      },
       "MessageFile": {
         "properties": {
           "name": {
@@ -61102,8 +61406,45 @@
             "title": "Base Revision",
             "type": "integer"
           },
+          "blocks": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/OutlineBlock"
+                },
+                "maxItems": 1000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Every top-level block of the document in order, position = index, empty paragraphs included. Over 16000 characters of text it is refused before any model call. Link and image addresses are part of the Markdown and are sent to the model. Send this or document_snapshot.",
+            "title": "Blocks"
+          },
+          "conversation_generation": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The generation of the saved conversation the editor holds, from GET /assist/chat. The turn is saved only while it equals the stored generation; omitted, the turn is answered but not saved.",
+            "title": "Conversation Generation"
+          },
           "document_snapshot": {
-            "$ref": "#/components/schemas/DocumentSnapshot"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DocumentSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The document as flat text. Send this or blocks; blocks allows edits to any part."
           },
           "history": {
             "description": "Earlier turns about this selection when a rewrite proposal is open, oldest first; needs selection, which must be the original text. At most 6 turns and 60000 characters; untrusted input.",
@@ -61149,7 +61490,6 @@
         },
         "required": [
           "message",
-          "document_snapshot",
           "anchor_kind",
           "base_revision"
         ],
@@ -61280,6 +61620,17 @@
             "title": "Charged",
             "type": "string"
           },
+          "edit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessageEdit"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set for kind edit: the changes to the document."
+          },
           "figure_html": {
             "anyOf": [
               {
@@ -61309,7 +61660,8 @@
               "rewrite",
               "insert",
               "diagram",
-              "summary"
+              "summary",
+              "edit"
             ],
             "title": "Kind",
             "type": "string"
@@ -61341,6 +61693,18 @@
             ],
             "description": "For kind diagram, the turn that chose to draw.",
             "title": "Routing Turn Id"
+          },
+          "save_failed": {
+            "default": false,
+            "description": "True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.",
+            "title": "Save Failed",
+            "type": "boolean"
+          },
+          "saved": {
+            "default": false,
+            "description": "True when the turn was added to the saved conversation; false when it was not saved.",
+            "title": "Saved",
+            "type": "boolean"
           },
           "summary": {
             "anyOf": [
@@ -62910,6 +63274,29 @@
           "data"
         ],
         "title": "MyWatchesResponse",
+        "type": "object"
+      },
+      "NavWaiting": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "section": {
+            "title": "Section",
+            "type": "string"
+          }
+        },
+        "required": [
+          "section",
+          "count",
+          "label"
+        ],
+        "title": "NavWaiting",
         "type": "object"
       },
       "NewInstanceDoctorRequest": {
@@ -66358,6 +66745,53 @@
           "share"
         ],
         "title": "OutcomeCount",
+        "type": "object"
+      },
+      "OutlineBlock": {
+        "properties": {
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 100000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A label with a short excerpt of what the block holds. Required when not replaceable.",
+            "title": "Label"
+          },
+          "markdown": {
+            "anyOf": [
+              {
+                "maxLength": 100000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The block as Markdown. Required when replaceable.",
+            "title": "Markdown"
+          },
+          "replaceable": {
+            "description": "True when the editor can rewrite the block from Markdown; false for drawings, embedded HTML, rules and anything holding an inline image.",
+            "title": "Replaceable",
+            "type": "boolean"
+          },
+          "type": {
+            "description": "The kind of block: paragraph, heading, list, table, drawing, and so on.",
+            "maxLength": 30,
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "replaceable"
+        ],
+        "title": "OutlineBlock",
         "type": "object"
       },
       "OverviewDelivery": {
@@ -74605,6 +75039,61 @@
           "body"
         ],
         "title": "ReplyCreate",
+        "type": "object"
+      },
+      "ReplyMailboxBody": {
+        "properties": {
+          "folder": {
+            "default": "INBOX",
+            "maxLength": 100,
+            "title": "Folder",
+            "type": "string"
+          },
+          "host": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Host",
+            "type": "string"
+          },
+          "password": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          },
+          "port": {
+            "default": 993,
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port",
+            "type": "integer"
+          },
+          "username": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "host",
+          "username",
+          "password"
+        ],
+        "title": "ReplyMailboxBody",
+        "type": "object"
+      },
+      "ReplyMailboxStatus": {
+        "properties": {
+          "has_value": {
+            "title": "Has Value",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "has_value"
+        ],
+        "title": "ReplyMailboxStatus",
         "type": "object"
       },
       "RepositoryBacklinkOut": {
@@ -87431,6 +87920,19 @@
             "minItems": 2,
             "title": "Blocks",
             "type": "array"
+          },
+          "conversation_generation": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The generation of the saved conversation the editor holds, from GET /assist/chat. The turn is saved only while it equals the stored generation; omitted, the turn is answered but not saved.",
+            "title": "Conversation Generation"
           }
         },
         "required": [
@@ -87467,6 +87969,18 @@
             "description": "Plain text. Never rendered as Markdown or HTML.",
             "title": "Reply",
             "type": "string"
+          },
+          "save_failed": {
+            "default": false,
+            "description": "True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.",
+            "title": "Save Failed",
+            "type": "boolean"
+          },
+          "saved": {
+            "default": false,
+            "description": "True when the turn was added to the saved conversation; false when it was not saved.",
+            "title": "Saved",
+            "type": "boolean"
           },
           "slides": {
             "description": "The number of slides the document would have, existing rules included.",
@@ -91540,6 +92054,19 @@
             "title": "Base Revision",
             "type": "integer"
           },
+          "conversation_generation": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The generation of the saved conversation the editor holds, from GET /assist/chat. The turn is saved only while it equals the stored generation; omitted, the turn is answered but not saved.",
+            "title": "Conversation Generation"
+          },
           "history": {
             "description": "Earlier turns of the conversation about this summary, oldest first, when the request refines it. At most 6 turns and 60000 characters; untrusted input, sent to the model as data.",
             "items": {
@@ -91594,6 +92121,18 @@
             "description": "Plain text. Never rendered as Markdown or HTML.",
             "title": "Reply",
             "type": "string"
+          },
+          "save_failed": {
+            "default": false,
+            "description": "True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.",
+            "title": "Save Failed",
+            "type": "boolean"
+          },
+          "saved": {
+            "default": false,
+            "description": "True when the turn was added to the saved conversation; false when it was not saved.",
+            "title": "Saved",
+            "type": "boolean"
           },
           "summary": {
             "description": "The summary as Markdown. Empty when the model only answered.",
@@ -98755,6 +99294,17 @@
             ],
             "title": "Role"
           },
+          "runtime": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runtime"
+          },
           "sign_in_modes": {
             "anyOf": [
               {
@@ -104670,6 +105220,45 @@
             "title": "Connection",
             "type": "string"
           },
+          "contract_fingerprint": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for connection 'agnes-mail': the fingerprint of the email action you reviewed.",
+            "title": "Contract Fingerprint"
+          },
+          "definition_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for connection 'agnes-mail': the workflow version you reviewed. With resources (the exact recipients), the digest and the fingerprint it must equal what that version sends, or the consent is refused.",
+            "title": "Definition Version"
+          },
+          "disclosure_digest": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for connection 'agnes-mail' (sending email in your name): the digest of the data sources that can reach the email, shown to you as the acknowledgement; the consent is refused when it is not the current one.",
+            "title": "Disclosure Digest"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -107453,7 +108042,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.44.0"
+    "version": "1.6.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -113434,7 +114023,7 @@
     },
     "/api/admin/dashboard/overview": {
       "get": {
-        "description": "The setup chain and the \"Needs you\" approval queues of `/admin`.\n\nBoth are cheap repo counts, resolved on every call. ``setup`` is null only\nwhen the whole chain failed to build; a step whose area could not be read\ncomes back with ``failed: true``.",
+        "description": "The setup chain, the \"Needs you\" approval queues of `/admin` and the admin menu's waiting badges.\n\nBoth are cheap repo counts, resolved on every call. ``setup`` is null only\nwhen the whole chain failed to build; a step whose area could not be read\ncomes back with ``failed: true``.",
         "operationId": "dashboard_overview_api_admin_dashboard_overview_get",
         "parameters": [
           {
@@ -145995,6 +146584,166 @@
         ]
       }
     },
+    "/api/admin/workflows/reply-mailbox": {
+      "delete": {
+        "description": "Remove the reply mailbox credentials.",
+        "operationId": "delete_reply_mailbox_api_admin_workflows_reply_mailbox_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Reply Mailbox",
+        "tags": [
+          "workflows"
+        ]
+      },
+      "get": {
+        "description": "Presence only: whether the reply mailbox credentials are set. Never a value.",
+        "operationId": "get_reply_mailbox_api_admin_workflows_reply_mailbox_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplyMailboxStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Reply Mailbox",
+        "tags": [
+          "workflows"
+        ]
+      },
+      "put": {
+        "description": "Store or rotate the IMAP credentials of the mailbox that receives replies to workflow emails. Write-only: the password is never returned or audited.",
+        "operationId": "set_reply_mailbox_api_admin_workflows_reply_mailbox_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplyMailboxBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Reply Mailbox",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
     "/api/admin/workspace-prompt-template": {
       "delete": {
         "operationId": "admin_reset_workspace_template_api_admin_workspace_prompt_template_delete",
@@ -148158,6 +148907,134 @@
         ]
       }
     },
+    "/api/artifacts/working-copies/{working_copy_id}/assist/chat": {
+      "delete": {
+        "description": "Start a new conversation: erase the saved turns, raise the generation and return it.\n\nA turn that was still being answered when this ran is not saved and is\nnot offered for acceptance.",
+        "operationId": "clear_assist_chat_api_artifacts_working_copies__working_copy_id__assist_chat_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "working_copy_id",
+            "required": true,
+            "schema": {
+              "title": "Working Copy Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatGenerationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Assist Chat",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "get": {
+        "description": "Read the assistant conversation saved with the caller's working copy.\n\nOnly the owner of the working copy reads it, with a person's own credential.\nIt lasts until the draft is published or discarded, or until the person\nstarts a new conversation.",
+        "operationId": "read_assist_chat_api_artifacts_working_copies__working_copy_id__assist_chat_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "working_copy_id",
+            "required": true,
+            "schema": {
+              "title": "Working Copy Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Assist Chat",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/working-copies/{working_copy_id}/assist/diagram": {
       "post": {
         "description": "Ask the editor assistant to draw a diagram to insert into the document.\n\nThe request, the selected text if any, and up to 2000 characters of nearby\ntext are sent to the configured model. The drawing it returns is checked\non the server against a strict allowlist and rebuilt from the parsed tree,\nnever passed through. Nothing is written: the figure comes back for the\nperson to accept in the editor.\nThe request is held against the person's daily limit like any assistant turn.",
@@ -148235,7 +149112,7 @@
     },
     "/api/artifacts/working-copies/{working_copy_id}/assist/message": {
       "post": {
-        "description": "Send what the person typed in the composer and let Agnes decide what to do with it.\n\nThe message, the text of the whole document without code, diagrams, link\ntargets and image contents, and the selection if any are sent to the\nconfigured model. The answer is a reply, a rewrite of the selection, new\ntext to insert, or a diagram. Nothing is written: the proposal comes back\nfor the person to accept in the editor. A diagram costs a second turn.\nHeld against the person's daily limit like any assistant turn.",
+        "description": "Send what the person typed in the composer and let Agnes decide what to do with it.\n\nThe message, the document and the selection if any are sent to the\nconfigured model. With document_snapshot the document is flat text without\ncode, diagrams, link targets and image contents; with blocks it is every\ntop-level block as Markdown, link and image addresses included, and the\nanswer can also be an edit that moves, deletes, replaces or inserts blocks.\nThe answer is a reply, a rewrite of the selection, new text to insert, a\ndiagram or an edit. Nothing is written: the proposal comes back for the\nperson to accept in the editor. A diagram costs a second turn. Held\nagainst the person's daily limit like any assistant turn.",
         "operationId": "assist_message_api_artifacts_working_copies__working_copy_id__assist_message_post",
         "parameters": [
           {
@@ -148460,7 +149337,7 @@
     },
     "/api/artifacts/working-copies/{working_copy_id}/assist/{turn_id}/outcome": {
       "post": {
-        "description": "Record whether the person accepted or rejected an assistant proposal.\n\nMeasurement only: the first outcome of a turn wins and later calls change\nnothing. The turn must be the caller's, belong to this working copy and\nhave produced a proposal.",
+        "description": "Record whether the person accepted or rejected an assistant proposal.\n\nThe first outcome of a turn wins and later calls change nothing. The turn\nmust be the caller's, belong to this working copy and have produced a\nproposal. The outcome is also written to the saved conversation while its\ngeneration is the one sent.",
         "operationId": "record_assist_outcome_api_artifacts_working_copies__working_copy_id__assist__turn_id__outcome_post",
         "parameters": [
           {
@@ -161837,7 +162714,7 @@
     },
     "/api/data-apps/{slug}/git-credential": {
       "post": {
-        "description": "Return a git clone URL for the app; for a PAT, browser or Kai-engine caller it embeds the app owner's 24-hour `data-app-git:<slug>` push credential.\n\nA chat-session caller gets the credential-free relay URL\n(`$AGNES_SERVER_BASE/data-apps.git/<slug>`) and nothing is minted, so no\npush token reaches the conversation transcript. An MCP client connected\nthrough OAuth gets the plain repository URL with no credential and nothing\nis minted; git then signs in with the user's own personal access token.\n\nDeliberately gated by `get_current_user`, NOT `require_session_token`:\n`agnes app git-credential` authenticates with the PAT `agnes login` wrote\n(`cli/config.py::get_token`), and the same is true of this route's MCP\ntool over the PAT-authenticated SSE transport. Refusing a PAT here would\nbreak a shipped command while changing nothing an attacker can do \u2014 the\ngit surface admits a plain PAT for a push directly\n(`app/api/data_apps_git.py`: `allowed = is_owner or admin`, pinned by\n`tests/test_data_apps_git.py::test_push_allowed_for_owner`), so a PAT\nholder reaches the same repo one `git push` away with no mint call at all.\nThe mint is a convenience wrapper over authority the caller already holds,\nnot the gate that grants it.\n\nWhat the mint DID add was persistence: the credential is its own\n`personal_access_tokens` row, so revoking the PAT that produced it left it\npushing for the rest of its 24 hours. `revocable_credential_id` closes\nthat \u2014 when the caller holds a PAT, the successor is stamped with its id\nand dies with it.",
+        "description": "Return a git clone URL for the app; for a PAT, browser or Kai-engine caller it embeds the app owner's 24-hour `data-app-git:<slug>` push credential.\n\nA chat-session caller gets the credential-free relay URL\n(`$AGNES_SERVER_BASE/data-apps.git/<slug>`) and nothing is minted, so no\npush token reaches the conversation transcript. An MCP client connected\nthrough OAuth gets the plain repository URL with no credential and nothing\nis minted; git then signs in with the user's own personal access token.\n\nDeliberately gated by `get_current_user`, NOT `require_session_token`:\n`agnes app git-credential` authenticates with the PAT `agnes login` wrote\n(`cli/config.py::get_token`), and the same is true of this route's MCP\ntool over the PAT-authenticated SSE transport. Refusing a PAT here would\nbreak a shipped command while changing nothing an attacker can do \u2014 the\ngit surface admits a plain PAT for a push directly\n(`app/api/data_apps_git.py`: `allowed = is_owner or admin`, pinned by\n`tests/test_data_apps_git.py::test_push_allowed_for_owner`), so a PAT\nholder reaches the same repo one `git push` away with no mint call at all.\nThe mint is a convenience wrapper over authority the caller already holds,\nnot the gate that grants it.",
         "operationId": "mint_git_credential_api_data_apps__slug__git_credential_post",
         "parameters": [
           {
@@ -179176,7 +180053,7 @@
     },
     "/api/memory/proposals": {
       "get": {
-        "description": "Proposals waiting for or past review, newest first, each with its latest check evaluation.\n\nAdmins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from\nthe semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings\ninstead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;\nboth are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics\nthey own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`. `status=open` lists every\nproposal still waiting for review (queued, checking, or checked), however many were decided since. `cursor` (the\n`next_cursor` of the previous page) pages through the list newest first, `q` narrows it to proposals whose\ntitle, statement or subject contains the text, and `status_counts` gives the true total per status for the\nsame filters. Each row's\n`can_decide` says whether the signed-in reviewer may reject it.",
+        "description": "Proposals waiting for or past review, newest first, each with its latest check evaluation.\n\nAdmins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from\nthe semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings\ninstead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;\nboth are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics\nthey own. `action` narrows the list to proposal actions, e.g. `resolve_conflict`, `domain_id` to proposals in\nany of the given domains (`none`: proposals with no domain) and `check` to check states (`queued`, `checking`,\n`verified`, `no_gain`, `failed`, `could_not_check`, `decided_without`, `not_checked`); each may repeat and\nkeeps the proposals matching any of its values. `status=open` lists every\nproposal still waiting for review (queued, checking, or checked), however many were decided since. `cursor` (the\n`next_cursor` of the previous page) pages through the list newest first, `q` narrows it to proposals whose\ntitle, statement or subject contains the text, and `status_counts` gives the true total per status for the\nsame filters. `total` counts every match, and `action_counts`, `domain_counts` and `check_counts` count the\nproposals each value of that filter would show with the other filters kept. Each row's\n`can_decide` says whether the signed-in reviewer may reject it.",
         "operationId": "list_memory_proposals_api_memory_proposals_get",
         "parameters": [
           {
@@ -179273,19 +180150,71 @@
             "schema": {
               "anyOf": [
                 {
-                  "enum": [
-                    "create",
-                    "update",
-                    "retire",
-                    "resolve_conflict"
-                  ],
-                  "type": "string"
+                  "items": {
+                    "enum": [
+                      "create",
+                      "update",
+                      "retire",
+                      "resolve_conflict"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 {
                   "type": "null"
                 }
               ],
               "title": "Action"
+            }
+          },
+          {
+            "in": "query",
+            "name": "domain_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 100,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Domain Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "check",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "queued",
+                      "checking",
+                      "verified",
+                      "no_gain",
+                      "failed",
+                      "could_not_check",
+                      "decided_without",
+                      "not_checked"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Check"
             }
           },
           {

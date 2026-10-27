@@ -1,4 +1,4 @@
-import { chatColumn } from '../../patterns'
+import { chatColumn, useLookNext } from '../../patterns'
 import { Badge, ModeChip, PromptInput } from '@keboola/design'
 import { useState, type ReactNode, type RefObject } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -99,6 +99,7 @@ export const Composer = ({
   dialog,
   onDialogChange,
 }: ComposerProps) => {
+  const next = useLookNext()
   const [focused, setFocused] = useState(false)
   const mentions = useMentions(api, canMentionPeople, value, textareaRef)
   const overCap = overCapLabel(attachments.artifacts.length) !== ''
@@ -120,6 +121,7 @@ export const Composer = ({
     >
       <AiBeam active={streaming} ready={!streaming && (focused || value.length > 0)} radius={26}>
         <PromptInput
+          sendIcon={next ? 'arrow-up' : undefined}
           value={value}
           onValueChange={onValueChange}
           onSend={(text) => {

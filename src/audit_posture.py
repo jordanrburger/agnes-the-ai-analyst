@@ -1115,6 +1115,7 @@ POSTURE: dict[str, str] = {
     "POST /api/artifacts/working-copies/{working_copy_id}/assist/diagram": "artifact.working_copy.assist",
     "POST /api/artifacts/working-copies/{working_copy_id}/assist/message": "artifact.working_copy.assist",
     "POST /api/artifacts/working-copies/{working_copy_id}/assist/{turn_id}/outcome": "artifact.working_copy.assist_outcome",
+    "DELETE /api/artifacts/working-copies/{working_copy_id}/assist/chat": "artifact.working_copy.assist_chat_clear",
     # Live data (Task 4, wave 2 spec §2.1/§2.3).
     "PUT /api/artifacts/{artifact_id}/data-settings": "artifact.data_settings.update",
     "POST /api/artifacts/{artifact_id}/data/refresh": "artifact.data.refresh",
@@ -1259,6 +1260,8 @@ POSTURE: dict[str, str] = {
     # -- app.api.artifacts_usage_telemetry_admin (design 2026-09-26 §2, Task 4) --
     "PUT /api/admin/artifacts/usage-telemetry/headers": "artifact.usage_telemetry.headers.set",
     "DELETE /api/admin/artifacts/usage-telemetry/headers": "artifact.usage_telemetry.headers.clear",
+    "PUT /api/admin/workflows/reply-mailbox": "workflow.reply_mailbox.set",
+    "DELETE /api/admin/workflows/reply-mailbox": "workflow.reply_mailbox.clear",
     "PUT /api/admin/artifacts/store-credentials": "artifact.store_credentials.set",
     "DELETE /api/admin/artifacts/store-credentials": "artifact.store_credentials.clear",
     "POST /api/admin/artifacts/store-probe": "artifact.store.probe",
@@ -2517,6 +2520,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/tags": "exempt:self",
     "GET /api/artifacts/working-copies": "exempt:self",
     "GET /api/artifacts/working-copies/{working_copy_id}": "exempt:self",
+    "GET /api/artifacts/working-copies/{working_copy_id}/assist/chat": "exempt:self",
     "GET /api/artifacts/people": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/versions": "artifact.read",
@@ -2683,6 +2687,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/issue-screenshot-links/{issue_id}/{expires}/{signature}": "issue.screenshot_link_view",
     # -- app.api.artifacts_usage_telemetry_admin (design 2026-09-26 §2, Task 4) --
     "GET /api/admin/artifacts/usage-telemetry/headers": "artifact.usage_telemetry.headers.read",
+    "GET /api/admin/workflows/reply-mailbox": "workflow.reply_mailbox.read",
     "GET /api/admin/artifacts/store-credentials": "artifact.store_credentials.read",
     "GET /api/admin/artifacts/usage-telemetry/status": "artifact.usage_telemetry.status.read",
     "GET /api/admin/product-events/status": "product_events.status.read",
@@ -3022,6 +3027,7 @@ JOB_POSTURE: dict[str, str] = {
     "artifacts-usage-daily": "job.run",
     "product-events-flush": "job.run",
     "product-events-prune": "job.run",
+    "product-events-unfinished-turns": "job.run",
     "product-events-backfill": "job.run",
     "ops-export": "job.run",
     "wallet-reconcile": "job.run",
