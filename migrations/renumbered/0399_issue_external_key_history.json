@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0399_client_sessions_folder"
+  ],
+  "stamp": "0400_issue_external_key_history"
+}

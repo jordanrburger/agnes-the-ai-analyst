@@ -1,0 +1,2 @@
+### Fixed
+- `agnes chat` commands that take an agent (`chat topics`, `chat topic new`, `chat conversation read`, `chat conversation-runs`, `chat conversations <agent>`, `chat <agent>`) now accept the slug of an agent shared with you, as `agnes chat conversations` lists it, instead of answering `agent_not_found`. The CLI turns the slug into the agent id through `GET /api/v1/agents`; your own agent still wins when it has the same slug, and a slug shared by two agents lists the ids to choose from.

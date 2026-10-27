@@ -314,6 +314,14 @@ __all__ = [
     "agent_notify_outbox_repo",
     "personal_agent_notices_repo",
     "artifact_decisions_repo",
+    "workflows_repo",
+    "workflow_activations_repo",
+    "workflow_authority_repo",
+    "workflow_runs_repo",
+    "workflow_dispatch_repo",
+    "workflow_approvals_repo",
+    "workflow_budget_repo",
+    "workflow_events_repo",
     "report_action_runs_repo",
     "report_action_dispatches_repo",
     # Session facets (0122_session_facets) — Postgres-only
@@ -1180,6 +1188,30 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_decisions": {
         PG: ("src.repositories.artifact_decisions_pg", "ArtifactDecisionsPgRepository"),
+    },
+    "workflows": {
+        PG: ("src.repositories.workflows_pg", "WorkflowsPgRepository"),
+    },
+    "workflow_activations": {
+        PG: ("src.repositories.workflow_activations_pg", "WorkflowActivationsPgRepository"),
+    },
+    "workflow_authority": {
+        PG: ("src.repositories.workflow_authority_pg", "WorkflowAuthorityPgRepository"),
+    },
+    "workflow_runs": {
+        PG: ("src.repositories.workflow_runs_pg", "WorkflowRunsPgRepository"),
+    },
+    "workflow_dispatch": {
+        PG: ("src.repositories.workflow_dispatch_pg", "WorkflowDispatchPgRepository"),
+    },
+    "workflow_approvals": {
+        PG: ("src.repositories.workflow_approvals_pg", "WorkflowApprovalsPgRepository"),
+    },
+    "workflow_budget": {
+        PG: ("src.repositories.workflow_budget_pg", "WorkflowBudgetPgRepository"),
+    },
+    "workflow_events": {
+        PG: ("src.repositories.workflow_events_pg", "WorkflowEventsPgRepository"),
     },
     "artifact_events": {
         PG: ("src.repositories.artifact_events_pg", "ArtifactEventsPgRepository"),
@@ -2275,6 +2307,38 @@ def personal_agent_spend_repo() -> Any:
 def artifact_decisions_repo() -> Any:
     """Decisions recorded against an artifact (PG-only)."""
     return _build("artifact_decisions")
+
+
+def workflows_repo() -> Any:
+    return _build("workflows")
+
+
+def workflow_activations_repo() -> Any:
+    return _build("workflow_activations")
+
+
+def workflow_authority_repo() -> Any:
+    return _build("workflow_authority")
+
+
+def workflow_runs_repo() -> Any:
+    return _build("workflow_runs")
+
+
+def workflow_dispatch_repo() -> Any:
+    return _build("workflow_dispatch")
+
+
+def workflow_approvals_repo() -> Any:
+    return _build("workflow_approvals")
+
+
+def workflow_budget_repo() -> Any:
+    return _build("workflow_budget")
+
+
+def workflow_events_repo() -> Any:
+    return _build("workflow_events")
 
 
 def report_action_runs_repo() -> Any:

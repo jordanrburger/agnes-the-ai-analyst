@@ -1,5 +1,6 @@
 import { Button, ButtonInline, DropdownMenu, TooltipProvider } from '@keboola/design'
 import { toast } from '../../patterns/toast'
+import { dialogOpener } from '../../patterns/DialogShell'
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -50,6 +51,7 @@ import {
   readerUrl,
   toggleCheck,
   columns,
+  openByModifier,
   ownerName,
   type RowContext,
 } from './columns'
@@ -753,8 +755,7 @@ export function ArtifactsFiltersPage({
     designSystem?: string
   }) => {
     setNewArtifactPreset(preset)
-    newArtifactOpener.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    newArtifactOpener.current = dialogOpener()
     setNewArtifactOpen(true)
   }
   const useContentSystem = (row: ContentSystemRow) =>
@@ -767,8 +768,7 @@ export function ArtifactsFiltersPage({
   }, [newArtifactRequest])
   const newArtifactOpener = useRef<HTMLElement | null>(null)
   const openNewArtifactDialog = () => {
-    newArtifactOpener.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    newArtifactOpener.current = dialogOpener()
     setNewArtifactOpen(true)
   }
   const [needsChannel, setNeedsChannel] = useState(false)
@@ -1053,6 +1053,19 @@ export function ArtifactsFiltersPage({
       if (!restore.isPending) restore.mutate(row)
     },
     onShareApp: setSharingApp,
+    canWebEdit: (row) =>
+      instanceSettings?.web_editor === true &&
+      !isLibrary &&
+      !row.app &&
+      row.capabilities?.edit === true &&
+      row.status !== 'final' &&
+      row.status !== 'trashed' &&
+      Boolean(row.head_version),
+    onWebEdit: (row) => {
+      const href = detailsHref(row)
+      window.location.assign(`${href}${href.includes('?') ? '&' : '?'}edit=1`)
+    },
+    modifierOpen: instanceSettings?.web_editor === true && !isLibrary,
     look: lookNext,
     kinds,
   }
@@ -1291,6 +1304,9 @@ export function ArtifactsFiltersPage({
             }
           />
         )}
+        onRowModifiedActivate={(row, event) => {
+          openByModifier(row, ctx, event)
+        }}
         onRowActivate={(row) => {
           if (checked.size > 0) return toggleCheck(row, ctx)
           const url = readerUrl(row)

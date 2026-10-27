@@ -12,6 +12,7 @@ Callable from:
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import os
@@ -19,6 +20,7 @@ import re
 import shutil
 import subprocess
 import threading
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -300,6 +302,77 @@ def is_external_plugin_source(source: object) -> bool:
         return True
     # scp-style `git@host:owner/repo` — a colon before the first slash.
     return ":" in s.split("/", 1)[0]
+
+
+_MANIFEST_DIR_SEGMENT_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,99}")
+MANIFEST_DIR_SWITCH = "marketplace_manifest_dir"
+_MANIFEST_DIR_HELP = (
+    "manifest_dir must be a folder inside the repository, such as 'agnes': a relative path "
+    "with no '..' and no leading '/', each part made of letters, digits, '.', '_' or '-' "
+    "and not starting with '.'"
+)
+
+
+def normalize_manifest_dir(value: str | None) -> str | None:
+    if value is None:
+        return None
+    s = value.strip()
+    if s.startswith("/") or "\\" in s or ":" in s or len(s) > 255:
+        raise ValueError(_MANIFEST_DIR_HELP)
+    while s.startswith("./"):
+        s = s[2:]
+    s = s.rstrip("/")
+    if not s or s == ".":
+        return None
+    segments = s.split("/")
+    if not all(_MANIFEST_DIR_SEGMENT_RE.fullmatch(seg) for seg in segments):
+        raise ValueError(_MANIFEST_DIR_HELP)
+    return "/".join(segments)
+
+
+def effective_manifest_dir(spec: dict[str, Any]) -> str | None:
+    raw = (spec.get("manifest_dir") or "").strip()
+    if not raw:
+        return None
+    from app.switches import switch_value
+
+    if not switch_value(MANIFEST_DIR_SWITCH):
+        return None
+    return raw
+
+
+def marketplace_root(clone: Path, manifest_dir: str | None) -> Path:
+    norm = normalize_manifest_dir(manifest_dir)
+    if norm is None:
+        return clone
+    candidate = clone.joinpath(*norm.split("/"))
+    try:
+        candidate.resolve().relative_to(clone.resolve())
+    except (OSError, ValueError):
+        raise ValueError(f"manifest_dir {norm!r} resolves outside the repository") from None
+    return candidate
+
+
+def marketplace_manifest(clone: Path, manifest_dir: str | None) -> Path:
+    root = marketplace_root(clone, manifest_dir)
+    norm = normalize_manifest_dir(manifest_dir)
+    manifest = root / PLUGIN_MANIFEST_REL
+    if not manifest.is_file():
+        raise ValueError(f"no {PLUGIN_MANIFEST_REL.as_posix()} in manifest_dir {norm!r}")
+    try:
+        manifest.resolve().relative_to(clone.resolve())
+    except (OSError, ValueError):
+        raise ValueError(f"the manifest in manifest_dir {norm!r} resolves outside the repository") from None
+    return manifest
+
+
+def _rebase_source(source: Any, manifest_dir: str, name: str) -> Any:
+    if source is None or (isinstance(source, str) and not source.strip()):
+        return f"./{manifest_dir}/plugins/{name}"
+    if isinstance(source, str) and not is_external_plugin_source(source):
+        parts = [seg for seg in source.strip().split("/") if seg not in ("", ".")]
+        return "./" + "/".join([manifest_dir, *parts])
+    return source
 
 
 def is_full_sha(ref: str) -> bool:
@@ -635,6 +708,11 @@ def _sync_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
     if ref and not is_valid_ref(ref):
         raise ValueError(f"marketplace {slug!r}: ref {ref!r} is not a valid tag name or 40-character commit SHA")
 
+    try:
+        manifest_dir = normalize_manifest_dir(effective_manifest_dir(spec))
+    except ValueError as e:
+        raise ValueError(f"marketplace {slug!r}: {e}") from None
+
     pinned_sha = ref if ref and is_full_sha(ref) else None
     pinned_tag = ref if ref and not pinned_sha else None
     # Tags and branches resolve identically via `git fetch origin <name>` +
@@ -643,6 +721,7 @@ def _sync_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
     checkout_ref = pinned_tag or branch
 
     git_verb = "update" if is_git else "clone"
+    previous_sha: str | None = None
 
     try:
         if not is_git:
@@ -689,6 +768,7 @@ def _sync_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
                     f"{_strip_userinfo(url)!r} — could not re-point the checkout, so a fetch here would "
                     "silently pull from the wrong remote"
                 )
+            previous_sha = _run_git(["rev-parse", "HEAD"], cwd=target).stdout.strip() or None
             if pinned_sha:
                 _checkout_pinned_sha(target, pinned_sha, url=url, token=token, username=cred_username)
             else:
@@ -712,22 +792,49 @@ def _sync_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"git {git_verb} timed out after {GIT_TIMEOUT_SEC}s") from None
 
+    if manifest_dir is not None:
+        try:
+            marketplace_manifest(target, manifest_dir)
+        except ValueError as e:
+            if previous_sha and previous_sha != sha:
+                _restore_checkout(target, previous_sha, slug)
+            raise ValueError(f"marketplace {slug!r}: {e} at commit {sha[:12]}") from None
+
     logger.info("marketplace %s %s -> %s", slug, git_verb, sha)
-    return {"id": slug, "name": name, "action": git_verb, "commit": sha, "path": str(target)}
+    return {
+        "id": slug,
+        "name": name,
+        "action": git_verb,
+        "commit": sha,
+        "path": str(target),
+        "manifest_dir": manifest_dir,
+    }
 
 
-def read_plugins(slug: str) -> List[Dict[str, Any]]:
+def _restore_checkout(target: Path, sha: str, slug: str) -> None:
+    try:
+        _run_git(["reset", "--hard", sha], cwd=target)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+        logger.warning("marketplace %s: could not restore the previous checkout %s: %s", slug, sha[:12], e)
+
+
+def read_plugins(slug: str, manifest_dir: str | None = None) -> List[Dict[str, Any]]:
     """Read the plugin list from a cloned marketplace's manifest.
 
-    Returns the `plugins` array from `.claude-plugin/marketplace.json` at
-    the root of the working copy. Returns an empty list if the manifest
-    is missing, unreadable, or has no plugins. Malformed JSON is logged
-    and treated as empty — a broken manifest must not take the sync
-    operation down.
+    Returns the `plugins` array from `.claude-plugin/marketplace.json`.
+    Returns an empty list if the manifest is missing, unreadable, or has no
+    plugins. Malformed JSON is logged and treated as empty — a broken
+    manifest must not take the sync operation down.
     """
     if not is_valid_slug(slug):
         raise ValueError(f"invalid slug: {slug!r}")
-    manifest = get_marketplaces_dir() / slug / PLUGIN_MANIFEST_REL
+    clone = get_marketplaces_dir() / slug
+    try:
+        rebase_dir = normalize_manifest_dir(manifest_dir)
+        manifest = clone / PLUGIN_MANIFEST_REL if rebase_dir is None else marketplace_manifest(clone, rebase_dir)
+    except ValueError as e:
+        logger.warning("marketplace %s: %s", slug, e)
+        return []
     if not manifest.is_file():
         return []
     try:
@@ -780,11 +887,18 @@ def read_plugins(slug: str) -> List[Dict[str, Any]]:
                     name,
                 )
                 continue
+        if rebase_dir is not None:
+            p = {**p, "source": _rebase_source(source, rebase_dir, str(name).strip())}
         out.append(p)
     return out
 
 
-def _refresh_plugin_cache(slug: str, commit_sha: str | None = None) -> int:
+def _refresh_plugin_cache(
+    slug: str,
+    commit_sha: str | None = None,
+    manifest_dir: str | None = None,
+    on_written: Callable[[], None] | None = None,
+) -> int:
     """Reload plugins from disk into marketplace_plugins. Returns plugin count.
 
     Failures here are logged but never re-raised: the primary sync result
@@ -827,7 +941,7 @@ def _refresh_plugin_cache(slug: str, commit_sha: str | None = None) -> int:
     asset_version = (commit_sha or "")[:8] or None
 
     try:
-        plugins = read_plugins(slug)
+        plugins = read_plugins(slug, manifest_dir)
     except Exception as e:  # noqa: BLE001
         logger.warning("marketplace %s: plugin read failed: %s", slug, e)
         return 0
@@ -1020,6 +1134,11 @@ def _refresh_plugin_cache(slug: str, commit_sha: str | None = None) -> int:
     except Exception as e:  # noqa: BLE001
         logger.warning("marketplace %s: plugin cache write failed: %s", slug, e)
         return 0
+    if on_written is not None:
+        try:
+            on_written()
+        except Exception as e:  # noqa: BLE001
+            logger.warning("marketplace %s: recording the synced manifest folder failed: %s", slug, e)
 
     # Curator-side lifecycle: a plugin whose marketplace-metadata.json section
     # carries the literal `"deprecated": true` is admin-disabled right after
@@ -1084,6 +1203,11 @@ def _warn_token(spec: dict[str, Any]) -> str | None:
     return warning
 
 
+def _record_synced_manifest_dir(repo: Any, spec: dict[str, Any], manifest_dir: str | None) -> None:
+    if (spec.get("synced_manifest_dir") or None) != manifest_dir:
+        repo.set_synced_manifest_dir(spec["id"], manifest_dir)
+
+
 def sync_one(marketplace_id: str) -> Dict[str, Any]:
     """Sync a single marketplace by id. Updates registry row with result.
 
@@ -1125,6 +1249,8 @@ def sync_one(marketplace_id: str) -> Dict[str, Any]:
             result["plugin_count"] = _refresh_plugin_cache(
                 marketplace_id,
                 commit_sha=result["commit"],
+                manifest_dir=result.get("manifest_dir"),
+                on_written=functools.partial(_record_synced_manifest_dir, repo, spec, result.get("manifest_dir")),
             )
             result["token_warning"] = token_warning
             _invalidate_served_caches()
@@ -1177,9 +1303,12 @@ def sync_marketplaces() -> Dict[str, Any]:
                     commit_sha=result["commit"],
                     synced_at=datetime.now(timezone.utc),
                 )
+                written_dir = result.get("manifest_dir")
                 result["plugin_count"] = _refresh_plugin_cache(
                     slug,
                     commit_sha=result["commit"],
+                    manifest_dir=written_dir,
+                    on_written=functools.partial(_record_synced_manifest_dir, repo, spec, written_dir),
                 )
                 synced.append(result)
             except (RuntimeError, ValueError) as e:

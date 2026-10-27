@@ -820,3 +820,30 @@ class TestTokenExpiryStorage:
         assert reg.get("exp-a")["token_expires_at"] == when
         reg.set_token_expiry("exp-a", None)
         assert reg.get("exp-a")["token_expires_at"] is None
+
+
+class TestManifestDirStorage:
+    def test_pg_round_trips_and_register_keeps_it(self, repos):
+        reg = _make_registry_repo(repos)
+        reg.register(id="md-a", name="Md A", url="https://example.test/a.git")
+        if repos["backend"] == "duckdb":
+            from src.repository_errors import RequiresPostgresBackend
+
+            reg.set_manifest_dir("md-a", None)
+            reg.set_synced_manifest_dir("md-a", None)
+            with pytest.raises(RequiresPostgresBackend):
+                reg.set_manifest_dir("md-a", "agnes")
+            with pytest.raises(RequiresPostgresBackend):
+                reg.set_synced_manifest_dir("md-a", "agnes")
+            assert reg.get("md-a").get("manifest_dir") is None
+            return
+        reg.set_manifest_dir("md-a", "agnes")
+        assert reg.get("md-a")["manifest_dir"] == "agnes"
+        reg.register(id="md-a", name="Md A renamed", url="https://example.test/a.git")
+        assert reg.get("md-a")["manifest_dir"] == "agnes"
+        reg.set_manifest_dir("md-a", None)
+        assert reg.get("md-a")["manifest_dir"] is None
+        reg.set_synced_manifest_dir("md-a", "agnes")
+        assert reg.get("md-a")["synced_manifest_dir"] == "agnes"
+        reg.set_synced_manifest_dir("md-a", None)
+        assert reg.get("md-a")["synced_manifest_dir"] is None

@@ -2696,9 +2696,9 @@ CATALOG: dict[str, AuditEvent] = {
     "data_app.access": AuditEvent(
         "data_app.access",
         "read",
-        "An end user's traffic reached a deployed data app through the "
-        "subdomain proxy. One row per (user, app) per 15-minute window, "
-        "not per request — see app/data_apps_subdomain.py.",
+        "An end user's traffic reached a deployed data app, on its subdomain or under /apps/<slug>/ "
+        "on the main origin. One row per (user, app) per 15-minute window, not per request — see "
+        "app/data_apps_subdomain.py.",
     ),
     "data_app.viewer_query": AuditEvent(
         "data_app.viewer_query",
@@ -3248,6 +3248,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An issue report was mirrored to the external support tracker and is now owned by it",
     ),
+    "issue.external_rebound": AuditEvent(
+        "issue.external_rebound",
+        "mutation",
+        "A reply on an issue report whose ticket was closed moved the report to a follow-up ticket",
+    ),
     "issue.external_unlinked": AuditEvent(
         "issue.external_unlinked",
         "mutation",
@@ -3468,6 +3473,12 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.read": AuditEvent(
         "artifact.read", "read", "An artifact's metadata or content was read through the main API."
     ),
+    "artifact.view": AuditEvent(
+        "artifact.view",
+        "read",
+        "A signed-in reader opened an artifact on the artifacts host. One row per (user, artifact) per "
+        "15-minute window, not per request; anonymous public-link visitors and view-as opens write none.",
+    ),
     "ui_preview.feedback_submitted": AuditEvent(
         "ui_preview.feedback_submitted",
         "mutation",
@@ -3601,6 +3612,17 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An Editor asked the server-side model to draft decisions for a version (returned to them, not saved; "
         "the model call itself is in the llm_calls ledger).",
+    ),
+    "workflow.create": AuditEvent(
+        "workflow.create",
+        "mutation",
+        "A person or their agent saved a new workflow as an Artifact: its definition passed validation; "
+        "nothing was activated.",
+    ),
+    "workflow.version.create": AuditEvent(
+        "workflow.version.create",
+        "mutation",
+        "An Editor saved a new version of a workflow: its definition passed validation; nothing was activated.",
     ),
     "artifact.action.prepare": AuditEvent(
         "artifact.action.prepare",

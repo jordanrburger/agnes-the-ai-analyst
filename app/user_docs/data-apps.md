@@ -68,7 +68,10 @@ code, starts the app and shows you a live preview inside the conversation.
    app and asks **who should see it**.
 
 You can come back to the same conversation, or a new one, later and ask for
-further changes; the draft-then-publish loop is the same every time.
+further changes; the draft-then-publish loop is the same every time. Already
+have an app open? Its detail page offers **Discuss in {{ brand }}**, which
+opens [New chat](/chat) with that app already in hand, so you can skip
+re-describing which one you mean.
 
 ## Sharing an app
 
@@ -83,7 +86,7 @@ Decide how the app **reads data** before you share it widely:
 | **Owner (you)** (default) | The app reads data as you, the owner. Everyone who opens the app sees what you are allowed to see, even people who could not query that data themselves. Choose this when the app shows the same numbers to everybody. |
 | **Viewer (each person)** | The app reads data as each person who opens it. Everyone sees only what they are allowed to see, and row-level rules apply to them personally. Choose this for personal or team reports. People without access to the data see less, or nothing. Available on instances that support it. |
 
-On the app's page the **Data identity** field has an (i) icon with the same explanation, and {{ brand }} warns you when you pick Owner for an app that is shared with anyone but you: everyone who can open this app sees what you can see.
+On the app's page the **Data** block in the **Who sees what** panel has an (i) icon with the same explanation. If you can only view the app, or can edit it but not change its data identity, the panel shows a short sentence instead of the icon and the separate **Data identity** section is not shown. {{ brand }} warns you when you pick Owner for an app that is shared with anyone but you: everyone who can open this app sees what you can see.
 
 If an app shows data not everyone should see, switch it to **Viewer** before
 you share it with a broad group. For the same reason, {{ brand }} may ask
@@ -314,6 +317,17 @@ app in the Artifacts list (turn on the **Opens** column under **Display**). {{ b
 a log of every visit, and deletes the counters with the app. Turning tracking
 off stops counting and keeps what was already counted. Tell the people who use
 your app that opens are recorded under their name while it is on.
+
+When your administrator has turned on **Count opens of artifacts and apps**, {{ brand }}
+counts the opens of every hosted app, whether or not usage tracking is on, and
+everyone who can see an app sees its number of opens and of different people in
+[Artifacts](/apps) (or on the Apps page). Usage tracking then decides only whether
+names are kept: **Who opened it** lists only opens counted while tracking was on,
+so nobody is named for opening an app whose tracking was off.
+
+Separately from usage tracking, every signed-in visit to an app is written to the
+audit log, at most once per person per 15 minutes, whether the app is opened on
+its own address or under `/apps/<slug>/`.
 
 ```bash
 agnes app set <slug> --usage-tracking      # start counting (--no-usage-tracking stops)

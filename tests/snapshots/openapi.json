@@ -16065,7 +16065,7 @@
           },
           "proposal_markdown": {
             "description": "The replacement the assistant proposed in that turn. Never empty.",
-            "maxLength": 8000,
+            "maxLength": 20000,
             "title": "Proposal Markdown",
             "type": "string"
           },
@@ -16162,7 +16162,7 @@
             "title": "Comment Id"
           },
           "history": {
-            "description": "Earlier turns of the conversation about this selection, oldest first, when the request refines the latest proposal. At most 6 turns and 12000 characters; untrusted input, sent to the model as data.",
+            "description": "Earlier turns of the conversation about this selection, oldest first, when the request refines the latest proposal. At most 6 turns and 60000 characters; untrusted input, sent to the model as data.",
             "items": {
               "$ref": "#/components/schemas/AssistHistoryTurn"
             },
@@ -29233,6 +29233,17 @@
             ],
             "title": "Description"
           },
+          "manifest_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Dir"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -35660,6 +35671,38 @@
         "title": "DeclinesSeenResponse",
         "type": "object"
       },
+      "DefinitionBody": {
+        "properties": {
+          "definition": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The workflow as a JSON object. Send this or yaml.",
+            "title": "Definition"
+          },
+          "yaml": {
+            "anyOf": [
+              {
+                "maxLength": 262144,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The workflow as YAML text. Send this or definition.",
+            "title": "Yaml"
+          }
+        },
+        "title": "DefinitionBody",
+        "type": "object"
+      },
       "DelegateRequest": {
         "properties": {
           "message": {
@@ -37856,6 +37899,40 @@
         "title": "DocumentationPage",
         "type": "object"
       },
+      "DriftOut": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pinned": {
+            "title": "Pinned",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "code",
+          "pinned"
+        ],
+        "title": "DriftOut",
+        "type": "object"
+      },
       "DroppedKind": {
         "properties": {
           "count": {
@@ -37863,7 +37940,7 @@
             "type": "integer"
           },
           "type": {
-            "description": "What was left out: data_package, memory_domain, collection, connection, skill, or missing (attached but no longer exists).",
+            "description": "What was left out: data_package, memory_domain, collection, table, connection, skill, or missing (attached but no longer exists).",
             "title": "Type",
             "type": "string"
           }
@@ -37933,6 +38010,34 @@
           "would_publish"
         ],
         "title": "DryRunResponse",
+        "type": "object"
+      },
+      "DslOut": {
+        "properties": {
+          "contracts": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Contracts",
+            "type": "array"
+          },
+          "dsl_version": {
+            "title": "Dsl Version",
+            "type": "integer"
+          },
+          "json_schema": {
+            "additionalProperties": true,
+            "title": "Json Schema",
+            "type": "object"
+          }
+        },
+        "required": [
+          "dsl_version",
+          "json_schema",
+          "contracts"
+        ],
+        "title": "DslOut",
         "type": "object"
       },
       "DuplicatedAgentOut": {
@@ -48006,6 +48111,14 @@
             ],
             "title": "External Key"
           },
+          "external_key_history": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "External Key History",
+            "type": "array"
+          },
           "external_replies_closed": {
             "default": false,
             "title": "External Replies Closed",
@@ -48073,6 +48186,11 @@
               }
             ],
             "title": "Removed Attachment Ids"
+          },
+          "replies_open": {
+            "default": true,
+            "title": "Replies Open",
+            "type": "boolean"
           },
           "resolution_note": {
             "anyOf": [
@@ -48190,6 +48308,29 @@
           "why"
         ],
         "title": "IssueMirrorGap",
+        "type": "object"
+      },
+      "IssueOut": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "path",
+          "message"
+        ],
+        "title": "IssueOut",
         "type": "object"
       },
       "IssueQueueEnvelope": {
@@ -48347,6 +48488,14 @@
               }
             ],
             "title": "External Key"
+          },
+          "external_key_history": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "External Key History",
+            "type": "array"
           },
           "external_replies_closed": {
             "default": false,
@@ -54627,6 +54776,17 @@
             ],
             "title": "Last Synced At"
           },
+          "manifest_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Dir"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -59834,7 +59994,7 @@
             "$ref": "#/components/schemas/DocumentSnapshot"
           },
           "history": {
-            "description": "Earlier turns about this selection when a rewrite proposal is open, oldest first; needs selection, which must be the original text. At most 6 turns and 12000 characters; untrusted input.",
+            "description": "Earlier turns about this selection when a rewrite proposal is open, oldest first; needs selection, which must be the original text. At most 6 turns and 60000 characters; untrusted input.",
             "items": {
               "$ref": "#/components/schemas/AssistHistoryTurn"
             },
@@ -59867,7 +60027,7 @@
             "description": "The selected text, when the person marked some. Untrusted input."
           },
           "summary_history": {
-            "description": "Earlier turns about the open summary, oldest first, each proposal_markdown being a summary. At most 6 turns and 12000 characters; untrusted input. Not together with history.",
+            "description": "Earlier turns about the open summary, oldest first, each proposal_markdown being a summary. At most 6 turns and 60000 characters; untrusted input. Not together with history.",
             "items": {
               "$ref": "#/components/schemas/AssistHistoryTurn"
             },
@@ -66154,6 +66314,25 @@
         "title": "PauseAgentResponse",
         "type": "object"
       },
+      "PausedOut": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "reason"
+        ],
+        "title": "PausedOut",
+        "type": "object"
+      },
       "PendingRestart": {
         "properties": {
           "area": {
@@ -67701,6 +67880,59 @@
         "title": "PolicyGroupPreview",
         "type": "object"
       },
+      "PolicyNativeExecution": {
+        "properties": {
+          "bytes_billed": {
+            "title": "Bytes Billed",
+            "type": "integer"
+          },
+          "dialect": {
+            "title": "Dialect",
+            "type": "string"
+          },
+          "estimated_bytes": {
+            "title": "Estimated Bytes",
+            "type": "integer"
+          },
+          "job_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Job Ids",
+            "type": "array"
+          },
+          "sample_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Method"
+          },
+          "sample_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Percent"
+          }
+        },
+        "required": [
+          "dialect",
+          "estimated_bytes",
+          "bytes_billed"
+        ],
+        "title": "PolicyNativeExecution",
+        "type": "object"
+      },
       "PolicyPreviewColumn": {
         "properties": {
           "hidden": {
@@ -67756,6 +67988,16 @@
               }
             ],
             "title": "Mapping Warning"
+          },
+          "native_execution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PolicyNativeExecution"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "rows_total": {
             "anyOf": [
@@ -67888,6 +68130,16 @@
               }
             ],
             "title": "Mapping Warning"
+          },
+          "native_execution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PolicyNativeExecution"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "rows_total": {
             "anyOf": [
@@ -89405,7 +89657,7 @@
             "type": "integer"
           },
           "history": {
-            "description": "Earlier turns of the conversation about this summary, oldest first, when the request refines it. At most 6 turns and 12000 characters; untrusted input, sent to the model as data.",
+            "description": "Earlier turns of the conversation about this summary, oldest first, when the request refines it. At most 6 turns and 60000 characters; untrusted input, sent to the model as data.",
             "items": {
               "$ref": "#/components/schemas/AssistHistoryTurn"
             },
@@ -89460,7 +89712,7 @@
             "type": "string"
           },
           "summary": {
-            "description": "One paragraph of plain text with inline bold or italics only. Empty when the model only answered.",
+            "description": "The summary as Markdown. Empty when the model only answered.",
             "title": "Summary",
             "type": "string"
           },
@@ -97194,6 +97446,17 @@
             ],
             "title": "Description"
           },
+          "manifest_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Dir"
+          },
           "name": {
             "anyOf": [
               {
@@ -99212,6 +99475,81 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "ValidationOut": {
+        "properties": {
+          "contracts": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Contracts",
+            "type": "object"
+          },
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Digest"
+          },
+          "disclosure": {
+            "additionalProperties": true,
+            "title": "Disclosure",
+            "type": "object"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/IssueOut"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "nested": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Nested",
+            "type": "array"
+          },
+          "normalized": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Normalized"
+          },
+          "valid": {
+            "title": "Valid",
+            "type": "boolean"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/IssueOut"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "valid",
+          "errors",
+          "warnings",
+          "contracts",
+          "nested",
+          "disclosure"
+        ],
+        "title": "ValidationOut",
+        "type": "object"
+      },
       "VerificationUpdateRequest": {
         "properties": {
           "note": {
@@ -99252,6 +99590,59 @@
           "code"
         ],
         "title": "VerifyRequest",
+        "type": "object"
+      },
+      "VersionCreate": {
+        "properties": {
+          "base_version": {
+            "description": "The version this one was written against; a newer head refuses it.",
+            "minimum": 1.0,
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "definition": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The workflow as a JSON object. Send this or yaml.",
+            "title": "Definition"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "yaml": {
+            "anyOf": [
+              {
+                "maxLength": 262144,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The workflow as YAML text. Send this or definition.",
+            "title": "Yaml"
+          }
+        },
+        "required": [
+          "base_version"
+        ],
+        "title": "VersionCreate",
         "type": "object"
       },
       "VersionSubmit": {
@@ -102030,6 +102421,339 @@
           "sections"
         ],
         "title": "WhatsNewVersionModel",
+        "type": "object"
+      },
+      "WorkflowCreate": {
+        "properties": {
+          "definition": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The workflow as a JSON object. Send this or yaml.",
+            "title": "Definition"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Defaults to the workflow's name.",
+            "title": "Title"
+          },
+          "yaml": {
+            "anyOf": [
+              {
+                "maxLength": 262144,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The workflow as YAML text. Send this or definition.",
+            "title": "Yaml"
+          }
+        },
+        "title": "WorkflowCreate",
+        "type": "object"
+      },
+      "WorkflowListItem": {
+        "properties": {
+          "active_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Version"
+          },
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "latest_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Version"
+          },
+          "owner_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner User Id"
+          },
+          "paused_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused Reason"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "updated_at"
+        ],
+        "title": "WorkflowListItem",
+        "type": "object"
+      },
+      "WorkflowListResponse": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowListItem"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "WorkflowListResponse",
+        "type": "object"
+      },
+      "WorkflowSaved": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "version_number": {
+            "title": "Version Number",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/IssueOut"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "version_number",
+          "digest",
+          "warnings"
+        ],
+        "title": "WorkflowSaved",
+        "type": "object"
+      },
+      "WorkflowShow": {
+        "properties": {
+          "active_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Version"
+          },
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "artifact_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Status"
+          },
+          "authority_epoch": {
+            "title": "Authority Epoch",
+            "type": "integer"
+          },
+          "owner_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner User Id"
+          },
+          "paused": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PausedOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowVersionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowVersionOut"
+            },
+            "title": "Versions",
+            "type": "array"
+          },
+          "versions_next_before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Versions Next Before"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "authority_epoch",
+          "versions"
+        ],
+        "title": "WorkflowShow",
+        "type": "object"
+      },
+      "WorkflowVersionOut": {
+        "properties": {
+          "contract_drift": {
+            "items": {
+              "$ref": "#/components/schemas/DriftOut"
+            },
+            "title": "Contract Drift",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "definition": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition"
+          },
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "version_number": {
+            "title": "Version Number",
+            "type": "integer"
+          },
+          "yaml": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Yaml"
+          }
+        },
+        "required": [
+          "version_number",
+          "digest",
+          "created_at",
+          "contract_drift"
+        ],
+        "title": "WorkflowVersionOut",
         "type": "object"
       },
       "WorkingCopiesResponse": {
@@ -142604,7 +143328,7 @@
     },
     "/api/artifacts": {
       "get": {
-        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, ``403``\notherwise). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``); ``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``report=true`` keeps only reports: artifacts whose\ncurrent version holds at least one query bound to an approved metric or\na certified query; each row's ``verifiable_numbers`` counts those bound\nqueries (0 when the metric governance switch is off, in which case\n``report`` is ignored). ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``.",
+        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, ``403``\notherwise). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``); ``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it; with the\n``open_counts`` switch on, set on every row for every caller),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``report=true`` keeps only reports: artifacts whose\ncurrent version holds at least one query bound to an approved metric or\na certified query; each row's ``verifiable_numbers`` counts those bound\nqueries (0 when the metric governance switch is off, in which case\n``report`` is ignored). ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``.",
         "operationId": "list_artifacts_api_artifacts_get",
         "parameters": [
           {
@@ -158868,7 +159592,7 @@
     },
     "/api/data-apps/{slug}/usage": {
       "get": {
-        "description": "Opens, unique viewers, last opened, a daily series and the viewers of a hosted data app.\n\nOwner, collaborator or Admin only. Recorded only while ``usage_tracking`` is on; an app\nwith tracking off answers zeros. An open is one signed-in person loading\nthe app's page, counted at most once per person per 15 minutes.",
+        "description": "Opens, unique viewers, last opened, a daily series and the viewers of a hosted data app.\n\nOwner, collaborator or Admin only. Opens are counted for every app while the instance's\n``open_counts`` switch is on, otherwise only while ``usage_tracking`` is on; ``viewers``\nlists only opens recorded with ``usage_tracking`` on. An open is one signed-in person\nloading the app's page, counted at most once per person per 15 minutes.",
         "operationId": "get_data_app_usage_api_data_apps__slug__usage_get",
         "parameters": [
           {
@@ -202253,6 +202977,420 @@
         "summary": "Api Whats New",
         "tags": [
           "whats-new"
+        ]
+      }
+    },
+    "/api/workflows": {
+      "get": {
+        "description": "The workflows you can open, newest change first.",
+        "operationId": "list_workflows_api_workflows_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Workflows",
+        "tags": [
+          "workflows"
+        ]
+      },
+      "post": {
+        "description": "Save a new workflow as an Artifact. The definition is validated first; nothing is activated.",
+        "operationId": "create_workflow_api_workflows_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowSaved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Workflow",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/dsl": {
+      "get": {
+        "description": "The workflow language: its JSON Schema and the action contracts a call step may use.",
+        "operationId": "get_dsl_api_workflows_dsl_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DslOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Dsl",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/validate": {
+      "post": {
+        "description": "Check a definition without saving it. Returns every problem, each with a code and a path.",
+        "operationId": "validate_workflow_api_workflows_validate_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DefinitionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Validate Workflow",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/{artifact_id}": {
+      "get": {
+        "description": "A workflow with its versions (50 per page, see versions_next_before) and one version's definition.",
+        "operationId": "show_workflow_api_workflows__artifact_id__get",
+        "parameters": [
+          {
+            "description": "A version number; the latest when omitted.",
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A version number; the latest when omitted.",
+              "title": "Version"
+            }
+          },
+          {
+            "description": "Page the version list: only versions below this number.",
+            "in": "query",
+            "name": "versions_before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Page the version list: only versions below this number.",
+              "title": "Versions Before"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowShow"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Show Workflow",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/{artifact_id}/versions": {
+      "post": {
+        "description": "Save a new version of a workflow. An Editor writes it; activating a version is a separate, owner-only step.",
+        "operationId": "add_version_api_workflows__artifact_id__versions_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VersionCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowSaved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Version",
+        "tags": [
+          "workflows"
         ]
       }
     },

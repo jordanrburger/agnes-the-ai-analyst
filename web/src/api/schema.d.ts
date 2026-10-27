@@ -13467,7 +13467,8 @@ export interface paths {
          *     empty page as any other filter that matches nothing, never a 404.
          *     Each row adds ``owner_name``, ``owner_email``, ``via_group_ids``,
          *     ``open_comments``, ``opens_total``/``opens_unique``
-         *     (``null`` unless readership is on and the caller may see it),
+         *     (``null`` unless readership is on and the caller may see it; with the
+         *     ``open_counts`` switch on, set on every row for every caller),
          *     ``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,
          *     ``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and
          *     ``created_by_agent_name``. ``keyword`` matches the normalized topic;
@@ -18632,9 +18633,10 @@ export interface paths {
          * Get Data App Usage
          * @description Opens, unique viewers, last opened, a daily series and the viewers of a hosted data app.
          *
-         *     Owner, collaborator or Admin only. Recorded only while ``usage_tracking`` is on; an app
-         *     with tracking off answers zeros. An open is one signed-in person loading
-         *     the app's page, counted at most once per person per 15 minutes.
+         *     Owner, collaborator or Admin only. Opens are counted for every app while the instance's
+         *     ``open_counts`` switch is on, otherwise only while ``usage_tracking`` is on; ``viewers``
+         *     lists only opens recorded with ``usage_tracking`` on. An open is one signed-in person
+         *     loading the app's page, counted at most once per person per 15 minutes.
          */
         get: operations["get_data_app_usage_api_data_apps__slug__usage_get"];
         put?: never;
@@ -31666,6 +31668,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Workflows
+         * @description The workflows you can open, newest change first.
+         */
+        get: operations["list_workflows_api_workflows_get"];
+        put?: never;
+        /**
+         * Create Workflow
+         * @description Save a new workflow as an Artifact. The definition is validated first; nothing is activated.
+         */
+        post: operations["create_workflow_api_workflows_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/dsl": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Dsl
+         * @description The workflow language: its JSON Schema and the action contracts a call step may use.
+         */
+        get: operations["get_dsl_api_workflows_dsl_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Validate Workflow
+         * @description Check a definition without saving it. Returns every problem, each with a code and a path.
+         */
+        post: operations["validate_workflow_api_workflows_validate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show Workflow
+         * @description A workflow with its versions (50 per page, see versions_next_before) and one version's definition.
+         */
+        get: operations["show_workflow_api_workflows__artifact_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Version
+         * @description Save a new version of a workflow. An Editor writes it; activating a version is a separate, owner-only step.
+         */
+        post: operations["add_version_api_workflows__artifact_id__versions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/apps/{slug}": {
         parameters: {
             query?: never;
@@ -38942,7 +39048,7 @@ export interface components {
             comment_id?: string | null;
             /**
              * History
-             * @description Earlier turns of the conversation about this selection, oldest first, when the request refines the latest proposal. At most 6 turns and 12000 characters; untrusted input, sent to the model as data.
+             * @description Earlier turns of the conversation about this selection, oldest first, when the request refines the latest proposal. At most 6 turns and 60000 characters; untrusted input, sent to the model as data.
              */
             history?: components["schemas"]["AssistHistoryTurn"][];
             /**
@@ -43487,6 +43593,8 @@ export interface components {
             curator_name?: string | null;
             /** Description */
             description?: string | null;
+            /** Manifest Dir */
+            manifest_dir?: string | null;
             /** Name */
             name: string;
             /** Ref */
@@ -45526,6 +45634,21 @@ export interface components {
             /** Acknowledged */
             acknowledged: number;
         };
+        /** DefinitionBody */
+        DefinitionBody: {
+            /**
+             * Definition
+             * @description The workflow as a JSON object. Send this or yaml.
+             */
+            definition?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Yaml
+             * @description The workflow as YAML text. Send this or definition.
+             */
+            yaml?: string | null;
+        };
         /** DelegateRequest */
         DelegateRequest: {
             /** Message */
@@ -46250,13 +46373,24 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** DriftOut */
+        DriftOut: {
+            /** Code */
+            code: string;
+            /** Current */
+            current?: string | null;
+            /** Name */
+            name: string;
+            /** Pinned */
+            pinned: string;
+        };
         /** DroppedKind */
         DroppedKind: {
             /** Count */
             count: number;
             /**
              * Type
-             * @description What was left out: data_package, memory_domain, collection, connection, skill, or missing (attached but no longer exists).
+             * @description What was left out: data_package, memory_domain, collection, table, connection, skill, or missing (attached but no longer exists).
              */
             type: string;
         };
@@ -46291,6 +46425,19 @@ export interface components {
             llm_safe?: boolean | null;
             /** Would Publish */
             would_publish: boolean;
+        };
+        /** DslOut */
+        DslOut: {
+            /** Contracts */
+            contracts: {
+                [key: string]: unknown;
+            }[];
+            /** Dsl Version */
+            dsl_version: number;
+            /** Json Schema */
+            json_schema: {
+                [key: string]: unknown;
+            };
         };
         /** DuplicatedAgentOut */
         DuplicatedAgentOut: {
@@ -49905,6 +50052,11 @@ export interface components {
             /** External Key */
             external_key?: string | null;
             /**
+             * External Key History
+             * @default []
+             */
+            external_key_history: string[];
+            /**
              * External Replies Closed
              * @default false
              */
@@ -49933,6 +50085,11 @@ export interface components {
             page_url?: string | null;
             /** Removed Attachment Ids */
             removed_attachment_ids?: string[] | null;
+            /**
+             * Replies Open
+             * @default true
+             */
+            replies_open: boolean;
             /** Resolution Note */
             resolution_note?: string | null;
             /** Resolved At */
@@ -49965,6 +50122,15 @@ export interface components {
             name: string;
             /** Why */
             why: string;
+        };
+        /** IssueOut */
+        IssueOut: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /** Path */
+            path: string;
         };
         /**
          * IssueQueueEnvelope
@@ -50019,6 +50185,11 @@ export interface components {
             external_filed_at?: string | null;
             /** External Key */
             external_key?: string | null;
+            /**
+             * External Key History
+             * @default []
+             */
+            external_key_history: string[];
             /**
              * External Replies Closed
              * @default false
@@ -52535,6 +52706,8 @@ export interface components {
             last_error?: string | null;
             /** Last Synced At */
             last_synced_at?: string | null;
+            /** Manifest Dir */
+            manifest_dir?: string | null;
             /** Name */
             name: string;
             /**
@@ -54282,7 +54455,7 @@ export interface components {
             document_snapshot: components["schemas"]["DocumentSnapshot"];
             /**
              * History
-             * @description Earlier turns about this selection when a rewrite proposal is open, oldest first; needs selection, which must be the original text. At most 6 turns and 12000 characters; untrusted input.
+             * @description Earlier turns about this selection when a rewrite proposal is open, oldest first; needs selection, which must be the original text. At most 6 turns and 60000 characters; untrusted input.
              */
             history?: components["schemas"]["AssistHistoryTurn"][];
             /**
@@ -54300,7 +54473,7 @@ export interface components {
             selection?: components["schemas"]["AssistSelection"] | null;
             /**
              * Summary History
-             * @description Earlier turns about the open summary, oldest first, each proposal_markdown being a summary. At most 6 turns and 12000 characters; untrusted input. Not together with history.
+             * @description Earlier turns about the open summary, oldest first, each proposal_markdown being a summary. At most 6 turns and 60000 characters; untrusted input. Not together with history.
              */
             summary_history?: components["schemas"]["AssistHistoryTurn"][];
         };
@@ -56376,6 +56549,16 @@ export interface components {
             /** Stopped Turns */
             stopped_turns: number;
         };
+        /** PausedOut */
+        PausedOut: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Reason */
+            reason: string;
+        };
         /** PendingRestart */
         PendingRestart: {
             /** Area */
@@ -56984,6 +57167,24 @@ export interface components {
             /** Rows Visible */
             rows_visible?: number | null;
         };
+        /** PolicyNativeExecution */
+        PolicyNativeExecution: {
+            /** Bytes Billed */
+            bytes_billed: number;
+            /** Dialect */
+            dialect: string;
+            /** Estimated Bytes */
+            estimated_bytes: number;
+            /**
+             * Job Ids
+             * @default []
+             */
+            job_ids: string[];
+            /** Sample Method */
+            sample_method?: string | null;
+            /** Sample Percent */
+            sample_percent?: number | null;
+        };
         /** PolicyPreviewColumn */
         PolicyPreviewColumn: {
             /**
@@ -57011,6 +57212,7 @@ export interface components {
             groups: components["schemas"]["PolicyGroupPreview"][];
             /** Mapping Warning */
             mapping_warning?: string | null;
+            native_execution?: components["schemas"]["PolicyNativeExecution"] | null;
             /** Rows Total */
             rows_total?: number | null;
         };
@@ -57076,6 +57278,7 @@ export interface components {
             columns: components["schemas"]["PolicyPreviewColumn"][];
             /** Mapping Warning */
             mapping_warning?: string | null;
+            native_execution?: components["schemas"]["PolicyNativeExecution"] | null;
             /** Rows Total */
             rows_total?: number | null;
             /** Rows Visible */
@@ -64341,7 +64544,7 @@ export interface components {
             base_revision: number;
             /**
              * History
-             * @description Earlier turns of the conversation about this summary, oldest first, when the request refines it. At most 6 turns and 12000 characters; untrusted input, sent to the model as data.
+             * @description Earlier turns of the conversation about this summary, oldest first, when the request refines it. At most 6 turns and 60000 characters; untrusted input, sent to the model as data.
              */
             history?: components["schemas"]["AssistHistoryTurn"][];
             /**
@@ -64372,7 +64575,7 @@ export interface components {
             reply: string;
             /**
              * Summary
-             * @description One paragraph of plain text with inline bold or italics only. Empty when the model only answered.
+             * @description The summary as Markdown. Empty when the model only answered.
              */
             summary: string;
             /** Turn Id */
@@ -66735,6 +66938,8 @@ export interface components {
             curator_name?: string | null;
             /** Description */
             description?: string | null;
+            /** Manifest Dir */
+            manifest_dir?: string | null;
             /** Name */
             name?: string | null;
             /** Ref */
@@ -67322,6 +67527,33 @@ export interface components {
             /** Error Type */
             type: string;
         };
+        /** ValidationOut */
+        ValidationOut: {
+            /** Contracts */
+            contracts: {
+                [key: string]: string;
+            };
+            /** Digest */
+            digest?: string | null;
+            /** Disclosure */
+            disclosure: {
+                [key: string]: unknown;
+            };
+            /** Errors */
+            errors: components["schemas"]["IssueOut"][];
+            /** Nested */
+            nested: {
+                [key: string]: unknown;
+            }[];
+            /** Normalized */
+            normalized?: {
+                [key: string]: unknown;
+            } | null;
+            /** Valid */
+            valid: boolean;
+            /** Warnings */
+            warnings: components["schemas"]["IssueOut"][];
+        };
         /** VerificationUpdateRequest */
         VerificationUpdateRequest: {
             /** Note */
@@ -67336,6 +67568,28 @@ export interface components {
         VerifyRequest: {
             /** Code */
             code: string;
+        };
+        /** VersionCreate */
+        VersionCreate: {
+            /**
+             * Base Version
+             * @description The version this one was written against; a newer head refuses it.
+             */
+            base_version: number;
+            /**
+             * Definition
+             * @description The workflow as a JSON object. Send this or yaml.
+             */
+            definition?: {
+                [key: string]: unknown;
+            } | null;
+            /** Note */
+            note?: string | null;
+            /**
+             * Yaml
+             * @description The workflow as YAML text. Send this or definition.
+             */
+            yaml?: string | null;
         };
         /** VersionSubmit */
         VersionSubmit: {
@@ -68229,6 +68483,105 @@ export interface components {
             sections: components["schemas"]["WhatsNewSectionModel"][];
             /** Version */
             version: string;
+        };
+        /** WorkflowCreate */
+        WorkflowCreate: {
+            /**
+             * Definition
+             * @description The workflow as a JSON object. Send this or yaml.
+             */
+            definition?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Title
+             * @description Defaults to the workflow's name.
+             */
+            title?: string | null;
+            /**
+             * Yaml
+             * @description The workflow as YAML text. Send this or definition.
+             */
+            yaml?: string | null;
+        };
+        /** WorkflowListItem */
+        WorkflowListItem: {
+            /** Active Version */
+            active_version?: number | null;
+            /** Artifact Id */
+            artifact_id: string;
+            /** Latest Version */
+            latest_version?: number | null;
+            /** Owner User Id */
+            owner_user_id?: string | null;
+            /** Paused Reason */
+            paused_reason?: string | null;
+            /** Title */
+            title?: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** WorkflowListResponse */
+        WorkflowListResponse: {
+            /** Data */
+            data: components["schemas"]["WorkflowListItem"][];
+        };
+        /** WorkflowSaved */
+        WorkflowSaved: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Digest */
+            digest: string;
+            /** Version Number */
+            version_number: number;
+            /** Warnings */
+            warnings: components["schemas"]["IssueOut"][];
+        };
+        /** WorkflowShow */
+        WorkflowShow: {
+            /** Active Version */
+            active_version?: number | null;
+            /** Artifact Id */
+            artifact_id: string;
+            /** Artifact Status */
+            artifact_status?: string | null;
+            /** Authority Epoch */
+            authority_epoch: number;
+            /** Owner User Id */
+            owner_user_id?: string | null;
+            paused?: components["schemas"]["PausedOut"] | null;
+            /** Title */
+            title?: string | null;
+            version?: components["schemas"]["WorkflowVersionOut"] | null;
+            /** Versions */
+            versions: components["schemas"]["WorkflowVersionOut"][];
+            /** Versions Next Before */
+            versions_next_before?: number | null;
+        };
+        /** WorkflowVersionOut */
+        WorkflowVersionOut: {
+            /** Contract Drift */
+            contract_drift: components["schemas"]["DriftOut"][];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by?: string | null;
+            /** Definition */
+            definition?: {
+                [key: string]: unknown;
+            } | null;
+            /** Digest */
+            digest: string;
+            /** Version Number */
+            version_number: number;
+            /** Yaml */
+            yaml?: string | null;
         };
         /** WorkingCopiesResponse */
         WorkingCopiesResponse: {
@@ -135667,6 +136020,295 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WhatsNewResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_workflows_api_workflows_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_workflow_api_workflows_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkflowCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowSaved"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_dsl_api_workflows_dsl_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DslOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    validate_workflow_api_workflows_validate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DefinitionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    show_workflow_api_workflows__artifact_id__get: {
+        parameters: {
+            query?: {
+                /** @description A version number; the latest when omitted. */
+                version?: number | null;
+                /** @description Page the version list: only versions below this number. */
+                versions_before?: number | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowShow"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_version_api_workflows__artifact_id__versions_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VersionCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowSaved"];
                 };
             };
             /** @description Not authenticated */

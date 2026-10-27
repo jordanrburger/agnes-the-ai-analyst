@@ -1167,6 +1167,9 @@ POSTURE: dict[str, str] = {
     "POST /api/artifacts/{artifact_id}/actions/{action_id}/prepare": "artifact.action.prepare",
     "POST /api/artifacts/{artifact_id}/action-runs/{run_id}/confirm": "artifact.action.confirm",
     "POST /api/artifacts/{artifact_id}/action-runs/{run_id}/approval": "artifact.action.approval",
+    "POST /api/workflows": "workflow.create",
+    "POST /api/workflows/validate": "exempt:ui_support",
+    "POST /api/workflows/{artifact_id}/versions": "workflow.version.create",
     "POST /api/artifacts/{artifact_id}/decisions": "artifact.decision.create",
     "PATCH /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.decision.update",
     "DELETE /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.decision.delete",
@@ -1889,15 +1892,6 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.data_apps_proxy --
     "GET /api/data-apps-tls-check": "exempt:health",
     "GET /apps/{slug}": "exempt:ui_support",
-    # High-frequency asset-fetch catch-all — stays exempt on purpose, even
-    # though a subdomain-routed request lands on this SAME route template
-    # after `DataAppSubdomainMiddleware` rewrites the path. That middleware
-    # already writes its own windowed `data_app.access` row directly (Wave 2
-    # — Task 3, see app/data_apps_subdomain.py) BEFORE routing, independent
-    # of this map. Declaring "data_app.access" here instead would make the
-    # read-path fallback re-emit an UNWINDOWED row on every within-window
-    # repeat and on every direct (non-subdomain) `/apps/<slug>/...` hit,
-    # defeating the whole point of the TTL dedup.
     "GET /apps/{slug}/{path:path}": "exempt:noise",
     # -- app.api.data_packages --
     "GET /api/admin/data-packages": "exempt:ui_support",
@@ -2512,6 +2506,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/actions": "artifact.read",
     "GET /api/artifacts/{artifact_id}/action-runs/{run_id}": "artifact.action.read",
     "GET /api/artifacts/{artifact_id}/actions/{action_id}/previews/{preview_id}": "artifact.action.read",
+    "GET /api/workflows": "artifact.read",
+    "GET /api/workflows/dsl": "exempt:static",
+    "GET /api/workflows/{artifact_id}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/decisions": "artifact.read",
     "GET /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.read",
     # Turning a reader link's share id into the API id (same read gate).
@@ -2563,13 +2560,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/design-systems/{ref}": "exempt:ui_support",
     "GET /api/admin/design-systems/examples": "exempt:ui_support",
     # -- app.api.artifacts_reader (host) --------------------------------
-    # Spec §17 decides this whole surface: reader-host page views are
-    # `exempt:noise`, counted by statistics rather than by one audit row per
-    # anonymous view -- a published link is meant to be read by many people
-    # many times, and a row each would drown the trail that matters. That
-    # covers every representation of the document (the page, /raw, a specific
-    # version, the review frame, the Markdown export): they are all the same
-    # act of reading one link.
     "GET /_pub/p/{share_id}": "exempt:noise",
     "GET /_pub/p/{share_id}/raw": "exempt:noise",
     "GET /_pub/p/{share_id}/v/{number}": "exempt:noise",
@@ -3383,6 +3373,12 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_access_requests": "artifact.access_request.list",
     "artifact_access_request_decide": "artifact.access_request.decide",
     "artifact_actions": "artifact.read",
+    "workflow_dsl": "exempt:static",
+    "workflow_validate": "exempt:ui_support",
+    "workflow_list": "artifact.read",
+    "workflow_show": "artifact.read",
+    "workflow_create": "workflow.create",
+    "workflow_update": "workflow.version.create",
     "artifact_decisions": "artifact.read",
     "artifact_decision_add": "artifact.decision.create",
     "artifact_decision_update": "artifact.decision.update",

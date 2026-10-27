@@ -464,6 +464,7 @@ require_admin, require_resource_access and can_access over user_groups and resou
   - ← `apiIdentityApi` Users, groups and tokens API — Admin and resource gates [in-process]
   - ← `apiPolicies` Table access policies — Resolves the caller principal and grants [in-process]
   - ← `apiAgentAuthority` Agent authority and runs — Each granter's current grants and admin status [in-process]
+  - ← `apiWorkflows` Workflows API — Artifact level checks: Reader to show, Editor to save a version [in-process]
   - ← `apiArtifacts` Artifacts API — Owner and admin checks under the Reader, Commenter and Editor role model [in-process]
   - ← `apiContentSystems` Content systems — Checks a Store content system is visible to the viewer [in-process]
   - ← `apiLibraryModels` Library read models — Classifies the caller and checks grants [in-process]
@@ -1162,6 +1163,19 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
   - ← `spaArtifacts` Artifacts pages — Artifacts, design systems and content systems [HTTPS]
   - ← `spaPersonal` Personal pages — Personal artifact agent status, settings, digests and missed-change reports [HTTPS]
 
+##### Workflows API — `apiWorkflows`
+
+*Component · FastAPI*
+
+/api/workflows: the declarative workflow language (JSON Schema, bounded expressions, agent, call, human, nested-workflow and dedupe steps joined by do, switch, fork and for), its pure validator, the action contract registry (reviewed outside actions with destination fields, retry class and a schema fingerprint, checked for drift) and the workflow artifact kind: a validated definition and its digest are stored in the same transaction as the Artifact version through ArtifactsService, so saving a version never activates it. Owns the data model for activations, authority epochs, consents, deputies, runs, invocations, approvals, receipts, budget reservations and cross-run event keys. Behind the agent_workflows switch; Postgres-only.
+
+- Uses:
+  - → `apiArtifactsService` Artifacts service — Creates the workflow Artifact and its versions; the version row is written in the publish transaction [in-process]
+  - → `appState` App state — Workflow definitions, activations, runs, approvals and receipts [SQL]
+  - → `apiAccess` Access gates — Artifact level checks: Reader to show, Editor to save a version [in-process]
+- Used by:
+  - ← `apiArtifactsService` Artifacts service — Pauses a trashed workflow and refuses to delete or purge what an activation pins [in-process]
+
 ##### Artifacts reader host — `apiArtifactsReader`
 
 *Component · FastAPI*
@@ -1184,6 +1198,7 @@ The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /
 ArtifactsService, the single place artifact state changes (publish and build, versions, diff, Markdown export, comment anchors, decisions, links, reader-host secrets, read access for Ask Agnes) for the REST API, the reader host, the CLI and the MCP tools; plus design-system bundle validation. A rule enforced in a router instead of here drifts across those four surfaces.
 
 - Uses:
+  - → `apiWorkflows` Workflows API — Pauses a trashed workflow and refuses to delete or purge what an activation pins [in-process]
   - → `apiArtifactsBlobStore` Artifacts blob store — Writes and streams version blobs; presigns raw downloads [in-process]
   - → `apiContentSystems` Content systems — Resolves and pins a version's content system [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — Validates a version's queries.json at publish [in-process]
@@ -1197,6 +1212,7 @@ ArtifactsService, the single place artifact state changes (publish and build, ve
 - Used by:
   - ← `apiCollectionsApi` Collections and fact graph API — Publishes a Library .html or .md file as an artifact [in-process]
   - ← `apiArtifacts` Artifacts API — Publishes, versions, comments, decisions, watches and settings [in-process]
+  - ← `apiWorkflows` Workflows API — Creates the workflow Artifact and its versions; the version row is written in the publish transaction [in-process]
   - ← `apiArtifactsReader` Artifacts reader host — Audience, secrets and the design kit; renders a working-copy preview with the one Markdown render function that publishing uses, including the pinned design system's colours and bundled fonts [in-process]
   - ← `apiContentSystems` Content systems — Parses drafts with the artifact builder's Markdown parser [in-process]
   - ← `apiVoice` Voice calls — The agent reads artifacts during a call [in-process]
@@ -3046,6 +3062,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiAgentAuthority` Agent authority and runs — agent_scope, data packages, collections, grants, agent_runs and credentials [SQL]
   - ← `apiMcpSources` MCP sources — mcp_sources, tool_registry, tool grants and source status [SQL]
   - ← `apiMcpConnector` Universal MCP connector — mcp_sources, tool_registry and per-user OAuth tokens [SQL]
+  - ← `apiWorkflows` Workflows API — Workflow definitions, activations, runs, approvals and receipts [SQL]
   - ← `apiArtifacts` Artifacts API — Artifacts tables, and the editor assistant's per-day spend reservations [SQL]
   - ← `apiArtifactsReader` Artifacts reader host — Artifacts, comments, shares and reader sessions [SQL]
   - ← `apiArtifactsService` Artifacts service — Artifacts, versions, threads, decisions and links [SQL]
@@ -3454,7 +3471,7 @@ agnes agent (profiles, execution profile, triggers, memories, runs, schedules), 
 
 *Component · Python*
 
-agnes artifact (versions, access requests, decisions, watches), design-system, content-system and agnes app for hosted data apps. REST clients only; authorization stays on the server.
+agnes artifact (versions, access requests, decisions, watches), agnes workflow (dsl, validate, list, show, create, update), design-system, content-system and agnes app for hosted data apps. REST clients only; authorization stays on the server.
 
 - Uses:
   - → `apiArtifacts` Artifacts API — Artifacts, design systems and content systems [HTTPS]

@@ -241,6 +241,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="issue_reply_follow_up",
+        purpose="rollout",
+        issue=5629,
+        introduced="2026-10-26",
+        config_keys=("features", "issue_reply_follow_up"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A reply on an issue report whose support ticket was closed for good opens a follow-up "
+            "ticket: the reply is stored, the outbound sender asks the support intake to move the "
+            "report (op rebind) before delivering it, and the earlier key shows as 'follows <key>'. "
+            "Needs a support intake that answers op rebind. Off: such a report refuses replies with "
+            "409 replies_closed, as before."
+        ),
+    ),
+    Switch(
         name="knowledge_search_relevance_floor",
         purpose="rollout",
         issue=5272,
@@ -260,6 +280,31 @@ SWITCHES: tuple[Switch, ...] = (
             "metrics and plugins, and the combined search shows each hit's own score instead of "
             "a 0 to 1 rescale per source. Off: every candidate is returned, the weakest of each "
             "source reads 0.0 and the strongest 1.0."
+        ),
+    ),
+    Switch(
+        name="access_policy_native_preview",
+        purpose="rollout",
+        issue=5288,
+        introduced="2026-10-26",
+        config_keys=("access_policies", "native_preview_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Access-policy previews (POST /api/admin/registry/{id}/policy/preview, "
+            "preview-groups and preview-matrix; agnes admin table-policy preview) of a "
+            "query_mode='remote' BigQuery table run on BigQuery itself: the policy body as "
+            "a live read transpiles it, the persona's identity bound as query parameters, "
+            "row counts over the whole table, the before/after sample over one block-sampled "
+            "window, every job labelled like /api/query. Each call is dry-run first and "
+            "refused past access_policies.native_preview_max_bytes or "
+            "access_policies.native_preview_max_personas. Off: previews of such a table run on "
+            "the server's local DuckDB connection, which reads the table through the BigQuery "
+            "extension."
         ),
     ),
     Switch(
@@ -1008,6 +1053,24 @@ SWITCHES: tuple[Switch, ...] = (
             "backend is absent. Enable the profile and set AGNES_DATA_APPS_ENABLED together."
         ),
         description="Hosted user web apps (data apps). New feature — off by default.",
+    ),
+    Switch(
+        name="data_app_discuss_chat",
+        purpose="rollout",
+        issue=5669,
+        introduced="2026-10-26",
+        config_keys=("features", "data_app_discuss_chat_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            '"Discuss in Agnes" on a data app\'s detail page (the header menu item and '
+            "the matching data-app-discuss chat profile). Off by default: new agent "
+            "behavior on an existing managed surface, staged before every instance gets it."
+        ),
     ),
     Switch(
         name="data_apps_allow_same_origin",
@@ -1803,6 +1866,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="open_counts",
+        purpose="rollout",
+        issue=5398,
+        introduced="2026-10-26",
+        config_keys=("features", "open_counts"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Count opens of every artifact and hosted app, whatever its owner's tracking setting, and show "
+            "the counts (opens and distinct people) to everyone who can see the item: the artifacts list, "
+            "the apps list and the admin apps list. Names stay as today: the Access analytics readers and "
+            "the app Usage viewers list only opens recorded while the owner's tracking was on. Off: opens "
+            "are recorded only where the owner turned tracking on, and only managers see the counts. "
+            "Postgres only. Read on every open and every list."
+        ),
+    ),
+    Switch(
         name="activity_leaderboard",
         purpose="config",
         config_keys=("instance", "activity_leaderboard"),
@@ -2191,6 +2275,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_workflows",
+        purpose="rollout",
+        issue=5670,
+        introduced="2026-10-27",
+        config_keys=("features", "agent_workflows"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agentic workflows: processes written in a declarative language, stored as a workflow "
+            "Artifact, validated before they can run, with their API (/api/workflows*), `agnes workflow` "
+            "and the workflow_* MCP tools. Needs Artifacts and the Postgres app-state backend. Off by "
+            "default. Off: every workflow surface answers 404 and the MCP tools are hidden. "
+            "Read on every request."
+        ),
+    ),
+    Switch(
         name="desktop_app_download",
         purpose="rollout",
         introduced="2026-10-18",
@@ -2207,6 +2311,27 @@ SWITCHES: tuple[Switch, ...] = (
             "/api/desktop/macos/latest. Off by default. Off: the section is hidden and the API and "
             "the download answer 404. An image built without the app reports it unavailable. "
             "Read on every request."
+        ),
+    ),
+    Switch(
+        name="marketplace_manifest_dir",
+        purpose="rollout",
+        issue=5117,
+        introduced="2026-10-21",
+        config_keys=("features", "marketplace_manifest_dir"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Marketplace manifest folder: an admin-registered marketplace can name `manifest_dir`, a folder of "
+            "its repository whose `.claude-plugin/marketplace.json` Agnes reads instead of the one at the root. "
+            "Plugin sources in that manifest resolve from that folder, as Claude Code resolves them. "
+            "Off: the API refuses to set `manifest_dir`, a marketplace with a stored value serves none of its "
+            "plugins, and every sync reads the root manifest, which serves them again. Postgres only. "
+            "Read at every sync and every marketplace request."
         ),
     ),
     Switch(
@@ -2419,13 +2544,14 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Every signed-in person reads everyone's rows of `agnes_sessions` in the agnes-usage package (one row "
-            "per session: who, when it started and ended, active time, message and tool counts, main model and "
-            "tokens), except the sessions their owner marked private, on `agnes query`, the MCP `query` tool, "
-            "`/api/query`, its dry run and the table sample. `agnes_telemetry`, `agnes_turns`, `agnes_llm_calls`, "
-            "the audit log, issue reports, extraction and ingest runs and every transcript stay each person's own, "
-            "and chat agents, channels and service accounts keep their own scope. Who sees the table at all is "
-            "still the agnes-usage package grant. Off: a non-admin reads only their own sessions."
+            "Adds `agnes_sessions_everyone` to the agnes-usage package: every signed-in person reads everyone's "
+            "sessions there (one row per session: who, when it started and ended, active time, message and tool "
+            "counts, main model and tokens), except the sessions their owner marked private, on `agnes query`, the "
+            "MCP `query` tool, `/api/query`, its dry run, the table sample and the catalog. `agnes_sessions`, "
+            "`agnes_telemetry`, `agnes_turns`, `agnes_llm_calls`, the audit log, issue reports, extraction and "
+            "ingest runs and every transcript stay each person's own, and chat agents, channels and service "
+            "accounts do not get the table. Who sees it at all is still the agnes-usage package grant. "
+            "Off: the table is hidden and a query on it is refused."
         ),
     ),
     Switch(
@@ -2515,6 +2641,57 @@ SWITCHES: tuple[Switch, ...] = (
             "Off: the command is installed in the workspace folder only, as before; a user-level copy "
             "installed while it was on stays, since every CLI profile shares that directory. Advertised to the CLI as the `agnes-private-everywhere` token of the "
             "`X-Agnes-Accepts` header; the CLI applies it on its next `agnes update`."
+        ),
+    ),
+    Switch(
+        name="admin_pause_covers_reads",
+        purpose="rollout",
+        issue=5288,
+        introduced="2026-10-26",
+        config_keys=("features", "admin_pause_covers_reads"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Pausing admin mode also pauses the admin bypass of table access policies: an admin whose "
+            "elevation is paused (the `agnes_elevation` cookie, or the `paused` instance default for a "
+            "browser session) is filtered by every policy like an analyst, the same way a `surface='stack'` "
+            "token already is, on `/api/query` and its dry run, `/api/v2/sample`, `/api/v2/scan`, "
+            "`/api/v2/schema`, snapshots, the catalog preview and `GET /api/me/effective-access`; the "
+            "same person also loses the full-surface admin reading of the usage tables, hidden data "
+            "packages and other people's collections for that request, sees only the tables and "
+            "marketplace plugins their groups reach, and holds decision rights only through their groups "
+            "(every read path asks the one `admin_reach` decision). Bearer requests without a cookie "
+            "and background jobs stay elevated. Admin pages, curation, the pause toggle and the admin "
+            "policy preview endpoints do not follow the pause. Off: every path follows Admin "
+            "membership and the credential surface alone. Read on every request."
+        ),
+    ),
+    Switch(
+        name="access_policy_remote_surfaces",
+        purpose="rollout",
+        issue=5288,
+        introduced="2026-10-26",
+        config_keys=("features", "access_policy_remote_surfaces"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Access policies on the quick-preview surfaces of a live (`query_mode='remote'`) table: the catalog's "
+            "Preview data (`GET /api/v2/sample/{table}`) and `agnes snapshot create <table> --select/--where` "
+            "(`POST /api/v2/scan`) read a policied BigQuery or Databricks table through the same policied "
+            "execution `POST /api/query` and `--from-query` use (the policy transpiled and bound as query "
+            "parameters, cost labels, quota, `row_scope`); a policied Snowflake or Keboola table previews "
+            "through its server view with the policy applied; and `POST /api/v2/scan/estimate` prices a "
+            "`from_query` statement instead of the whole table. Off: a non-admin's preview or snapshot of a "
+            "policied live table is refused (`500 policy_error`, or `400 policy_unsupported_on_scan_engine` on "
+            "Databricks) and the estimate ignores `from_query`, as before. Live, read on every request."
         ),
     ),
 )

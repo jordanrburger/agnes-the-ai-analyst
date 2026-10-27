@@ -1,0 +1,42 @@
+workflow: linear-watch
+version: 3
+owner: owner@example.com
+goal: "Every real problem raised in Support Desk comments reaches #support-alerts within 3 hours, once"
+trigger: {schedule: "every 3h"}
+bindings:
+  reviewer: {agent: linear-reviewer}
+  channel: {slack_channel: "#support-alerts"}
+  project: {linear_project: "Support Desk"}
+do:
+  - read:
+      agent: $bindings.reviewer
+      tools: [linear.read_comments]
+      input: {project: $bindings.project, since: $run.previous_success}
+      output_schema: {comments: [{id: string, author: string, text: string}]}
+  - assess:
+      agent: $bindings.reviewer
+      task: "Judge whether these comments raise a problem. Quote the comment."
+      input: {comments: $read.output.comments}
+      output_schema: {problem: bool, severity: [low, medium, high], quotes: [string], comment_ids: [string]}
+      sandbox: {network: none}
+      budget: {tokens: 40000, minutes: 5}
+      checks:
+        - validate: "every quote appears in $read.output"
+  - dedupe: {by: $assess.output.comment_ids, scope: workflow}
+  - route:
+      switch:
+        - when: $assess.output.problem
+          do:
+            - notify:
+                action: slack.post_message
+                input: {channel: $bindings.channel, text: $assess.output}
+                approval: none
+                dedupe_by: $assess.output.comment_ids
+        - default: end
+tests:
+  - name: blocking comment posts once
+    given: {read: fixtures/blocking.json, assess: recorded/blocking.json}
+    expect: {notify: would_send_once}
+  - name: ordinary comment stays quiet
+    given: {read: fixtures/ordinary.json, assess: recorded/ordinary.json}
+    expect: {notify: skipped}
