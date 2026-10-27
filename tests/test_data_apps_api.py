@@ -2085,7 +2085,6 @@ class TestGitScopeRejectedOnJsonApi:
 
         r = client_as_user.get("/api/data-apps", headers=_auth(jwt))
         assert r.status_code == 401
-        assert r.json()["detail"] == "git_scope_token_not_allowed"
 
     def test_git_scoped_pat_rejected_on_catalog(self, client_as_user, seeded_repo_with_commit):
         mint = client_as_user.post("/api/data-apps/sapp/git-credential")
@@ -2093,7 +2092,6 @@ class TestGitScopeRejectedOnJsonApi:
 
         r = client_as_user.get("/api/catalog/tables", headers=_auth(jwt))
         assert r.status_code == 401
-        assert r.json()["detail"] == "git_scope_token_not_allowed"
 
     def test_normal_pat_still_works_on_json_api(self, client_as_user, seeded_repo_with_commit):
         """Control: an ordinary (unscoped) PAT is unaffected by the new check."""

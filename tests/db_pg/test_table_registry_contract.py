@@ -102,6 +102,16 @@ class TestListNameIndex:
         assert {row_id for row_id, _ in index} == {r["id"] for r in repos["registry"].list_all()}
 
 
+class TestGetMany:
+    def test_returns_only_the_requested_rows(self, repos):
+        _seed(repos, "t-a", "alpha", source_type="keboola")
+        _seed(repos, "t-b", "beta", source_type="collection")
+        _seed(repos, "t-c", "gamma", source_type="bigquery")
+        rows = repos["registry"].get_many(["t-b", "t-a", "t-missing"])
+        assert [(r["id"], r["source_type"]) for r in rows] == [("t-a", "keboola"), ("t-b", "collection")]
+        assert repos["registry"].get_many([]) == []
+
+
 class TestCountNonInternal:
     def test_empty_registry_is_zero(self, repos):
         assert repos["registry"].count_non_internal() == 0

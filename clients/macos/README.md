@@ -1025,10 +1025,13 @@ missing or does not match. A feature-branch image, a local `docker build` and an
   installed, if any other retained distribution requires one, or if a retained
   requirement is not installed.
   `resolved_per_platform` in the pin file lists the packages whose locked
-  version has no wheel for that platform and are resolved again for it:
-  `cryptography` 50 publishes no Intel macOS wheel, so the Intel tree gets the
-  newest release that has one (48.x at the time of writing). An empty list is
-  the goal; a package missing a wheel that is not listed fails the build.
+  version is not the right one for that platform and are resolved again for
+  it, wheel-only: `cryptography` 49 and later publish no Intel macOS wheel, so
+  the Intel tree gets the newest release that has one (48.x at the time of
+  writing). The lock caps `cryptography` below 49 on Intel Macs, and uv locks
+  that cap for every macOS machine, so the Apple Silicon tree resolves it again
+  too and gets the newest arm64 wheel. An empty list is the goal; a package
+  missing a wheel that is not listed fails the build.
 - `arm64/` and `x86_64/` are complete interpreter trees, byte-compiled with
   `--invalidation-mode unchecked-hash`, each with an `agnes-app-bundle.json`
   marker (`app_version`, `build_id`, `arch`, `edition: "app"`) that the CLI reads
@@ -1061,9 +1064,12 @@ missing or does not match. A feature-branch image, a local `docker build` and an
   `describe` answer `command_unavailable_in_app`. It then runs the launcher as
   each absent architecture and requires the wrong-architecture explanation, and
   proves nothing inside the bundle changed and the signature still verifies.
-  `macos-desktop.yml` runs the whole packaging on every change under
-  `clients/macos/` and to `pyproject.toml` or `uv.lock`, so a dependency that
-  loses a macOS wheel is found on the pull request.
+  `macos-desktop.yml` runs the whole packaging on a pull request that changes
+  `clients/macos/`, `clients/shared/`, the desktop fixtures or
+  `scripts/ci/stamp_build_version.py`, or that carries the `macos` label, and
+  every night. A dependency that loses a macOS wheel is therefore found by the
+  nightly run or by the app build of the next push to `main`, not on the pull
+  request; label a dependency pull request `macos` to check it before merging.
 
 Size, measured on a packaging run: the Apple Silicon zip is about 102 MB (278 MB
 unpacked), the Intel zip about 103 MB (281 MB unpacked) and the light zip about

@@ -93,7 +93,7 @@ class TestTheRecognisedCasesStillReadAsProse:
         assert "trying again usually works" in copy
 
     def test_a_spent_budget_names_the_remedy(self):
-        assert "An admin can raise it." in _copy("budget_exhausted", "")
+        assert "The agent's owner can raise the monthly token cap" in _copy("budget_exhausted", "")
 
 
 class TestEachLimitGetsItsOwnSentence:
@@ -123,7 +123,10 @@ class TestEachLimitGetsItsOwnSentence:
 
     def test_the_agent_monthly_budget_keeps_its_sentence(self):
         for kind, msg in (("budget_exhausted", ""), ("", "budget_exhausted"), ("error", "429 budget_exhausted")):
-            assert _copy(msg, kind) == "This agent has used its budget for the month. An admin can raise it."
+            assert _copy(msg, kind) == (
+                "This agent has used up its monthly token budget, so it cannot answer until the next month. "
+                "The agent's owner can raise the monthly token cap in the agent's boundaries settings."
+            )
 
     def test_an_upstream_429_is_the_providers_rate_limit_not_a_budget(self):
         for kind, msg in (

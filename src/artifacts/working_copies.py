@@ -7,8 +7,8 @@ from collections.abc import Callable, Iterator
 from datetime import datetime
 from typing import Any
 
-from src.artifacts import ids
-from src.artifacts.builder import slides_mode
+from src.artifacts import covers, ids
+from src.artifacts.builder import derived_markdown_title, slides_mode
 from src.artifacts.editor_editability import REASON_SIZE, editor_editability
 from src.artifacts.errors import (
     ArtifactError,
@@ -393,6 +393,7 @@ class WorkingCopies:
         revision: int,
         summary: Any = OMITTED,
         keywords: Any = OMITTED,
+        snapshot_cover: Any = None,
     ) -> dict:
         self.require_enabled()
         row = self.readable(user, user_id, working_copy_id)
@@ -414,8 +415,13 @@ class WorkingCopies:
             if not row["markdown"].strip():
                 raise InvalidContent("the document is empty", hint="write something before publishing")
             self._check_size(row["markdown"])
+            snapshot, rejected = covers.normalize_snapshot(snapshot_cover)
+            if rejected:
+                log.warning(
+                    "working copy %s revision %s: snapshot cover discarded (%s)", working_copy_id, revision, rejected
+                )
             try:
-                version = self._publish_row(user, user_id, row, token, summary, keywords)
+                version = self._publish_row(user, user_id, row, token, summary, keywords, snapshot)
             except ArtifactError:
                 prior = self.artifact_repo.find_version_by_publish_token(token)
                 if prior is not None:
@@ -443,7 +449,16 @@ class WorkingCopies:
         )
         return self.readable(user, user_id, row["id"])
 
-    def _publish_row(self, user: Any, user_id: str, row: dict, token: str, summary: Any, keywords: Any) -> dict:
+    def _publish_row(
+        self,
+        user: Any,
+        user_id: str,
+        row: dict,
+        token: str,
+        summary: Any,
+        keywords: Any,
+        snapshot: covers.NormalizedCover | None = None,
+    ) -> dict:
         markdown = row["markdown"]
         actor = {"id": user_id, "agent_id": None}
         if row["artifact_id"] is None:
@@ -460,6 +475,7 @@ class WorkingCopies:
                 summary=None if summary is OMITTED else summary,
                 keywords=None if keywords is OMITTED else keywords,
                 publish_token=token,
+                snapshot_cover=snapshot,
             )
             version = self.artifact_repo.find_version_by_publish_token(token)
             if version is None:
@@ -478,7 +494,7 @@ class WorkingCopies:
         stored_base = self.artifacts.read_source(artifact["id"], int(base_number))
         was_slides = slides_mode(stored_base[1] if stored_base else "")
         use_summary = base.get("summary") if summary is OMITTED else summary
-        use_keywords = base.get("keywords") if keywords is OMITTED else keywords
+        use_keywords = None if keywords is OMITTED else keywords
         title = row["title"].strip()
         try:
             written = self.artifacts.submit_version(
@@ -487,12 +503,13 @@ class WorkingCopies:
                 content={"markdown": markdown},
                 note=None,
                 base_version=int(base_number),
-                title=title if title and title != artifact["title"] else None,
+                title=page_title(markdown, title, artifact["title"]),
                 design_system_ref=None,
                 summary=use_summary,
                 keywords=use_keywords,
                 require_head=True,
                 publish_token=token,
+                snapshot_cover=snapshot,
             )
         except BaseNotHead:
             if self._reserved_ahead(artifact["id"]):
@@ -596,6 +613,15 @@ class WorkingCopies:
         return row
 
 
+def page_title(markdown: str, title: str, artifact_title: str | None) -> str | None:
+    title = (title or "").strip()
+    if not title:
+        return None
+    if title != artifact_title or derived_markdown_title(markdown) is None:
+        return title
+    return None
+
+
 def working_copies() -> WorkingCopies:
     from app.instance_config import artifacts_config
     from src.artifacts.service import service
@@ -604,4 +630,4 @@ def working_copies() -> WorkingCopies:
     return WorkingCopies(artifact_working_copies_repo(), service, artifacts_repo(), artifacts_config())
 
 
-__all__ = ["OMITTED", "WorkingCopies", "mode_of", "publish_token", "switch_on", "working_copies"]
+__all__ = ["OMITTED", "page_title", "WorkingCopies", "mode_of", "publish_token", "switch_on", "working_copies"]

@@ -35,7 +35,7 @@ def conn(tmp_path, monkeypatch):
     db_path = tmp_path / "system.duckdb"
     c = duckdb.connect(str(db_path))
     c.execute(_SYSTEM_SCHEMA)
-    monkeypatch.setattr("src.repositories.get_system_db", lambda: c)
+    monkeypatch.setattr("src.repositories.get_system_db", lambda: c.cursor())
     yield c
     c.close()
 
@@ -295,6 +295,14 @@ class TestBuildActivityStrip:
         assert strip["distinct_resources"] == 2
 
 
+def _join_leaderboard_refresh() -> None:
+    import threading
+
+    for thread in threading.enumerate():
+        if thread.name == "leaderboard-refresh":
+            thread.join(timeout=30)
+
+
 class TestBuildActivityLeaderboard:
     def test_empty_state_when_no_one_has_a_session_in_the_window(self, conn, monkeypatch):
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
@@ -337,6 +345,50 @@ class TestBuildActivityLeaderboard:
         mine = next(r for r in result["rows"] if r["user_id"] == "u3")
         assert (mine["tokens"], mine["prompts"], mine["active_days"]) == (100, 0, 1)
 
+    def test_the_rows_are_shared_until_a_refresh_for_the_next_day_replaces_them(self, conn, monkeypatch):
+        from app.services import usage_stats
+
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        now = datetime.now(UTC)
+        for uid in ("u1", "u2"):
+            _seed_user(conn, uid, f"{uid}@example.com", uid.upper())
+        _seed_session(conn, session_file="u1.jsonl", username="u1@example.com", user_id="u1", started_at=now)
+        assert [r["user_id"] for r in act.build_activity_leaderboard("u1", 30)["rows"]] == ["u1"]
+
+        _seed_session(conn, session_file="u2.jsonl", username="u2@example.com", user_id="u2", started_at=now)
+        assert [r["user_id"] for r in act.build_activity_leaderboard("u2", 30)["rows"]] == ["u1"]
+
+        class _Tomorrow(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now + timedelta(days=1)
+
+        monkeypatch.setattr(usage_stats, "datetime", _Tomorrow)
+        assert [r["user_id"] for r in act.build_activity_leaderboard("u2", 30)["rows"]] == ["u1"]
+        _join_leaderboard_refresh()
+        assert {r["user_id"] for r in act.build_activity_leaderboard("u2", 30)["rows"]} == {"u1", "u2"}
+
+    def test_stale_rows_are_served_while_one_refresh_recomputes_them(self, conn, monkeypatch):
+        import json
+
+        from app.coordination import coordination
+
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        now = datetime.now(UTC)
+        for uid in ("u1", "u2"):
+            _seed_user(conn, uid, f"{uid}@example.com", uid.upper())
+        _seed_session(conn, session_file="u1.jsonl", username="u1@example.com", user_id="u1", started_at=now)
+        assert [r["user_id"] for r in act.build_activity_leaderboard("u1", 30)["rows"]] == ["u1"]
+
+        _seed_session(conn, session_file="u2.jsonl", username="u2@example.com", user_id="u2", started_at=now)
+        key = act._leaderboard_rows_key(30)
+        entry = json.loads(coordination().kv_get(key))
+        coordination().kv_set(key, json.dumps({**entry, "computed_at": 0}), ttl_s=60)
+
+        assert [r["user_id"] for r in act.build_activity_leaderboard("u2", 30)["rows"]] == ["u1"]
+        _join_leaderboard_refresh()
+        assert {r["user_id"] for r in act.build_activity_leaderboard("u2", 30)["rows"]} == {"u1", "u2"}
+
     def test_top_count_reports_tied_places_past_ten(self, conn, monkeypatch):
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
         day = datetime.now(UTC)
@@ -349,7 +401,6 @@ class TestBuildActivityLeaderboard:
 
     def test_caller_appears_even_when_outside_the_top_ten(self, conn, monkeypatch):
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
-        now = datetime.now(UTC)
         for i in range(11):
             uid = f"u{i}"
             _seed_user(conn, uid, f"{uid}@example.com", uid.upper())
@@ -382,30 +433,167 @@ class TestBuildActivityLeaderboard:
         assert row["display_name"] == "nomeaname"
         assert "@" not in row["display_name"]
 
-    def test_team_rollup_covers_named_groups_and_a_no_team_bucket(self, conn, monkeypatch):
+    def test_teams_under_five_members_are_pooled_into_other(self, conn, monkeypatch):
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
-        _seed_user(conn, "u1", "u1@example.com", "U1")
-        _seed_user(conn, "u2", "u2@example.com", "U2")  # in the team, inactive
-        _seed_user(conn, "u3", "u3@example.com", "U3")  # no team
-        _seed_group(conn, "g1", "Data Team")
         _seed_group(conn, "gsys", "Admin", is_system=True)
-        _seed_membership(conn, "u1", "g1")
-        _seed_membership(conn, "u2", "g1")
-        _seed_session(
-            conn, session_file="u1.jsonl", username="u1@example.com", user_id="u1", started_at=datetime.now(UTC)
-        )
-        _seed_session(
-            conn, session_file="u3.jsonl", username="u3@example.com", user_id="u3", started_at=datetime.now(UTC)
-        )
+        for team, size, tokens in (("Data", 5, 100), ("Sales", 3, 30), ("Ops", 4, 40)):
+            _seed_group(conn, team, team)
+            for i in range(size):
+                uid = f"{team}{i}"
+                _seed_user(conn, uid, f"{uid}@example.com", uid)
+                _seed_membership(conn, uid, team)
+            _seed_session(
+                conn,
+                session_file=f"{team}.jsonl",
+                username=f"{team}0@example.com",
+                user_id=f"{team}0",
+                started_at=datetime.now(UTC),
+                input_tokens=tokens,
+            )
 
-        result = act.build_activity_leaderboard("u1", 30)
-        teams = {t["name"]: t for t in result["teams"]}
-        assert "Admin" not in teams  # system groups are excluded
-        assert teams["Data Team"]["members"] == 2
-        assert teams["Data Team"]["active_members"] == 1  # u2 never showed up
-        assert teams["Data Team"]["participation_pct"] == 50
-        assert teams["No team"]["members"] == 1
-        assert teams["No team"]["active_members"] == 1
+        teams = {t["name"]: t for t in act.build_activity_leaderboard("Data0", 30)["teams"]}
+        assert set(teams) == {"Data", act.OTHER_TEAM}
+        assert (teams["Data"]["members"], teams["Data"]["active_members"], teams["Data"]["tokens"]) == (5, 1, 100)
+        other = teams[act.OTHER_TEAM]
+        assert (other["members"], other["active_members"], other["tokens"], other["participation_pct"]) == (
+            7,
+            2,
+            70,
+            29,
+        )
+        assert act._pooled_small_teams([("Pair", ["p1", "p2"])]) == []
+
+    def test_other_leaves_out_people_a_shown_team_already_counts(self):
+        data = ["a", "b", "c", "d", "e"]
+        teams = [("Data", data), ("Pilot", ["a", "b", "c", "d"]), ("Solo", ["f"])]
+        assert act._pooled_small_teams(teams) == [("Data", data)]
+        teams.append(("Ops", ["g", "h", "i", "j"]))
+        assert act._pooled_small_teams(teams) == [("Data", data), (act.OTHER_TEAM, ["f", "g", "h", "i", "j"])]
+
+
+def _seed_skill_event(conn, n, skill, source, ref_id, user_id, occurred_at, username=None):
+    conn.execute(
+        "INSERT INTO usage_events (id, session_id, session_file, username, event_type, skill_name, source, ref_id,"
+        " occurred_at, processor_version, user_id) VALUES (?, 's', 's.jsonl', ?, 'tool_use', ?, ?, ?, ?, 2, ?)",
+        [f"e{n}", username or user_id, skill, source, ref_id, occurred_at, user_id],
+    )
+
+
+def _skills_switch(monkeypatch, on: bool) -> None:
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: on if name == "activity_skills" else real(name))
+
+
+class TestBuildActivitySkills:
+    def test_switch_off_returns_none(self, conn, monkeypatch):
+        monkeypatch.delenv("AGNES_ACTIVITY_LEADERBOARD", raising=False)
+        _skills_switch(monkeypatch, True)
+        assert act.build_activity_skills(30) is None
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        _skills_switch(monkeypatch, False)
+        assert act.build_activity_skills(30) is None
+
+    def test_only_skills_three_people_used_are_listed(self, conn, monkeypatch):
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        _skills_switch(monkeypatch, True)
+        now = datetime.now(UTC).replace(tzinfo=None)
+        people = {
+            "solo-watch": [("u1", None)] * 5,
+            "pair-poll": [("u1", None), ("u2", None), ("u2", None)],
+            "legacy-pair": [("u1", None), (None, "u1@example.com"), ("u2", None)],
+            "shared-plan": [("u1", None), ("u2", None), ("u3", None)],
+        }
+        events = [(skill, uid, name) for skill, ids in people.items() for uid, name in ids]
+        for n, (skill, uid, name) in enumerate(events):
+            _seed_skill_event(conn, n, skill, "builtin", None, uid, now, username=name)
+
+        result = act.build_activity_skills(30)
+
+        assert [(r["skill"], r["users"]) for r in result["top_skills"]] == [("shared-plan", 3)]
+
+    def test_authors_come_from_the_store_or_the_marketplace_and_unknown_otherwise(self, conn, monkeypatch):
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        _skills_switch(monkeypatch, True)
+        monkeypatch.setattr(act, "_SKILLS_MIN_USERS", 1)
+        now = datetime.now(UTC).replace(tzinfo=None)
+        old = now - timedelta(days=60)
+        _seed_user(conn, "u1", "alice@example.com", "Alice")
+        _seed_user(conn, "u2", "bob@example.com", "Bob")
+        for mid, name in (("mk", "Team Market"), ("mk2", "Other Market")):
+            conn.execute(
+                "INSERT INTO marketplace_registry (id, name, url, registered_at) VALUES (?, ?, 'https://x', ?)",
+                [mid, name, old],
+            )
+        for mid, plugin, author, created in (
+            ("mk", "grpn", None, old),
+            ("mk", "shared", "Dana", old),
+            ("mk2", "shared", "Eve", old),
+            ("mk", "fresh", "Carol", now - timedelta(days=1)),
+        ):
+            conn.execute(
+                "INSERT INTO marketplace_plugins (marketplace_id, name, author_name, created_at) VALUES (?, ?, ?, ?)",
+                [mid, plugin, author, created],
+            )
+        history = (
+            f'[{{"n": 1, "created_at": "{(now - timedelta(days=2)).isoformat()}", "created_by": "u1"}},'
+            f' {{"n": 2, "created_at": "{(now - timedelta(days=1)).isoformat()}", "created_by": "u2"}},'
+            f' {{"n": 3, "created_at": "{(now - timedelta(hours=6)).isoformat()}", "created_by": "u2",'
+            f' "submission_id": "sub-rejected"}}]'
+        )
+        conn.execute(
+            "INSERT INTO store_submissions (id, entity_id, submitter_id, type, name, status, created_at, updated_at)"
+            " VALUES ('sub-rejected', 'e1', 'u2', 'skill', 'xlsx', 'blocked_llm', ?, ?)",
+            [now, now],
+        )
+        conn.execute(
+            "INSERT INTO store_entities (id, owner_user_id, owner_username, type, name, version, visibility_status,"
+            " title, synthetic_name, created_at, updated_at)"
+            " VALUES ('e3', 'u2', 'bob', 'skill', 'old__archived__1700000000', 'h1', 'archived', 'Old',"
+            " 'old__archived__1700000000-by-bob', ?, ?)",
+            [old, old],
+        )
+        conn.execute(
+            "INSERT INTO store_entities (id, owner_user_id, owner_username, type, name, version, visibility_status,"
+            " version_no, version_history, title, synthetic_name, created_at, updated_at)"
+            " VALUES ('e1', 'u1', 'alice', 'skill', 'xlsx', 'h2', 'approved', 2, ?, 'Xlsx', 'xlsx-by-alice', ?, ?)",
+            [history, now - timedelta(days=2), now - timedelta(days=1)],
+        )
+        conn.execute(
+            "INSERT INTO store_entities (id, owner_user_id, owner_username, type, name, version, visibility_status,"
+            " title, synthetic_name, created_at, updated_at)"
+            " VALUES ('e2', 'u2', 'bob', 'skill', 'secret', 'h1', 'hidden', 'Secret', 'secret-by-bob', ?, ?)",
+            [now, now],
+        )
+        events = [
+            ("grpn:design", "curated", "grpn", "u1", now),
+            ("grpn:design", "curated", "grpn", "u2", now),
+            ("grpn:design", "builtin", None, "u2", now),
+            ("grpn:design", "curated", "grpn", "u1", now - timedelta(days=40)),
+            ("flea:xlsx-by-alice", "flea", None, "u2", now),
+            ("flea:old-by-bob", "flea", None, "u1", now),
+            ("shared:x", "curated", "shared", "u1", now),
+            ("mystery", "builtin", None, "u1", now),
+        ]
+        for n, event in enumerate(events):
+            _seed_skill_event(conn, n, *event)
+
+        result = act.build_activity_skills(30)
+
+        assert result["state"] == "ready"
+        skills = {r["skill"]: (r["author"], r["invocations"], r["users"]) for r in result["top_skills"]}
+        assert skills == {
+            "grpn:design": ("Team Market", 3, 2),
+            "flea:xlsx-by-alice": ("Alice", 1, 1),
+            "flea:old-by-bob": ("Bob", 1, 1),
+            "shared:x": ("Unknown", 1, 1),
+            "mystery": ("Unknown", 1, 1),
+        }
+        contributors = {r["author"]: (r["new"], r["updates"]) for r in result["contributors"]}
+        assert contributors == {"Alice": (1, 0), "Bob": (0, 1)}
+        assert sum(w["new"] for w in result["weeks"]) == 1
+        assert sum(w["updates"] for w in result["weeks"]) == 1
 
 
 # ---------------------------------------------------------------------------

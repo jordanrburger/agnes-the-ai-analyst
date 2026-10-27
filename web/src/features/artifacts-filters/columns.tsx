@@ -12,7 +12,14 @@ import {
   Users,
 } from '@keboola/design/icons'
 import { useState, type MouseEvent, type ReactNode } from 'react'
-import { formatExact, formatTimestamp, KindTile, StatusMark, type Column } from '../../patterns'
+import {
+  formatExact,
+  formatTimestamp,
+  KindTile,
+  StatusMark,
+  TagChip,
+  type Column,
+} from '../../patterns'
 import { readableName } from '../library/ask'
 import { useLookNext } from '../../patterns/look'
 import { STATUS_WORDS } from '../../patterns/statusWords'
@@ -38,6 +45,8 @@ const ICON = 14
 export interface RowContext {
   me: string | null
   activeTags?: readonly string[]
+  activeTopics?: readonly string[]
+  onTopic?: (topic: string) => void
   show?: (property: Property) => boolean
   watchPendingId?: string | null
   checked: ReadonlySet<string>
@@ -49,6 +58,9 @@ export interface RowContext {
   onTrash: (row: ArtifactRowData) => void
   onRestore: (row: ArtifactRowData) => void
   onShareApp?: (row: ArtifactRowData) => void
+  canWebEdit?: (row: ArtifactRowData) => boolean
+  onWebEdit?: (row: ArtifactRowData) => void
+  modifierOpen?: boolean
   look?: boolean
   kinds?: boolean
   unpublished?: ReadonlySet<string>
@@ -66,8 +78,36 @@ export function toggleCheck(row: ArtifactRowData, ctx: RowContext) {
   ctx.onCheck(row, !ctx.checked.has(row.id))
 }
 
+type ModifierTarget = 'edit' | 'settings' | null
+
+export function modifierTarget(
+  row: ArtifactRowData,
+  ctx: RowContext,
+  event: Pick<MouseEvent, 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey' | 'button'>,
+): ModifierTarget {
+  if (!ctx.modifierOpen || event.button !== 0 || event.ctrlKey || event.metaKey) return null
+  if (event.altKey && !event.shiftKey) return 'settings'
+  if (event.shiftKey && !event.altKey && ctx.canWebEdit?.(row) === true) return 'edit'
+  return null
+}
+
+export function openByModifier(
+  row: ArtifactRowData,
+  ctx: RowContext,
+  event: MouseEvent<HTMLElement>,
+): boolean {
+  const target = modifierTarget(row, ctx, event)
+  if (!target) return false
+  if (window.getSelection()?.isCollapsed === false) return false
+  event.preventDefault()
+  if (target === 'edit') ctx.onWebEdit?.(row)
+  else window.location.assign(ctx.detailsHref(row))
+  return true
+}
+
 function toggleWhileSelecting(row: ArtifactRowData, ctx: RowContext) {
   return (event: MouseEvent<HTMLAnchorElement>) => {
+    if (openByModifier(row, ctx, event)) return
     if (ctx.checked.size === 0 || !isPlainClick(event)) return
     event.preventDefault()
     toggleCheck(row, ctx)
@@ -121,6 +161,13 @@ export function rowFlags(
         New
       </Badge>,
     )
+  const verifiable = row.verifiable_numbers ?? 0
+  if (verifiable > 0)
+    flags.push(
+      <Badge key="report" color="gray-inverse">
+        {`Report · ${verifiable} verifiable ${verifiable === 1 ? 'number' : 'numbers'}`}
+      </Badge>,
+    )
   if (row.data_mode && row.data_mode !== 'none')
     flags.push(
       <IconFlag key="live" tooltip="Live data">
@@ -162,23 +209,45 @@ export function rowFlags(
   return flags
 }
 
-export function rowTags(row: ArtifactRowData, active: readonly string[] = []): ReactNode[] {
-  const all = row.my_tags ?? []
+export function rowTags(
+  row: ArtifactRowData,
+  active: readonly string[] = [],
+  source: 'mine' | 'public' = 'mine',
+  onPick?: (tag: string) => void,
+): ReactNode[] {
+  const all = (source === 'public' ? row.all_topics : row.my_tags) ?? []
   const tags = [...all.filter((t) => active.includes(t)), ...all.filter((t) => !active.includes(t))]
-  const out: ReactNode[] = tags.slice(0, 2).map((tag) => (
-    <Badge
-      key={`tag:${tag}`}
-      variant="tag"
-      color={active.includes(tag) ? 'blue-inverse' : 'gray-inverse'}
-    >
-      {tag}
-    </Badge>
-  ))
+  const out: ReactNode[] = tags.slice(0, 2).map((tag) => {
+    const isActive = active.includes(tag)
+    if (source === 'public')
+      return (
+        <TagChip
+          key={`${source}:${tag}`}
+          active={isActive}
+          onSelect={onPick ? () => onPick(tag) : undefined}
+          selectLabel={isActive ? `Remove tag filter ${tag}` : `Filter by tag ${tag}`}
+        >
+          {tag}
+        </TagChip>
+      )
+    return (
+      <Badge
+        key={`${source}:${tag}`}
+        variant="tag"
+        color={isActive ? 'blue-inverse' : 'gray-inverse'}
+        title="My label: only you see it"
+      >
+        <Lock aria-hidden size={10} style={{ marginRight: 3 }} />
+        {tag}
+      </Badge>
+    )
+  })
   if (tags.length > 2)
     out.push(
       <span
-        key="tags-more"
+        key={`${source}-more`}
         className="tw:text-xs"
+        data-row-activate-ignore
         style={{ color: T.textMuted }}
         title={tags.slice(2).join(', ')}
       >
@@ -254,6 +323,7 @@ function TitleLine({
     : {
         href: ctx.detailsHref(row),
         onClick: (event: MouseEvent<HTMLAnchorElement>) => {
+          if (openByModifier(row, ctx, event)) return
           if (!isPlainClick(event)) return
           if (ctx.checked.size > 0) {
             event.preventDefault()
@@ -268,7 +338,7 @@ function TitleLine({
         {...link}
         data-row-title={row.id}
         data-card-title=""
-        className={`${wrap ? 'tw:line-clamp-2' : ctx.look ? 'tw:max-w-full tw:shrink tw:truncate' : 'tw:max-w-full tw:shrink-0 tw:truncate'} tw:rounded tw:text-sm tw:font-semibold tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring/50`}
+        className={`${wrap ? 'tw:line-clamp-2' : ctx.look ? 'tw:max-w-full tw:shrink tw:truncate' : 'tw:max-w-full tw:shrink-0 tw:truncate'} tw:relative tw:rounded tw:text-sm tw:font-semibold tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring/50`}
         style={{
           textDecoration: 'none',
           ...(row.app && isUnpublished(row.app) ? { color: T.textSecondary } : {}),
@@ -306,7 +376,10 @@ function SummaryLine({ row }: { row: ArtifactRowData }) {
 }
 
 function NameCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
-  const tags = seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []
+  const tags = [
+    ...(seen(ctx, 'topics') ? rowTags(row, ctx.activeTopics, 'public', ctx.onTopic) : []),
+    ...(seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []),
+  ]
   const summary = seen(ctx, 'summary') && Boolean(row.search_snippet || row.head_summary)
   if (!ctx.kinds)
     return (
@@ -449,7 +522,7 @@ export function opensText(row: Pick<ArtifactRowData, 'opens_total' | 'opens_uniq
   if (row.opens_total === null || row.opens_total === undefined)
     return {
       label: '—',
-      title: 'Readership is off for this artifact, or only its owner and managers can see it',
+      title: 'Opens are not counted for this item, or only its owner and managers can see them',
     }
   const n = row.opens_total
   const u = row.opens_unique ?? 0
@@ -538,8 +611,19 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
             </a>
           </DropdownMenu.Item>
         )}
+        {ctx.canWebEdit?.(row) === true && (
+          <DropdownMenu.Item
+            onSelect={() => ctx.onWebEdit?.(row)}
+            title="Shift+click on the artifact opens the editor"
+          >
+            Edit
+          </DropdownMenu.Item>
+        )}
         <DropdownMenu.Item asChild>
-          <a href={ctx.detailsHref(row)}>
+          <a
+            href={ctx.detailsHref(row)}
+            title={ctx.modifierOpen ? 'Alt+click on the artifact opens this' : undefined}
+          >
             {(app ? app.can_edit : canEdit) ? 'Open settings' : 'Open details'}
           </a>
         </DropdownMenu.Item>
@@ -550,7 +634,7 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
         )}
         {!trashed && !app && (
           <DropdownMenu.Item asChild>
-            <a href={ctx.detailsHref(row, 'pd-tags')}>Edit tags…</a>
+            <a href={ctx.detailsHref(row, 'pd-tags')}>Edit my labels…</a>
           </DropdownMenu.Item>
         )}
         {row.capabilities?.share === true &&
@@ -802,6 +886,7 @@ function CoverCard({
             node: (
               <span className="artifact-card__owner" title={owner}>
                 <Avatar
+                  aria-hidden
                   user={{ name: row.owner_name || owner, email: row.owner_email ?? undefined }}
                   size={16}
                 />
@@ -833,7 +918,10 @@ function CoverCard({
       : []),
   ]
   const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
-  const tags = seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []
+  const tags = [
+    ...(seen(ctx, 'topics') ? rowTags(row, ctx.activeTopics, 'public', ctx.onTopic) : []),
+    ...(seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []),
+  ]
   return (
     <div className="artifact-card" data-selecting={ctx.checked.size > 0 ? '' : undefined}>
       <GridPreview row={row} ctx={ctx} preview={preview} />
@@ -875,7 +963,10 @@ export function ArtifactCard({
   const created = dateText(row.created_at, undefined, ctx.look).label
   const agent = row.created_by_agent_name
   const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
-  const tags = seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []
+  const tags = [
+    ...(seen(ctx, 'topics') ? rowTags(row, ctx.activeTopics, 'public', ctx.onTopic) : []),
+    ...(seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []),
+  ]
   const stateShown = seen(ctx, 'status') && statusMark(row) !== null
   const meta = [
     seen(ctx, 'made_by')

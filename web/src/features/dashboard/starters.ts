@@ -1,4 +1,5 @@
 import type { AskSuggestion } from '../../patterns/AskBar'
+import type { ChatAbout } from '../../patterns/askHandoff'
 import type { AgentResult, HomePin, Suggestion } from './api'
 import {
   dayOrder,
@@ -15,6 +16,8 @@ declare global {
 }
 
 export const PROMPTS_SHOWN = 3
+
+export type Starter = AskSuggestion & { about?: ChatAbout }
 
 const RAIL_WAIT_MS = 800
 
@@ -70,8 +73,8 @@ export function pickStarters({
   day?: DaySignals
   generic: Suggestion[]
   now?: Date
-}): AskSuggestion[] {
-  const personal: AskSuggestion[] = personalSuggestions({ pins, results, chats, day, now })
+}): Starter[] {
+  const personal: Starter[] = personalSuggestions({ pins, results, chats, day, now })
   const gentle = isNewcomer({ pins, results, chats }) ? NEWCOMER_STARTERS : []
   const fallback: AskSuggestion[] = dayOrder(generic, now).map((item) => ({
     id: item.id,

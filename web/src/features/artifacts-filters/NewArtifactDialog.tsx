@@ -230,8 +230,8 @@ function NewArtifactForm({
     const body: NewArtifactBody = {
       title: title.trim() || null,
       visibility: choices.visibility,
-      design_system: choices.designSystem === NONE ? null : choices.designSystem,
     }
+    if (choices.designSystem !== NONE) body.design_system = choices.designSystem
     if (choices.contentSystem !== NONE) body.content_system = choices.contentSystem
     if (choices.writingStyle !== NONE) body.writing_style = choices.writingStyle
     if (mode === 'upload') {

@@ -1134,7 +1134,7 @@ class TestReattachShowsThatSomethingIsRunning:
         """A submit's own turn must survive a ``ready`` that arrives before
         the server has even received the message."""
         js = _chat_js()
-        submit = _slice(js, "async function submitUserMessage(", "/** Resize the composer textarea")
+        submit = _slice(js, "async function submitUserMessage(", "const _COMPOSER_MEASURE_PROPS")
         # The submit disclaims the flag right where it starts its own turn.
         start = submit.index("setTurnInFlight(true, { immediate: true });")
         assert start - submit.index("_reattachGuessedTurn = false;") < 200
@@ -1168,8 +1168,8 @@ class TestSubmitCarriesAnIdempotencyKey:
         assert (
             'ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId, '
             "..._artifactsField(picker, pendingArtifacts), ...(pendingSelection ? { selection: pendingSelection.wire } : {}), "
-            "...(replyRun ? { reply_to_run_id: replyRun.runId } : {}) }));"
+            "...(replyRun ? { reply_to_run_id: replyRun.runId } : {}), ...(pendingAbout ? { about: pendingAbout } : {}) }));"
             in js
         )
-        submit = _slice(js, "async function submitUserMessage(", "/** Resize the composer textarea")
+        submit = _slice(js, "async function submitUserMessage(", "const _COMPOSER_MEASURE_PROPS")
         assert "const submitId = givenId || _newSubmitId();" in submit

@@ -6,7 +6,8 @@ def _auth(token: str) -> dict:
 
 
 class TestExtractionFleetPageAuth:
-    def test_admin_gets_the_spa_shell(self, seeded_app):
+    def test_admin_gets_the_spa_shell(self, seeded_app, monkeypatch):
+        monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "1")
         client, token = seeded_app["client"], seeded_app["admin_token"]
         resp = client.get("/admin/extraction", headers=_auth(token))
         assert resp.status_code == 200

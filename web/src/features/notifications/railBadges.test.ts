@@ -99,7 +99,7 @@ describe('rail badges', () => {
     expect(bell()?.getAttribute('aria-label')).toBe('Inbox')
   })
 
-  it('the phone menu button shows a dot only while something is new', () => {
+  it('the menu button shows a dot only while something is new', () => {
     rail()
     syncRailBadge(counts(4, 0, 0))
     expect(menu()?.classList.contains('has-unread')).toBe(false)

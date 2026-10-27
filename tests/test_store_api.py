@@ -760,8 +760,8 @@ class TestUpdateAccessTier:
             data={"access": "everyone"},
             cookies=intruder_cookies,
         )
-        assert r.status_code == 403
-        assert r.json()["detail"] == "not_owner"
+        assert r.status_code == 404
+        assert r.json()["detail"] == "entity_not_found"
 
     def test_no_op_when_access_already_matches(self, web_client):
         """Idempotent: re-asserting the current tier costs nothing extra."""

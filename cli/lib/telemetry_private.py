@@ -32,7 +32,17 @@ def pending_private(workspace: Path) -> list[str]:
     return sorted(read_all_private(workspace) - read_private_sent(workspace))
 
 
-def send_private(workspace: Path, session_id: str) -> Outcome:
+def _record_sent(workspace: Path | None, session_id: str) -> None:
+    if workspace is not None:
+        mark_private_sent(workspace, session_id)
+
+
+def _record_failed(workspace: Path | None, session_id: str) -> None:
+    if workspace is not None:
+        mark_private_failed(workspace, session_id)
+
+
+def send_private(workspace: Path | None, session_id: str) -> Outcome:
     from cli.client import api_put
 
     try:
@@ -42,7 +52,7 @@ def send_private(workspace: Path, session_id: str) -> Outcome:
     if resp.status_code == 405:
         return Outcome(NOT_ERASED)
     if resp.status_code in (404, 501):
-        mark_private_sent(workspace, session_id)
+        _record_sent(workspace, session_id)
         return Outcome(FOREIGN if resp.status_code == 404 else RECORDED)
     if resp.status_code != 200:
         return refused(resp.status_code)
@@ -53,9 +63,9 @@ def send_private(workspace: Path, session_id: str) -> Outcome:
     except (ValueError, AttributeError, TypeError):
         failed, removed = False, 0
     if failed:
-        mark_private_failed(workspace, session_id)
+        _record_failed(workspace, session_id)
         return Outcome(FAILED, REPORTED_FAILURE)
-    mark_private_sent(workspace, session_id)
+    _record_sent(workspace, session_id)
     return Outcome(REMOVED if removed else RECORDED)
 
 

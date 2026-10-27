@@ -1,9 +1,12 @@
 """Repository for Agnes Cowork setup tokens (v60)."""
 
+import threading
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 import duckdb
+
+_CAP_LOCK = threading.Lock()
 
 
 class SetupTokenRepository:
@@ -29,6 +32,21 @@ class SetupTokenRepository:
                VALUES (?, ?, ?, ?, ?)""",
             [id, user_id, token_hash, expires_at, datetime.now(timezone.utc)],
         )
+
+    def create_unless_at_cap(
+        self,
+        id: str,
+        user_id: str,
+        token_hash: str,
+        expires_at: datetime,
+        cap: int,
+    ) -> int:
+        with _CAP_LOCK:
+            active = self.count_active_for_user(user_id)
+            if active >= cap:
+                return active
+            self.create(id=id, user_id=user_id, token_hash=token_hash, expires_at=expires_at)
+        return active
 
     def get_by_hash(self, token_hash: str) -> Optional[Dict[str, Any]]:
         result = self.conn.execute(
@@ -67,6 +85,13 @@ class SetupTokenRepository:
             return []
         columns = [desc[0] for desc in self.conn.description]
         return [dict(zip(columns, r)) for r in rows]
+
+    def get_unexpired_for_user(self, token_id: str, user_id: str) -> Optional[Dict[str, Any]]:
+        result = self.conn.execute(
+            "SELECT * FROM setup_tokens WHERE id = ? AND user_id = ? AND expires_at > ?",
+            [token_id, user_id, datetime.now(timezone.utc)],
+        ).fetchone()
+        return self._row_to_dict(result)
 
     def count_active_for_user(self, user_id: str) -> int:
         now = datetime.now(timezone.utc)

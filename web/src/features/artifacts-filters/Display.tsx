@@ -10,6 +10,7 @@ export type Grouping = 'none' | 'kind' | 'status' | 'owner' | 'agent' | 'access'
 export const PROPERTIES = [
   'status',
   'made_by',
+  'topics',
   'tags',
   'access',
   'summary',
@@ -22,7 +23,8 @@ export type Property = (typeof PROPERTIES)[number]
 
 export const PROPERTY_LABELS: Record<Property, string> = {
   status: 'Status',
-  tags: 'Tags',
+  topics: 'Tags',
+  tags: 'My labels',
   summary: 'Summary',
   marks: 'Marks',
   made_by: 'Made by',
@@ -34,7 +36,7 @@ export const PROPERTY_LABELS: Record<Property, string> = {
 
 const PROPERTY_HINTS: Partial<Record<Property, string>> = {
   marks: 'New, live data, open comments and link warnings',
-  opens: 'How often it was opened, on artifacts you manage',
+  opens: 'How often it was opened, where you can see the count',
 }
 
 export type Layout = 'list' | 'grid'
@@ -44,9 +46,10 @@ export interface DisplayPrefs {
   hidden: readonly Property[]
   layout?: Layout
   cardShown?: readonly Property[]
+  cardHidden?: readonly Property[]
 }
 
-export const CARD_OPT_IN: readonly Property[] = ['summary', 'tags', 'marks']
+export const CARD_OPT_IN: readonly Property[] = ['summary', 'topics', 'tags', 'marks']
 
 export function layoutOf(prefs: DisplayPrefs): Layout {
   return prefs.layout === 'grid' ? 'grid' : 'list'
@@ -60,7 +63,7 @@ const GROUPINGS: { value: Grouping; label: string }[] = [
   { value: 'status', label: 'Status' },
   { value: 'owner', label: 'Owner' },
   { value: 'agent', label: 'Agent' },
-  { value: 'tags', label: 'Tags' },
+  { value: 'tags', label: 'My labels' },
   { value: 'access', label: 'Access' },
   { value: 'edited', label: 'Last edited' },
 ]
@@ -86,6 +89,7 @@ export function parseDisplay(value: unknown): DisplayPrefs {
     layout?: unknown
     shown?: unknown
     cardShown?: unknown
+    cardHidden?: unknown
   }
   const group = GROUPINGS.find((g) => g.value === parsed.group)?.value ?? DEFAULT_DISPLAY.group
   const raw = parsed.hidden
@@ -95,11 +99,14 @@ export function parseDisplay(value: unknown): DisplayPrefs {
     : DEFAULT_DISPLAY.hidden
   const rawCard = Array.isArray(parsed.cardShown) ? parsed.cardShown : []
   const cardShown = CARD_OPT_IN.filter((p) => rawCard.includes(p))
+  const rawCardHidden = Array.isArray(parsed.cardHidden) ? parsed.cardHidden : []
+  const cardHidden = CARD_OPT_IN.filter((p) => rawCardHidden.includes(p) && !cardShown.includes(p))
   return {
     group,
     hidden,
     ...(parsed.layout === 'grid' ? { layout: 'grid' as const } : {}),
     ...(cardShown.length > 0 ? { cardShown } : {}),
+    ...(cardHidden.length > 0 ? { cardHidden } : {}),
   }
 }
 
@@ -161,9 +168,17 @@ export function useDisplay(place: string): [DisplayPrefs, (next: DisplayPrefs) =
   ]
 }
 
-export function shows(prefs: DisplayPrefs, property: Property, layout: Layout = 'list'): boolean {
-  if (layout === 'grid' && CARD_OPT_IN.includes(property))
-    return (prefs.cardShown ?? []).includes(property)
+export function shows(
+  prefs: DisplayPrefs,
+  property: Property,
+  layout: Layout = 'list',
+  cardTags = false,
+): boolean {
+  if (layout === 'grid' && CARD_OPT_IN.includes(property)) {
+    if ((prefs.cardHidden ?? []).includes(property)) return false
+    if ((prefs.cardShown ?? []).includes(property)) return true
+    return cardTags && property === 'topics'
+  }
   return !prefs.hidden.includes(property)
 }
 
@@ -171,17 +186,28 @@ export function withShown(
   prefs: DisplayPrefs,
   shown: readonly string[],
   layout: Layout,
+  cardTags = false,
 ): DisplayPrefs {
   const card = layout === 'grid'
   const hidden = PROPERTIES.filter((p) =>
     card && CARD_OPT_IN.includes(p) ? prefs.hidden.includes(p) : !shown.includes(p),
   )
   const cardShown = card
-    ? CARD_OPT_IN.filter((p) => shown.includes(p))
+    ? CARD_OPT_IN.filter(
+        (p) =>
+          shown.includes(p) &&
+          (!(cardTags && p === 'topics') || (prefs.cardShown ?? []).includes(p)),
+      )
     : (prefs.cardShown ?? []).filter((p) => CARD_OPT_IN.includes(p))
+  const cardHidden = card
+    ? cardTags
+      ? CARD_OPT_IN.filter((p) => p === 'topics' && !shown.includes(p))
+      : (prefs.cardHidden ?? []).filter((p) => CARD_OPT_IN.includes(p) && !shown.includes(p))
+    : (prefs.cardHidden ?? []).filter((p) => CARD_OPT_IN.includes(p))
   const next: DisplayPrefs = { group: prefs.group, hidden }
   if (prefs.layout) next.layout = prefs.layout
   if (cardShown.length > 0) next.cardShown = cardShown
+  if (cardHidden.length > 0) next.cardHidden = cardHidden
   return next
 }
 
@@ -189,6 +215,7 @@ export function isDefaultDisplay(prefs: DisplayPrefs): boolean {
   return (
     prefs.group === DEFAULT_DISPLAY.group &&
     (prefs.cardShown ?? []).length === 0 &&
+    (prefs.cardHidden ?? []).length === 0 &&
     prefs.hidden.length === DEFAULT_DISPLAY.hidden.length &&
     prefs.hidden.every((p) => DEFAULT_DISPLAY.hidden.includes(p))
   )
@@ -220,7 +247,7 @@ const UNKNOWN = '\u0000unknown'
 const LAST = new Set([NO_AGENT, NO_TAGS, UNKNOWN])
 const SENTINEL_LABELS: Record<string, string> = {
   [NO_AGENT]: 'Not made by an agent',
-  [NO_TAGS]: 'No tags',
+  [NO_TAGS]: 'No labels',
   [UNKNOWN]: 'Unknown',
 }
 
@@ -319,6 +346,7 @@ export function ArtifactDisplayMenu({
   compact = false,
   kinds = false,
   cards = false,
+  cardTags = false,
   onChange,
   onLayout,
   onPatch,
@@ -329,6 +357,7 @@ export function ArtifactDisplayMenu({
   compact?: boolean
   kinds?: boolean
   cards?: boolean
+  cardTags?: boolean
   onChange: (next: DisplayPrefs) => void
   onLayout: (next: Layout) => void
   onPatch: (next: Partial<FiltersSearch>) => void
@@ -361,11 +390,11 @@ export function ArtifactDisplayMenu({
           label: PROPERTY_LABELS[key],
           hint: PROPERTY_HINTS[key],
         })),
-        shown: PROPERTIES.filter((p) => shows(prefs, p, cards ? layout : 'list')),
+        shown: PROPERTIES.filter((p) => shows(prefs, p, cards ? layout : 'list', cardTags)),
         onChange: (shown) =>
           onChange(
             cards
-              ? withShown(prefs, shown, layout)
+              ? withShown(prefs, shown, layout, cardTags)
               : { ...prefs, hidden: PROPERTIES.filter((p) => !shown.includes(p)) },
           ),
       }}

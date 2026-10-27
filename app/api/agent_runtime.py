@@ -81,6 +81,7 @@ from app.api.chat_session_files import (
 )
 from app.auth.access import (
     can_access,
+    ensure_agent_profiles_enabled,
     is_user_admin,
     require_agent_profiles_enabled,
     require_wallet_spending_enabled,
@@ -95,6 +96,7 @@ from app.auth.dependencies import (
     _get_db,
     get_current_user,
     refuse_driving_another_session,
+    request_credential_anchor_claims,
     require_human_credential,
     require_session_token,
     revocable_credential_id,
@@ -103,6 +105,7 @@ from app.auth.pat_resolver import agent_id_from_request, session_revoked
 from app.auth.public_url import shareable_origin
 from app.auth.session_binding import request_chat_session_id
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.auth.super_admin import is_super_admin, user_reaches_private_content
 from app.chat import agent_jobs, agent_outcome
 from app.chat.agent_run_cards import run_fix
 from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
@@ -174,6 +177,12 @@ router = APIRouter(
     prefix="/api/v1",
     tags=["agent-runtime"],
     dependencies=[Depends(require_agent_profiles_enabled)],
+)
+
+shared_files_router = APIRouter(
+    prefix="/api/v1",
+    tags=["agent-runtime"],
+    dependencies=[Depends(ensure_agent_profiles_enabled)],
 )
 
 #: `jobs.kind` for both the background-from-the-start path and the
@@ -1662,7 +1671,7 @@ def _run_content_readable(
 
 
 def _caller_sees_all_runs(principal: AgentRuntimePrincipal, conn: duckdb.DuckDBPyConnection) -> bool:
-    return principal.agent["owner_user_id"] == principal.user["id"] or is_user_admin(principal.user["id"], conn)
+    return principal.agent["owner_user_id"] == principal.user["id"] or is_super_admin(principal.user["id"], conn)
 
 
 def _encode_cursor(row: dict[str, Any]) -> str:
@@ -2075,7 +2084,7 @@ async def get_agent_run_transcript(
     run = _load_own_run(principal.agent, run_id)
     user = principal.user
     provenance = run_provenance(run, principal.agent)
-    basis = transcript_basis(provenance, user["id"], is_user_admin(user["id"], conn))
+    basis = transcript_basis(provenance, user["id"], conn)
     audit_params = {"agent_id": principal.agent["id"], "run_id": run_id, "session_id": run.get("session_id")}
     touched_by_pat = (
         agent_id_from_request(request) is not None
@@ -2762,7 +2771,9 @@ async def cancel_agent_run(
     if state not in _CANCEL_STATUS:
         raise _cancel_not_found()
     refreshed = await asyncio.to_thread(runs.get, run_id) or run
-    payments = await asyncio.to_thread(_run_payments, refreshed, user["id"], caller_is_admin)
+    payments = await asyncio.to_thread(
+        _run_payments, refreshed, user["id"], caller_is_admin and user_reaches_private_content(user["id"], conn)
+    )
     response.status_code = _CANCEL_STATUS[state]
     return {"state": state, "run": _cancel_run_block(decision), "payments": payments}
 
@@ -3100,6 +3111,7 @@ async def create_agent_session_file_link(
         session_id=session_id,
         path=rel,
         parent_token_id=revocable_credential_id(request),
+        anchor_claims=request_credential_anchor_claims(request),
     )
     log_safe(
         user_id=user.get("id"),
@@ -3141,7 +3153,20 @@ def _link_expired_response(request: Request) -> Response:
     return PlainTextResponse(_LINK_EXPIRED_TEXT, status_code=410, headers=_SHARED_LINK_HEADERS)
 
 
-@router.get(
+def _shared_link_owner(claims: dict) -> dict | None:
+    owner = users_repo().get_by_id(claims["sub"])
+    if owner is None or not bool(owner.get("active", True)) or owner.get("email") != claims["email"]:
+        return None
+    if session_revoked(owner, claims.get("iat")):
+        return None
+    if not file_link_parent_alive(claims, owner):
+        return None
+    if not can_access(owner["id"], ResourceType.CHAT.value, "chat"):
+        return None
+    return owner
+
+
+@shared_files_router.get(
     "/files/shared/{token}",
     response_class=Response,
     responses={
@@ -3176,14 +3201,8 @@ async def download_shared_agent_file(token: str, request: Request) -> Response:
         raise _link_not_found() from None
     if not rel.startswith(OUTPUTS_PREFIX):
         raise _link_not_found()
-    owner = users_repo().get_by_id(claims["sub"])
-    if owner is None or not bool(owner.get("active", True)) or owner.get("email") != claims["email"]:
-        raise _link_not_found()
-    if session_revoked(owner, claims.get("iat")):
-        raise _link_not_found()
-    if not file_link_parent_alive(claims):
-        raise _link_not_found()
-    if not can_access(owner["id"], ResourceType.CHAT.value, "chat"):
+    owner = await asyncio.to_thread(_shared_link_owner, claims)
+    if owner is None:
         raise _link_not_found()
     repo = getattr(request.app.state, "chat_repo", None)
     session = repo.get_session(claims["sid"]) if repo is not None else None

@@ -15,6 +15,7 @@ from fastapi import Request
 from sqlglot import exp
 
 from app.instance_config import get_value
+from src.result_rows import max_result_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -256,13 +257,16 @@ def run_for_app(
     limit: int,
     scope: str,
     compute: Callable[[], Any],
+    *,
+    solo: Callable[[], Any] | None = None,
 ) -> Any:
+    alone = solo or compute
     ttl = cache_seconds()
     if ttl <= 0:
-        return compute()
+        return alone()
     deterministic, tables = analyse_statement(sql)
     if not deterministic:
-        return compute()
+        return alone()
     versions = table_versions(tables) if tables else None
-    key = (scope, sql, limit, versions)
+    key = (scope, sql, limit, max_result_bytes(), versions)
     return app_query_cache.run(key, ttl, versions is not None, compute)

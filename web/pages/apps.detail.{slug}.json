@@ -10,7 +10,8 @@
     "admin": false,
     "entity": "data_app",
     "detail_back": "data_app",
-    "legacy": false
+    "legacy": false,
+    "guard": "data_apps"
   },
   "gate": {
     "maxDiffRatio": 0.001,

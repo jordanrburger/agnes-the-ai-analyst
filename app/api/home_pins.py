@@ -11,6 +11,7 @@ from app.api.artifacts_models import ArtifactQueryResult
 from app.artifacts import access as pub_access
 from app.artifacts.access import human_id
 from app.auth.dependencies import get_current_user, require_person_credential
+from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.errors import ArtifactError
 from src.audit_helpers import log_safe
 from src.models.home_pins import HOME_PIN_LIMIT
@@ -25,7 +26,7 @@ FROM_QUERY_PER_MINUTE = 10
 UnavailableReason = Literal["removed", "no_access", "query_gone", "no_live_data", "held"]
 
 
-def _require_home_dashboard() -> None:
+def _require_home_dashboard(user: Any = Depends(get_current_user)) -> None:
     from app.instance_config import get_home_dashboard_enabled
 
     if not get_home_dashboard_enabled():
@@ -168,6 +169,7 @@ def _last_value(user: Any, pin: HomePin, request: Request) -> ArtifactQueryResul
 
 
 @router.get("/pins", response_model=HomePinList)
+@read_once_per_request
 def list_pins(
     request: Request,
     with_values: bool = Query(False, description="Also return each available pin's last stored result."),

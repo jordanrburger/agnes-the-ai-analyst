@@ -35,8 +35,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
 from app.api._display_name import DISPLAY_NAME_MAX_LEN, normalize_display_name
+from app.api.admin_telemetry_ingest import require_quiet_telemetry
 from app.auth.dependencies import _get_db, get_current_user, require_session_token
 from app.auth.password_state import can_change_password, has_password
+from app.auth.super_admin import is_super_admin_session, super_admin_mode
 from src.repositories import audit_repo, usage_repo, users_repo
 
 logger = logging.getLogger(__name__)
@@ -126,6 +128,7 @@ def _me_payload(request: Request, user: dict) -> dict:
         "first_name": name.split()[0] if name.split() else "",
         "email": auth.email,
         "is_admin": auth.is_admin,
+        "is_super_admin": is_super_admin_session(user) if super_admin_mode() else auth.is_admin,
         "admin_elevated": auth.admin_elevated,
         "credential": auth.credential,
         "features": {**auth.features, **_rail_capabilities(user)},
@@ -252,6 +255,30 @@ async def get_onboarding_status(user: dict = Depends(get_current_user)):
     return {
         "onboarded": bool(urow.get("onboarded")) if urow else False,
         "last_pull_at": last_pull_at.isoformat() if last_pull_at else None,
+    }
+
+
+class MyTelemetryResponse(BaseModel):
+    telemetry_token: bool
+    token_minted_at: datetime | None
+    last_received_at: datetime | None
+    quiet: bool
+    quiet_after_hours: int
+
+
+@router.get("/telemetry", response_model=MyTelemetryResponse, dependencies=[Depends(require_quiet_telemetry)])
+def get_my_telemetry(user: dict = Depends(get_current_user)) -> dict:
+    """When session telemetry from your account last reached this server (`last_received_at`, `null` when none of your retained sessions carries telemetry) and whether it went quiet: you hold a telemetry token minted more than `quiet_after_hours` ago, a Claude Code or Codex session of yours was uploaded in that time and none of your telemetry arrived in it. Using the CLI, this check included, does not count. `agnes telemetry status` prints it. Answers 404 while the quiet telemetry switch is off."""
+    from src.session_telemetry.quiet import reception
+
+    result = reception([user["id"]])
+    row = result.rows[0] if result.rows else {}
+    return {
+        "telemetry_token": row.get("token_minted_at") is not None,
+        "token_minted_at": row.get("token_minted_at"),
+        "last_received_at": row.get("last_received_at"),
+        "quiet": bool(row.get("quiet")),
+        "quiet_after_hours": result.quiet_after_hours,
     }
 
 
@@ -495,6 +522,7 @@ def compute_home_stats(user: dict, window: str = "24h") -> dict:
             "total": input_t + output_t + cache_read + cache_creation,
         },
         "projects": stats["projects"],
+        "projects_covered": stats["projects_covered"],
     }
 
 
@@ -513,6 +541,7 @@ class HomeStatsResponse(BaseModel):
     prompts: int
     tokens: HomeStatsTokens
     projects: int
+    projects_covered: int
 
 
 @router.get("/home-stats", response_model=HomeStatsResponse)

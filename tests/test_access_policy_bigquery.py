@@ -443,6 +443,130 @@ class TestFailClosedOnBigQueryExecutionFailure:
         assert stub_analytics.fetchmany_calls == []
 
 
+class TestEstimateOnlyPricesThePoliciedStatement:
+    def test_dry_run_receives_the_policy_rewritten_sql_with_bound_parameters(
+        self, policied_bq_invoices, stub_bq_for_endpoint, monkeypatch
+    ):
+        from app.api.query import get_bq_access, run_remote_select_to_arrow
+        from app.api.v2_quota import _build_quota_tracker
+        from src.db import get_system_db
+
+        stub_analytics = _RecordingStubAnalytics()
+        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda *a, **k: GateCatalog(stub_analytics), raising=False)
+        monkeypatch.setattr(
+            "app.api.query.run_bq_query_to_arrow",
+            lambda *a, **k: (_ for _ in ()).throw(AssertionError("an estimate must not execute the statement")),
+            raising=False,
+        )
+        captured = {}
+
+        class _DryRun:
+            bytes = 4096
+
+        def _service_dry_run(bq, sql, *, labels=None, query_parameters=None):
+            captured["sql"] = sql
+            captured["params"] = query_parameters
+            captured["labels"] = labels
+            return _DryRun()
+
+        monkeypatch.setattr("app.api.query.bq_references.service_dry_run", _service_dry_run)
+        asserted = {}
+
+        def _assert_service_statement(principal, bq, sql, *, labels=None, query_parameters=None):
+            asserted["sql"] = sql
+            asserted["params"] = query_parameters
+
+        monkeypatch.setattr("app.api.query.bq_references.assert_service_statement", _assert_service_statement)
+
+        conn = get_system_db()
+        try:
+            est = run_remote_select_to_arrow(
+                conn,
+                {"id": "u_team_a", "email": "team-a@example.com"},
+                "SELECT * FROM invoices LIMIT 20",
+                bq=get_bq_access(),
+                quota=_build_quota_tracker(),
+                estimate_only=True,
+            )
+        finally:
+            conn.close()
+        assert (est.engine, est.scan_bytes, est.result_rows) == ("bigquery", 4096, None)
+        assert "`test-data-prj.fin.invoices`" in captured["sql"]
+        assert "@user_groups" in captured["sql"]
+        assert "LIMIT 20" in captured["sql"]
+        assert "TeamA" not in captured["sql"]
+        assert [p.name for p in captured["params"]] == ["user_groups"]
+        assert captured["labels"]
+        assert asserted == {"sql": captured["sql"], "params": captured["params"]}
+        assert stub_analytics.fetchmany_calls == []
+
+    def test_a_streamed_materialize_binds_the_same_parameters_batch_by_batch(
+        self, policied_bq_invoices, stub_bq_for_endpoint, monkeypatch
+    ):
+        from contextlib import contextmanager
+
+        import pyarrow as pa
+
+        from app.api.query import get_bq_access, run_remote_select_to_arrow
+        from src.db import get_system_db
+
+        order: list = []
+
+        class _SpyQuota:
+            def check_daily_budget(self, user):
+                pass
+
+            @contextmanager
+            def acquire(self, user):
+                order.append("acquire")
+                yield
+                order.append("release")
+
+            def record_bytes(self, user, n):
+                pass
+
+        stub_analytics = _RecordingStubAnalytics()
+        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda *a, **k: GateCatalog(stub_analytics), raising=False)
+        monkeypatch.setattr(
+            "app.api.query.run_bq_query_to_arrow",
+            lambda *a, **k: (_ for _ in ()).throw(AssertionError("a streamed scan must not materialize upstream")),
+            raising=False,
+        )
+        monkeypatch.setattr("app.api.query.bq_references.assert_service_statement", lambda *a, **k: None)
+        captured = {}
+        batch = pa.record_batch({"unit": ["TeamA"]})
+
+        def _stream(bq, sql, *, labels=None, query_parameters=None):
+            captured["sql"] = sql
+            captured["params"] = query_parameters
+            return pa.RecordBatchReader.from_batches(batch.schema, [batch]), {"bq_job_id": "job-1"}
+
+        monkeypatch.setattr("app.api.query.run_bq_query_to_arrow_stream", _stream, raising=False)
+
+        def _consume(reader):
+            order.append("consume")
+            assert isinstance(reader, pa.RecordBatchReader)
+            return reader.read_all()
+
+        conn = get_system_db()
+        try:
+            table = run_remote_select_to_arrow(
+                conn,
+                {"id": "u_team_a", "email": "team-a@example.com"},
+                "SELECT * FROM invoices",
+                bq=get_bq_access(),
+                quota=_SpyQuota(),
+                consume=_consume,
+            )
+        finally:
+            conn.close()
+        assert table.column("unit").to_pylist() == ["TeamA"]
+        assert order == ["acquire", "consume", "release"]
+        assert "@user_groups" in captured["sql"]
+        assert "TeamA" not in captured["sql"]
+        assert [p.name for p in captured["params"]] == ["user_groups"]
+
+
 class TestDryRunNeverRevealsPolicySql:
     def test_a_policied_table_withholds_the_rewritten_sql_for_the_caller_and_for_an_admin(
         self, policied_bq_invoices, stub_bq_for_endpoint, monkeypatch

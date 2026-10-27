@@ -44,7 +44,7 @@ MAX_REVERTS_PER_DAY = 4
 SKIPPED_REVERT_LABELS = frozenset({"release-cut"})
 USAGE_ERROR_EXIT_CODE = 4
 NO_TESTS_EXIT_CODE = 5
-BROWSER_TESTS = re.compile(r"^tests/(test_phone_width_[a-z_]+|test_rc_ui_offenders)\.py")
+BROWSER_TESTS = re.compile(r"^tests/(test_narrow_width_[a-z_]+|test_rc_ui_offenders)\.py")
 _OUTCOME = re.compile(r"(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b")
 FAILED_CONCLUSIONS = frozenset({"failure", "timed_out"})
 

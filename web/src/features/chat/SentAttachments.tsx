@@ -2,6 +2,7 @@ import { ResourceChip } from '../../patterns/ResourceChip'
 import type { ChatApi } from './api'
 import { askContextHref, askContextResource } from './askContextBlock'
 import { ConversionMark } from './ConversionMark'
+import { DAY_CHIP_TITLE } from './dayContext'
 import type { UserBlocks } from './userBlocks'
 import { useSentConversions } from './useSentConversions'
 
@@ -36,6 +37,20 @@ export const SentAttachments = ({
         </span>
       )}
       {blocks.run && <ResourceChip kind="data" glyph="flag" name={blocks.run} neutral size="sm" />}
+      {blocks.about && (
+        <span className="tw:inline-flex tw:items-center tw:gap-1 tw:text-xs tw:text-muted-foreground">
+          About
+          <ResourceChip
+            kind="data"
+            glyph="connection"
+            name={blocks.about.label}
+            href={blocks.about.url ?? undefined}
+            title={DAY_CHIP_TITLE[blocks.about.kind]}
+            neutral
+            size="sm"
+          />
+        </span>
+      )}
       {artifacts.map((title, i) => (
         <ResourceChip key={`a-${i}`} kind="app" glyph="doc" name={title} neutral size="sm" />
       ))}

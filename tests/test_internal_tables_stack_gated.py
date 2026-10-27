@@ -309,36 +309,44 @@ def usage_visible_to_everyone(monkeypatch):
 def test_usage_switch_lifts_the_row_filter_not_the_package_gate(gated, usage_visible_to_everyone):
     headers = _auth(gated["analyst_token"])
 
-    query = gated["client"].post("/api/query", json={"sql": "SELECT COUNT(*) FROM agnes_sessions"}, headers=headers)
-    sample = gated["client"].get("/api/v2/sample/agnes_sessions?n=10", headers=headers)
+    query = gated["client"].post(
+        "/api/query", json={"sql": "SELECT COUNT(*) FROM agnes_sessions_everyone"}, headers=headers
+    )
+    sample = gated["client"].get("/api/v2/sample/agnes_sessions_everyone?n=10", headers=headers)
 
     assert query.status_code == 403, query.text
     assert sample.status_code == 403, sample.text
 
 
-def test_usage_switch_shows_a_grantee_everyones_usage_rows(gated, usage_visible_to_everyone):
+def test_usage_switch_shows_everyones_sessions_in_their_own_table(gated, usage_visible_to_everyone):
     conn = get_system_db()
     try:
         _grant_usage_package(conn, ANALYST_ID)
     finally:
         conn.close()
     headers = _auth(gated["analyst_token"])
-    sql = "SELECT session_id FROM agnes_sessions ORDER BY session_id"
+    sql = "SELECT session_id FROM agnes_sessions_everyone ORDER BY session_id"
 
     real = gated["client"].post("/api/query", json={"sql": sql}, headers=headers)
     dry = gated["client"].post("/api/query", json={"sql": sql, "dry_run": True}, headers=headers)
-    sample = gated["client"].get("/api/v2/sample/agnes_sessions?n=10", headers=headers)
+    sample = gated["client"].get("/api/v2/sample/agnes_sessions_everyone?n=10", headers=headers)
+    own = gated["client"].post(
+        "/api/query", json={"sql": "SELECT session_id FROM agnes_sessions ORDER BY session_id"}, headers=headers
+    )
 
     assert real.status_code == 200, real.text
     assert [r[0] for r in real.json()["rows"]] == ["s-an-1", "s-an-2", "s-vi-1"]
-    assert real.json()["row_scope"] is None
+    assert real.json()["row_scope"]["policied_tables"] == ["agnes_sessions_everyone"]
+    assert "private" in real.json()["row_scope"]["note"]
     assert dry.status_code == 200, dry.text
-    assert dry.json()["row_scope"] is None
+    assert dry.json()["row_scope"] == real.json()["row_scope"]
     assert sample.status_code == 200, sample.text
     assert {r["session_id"] for r in sample.json()["rows"]} == {"s-an-1", "s-an-2", "s-vi-1"}
+    assert all("session_file" not in r for r in sample.json()["rows"])
+    assert [r[0] for r in own.json()["rows"]] == ["s-an-1", "s-an-2"]
 
 
-def test_usage_switch_leaves_the_audit_log_to_its_owner(gated, usage_visible_to_everyone):
+def test_usage_switch_keeps_agnes_sessions_and_the_audit_log_to_their_owner(gated, usage_visible_to_everyone):
     conn = get_system_db()
     try:
         _grant_usage_package(conn, ANALYST_ID)
@@ -349,15 +357,65 @@ def test_usage_switch_leaves_the_audit_log_to_its_owner(gated, usage_visible_to_
     finally:
         conn.close()
     sql = (
-        "SELECT (SELECT COUNT(*) FROM agnes_sessions) AS sessions, "
+        "SELECT (SELECT COUNT(*) FROM agnes_sessions) AS own_sessions, "
+        "(SELECT COUNT(*) FROM agnes_sessions_everyone) AS all_sessions, "
         f"(SELECT COUNT(*) FROM agnes_audit WHERE user_id <> '{ANALYST_ID}') AS others_audit"
     )
 
     resp = gated["client"].post("/api/query", json={"sql": sql}, headers=_auth(gated["analyst_token"]))
 
     assert resp.status_code == 200, resp.text
-    assert [int(v) for v in resp.json()["rows"][0]] == [3, 0]
-    assert resp.json()["row_scope"]["policied_tables"] == ["agnes_audit"]
+    assert [int(v) for v in resp.json()["rows"][0]] == [2, 3, 0]
+    assert set(resp.json()["row_scope"]["policied_tables"]) == {
+        "agnes_sessions",
+        "agnes_audit",
+        "agnes_sessions_everyone",
+    }
+
+
+def test_everyone_sessions_table_is_absent_while_the_switch_is_off(gated):
+    from app.services.package_overview import named_package_tables
+
+    conn = get_system_db()
+    try:
+        package_id = _grant_usage_package(conn, ANALYST_ID)
+    finally:
+        conn.close()
+    sql = {"sql": "SELECT COUNT(*) FROM agnes_sessions_everyone"}
+
+    analyst = gated["client"].post("/api/query", json=sql, headers=_auth(gated["analyst_token"]))
+    admin = gated["client"].post("/api/query", json=sql, headers=_auth(gated["admin_token"]))
+
+    assert "agnes_sessions_everyone" not in _catalog_ids(gated, gated["analyst_token"])
+    assert "agnes_sessions_everyone" not in _catalog_ids(gated, gated["admin_token"])
+    assert "agnes_sessions_everyone" not in {t["id"] for t in named_package_tables(package_id)}
+    assert "agnes_sessions" in {t["id"] for t in named_package_tables(package_id)}
+    assert analyst.status_code == 403, analyst.text
+    assert "usage_visible_to_everyone" in analyst.json()["detail"]
+    assert admin.status_code == 403, admin.text
+
+
+def test_an_admin_reads_the_everyone_table_only_through_its_column_list(gated, usage_visible_to_everyone):
+    from connectors.internal.access import execute_internal_query
+    from src.db import _get_state_dir
+
+    resp = gated["client"].post(
+        "/api/query",
+        json={"sql": "SELECT * FROM agnes_sessions_everyone ORDER BY session_id"},
+        headers=_auth(gated["admin_token"]),
+    )
+    columns, rows, _ = execute_internal_query(
+        str(_get_state_dir() / "system.duckdb"),
+        {"id": "admin1", "email": "admin@test.com"},
+        is_admin=True,
+        sql="SELECT * FROM agnes_sessions_everyone",
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert "session_file" not in resp.json()["columns"]
+    assert resp.json()["row_count"] == 3
+    assert "session_file" not in columns
+    assert rows == []
 
 
 @pytest.mark.parametrize(
@@ -369,13 +427,15 @@ def test_usage_switch_leaves_the_audit_log_to_its_owner(gated, usage_visible_to_
     ],
 )
 def test_usage_switch_does_not_reach_principals_or_service_identities(gated, usage_visible_to_everyone, caller):
-    from app.api.query import internal_rows_unscoped
+    from app.api.query import internal_rows_shared
     from app.auth.session_principal import SessionPrincipal
+    from src.rbac import can_access_table
 
     if caller == "principal":
         caller = SessionPrincipal("chat_1", [ANALYST_ID], ["analyst@example.com"], {"table": frozenset()})
+        assert can_access_table(caller, "agnes_sessions_everyone") is False
 
-    assert internal_rows_unscoped(caller, "agnes_sessions", None) is False
+    assert internal_rows_shared(caller, "agnes_sessions_everyone", None) is False
 
 
 # ---------------------------------------------------------------------------

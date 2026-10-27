@@ -109,6 +109,18 @@ def test_evidence_and_a_decision_are_named_for_the_reviewer(api):
     assert after["decided_by_name"] != after["decided_by"]
 
 
+def test_a_content_admin_never_gets_evidence_quotes_back_from_a_decision(api, super_admin_on):
+    super_admin_on(["analyst@test.com"])
+    c = api["client"]
+    proposal = api["propose"]()
+    detail = c.get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"]).json()
+    assert detail["evidence"] == [] and detail["evidence_withheld"] is True
+    decided = c.patch(f"/api/memory/proposals/{proposal['id']}", json={"decision": "approve"}, headers=api["admin"])
+    assert decided.status_code == 200, decided.text
+    assert decided.json()["proposal"]["evidence"] == []
+    assert decided.json()["proposal"]["evidence_withheld"] is True
+
+
 def _conversation_urls(api, proposal_id, headers):
     detail = api["client"].get(f"/api/memory/proposals/{proposal_id}", headers=headers)
     assert detail.status_code == 200, detail.text
@@ -1552,8 +1564,8 @@ def test_a_spent_check_budget_saves_the_edit_and_leaves_the_run_for_when_it_rese
         def __init__(self, config):
             pass
 
-        def has_room(self):
-            return False
+        def spent(self):
+            return True
 
     monkeypatch.setattr("src.corporate_memory.review.CheckBudget", _Spent)
     proposal = api["propose"]()

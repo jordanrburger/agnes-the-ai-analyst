@@ -25,8 +25,10 @@ wkPush -> apns "One push request per device, signed with an ES256 provider token
 wkPush -> appState "Devices, delivery ledger, PATs, sessions and the signing keys in the vault" "SQL"
 wkPush -> coordination "Reads presence and pending-card markers" "Redis"
 wkRuntime -> wkProductEventsJobs "product-events flush, prune and backfill jobs" "in-process"
+wkRuntime -> wkOpsExport "ops-export jobs" "in-process"
 wkRuntime -> wkPersonalAgent "personal-agent-provision, -sweep, -wake, -digest and -deliver jobs" "in-process"
-wkRuntime -> wkSessionAnalysis "session-facets, session-topics, session-taxonomy-name, session-failure-issues, conversation-export and client-session projection" "in-process"
+wkRuntime -> wkWorkflowWatcher "workflow-sweep counts failures, workflow-watch explains and notifies" "in-process"
+wkRuntime -> wkSessionAnalysis "session-facets, session-topics, session-taxonomy-name, session-failure-issues, session-topic-findings, conversation-export and client-session projection" "in-process"
 wkRuntime -> apiInstanceAdmin "analytics-rebuild materializes the BigQuery extract" "in-process"
 wkRuntime -> apiCollectionsApi "collections-purge runs the derived-table purge" "in-process"
 wkRuntime -> apiCollectionsIngest "collections-purge re-ingests the file" "in-process"
@@ -55,6 +57,14 @@ wkPersonalAgent -> gwAgentRuns "Opens and closes the agent run of a wake" "in-pr
 wkPersonalAgent -> apiStandingInstructions "Reads the person's standing instructions for the wake's system prompt, copying the old rules in first" "in-process"
 wkPersonalAgent -> appState "personal_agents, batches, intents, outbox, digest items, digests, the disposition log, missed reports, notes, rules, the spend ledger and mention and share notices" "SQL"
 
+wkWorkflowWatcher -> wkPersonalAgent "Reuses the personal agent binding, model policy, spend reservation and model client" "in-process"
+wkWorkflowWatcher -> anthropic "One tool-less explanation call per owner batch" "HTTPS"
+wkWorkflowWatcher -> vertex "One tool-less explanation call per owner batch on Vertex" "HTTPS"
+wkWorkflowWatcher -> apiLlmObservability "One trace per explanation call" "in-process"
+wkWorkflowWatcher -> apiNotify "One in-app notification per person and batch" "in-process"
+wkWorkflowWatcher -> apiWorkflows "Validates and saves an inert draft version through the normal update path" "in-process"
+wkWorkflowWatcher -> appState "Watch items, the failure streak reset, workflow pause and deputy lookups" "SQL"
+
 wkDeliveries -> webhookReceivers "HMAC-signed POST to an owner-registered URL, IP pinned after a public-address check" "HTTPS"
 wkDeliveries -> slack "Artifact watch digests" "HTTPS"
 wkDeliveries -> telegram "Artifact watch digests" "HTTPS"
@@ -67,6 +77,11 @@ wkDeliveries -> apiArtifactsSharing "Watch merge rules and share_notify email an
 wkProductEventsJobs -> usageReceiver "Product events as JSON batches" "HTTPS"
 wkProductEventsJobs -> appState "Claims, sends and prunes the outbox" "SQL"
 wkProductEventsJobs -> apiConfig "The switch, the settings and the receiver's vault secrets" "in-process"
+
+wkOpsExport -> keboola "Table description, row deletes and gzipped CSV uploads of the operating aggregates" "Storage API and import service, HTTPS"
+wkOpsExport -> appState "Reads the ops_* views; run state and per-table watermarks" "SQL"
+wkOpsExport -> apiConfig "The switch, the settings and the Storage token in the vault" "in-process"
+wkOpsExport -> apiEgressSafety "Pinned public address and no redirects on every Storage request" "in-process"
 
 wkKeboola -> keboola "Attaches the project and copies tables to parquet" "DuckDB Keboola extension"
 wkKeboola -> keboola "Export jobs, table metadata and change detection; signed-URL slice downloads" "Storage API, HTTPS"

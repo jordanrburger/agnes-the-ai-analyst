@@ -57,6 +57,7 @@ from src.memory_rules import WRITER_PULL, render_rule_files, write_rule_files
 from src.object_store import OBJECT_STORE_MD5_METADATA_HEADER
 from src.parquet_publish import retire_superseded_parquet
 from src.sql_ident import quote_ident
+from src.text_files import holds_text
 
 logger = logging.getLogger(__name__)
 
@@ -1786,8 +1787,7 @@ def run_pull(
         # `.claude/rules/km_*.md`. Best-effort: a server outage on this
         # endpoint must not fail the whole pull.
         try:
-            written = _fetch_and_write_rules(workspace, result.errors)
-            result.rules_count = written
+            result.rules_count = _fetch_and_write_rules(workspace, result.errors)
         except Exception as exc:
             result.errors.append({"stage": "memory_bundle", "error": str(exc)})
 
@@ -2984,19 +2984,6 @@ def _register_snapshot_views(
 
 
 def _fetch_and_write_rules(workspace: Path, errors: list[dict] | None = None) -> int:
-    """Returns the count of rule files actually written.
-
-    Lazy mkdir contract — Task 8 fix vs. legacy `cli/commands/sync.py`:
-    the rules directory is created only when the bundle has at least one
-    mandatory item or a non-empty approved list. An empty bundle leaves
-    the workspace untouched (no `.claude/rules/` shell, no `km_approved.md`
-    cleanup attempt against a directory that doesn't exist).
-
-    The km_*.md namespace in `.claude/rules/` is server-managed: on a laptop
-    this function is the only writer, and it prunes any stale km_*.md files on
-    every run that materializes the directory. Do not create km_*.md
-    files manually — they will be removed on next pull.
-    """
     resp = api_get("/api/memory/bundle", params={"include": "personal"})
     resp.raise_for_status()
     bundle = resp.json()
@@ -3017,10 +3004,10 @@ def _fetch_and_write_rules(workspace: Path, errors: list[dict] | None = None) ->
     approved = bundle.get("approved", []) or []
     files = render_rule_files(bundle.get("mandatory", []) or [], approved, writer=WRITER_PULL, decisions=decisions)
     rules_dir = workspace / ".claude" / "rules"
-    written = write_rule_files(rules_dir, files)
-    if written if files else not any(rules_dir.glob("km_*.md")):
+    rule_count = write_rule_files(rules_dir, files)
+    if rule_count if files else not any(rules_dir.glob("km_*.md")):
         record_bundle(workspace, approved)
-    return written
+    return rule_count
 
 
 def _auto_snapshot_policied_table(
@@ -3381,7 +3368,9 @@ def _write_access_policy_rules(manifest: dict, workspace: Path) -> int:
         "",
     ]
     lines += [f"- `{name}`" for name in names]
-    target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    text = "\n".join(lines) + "\n"
+    if not holds_text(target, text):
+        target.write_text(text, encoding="utf-8")
     return len(names)
 
 

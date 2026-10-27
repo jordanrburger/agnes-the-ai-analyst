@@ -25,11 +25,13 @@ import {
   grantCount,
   grantsOf,
   isAdminGroup,
+  isSuperAdminGroup,
   isSynced,
   membersText,
   orderedGroups,
   originLabel,
 } from './groups'
+import { SuperAdmins } from './SuperAdmins'
 import { groupHref, groupName } from './model'
 
 export interface AccessByGroupProps {
@@ -141,7 +143,7 @@ export function AccessByGroup({ api, tabs, open, term, dialog, onSearch }: Acces
           eyebrow: 'Group',
           title: groupName(group),
           subtitle: group.description || undefined,
-          back: narrow ? { href: '/admin/access', label: 'Groups' } : undefined,
+          back: narrow ? { href: '/admin/access', label: 'Access' } : undefined,
           badges: originLabel(group) ? (
             <Badge color="gray-inverse">{originLabel(group)}</Badge>
           ) : undefined,
@@ -185,18 +187,24 @@ export function AccessByGroup({ api, tabs, open, term, dialog, onSearch }: Acces
           const everyone = ordered.find((g) => g.is_everyone)
           const inherited = everyone && !group.is_everyone ? grantCount(overview.data, everyone) : 0
           const sections: DetailSection[] = [
-            {
-              id: 'members',
-              title: 'Members',
-              body: (
-                <GroupMembers
-                  group={group}
-                  client={client}
-                  accountTotal={accountTotal}
-                  refresh={refresh}
-                />
-              ),
-            },
+            isSuperAdminGroup(group)
+              ? {
+                  id: 'members',
+                  title: 'Super admins',
+                  body: <SuperAdmins client={client} refresh={refresh} />,
+                }
+              : {
+                  id: 'members',
+                  title: 'Members',
+                  body: (
+                    <GroupMembers
+                      group={group}
+                      client={client}
+                      accountTotal={accountTotal}
+                      refresh={refresh}
+                    />
+                  ),
+                },
             {
               id: 'access',
               title: 'Access',

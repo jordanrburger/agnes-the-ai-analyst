@@ -1,0 +1,179 @@
+---
+title: Workflows
+summary: Write a process as a workflow, check it before it can run, and read the workflows you can open.
+section: Building with Agnes
+order: 40
+requires: agent_workflows
+---
+
+## What a workflow is
+
+A workflow is a process written down as text: a goal, what starts it, the
+agents, people and channels it uses, and the steps it takes. {{ brand }} checks
+it before it can run, so a missing agent, a message aimed at the wrong channel
+or a loop without an end shows up while you write, not when it matters.
+
+A workflow is a kind of [Artifact](/artifacts). It has versions, sharing and
+comments like any other. Agents decide freely inside a step; the shape of the
+process and everything it may do outside {{ brand }} are written in it.
+
+This release lets you write, check, save and read workflows, and lets the owner
+check readiness and activate a version. Saving a version does not run or
+activate anything, and running comes in a later release.
+
+## Write one
+
+You rarely write it by hand. Ask your agent to turn a repeating process into a
+workflow; it reads the language with the `workflow_dsl` tool, drafts the
+definition, checks it with `workflow_validate` and saves it with
+`workflow_create`. You review the result.
+
+When you describe a process that repeats, your agent offers once: "Shall I make
+this a workflow?". It never creates one without your yes. On a yes the built-in
+`workflow-designer` skill interviews you (goal, trigger, steps, who and what,
+outputs, approvals), checks the draft until it is clean, shows you a plain
+description and a diagram, and saves it as a draft. Turning a draft on is always
+your own decision in the web UI. The skill ships a Linear-watch example you can
+adapt.
+
+A small example, checking a project every three hours and posting a problem once:
+
+```yaml
+workflow: support-watch
+goal: Every real problem raised in the Support Desk reaches #support-alerts
+trigger: {schedule: "every 3h"}
+bindings:
+  reviewer: {agent: support-reviewer}
+  channel: {slack_channel: "#support-alerts"}
+  project: {linear_project: "Support Desk"}
+do:
+  - read:
+      agent: $bindings.reviewer
+      tools: [linear.read_comments]
+      input: {project: $bindings.project, since: $run.previous_success}
+      output_schema: {comments: [{id: string, text: string}]}
+  - notify:
+      call: slack.post_message
+      input: {channel: $bindings.channel, text: $read.output}
+      approval: none
+```
+
+The rules that matter most:
+
+- A step that writes outside {{ brand }} (a Slack message, a Linear comment)
+  must say how it is approved: `none`, `agent` or `person`.
+- Where a message goes is always fixed in the workflow or taken from a binding.
+  It is never decided by an agent's answer.
+- An agent step may only read. Writing goes through a `call` step.
+- Loops need a limit, and a workflow may contain at most three levels of other
+  workflows, never itself.
+
+## Check, save, read
+
+From the command line:
+
+```bash
+agnes workflow validate support-watch.yaml
+agnes workflow create support-watch.yaml
+agnes workflow list
+agnes workflow show <workflow>
+agnes workflow update <workflow> support-watch.yaml --base-version 1
+```
+
+`validate` lists every problem with a code and the place it is in; nothing is
+saved. `create` and `update` check the same way and refuse a definition with
+problems. `update` needs the version you started from: if someone saved a newer
+one in the meantime, you are told and nothing is overwritten. `show` prints the
+definition of the latest version, or of the one you ask for with `--version`.
+
+The same actions are in the `workflow_*` tools of the MCP server and in the
+`/api/workflows` API.
+
+## Running a workflow
+
+`agnes workflow run WORKFLOW` starts a run of the active version with the owner's rights; only the owner can. `agnes workflow test-run WORKFLOW` runs it in test mode: reads happen for real, every write is replaced by a labelled simulated receipt. To rework one step, `agnes workflow test-run WORKFLOW --from-step STEP --seed-run RUN` starts at that step and takes the earlier steps' saved results from RUN (the same version).
+
+`agnes workflow runs WORKFLOW` lists runs, `agnes workflow run-show RUN` shows every step, attempt and receipt and which paths ran, and `agnes workflow cancel RUN` stops a run and everything nested in it. A restart of Agnes in the middle of a run loses and repeats nothing. If the outcome of a send is unknown, the run stops and says so; it never sends again by itself.
+
+## When a run fails
+
+{{ brand }} keeps an eye on the workflows you own. When a run fails, is blocked or stops with an unknown outcome, you get a notice in your inbox for the batch of problems (at most two workflows in each notice, so none is cut off) (the people named as deputies on the workflow get it too). If your personal agent is on, the notice says in plain words what went wrong and what to check; if you have paused it, the notice carries the recorded error only. The agent may also save a draft fix as a new version. A draft is never turned on: you read it, test it and activate it yourself, and it cannot change who the workflow acts for, where it sends, its schedule or budget, or add a new kind of action.
+
+After several failed runs in a row a workflow pauses itself. Three is the default; set your own with `watch: {max_failures: 5}` in the definition. A successful run starts the count again. The owner or an active deputy can resume a workflow paused this way.
+
+## Start from a BPMN diagram
+
+If your process is already drawn in a BPMN 2.0 tool, import the file instead of writing it again:
+
+```bash
+agnes workflow import-bpmn invoice-approval.bpmn --draft-out invoice-approval.yaml
+```
+
+Nothing is saved. You get a draft and a list of what every element of the diagram became. Tasks turn into
+steps for a person or an agent, exclusive gateways into a choice, parallel gateways into steps that run side by
+side, and sub-processes into a group of steps. Some things cannot be carried over: timers, messages, boundary
+events, calls to other processes and loops without a limit. Each one is listed with the reason, and your agent
+asks you what to do about it. Every person or agent the diagram implies is a placeholder called `unassigned` that
+you replace before you save the draft with `agnes workflow create`. The file is checked as untrusted text:
+files with external references or an unusual size are refused.
+
+## Check it, then activate it
+
+```bash
+agnes workflow readiness <workflow>
+agnes workflow activate <workflow> --acknowledge <pair-id>
+```
+
+`readiness` checks, without calling a model, that the agents, people, connections, consents and permissions the workflow depends on exist and may be used, and that its dollar cap is set. Anything that is not green blocks activation; a connection that did not answer in time shows as unknown. Where information from one place would be visible in a wider one (a Linear project posted to a Slack channel) the check lists the pair with an id; you acknowledge it when you activate, and the acknowledgement is tied to those exact places.
+
+Only the owner activates, using their own session or token. Nothing runs without it, and every new version is activated again.
+
+## Consents
+
+When a workflow uses someone else's connection, the definition names that person. They lend it with `agnes workflow consent grant <workflow> --connection slack --operation slack.post_message`, can narrow it, and withdraw it with `agnes workflow consent revoke`. Giving or withdrawing a consent means the owner activates the workflow again; withdrawing pauses it.
+
+## Deputies and handover
+
+The owner names a deputy until an end date with `agnes workflow deputy add <workflow> <user> --until <date>`. A deputy can pause and resume, rerun a failed run, settle an unknown outcome and answer approvals routed to the owner. Each of these is recorded under the deputy's name and the owner is told. A deputy never activates, changes consents or uses their own accounts.
+
+`agnes workflow handover <workflow> --to <user>` gives the workflow to someone else. It is paused, approvals waiting are cancelled, consents that do not allow succession end, and the new owner resumes it, collects the consents it needs and activates it.
+
+Pausing, deactivating and withdrawing a consent keep working even when Workflows are turned off.
+
+## In the web app
+
+{{ brand }} shows workflows under **Workflows** in the left menu: the ones you can open, with their owner, state and saved version. Open one to see:
+
+- **Diagram**: the steps drawn in lanes for people, agents, checks and actions, and a plain sentence for each step.
+- **Readiness**: the readiness check with the reason for every item. **Check connections** asks each connection whether it still answers.
+- **Runs**: every run of the workflow, labelled live or test, with its result and when it started. Open a run to see each step with its attempts, receipts and output, and, for a test run, which steps ran and which did not. A receipt from a test run says it is simulated: nothing was sent. An Editor or the person who started a run can cancel it while it is open. The owner can start a test run, and from a finished run can start another one from any step, which reuses the earlier steps' saved results.
+- **Approvals**: the actions of this workflow that wait for your answer, each with where it goes and exactly what is sent. Approve or reject after a confirmation; approving covers only what is shown. If the content cannot be checked, you can only reject.
+- **Definition**: the saved text of a version, the list of versions, and a comparison of two versions line by line.
+- **Settings**: the owner activates, deactivates, pauses and resumes the workflow; a person the workflow asks lends their own connection here and can withdraw it; the owner names deputies, always with an end date, and can hand the workflow over.
+
+## Who can do what
+
+Anyone signed in can write a workflow and becomes its owner. Sharing follows
+Artifacts: a Reader can open it, an Editor can save new versions, and only the
+owner and admins manage it. If a workflow is moved to a new owner, or put in the
+bin, it is paused; restoring it from the bin does not turn it back on.
+
+An admin turns Workflows on in the server settings. Until then these commands
+and tools say workflows are not turned on.
+
+## Approvals
+
+A step that writes outside {{ brand }} says how it is approved. `none` asks nobody; the checks on the
+destination and the content still run. `agent($bindings.reviewer)` has the named agent read the exact action
+and answer allow or deny with a reason; the agent has no tools and treats the message text as untrusted. A
+denial stops that action and tells the workflow's owner. `person` waits for a person: the named one, or the
+owner or an active deputy.
+
+```bash
+agnes workflow approvals
+```
+
+lists what is waiting for you. Approving or rejecting is done in the web app, by you in your own signed-in
+session; the command line, your agent and tokens can only list. You approve exactly the content you were shown:
+if it changes, the approval no longer matches and you are asked again. An approval that is not answered in
+72 hours expires and never approves.

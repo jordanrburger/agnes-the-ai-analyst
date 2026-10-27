@@ -310,6 +310,7 @@
     {% set _on_apps = _path == '/apps' or _path.startswith('/apps/') %}
     {% set _on_artifacts = _path.startswith('/artifacts') or (can_artifacts and _on_apps and data_apps_enabled() and artifacts_apps_merged_enabled()) %}
     {% set _on_decisions = _path == '/decisions' or _path.startswith('/decisions/') %}
+    {% set _on_workflows = _path == '/workflows' or _path.startswith('/workflows/') %}
     {% set _on_wallet = _path == '/wallet' or _path.startswith('/wallet/') %}
     {# The Agents row, captured ONCE and emitted in exactly one zone: with
        New chat and Chats under the flat layout (`named_browse_destinations`),
@@ -450,6 +451,12 @@
         <a class="rail-i {% if _on_decisions %}on{% endif %}" href="/decisions" id="nav-decisions"{% if _on_decisions %} aria-current="page"{% endif %}>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 21V4M5 4h12l-2.5 4.5L17 13H5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
             <span class="rail-i-label">Decisions</span>
+        </a>
+        {% endif %}
+        {% if can_workflows %}
+        <a class="rail-i {% if _on_workflows %}on{% endif %}" href="/workflows" id="nav-workflows"{% if _on_workflows %} aria-current="page"{% endif %}>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="4" width="6" height="5" rx="1.4" stroke="currentColor" stroke-width="1.7"/><rect x="14.5" y="15" width="6" height="5" rx="1.4" stroke="currentColor" stroke-width="1.7"/><path d="M9.5 6.5H13a2 2 0 0 1 2 2v1.5M12 9.5v3.5a2 2 0 0 0 2 2h.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span class="rail-i-label">Workflows</span>
         </a>
         {% endif %}
         {% if not _rail_next and can_agent_profiles and not named_browse_destinations %}{{ _agents_row }}{% endif %}
@@ -641,6 +648,15 @@
         </a>
     </div>
     {% endif %}
+    {% for _holder_entry in admin_nav_holder_entries() %}
+    {% set _holder_on = _holder_entry['href'] == admin_nav_active_href(_path) %}
+    <div class="rail-admin">
+        <a class="rail-i {% if _holder_on %}on{% endif %}" href="{{ _holder_entry['href'] }}"{% if _holder_on %} aria-current="page"{% endif %}>
+            {{ ico.icon(_holder_entry['icon'], 18) }}
+            <span class="rail-i-label">{{ _holder_entry['label'] }}</span>
+        </a>
+    </div>
+    {% endfor %}
     {% endif %}
 
     {# ── Topbar-only overflow menu ("…") ──────────────────────────────────
@@ -1126,6 +1142,7 @@
 {% if can_artifacts %}{{ _sp('Artifacts', '/artifacts', 'Page', 'documents pages dashboards reports published') }}{{ _sp('Artifacts › Systems', '/artifacts?view=systems', 'Page', 'design systems brand theme colors fonts content systems document types writing styles templates') }}{% endif %}
 {% if data_apps_enabled() and artifacts_apps_merged_enabled() %}{{ _sp('Apps', '/apps', 'Page', 'data apps tools dashboards hosted linked') }}{% endif %}
 {% if can_company_decisions %}{{ _sp('Decisions', '/decisions', 'Page', 'decision log policy') }}{% endif %}
+{% if can_workflows %}{{ _sp('Workflows', '/workflows', 'Page', 'processes automation steps approvals readiness deputies') }}{% endif %}
 {% if can_agent_profiles %}{{ _sp('Agents', '/agents', 'Page', 'assistants') }}{{ _sp('Agents › Schedules', '/agents/schedules', 'Page', 'scheduled runs automations recurring') }}{{ _sp('New agent', '/agents?new=1', 'Page', 'create build agent') }}{% endif %}
 {% if plugins_destination_enabled() %}{{ _sp('Library', '/library', 'Page', 'data knowledge files documents memory definitions metrics') }}{% else %}{{ _sp('Library', '/library', 'Page', 'data knowledge skills plugins files') }}{% endif %}
 {% if named_browse_destinations %}
@@ -1136,6 +1153,7 @@
 {{ _sp('Library › Not added yet', '/library?scope=available', 'Page', 'browse install add available marketplace plugins skills') }}
 {% endif %}
 {% if can_review_memory %}{{ _sp('Improvement', '/admin/improvement', 'Page', 'memory proposals review corporate memory curator') }}{% endif %}
+{% for _holder_entry in admin_nav_holder_entries() %}{{ _sp(_holder_entry['label'], _holder_entry['href'], 'Admin') }}{% endfor %}
 {% if can_wallet %}{{ _sp('Wallet', '/wallet', 'Page', 'balance purchases spending') }}{% endif %}
 {{ _sp('Your activity', '/me/activity', 'Page', 'usage history my activity activity center') }}
 {{ _sp('Settings › Profile', '/settings/profile', 'Settings', 'account profile name display name email password change password') }}

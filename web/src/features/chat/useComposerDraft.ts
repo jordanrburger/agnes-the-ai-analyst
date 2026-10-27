@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { withLinkedQuestion } from './linkedQuestion'
 import { takeSignInDraft } from './signIn'
 
 const draftKey = (email: string, chatId: string | null) =>
@@ -29,6 +30,11 @@ const initial = (key: string, chatId: string | null) => {
   const merged = saved && !stashed.includes(saved) ? `${stashed}\n\n${saved}` : stashed
   write(key, merged)
   return { value: merged, recovered }
+}
+
+export const seedComposerDraft = (email: string, chatId: string, question: string) => {
+  const key = draftKey(email, chatId)
+  write(key, withLinkedQuestion(question, read(key)))
 }
 
 export const useComposerDraft = (email: string, chatId: string | null) => {

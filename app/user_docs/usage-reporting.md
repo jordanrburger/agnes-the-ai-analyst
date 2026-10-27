@@ -94,7 +94,9 @@ a service account or an agent acting on its own never makes anyone active.
 - **No reach beyond the receiver.** Events go only to the address your
   administrators entered, over HTTPS, and nowhere else. Maintainer access is a
   separate, optional feature that sends no events: the operator reads
-  operating numbers from the instance. See
+  operating numbers from the instance. The ops export is another one: it
+  writes those operating numbers, not events, to a Storage bucket once a day
+  (see [Ops export](/documentation/ops-export)). See
   [Privacy and your data](/documentation/privacy-and-your-data).
 
 Your administrators can go further. With `include_person` switched off, no

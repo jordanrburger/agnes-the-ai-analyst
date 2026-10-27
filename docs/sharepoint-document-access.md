@@ -97,9 +97,10 @@ not yet follow each person's SharePoint permissions in every case:
 - **Documents whose SharePoint origin is not proven** — #4670 "SharePoint
   Origin: GLOSSARY promises fail-closed for unproven origin, classifier marks
   only four cases". Such a document follows the collection rule only.
-- **Paused admin mode** — #4737 "Paused admin mode is ignored outside memory
-  delivery (is_user_admin skips elevation_paused)". An admin who paused admin
-  mode still gets the admin bypass.
+- **Paused admin mode while `admin_pause_covers_reads` is off** — the
+  document read scope follows the pause only with that rollout switch on
+  ([`feature-flags.md`](feature-flags.md#current-flags), #4737); with it off,
+  the default, an admin who paused admin mode still gets the admin bypass.
 - **Memory review** — #4063, [sixth to eighth case](https://github.com/keboola/agnes-the-ai-analyst/issues/4063#issuecomment-6336285729). Curators and admins see the text of memory proposals and
   items, with their history and evidence, without the document check. A
   proposal that contradicts existing items copies their text into a decision
@@ -110,9 +111,10 @@ not yet follow each person's SharePoint permissions in every case:
   not record which SharePoint documents they came from; the person who saves
   or publishes the copy is responsible for who can read it.
 - **Admin views of conversations** — #4063, [third case, extended](https://github.com/keboola/agnes-the-ai-analyst/issues/4063#issuecomment-6336285729). Session transcripts, session analysis and
-  the conversation export are admin-only, and they show tool results with
-  document passages without the document check, also to an admin whose
-  credential is limited to the data stack.
+  the conversation export are admin-only (with super admin mode on, they need
+  Transcript access instead), and they show tool results with document
+  passages without the document check, also to a reader whose credential is
+  limited to the data stack.
 - **Collection details** — #5243 "SharePoint: collection details and file actions check
   documents". A person who can read one document of a collection
   sees its name, description and the full list of SharePoint folders it
@@ -444,6 +446,7 @@ every use, no restart.
 | `max_age_hours` | 24 | 1–72 | permission data older than this hides the content (fail closed) |
 | `reconcile_interval_hours` | 3 | 1–24 | how often each library is fully reconciled |
 | `rate_limit_ru_per_minute` | 1000 | 60–100000 | Graph resource units Agnes may use per minute per tenant |
+| `drive_lock_wait_ms` | 2000 | 100–10000 | how long a change notification or scheduled check waits for a library a permission walk is committing before it skips; the walk's own commit or a following scheduled check makes up the skipped read later |
 
 A save is refused with `sharepoint_access_invalid` unless
 `refresh_interval_hours × 1.2 + 5 minutes < max_age_hours` (20 % jitter on

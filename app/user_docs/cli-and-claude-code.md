@@ -48,6 +48,16 @@ There is no one-line installer for Windows. Install `uv` first
 (`winget install --id=astral-sh.uv`), then use step 2 of the guided setup.
 If `agnes` isn't found in a new terminal, add `~/.local/bin` to your `PATH`.
 
+On Windows the CLI and the Python it runs on are kept in `.agnes\uv` in your
+user folder, not in AppData. Packaged Windows apps (MSIX, which includes apps
+from the Microsoft Store), the Claude desktop app among them, keep everything
+written to AppData from inside them in a private folder no other program can
+see, so a CLI installed there works only inside that app. The guided setup
+installs to `.agnes\uv` even when it runs inside the desktop app.
+If you set up the CLI inside the Claude desktop app before this change and
+`agnes` fails in a normal terminal, see
+[Troubleshooting](/documentation/troubleshooting#on-windows-agnes-works-only-inside-the-claude-desktop-app).
+
 To sign in and set up a workspace by hand:
 
 ```bash
@@ -64,7 +74,10 @@ new device needs longer, add `--login-timeout 600` (30 to 3600 seconds) to
 `agnes auth login` or `agnes onboard`.
 
 `agnes auth login --password` signs in with your email and password in the
-terminal instead. If an administrator set your password, it is refused until
+terminal instead. A wrong address, a wrong password and an account without a
+password all fail with the same message; an account that signs in with Google,
+SSO or a magic link has no password, so use `agnes auth login` without
+`--password`. If an administrator set your password, it is refused until
 you choose your own: sign in once with that password in the browser, set a new
 one on the page it takes you to, then run the command again.
 
@@ -102,13 +115,13 @@ never lands in your shell history.
 | `agnes schema <table>` | Shows a table's columns and types |
 | `agnes describe <table> -n 5` | Shows the columns plus five sample rows |
 | `agnes query "SELECT …"` | Runs SQL and prints the result |
-| `agnes search "<term>"` | Searches everything: documents, knowledge, tables, metrics, glossary, plugins |
+| `agnes search "<term>"` | Searches everything: documents, knowledge, company decisions, tables, metrics, glossary, plugins |
 | `agnes pull` | Downloads fresh copies of your data |
 | `agnes update` | Brings the CLI, your workspace, plugins and data up to date |
 | `agnes version` | Shows your CLI version, the newest one on the server and how the last update went |
 | `agnes status` | Shows whether your workspace is set up and when data last synced |
 | `agnes auth status` | Shows who you're signed in as and when your token expires |
-| `agnes docs list [TERM]` | Lists these documentation pages, or searches them |
+| `agnes docs list [TERM]` | Lists these documentation pages, or searches them (up to 2,000 characters) |
 | `agnes docs show <slug>` | Reads one documentation page in the terminal |
 | `agnes memory notes list` | Shows what {{ brand }} remembers about you |
 | `agnes memory notes add "<note>"` | Saves a note about you that you confirmed; `remove <id>` takes it back, `suggest` offers a fact to everyone |
@@ -184,11 +197,15 @@ Things to know when you use several instances:
 - **Start Claude Code in the workspace folder itself**, not in one of its
   subfolders: Claude Code reads the workspace's settings, and with them its
   automatic updates, only from the folder it was started in.
-- **Moved a workspace folder?** Run `agnes --profile <name> init` in its new
-  place. A workspace is tied to the folder it was set up in, so after a move
-  the CLI refuses to use it until you set it up again. The same refusal
-  appears for a folder you copied or downloaded from someone else; run the
-  command there only if you trust that folder.
+- **Moved a workspace folder?** Run
+  `agnes --profile <name> init --force --server-url <server>` in its new
+  place, with the address of that profile's instance. A workspace is tied
+  to the folder it was set up in, so after a move the CLI refuses to use it
+  until you set it up again, and `--force` is needed because the folder
+  still carries its finished setup. It regenerates `CLAUDE.md`, keeping a
+  backup, and leaves `CLAUDE.local.md` alone. The same refusal appears for a
+  folder you copied or downloaded from someone else; run the command there
+  only if you trust that folder.
 - **Data tools inside another instance's workspace.** If you turned on
   `agnes global enable`, the data tools named `agnes` follow the workspace you
   are in. Where an instance also offers its hosted data tools, they appear as
@@ -252,7 +269,9 @@ agnes query "SELECT event_date, COUNT(*) FROM sessions_last_30d GROUP BY 1"
 
 - Always list columns in `--select`, and always add a `--where` (or at least
   a `--limit`).
-- Run `--estimate` first when you're unsure how big the result will be.
+- Run `--estimate` first when you're unsure how big the result will be. It
+  also works with `--from-query`: the server prices that statement, with any
+  access policy applied, and nothing is fetched.
 - Check `agnes snapshot list` before fetching again. You may already have
   what you need.
 - Clean up with `agnes snapshot drop <name>` when you're done. `agnes
@@ -261,7 +280,10 @@ agnes query "SELECT event_date, COUNT(*) FROM sessions_last_30d GROUP BY 1"
 A single total, such as a count, doesn't need a snapshot. Just run it
 server-side: `agnes query --remote "SELECT COUNT(*) FROM web_sessions"`.
 Very expensive remote queries are stopped by a cost limit. If you hit it,
-narrow the `--where` or switch to a snapshot.
+narrow the `--where` or switch to a snapshot. A server-side answer also has a
+size limit (256 MiB unless your admin changed it): when the rows reach it, you
+get the rows that fit and a note saying the result was truncated at a
+server limit. Select fewer columns or filter the rows.
 
 **See what a query would cost before you run it.** `agnes query --dry-run
 "SELECT …"` runs nothing. It prints where the statement would run, how much
@@ -350,7 +372,10 @@ automatically when a Claude Code session starts or ends in that folder:
   upgrades the CLI, refreshes your workspace files and plugins, uploads
   anything from earlier sessions that didn't get sent, and downloads fresh
   data. It never delays your session. A new CLI version takes effect in the
-  next session.
+  next session. It leaves the files in `.claude/` alone when their content
+  has not changed, and records each run as one line in
+  `.claude/agnes/update.log`, with the UTC times the run started (`started`)
+  and finished (`ts`), to the second.
 - **Outside Claude Code too,** any `agnes` command checks at most once an
   hour whether the server has a newer CLI. If it does, the CLI updates itself
   in the background and the new version takes effect from your next command.
@@ -366,7 +391,9 @@ automatically when a Claude Code session starts or ends in that folder:
 
 The hooks only run in your {{ brand }} workspace folder, not in your other
 projects. To keep a particular session from being uploaded, type
-`/agnes-private` in that session. What is uploaded and why is explained in
+`/agnes-private` in that session. When your administrator has turned it on for
+every folder, the command also works outside the workspace folder, so you can
+mark a session in any of your projects. What is uploaded and why is explained in
 [Privacy and your data](/documentation/privacy-and-your-data).
 
 Put your personal instructions for Claude in `.claude/CLAUDE.local.md`. The
@@ -393,6 +420,12 @@ kept.
   folder on this computer. The data tools let your assistant do what the
   commands above do without a terminal: query, pull, and work with snapshots
   (estimate, create, list, drop) and see how much disk they use.
+  Your workspace folder stays as it is: other folders read its data,
+  unless the folder you are in is a workspace itself, and only sessions
+  you run in it or in its git worktrees are uploaded. If you move it, run
+  `agnes init --force --server-url {{ server_url }}` in its new place;
+  `agnes global status` shows which folder it is, warns once it is gone
+  and prints that command with your profile's server.
 - **Using Codex as well, or instead?** `agnes global enable --client codex`
   sets Codex up the same way: your plugins, the data tools and the
   {{ brand }} instructions in every folder. Restart Codex afterwards and run

@@ -82,14 +82,16 @@ sharing aren't copied. People an agent is shared with can duplicate it too.
 To turn an agent you built into a template, choose **Save as template** from
 its **More actions** menu. The template copies the role, instructions, tone and greeting, and
 never the agent's data, connections, memory, schedules or sharing. It stays
-private until you share it.
+private until you share it. Saving again under a name you already use creates
+another template with the next free name (`-2`, `-3`, ...).
 
 **Manage templates** in the New agent window opens your own templates. There
 you can **Edit** a template's name and description, **Update from agent** to
 copy the role, instructions, tone and greeting again from the agent you saved
 it from, **Share** it with groups or with everyone after a review, or
 **Delete** it. Deleting a template doesn't change the agents already made from
-it.
+it. If the store's review flagged a template, the template says so and you can't
+delete it until an admin resolves it.
 
 The builder pairs a conversation with the configuration. Describe what you
 need ("an agent that answers revenue questions from our sales data") and it
@@ -134,6 +136,13 @@ The configuration panel's sections:
 | **Surfaces** | Where it runs — web chat today; other surfaces can be marked as planned |
 | **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run. **Credentials** holds the agent's git tokens. A trigger can run the agent only for the deliveries you want: besides an event filter, **Run only when** takes one condition per line on the delivery's content, such as `data.labels[].name contains bot`, and a delivery that fails one starts no run |
 | **Boundaries** | Shown read-only: the agent's model and monthly token cap (its own settings, not your admin's), your daily AI spend limit and how much of it you have used today, and that sensitive actions need confirmation. When the agent's data includes a table with an access policy or a SharePoint collection, a warning says that a schedule, **Run now** or an inbound trigger runs the agent with your access, and lists what that means for each: a table shows only the rows you can see; a SharePoint collection shows all documents in the collection, or, while SharePoint document-level access is on, only the documents you can open in SharePoint |
+
+The builder's **Name** field takes up to 40 characters. Through the API or
+`agnes agent create` / `agnes agent update`, a name is one line of at most
+120 characters, without control or invisible formatting characters, and a
+description is at most 500 characters; a request that breaks either rule is
+refused and says which. A schedule's name follows the same rule for line
+breaks and control characters. The monthly token cap cannot be negative.
 
 Try it in **Preview** before you finish. Preview is a real conversation with
 the agent. Your changes are saved before each message, and the conversation
@@ -192,6 +201,9 @@ task — not how to query data.
 
 Then test it in Preview with the questions real users will ask, including
 one it should refuse.
+
+Each earlier version of the instructions is kept, and you can restore one. See
+[Instruction history](/documentation/instruction-history).
 
 Instructions can also come from an artifact, so the people who edit that
 document shape how the agent behaves; on instances with voice calls, people

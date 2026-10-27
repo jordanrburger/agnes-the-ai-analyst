@@ -22,7 +22,13 @@ import logging
 from collections.abc import Collection
 from dataclasses import dataclass
 
-from connectors.internal.access import INTERNAL_TABLES, InternalTable, is_aggregate_table
+from connectors.internal.access import (
+    INTERNAL_TABLES,
+    SHARED_USAGE_TABLE_IDS,
+    InternalTable,
+    is_aggregate_table,
+    is_switch_gated,
+)
 from src.grant_sources import SYSTEM_SEED
 from src.repositories import (
     data_packages_repo,
@@ -69,8 +75,8 @@ USAGE_PACKAGE_DESCRIPTION = (
     "telemetry, and the audit trail of actions performed against this "
     "instance — plus, for admins, the extraction and fact-ingest pipelines' "
     "own operational history. Members see only their own rows on the "
-    "usage tables, or everyone's sessions, telemetry, turns and LLM calls when "
-    "the instance turns on usage_visible_to_everyone; admins see everything, including the two admin-only "
+    "usage tables; with usage_visible_to_everyone on, agnes_sessions_everyone also lists everyone's "
+    "sessions except the ones marked private. Admins see everything, including the two admin-only "
     "operational tables no member row ever appears on."
 )
 # The guidance fields below are what the catalog UI and any LLM (chat agent,
@@ -98,9 +104,10 @@ USAGE_PACKAGE_LONG_DESCRIPTION = (
     "`agnes_facts_ingest_runs` (one row per fact-graph ingest batch, "
     "including the real LLM spend ledger; Postgres-backed instances only). "
     "The first seven are filtered to YOUR rows — admins see everyone. When "
-    "the instance turns on usage_visible_to_everyone, agnes_sessions, "
-    "agnes_turns, agnes_telemetry and agnes_llm_calls show everyone's rows "
-    "too; agnes_audit and the two issue tables stay yours. The "
+    "the instance turns on usage_visible_to_everyone, a tenth table, "
+    "`agnes_sessions_everyone`, lists everyone's sessions with the same "
+    "counters and tokens, except the ones their owner marked private; "
+    "agnes_sessions and the other tables stay yours. The "
     "last two are admin/operator data, not a per-user table: they carry no "
     "row for anyone (not even an admin's own activity) unless the caller is "
     "an admin, because a run belongs to a connection or a set of "
@@ -119,8 +126,11 @@ USAGE_PACKAGE_WHEN_TO_USE = [
     "Admins: auditing an extraction run's or a fact-ingest batch's true LLM cost (agnes_extraction_runs.usage, agnes_facts_ingest_runs.llm_usage) instead of trusting one dashboard's arithmetic",
 ]
 USAGE_PACKAGE_WHEN_NOT_TO_USE = [
-    "Team- or instance-wide reporting — you only see your own rows unless the instance turns on "
-    "usage_visible_to_everyone; admins use /admin/telemetry and /admin/adoption",
+    (
+        "Team- or instance-wide reporting — you only see your own rows (with usage_visible_to_everyone on, "
+        "agnes_sessions_everyone lists everyone's non-private sessions); "
+        "admins use /admin/telemetry and /admin/adoption"
+    ),
     "Local analysis of these tables via `agnes pull` — they are server-side only; use `agnes query` instead",
     "Reading conversation content — transcripts are admin-only; these tables hold metadata and token counts",
     "A non-admin looking for extraction/ingest run history — agnes_extraction_runs and agnes_facts_ingest_runs return zero rows for anyone who is not an admin, regardless of this grant",
@@ -227,10 +237,26 @@ def maintainer_ops_enabled() -> bool:
     return use_pg() and bool(switch_value("maintainer_ops"))
 
 
-def internal_table_available(table_id: str) -> bool:
+def usage_visible_to_everyone() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("usage_visible_to_everyone"))
+
+
+def _served_by_backend(table_id: str) -> bool:
     if is_aggregate_table(table_id):
         return maintainer_ops_enabled()
     return table_id not in PG_ONLY_INTERNAL_TABLE_IDS or use_pg()
+
+
+def internal_table_available(table_id: str) -> bool:
+    if table_id in SHARED_USAGE_TABLE_IDS and not usage_visible_to_everyone():
+        return False
+    return _served_by_backend(table_id)
+
+
+def switched_off_table(table_id: str) -> bool:
+    return is_switch_gated(table_id) and not internal_table_available(table_id)
 
 
 def registrable_internal_tables() -> tuple[InternalTable, ...]:
@@ -240,7 +266,7 @@ def registrable_internal_tables() -> tuple[InternalTable, ...]:
     captured at import) so the set follows the active backend — and so a test
     that patches the tuple still sees its own value.
     """
-    return tuple(t for t in INTERNAL_TABLES if internal_table_available(t.registry_id))
+    return tuple(t for t in INTERNAL_TABLES if _served_by_backend(t.registry_id))
 
 
 def ensure_internal_tables_registered() -> set[str]:

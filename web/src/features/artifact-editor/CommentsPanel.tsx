@@ -2,7 +2,9 @@ import type { Editor } from '@tiptap/core'
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
-import { SidePanel, StateView } from '../../patterns'
+import { StateView } from '../../patterns'
+import { AskAgnesAboutComment } from './assistantSlot'
+import type { EditorSlotContext } from './slots'
 import { KEYS, type CommentThread, type EditorApi } from './api'
 import { locateQuote, quoteHighlightKey, type QuoteSelector } from './highlight'
 
@@ -29,19 +31,19 @@ function show(editor: Editor, selector: QuoteSelector): boolean {
   return true
 }
 
-export function CommentsPanel({
+export function CommentsList({
   api,
   artifactId,
   editor,
   baseVersion,
-  onClose,
+  context,
   onShown,
 }: {
   api: EditorApi
   artifactId: string
   editor: Editor
   baseVersion: number | null
-  onClose: () => void
+  context: EditorSlotContext | null
   onShown: () => void
 }) {
   const comments = useQuery({
@@ -62,84 +64,78 @@ export function CommentsPanel({
   }
 
   return (
-    <SidePanel docked open title="Open comments" onOpenChange={(next) => !next && onClose()}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        {comments.isPending && <StateView state="loading" message="Loading comments" />}
-        {comments.isError && (
-          <StateView
-            state="failed"
-            message="Comments did not load."
-            action={
-              <Button
-                type="button"
-                variant="secondary"
-                size="small"
-                onClick={() => void comments.refetch()}
-              >
-                Try again
-              </Button>
-            }
-          />
-        )}
-        {comments.isSuccess && threads.length === 0 && (
-          <StateView state="empty" message="No open comments." />
-        )}
-        {[...whole, ...passages].map((thread) => {
-          const selector = selectorOf(thread)
-          const gone = missing.has(thread.id)
-          return (
-            <div
-              key={thread.id}
-              style={{
-                border: '1px solid var(--ds-border)',
-                borderRadius: 'var(--ds-radius-md)',
-                padding: 10,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 6,
-              }}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      {comments.isPending && <StateView state="loading" message="Loading comments" />}
+      {comments.isError && (
+        <StateView
+          state="failed"
+          message="Comments did not load."
+          action={
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              onClick={() => void comments.refetch()}
             >
-              <span style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
-                {thread.author_name ?? 'Someone'}
-                {selector ? '' : ' on the whole document'}
-              </span>
-              {selector && (
-                <blockquote
-                  style={{
-                    margin: 0,
-                    paddingLeft: 8,
-                    borderLeft: '2px solid var(--ds-border-strong)',
-                    color: 'var(--ds-text-secondary)',
-                    fontSize: 13,
-                  }}
-                >
-                  {selector.exact}
-                </blockquote>
-              )}
-              <span style={{ fontSize: 14 }}>{thread.body}</span>
-              {selector && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="small"
-                    onClick={() => open(thread)}
-                  >
-                    Show in text
-                  </Button>
-                  {gone && (
-                    <span role="status" style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
-                      {baseVersion
-                        ? `Text changed since v${thread.version_number ?? baseVersion}`
-                        : 'Text changed'}
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
-          )
-        })}
-      </div>
-    </SidePanel>
+              Try again
+            </Button>
+          }
+        />
+      )}
+      {comments.isSuccess && threads.length === 0 && (
+        <StateView state="empty" message="No open comments." />
+      )}
+      {[...whole, ...passages].map((thread) => {
+        const selector = selectorOf(thread)
+        const gone = missing.has(thread.id)
+        return (
+          <div
+            key={thread.id}
+            style={{
+              border: '1px solid var(--ds-border)',
+              borderRadius: 'var(--ds-radius-md)',
+              padding: 10,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6,
+            }}
+          >
+            <span style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
+              {thread.author_name ?? 'Someone'}
+              {selector ? '' : ' on the whole document'}
+            </span>
+            {selector && (
+              <blockquote
+                style={{
+                  margin: 0,
+                  paddingLeft: 8,
+                  borderLeft: '2px solid var(--ds-border-strong)',
+                  color: 'var(--ds-text-secondary)',
+                  fontSize: 13,
+                }}
+              >
+                {selector.exact}
+              </blockquote>
+            )}
+            <span style={{ fontSize: 14 }}>{thread.body}</span>
+            {context && <AskAgnesAboutComment context={context} thread={thread} />}
+            {selector && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Button type="button" variant="secondary" size="small" onClick={() => open(thread)}>
+                  Show in text
+                </Button>
+                {gone && (
+                  <span role="status" style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
+                    {baseVersion
+                      ? `Text changed since v${thread.version_number ?? baseVersion}`
+                      : 'Text changed'}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )
+      })}
+    </div>
   )
 }

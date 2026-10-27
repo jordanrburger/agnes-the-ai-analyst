@@ -60,7 +60,7 @@ JUNIT = f"""<?xml version="1.0" encoding="utf-8"?>
 KNOWN = {
     "test_auth_guards.py::test_known_alpha": {"finding": "F-101", "issue": "", "note": "known alpha"},
     "test_query_guards.py::test_known_beta": {"finding": "F-102", "issue": "https://example.com/i/1"},
-    "test_auth_guards.py::test_known_gamma": {"finding": "F-103"},
+    "test_auth_guards.py::test_known_gamma": {"issue": "TEAG-103", "note": "gamma"},
 }
 
 
@@ -120,10 +120,10 @@ def test_without_known_every_failure_is_new(junit_file: Path, capsys: pytest.Cap
     assert "Run: n/a" in out
 
 
-def test_known_key_without_params_covers_parametrized_case(tmp_path: Path) -> None:
+def test_known_key_names_the_exact_node_like_the_collection_hook(tmp_path: Path) -> None:
     known = {"test_rbac_matrix.py::TestMatrix::test_cell": summ.KnownIssue(finding="C2-F1")}
-    assert summ.match_known("test_rbac_matrix.py::TestMatrix::test_cell[analyst-t1-rest]", known) is not None
-    assert summ.match_known("test_rbac_matrix.py::TestMatrix::test_other[x]", known) is None
+    assert summ.match_known("test_rbac_matrix.py::TestMatrix::test_cell[analyst-t1-rest]", known) is None
+    assert summ.match_known("test_rbac_matrix.py::TestMatrix::test_cell", known) is not None
 
 
 def test_long_message_is_truncated_and_markup_is_neutralised(
@@ -144,7 +144,15 @@ def test_long_message_is_truncated_and_markup_is_neutralised(
     assert len(line.split(": ", 1)[1]) == 40
 
 
-@pytest.mark.parametrize("content", ["- a\n- b\n", '"x.py::t": {"issue": ""}\n', "a: [\n"])
+@pytest.mark.parametrize(
+    "content",
+    [
+        "- a\n- b\n",
+        '"x.py::t": {"issue": ""}\n',
+        "a: [\n",
+        '"x.py::t": {"issue": "TEAG-1", "note": "n", "match": "("}\n',
+    ],
+)
 def test_invalid_known_file_exits_two(
     junit_file: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], content: str
 ) -> None:
@@ -224,8 +232,10 @@ def test_real_pytest_xpass_of_known_issue_is_reported_as_now_passing(real_pytest
     }
     summary = summ.summarize(summ.parse_junit(real_pytest_junit), known)
     assert [case.node_id for case in summary.new_failures] == ["test_sample.py::test_fail"]
-    assert [(case.node_id, label) for case, label in summary.known_failing] == [("test_sample.py::test_xfail", "F-102")]
-    assert [(case.node_id, entry.finding) for case, entry in summary.known_passing] == [
+    assert [(case.node_id, label) for case, label in summary.known_failing] == [
+        ("test_sample.py::test_xfail", "known: F-102")
+    ]
+    assert [(case.node_id, entry.label) for case, entry in summary.known_passing] == [
         ("test_sample.py::test_xpass", "F-103")
     ]
     assert dict(summary.skipped) == {"flag off": 1}
@@ -234,22 +244,22 @@ def test_real_pytest_xpass_of_known_issue_is_reported_as_now_passing(real_pytest
 GOLDEN_WITHOUT_BASELINE = (
     "## RC regression: 1.4.0 · 3/9 passed\n"
     "\n"
-    "**New failures (not in known issues): 2**\n"
+    "**New failures (not in known issues): 3**\n"
     "\n"
     "- `test_smoke.py::test_health`: AssertionError: expected 200, got 503 for Authorization: Bearer [redacted: jwt]\n"
+    "- `test_query_guards.py::test_known_beta`: assert 200 == 403\n"
     '- `test_route_sweep.py::test_routes`: failed on setup with "RuntimeError: seed failed '
     'ticket=[redacted: credential-assignment]"\n'
     "\n"
-    "<details><summary><b>Known issues still failing: 2</b></summary>\n"
+    "<details><summary><b>Known issues still failing: 1</b></summary>\n"
     "\n"
-    "- `test_auth_guards.py::test_known_alpha` → F-101\n"
-    "- `test_query_guards.py::test_known_beta` → F-102\n"
+    "- `test_auth_guards.py::test_known_alpha` → known: F-101\n"
     "\n"
     "</details>\n"
     "\n"
     "**Known issues now passing (remove from list?): 1**\n"
     "\n"
-    "- `test_auth_guards.py::test_known_gamma` → F-103: fixed? remove from known_issues.yaml\n"
+    "- `test_auth_guards.py::test_known_gamma` → TEAG-103: fixed? remove from known_issues.yaml\n"
     "\n"
     "**Skipped: 2**\n"
     "\n"
@@ -402,9 +412,9 @@ def test_compared_summary_order_and_labels(compared: dict[str, Path], capsys: py
         "- `test_a.py::test_fixed_known`",
     ]
     assert lines[positions[4] + 2 : positions[4] + 5] == [
-        "- `test_k.py::test_known_reg` → R1 · baseline passed: regression",
-        "- `test_k.py::test_known_pre` → F-102 · baseline fails too",
-        "- `test_k.py::test_known_new` → C4-001 · not on baseline",
+        "- `test_k.py::test_known_reg` → known: R1 · baseline passed: regression",
+        "- `test_k.py::test_known_pre` → known: F-102 · baseline fails too",
+        "- `test_k.py::test_known_new` → known: C4-001 · not on baseline",
     ]
     assert "- `test_a.py::test_fixed_known` → F-103: fixed? remove from known_issues.yaml · baseline fails too" in lines
     assert lines[-2:] == ["Run: https://ci/2", summ.INFO_LINE]
@@ -486,3 +496,13 @@ def test_unreadable_baseline_exits_two(
     assert code == 2
     assert out == ""
     assert "bad_baseline.xml" in err
+
+
+def test_a_known_test_failing_outside_its_match_regresses_against_a_known_baseline_xfail() -> None:
+    known = {"test_k.py::test_known": summ.KnownIssue(issue="TEAG-1", note="n")}
+    rc = [summ.Case("test_k.py::test_known", "failed", "RuntimeError: database unavailable")]
+    baseline = [summ.Case("test_k.py::test_known", "xfailed", "known: TEAG-1 | AssertionError: expected 403")]
+    summary = summ.summarize(rc, known)
+    assert _ids(summ.compare(summary, rc, baseline).regressions) == ["test_k.py::test_known"]
+    retuned = summ.compare(summary, rc, baseline, frozenset({"known_issues.yaml"}))
+    assert _ids(retuned.pre_existing) == ["test_k.py::test_known"]

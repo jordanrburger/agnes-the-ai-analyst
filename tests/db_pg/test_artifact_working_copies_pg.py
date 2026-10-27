@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import base64
 import threading
+from io import BytesIO
 
 import pytest
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from app.auth.dependencies import get_current_user
 from app.auth.session_principal import AgentPrincipal
@@ -18,9 +21,13 @@ MAIN = "https://agnes.example.com"
 BASE = "/api/artifacts/working-copies"
 
 
+@pytest.fixture
+def store() -> FakeObjectStore:
+    return FakeObjectStore()
+
+
 @pytest.fixture(autouse=True)
-def _artifacts_env(monkeypatch):
-    store = FakeObjectStore()
+def _artifacts_env(monkeypatch, store):
     monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
     monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
     monkeypatch.setenv("AGNES_ARTIFACTS_HOST", HOST)
@@ -217,6 +224,17 @@ def test_publish_of_an_existing_artifact_copies_the_summary_unless_told_otherwis
     assert _publish(env, saved, summary="", keywords=[]).status_code == 200
     v3 = c.get(f"/api/artifacts/{pub['id']}/versions/3", headers=owner).json()
     assert not v3["summary"] and not v3["keywords"]
+
+
+def test_publish_inherits_the_tags_edited_after_the_copy_was_opened(env):
+    c, owner = env["c"], env["owner"]
+    pub = c.post("/api/artifacts", json={"markdown": "# Memo\n\nv1", "keywords": ["alpha"]}, headers=owner).json()
+    wc = c.post(BASE, json={"artifact_id": pub["id"]}, headers=owner).json()
+    saved = _save(env, wc, markdown="# Memo\n\nv2").json()
+    edit = c.patch(f"/api/artifacts/{pub['id']}/versions/1/summary", json={"keywords": ["beta"]}, headers=owner)
+    assert edit.status_code == 200
+    assert _publish(env, saved).status_code == 200
+    assert c.get(f"/api/artifacts/{pub['id']}/versions/2", headers=owner).json()["keywords"] == ["beta"]
 
 
 def test_a_pinned_head_seeds_from_the_newest_live_version_and_says_so(env):
@@ -429,6 +447,31 @@ def _code_of(minted) -> str:
     return minted.json()["url"].split("c=", 1)[1]
 
 
+def _code_path(env, wc) -> str:
+    return f"/w/{wc['id']}/preview?c={_code_of(_mint(env, wc))}"
+
+
+def _page_title(html: str) -> str:
+    import re
+
+    found = re.search(r"<title>(.*?)</title>", html, re.DOTALL)
+    assert found is not None
+    return found.group(1).strip()
+
+
+def test_a_page_without_a_heading_keeps_the_artifact_title_in_publish_and_preview(env, reader):
+    from src.artifacts.service import service
+
+    first = _publish(env, _new(env, markdown="## Plan\n\nno top heading", title="Quarterly plan")).json()
+    opened = env["c"].post(BASE, json={"artifact_id": first["artifact_id"]}, headers=env["owner"]).json()
+    saved = _save(env, opened, markdown="## Plan\n\nsecond version").json()
+    page = reader.get(_code_path(env, saved))
+    published = _publish(env, saved).json()
+    html = service().read_html_text(first["artifact_id"], published["version"])
+    assert _page_title(html) == "Quarterly plan"
+    assert _page_title(page.text) == _page_title(html)
+
+
 def test_preview_renders_exactly_the_saved_revision_with_the_embed_policy(env, reader):
     wc = _new(env, markdown="# Plan\n\nsaved words")
     minted = _mint(env, wc)
@@ -467,6 +510,41 @@ def test_preview_is_unreachable_without_a_code_on_the_main_origin_and_for_a_stal
     assert env["c"].get(f"/_pub/w/{wc['id']}/preview?c=x").status_code == 404
     stale = _mint(env, {**wc, "revision": wc["revision"] + 5})
     assert stale.status_code == 409 and stale.json()["detail"]["error"] == "stale_revision"
+
+
+def test_preview_equals_the_published_page_for_an_existing_artifact(env, reader):
+    from src.artifacts.service import service
+
+    first = _publish(env, _new(env)).json()
+    opened = env["c"].post(BASE, json={"artifact_id": first["artifact_id"]}, headers=env["owner"]).json()
+    header = "---\nagnes:\n  font:\n    heading: serif\n  width: wide\n---\n\n"
+    saved = _save(env, opened, markdown=header + "# A different heading\n\nbody words").json()
+    assert saved["title"] == "Plan"
+    page = reader.get(_code_path(env, saved))
+    assert page.status_code == 200
+    published = _publish(env, saved).json()
+    html = service().read_html_text(first["artifact_id"], published["version"])
+    assert "<title>A different heading</title>" in html and "data:font/woff2;base64," in html
+    assert page.text.startswith(html)
+
+
+def test_an_illustration_saves_reopens_and_publishes_unchanged(env, reader):
+    import json
+    from pathlib import Path
+
+    from src.artifacts import diagram_svg
+    from src.artifacts.service import service
+
+    cases = json.loads((Path(__file__).parents[1] / "fixtures" / "diagram_svg_cases.json").read_text(encoding="utf-8"))
+    svg = next(entry["svg"] for entry in cases if entry["name"].startswith("an illustration with"))
+    figure = diagram_svg.build_figure("Sunrise", svg)
+    wc = _new(env, markdown=f"# Plan\n\n{figure}\n\nafter")
+    reopened = env["c"].get(f"{BASE}/{wc['id']}", headers=env["owner"])
+    assert reopened.status_code == 200 and figure in reopened.json()["markdown"]
+    page = reader.get(_code_path(env, wc))
+    published = _publish(env, wc).json()
+    html = service().read_html_text(published["artifact_id"], published["version"])
+    assert figure in html and page.text.startswith(html)
 
 
 def test_preview_redemption_rechecks_the_switch(env, reader, switch):
@@ -747,3 +825,148 @@ def test_replaying_a_publish_never_moves_the_base_back_after_a_rebase(env):
     replay = _publish(env, saved)
     assert replay.status_code == 200 and replay.json()["version"] == 2
     assert c.get(f"{BASE}/{wc['id']}", headers=owner).json()["base_version"] == 3
+
+
+def _shot(color=(30, 90, 200)) -> str:
+    buffer = BytesIO()
+    Image.new("RGB", (1200, 630), color).save(buffer, format="JPEG")
+    return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode()
+
+
+def _version_cover(artifact_id: str, number: int) -> tuple[str | None, str | None]:
+    from src.repositories import artifacts_repo
+
+    row = artifacts_repo().get_version(artifact_id, number)
+    return row["cover_key"], row["cover_sha256"]
+
+
+def _cover_source(env, artifact_id: str) -> str:
+    return env["c"].get(f"/api/artifacts/{artifact_id}", headers=env["owner"]).json()["cover_source"]
+
+
+def _sha(url: str) -> str:
+    from src.artifacts import covers
+
+    return covers.normalize_image(url).sha256
+
+
+def test_a_snapshot_becomes_the_versions_own_cover(env, store):
+    wc = _new(env)
+    published = _publish(env, wc, snapshot_cover=_shot())
+    assert published.status_code == 200, published.text
+    artifact_id = published.json()["artifact_id"]
+    key, digest = _version_cover(artifact_id, 1)
+    assert key == f"artifacts/{artifact_id}/v1/cover.jpg" and key in store.objects
+    assert digest == _sha(_shot())
+    assert _cover_source(env, artifact_id) == "extracted"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "not a data url",
+        "data:text/plain;base64,aGVsbG8=",
+        "data:image/png;base64," + base64.b64encode(b"hello").decode(),
+        "data:image/png;base64," + "A" * 3_000_000,
+        12345,
+        ["data:image/png;base64,AA"],
+        {"url": "data:image/png;base64,AA"},
+    ],
+    ids=["text", "not-an-image-type", "undecodable", "oversized", "not-a-string", "list", "dict"],
+)
+def test_an_unusable_snapshot_never_fails_the_publish(env, store, bad):
+    wc = _new(env)
+    published = _publish(env, wc, snapshot_cover=bad)
+    assert published.status_code == 200, published.text
+    artifact_id = published.json()["artifact_id"]
+    assert _version_cover(artifact_id, 1) == (None, None)
+    assert not [k for k in store.objects if k.endswith(("cover.jpg", "cover.png"))]
+    assert _cover_source(env, artifact_id) == "generated"
+
+
+def test_a_valid_og_image_wins_over_the_snapshot(env):
+    og = _shot((200, 40, 40))
+    wc = _new(env, markdown=f'# Plan\n\n<meta property="og:image" content="{og}">\n')
+    artifact_id = _publish(env, wc, snapshot_cover=_shot()).json()["artifact_id"]
+    assert _version_cover(artifact_id, 1)[1] == _sha(og)
+
+
+def test_a_malformed_og_image_falls_back_to_the_snapshot(env):
+    wc = _new(env, markdown='# Plan\n\n<meta property="og:image" content="data:image/png;base64,!!!">\n')
+    artifact_id = _publish(env, wc, snapshot_cover=_shot()).json()["artifact_id"]
+    assert _version_cover(artifact_id, 1)[1] == _sha(_shot())
+
+
+def test_a_retried_publish_of_the_same_revision_keeps_the_original_cover(env):
+    wc = _new(env)
+    first = _publish(env, wc, snapshot_cover=_shot()).json()
+    key, digest = _version_cover(first["artifact_id"], 1)
+    again = _publish(env, wc, snapshot_cover=_shot((10, 200, 10)))
+    assert again.status_code == 200 and again.json()["version"] == 1
+    assert _version_cover(first["artifact_id"], 1) == (key, digest)
+    assert _version_count(first["artifact_id"]) == 1
+
+
+def test_a_newer_version_without_a_snapshot_shows_the_generated_card_not_the_old_screenshot(env):
+    wc = _new(env)
+    artifact_id = _publish(env, wc, snapshot_cover=_shot()).json()["artifact_id"]
+    assert _cover_source(env, artifact_id) == "extracted"
+    later = _save(env, wc, markdown="# Plan\n\nsecond").json()
+    assert _publish(env, later).json()["version"] == 2
+    assert _version_cover(artifact_id, 2) == (None, None)
+    assert _cover_source(env, artifact_id) == "generated"
+
+
+def test_the_snapshot_is_ignored_while_the_editor_switch_is_off(env, switch, store):
+    wc = _new(env)
+    switch["on"] = False
+    refused = _publish(env, wc, snapshot_cover=_shot())
+    assert refused.status_code == 404
+    assert not [k for k in store.objects if "/cover." in k]
+
+
+def test_a_second_version_takes_its_own_snapshot(env):
+    first = _publish(env, _new(env), snapshot_cover=_shot()).json()
+    opened = env["c"].post(BASE, json={"artifact_id": first["artifact_id"]}, headers=env["owner"]).json()
+    edited = _save(env, opened, markdown="# Plan\n\nsecond").json()
+    other = _shot((10, 200, 10))
+    published = _publish(env, edited, snapshot_cover=other)
+    assert published.status_code == 200 and published.json()["version"] == 2
+    assert _version_cover(first["artifact_id"], 2)[1] == _sha(other)
+    assert _version_cover(first["artifact_id"], 1)[1] == _sha(_shot())
+
+
+def test_an_unexpected_decoding_failure_never_fails_the_publish(env, monkeypatch):
+    from src.artifacts import covers
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("decoder blew up")
+
+    monkeypatch.setattr(covers, "normalize_image", _boom)
+    published = _publish(env, _new(env), snapshot_cover=_shot())
+    assert published.status_code == 200, published.text
+    assert _version_cover(published.json()["artifact_id"], 1) == (None, None)
+
+
+def _noise_png(side: int) -> str:
+    import os
+
+    buffer = BytesIO()
+    Image.frombytes("RGB", (side, side), os.urandom(side * side * 3)).save(buffer, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
+
+
+def test_the_publish_route_has_its_own_small_body_cap(env):
+    from app.middleware.artifacts_body_limit import _body_cap
+
+    wc = _new(env)
+    cap = _body_cap(f"{BASE}/{wc['id']}/publish")
+    assert cap < 5 * 1024 * 1024
+    too_big = _publish(env, wc, snapshot_cover="A" * (cap + 1))
+    assert too_big.status_code == 413
+
+    large = _noise_png(320)
+    assert 250_000 < len(large) < 600_000
+    ok = _publish(env, wc, snapshot_cover=large)
+    assert ok.status_code == 200, ok.text
+    assert _version_cover(ok.json()["artifact_id"], 1)[0] is not None

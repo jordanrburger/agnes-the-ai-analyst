@@ -1,4 +1,5 @@
 import { daysFrom, keepAcronyms, shortDate, toDate } from '../../patterns'
+import type { ChatAbout } from '../../patterns/askHandoff'
 import type { ConnectionSource } from '../my-connections/api'
 import { sourceSignIn } from '../my-connections/model'
 import type { AgentIndexRow } from '../agents-list/model'
@@ -35,11 +36,24 @@ export type DayItem =
       end?: string
       allDay?: boolean
       join?: DayAction
+      about?: Extract<ChatAbout, { kind: 'meeting' }>
     })
-  | (DayItemBase & { kind: 'task'; status: TaskStatus; due?: string | null; project?: string })
+  | (DayItemBase & {
+      kind: 'task'
+      status: TaskStatus
+      due?: string | null
+      project?: string
+      about?: Extract<ChatAbout, { kind: 'issue' }>
+      mentions?: MeetingTime[]
+    })
   | (DayItemBase & { kind: 'agent'; at: string; agent: AgentIndexRow; urgent?: boolean })
   | (DayItemBase & { kind: 'inbox'; at: string; item: InboxItem })
   | (DayItemBase & { kind: 'signal'; at: string; signal: AdminSignal })
+
+export interface MeetingTime {
+  start: string
+  end?: string
+}
 
 export interface DayGroup {
   kind: DayKind
@@ -104,6 +118,11 @@ export function localDate(value: string | null | undefined): string | null | und
   return new Date(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3])).toISOString()
 }
 
+const some = <T>(value: T | null | undefined): T | undefined => value ?? undefined
+
+const someList = (value: string[] | null | undefined) =>
+  value && value.length > 0 ? value : undefined
+
 function feedItem(
   kind: 'meeting' | 'task',
   row: FeedItem,
@@ -117,6 +136,8 @@ function feedItem(
     action: { label: 'Open', href: row.url ?? more },
     source,
   }
+  const url = some(row.url)
+  const description = some(row.description)
   if (kind === 'task')
     return {
       ...base,
@@ -125,6 +146,17 @@ function feedItem(
       status: row.status ?? 'todo',
       due: localDate(row.due),
       project: [row.context, row.project].filter(Boolean).join(' · ') || undefined,
+      about: {
+        kind: 'issue',
+        key: some(row.context),
+        title: row.title,
+        status: some(row.status_name),
+        due: some(row.due),
+        project: some(row.project),
+        labels: someList(row.labels),
+        description,
+        url,
+      },
     }
   return {
     ...base,
@@ -133,6 +165,19 @@ function feedItem(
     end: row.end ?? undefined,
     allDay: row.all_day ?? false,
     join: row.join_url ? { label: 'Join', href: row.join_url } : undefined,
+    about: {
+      kind: 'meeting',
+      title: row.title,
+      start: some(row.start),
+      end: some(row.end),
+      all_day: row.all_day || undefined,
+      organizer: some(row.organizer),
+      location: some(row.location),
+      attendees: someList(row.attendees),
+      description,
+      url,
+      join_url: some(row.join_url),
+    },
   }
 }
 
@@ -160,6 +205,40 @@ export function withFeed(group: DayGroup, feed: Loaded<DayFeed>, retries = 0): D
     ...group,
     more,
     items: feed.items.map((row) => feedItem(kind, row, group.source, more ?? '')),
+  }
+}
+
+const MENTION_MIN = 12
+
+const words = (text: string) => new Set(text.toUpperCase().split(/[^A-Z0-9-]+/))
+
+const mentionIn = (task: Extract<DayItem, { kind: 'task' }>, text: string) => {
+  const key = task.about?.key?.toUpperCase()
+  if (key && words(text).has(key)) return true
+  const title = task.title.trim().toLowerCase()
+  return title.length >= MENTION_MIN && title.includes(' ') && text.toLowerCase().includes(title)
+}
+
+export function withMentions(tasks: DayGroup, meetings: DayGroup | undefined): DayGroup {
+  if (tasks.state !== 'ready' || meetings?.state !== 'ready') return tasks
+  const timed = meetings.items.flatMap((item) =>
+    item.kind === 'meeting' && !item.allDay
+      ? [
+          {
+            at: { start: item.start, end: item.end },
+            text: `${item.title}\n${item.about?.description ?? ''}`,
+          },
+        ]
+      : [],
+  )
+  if (timed.length === 0) return tasks
+  return {
+    ...tasks,
+    items: tasks.items.map((item) => {
+      if (item.kind !== 'task') return item
+      const mentions = timed.filter((m) => mentionIn(item, m.text)).map((m) => m.at)
+      return mentions.length > 0 ? { ...item, mentions } : item
+    }),
   }
 }
 

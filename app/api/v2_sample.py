@@ -9,7 +9,7 @@ import time
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from app.api.access_policy_http import assert_no_empty_policy_mapping
+from app.api.access_policy_http import assert_no_empty_policy_mapping, policied_remote_surfaces_enabled
 from app.api.v2_cache import TTLCache
 from app.api.v2_quota import QuotaExceededError, _build_quota_tracker
 from app.auth.dependencies import _get_db, get_current_user
@@ -32,6 +32,7 @@ from src.repositories import (
     audit_repo,
     table_registry_repo,
 )
+from src.result_rows import fetch_records
 from src.source_access import modes
 from src.source_access.refusals import SourceAccessRefusal, refuse_materialized_bigquery
 
@@ -194,11 +195,12 @@ def _fetch_bq_sample(bq, dataset: str, table: str, n: int, *, project: str | Non
     # table or an admin bypass -- never silently for a filtered caller.
     with bq.duckdb_session() as conn:
         try:
-            df = conn.execute(
-                "SELECT * FROM bigquery_query(?, ?)",
-                [bq.projects.billing, bq_sql],
-            ).fetchdf()
-            return df.to_dict(orient="records")
+            return fetch_records(
+                conn.execute(
+                    "SELECT * FROM bigquery_query(?, ?)",
+                    [bq.projects.billing, bq_sql],
+                )
+            )
         except Exception as e:
             raise translate_bq_error(e, bq.projects, bad_request_status="upstream_error")
 
@@ -344,14 +346,60 @@ def _fetch_remote_view_sample(table_id: str, row: dict, n: int) -> list[dict]:
 
     conn = get_analytics_db_readonly()
     try:
-        df = conn.execute(f"SELECT * FROM {quote_ident(view_name)} LIMIT {int(n)}").fetchdf()
-        return df.to_dict(orient="records")
+        return fetch_records(conn.execute(f"SELECT * FROM {quote_ident(view_name)} LIMIT {int(n)}"))
     except Exception as exc:
         raise TableNotPreviewableError(
             table_id,
             f"live sample through the server's analytics view failed "
             f"({type(exc).__name__}: {str(exc)[:200]}); " + _not_previewable_detail(table_id, query_mode="remote"),
         )
+    finally:
+        conn.close()
+
+
+def _fetch_policied_remote_sample(conn, user, row: dict, table_id: str, n: int, *, bq) -> list[dict]:
+    from app.api.query import _quota_exceeded_http, run_remote_select_to_arrow
+    from src.identifier_validation import validate_identifier
+
+    name = str(row.get("name") or table_id)
+    if not validate_identifier(name, "policied remote sample"):
+        raise ValueError(f"unsafe table name in registry: {name!r}")
+    try:
+        table = run_remote_select_to_arrow(
+            conn, user, f"SELECT * FROM {name} LIMIT {int(n)}", bq=bq, quota=_build_quota_tracker()
+        )
+    except QuotaExceededError as exc:
+        raise _quota_exceeded_http(exc) from exc
+    return table.to_pylist()
+
+
+def _fetch_policied_remote_view_sample(table_id: str, row: dict, n: int, user) -> list[dict]:
+    from src.access_policy import assert_policied_reads_unique, rewrite_sql
+    from src.db import get_analytics_db_readonly
+    from src.identifier_validation import validate_identifier
+    from src.sql_ident import quote_ident
+
+    view_name = str(row.get("name") or table_id)
+    if not validate_identifier(view_name, "remote sample view"):
+        raise ValueError(f"unsafe table name in registry: {view_name!r}")
+
+    conn = get_analytics_db_readonly()
+    try:
+        try:
+            rewritten, params, policied_ids = rewrite_sql(
+                f"SELECT * FROM {quote_ident(view_name)} LIMIT {int(n)}", user
+            )
+            assert_policied_reads_unique(conn, policied_ids, user)
+        except PolicyIdentityUnresolvable:
+            raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+        except PolicyError as exc:
+            raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+        try:
+            cursor = conn.execute(rewritten, params) if params else conn.execute(rewritten)
+            return fetch_records(cursor)
+        except Exception:
+            logger.warning("policied live sample of %r failed", table_id, exc_info=True)
+            raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": table_id})
     finally:
         conn.close()
 
@@ -428,12 +476,14 @@ def build_sample(
     # is small + the per-request query is cheap, so skipping the cache
     # entirely is the right trade-off.
     if source_type == "internal":
-        from app.api.query import internal_rows_unscoped
+        from app.api.query import internal_rows_shared, internal_rows_unscoped, internal_transcript_derived_withheld
         from app.auth.session_principal import PRINCIPAL_TYPES
+        from app.auth.super_admin import reads_transcript_derived
         from connectors.internal.access import (
             INTERNAL_TABLES_BY_ID,
             build_filter_clause,
             sample_internal_rows,
+            withhold_transcript_columns,
         )
 
         if table_id not in INTERNAL_TABLES_BY_ID:
@@ -443,11 +493,19 @@ def build_sample(
         # for internal row-level filter. build_filter_clause expects a dict
         # so pass a shim when user is a principal.
         user_dict_shim = {"id": "", "email": ""} if isinstance(user, PRINCIPAL_TYPES) else user
-        where_clause = build_filter_clause(internal_def, user_dict_shim, internal_rows_unscoped(user, table_id, conn))
+        where_clause = build_filter_clause(
+            internal_def,
+            user_dict_shim,
+            internal_rows_unscoped(user, table_id, conn),
+            withhold_transcript_derived=internal_transcript_derived_withheld(user, conn),
+            shared=internal_rows_shared(user, table_id, conn),
+        )
         # The source rows live in the active state backend (DuckDB or Postgres);
         # sample_internal_rows dispatches on use_pg() so the preview is correct
         # on either — a raw always-DuckDB read returned nothing on Postgres.
         rows = sample_internal_rows(internal_def, where_clause, n)
+        if not reads_transcript_derived(user, conn):
+            rows = withhold_transcript_columns(internal_def, user_dict_shim, rows)
         return {"table_id": table_id, "rows": _sanitize_for_json(rows), "source": source_type}
 
     # A policied table's sample is caller-scoped the same way an internal
@@ -519,20 +577,21 @@ def build_sample(
             except PolicyError as exc:
                 raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
             if bq_relation.policied:
-                raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": table_id})
-        # Same single resolver the execution paths use (issue #343): a
-        # cross-project row sampled `<configured-project>.<bucket>.<table>`,
-        # a path that does not exist, so `agnes describe` 502'd on a table
-        # `agnes query --remote` reads fine.
-        from connectors.bigquery.access import bq_row_target
+                if bigquery_passthrough or not policied_remote_surfaces_enabled():
+                    raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": table_id})
+                assert_no_empty_policy_mapping(table_id=bq_relation.table_id, row=row)
+                rows = _fetch_policied_remote_sample(conn, user, row, table_id, n, bq=bq)
+                row_scope = row_scope_payload([bq_relation.table_id])
+        if row_scope is None:
+            from connectors.bigquery.access import bq_row_target
 
-        _ds, _tbl, _proj = bq_row_target(row)
-        if bigquery_passthrough:
-            rows = _fetch_bq_sample_as_user(
-                user, http_request, _ds, _tbl or table_id, n, project=_proj, job_info=job_info
-            )
-        else:
-            rows = _fetch_bq_sample(bq, _ds, _tbl or table_id, n, project=_proj)
+            _ds, _tbl, _proj = bq_row_target(row)
+            if bigquery_passthrough:
+                rows = _fetch_bq_sample_as_user(
+                    user, http_request, _ds, _tbl or table_id, n, project=_proj, job_info=job_info
+                )
+            else:
+                rows = _fetch_bq_sample(bq, _ds, _tbl or table_id, n, project=_proj)
     elif (row.get("query_mode") or "") == "remote":
         # Non-BQ remote rows: live sample through the analytics view — the
         # parity twin of the BQ branch above (these rows used to be refused
@@ -554,8 +613,13 @@ def build_sample(
             except PolicyError as exc:
                 raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
             if remote_relation.policied:
-                raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": table_id})
-        rows = _fetch_remote_view_sample(table_id, row, n)
+                if not policied_remote_surfaces_enabled():
+                    raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": table_id})
+                assert_no_empty_policy_mapping(table_id=remote_relation.table_id, row=row)
+                rows = _fetch_policied_remote_view_sample(table_id, row, n, user)
+                row_scope = row_scope_payload([remote_relation.table_id])
+        if row_scope is None:
+            rows = _fetch_remote_view_sample(table_id, row, n)
     else:
         # Resolve by source-name-agnostic lookup — the extract directory is not
         # necessarily the source_type (e.g. the bundled `demo` extract).
@@ -658,13 +722,14 @@ def build_sample(
                     assert_unique_output_columns(_out_cols, relation.table_id)
                 except PolicyError as exc:
                     raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
-                df = c.execute(f"SELECT * FROM {from_sql} LIMIT {int(n)}", relation.params).fetchdf()
+                rows = fetch_records(c.execute(f"SELECT * FROM {from_sql} LIMIT {int(n)}", relation.params))
             else:
-                df = c.execute(
-                    f"SELECT * FROM {LOCAL_PARQUET_READ_EXPR} LIMIT {int(n)}",
-                    [parquet],
-                ).fetchdf()
-            rows = df.to_dict(orient="records")
+                rows = fetch_records(
+                    c.execute(
+                        f"SELECT * FROM {LOCAL_PARQUET_READ_EXPR} LIMIT {int(n)}",
+                        [parquet],
+                    )
+                )
         finally:
             c.close()
 

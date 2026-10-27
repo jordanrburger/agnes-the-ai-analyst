@@ -17,6 +17,8 @@ export type InboxItem = components['schemas']['NotificationItem']
 export type AdminSignal = components['schemas']['DashboardSignal']
 export type DayFeed = components['schemas']['DayFeed']
 export type DayFeedKind = 'meetings' | 'tasks'
+export type DayBrief = components['schemas']['DayBrief']
+export type BriefRequest = components['schemas']['BriefRequest']
 
 export type CatalogTable = components['schemas']['CatalogTablesResponse']['tables'][number]
 export type ArtifactRow = components['schemas']['ArtifactListItem']
@@ -109,6 +111,12 @@ export function homeDashboardApi(api: ApiClient, features: HomeFeatures = ALL_FE
           },
         }),
       ),
+    brief: (body: Omit<BriefRequest, 'tz'>): Promise<DayBrief> =>
+      unwrap(
+        api.POST('/api/me/home/day/brief', {
+          body: { ...body, tz: Intl.DateTimeFormat().resolvedOptions().timeZone },
+        }),
+      ),
     updates: async (): Promise<InboxItem[]> =>
       (
         await unwrap(
@@ -157,7 +165,14 @@ export function homeDashboardApi(api: ApiClient, features: HomeFeatures = ALL_FE
           (
             await unwrap(
               api.GET('/api/artifacts', {
-                params: { query: { view: 'mine', sort: 'updated', limit: RECENT_ARTIFACTS } },
+                params: {
+                  query: {
+                    view: 'mine',
+                    include_trashed: false,
+                    sort: 'updated',
+                    limit: RECENT_ARTIFACTS,
+                  },
+                },
               }),
             )
           ).data,

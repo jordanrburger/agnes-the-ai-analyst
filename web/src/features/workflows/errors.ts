@@ -1,0 +1,35 @@
+import { ApiError } from '../../api/errors'
+import { humanError } from '../../api/errorMessages'
+
+const KNOWN: Record<string, string> = {
+  feature_disabled: 'Workflows are not turned on here.',
+  not_found: 'This workflow is not available to you.',
+  not_a_workflow: 'This is not a workflow.',
+  version_not_found: 'That version does not exist.',
+  epoch_mismatch: 'Something changed while you were working. Reload the page and try again.',
+  activation_conflict: 'Another change to this workflow happened at the same time. Try again.',
+  workflow_paused: 'This workflow is paused.',
+}
+
+function detailOf(error: unknown): { error?: string; message?: string } | null {
+  if (!(error instanceof ApiError)) return null
+  const detail = error.detail
+  return typeof detail === 'object' && detail !== null && !Array.isArray(detail)
+    ? (detail as { error?: string; message?: string })
+    : null
+}
+
+export function workflowError(error: unknown): string {
+  const detail = detailOf(error)
+  if (detail?.message) return detail.message
+  if (detail?.error && KNOWN[detail.error]) return KNOWN[detail.error]!
+  return humanError(error)
+}
+
+export function isForbidden(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 403
+}
+
+export function isNotReady(error: unknown): boolean {
+  return detailOf(error)?.error === 'not_ready'
+}

@@ -1,7 +1,7 @@
 import { FileSpreadsheet, FileText, History, Image, Puzzle } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { AskBar, type AskSuggestion } from '../../patterns/AskBar'
+import { AskBar } from '../../patterns/AskBar'
 import { askInChat, openChatTool, type ChatTool } from '../../patterns/askHandoff'
 import { toast } from '../../patterns/toast'
 
@@ -9,7 +9,13 @@ export { askInChat }
 import { type HomeSummary, type homeDashboardApi } from './api'
 import { useLivePins } from './livePins'
 import { agentResults, type DaySignals } from './model'
-import { pickStarters, PROMPTS_SHOWN, RECENT_CHATS_KEY, recentChats } from './starters'
+import {
+  pickStarters,
+  PROMPTS_SHOWN,
+  RECENT_CHATS_KEY,
+  recentChats,
+  type Starter,
+} from './starters'
 
 export { PROMPTS_SHOWN, RECENT_CHATS_KEY, recentChats }
 
@@ -122,6 +128,7 @@ export function Composer({
     void askInChat(
       text,
       files.map((item) => item.file),
+      shown?.find((starter) => starter.label === text)?.about,
     ).then((sent) => {
       if (!sent) setAsking(false)
     })
@@ -150,7 +157,7 @@ export function Composer({
     chats.isPending ||
     (generic.isPending && starters.length < PROMPTS_SHOWN) ||
     (!!day?.pending && !patience)
-  const [shown, setShown] = useState<AskSuggestion[] | null>(null)
+  const [shown, setShown] = useState<Starter[] | null>(null)
   if (!shown && !waiting) setShown(starters)
   return (
     <div ref={box} className="tw:contents">

@@ -690,8 +690,8 @@ function _isDefaultAgentSlug(agentSlug) {
   return !!fallback && fallback.slug === agentSlug;
 }
 
-function _memoryOffForNewChat(agentSlug, artifactId) {
-  if (!_pendingMemoryOff || !_userMemoryOn || artifactId) return false;
+function _memoryOffForNewChat(agentSlug, artifactId, dataAppSlug) {
+  if (!_pendingMemoryOff || !_userMemoryOn || artifactId || dataAppSlug) return false;
   return _isDefaultAgentSlug(agentSlug);
 }
 
@@ -2000,15 +2000,6 @@ const SUBJECT_TITLE_MAX = 120;
 
 const ARTIFACT_BOUND_AGENT_LABEL = "About this artifact";
 
-/** The "Discussing: <title> (vN)" line above a conversation that is ABOUT
- *  something — today an `artifact-discuss` session opened from an artifact
- *  reader's "Discuss in Agnes". `subject` is the `{kind, title, version, url}`
- *  object `POST`/`GET /api/chat/sessions` carry (null for every other
- *  session, which hides the line). Without it such a session looked exactly
- *  like the empty chat home and readers thought nothing had happened.
- *
- *  The title is untrusted author text: textContent only, never innerHTML.
- *  The link takes only an http(s) URL, set via `href`. */
 function _syncSubjectLine(subject) {
   _syncArtifactDock(subject);
   _syncAgentSelect();
@@ -2020,7 +2011,9 @@ function _syncSubjectLine(subject) {
   // The fold-request note rides on this line and is pinned per session.
   _syncFoldCommentNote();
   if (typeof _syncActionNote === "function") _syncActionNote();
-  if (!subject || subject.kind !== "artifact" || typeof subject.title !== "string") {
+  const isArtifact = subject && subject.kind === "artifact";
+  const isDataApp = subject && subject.kind === "data_app";
+  if (!subject || (!isArtifact && !isDataApp) || typeof subject.title !== "string") {
     line.hidden = true;
     // No subject, no starter chips (issue #2983): every reset path — a
     // failed create, an inaccessible restore, an archive — comes through
@@ -2029,13 +2022,16 @@ function _syncSubjectLine(subject) {
     _syncArtifactStarterChips(null);
     return;
   }
-  let title = subject.title.trim() || "Untitled artifact";
+  let title = subject.title.trim() || (isArtifact ? "Untitled artifact" : "Untitled app");
   if (title.length > SUBJECT_TITLE_MAX) title = title.slice(0, SUBJECT_TITLE_MAX - 1) + "\u2026";
   link.textContent = title;
-  const url = typeof subject.url === "string" && /^https?:\/\//.test(subject.url) ? subject.url : "";
+  const url =
+    typeof subject.url === "string" && (/^https?:\/\//.test(subject.url) || /^\/(?!\/)/.test(subject.url))
+      ? subject.url
+      : "";
   if (url) link.href = url;
   else link.removeAttribute("href");
-  const shownVersion = _dockedSubject(subject).version;
+  const shownVersion = isArtifact ? _dockedSubject(subject).version : null;
   version.textContent = Number.isInteger(shownVersion) ? `\u00b7 v${shownVersion}` : "";
   line.hidden = false;
 }
@@ -6786,20 +6782,37 @@ function _takeArtifactIdFromUrl() {
   }
 }
 
+function _takeDataAppSlugFromUrl() {
+  try {
+    const url = new URL(window.location.href);
+    const slug = url.searchParams.get("data_app");
+    if (!slug) return null;
+    url.searchParams.delete("data_app");
+    window.history.replaceState({}, "", url.toString());
+    return slug;
+  } catch (_) {
+    return null;
+  }
+}
+
 const HOME_ASK_KEY = "agnes.home.ask";
 const HOME_ASK_MAX_AGE_MS = 60_000;
 
 let _homeAskFiles = 0;
+
+let _homeAbout = null;
 
 function _takeHomeAsk() {
   try {
     const raw = sessionStorage.getItem(HOME_ASK_KEY);
     if (raw === null) return "";
     sessionStorage.removeItem(HOME_ASK_KEY);
-    const { text, files, at } = JSON.parse(raw);
+    const { text, files, at, about } = JSON.parse(raw);
     if (typeof text !== "string" || typeof at !== "number") return "";
     if (Date.now() - at > HOME_ASK_MAX_AGE_MS) return "";
     _homeAskFiles = Number.isInteger(files) && files > 0 ? files : 0;
+    const known = about && typeof about === "object" && (about.kind === "meeting" || about.kind === "issue");
+    _homeAbout = known && typeof about.title === "string" && text.trim() ? { about, text: text.trim() } : null;
     return text.trim();
   } catch (_) {
     return "";
@@ -8765,6 +8778,16 @@ function _artifactStartMessage(err) {
   return "Could not open a conversation about this artifact — you may not have access to it.";
 }
 
+function _dataAppStartMessage(err) {
+  const code = String((err && err.code) || "");
+  const msg = String((err && err.message) || "");
+  if (code === "concurrency_cap") return SAY.conversationCap;
+  if (code || msg.includes("429")) {
+    return chatErrorCopy(msg, code);
+  }
+  return "Could not open a conversation about this data app — you may not have access to build it.";
+}
+
 /** What the LANDING says when a send could not start a conversation, and what
  *  to list under it.
  *
@@ -10438,17 +10461,27 @@ if (document.documentElement.dataset.embedded === "pane" && window.parent !== wi
 async function newChat(agentSlug, artifactId, options = {}) {
   _flushUserNoteDismissals();
   await _releaseEmptyCurrentSession();
-  const { ask = false, dockVersion = null, attachUploadIds = [], onAttached = null, actionPreview = null } = options;
+  const {
+    ask = false,
+    dockVersion = null,
+    attachUploadIds = [],
+    onAttached = null,
+    actionPreview = null,
+    dataAppSlug = null,
+  } = options;
   const following = _chipsThatFollowANewChat();
   const body = { surface: "web" };
   if (agentSlug) body.agent_slug = agentSlug;
-  if (!actionPreview && _memoryOffForNewChat(agentSlug, artifactId)) body.memory_off = true;
+  if (!actionPreview && _memoryOffForNewChat(agentSlug, artifactId, dataAppSlug)) body.memory_off = true;
   if (actionPreview) body.action_preview = actionPreview;
   if (artifactId) {
     // Seeds a normal, full-tool session that knows which artifact it is
     // about — see `_takeArtifactIdFromUrl` and `app/chat/profile_context.py`.
     body.profile = "artifact-discuss";
     body.profile_context = ask ? { artifact_id: artifactId, ask: true } : { artifact_id: artifactId };
+  } else if (dataAppSlug) {
+    body.profile = "data-app-discuss";
+    body.profile_context = { data_app_slug: dataAppSlug };
   }
   const followerIds = await _followersStillUploaded(following.map((item) => item.uploadId));
   let wantedIds = [...new Set([...attachUploadIds, ...followerIds])];
@@ -13019,6 +13052,15 @@ function renderMessage(m) {
       attachedFromContent = true;
     }
   }
+  let dayAbout = null;
+  if (m.role === "user" && !parts && !runAbout && window.GroundedSelection && window.GroundedSelection.splitDayContext) {
+    const aboutDay = window.GroundedSelection.splitDayContext(attachedRest);
+    if (aboutDay) {
+      dayAbout = aboutDay.about;
+      attachedRest = aboutDay.question;
+      attachedFromContent = true;
+    }
+  }
   let askContext = null;
   if (m.role === "user" && !parts && _lookNext()) {
     const asked = splitAskContext(attachedRest);
@@ -13035,11 +13077,12 @@ function renderMessage(m) {
   }
   const grounded =
     m.role === "user" && !parts && window.GroundedSelection ? window.GroundedSelection.split(attachedRest) : null;
-  if ((attachedItems && window.ChatArtifactPicker) || uploadFiles.length || runAbout || askContext) {
+  if ((attachedItems && window.ChatArtifactPicker) || uploadFiles.length || runAbout || dayAbout || askContext) {
     const article = createMessageShell({ role: m.role, createdAt: m.created_at });
     const body = article.querySelector(".msg-body");
     if (askContext) body.appendChild(_askContextChip(askContext));
     if (runAbout) body.appendChild(_runCards.aboutNode(runAbout.headline || runAbout.run_id));
+    if (dayAbout) body.appendChild(_dayContextChip(dayAbout));
     if (attachedItems && window.ChatArtifactPicker) body.appendChild(_artifactChipsNode(attachedItems));
     if (uploadFiles.length) body.appendChild(_uploadChipsNode(uploadFiles, m.created_at));
     if (grounded) {
@@ -16282,6 +16325,7 @@ function _settleIslandStep(stub, frame) {
     elapsedMs: Number.isFinite(startedAt) ? performance.now() - startedAt : undefined,
     ..._islandStepOutcome(tool, stub._toolArgs || {}, result, isError),
   });
+  if (!isError) _notePinCandidate(tool, stub._toolArgs, result);
   const artifact = isError ? null : _artifactResultOf(tool, stub._toolArgs, result);
   if (artifact) {
     _endToolGroup("answered");
@@ -17426,7 +17470,7 @@ function _asToolResultObject(result) {
   if (typeof result === "string") {
     try {
       const parsed = JSON.parse(result);
-      if (parsed && typeof parsed === "object") return parsed;
+      if (parsed && typeof parsed === "object") return _unwrapMcpEnvelope(parsed);
     } catch (_e) {
       /* not JSON */
     }
@@ -18576,6 +18620,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   const pendingArtifacts = _resendArtifacts.get(submitId) || (!keepComposer && picker && picker.count() ? picker.take() : []);
   _resendArtifacts.delete(submitId);
   const replyRun = !keepComposer ? _runCards.currentReply() : null;
+  const pendingAbout = !replyRun && _homeAbout && text.trim().startsWith(_homeAbout.text) ? _homeAbout.about : null;
   const _restoreArtifacts = () => {
     // Back to the picker on exactly the paths that put the FILES back into
     // the strip — an ordinary submit's chips came from there. A RESEND's
@@ -18928,6 +18973,10 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   if (echo && echoedBubble) _decorateArtifactChips(echoedBubble, pendingArtifacts);
   if (echo && echoedBubble && pendingSelection) _decorateSelectionQuote(echoedBubble, pendingSelection);
   if (echo && echoedBubble && replyRun) _runCards.decorateEcho(echoedBubble, replyRun);
+  if (echo && echoedBubble && pendingAbout) {
+    const body = echoedBubble.querySelector(".msg-body") || echoedBubble;
+    body.insertBefore(_dayContextChip(pendingAbout), body.firstChild);
+  }
   // A submit that never leaves this tab AFTER its bubble is on screen and
   // the composer emptied — the readiness wait timing out, the socket gone
   // before the send, the send itself throwing — is tracked under its own id
@@ -19040,7 +19089,8 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // the server resolves each as the sender and refuses the whole message
     // (an `error` frame naming this submit) when one is not readable — see
     // `_takeBackRefusedArtifacts`.
-    ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId, ..._artifactsField(picker, pendingArtifacts), ...(pendingSelection ? { selection: pendingSelection.wire } : {}), ...(replyRun ? { reply_to_run_id: replyRun.runId } : {}) }));
+    ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId, ..._artifactsField(picker, pendingArtifacts), ...(pendingSelection ? { selection: pendingSelection.wire } : {}), ...(replyRun ? { reply_to_run_id: replyRun.runId } : {}), ...(pendingAbout ? { about: pendingAbout } : {}) }));
+    if (pendingAbout) _homeAbout = null;
     _dropDraft();
     _claimComposerDraft(submitChatId);
     const stillReplying = _runCards.currentReply();
@@ -19162,6 +19212,29 @@ function _askContextChip(context) {
   const name = document.createElement("span");
   name.className = "msg-ask-context-name";
   name.textContent = context.label;
+  chip.append(word, name);
+  return chip;
+}
+
+function _dayContextChip(about) {
+  const url = typeof about.url === "string" && about.url.startsWith("https://") ? about.url : "";
+  const chip = document.createElement(url ? "a" : "span");
+  chip.className = "msg-ask-context";
+  if (url) {
+    chip.href = url;
+    chip.target = "_blank";
+    chip.rel = "noopener noreferrer";
+  }
+  chip.title = about.kind === "meeting" ? "Asked about this meeting" : "Asked about this issue";
+  const word = document.createElement("span");
+  word.className = "msg-ask-context-label";
+  word.textContent = "About:";
+  const name = document.createElement("span");
+  name.className = "msg-ask-context-name";
+  const start = about.kind === "meeting" && !about.all_day && typeof about.start === "string" ? new Date(about.start) : null;
+  const when = start && !Number.isNaN(start.getTime()) ? start.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
+  const key = about.kind === "issue" && typeof about.key === "string" ? about.key : "";
+  name.textContent = [key, about.title, when].filter(Boolean).join(" · ");
   chip.append(word, name);
   return chip;
 }
@@ -19351,9 +19424,64 @@ function _syncComposerHeightVar() {
   }
 }
 
-/** Resize the composer textarea to fit its content, capped at 220px
- *  (matches max-height in chat.css). Reset to ``auto`` first so the
- *  scrollHeight calculation isn't dragged down by the last value. */
+const _COMPOSER_MEASURE_PROPS = [
+  "box-sizing",
+  "width",
+  "min-height",
+  "padding-top",
+  "padding-right",
+  "padding-bottom",
+  "padding-left",
+  "border-top-width",
+  "border-right-width",
+  "border-bottom-width",
+  "border-left-width",
+  "border-top-style",
+  "border-right-style",
+  "border-bottom-style",
+  "border-left-style",
+  "font-family",
+  "font-size",
+  "font-weight",
+  "font-style",
+  "font-stretch",
+  "font-variant",
+  "font-feature-settings",
+  "letter-spacing",
+  "word-spacing",
+  "line-height",
+  "text-indent",
+  "text-transform",
+  "white-space",
+  "overflow-wrap",
+  "word-break",
+  "tab-size",
+  "direction",
+];
+let _composerMeasure = null;
+
+function _composerContentHeight(ta) {
+  if (!_composerMeasure) {
+    const box = document.createElement("div");
+    box.setAttribute("aria-hidden", "true");
+    box.style.cssText =
+      "position:fixed;top:0;left:0;width:0;height:0;overflow:hidden;visibility:hidden;contain:strict";
+    _composerMeasure = document.createElement("textarea");
+    _composerMeasure.tabIndex = -1;
+    box.appendChild(_composerMeasure);
+    document.body.appendChild(box);
+  }
+  const style = getComputedStyle(ta);
+  for (const prop of _COMPOSER_MEASURE_PROPS) {
+    _composerMeasure.style.setProperty(prop, style.getPropertyValue(prop));
+  }
+  _composerMeasure.style.setProperty("height", "auto");
+  _composerMeasure.style.setProperty("overflow", "hidden");
+  _composerMeasure.rows = ta.rows;
+  _composerMeasure.value = ta.value;
+  return _composerMeasure.scrollHeight;
+}
+
 function autosizeComposer() {
   const ta = $("chat-input");
   if (!ta) return;
@@ -19361,17 +19489,18 @@ function autosizeComposer() {
   // here, which makes this the one place the tab's draft stays in step with
   // what is on screen (TEAG-205).
   _saveComposerDraft(ta.value);
-  ta.style.height = "auto";
   // Empty composer → keep the CSS height (rows / min-height). In the
   // centered empty-state column a textarea's scrollHeight comes back as
   // the column height rather than its single-line content height, which
   // would pin the composer at its 220px max on load. Only measure to
   // grow once there is actual content.
   if (ta.value.trim() === "") {
+    if (ta.style.height !== "auto") ta.style.height = "auto";
     _syncComposerHeightVar();
     return;
   }
-  ta.style.height = Math.min(ta.scrollHeight, 220) + "px";
+  const next = `${Math.min(_composerContentHeight(ta), 220)}px`;
+  if (ta.style.height !== next) ta.style.height = next;
   _syncComposerHeightVar();
 }
 
@@ -19779,7 +19908,7 @@ function _mentionBase() {
 
 function _mentionArtifacts(needle) {
   const query = needle ? `&q=${encodeURIComponent(needle)}` : "";
-  return api(`/api/artifacts?limit=6${query}`).then(artifactsFromList).catch(() => []);
+  return api(`/api/artifacts?include_trashed=false&limit=6${query}`).then(artifactsFromList).catch(() => []);
 }
 
 function _currentMentionQuery() {
@@ -23828,6 +23957,7 @@ if (_recoveredDraftAttachments.length) {
   const _foldCommentId = _takeFoldCommentIdFromUrl();
   const _artifactAsk = _takeArtifactAskFromUrl();
   const _artifactVersion = _artifactId ? _takeArtifactVersionFromUrl() : null;
+  const _dataAppSlug = _takeDataAppSlugFromUrl();
   if (!(currentChatId || _hadInitialSession || _artifactId || _agentSlug || _embeddedAgentOpen || _actionBoot)) _publishAgentConversation(null);
   if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession) {
     if (_artifactId && _artifactAsk) {
@@ -23877,6 +24007,16 @@ if (_recoveredDraftAttachments.length) {
           if (refused && !currentChatId) _setAgentRefusal(true);
         });
     }
+  } else if (_dataAppSlug && !currentChatId && !_hadInitialSession) {
+    hideCapabilities();
+    newChat(null, null, { dataAppSlug: _dataAppSlug }).catch((err) => {
+      console.error("chat: could not start a session for this deep link", err);
+      if (!handleExpiredSession(err) && window.appToast) {
+        window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg: _dataAppStartMessage(err) });
+      }
+      showCapabilities();
+      _syncAgentIdentity();
+    });
   }
   // Chat-driven onboarding — render the journey panel and prime the greeting/
   // gap-resolver hooks. Best-effort: a failure here never blocks the chat.

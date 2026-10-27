@@ -906,7 +906,7 @@ html[data-look="next"] .rail:not(.rail-icon-mode) .rail-admin-group__link.on:fir
 }
 
 :root[data-look="next"] .aic-mode-tab.is-active .aic-mode-tab-sub {
-    color: var(--ds-text-muted);
+    color: var(--ds-text-secondary);
 }
 
 :root[data-look="next"][data-palette="next"][data-theme="dark"] .landing-card {

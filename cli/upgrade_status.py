@@ -52,6 +52,7 @@ _SECRET_PATTERNS = [
     re.compile(r"(?i)\b(AGNES_TOKEN|authorization|bearer)\b\s*[:=]?\s*\S+"),
     re.compile(r"(?i)[?&](token|access_token|sig|signature|api[_-]?key|key)=[^\s&]+"),
     re.compile(r"\b[A-Fa-f0-9]{64,}\b"),  # long hex runs (tokens / hashes); 64+ avoids git SHAs
+    re.compile(r"(?<=://)[^\s/@]+(?=@)"),
 ]
 
 

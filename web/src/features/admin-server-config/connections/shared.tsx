@@ -7,6 +7,7 @@ import {
   type ConnectionKey,
 } from '../../../patterns/ConnectionCard'
 import { formatTimestamp } from '../../../patterns'
+import { READ_ONLY_REASON } from '../access'
 import {
   CONNECTION_TESTS_QUERY_KEY,
   type ConnectionTests,
@@ -40,6 +41,40 @@ export function Loading({ failed, what }: { failed: boolean; what: string }) {
   ) : (
     <StateView state="loading" message={`Loading ${what}…`} />
   )
+}
+
+const EditContext = createContext(true)
+
+export const EditProvider = EditContext.Provider
+
+export function WriteControls({ children }: { children: ReactNode }) {
+  const canEdit = useContext(EditContext)
+  if (canEdit) return <>{children}</>
+  return (
+    <>
+      <p className="settings__hint">{READ_ONLY_REASON}</p>
+      <fieldset disabled style={{ border: 0, margin: 0, padding: 0, minInlineSize: 0 }}>
+        {children}
+      </fieldset>
+    </>
+  )
+}
+
+function readOnlyView(
+  props: ConnectionCardProps,
+  adminKeys: boolean,
+): Pick<ConnectionCardProps, 'facts' | 'fields' | 'keyField' | 'keyFields'> {
+  const lock = (key: ConnectionKey): ConnectionKey =>
+    adminKeys ? key : { ...key, lockedReason: key.lockedReason ?? READ_ONLY_REASON }
+  return {
+    facts: [
+      ...(props.facts ?? []),
+      ...(props.fields ?? []).map((f) => ({ label: f.label, value: f.value || 'Not set' })),
+    ],
+    fields: undefined,
+    keyField: props.keyField && lock(props.keyField),
+    keyFields: props.keyFields?.map(lock),
+  }
 }
 
 interface Tests {
@@ -81,8 +116,11 @@ export function fingerprint(...parts: unknown[]): string {
 export function TrackedConnectionCard({
   ready,
   config,
-  ...props
-}: ConnectionCardProps & { ready: boolean; config?: string }) {
+  adminKeys = false,
+  ...given
+}: ConnectionCardProps & { ready: boolean; config?: string; adminKeys?: boolean }) {
+  const canEdit = useContext(EditContext)
+  const props = canEdit ? given : { ...given, ...readOnlyView(given, adminKeys) }
   const { results, record } = useContext(TestsContext)
   const queryClient = useQueryClient()
   const keys = props.keyFields ?? (props.keyField ? [props.keyField] : [])
@@ -101,7 +139,7 @@ export function TrackedConnectionCard({
   const settings =
     config ??
     fingerprint(
-      (props.fields ?? []).map((f) => f.value),
+      (given.fields ?? []).map((f) => f.value),
       keys.map((k) => k.stored),
     )
   const recorded = ready ? results[props.id] : undefined

@@ -32,6 +32,7 @@ export function useDataAppHeaderActions(
   slug: string,
   app: DataAppDetail | undefined,
   canManage: boolean,
+  canDiscuss: boolean,
 ): DataAppHeaderActions | undefined {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
@@ -107,6 +108,10 @@ export function useDataAppHeaderActions(
         .then(() => toast('Link copied', 'success'))
     },
   }
+  const discussItem: OverflowMenuItem | null =
+    canDiscuss && app.kind === 'hosted'
+      ? { label: 'Discuss in Agnes', href: `/chat?data_app=${encodeURIComponent(app.slug)}` }
+      : null
 
   if (!canManage)
     return lookNext
@@ -170,7 +175,11 @@ export function useDataAppHeaderActions(
       <ConfirmAction
         open={confirmingDelete}
         title={`Delete "${app.name}"?`}
-        body="This permanently removes the app, its deployments, secrets and files. Type the app's slug to confirm."
+        body={
+          app.is_draft
+            ? "This permanently removes the app, its deployments, secrets and files. Type the app's slug to confirm."
+            : "This permanently removes the app, the code and git history Agnes hosts for it, its deployments, secrets, files and sharing. Type the app's slug to confirm."
+        }
         confirmLabel="Delete"
         busyLabel="Deleting…"
         busy={remove.isPending}
@@ -204,6 +213,7 @@ export function useDataAppHeaderActions(
     secondaryAction,
     openShare,
     menu: [
+      ...(discussItem ? [discussItem] : []),
       shareItem,
       copyLinkItem,
       ...(app.state === 'stopped'

@@ -490,6 +490,17 @@ No @mentions or mode chips exist on the Jinja page.
 - [x] Pending approvals and questions dock above the composer (all of them, capped and announced politely, `ChatDock`); once decided they stay in the thread as a record
 - [x] Files an answer made are cards that open the preview, with download and save on hover (`ChatFileCards`)
 
+## Boot hand-offs
+
+- [x] Home ask hand-off: question and files read once, 60 s old at most; a new chat with an empty box sends it (after the files are attached), otherwise it prefills above the draft — `_takeHomeAsk`, `_takeHomeFiles` (React: `takeHomeAsk`, `takeHomeFiles` in `patterns/askHandoff.ts`, applied by `useBootHandoffs.ts`)
+- [x] Toast when fewer files arrive than Home counted: "The files from Home did not arrive…" / "Some files from Home could not be attached…" (warn, 6 s) — `_takeHomeFiles` boot use (React: `homeFilesShortfall` in `useBootHandoffs.ts`; `addFiles` now returns how many it attached)
+- [x] `about` record: a sent question that starts with the Home text carries `about` on `user_msg` once, never on a run reply — `_homeAbout`, `pendingAbout` in `submitUserMessage` (React: `ComposerContext.about`, `aboutFor`, `SendContext.about`; `UserMsgFrame.about` is in the frame schema and its generated types)
+- [x] "About:" chip on the echoed bubble and after a reload: issue key, title, meeting start time, a link only for `https://` — `_dayContextChip`, `splitDayContext` (React: `dayContext.ts` `dayChip` read by `userBlocks.ts` and by `UserMessage` for the echo, drawn as the `ResourceChip` in `SentAttachments`; decided: a timed meeting shows date and time through `formatTimestamp`, not the clock alone)
+- [x] Home tool hand-off: `agnes.home.tool` read once for a new chat without `?q=`, draft prefilled when the box is empty, then the + menu dialog opens — `_takeHomeTool` (React: `takeHomeTool`, `useBootHandoffs.ts`, `ChatPage` owns the dialog the `Composer` shows)
+- [x] `?q=` seeded question: prefilled above any draft, never sent, then `q` is removed from the address — boot `_seededQ`, `_withLinkedQuestion` (React: `useBootHandoffs.ts`, `linkedQuestion.ts`, `onClearQuestion` in `routes/chat.tsx`)
+- [x] `?agent=<slug>` outside the embedded pane with agent conversations on: `GET /api/v1/agents/{ref}/conversation` and open the returned session in this chat (replace); 409 `agent_conversations_disabled` falls back to a new chat with that agent; 404 `conversation_not_found` creates the conversation with the `POST` of the same path (decided: the Jinja agent landing is not ported, its start is `openMainConversation(ref, {create:true})`, so the click opens the conversation directly) — `_takeAgentSlugFromUrl`, `openMainConversation` (React: `useAgentLink.ts` `openMainConversation`, `chatApi.mainConversation` and `ensureMainConversation`)
+- [x] `?agent=<slug>` with agent conversations off: an unknown agent is picked for the first session, a named non-default agent opens its page, `agent` is removed from the address — `_takeAgentSlugFromUrl` (React: `useAgentLink.ts` `agentLinkOutcome`)
+
 ## Not ported (decided)
 
 - [ ] "Allow for session" approval button (decided: removed in #4196; history still labels old `allow_session` decisions)

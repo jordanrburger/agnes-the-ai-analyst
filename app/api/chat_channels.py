@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
 from app.auth.access import can_access, require_admin, require_agent_profiles_enabled
-from app.auth.dependencies import _get_db, require_person_credential
+from app.auth.dependencies import _get_db, get_current_user, require_person_credential
 from app.auth.pat_resolver import agent_id_from_request
 from app.chat import channel_turns
 from app.chat.manager import get_current_chat_manager
@@ -78,7 +78,7 @@ _rail_paused = _TtlCache(RAIL_PAUSED_TTL_SECONDS, RAIL_PAUSED_CACHE_LIMIT)
 _readable_refusals = _TtlCache(RAIL_PAUSED_TTL_SECONDS, RAIL_PAUSED_CACHE_LIMIT)
 
 
-def require_channels_enabled() -> None:
+def require_channels_enabled(user: Any = Depends(get_current_user)) -> None:
     if not channel_config.channels_enabled():
         raise HTTPException(status_code=404, detail={"code": DISABLED_CODE})
 

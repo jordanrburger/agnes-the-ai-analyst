@@ -20,6 +20,8 @@ import json
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from src.artifacts.covers import MAX_BASE64_CHARS
+
 _METHODS = {"POST", "PUT", "PATCH"}
 _PREFIXES = ("/api/artifacts", "/api/mcp")
 _OVERHEAD = 1024 * 1024
@@ -29,12 +31,16 @@ _ESCAPE_FACTOR = 3
 
 _WORKING_COPY_PREFIX = "/api/artifacts/working-copies"
 _WORKING_COPY_OVERHEAD = 64 * 1024
+_PUBLISH_SUFFIX = "/publish"
+_PUBLISH_OVERHEAD = 256 * 1024
 
 
 def _body_cap(path: str = "") -> int:
     from app.instance_config import artifacts_limits
 
     limits = artifacts_limits()
+    if path.startswith(_WORKING_COPY_PREFIX + "/") and path.endswith(_PUBLISH_SUFFIX):
+        return MAX_BASE64_CHARS + _PUBLISH_OVERHEAD
     if path == _WORKING_COPY_PREFIX or path.startswith(_WORKING_COPY_PREFIX + "/"):
         text_cap = min(int(limits["max_html_bytes"]), int(limits["max_working_copy_bytes"]))
         return _ESCAPE_FACTOR * text_cap + _WORKING_COPY_OVERHEAD

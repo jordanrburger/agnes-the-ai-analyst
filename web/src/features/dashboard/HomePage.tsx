@@ -28,7 +28,8 @@ import { toolHref } from '../my-connections/toolCard'
 import { toast } from '../../patterns/toast'
 import { movedOrder, urgentSections, useUrgentDay, type MovedUp } from './urgent'
 import { ConnectGroupTile, NeedsYouCard, TasksCard, TodayCard } from './YourDay'
-import { connectionGroup, withFeed, type DayGroup } from './dayModel'
+import { DayPanelProvider } from './DayPanel'
+import { connectionGroup, withFeed, withMentions, type DayGroup } from './dayModel'
 import { useNeedsYou } from './needsYouSource'
 import { dayLine } from './dayLine'
 import { useLivePins } from './livePins'
@@ -149,10 +150,17 @@ export function dayGroups(summary: HomeSummary, layout: HomeLayout): DayGroup[] 
 }
 
 export function tasksGroup(summary: HomeSummary): DayGroup {
-  return withFeed(
-    connectionGroup('task', summary.connections, connectHref),
-    summary.tasks,
-    summary.retries?.tasks,
+  const meetings = withFeed(
+    connectionGroup('meeting', summary.connections, connectHref),
+    summary.meetings,
+  )
+  return withMentions(
+    withFeed(
+      connectionGroup('task', summary.connections, connectHref),
+      summary.tasks,
+      summary.retries?.tasks,
+    ),
+    meetings,
   )
 }
 
@@ -716,27 +724,31 @@ export function HomeBlocks({
       </p>
     )
   return (
-    <LandingArrange
-      label="Home sections"
-      items={items}
-      editing={editing}
-      memory="home"
-      hidden={hidden}
-      onReorder={
-        onLayout ? (keys) => onLayout(reordered(layout, keys as HomeSection[])) : undefined
-      }
-      onWidth={
-        onLayout ? (key, width) => onLayout(widened(layout, key as HomeSection, width)) : undefined
-      }
-      onHide={
-        onLayout
-          ? (key) =>
-              onLayout(
-                toggled(layout, `section:${key}`, false),
-                `${sectionLabel(key as HomeSection)} hidden`,
-              )
-          : undefined
-      }
-    />
+    <DayPanelProvider client={client}>
+      <LandingArrange
+        label="Home sections"
+        items={items}
+        editing={editing}
+        memory="home"
+        hidden={hidden}
+        onReorder={
+          onLayout ? (keys) => onLayout(reordered(layout, keys as HomeSection[])) : undefined
+        }
+        onWidth={
+          onLayout
+            ? (key, width) => onLayout(widened(layout, key as HomeSection, width))
+            : undefined
+        }
+        onHide={
+          onLayout
+            ? (key) =>
+                onLayout(
+                  toggled(layout, `section:${key}`, false),
+                  `${sectionLabel(key as HomeSection)} hidden`,
+                )
+            : undefined
+        }
+      />
+    </DayPanelProvider>
   )
 }

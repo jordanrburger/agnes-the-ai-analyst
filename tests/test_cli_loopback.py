@@ -70,8 +70,11 @@ def test_issuer_is_compared_after_canonicalisation(monkeypatch):
 @pytest.mark.parametrize("iss", [None, "", "http://evil.test", "https://server.test"])
 def test_missing_or_different_issuer_is_rejected_before_any_exchange(monkeypatch, iss):
     monkeypatch.setattr(loopback.webbrowser, "open", _make_fake_open(_callback(iss=iss)))
-    with pytest.raises(RuntimeError, match="--server"):
+    with pytest.raises(RuntimeError, match="--server") as exc:
         loopback.capture_code_via_browser(SERVER, timeout=5)
+    if iss:
+        assert iss not in str(exc.value)
+        assert "evil" not in str(exc.value).lower()
 
 
 def test_wrong_state_is_ignored_and_the_listener_keeps_waiting(monkeypatch):

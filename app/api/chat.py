@@ -112,6 +112,7 @@ from app.chat.user_memory import chat_user_memory_available
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.cursor import (
+    MAX_INT4,
     check_limit,
     decode_id_cursor,
     decode_key_cursor,
@@ -2870,7 +2871,9 @@ async def get_suggestions(
 @router.get("/landing", response_model=ChatLanding)
 def get_landing(
     request: Request,
-    preview: str | None = Query(None, description="Local-dev render preview (member, empty, newcomer); inert elsewhere."),
+    preview: str | None = Query(
+        None, description="Local-dev render preview (member, empty, newcomer); inert elsewhere."
+    ),
     user: dict = Depends(require_chat_access),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -2894,7 +2897,7 @@ class JourneyUpdateBody(BaseModel):
     use_anywhere: bool | None = None
     agent_created: bool | None = None
     onboarded: bool | None = None
-    successful_answers: int | None = None
+    successful_answers: int | None = Field(default=None, ge=0, le=MAX_INT4)
 
 
 @router.get("/journey", response_model=JourneyState)
@@ -4321,6 +4324,18 @@ def _text_about_run(repo: Any, chat_id: str, user_email: str, run_id: Any, text:
         return text
 
 
+def _text_about_day(repo: Any, chat_id: str, user_email: str, raw: Any, text: str) -> str:
+    from app.chat import day_context
+    from app.instance_config import get_home_dashboard_enabled
+
+    if not get_home_dashboard_enabled():
+        return text
+    session = repo.get_session(chat_id)
+    if session is None or session.user_email != user_email:
+        return text
+    return day_context.compose(raw, text)
+
+
 async def _submit_with_selection(
     ws: WebSocket,
     mgr: Any,
@@ -4651,6 +4666,10 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                             user_email,
                             frame.get("reply_to_run_id"),
                             text,
+                        )
+                    elif frame.get("about") is not None and frame.get("selection") is None and isinstance(text, str):
+                        text = await asyncio.to_thread(
+                            _text_about_day, ws.app.state.chat_repo, chat_id_v, user_email, frame.get("about"), text
                         )
                     # Ask Agnes (C3): a companion page's staged quote rides
                     # as `selection`; grounded server-side or the frame is

@@ -1,0 +1,16 @@
+export const RUNS_PAGE = 50
+export const APPROVALS_CAP = 200
+export const LIST_KEY = ['workflows', 'list'] as const
+export const ALL_OF = (id: string) => ['workflows', id] as const
+export const SHOW_KEY = (id: string) => ['workflows', id, 'show'] as const
+export const VERSION_KEY = (id: string, version: number | null) =>
+  ['workflows', id, 'version', version] as const
+export const OLDER_KEY = (id: string, before: number | null) =>
+  ['workflows', id, 'older', before] as const
+export const READINESS_KEY = (id: string, probe: boolean, version: number | null = null) =>
+  ['workflows', id, 'readiness', probe, version] as const
+export const CONSENTS_KEY = (id: string) => ['workflows', id, 'consents'] as const
+export const DEPUTIES_KEY = (id: string) => ['workflows', id, 'deputies'] as const
+export const RUNS_KEY = (id: string) => ['workflows', id, 'runs'] as const
+export const RUN_KEY = (id: string, runId: string) => ['workflows', id, 'run', runId] as const
+export const APPROVALS_KEY = (id: string) => ['workflows', id, 'approvals'] as const

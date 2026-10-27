@@ -1442,6 +1442,19 @@ def test_home_stats_identical_across_backends(usage_repo):
                 "occurred_at": after,
                 "cwd": "/projects/beta",
             },
+            {
+                "id": "ev-4",
+                "session_id": "s2",
+                "session_file": "alice/s2.jsonl",
+                "username": "alice",
+                "user_id": "uid-alice",
+                "event_type": "tool",
+                "tool_name": "Read",
+                "is_error": False,
+                "source": "curated",
+                "occurred_at": after,
+                "cwd": "/projects/beta/",
+            },
             # Event with cwd=None must NOT count toward projects.
             {
                 "id": "ev-3",
@@ -1469,6 +1482,7 @@ def test_home_stats_identical_across_backends(usage_repo):
     assert result["cache_read"] == 20
     assert result["cache_creation"] == 10
     assert result["projects"] == 2
+    assert result["projects_covered"] == 2
 
 
 # ---------------------------------------------------------------------------
@@ -3588,3 +3602,36 @@ def test_purge_for_session_counts_the_events_it_removed(usage_repo):
     assert repo.count_events() == 1
     assert repo.get_session_summary("u-1/a.jsonl") is None
     assert repo.get_session_summary("u-1/b.jsonl") is not None
+
+
+def test_activity_top_skills_keeps_one_marketplace_attribution_per_skill(usage_repo):
+    repo, _raw, _backend = usage_repo
+    events = [
+        ("a", "grpn:design", "curated", "grpn", "u-1"),
+        ("b", "grpn:design", "builtin", None, "u-2"),
+        ("c", "grpn:design", "curated", "grpn", "u-2"),
+        ("d", "flea:xlsx-by-al", "flea", None, "u-1"),
+        ("e", "split", "curated", "one", "u-1"),
+        ("f", "split", "curated", "two", "u-1"),
+    ]
+    repo.upsert_events(
+        [
+            {
+                **_session_event(event_id, "u/skills.jsonl", source=source, ref_id=ref_id),
+                "event_type": "tool_use",
+                "command_name": None,
+                "skill_name": skill,
+                "user_id": user_id,
+            }
+            for event_id, skill, source, ref_id, user_id in events
+        ],
+        processor_version=14,
+    )
+
+    rows = repo.activity_top_skills(datetime(2026, 5, 1, tzinfo=UTC), limit=10, min_users=1)
+
+    assert rows == [
+        {"skill_name": "grpn:design", "invocations": 3, "distinct_users": 2, "source": "curated", "ref_id": "grpn"},
+        {"skill_name": "split", "invocations": 2, "distinct_users": 1, "source": None, "ref_id": None},
+        {"skill_name": "flea:xlsx-by-al", "invocations": 1, "distinct_users": 1, "source": "flea", "ref_id": None},
+    ]
