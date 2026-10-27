@@ -206,42 +206,48 @@ export function RunOverlayDiagram({
           onOpen={drawn ? open : onPlainOpen}
         />
       </Suspense>
-      <SidePanel
-        open={opened !== null && info !== undefined}
-        onOpenChange={(next) => {
-          if (!next) setOpened(null)
-        }}
-        title={node?.title ?? 'Step'}
-        subtitle={runId ? 'In the selected run' : undefined}
-        closeLabel="Close step"
-      >
-        <div className="tw:flex tw:flex-col tw:gap-4">
-          <FactList
-            layout="properties"
-            label="What this step does"
-            facts={[{ label: 'What it does', value: does?.text ?? '—' }]}
-          />
-          {mine.length === 0 ? (
-            <StateView
-              state="empty"
-              message={
-                finished
-                  ? "This step didn't run in this run."
-                  : "This step hasn't run yet in this run."
-              }
+      {opened !== null && info !== undefined && (
+        <SidePanel
+          open
+          onOpenChange={(next) => {
+            if (!next) setOpened(null)
+          }}
+          title={node?.title ?? 'Step'}
+          subtitle={runId ? 'In the selected run' : undefined}
+          closeLabel="Close step"
+        >
+          <div className="tw:flex tw:flex-col tw:gap-4">
+            <FactList
+              layout="properties"
+              label="What this step does"
+              facts={[{ label: 'What it does', value: does?.text ?? '—' }]}
             />
-          ) : (
-            <FactList layout="properties" label="Its instances" facts={instanceFacts(mine, now)} />
-          )}
-          {runId && (
-            <AppLink
-              href={`/workflows/${encodeURIComponent(id)}?tab=runs&run=${encodeURIComponent(runId)}`}
-            >
-              Open this run
-            </AppLink>
-          )}
-        </div>
-      </SidePanel>
+            {mine.length === 0 ? (
+              <StateView
+                state="empty"
+                message={
+                  finished
+                    ? "This step didn't run in this run."
+                    : "This step hasn't run yet in this run."
+                }
+              />
+            ) : (
+              <FactList
+                layout="properties"
+                label="Its instances"
+                facts={instanceFacts(mine, now)}
+              />
+            )}
+            {runId && (
+              <AppLink
+                href={`/workflows/${encodeURIComponent(id)}?tab=runs&run=${encodeURIComponent(runId)}`}
+              >
+                Open this run
+              </AppLink>
+            )}
+          </div>
+        </SidePanel>
+      )}
     </div>
   )
 }
