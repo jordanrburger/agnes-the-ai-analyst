@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { SplitPaneContext } from './PaneHost'
 import { SPLIT_QUERY, useNarrow } from './useNarrow'
 import './SplitView.css'
 
@@ -44,7 +45,11 @@ export function SplitView({ list, pane, empty, aside, asideOpen = true }: SplitV
           <div className="split-view__column split-view__column--list" data-pane="list">
             {list}
           </div>
-          <div className="split-view__column split-view__column--pane">{pane ?? empty ?? null}</div>
+          <div className="split-view__column split-view__column--pane">
+            <SplitPaneContext.Provider value={true}>
+              {pane ?? empty ?? null}
+            </SplitPaneContext.Provider>
+          </div>
           {aside && pane ? (
             <div
               className="split-view__column split-view__column--aside"
@@ -52,7 +57,9 @@ export function SplitView({ list, pane, empty, aside, asideOpen = true }: SplitV
               aria-hidden={asideOpen ? undefined : true}
               inert={!asideOpen}
             >
-              <div className="split-view__aside">{aside}</div>
+              <div className="split-view__aside">
+                <SplitPaneContext.Provider value={true}>{aside}</SplitPaneContext.Provider>
+              </div>
             </div>
           ) : null}
         </>

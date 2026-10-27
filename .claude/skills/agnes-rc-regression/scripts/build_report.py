@@ -183,6 +183,20 @@ def build_document(run_dir: Path, title: str, build_label: str) -> tuple[str, di
 
     live = [f for f in findings if f.get("status") not in CLOSED_STATUSES]
     closed = [f for f in findings if f not in live]
+    ledger = load_jsonl(triage / "linear" / "filed.jsonl")
+    filed = [row for row in ledger if row.get("confirmed", True) is not False and row.get("issue")]
+    unresolved = len(ledger) - len(filed)
+    if filed or unresolved:
+        issues = len({row["issue"] for row in filed})
+        count = sum(len(row.get("members") or row["finding"].split("+")) for row in filed)
+        filed_cs = f"Nálezy v Linearu: {count} ve {issues} issues (nové issues i komentáře k existujícím)."
+        filed_en = f"Findings in Linear: {count} on {issues} issues (new issues and comments on existing ones)."
+        if unresolved:
+            filed_cs += f" Nepotvrzené zápisy do Linearu: {unresolved}."
+            filed_en += f" Unconfirmed Linear writes: {unresolved}."
+    else:
+        filed_cs = "Issues zatím nikdo nezakládal, tento report je jediný výstup do schválení."
+        filed_en = "No issues have been filed; this report is the only output until the findings are approved."
     counts = {s: sum(1 for f in live if severity_of(f) == s) for s in SEV_ORDER}
     n_reg = sum(1 for f in live if classify_regression(f, plain_all.get(f["id"], {})) == "yes")
     n_rep2 = sum(1 for f in live if isinstance(f.get("repro_count"), (int, float)) and f["repro_count"] >= 2)
@@ -243,9 +257,7 @@ def build_document(run_dir: Path, title: str, build_label: str) -> tuple[str, di
         items = [f for f in live if theme_of(f) == key]
         if not items:
             continue
-        items.sort(
-            key=lambda f: (SEV_ORDER.get(severity_of(f), 3), f.get("status") != "confirmed", f["id"])
-        )
+        items.sort(key=lambda f: (SEV_ORDER.get(severity_of(f), 3), f.get("status") != "confirmed", f["id"]))
         sev_line = " · ".join(
             f"{sum(1 for f in items if severity_of(f) == s)} {SEV[s][0].lower()}"
             for s in SEV_ORDER
@@ -257,8 +269,7 @@ def build_document(run_dir: Path, title: str, build_label: str) -> tuple[str, di
             if any(severity_of(f) == s for f in items)
         )
         urgent = any(
-            severity_of(f) == "blocker" or classify_regression(f, plain_all.get(f["id"], {})) == "yes"
-            for f in items
+            severity_of(f) == "blocker" or classify_regression(f, plain_all.get(f["id"], {})) == "yes" for f in items
         )
         open_attr = " open" if urgent else ""
         groups.append(
@@ -416,7 +427,7 @@ footer {{ font-size:13px; color:var(--muted) }}
   </table></div></div></details>
 </section>
 
-<footer>{bi(f"Nález je potvrzený, až když se na testovací instanci zopakoval aspoň dvakrát. Uzavřených nebo sloučených nálezů: {len(closed)}. Issues zatím nikdo nezakládal, tento report je jediný výstup do schválení.", f"A finding is confirmed only after two reproductions on the test instance. Closed or merged findings: {len(closed)}. No issues have been filed; this report is the only output until the findings are approved.")}</footer>
+<footer>{bi(f"Nález je potvrzený, až když se na testovací instanci zopakoval aspoň dvakrát. Uzavřených nebo sloučených nálezů: {len(closed)}. {filed_cs}", f"A finding is confirmed only after two reproductions on the test instance. Closed or merged findings: {len(closed)}. {filed_en}")}</footer>
 </div>
 <script>
 (function () {{

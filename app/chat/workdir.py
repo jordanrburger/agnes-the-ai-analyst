@@ -94,6 +94,7 @@ _FEATURE_GATED_SKILLS = {
     "artifact-content-systems": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     "artifact-publisher": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     "agent-wallet": ("wallet", "enabled", "", False),
+    "workflow-designer": ("features", "agent_workflows", "", False),
     "dataapp-development": ("data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
 }
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -20,7 +20,7 @@ WORKFLOW_SWEEP_KIND = "workflow-sweep"
 RUN_JOB_MAX_ATTEMPTS = 25
 _INTERVAL = re.compile(r"^every (\d+)([mh])$")
 _CRON = re.compile(r"^cron ((?:\S+\s+){4}\S+)$")
-CRON_LOOKBACK = timedelta(days=2)
+CRON_LOOKBACK_DAYS = 400
 
 
 def job_key(root_run_id: str) -> str:
@@ -66,20 +66,25 @@ def latest_slot(schedule: str, activated_at: datetime, now: datetime) -> datetim
     cron = _CRON.match(text)
     if cron is None:
         return None
-    from src.scheduler import _next_cron_occurrence, _parse_cron_fields
+    from src.scheduler import _cron_date_matches, _parse_cron_fields
 
     fields = _parse_cron_fields(cron.group(1))
     if fields is None:
         return None
-    cursor = max(activated_at, now - CRON_LOOKBACK)
-    slot: datetime | None = None
-    for _ in range(5000):
-        following = _next_cron_occurrence(cursor, fields)
-        if following is None or following > now:
-            break
-        slot = following
-        cursor = following
-    return slot if slot is not None and slot > activated_at else None
+    for offset in range(CRON_LOOKBACK_DAYS):
+        day = now.date() - timedelta(days=offset)
+        if not _cron_date_matches(day, fields):
+            continue
+        reached = [
+            datetime.combine(day, time(hour, minute), tzinfo=now.tzinfo)
+            for hour in sorted(fields[1])
+            for minute in sorted(fields[0])
+        ]
+        reached = [moment for moment in reached if moment <= now]
+        if reached:
+            slot = max(reached)
+            return slot if slot > activated_at else None
+    return None
 
 
 def start_due_schedules(now: datetime) -> int:

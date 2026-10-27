@@ -309,7 +309,6 @@ class Walk:
         source = body.get("source") or "workflow"
         artifact = self.run["artifact_id"]
         fresh: list[str] = []
-        revised: list[str] = []
         unchanged: list[str] = []
         if self.run["mode"] != "test":
             output = self.repo.observe_and_finish(
@@ -326,7 +325,7 @@ class Walk:
         for key in keys:
             status = self.repo.event_status(artifact, source, key, "")
             (unchanged if status["seen"] else fresh).append(key)
-        output = {"keys": keys, "new": fresh, "revised": revised, "unchanged": unchanged}
+        output = {"keys": keys, "new": fresh, "unchanged": unchanged}
         self.finish(sr, "succeeded", {"observed": len(keys), "dry_run": True}, output)
         self.record_step(scope, name, "succeeded", output)
         return S.DONE
@@ -731,7 +730,12 @@ class Walk:
         provider_ref = None
         if receipt and receipt["receipts"]:
             provider_ref = receipt["receipts"][-1].get("provider_ref")
-        output = {"ref": provider_ref} if provider_ref else {}
+        decision = sr["decision"] or {}
+        last_receipt = receipt["receipts"][-1]["id"] if receipt and receipt["receipts"] else None
+        bound = decision.get("receipt_id") is not None and decision.get("receipt_id") == last_receipt
+        output = dict(decision.get("unknown_output") or {}) if bound else {}
+        if provider_ref and "ref" not in output:
+            output["ref"] = provider_ref
         self.repo.settle_pending(invocation["id"], True, fence=self.co.fence)
         self.finish(sr, "succeeded", {"recovered": True, "invocation_id": invocation["id"]}, output)
         self.record_step(scope, name, "succeeded", output)
@@ -875,6 +879,7 @@ class Walk:
                     "outcome_unknown": True,
                     "last_error": error,
                     "receipt_id": receipt["id"],
+                    "unknown_output": output if not reject_unstorable(output) else {},
                 },
             )
             return S.unknown(f"the outcome of {contract.name} is unknown; reconcile it")

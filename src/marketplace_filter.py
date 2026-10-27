@@ -92,6 +92,7 @@ _FEATURE_GATED_PLUGINS: dict[tuple[str, str], str] = {
     (BUILTIN_MARKETPLACE_SLUG, "artifact-publisher"): "artifacts",
     (BUILTIN_MARKETPLACE_SLUG, "agent-wallet"): "wallet",
     (BUILTIN_MARKETPLACE_SLUG, "data-app-builder"): "data_apps",
+    (BUILTIN_MARKETPLACE_SLUG, "workflow-designer"): "agent_workflows",
 }
 
 
