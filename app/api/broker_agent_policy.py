@@ -352,7 +352,9 @@ def check_budget(agent_row: Dict[str, Any], month_total: int) -> Optional[str]:
     return None
 
 
-def run_budget_state(agent_id: str, session_id: Optional[str]) -> Optional[tuple[float, float]]:
+def run_budget_state(
+    agent_id: str, session_id: Optional[str], session: Any = None
+) -> Optional[tuple[float, float]]:
     """``(run_budget_usd, spent_usd)`` for a session whose agent's execution
     profile sets a per-run budget, else ``None``.
 
@@ -373,7 +375,7 @@ def run_budget_state(agent_id: str, session_id: Optional[str]) -> Optional[tuple
     from app.agent_execution_policy import load_effective_profile
     from src.workflows.agent_claims import step_budget_usd
 
-    step_budget = step_budget_usd(session_id)
+    step_budget = step_budget_usd(session_id, session)
     if step_budget is not None:
         budget = step_budget
     else:
@@ -477,7 +479,7 @@ def session_budget_refusal(session_id: str, ttl_s: int) -> Optional[str]:
         monthly = check_budget(agent_row, cached_month_total(agent_id, ttl_s))
         if monthly:
             return monthly
-    return check_run_budget(run_budget_state(agent_id, session_id))
+    return check_run_budget(run_budget_state(agent_id, session_id, session))
 
 
 def check_run_budget(state: Optional[tuple[float, float]]) -> Optional[str]:

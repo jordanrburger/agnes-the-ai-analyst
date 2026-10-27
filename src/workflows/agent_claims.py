@@ -51,6 +51,7 @@ class StepClaim:
     instructions: str | None = None
     agent_digest: str | None = None
     tool_constraints: dict[str, dict[str, Any]] = field(default_factory=dict)
+    tool_forbidden: dict[str, list[str]] = field(default_factory=dict)
 
     def to_context(self) -> dict[str, Any]:
         return {
@@ -71,6 +72,7 @@ class StepClaim:
                 "instructions": self.instructions,
                 "agent_digest": self.agent_digest,
                 "tool_constraints": self.tool_constraints,
+                "tool_forbidden": self.tool_forbidden,
             },
         }
 
@@ -93,6 +95,9 @@ class StepClaim:
             constraints = body.get("tool_constraints") or {}
             if not isinstance(constraints, dict):
                 return None
+            forbidden = body.get("tool_forbidden") or {}
+            if not isinstance(forbidden, dict):
+                return None
             return cls(
                 agent_id=agent_id,
                 run_id=str(body["run_id"]),
@@ -110,6 +115,7 @@ class StepClaim:
                 instructions=body.get("instructions") if isinstance(body.get("instructions"), str) else None,
                 agent_digest=body.get("agent_digest") if isinstance(body.get("agent_digest"), str) else None,
                 tool_constraints=constraints,
+                tool_forbidden={str(k): [str(x) for x in v] for k, v in forbidden.items()},
             )
         except (KeyError, TypeError, ValueError):
             return None
@@ -128,8 +134,17 @@ def session_of(session_id: str | None) -> Any:
     if not session_id:
         return None
     from src.repositories import chat_session_repo
+    from src.request_memo import memoized
 
-    return chat_session_repo().get_session(session_id)
+    return memoized(("workflow-step-session", session_id), lambda: chat_session_repo().get_session(session_id))
+
+
+def ticket_session(row: dict[str, Any]) -> Any:
+    if "_session" not in row:
+        from src.repositories import use_pg
+
+        row["_session"] = session_of(row.get("session_id")) if use_pg() else None
+    return row["_session"]
 
 
 def claim_for_session_id(session_id: str | None) -> StepClaim | None:
@@ -175,13 +190,8 @@ def live_refusal(
     return None
 
 
-def ticket_refusal(row: Mapping[str, Any]) -> str | None:
-    session_id = row.get("session_id")
-    try:
-        session = session_of(session_id)
-    except Exception:
-        logger.warning("workflow step: session %s could not be read", session_id, exc_info=True)
-        return None
+def ticket_refusal(row: dict[str, Any]) -> str | None:
+    session = ticket_session(row)
     if session is None or not is_workflow_step_session(session):
         return None
     try:
@@ -220,7 +230,7 @@ def _agent_policy(agent_id: str) -> dict[str, dict[str, Any]] | None:
         raise StepClaimRevoked(CLAIM_UNAVAILABLE) from exc
 
 
-def step_tool_policy(session_id: str | None) -> dict[str, dict[str, Any]] | None:
+def step_policy(session_id: str | None) -> tuple[dict[str, dict[str, Any]], StepClaim] | None:
     claim = claim_for_session_id(session_id)
     if claim is None:
         return None
@@ -229,28 +239,35 @@ def step_tool_policy(session_id: str | None) -> dict[str, dict[str, Any]] | None
         raise StepClaimRevoked(refusal)
     agent_policy = _agent_policy(claim.agent_id)
     policy: dict[str, dict[str, Any]] = {}
+    if agent_policy is None:
+        return policy, claim
     for tool_id in claim.tool_ids:
-        step_rules = claim.tool_constraints.get(tool_id) or {}
-        if agent_policy is None:
-            policy[tool_id] = dict(step_rules)
-            continue
         if tool_id not in agent_policy:
             continue
-        merged = merge_constraints(agent_policy[tool_id], step_rules)
+        merged = merge_constraints(agent_policy[tool_id], claim.tool_constraints.get(tool_id) or {})
         if merged is not None:
             policy[tool_id] = merged
-    return policy
+    return policy, claim
 
 
-def step_budget_usd(session_id: str | None) -> float | None:
-    claim = claim_for_session_id(session_id)
+def step_tool_policy(session_id: str | None) -> dict[str, dict[str, Any]] | None:
+    found = step_policy(session_id)
+    return None if found is None else found[0]
+
+
+def step_budget_usd(session_id: str | None, session: Any = None) -> float | None:
+    if not session_id:
+        return None
+    claim = claim_from_session(session) if session is not None else claim_for_session_id(session_id)
     if claim is None or claim.bound_usd is None:
         return None
-    from app.agent_execution_policy import load_effective_profile
+    from app.agent_execution_policy import get_execution_policy, load_effective_profile
 
-    bound = float(claim.bound_usd)
+    bounds = [float(claim.bound_usd), float(get_execution_policy().run_budget_usd_ceiling)]
     current = (load_effective_profile(claim.agent_id, strict=True) or {}).get("run_budget_usd")
-    return bound if current is None else min(bound, float(current))
+    if current is not None:
+        bounds.append(float(current))
+    return min(bounds)
 
 
 def narrow_to_current(claim: StepClaim) -> StepClaim:
@@ -290,6 +307,8 @@ __all__ = [
     "merge_constraints",
     "narrow_to_current",
     "step_budget_usd",
+    "step_policy",
     "step_tool_policy",
     "ticket_refusal",
+    "ticket_session",
 ]

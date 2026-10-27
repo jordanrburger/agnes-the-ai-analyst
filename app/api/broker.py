@@ -1805,7 +1805,9 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
         # calls and costs no CPU, which is exactly the shape of the
         # concurrency-ramp latency that made sandbox egress calls miss their
         # caller's deadline. Same rule the `llm`-scope read above states.
-        agent_row, caller_user_id = await asyncio.to_thread(_agent_and_caller_for_ticket, row, llm_scope_session)
+        agent_row, caller_user_id = await asyncio.to_thread(
+            _agent_and_caller_for_ticket, row, llm_scope_session or row.get("_session")
+        )
     if agent_row is not None:
         utility_models = getattr(chat_cfg, "agent_api_utility_models", []) or []
         budget_ttl_s = getattr(chat_cfg, "agent_api_budget_cache_ttl_s", 60)
@@ -1846,7 +1848,9 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
         # it is allowed, the next one is not. Same no-Retry-After rule as the
         # monthly budget above: an SDK must not auto-retry an exhaustion.
         # Off the event loop (1-2 repo reads); `None` on the DuckDB backend.
-        run_state = await asyncio.to_thread(run_budget_state, agent_row["id"], row.get("session_id"))
+        run_state = await asyncio.to_thread(
+            run_budget_state, agent_row["id"], row.get("session_id"), llm_scope_session or row.get("_session")
+        )
         run_err = check_run_budget(run_state)
         if run_err:
             budget_limit, spent = run_state  # type: ignore[misc]

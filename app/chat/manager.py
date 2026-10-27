@@ -4311,8 +4311,8 @@ class ChatManager:
         from src.workflows.agent_claims import claim_from_session
 
         step_claim = claim_from_session(session)
-        if step_claim is not None and step_claim.instructions is not None:
-            text = step_claim.instructions.strip()
+        if step_claim is not None:
+            text = (step_claim.instructions or "").strip()
         else:
             agent_row = self._load_agent_row(session.agent_id)
             text = resolve_agent_instructions(agent_row).text.strip() if agent_row else ""

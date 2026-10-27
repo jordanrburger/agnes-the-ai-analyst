@@ -563,34 +563,35 @@ def agent_tool_policy(agent_id: Optional[str]) -> Optional[dict[str, dict[str, A
     return policy or None
 
 
-def authority_tool_policy(authority: "CallerAuthority") -> Optional[dict[str, dict[str, Any]]]:
+def authority_policy(authority: "CallerAuthority") -> tuple[Optional[dict[str, dict[str, Any]]], Any]:
     if authority.action_mode and authority.session_id:
-        from src.workflows.agent_claims import StepClaimRevoked, step_tool_policy
+        from src.workflows.agent_claims import StepClaimRevoked, step_policy
 
         try:
-            step_policy = step_tool_policy(authority.session_id)
+            found = step_policy(authority.session_id)
         except StepClaimRevoked as exc:
             raise ToolNotInActionPolicy(f"this workflow step can no longer use tools ({exc.code})") from exc
         except Exception as exc:
             raise ActionPolicyUnavailable() from exc
-        if step_policy is not None:
-            return step_policy
-    return agent_tool_policy(authority.agent_id)
+        if found is not None:
+            return found
+    return agent_tool_policy(authority.agent_id), None
+
+
+def _refuse_step_write(tool: Dict[str, Any], step: Any) -> None:
+    if step is not None and tool.get("mutating"):
+        raise ToolNotInActionPolicy(f"tool {tool.get('tool_id')!r} writes, which a workflow step cannot do")
 
 
 def enforce_agent_tool_policy(tool: Dict[str, Any], authority: CallerAuthority) -> None:
     if not authority.agent_id:
         return
-    policy = authority_tool_policy(authority)
+    policy, step = authority_policy(authority)
     if policy is None:
         if authority.action_mode:
             raise ToolNotInActionPolicy("this agent has no action policy, so it has no tools in action mode")
         return
-    if authority.action_mode and tool.get("mutating") and authority.session_id:
-        from src.workflows.agent_claims import claim_for_session_id
-
-        if claim_for_session_id(authority.session_id) is not None:
-            raise ToolNotInActionPolicy(f"tool {tool.get('tool_id')!r} writes, which a workflow step cannot do")
+    _refuse_step_write(tool, step)
     if tool.get("tool_id") not in policy:
         raise ToolNotInActionPolicy(f"tool {tool.get('tool_id')!r} is not allowed by this agent's action policy")
 
@@ -599,7 +600,7 @@ def filter_by_agent_tool_policy(rows: List[Dict[str, Any]], authority: CallerAut
     if not authority.agent_id:
         return rows
     try:
-        policy = authority_tool_policy(authority)
+        policy, _step = authority_policy(authority)
     except (ActionPolicyUnavailable, ToolNotInActionPolicy):
         return []
     if policy is None:
@@ -612,22 +613,22 @@ def enforce_agent_tool_arguments(tool: Dict[str, Any], authority: CallerAuthorit
         return
     from src.agent_action_policy import argument_violation
 
-    policy = authority_tool_policy(authority)
+    policy, step = authority_policy(authority)
     if policy is None:
         if authority.action_mode:
             raise ToolNotInActionPolicy("this agent has no action policy, so it has no tools in action mode")
         return
-    if authority.action_mode and tool.get("mutating") and authority.session_id:
-        from src.workflows.agent_claims import claim_for_session_id
-
-        if claim_for_session_id(authority.session_id) is not None:
-            raise ToolNotInActionPolicy(f"tool {tool.get('tool_id')!r} writes, which a workflow step cannot do")
+    _refuse_step_write(tool, step)
     constraints = policy.get(tool.get("tool_id"))
     if constraints is None:
         raise ToolNotInActionPolicy(f"tool {tool.get('tool_id')!r} is not allowed by this agent's action policy")
     violation = argument_violation(constraints, arguments)
     if violation:
         raise ActionArgumentRefused(violation)
+    if step is not None:
+        for name in step.tool_forbidden.get(str(tool.get("tool_id")), ()):
+            if arguments.get(name) is not None:
+                raise ActionArgumentRefused(f"argument {name!r} may not be set by a workflow step on this tool")
 
 
 def forward_agent_id(authority: CallerAuthority, agent_id: Optional[str]) -> Optional[str]:
