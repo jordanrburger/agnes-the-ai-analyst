@@ -557,6 +557,10 @@ _Avoid_: Curator (a person), memory bot, extractor
 How Agnes learns from use: conversations yield memory signals, the improvement agent turns them into improvement proposals, memory checks test them, a person or an explicit policy decides, and what is approved is delivered to agents. Reviewers, including memory curators, work the whole loop on one page, Improvement, whose Corporate memory tab is the approved knowledge itself; the loop also carries proposed semantic-layer edits, so the page is named for the loop, not for memory.
 _Avoid_: Learning pipeline, memory pipeline, feedback loop (alone)
 
+**Waiting Count**:
+How many improvement proposals wait for a decision on Review: the open memory proposals plus the open semantic-layer edits, which Review shows with the action *Edit*. The Review tab, the admin Overview, the Memory review Inbox item and the Improvement badge show this one number; the badge adds open questions and source gaps, and its label names each part. Review's filters and the counts beside them cover every proposal, not the page loaded so far, and a proposal with no domain is filtered as *No domain*.
+_Avoid_: Queue size, backlog (alone), pending count
+
 **Source Gap**:
 Something a conversation showed to be wrong or missing in the data or in what is written down about it. It is either a fix to make, something someone must correct in the data or the documents, which goes to the owner of what it names when there is one and to the admins otherwise and never becomes memory; or knowledge, a rule a later answer must follow, which an admin may promote into a memory proposal.
 _Avoid_: Data gap, documentation bug, knowledge gap

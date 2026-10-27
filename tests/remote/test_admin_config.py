@@ -310,6 +310,9 @@ SWEEP: dict[str, SweptFlag] = {
             ),
         ),
     ),
+    "improvement_review_counts": SweptFlag(
+        ("features", "improvement_review_counts"), inert_while_off=("corporate_memory_v2",)
+    ),
     "admin_queue_skips_linked_reports": SweptFlag(("features", "admin_queue_skips_linked_reports")),
     "issue_reply_follow_up": SweptFlag(("features", "issue_reply_follow_up")),
     "review_status_column": SweptFlag(("features", "review_status_column")),

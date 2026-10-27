@@ -7280,6 +7280,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "person's own. OFF by default. Takes effect on the next query."
             ),
         },
+        "improvement_review_counts": {
+            "kind": "bool",
+            "default": _flag_default("features", "improvement_review_counts", False),
+            "hint": (
+                "Review filters and counts cover every proposal, not only the loaded page, and the Review tab, "
+                "Overview, Inbox and Improvement badge show one waiting count. OFF by default. Takes effect on "
+                "the next request."
+            ),
+        },
         "admin_pause_covers_reads": {
             "kind": "bool",
             "default": _flag_default("features", "admin_pause_covers_reads", False),

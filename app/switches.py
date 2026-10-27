@@ -2799,6 +2799,30 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="improvement_review_counts",
+        purpose="rollout",
+        issue=5717,
+        introduced="2026-10-27",
+        config_keys=("features", "improvement_review_counts"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Review lists and waiting counts on the Improvement area cover every proposal: the Review page "
+            "sends its Target, Action, Check and Domain filters to `GET /api/memory/proposals`, which filters "
+            "and counts every matching proposal (with a No domain option and semantic-layer edits filtered as "
+            "Edit), and one waiting count (memory proposals plus semantic-layer edits) is shown on the Review "
+            "tab, the admin Overview, the Memory review Inbox item and the Improvement badge, whose label names "
+            "each part. Inbox items for the Improvement queues and metric owners are titled by name with the "
+            "count on the second line, and the Memory review item opens a short list of what waits instead of "
+            "the whole page. Off: filters narrow only the loaded page and each surface counts as before. "
+            "Postgres only. Live, read on every request."
+        ),
+    ),
+    Switch(
         name="improvement_five_tabs",
         purpose="rollout",
         issue=5714,
