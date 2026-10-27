@@ -423,6 +423,10 @@ def _counts_as_error(attempt: Mapping) -> bool:
     return attempt["status"] == _ERROR and (attempt.get("detail") or {}).get("reason") not in _UNCOUNTED_REASONS
 
 
+def _run_errors(attempts: Sequence[Mapping]) -> int:
+    return sum(1 for a in attempts if a["status"] == _ERROR and (a.get("detail") or {}).get("reason") != SANDBOX_FULL)
+
+
 def _hold_lease(evaluation: Mapping, owner: str) -> bool:
     return memory_checks_repo().lease_evaluation(evaluation["id"], owner=owner, seconds=LEASE_SECONDS)
 
@@ -550,7 +554,7 @@ def _close(
             verdict=run_verdict(passes, len(counted), 0),
             passes=passes,
             attempts=len(counted),
-            detail={"errors": sum(1 for a in attempts if a["status"] == _ERROR)},
+            detail={"errors": _run_errors(attempts)},
             retrieval_set=sorted({i for a in counted for i in (a.get("detail") or {}).get("delivered_ids") or []}),
             attempts_detail=[
                 {"session_id": a["session_id"], "ordinal": a["ordinal"], "status": a["status"]} for a in attempts

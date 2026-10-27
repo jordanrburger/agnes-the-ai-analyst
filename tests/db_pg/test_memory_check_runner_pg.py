@@ -381,6 +381,7 @@ def test_parallel_attempts_on_a_full_sandbox_host_wait_for_a_slot_instead_of_fai
     from app.chat.memory_rules import render_check_session_rules
     from app.chat.provider import SandboxCapacityError
     from src.corporate_memory import check_runner
+    from src.repositories import memory_checks_repo
 
     monkeypatch.setattr(check_runner, "SANDBOX_WAIT_S", 0.05, raising=False)
     monkeypatch.setattr("app.chat.check_executor._session_cost", lambda chat_id: 0.01)
@@ -434,6 +435,8 @@ def test_parallel_attempts_on_a_full_sandbox_host_wait_for_a_slot_instead_of_fai
     latest = _latest(proposal["id"])
     assert host["refused"] >= 4
     assert (latest["status"], latest["reason"]) == ("verified", "verified")
+    runs = memory_checks_repo().runs_for_evaluation(latest["id"], reader=MemoryReader.organisation())
+    assert [run["detail"]["errors"] for run in runs] == [0, 0]
     assert sorted(a["status"] for a in _attempts(latest["id"]) if a["status"] != "error") == [
         "failed",
         "failed",
