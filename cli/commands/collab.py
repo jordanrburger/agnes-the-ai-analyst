@@ -419,3 +419,72 @@ def collab_guard_rails(
             "they apply from the next use of your harness."
         ),
     )
+
+
+@collab_app.command("questions", rich_help_panel=_SECTION_GUARD_RAILS)
+def collab_questions(
+    session_id: str = typer.Argument(..., help="Session id"),
+    status: str | None = typer.Option(None, "--status", help="open, allowed, refused or cancelled"),
+    everyone: bool = typer.Option(False, "--everyone", help="Every member's questions, not only yours as a lender"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Questions the decision function asked you about your harness.
+
+    Newest first. Each shows who asked, the tool and its arguments, why the decision function asked and the answer it proposes;
+    answer one with `agnes collab answer`. --everyone lists every member's questions (every member reads everything).
+    """
+    params = {"mine": "false" if everyone else "true"}
+    if status:
+        params["status"] = status
+
+    def render(body: dict) -> None:
+        rows = body.get("data") or []
+        if not rows:
+            typer.echo("No questions.")
+        for q in rows:
+            asker = (q.get("asker") or {}).get("name") or "the agent"
+            lender = (q.get("lender") or {}).get("name") or "?"
+            typer.echo(
+                f"{q['id']}  {q['status']}  {q.get('tool') or ''}  asked by {asker} of {lender}  "
+                f"proposal: {q.get('proposal') or '-'}"
+            )
+            if q.get("reason"):
+                typer.echo(f"    {q['reason']}")
+            if q.get("note"):
+                typer.echo(f"    note: {q['note']}")
+        typer.echo("source: server")
+
+    _show(as_json, lambda: api_get_json(f"{_session_path(session_id)}/guard-rail-questions", **params), render)
+
+
+@collab_app.command("answer", rich_help_panel=_SECTION_GUARD_RAILS)
+def collab_answer(
+    session_id: str = typer.Argument(..., help="Session id"),
+    question_id: str = typer.Argument(..., help="Question id, from `agnes collab questions`"),
+    allow: bool = typer.Option(False, "--allow", help="Allow this use; the agent retries it"),
+    refuse: bool = typer.Option(False, "--refuse", help="Refuse this use"),
+    note: str | None = typer.Option(None, "--note", help="A note for the agent and the session"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Allow or refuse a use of your harness the agent asked you about.
+
+    The answer is kept as a precedent for the same use, the waiting call is closed, and your answer goes into the
+    main session from your member session, where the agent retries the use when you allowed it.
+    """
+    if allow == refuse:
+        _typed_error("answer_decision_missing", "Give exactly one of --allow and --refuse.", as_json=as_json)
+    path = f"{_session_path(session_id)}/guard-rail-questions/{encode_segment(question_id)}/answer"
+    payload = {"decision": "allow" if allow else "refuse", "note": note}
+
+    def done(body: dict) -> str:
+        question = body.get("question") or {}
+        turn = body.get("retry_turn") or {}
+        if turn.get("id"):
+            tail = f"; the agent retries in turn {turn['id']}"
+        elif body.get("retry_refusal"):
+            tail = f"; no retry: {body['retry_refusal']}"
+        else:
+            tail = ""
+        return f"{question.get('status', '?')}: {question.get('tool') or 'the use'}{tail}"
+
+    _mutate(as_json, lambda: api_post_json(path, payload), done)
