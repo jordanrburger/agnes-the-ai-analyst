@@ -20,8 +20,9 @@ class FakeSmtp:
     def ehlo(self):
         self.calls.append("ehlo")
 
-    def starttls(self):
+    def starttls(self, context=None):
         self.calls.append("starttls")
+        self.context = context
 
     def login(self, user, password):
         self.calls.append("login")
@@ -223,3 +224,12 @@ def test_the_reply_to_header_lists_the_sender_and_the_reply_address(relay):
         "ann@example.invalid",
         "agnes-replies+abc@agnes.invalid",
     ]
+
+
+def test_the_relay_certificate_and_hostname_are_verified(relay):
+    import ssl
+
+    _deliver()
+    context = relay.instances[0].context
+    assert context is not None
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname is True

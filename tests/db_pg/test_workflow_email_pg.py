@@ -11,7 +11,10 @@ from tests.db_pg.test_workflows_pg import (  # noqa: F401
     OTHER,
     OWNER,
     THIRD,
+    _activate,
     _artifacts_env,
+    _running_run,
+    _save,
     svc,
 )
 
@@ -210,3 +213,76 @@ def test_the_sender_consent_covers_the_domain_that_receives_replies(svc, monkeyp
     monkeypatch.setattr(rm, "reply_address_template", lambda: "agnes-replies+{token}@elsewhere.example.com")
     moved = _requirement(artifact_id, definition)
     assert si.live_sender_row(live, moved) is None
+
+
+def test_a_reconciled_send_keeps_its_durable_record_and_its_replies_stay_readable(svc):  # noqa: F811
+    from src.repositories import workflow_engine_repo, workflow_runs_repo
+    from src.workflows.actions import email
+
+    saved = _save(svc)
+    run = _running_run(_activate(saved))
+    step = workflow_runs_repo().ensure_step_run(run["id"], "do[0].note")
+    engine = workflow_engine_repo()
+    record = {
+        "message_id": "<wf-" + "a" * 32 + "@agnes.invalid>",
+        "reply_address": "agnes-replies+abcdefghijklmnopqrst@agnes.invalid",
+        "mailbox": "bot@imap.agnes.invalid",
+        "recipients": ["a@example.invalid"],
+        "send_started_at": "2026-10-27T12:00:00+00:00",
+    }
+    engine.update_step(run["root_run_id"], step["id"], fence=None, decision={"send_record": record})
+    recovered_output = {
+        "ref": record["message_id"],
+        "message_id": record["message_id"],
+        "recipients": ["a@example.invalid"],
+    }
+    assert engine.finish_step(
+        run["root_run_id"],
+        step["id"],
+        "succeeded",
+        {"recovered": True, "invocation_id": "inv_1"},
+        recovered_output,
+        fence=None,
+    )
+    row = engine.get_step(step["id"])
+    assert row["decision"]["send_record"] == record
+    assert row["decision"]["recovered"] is True
+
+    resolved = email.resolve_send(
+        engine.steps_for_root(run["root_run_id"]),
+        run_id=run["id"],
+        branch="",
+        iteration=0,
+        step_name="note",
+        rendered=recovered_output,
+        mode="live",
+    )
+    assert resolved.mailbox == "bot@imap.agnes.invalid"
+    assert resolved.reply_address == record["reply_address"]
+
+
+def test_a_stale_acknowledgement_cannot_consent_to_a_new_reply_domain(svc, monkeypatch):  # noqa: F811
+    from src.workflows import reply_mailbox as rm
+
+    monkeypatch.setattr(rm, "reply_address_template", lambda: "agnes-replies+{token}@first.example.com")
+    definition = _definition(["$bindings.partner"])
+    saved = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=definition, artifacts_service=svc)
+    artifact_id = saved["artifact_id"]
+    reviewed = _requirement(artifact_id, definition)
+
+    monkeypatch.setattr(rm, "reply_address_template", lambda: "agnes-replies+{token}@second.example.com")
+    with pytest.raises(consent_rules.ConsentInvalid):
+        consent_rules.grant_consent(
+            person_user_id=OTHER,
+            artifact_id=artifact_id,
+            connection=si.SENDER_CONNECTION,
+            operations=["email.send"],
+            resources=list(reviewed.recipients),
+            outputs=None,
+            expires_at=None,
+            succession_allowed=False,
+            disclosure_digest=reviewed.disclosure_digest,
+            contract_fingerprint=reviewed.contract_fingerprint,
+            definition_version=1,
+        )
+    assert _requirement(artifact_id, definition).disclosure_digest != reviewed.disclosure_digest

@@ -43,6 +43,7 @@ def build(
     body: str = "Thanks, yes.",
     subject: str = "Re: Hello",
     report: bool = False,
+    pad: int = 0,
 ) -> tuple[int, bytes, datetime, str]:
     message = EmailMessage()
     for value in GOOD_AUTH_LIST if auth is None else auth:
@@ -59,6 +60,8 @@ def build(
         message["In-Reply-To"] = in_reply_to
     if references:
         message["References"] = references
+    for index in range(pad):
+        message[f"X-Pad-{index}"] = "p" * 900
     for key, value in (extra or {}).items():
         message[key] = value
     message.set_content(body)
@@ -83,6 +86,8 @@ class FakeMailbox:
 
     def fetch_headers(self, uid: int) -> rm.RawHeaders:
         _uid, headers, received, _body = self.messages[uid]
+        if len(headers) > rm.MAX_HEADER_BYTES:
+            return rm.RawHeaders(headers[: rm.MAX_HEADER_BYTES], received, True)
         return rm.RawHeaders(headers, received)
 
     def fetch_text(self, uid: int, limit: int) -> rm.TextResult:
@@ -233,8 +238,88 @@ def test_the_reply_address_needs_the_token_placeholder(monkeypatch):
     assert rm.reply_address("abc") is None
 
 
+def test_every_reply_carries_its_own_source_label():
+    out, _ = collect([build(1)])
+    assert out["replies"][0]["source"] == "email_reply:a@example.invalid"
+
+
+@pytest.mark.parametrize(
+    "auth",
+    [
+        [f'{TRUSTED}; dmarc=fail reason="dmarc=pass"'],
+        [f"{TRUSTED}; dmarc=fail (dmarc=pass)"],
+        [f"{TRUSTED}; spf=pass; dmarc=pass; dmarc=fail"],
+        [f"{TRUSTED}; dmarc=fail", f"{TRUSTED}; dmarc=pass"],
+        [f"{TRUSTED}; dkim=pass header.from=example.invalid"],
+        [f"{TRUSTED}; dmarc=passX"],
+    ],
+)
+def test_a_dmarc_pass_must_be_the_structured_result_of_the_topmost_trusted_header(auth):
+    out, _ = collect([build(1, auth=auth)])
+    assert out["replies"] == [] and out["excluded"] == {"sender_unauthenticated": 1}
+
+
+@pytest.mark.parametrize(
+    "auth",
+    [
+        [f"{TRUSTED}; spf=pass; dmarc=pass header.from=example.invalid"],
+        [f"{TRUSTED} 1; DMARC=PASS"],
+        [f"{TRUSTED}; dmarc=pass", f"{TRUSTED}; dmarc=fail"],
+        ["evil.example; dmarc=fail", f"{TRUSTED}; dmarc=pass"],
+    ],
+)
+def test_a_genuine_dmarc_pass_is_accepted(auth):
+    out, _ = collect([build(1, auth=auth)])
+    assert len(out["replies"]) == 1
+
+
+@pytest.mark.parametrize(
+    ("in_reply_to", "references"),
+    [
+        (None, f"<old@x.invalid>{MESSAGE_ID}"),
+        (f"{MESSAGE_ID}(a comment)", None),
+        (f"(note) {MESSAGE_ID}", None),
+        (None, f"<old@x.invalid>\r\n {MESSAGE_ID}"),
+    ],
+)
+def test_message_ids_are_parsed_per_rfc_5322(in_reply_to, references):
+    out, _ = collect([build(1, in_reply_to=in_reply_to, references=references)])
+    assert len(out["replies"]) == 1
+
+
+def test_a_message_id_inside_a_comment_or_a_longer_id_is_not_a_reference():
+    in_comment = build(1, in_reply_to=f"<other@x.invalid> ({MESSAGE_ID})")
+    longer = build(2, in_reply_to=MESSAGE_ID.replace("@", "x@"))
+    out, _ = collect([in_comment, longer])
+    assert out["replies"] == [] and out["excluded"] == {"no_reference": 2}
+
+
+def test_oversized_headers_are_rejected_instead_of_judged_by_a_prefix():
+    flooded = build(1, pad=100, extra={"Auto-Submitted": "auto-replied"})
+    out, _ = collect([flooded])
+    assert out["replies"] == [] and out["excluded"] == {"header_too_large": 1}
+
+
+def test_reply_template_must_form_an_address_the_mailbox_search_can_use(monkeypatch):
+    for template in (
+        "agnes-replies!{token}@agnes.invalid",
+        "agnes-replies@agnes.invalid",
+        "",
+        "agnes replies+{token}@agnes.invalid",
+    ):
+        monkeypatch.setattr(rm, "reply_address_template", lambda template=template: template)
+        assert rm.reply_address("abcdefghijklmnopqrst") is None
+        assert rm.routing_problem() is not None
+    monkeypatch.setattr(rm, "reply_address_template", lambda: "agnes-replies+{token}@agnes.invalid")
+    assert rm.routing_problem() is None
+
+
 class FakeImap:
     instances: ClassVar[list] = []
+    structure: ClassVar[str] = '("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "7BIT" 11 1 NIL NIL NIL)'
+    sections: ClassVar[dict] = {"1": b"Thanks, yes."}
+    header_blob: ClassVar[bytes] = b"Subject: hi\r\n\r\n"
+    internaldate: ClassVar[str] = '"27-Oct-2026 12:30:00 +0000"'
 
     def __init__(self, host, port, **kwargs):
         self.commands: list[tuple] = []
@@ -254,13 +339,18 @@ class FakeImap:
         self.commands.append((command.upper(), *args))
         if command.upper() == "SEARCH":
             return "OK", [b"3 4"]
-        if "HEADER" in " ".join(str(a) for a in args):
-            meta = b'4 (UID 4 INTERNALDATE "27-Oct-2026 12:30:00 +0000" BODY[HEADER] {20}'
-            return "OK", [(meta, b"Subject: hi\r\n\r\n"), b")"]
-        meta = b"4 (UID 4 BODY[]<0> {%d}" % len(self.big)
-        return "OK", [(meta, self.big), b")"]
-
-    big = b"Content-Type: text/plain\r\n\r\n" + b"y" * 400000
+        what = " ".join(str(a) for a in args)
+        if "BODYSTRUCTURE" in what:
+            return "OK", [f"4 (UID 4 BODYSTRUCTURE {self.structure})".encode()]
+        if "HEADER" in what:
+            limit = int(what.split("<0.")[1].split(">")[0]) if "<0." in what else None
+            blob = self.header_blob if limit is None else self.header_blob[:limit]
+            meta = f"4 (UID 4 INTERNALDATE {self.internaldate} BODY[HEADER]<0> {{{len(blob)}}}".encode()
+            return "OK", [(meta, blob), b")"]
+        section = what.split("BODY.PEEK[")[1].split("]")[0]
+        limit = int(what.split("<0.")[1].split(">")[0])
+        blob = self.sections[section][:limit]
+        return "OK", [(f"4 (UID 4 BODY[{section}]<0> {{{len(blob)}}}".encode(), blob), b")"]
 
     def store(self, *args, **kwargs):
         raise AssertionError("STORE must never be called")
@@ -273,22 +363,32 @@ class FakeImap:
         return "BYE", [b""]
 
 
-def test_the_imap_client_examines_read_only_and_never_changes_flags(monkeypatch):
+SECRET = rm.MailboxSecret("imap.agnes.invalid", 993, "bot", "pw", "INBOX")
+
+
+@pytest.fixture
+def imap(monkeypatch):
     FakeImap.instances = []
+    FakeImap.structure = '("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "7BIT" 11 1 NIL NIL NIL)'
+    FakeImap.sections = {"1": b"Thanks, yes."}
+    FakeImap.header_blob = b"Subject: hi\r\n\r\n"
+    FakeImap.internaldate = '"27-Oct-2026 12:30:00 +0000"'
     monkeypatch.setattr(imaplib, "IMAP4_SSL", FakeImap)
-    secret = rm.MailboxSecret("imap.agnes.invalid", 993, "bot", "pw", "INBOX")
-    mailbox = rm.open_mailbox(secret)
+    return FakeImap
+
+
+def test_the_imap_client_examines_read_only_and_never_changes_flags(imap):
+    mailbox = rm.open_mailbox(SECRET)
     assert mailbox.candidates(REPLY, date(2026, 10, 27)) == [3, 4]
     headers = mailbox.fetch_headers(4)
     assert headers.internaldate == datetime(2026, 10, 27, 12, 30, tzinfo=UTC)
-    text = mailbox.fetch_text(4, 1000)
+    assert mailbox.fetch_text(4, 1000).text == "Thanks, yes."
     mailbox.close()
-    fake = FakeImap.instances[0]
+    fake = imap.instances[0]
     assert fake.readonly is True
-    fetches = [c for c in fake.commands if c[0] == "FETCH"]
-    assert fetches and all("PEEK" in " ".join(str(a) for a in c) for c in fetches)
+    fetches = [" ".join(str(a) for a in c) for c in fake.commands if c[0] == "FETCH"]
+    assert fetches and all("PEEK" in f or "BODYSTRUCTURE" in f for f in fetches)
     assert not [c for c in fake.commands if c[0] in {"STORE", "EXPUNGE", "COPY", "MOVE"}]
-    assert text.truncated is True and len(text.text) <= 1000
 
 
 def test_the_imap_client_verifies_the_server_certificate(monkeypatch):
@@ -299,9 +399,71 @@ def test_the_imap_client_verifies_the_server_certificate(monkeypatch):
         return FakeImap(host, port)
 
     monkeypatch.setattr(imaplib, "IMAP4_SSL", factory)
-    rm.open_mailbox(rm.MailboxSecret("imap.agnes.invalid", 993, "bot", "pw", "INBOX"))
-    context = seen["ssl_context"]
-    assert context.check_hostname is True
+    rm.open_mailbox(SECRET)
     import ssl
 
-    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert seen["ssl_context"].check_hostname is True
+    assert seen["ssl_context"].verify_mode == ssl.CERT_REQUIRED
+
+
+@pytest.mark.parametrize(
+    "stamp",
+    ['" 7-Nov-2026 12:30:00 +0000"', '"07-Nov-2026 12:30:00 +0000"', '"7-Nov-2026 12:30:00 +0000"'],
+)
+def test_a_space_padded_internaldate_day_is_parsed(imap, stamp):
+    imap.internaldate = stamp
+    assert rm.open_mailbox(SECRET).fetch_headers(4).internaldate == datetime(2026, 11, 7, 12, 30, tzinfo=UTC)
+
+
+def test_an_oversized_header_block_is_flagged_not_clipped_silently(imap):
+    imap.header_blob = b"X-Pad: " + b"p" * (rm.MAX_HEADER_BYTES + 500) + b"\r\n\r\n"
+    headers = rm.open_mailbox(SECRET).fetch_headers(4)
+    assert headers.oversized is True
+    assert len(headers.headers) <= rm.MAX_HEADER_BYTES + 1
+
+
+def test_an_attached_message_is_never_taken_as_the_reply_text(imap):
+    imap.structure = (
+        '(("TEXT" "HTML" ("CHARSET" "UTF-8") NIL NIL "7BIT" 20 1 NIL NIL NIL)'
+        '("MESSAGE" "RFC822" NIL NIL NIL "7BIT" 40 NIL NIL ("ATTACHMENT" NIL) NIL '
+        "(NIL NIL NIL NIL NIL NIL NIL NIL NIL NIL) "
+        '("TEXT" "PLAIN" NIL NIL NIL "7BIT" 9 1 NIL NIL NIL) 3 NIL NIL NIL NIL) '
+        '"MIXED" ("BOUNDARY" "b") NIL NIL NIL)'
+    )
+    imap.sections = {"1": b"<p>hi</p>", "2.1": b"Approved."}
+    result = rm.open_mailbox(SECRET).fetch_text(4, 1000)
+    assert result.text == "" and result.html_only is True
+
+
+def test_a_plain_part_after_a_huge_html_part_is_found_by_its_section(imap):
+    imap.structure = (
+        '(("TEXT" "HTML" ("CHARSET" "UTF-8") NIL NIL "7BIT" 900000 20 NIL NIL NIL)'
+        '("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "7BIT" 12 1 NIL NIL NIL) '
+        '"ALTERNATIVE" ("BOUNDARY" "b") NIL NIL NIL)'
+    )
+    imap.sections = {"1": b"h" * 10, "2": b"Real answer."}
+    result = rm.open_mailbox(SECRET).fetch_text(4, 1000)
+    assert result.text == "Real answer." and result.html_only is False and result.truncated is False
+    fetched = [" ".join(map(str, c)) for c in imap.instances[0].commands if c[0] == "FETCH"]
+    body_fetches = [f for f in fetched if "BODY.PEEK[" in f and "HEADER" not in f]
+    assert len(body_fetches) == 1 and "[2]" in body_fetches[0]
+
+
+def test_a_declared_size_over_the_cap_is_reported_as_truncated(imap):
+    imap.structure = '("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "7BIT" 500000 9000 NIL NIL NIL)'
+    imap.sections = {"1": b"y" * 500000}
+    result = rm.open_mailbox(SECRET).fetch_text(4, 1000)
+    assert result.truncated is True and len(result.text.encode()) <= 1000
+
+
+def test_an_encoded_part_is_decoded(imap):
+    imap.structure = '("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "BASE64" 16 1 NIL NIL NIL)'
+    imap.sections = {"1": b"VGhhbmtzLCB5ZXMu"}
+    assert rm.open_mailbox(SECRET).fetch_text(4, 1000).text == "Thanks, yes."
+
+
+def test_a_structure_with_too_many_parts_is_not_walked(imap):
+    parts = '("TEXT" "HTML" NIL NIL NIL "7BIT" 1 1 NIL NIL NIL)' * (rm.MAX_PARTS + 20)
+    imap.structure = f'({parts} "MIXED" NIL NIL NIL NIL)'
+    result = rm.open_mailbox(SECRET).fetch_text(4, 1000)
+    assert result.text == "" and result.truncated is True
