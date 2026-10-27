@@ -102,3 +102,63 @@ def test_the_reservation_of_an_attempt_is_found_again_after_a_crash(svc):
     found = workflow_engine_repo().find_reservation(root, "step", "assess#1")
     assert found and found["id"] == reserved and found["state"] == "reserved"
     assert workflow_engine_repo().find_reservation(root, "step", "assess#2") is None
+
+
+@pytest.fixture(autouse=True)
+def _switch_on(monkeypatch):
+    monkeypatch.setattr(agent_claims, "_switch_on", lambda: True)
+
+
+def test_retiring_the_activation_revokes_the_claim(svc):
+    from src.repositories import workflow_activations_repo
+
+    activation, _root_id, claim = _started(svc)
+    assert workflow_activations_repo().retire(activation["id"])
+    assert agent_claims.live_refusal(claim) == agent_claims.CLAIM_ACTIVATION
+
+
+def test_a_nested_child_loses_its_claim_when_the_parent_is_paused_or_moved(svc, pg_engine):
+    from src.repositories import workflows_repo
+
+    child_text = """
+workflow: child-demo
+goal: "g"
+trigger: {manual: true}
+bindings:
+  reviewer: {agent: reviewer}
+do:
+  - inner: {agent: $bindings.reviewer, task: "i", output_schema: {n: int}}
+"""
+    child, _ = _save(svc, child_text)
+    digest = workflows_repo().get_version(child["artifact_id"], 1)["digest"]
+    parent_text = f"""
+workflow: parent-demo
+goal: "g"
+trigger: {{manual: true}}
+bindings:
+  reviewer: {{agent: reviewer}}
+do:
+  - sub: {{workflow: "{child["artifact_id"]}", digest: "{digest}", output_schema: {{inner: {{n: int}}}}}}
+"""
+    _, activation = _save(svc, parent_text)
+    root = _root(activation)
+    probe = Probe()
+    assert not _tick(root, probe).done
+    claim = probe.claim
+    assert claim is not None and claim.run_id != claim.root_run_id
+    assert agent_claims.live_refusal(claim) is None
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE workflows SET authority_epoch = authority_epoch + 1 WHERE artifact_id = :a"),
+            {"a": activation["artifact_id"]},
+        )
+    assert agent_claims.live_refusal(claim) == agent_claims.CLAIM_EPOCH
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE workflows SET authority_epoch = authority_epoch - 1, paused_at = CURRENT_TIMESTAMP, "
+                "paused_reason = 'owner_request' WHERE artifact_id = :a"
+            ),
+            {"a": activation["artifact_id"]},
+        )
+    assert agent_claims.live_refusal(claim) == agent_claims.CLAIM_PAUSED

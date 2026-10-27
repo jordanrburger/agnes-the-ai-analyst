@@ -7,6 +7,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.workflows.errors import WorkflowError, new_id
+from src.workflows.fence import Fence, assert_fence
 from src.workflows.locks import lock_root
 
 
@@ -26,10 +27,12 @@ class WorkflowBudgetPgRepository:
         invocation_id: str | None,
         kind: str,
         bound_usd: Decimal,
+        fence: Fence | None = None,
     ) -> str | None:
         reservation_id = new_id("wfb")
         with self._engine.begin() as conn:
             lock_root(conn, root_run_id)
+            assert_fence(conn, fence)
             cap = conn.execute(
                 sa.text("SELECT budget_cap_usd FROM workflow_runs WHERE id = :root"), {"root": root_run_id}
             ).first()
@@ -75,9 +78,10 @@ class WorkflowBudgetPgRepository:
         if root is not None:
             lock_root(conn, root)
 
-    def settle(self, reservation_id: str, actual_usd: Decimal) -> bool:
+    def settle(self, reservation_id: str, actual_usd: Decimal, *, fence: Fence | None = None) -> bool:
         with self._engine.begin() as conn:
             self._lock_for(conn, reservation_id)
+            assert_fence(conn, fence)
             result = conn.execute(
                 sa.text(
                     "UPDATE workflow_budget_reservations SET state = 'settled', actual_usd = :actual, "
@@ -87,9 +91,10 @@ class WorkflowBudgetPgRepository:
             )
         return bool(result.rowcount)
 
-    def mark_unknown(self, reservation_id: str) -> bool:
+    def mark_unknown(self, reservation_id: str, *, fence: Fence | None = None) -> bool:
         with self._engine.begin() as conn:
             self._lock_for(conn, reservation_id)
+            assert_fence(conn, fence)
             result = conn.execute(
                 sa.text(
                     "UPDATE workflow_budget_reservations SET state = 'unknown' WHERE id = :id AND state = 'reserved'"
@@ -98,9 +103,10 @@ class WorkflowBudgetPgRepository:
             )
         return bool(result.rowcount)
 
-    def release(self, reservation_id: str) -> bool:
+    def release(self, reservation_id: str, *, fence: Fence | None = None) -> bool:
         with self._engine.begin() as conn:
             self._lock_for(conn, reservation_id)
+            assert_fence(conn, fence)
             result = conn.execute(
                 sa.text(
                     "UPDATE workflow_budget_reservations SET state = 'released', settled_at = CURRENT_TIMESTAMP "

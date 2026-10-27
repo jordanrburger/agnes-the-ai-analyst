@@ -6,6 +6,9 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+import sqlalchemy as sa
+
+from src.repositories.workflow_engine_pg import OPEN_RUN_STATES, OpenRunExists
 from src.workflows.engine.coordinator import Coordinator
 from src.workflows.errors import ActivationInactive, WorkflowPaused
 from src.workflows.fence import Fence, LeaseLost
@@ -87,9 +90,20 @@ def start_due_schedules(now: datetime) -> int:
     started = 0
     for candidate in engine.schedule_candidates():
         slot = latest_slot(candidate["schedule"], candidate["activated_at"], now)
-        if slot is None or engine.has_open_run(candidate["activation_id"], "schedule"):
+        if slot is None:
             continue
         cap = Decimal(candidate["budget_usd"]) if candidate.get("budget_usd") else None
+
+        def no_open_run(conn: Any, activation: dict[str, Any], activation_id: str = candidate["activation_id"]) -> None:
+            if conn.execute(
+                sa.text(
+                    "SELECT 1 FROM workflow_runs WHERE activation_id = :a AND trigger_kind = 'schedule' "
+                    "AND parent_run_id IS NULL AND state = ANY(CAST(:states AS VARCHAR[])) LIMIT 1"
+                ),
+                {"a": activation_id, "states": list(OPEN_RUN_STATES)},
+            ).first():
+                raise OpenRunExists("the previous scheduled run is still open")
+
         try:
             run, created = runs.create_root_run(
                 activation_id=candidate["activation_id"],
@@ -97,8 +111,9 @@ def start_due_schedules(now: datetime) -> int:
                 trigger_kind="schedule",
                 trigger_key=slot.astimezone(UTC).isoformat(),
                 budget_cap_usd=cap,
+                guard=no_open_run,
             )
-        except (WorkflowPaused, ActivationInactive):
+        except (WorkflowPaused, ActivationInactive, OpenRunExists):
             continue
         if created:
             started += 1

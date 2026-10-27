@@ -10,8 +10,9 @@ from typing import Any
 
 from src.agent_action_policy import WORKFLOW_STEP_PROFILE
 from src.workflows import contracts as contract_registry
-from src.workflows.agent_claims import StepClaim, StepClaimRevoked, live_refusal
+from src.workflows.agent_claims import StepClaim, StepClaimRevoked, live_refusal, narrow_to_current
 from src.workflows.engine.executors import (
+    AuthorityVerdict,
     StepBlocked,
     StepContext,
     StepDone,
@@ -41,7 +42,7 @@ class Prepared:
 
 
 def attempt_key(ctx: StepContext) -> str:
-    return f"{KEY_PREFIX}{ctx.invocation_key}:{ctx.attempt}"
+    return f"{KEY_PREFIX}{ctx.root_run_id}:{ctx.run_id}:{ctx.invocation_key}:{ctx.attempt}"
 
 
 def agent_run_id_for(key: str) -> str:
@@ -49,7 +50,7 @@ def agent_run_id_for(key: str) -> str:
 
 
 def reservation_marker(ctx: StepContext) -> str:
-    return f"{ctx.invocation_key}#{ctx.attempt}"
+    return f"{ctx.run_id}:{ctx.invocation_key}#{ctx.attempt}"
 
 
 def _chat_config() -> Any:
@@ -65,38 +66,60 @@ def _switch_on() -> bool:
     return get_agent_workflows_enabled()
 
 
-def _source_matches(source: Mapping[str, Any] | None, provider: str) -> bool:
-    if not source:
-        return False
-    haystack = " ".join(str(source.get(k) or "") for k in ("id", "name", "url")).lower()
-    return provider.lower() in haystack
+def pinned_connections(activation_id: str) -> dict[str, str]:
+    from src.repositories import workflow_activations_repo
+
+    activation = workflow_activations_repo().get(activation_id) or {}
+    return dict((activation.get("pins") or {}).get("connections") or {})
 
 
-def resolve_tool_ids(tools: list[str]) -> tuple[list[str], str | None]:
+def resolve_tools(
+    tools: list[str], pins: Mapping[str, str], step_input: Mapping[str, Any]
+) -> tuple[list[str], dict[str, dict[str, Any]], str | None]:
+    from app.api.mcp_policy import uses_personal_login
     from src.repositories import mcp_sources_repo, tool_registry_repo
 
     rows = tool_registry_repo().list_by_mode("passthrough", enabled_only=True)
-    sources: dict[str, Any] = {}
-    ids: list[str] = []
+    ids: set[str] = set()
+    constraints: dict[str, dict[str, Any]] = {}
     for name in tools:
         contract = contract_registry.get_contract(name)
         if contract is None or contract.effect != "read":
-            return [], f"{name} is not a read action contract"
+            return [], {}, f"{name} is not a read action contract"
         if not contract.mcp_tool:
-            return [], f"{name} has no upstream tool declared"
-        match = []
-        for row in rows:
-            if row.get("original_name") != contract.mcp_tool or row.get("mutating"):
-                continue
-            source_id = str(row.get("source_id") or "")
-            if source_id not in sources:
-                sources[source_id] = mcp_sources_repo().get(source_id)
-            if _source_matches(sources[source_id], contract.provider):
-                match.append(row)
+            return [], {}, f"{name} has no upstream tool declared"
+        pinned = pins.get(contract.provider.strip().casefold())
+        if not pinned:
+            return [], {}, f"the activation pins no {contract.provider} connection for {name}"
+        source = mcp_sources_repo().get(pinned)
+        if not source or source.get("enabled") is False or not uses_personal_login(source):
+            return [], {}, f"the pinned {contract.provider} connection cannot serve a workflow step"
+        rules: dict[str, Any] = {}
+        for destination in contract.destinations:
+            value = step_input.get(destination.path)
+            if isinstance(value, bool) or not isinstance(value, (str, int)) or value == "":
+                return [], {}, f"{name} needs a fixed {destination.path} in the step input"
+            rules[destination.path] = {"fixed": value}
+        match = [
+            r
+            for r in rows
+            if str(r.get("source_id")) == str(pinned)
+            and r.get("original_name") == contract.mcp_tool
+            and not r.get("mutating")
+            and r.get("read_only_hint") is True
+        ]
         if not match:
-            return [], f"no read-only connected tool is registered for {name}"
-        ids.extend(str(r["tool_id"]) for r in match)
-    return sorted(set(ids)), None
+            return [], {}, f"no read-only connected tool is registered for {name}"
+        for row in match:
+            ids.add(str(row["tool_id"]))
+            constraints[str(row["tool_id"])] = dict(rules)
+    return sorted(ids), constraints, None
+
+
+def current_agent_digest(agent: Mapping[str, Any]) -> str:
+    from src.workflows.rights import agent_digest
+
+    return agent_digest(dict(agent))
 
 
 def compose_prompt(ctx: StepContext, response_format: dict[str, Any]) -> str:
@@ -126,15 +149,24 @@ def authorize_operation_for(operation: Mapping[str, Any]) -> Any:
 
 
 class AgentStepExecutor:
-    def authorize(self, plan: Any, ctx: StepContext) -> Any:
+    def authorize(self, ctx: StepContext) -> AuthorityVerdict:
         snapshot = (ctx.execution_snapshot.get("agents") or {}).get(ctx.step_name) or {}
-        return authorize_operation_for(
+        decision = authorize_operation_for(
             {
                 "run_id": ctx.run_id,
                 "contract": "agent.start",
                 "agent_slug": str(snapshot.get("slug") or ""),
                 "step": ctx.step_name,
             }
+        )
+        if decision is None:
+            return AuthorityVerdict(False, "no authority decision was made")
+        return AuthorityVerdict(
+            bool(decision.allowed),
+            str(decision.message or ""),
+            decision.credential_subject_user_id,
+            decision.consent_id,
+            dict(decision.limits or {}),
         )
 
     def run(self, ctx: StepContext) -> StepOutcome:
@@ -189,6 +221,15 @@ class AgentStepExecutor:
         block = agent_run_block(agent, ctx.owner_user_id)
         if block:
             return StepBlocked(f"the step's agent cannot run: {block}")
+        pinned_digest = snapshot.get("agent_digest")
+        if not pinned_digest:
+            return StepBlocked("the activation did not pin this agent's configuration")
+        try:
+            if current_agent_digest(agent) != pinned_digest:
+                return StepBlocked("the step's agent was edited since the workflow was activated")
+        except Exception:
+            logger.warning("workflow step %s: the agent digest could not be computed", ctx.step_path, exc_info=True)
+            return StepBlocked("the step's agent configuration could not be checked")
         granted = ctx.resolved.get("limits")
         if not isinstance(granted, Mapping):
             return StepBlocked("the authority check did not grant this agent step")
@@ -207,7 +248,13 @@ class AgentStepExecutor:
         if template and template not in get_execution_policy().allowed_templates:
             return StepBlocked(f"sandbox template {template!r} is not allowed")
         tools = [str(t) for t in ctx.body.get("tools") or []]
-        tool_ids, problem = resolve_tool_ids(tools)
+        try:
+            tool_ids, tool_constraints, problem = resolve_tools(
+                tools, pinned_connections(ctx.activation_id), ctx.resolved.get("input") or {}
+            )
+        except Exception:
+            logger.warning("workflow step %s: the tools could not be resolved", ctx.step_path, exc_info=True)
+            return StepBlocked("the step's tools could not be resolved")
         if problem:
             return StepBlocked(problem)
         subject = users_repo().get_by_id(ctx.credential_subject_user_id or ctx.owner_user_id)
@@ -219,7 +266,7 @@ class AgentStepExecutor:
             if v is not None
         ]
         ceiling = Decimal(str(get_execution_policy().run_budget_usd_ceiling))
-        bound = min(candidates) if candidates else min(DEFAULT_BOUND_USD, ceiling)
+        bound = min([*candidates, ceiling]) if candidates else min(DEFAULT_BOUND_USD, ceiling)
         schema = ctx.body.get("output_schema")
         if not isinstance(schema, dict):
             return StepBlocked("an agent step needs an output_schema to run")
@@ -238,6 +285,8 @@ class AgentStepExecutor:
             tool_ids=tuple(tool_ids),
             profile=limits or None,
             bound_usd=str(bound),
+            agent_digest=str(pinned_digest),
+            tool_constraints=tool_constraints,
         )
         return Prepared(claim, compose_prompt(ctx, response_format), response_format, bound, dict(subject), dict(agent))
 
@@ -300,7 +349,7 @@ class AgentStepExecutor:
                 return StepFailed(error="the agent returned no structured output", retryable=True, agent_run_id=run_id)
             self._settle(ctx, reservation, cost)
             self._label(run_id, ctx)
-            return StepDone(output=parsed, cost_usd=cost, agent_run_id=run_id)
+            return StepDone(output=parsed, cost_usd=cost if cost and cost > 0 else None, agent_run_id=run_id)
         self._settle(ctx, reservation, cost)
         error = str(job.get("error") or status or "the agent run failed")[:500]
         return StepFailed(error=error, retryable=True, agent_run_id=run_id)
@@ -321,10 +370,11 @@ class AgentStepExecutor:
     def _settle(ctx: StepContext, reservation: dict[str, Any] | None, cost: Decimal | None) -> None:
         if reservation is None or reservation["state"] not in ("reserved", "unknown"):
             return
-        if cost is None:
-            ctx.budget.mark_unknown(reservation["id"])
+        if cost is None or cost <= 0:
+            if reservation["state"] == "reserved":
+                ctx.budget.mark_unknown(reservation["id"])
             return
-        ctx.budget.settle(reservation["id"], min(cost, Decimal(reservation["reserved_usd"])) if cost else cost)
+        ctx.budget.settle(reservation["id"], cost)
 
     @staticmethod
     def _label(run_id: str, ctx: StepContext) -> None:
@@ -345,6 +395,16 @@ def step_launch_kwargs(context: Any) -> dict[str, Any]:
     refusal = live_refusal(claim)
     if refusal is not None:
         raise RuntimeError(refusal)
+    try:
+        claim = narrow_to_current(claim)
+    except StepClaimRevoked as exc:
+        raise RuntimeError(exc.code) from exc
+    if claim.agent_digest:
+        from src.repositories import agents_repo
+
+        agent = agents_repo().get_by_id(claim.agent_id)
+        if agent is None or current_agent_digest(agent) != claim.agent_digest:
+            raise RuntimeError("workflow_step_agent_changed")
     return {"profile": WORKFLOW_STEP_PROFILE, "profile_context_json": claim.to_context(), "memory_off": True}
 
 

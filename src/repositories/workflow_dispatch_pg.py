@@ -7,6 +7,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.repositories.workflow_approvals_pg import consume_in
+from src.repositories.workflow_engine_pg import settle_pending_in
 from src.workflows.errors import (
     ActivationInactive,
     AlreadyCompleted,
@@ -74,10 +75,12 @@ class WorkflowDispatchPgRepository:
         evidence_digest: str | None = None,
         policy_digest: str | None = None,
         step_run_id: str | None = None,
+        fence: Fence | None = None,
     ) -> tuple[dict[str, Any], bool]:
         max_attempts = _UNKEYED_ATTEMPTS if retry == "once" else _RETRYABLE_ATTEMPTS
         with self._engine.begin() as conn:
             lock_root(conn, root_run_id)
+            assert_fence(conn, fence)
             inserted = conn.execute(
                 sa.text(
                     "INSERT INTO workflow_invocations (id, root_run_id, run_id, invocation_key, step_run_id, "
@@ -133,7 +136,13 @@ class WorkflowDispatchPgRepository:
             )
 
     def claim_attempt(
-        self, invocation_id: str, *, worker: str, approval_ids: tuple[str, ...] = (), fence: Fence | None = None
+        self,
+        invocation_id: str,
+        *,
+        worker: str,
+        approval_ids: tuple[str, ...] = (),
+        fence: Fence | None = None,
+        in_claim: Callable[[Any, dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
         attempt_id = new_id("wfp")
         with self._engine.begin() as conn:
@@ -257,6 +266,8 @@ class WorkflowDispatchPgRepository:
                 ),
                 {"id": invocation_id},
             )
+            if in_claim is not None:
+                in_claim(conn, dict(inv))
         attempt = self.get_attempt(attempt_id)
         assert attempt is not None
         return attempt
@@ -416,6 +427,7 @@ class WorkflowDispatchPgRepository:
                 .mappings()
                 .one()
             )
+            settle_pending_in(conn, receipt["invocation_id"], to_state == "reconciled_accepted")
             conn.execute(
                 sa.text(
                     "UPDATE workflow_invocations SET state = :state, updated_at = CURRENT_TIMESTAMP WHERE id = :id"

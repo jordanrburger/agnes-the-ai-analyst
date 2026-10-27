@@ -81,6 +81,12 @@ definition of the latest version, or of the one you ask for with `--version`.
 The same actions are in the `workflow_*` tools of the MCP server and in the
 `/api/workflows` API.
 
+## Running a workflow
+
+`agnes workflow run WORKFLOW` starts a run of the active version with the owner's rights; only the owner can. `agnes workflow test-run WORKFLOW` runs it in test mode: reads happen for real, every write is replaced by a labelled simulated receipt. To rework one step, `agnes workflow test-run WORKFLOW --from-step STEP --seed-run RUN` starts at that step and takes the earlier steps' saved results from RUN (the same version).
+
+`agnes workflow runs WORKFLOW` lists runs, `agnes workflow run-show RUN` shows every step, attempt and receipt and which paths ran, and `agnes workflow cancel RUN` stops a run and everything nested in it. A restart of Agnes in the middle of a run loses and repeats nothing. If the outcome of a send is unknown, the run stops and says so; it never sends again by itself.
+
 ## Who can do what
 
 Anyone signed in can write a workflow and becomes its owner. Sharing follows

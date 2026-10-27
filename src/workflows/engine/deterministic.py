@@ -9,6 +9,7 @@ from src.workflows.engine.executors import (
     ActionExecutor,
     ApprovalState,
     AttemptRef,
+    AuthorityVerdict,
     EffectPlan,
     ExecutorRegistry,
     SendResult,
@@ -31,6 +32,19 @@ class Scripted:
     calls: list[tuple[str, str, int]] = field(default_factory=list)
     delivered: list[tuple[str, str]] = field(default_factory=list)
     cancelled: list[str] = field(default_factory=list)
+    denied: dict[str, str] = field(default_factory=dict)
+    subjects: list[str | None] = field(default_factory=list)
+    subject_queue: dict[str, list[str]] = field(default_factory=dict)
+    verdicts: list[tuple[str, str]] = field(default_factory=list)
+
+    def authorize(self, *args: Any) -> AuthorityVerdict:
+        ctx = args[-1]
+        self.verdicts.append(("authorize", ctx.step_name))
+        if ctx.step_name in self.denied:
+            return AuthorityVerdict(False, self.denied[ctx.step_name])
+        queued = self.subject_queue.get(ctx.step_name)
+        subject = queued.pop(0) if queued else ctx.owner_user_id
+        return AuthorityVerdict(True, credential_subject_user_id=subject)
 
     def run(self, ctx: StepContext) -> StepOutcome:
         self.calls.append(("run", ctx.step_name, ctx.attempt))
@@ -62,6 +76,7 @@ class Scripted:
 
     def send(self, ctx: StepContext, plan: EffectPlan, attempt: AttemptRef) -> SendResult:
         self.calls.append(("send", ctx.step_name, attempt.attempt_no))
+        self.subjects.append(ctx.credential_subject_user_id)
         queue = self.sends.get(ctx.step_name)
         if queue:
             item = queue.pop(0)

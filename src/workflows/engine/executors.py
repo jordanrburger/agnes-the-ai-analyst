@@ -95,8 +95,23 @@ class StepBlocked:
 StepOutcome = StepDone | StepFailed | StepWaiting | StepBlocked
 
 
+class ActionBlocked(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class AuthorityVerdict:
+    allowed: bool
+    message: str = ""
+    credential_subject_user_id: str | None = None
+    consent_id: str | None = None
+    limits: Mapping[str, Any] = field(default_factory=dict)
+
+
 @runtime_checkable
 class StepExecutor(Protocol):
+    def authorize(self, ctx: StepContext) -> AuthorityVerdict: ...
+
     def run(self, ctx: StepContext) -> StepOutcome: ...
 
     def cancel(self, ctx: StepContext) -> None: ...
@@ -144,6 +159,8 @@ class SendResult:
 @runtime_checkable
 class ActionExecutor(Protocol):
     def plan(self, ctx: StepContext) -> EffectPlan: ...
+
+    def authorize(self, plan: EffectPlan, ctx: StepContext) -> AuthorityVerdict: ...
 
     def send(self, ctx: StepContext, plan: EffectPlan, attempt: AttemptRef) -> SendResult: ...
 

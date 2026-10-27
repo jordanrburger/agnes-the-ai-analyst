@@ -2,16 +2,18 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
+from decimal import Decimal
 from typing import Any
 
-from src.agent_action_policy import WORKFLOW_STEP_PROFILE, is_workflow_step_session
+from src.agent_action_policy import WORKFLOW_STEP_PROFILE, _same_value, is_workflow_step_session
 
 logger = logging.getLogger(__name__)
 
 CLAIM_KEY = "workflow_step"
 LIVE_RUN_STATES = ("running", "waiting_for_approval")
 RELAY_SCOPES = ("main", "mcp")
+NUMERIC_LIMITS = ("max_turns", "tool_timeout_s", "run_budget_usd")
 
 CLAIM_INVALID = "workflow_step_claim_invalid"
 CLAIM_UNAVAILABLE = "workflow_step_claim_unavailable"
@@ -20,6 +22,9 @@ CLAIM_CANCELLED = "workflow_step_cancelled"
 CLAIM_PAUSED = "workflow_step_paused"
 CLAIM_EPOCH = "workflow_step_authority_changed"
 CLAIM_SCOPE = "workflow_step_scope_forbidden"
+CLAIM_SWITCH = "workflow_step_switched_off"
+CLAIM_ACTIVATION = "workflow_step_activation_inactive"
+CLAIM_RESTRICTED = "workflow_step_restricted"
 
 
 class StepClaimRevoked(Exception):
@@ -44,6 +49,8 @@ class StepClaim:
     profile: dict[str, Any] | None
     bound_usd: str | None
     instructions: str | None = None
+    agent_digest: str | None = None
+    tool_constraints: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def to_context(self) -> dict[str, Any]:
         return {
@@ -62,6 +69,8 @@ class StepClaim:
                 "profile": self.profile,
                 "bound_usd": self.bound_usd,
                 "instructions": self.instructions,
+                "agent_digest": self.agent_digest,
+                "tool_constraints": self.tool_constraints,
             },
         }
 
@@ -81,6 +90,9 @@ class StepClaim:
             profile = body.get("profile")
             if profile is not None and not isinstance(profile, dict):
                 return None
+            constraints = body.get("tool_constraints") or {}
+            if not isinstance(constraints, dict):
+                return None
             return cls(
                 agent_id=agent_id,
                 run_id=str(body["run_id"]),
@@ -96,6 +108,8 @@ class StepClaim:
                 profile=profile,
                 bound_usd=None if body.get("bound_usd") is None else str(body["bound_usd"]),
                 instructions=body.get("instructions") if isinstance(body.get("instructions"), str) else None,
+                agent_digest=body.get("agent_digest") if isinstance(body.get("agent_digest"), str) else None,
+                tool_constraints=constraints,
             )
         except (KeyError, TypeError, ValueError):
             return None
@@ -122,10 +136,18 @@ def claim_for_session_id(session_id: str | None) -> StepClaim | None:
     return claim_from_session(session_of(session_id))
 
 
+def _switch_on() -> bool:
+    from app.instance_config import get_agent_workflows_enabled
+
+    return get_agent_workflows_enabled()
+
+
 def live_refusal(
     claim: StepClaim, state_reader: Callable[[str, str], dict[str, Any] | None] | None = None
 ) -> str | None:
     try:
+        if not _switch_on():
+            return CLAIM_SWITCH
         if state_reader is None:
             from src.repositories import workflow_engine_repo
 
@@ -140,10 +162,12 @@ def live_refusal(
         return CLAIM_CANCELLED
     if state["run_state"] not in LIVE_RUN_STATES or state["root_state"] not in LIVE_RUN_STATES:
         return CLAIM_ENDED
-    if state["workflow_paused"] is not None:
+    if state["workflow_paused"]:
         return CLAIM_PAUSED
-    if int(state["run_epoch"]) != claim.authority_epoch or int(state["workflow_epoch"]) != claim.authority_epoch:
+    if state["epoch_moved"] or int(state["run_epoch"]) != claim.authority_epoch:
         return CLAIM_EPOCH
+    if state["activation_inactive"]:
+        return CLAIM_ACTIVATION
     if state["step_state"] != "running" or state["step_finished"] is not None:
         return CLAIM_ENDED
     if state["open_attempt"] is None or int(state["open_attempt"]) != claim.attempt:
@@ -157,7 +181,7 @@ def ticket_refusal(row: Mapping[str, Any]) -> str | None:
         session = session_of(session_id)
     except Exception:
         logger.warning("workflow step: session %s could not be read", session_id, exc_info=True)
-        return CLAIM_UNAVAILABLE
+        return None
     if session is None or not is_workflow_step_session(session):
         return None
     try:
@@ -170,6 +194,32 @@ def ticket_refusal(row: Mapping[str, Any]) -> str | None:
     return live_refusal(claim)
 
 
+def merge_constraints(
+    agent_rules: Mapping[str, Mapping[str, Any]] | None, step_rules: Mapping[str, Mapping[str, Any]] | None
+) -> dict[str, dict[str, Any]] | None:
+    out: dict[str, dict[str, Any]] = {k: dict(v) for k, v in (agent_rules or {}).items()}
+    for name, rule in (step_rules or {}).items():
+        existing = out.get(name)
+        if existing is not None:
+            value = rule["fixed"]
+            if "fixed" in existing:
+                if not _same_value(existing["fixed"], value):
+                    return None
+            elif not any(_same_value(value, option) for option in existing["allowed"]):
+                return None
+        out[name] = dict(rule)
+    return out
+
+
+def _agent_policy(agent_id: str) -> dict[str, dict[str, Any]] | None:
+    from app.api.mcp_policy import agent_tool_policy
+
+    try:
+        return agent_tool_policy(agent_id)
+    except Exception as exc:
+        raise StepClaimRevoked(CLAIM_UNAVAILABLE) from exc
+
+
 def step_tool_policy(session_id: str | None) -> dict[str, dict[str, Any]] | None:
     claim = claim_for_session_id(session_id)
     if claim is None:
@@ -177,14 +227,56 @@ def step_tool_policy(session_id: str | None) -> dict[str, dict[str, Any]] | None
     refusal = live_refusal(claim)
     if refusal is not None:
         raise StepClaimRevoked(refusal)
-    return {tool_id: {} for tool_id in claim.tool_ids}
+    agent_policy = _agent_policy(claim.agent_id)
+    policy: dict[str, dict[str, Any]] = {}
+    for tool_id in claim.tool_ids:
+        step_rules = claim.tool_constraints.get(tool_id) or {}
+        if agent_policy is None:
+            policy[tool_id] = dict(step_rules)
+            continue
+        if tool_id not in agent_policy:
+            continue
+        merged = merge_constraints(agent_policy[tool_id], step_rules)
+        if merged is not None:
+            policy[tool_id] = merged
+    return policy
 
 
 def step_budget_usd(session_id: str | None) -> float | None:
     claim = claim_for_session_id(session_id)
     if claim is None or claim.bound_usd is None:
         return None
-    return float(claim.bound_usd)
+    from app.agent_execution_policy import load_effective_profile
+
+    bound = float(claim.bound_usd)
+    current = (load_effective_profile(claim.agent_id, strict=True) or {}).get("run_budget_usd")
+    return bound if current is None else min(bound, float(current))
+
+
+def narrow_to_current(claim: StepClaim) -> StepClaim:
+    from app.agent_execution_policy import get_execution_policy, load_effective_profile
+
+    policy = get_execution_policy()
+    current = load_effective_profile(claim.agent_id, strict=True) or {}
+    stored = dict(claim.profile or {})
+    if stored.get("egress_allow"):
+        raise StepClaimRevoked(CLAIM_RESTRICTED)
+    template = stored.get("sandbox_template")
+    if template and template not in policy.allowed_templates:
+        raise StepClaimRevoked(CLAIM_RESTRICTED)
+    ceilings = {
+        "max_turns": policy.max_turns_ceiling,
+        "tool_timeout_s": policy.tool_timeout_s_ceiling,
+        "run_budget_usd": policy.run_budget_usd_ceiling,
+    }
+    profile = dict(stored)
+    for name in NUMERIC_LIMITS:
+        values = [v for v in (stored.get(name), current.get(name), ceilings[name]) if v is not None]
+        profile[name] = min(values)
+    bound = Decimal(str(profile["run_budget_usd"]))
+    if claim.bound_usd is not None:
+        bound = min(bound, Decimal(claim.bound_usd))
+    return replace(claim, profile=profile, bound_usd=str(bound))
 
 
 __all__ = [
@@ -195,6 +287,8 @@ __all__ = [
     "claim_for_session_id",
     "claim_from_session",
     "live_refusal",
+    "merge_constraints",
+    "narrow_to_current",
     "step_budget_usd",
     "step_tool_policy",
     "ticket_refusal",

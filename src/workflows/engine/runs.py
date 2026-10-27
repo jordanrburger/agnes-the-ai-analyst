@@ -63,7 +63,7 @@ def start_run(*, caller_user_id: str, artifact_id: str, idempotency_key: str | N
             activation_id=activation["id"],
             initiator_user_id=caller_user_id,
             trigger_kind="manual",
-            trigger_key=idempotency_key,
+            trigger_key=f"live:{idempotency_key}" if idempotency_key else None,
             mode="live",
             budget_cap_usd=_budget_cap(activation),
         )
@@ -98,7 +98,7 @@ def start_test_run(
                 activation_id=activation["id"],
                 initiator_user_id=caller_user_id,
                 trigger_kind="manual",
-                trigger_key=idempotency_key,
+                trigger_key=f"test:{idempotency_key}" if idempotency_key else None,
                 mode="test",
                 budget_cap_usd=_budget_cap(activation),
             )
@@ -143,26 +143,44 @@ def run_for(run_id: str) -> dict[str, Any]:
     return run
 
 
-def authorize_run(user: Any, run: dict[str, Any], caller_user_id: str) -> None:
-    from app.artifacts.access import at_least, effective_level
+def _level(user: Any, artifact_id: str) -> str | None:
+    from app.artifacts.access import effective_level
     from src.repositories import artifacts_repo
 
-    artifact = artifacts_repo().get(run["artifact_id"])
-    level = effective_level(user, artifact) if artifact else None
+    artifact = artifacts_repo().get(artifact_id)
+    return effective_level(user, artifact) if artifact else None
+
+
+def authorize_run(user: Any, run: dict[str, Any], caller_user_id: str, *, whole_tree: bool = False) -> dict[str, Any]:
+    from app.artifacts.access import PRINCIPAL_TYPES, at_least
+
+    root = run if run["id"] == run["root_run_id"] else run_for(run["root_run_id"])
+    level = _level(user, root["artifact_id"])
     if level is None:
         raise RunRefused("run_not_found", "no such run", 404)
-    if at_least(level, "manage") or caller_user_id in (run["initiator_user_id"], run["owner_user_id"]):
-        return
-    raise RunRefused("insufficient_level", "only an Editor or the person who started the run may do this", 403)
+    is_person = not isinstance(user, PRINCIPAL_TYPES)
+    if not (
+        at_least(level, "manage")
+        or (is_person and caller_user_id in (root["initiator_user_id"], root["owner_user_id"]))
+    ):
+        raise RunRefused("insufficient_level", "only an Editor or the person who started the run may do this", 403)
+    if whole_tree:
+        from src.repositories import workflow_engine_repo
+
+        for artifact_id in {r["artifact_id"] for r in workflow_engine_repo().tree(root["id"])} - {root["artifact_id"]}:
+            if not at_least(_level(user, artifact_id), "manage"):
+                raise RunRefused(
+                    "insufficient_level", "this run includes a workflow you may not open as an Editor", 403
+                )
+    return root
 
 
 def cancel_run(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, Any]:
     from src.repositories import workflow_runs_repo
 
     run = run_for(run_id)
-    authorize_run(user, run, caller_user_id)
-    root_id = run["root_run_id"]
-    root = run_for(root_id)
+    root = authorize_run(user, run, caller_user_id)
+    root_id = root["id"]
     if root["state"] in TERMINAL_STATES:
         return {"run_id": root_id, "state": root["state"], "already_finished": True}
     workflow_runs_repo().request_cancel(root_id)
@@ -197,16 +215,22 @@ def _summary(run: dict[str, Any]) -> dict[str, Any]:
 
 
 def inspect_run(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, Any]:
+    from app.artifacts.access import at_least
     from src.repositories import workflow_engine_repo
 
     run = run_for(run_id)
     authorize_run(user, run, caller_user_id)
     root_id = run["root_run_id"]
     engine = workflow_engine_repo()
-    tree = engine.tree(root_id)
-    steps = engine.steps_for_root(root_id)
-    invocations = engine.invocations_for_root(root_id)
-    definition_row = engine.definition_for(tree[0]["activation_id"])
+    snapshot = engine.snapshot(root_id)
+    tree = snapshot["tree"]
+    seen = {r["id"] for r in tree}
+    for artifact_id in {r["artifact_id"] for r in tree}:
+        if not at_least(_level(user, artifact_id), "manage"):
+            raise RunRefused("insufficient_level", "this run includes a workflow you may not open as an Editor", 403)
+    steps = [s for s in snapshot["steps"] if s["run_id"] in seen]
+    invocations = [i for i in snapshot["invocations"] if i["run_id"] in seen]
+    definition_row = snapshot["definition"]
     definition = (definition_row or {}).get("definition") or {}
     return {
         "run": _summary(tree[0]),

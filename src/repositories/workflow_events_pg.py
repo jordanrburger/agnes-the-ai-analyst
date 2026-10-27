@@ -6,6 +6,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.workflows.errors import WorkflowError
+from src.workflows.fence import Fence, assert_fence
 
 CURSOR_KINDS = ("text", "number", "timestamp")
 
@@ -24,9 +25,19 @@ class WorkflowEventsPgRepository:
     def engine(self) -> Engine:
         return self._engine
 
-    def observe(self, *, artifact_id: str, source: str, event_key: str, revision: str, run_id: str | None) -> str:
+    def observe(
+        self,
+        *,
+        artifact_id: str,
+        source: str,
+        event_key: str,
+        revision: str,
+        run_id: str | None,
+        fence: Fence | None = None,
+    ) -> str:
         params = {"a": artifact_id, "s": source, "k": event_key, "rev": revision, "run": run_id}
         with self._engine.begin() as conn:
+            assert_fence(conn, fence)
             inserted = conn.execute(
                 sa.text(
                     "INSERT INTO workflow_event_keys (artifact_id, source, event_key, revision, first_run_id, "

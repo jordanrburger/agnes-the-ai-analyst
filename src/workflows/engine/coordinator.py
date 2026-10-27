@@ -7,8 +7,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-import sqlalchemy as sa
-
+from src.repositories.workflow_engine_pg import CancelPending, settle_pending_in
 from src.workflows.dsl import BINDING_KINDS
 from src.workflows.engine import status as S
 from src.workflows.engine.evaluate import Scope, output_problems, resolve
@@ -35,6 +34,7 @@ logger = logging.getLogger(__name__)
 
 OPEN_STATES = ("queued", "running", "waiting_for_approval", "blocked", "outcome_unknown")
 TERMINAL_STATES = ("rejected", "failed", "cancelled", "succeeded")
+RESUMABLE_STATES = ("queued", "blocked", "waiting_for_approval", "outcome_unknown")
 INPUT_STEP = "__input"
 FROM_PREFIX = "from:"
 
@@ -60,9 +60,10 @@ class RunInfo:
 
 
 class RunBudget:
-    def __init__(self, repo: Any, root_run_id: str, run_id: str):
+    def __init__(self, repo: Any, root_run_id: str, run_id: str, fence: Fence | None = None):
         self.root_run_id = root_run_id
         self._repo = repo
+        self._fence = fence
         self._run_id = run_id
         self.opened: list[str] = []
 
@@ -73,19 +74,20 @@ class RunBudget:
             invocation_id=invocation_id,
             kind=kind,
             bound_usd=bound_usd,
+            fence=self._fence,
         )
         if reservation is not None:
             self.opened.append(reservation)
         return reservation
 
     def settle(self, reservation_id: str, actual_usd: Decimal) -> bool:
-        return bool(self._repo.settle(reservation_id, actual_usd))
+        return bool(self._repo.settle(reservation_id, actual_usd, fence=self._fence))
 
     def mark_unknown(self, reservation_id: str) -> bool:
-        return bool(self._repo.mark_unknown(reservation_id))
+        return bool(self._repo.mark_unknown(reservation_id, fence=self._fence))
 
     def release(self, reservation_id: str) -> bool:
-        return bool(self._repo.release(reservation_id))
+        return bool(self._repo.release(reservation_id, fence=self._fence))
 
 
 def parse_start_step(trigger_key: str | None) -> str | None:
@@ -137,9 +139,7 @@ class Coordinator:
         events: Any = None,
         activations: Any = None,
         switch: Callable[[], bool] | None = None,
-        authorizer: Callable[[dict[str, Any]], Any] | None = None,
     ):
-        self._authorizer = authorizer
         self.fence = fence
         self._clock = clock or (lambda: datetime.now(UTC))
         self._executors = executors
@@ -230,17 +230,8 @@ class Coordinator:
 
         return get_agent_workflows_enabled()
 
-    def authorize(self, **fields: Any) -> Any:
-        if self._authorizer is not None:
-            return self._authorizer(fields)
-        try:
-            from src.workflows.authority import Operation, authorize_operation
-        except ImportError:
-            return None
-        return authorize_operation(Operation(**fields))
-
     def budget_port(self, run: dict[str, Any]) -> RunBudget:
-        return RunBudget(self.budgets, run["root_run_id"], run["id"])
+        return RunBudget(self.budgets, run["root_run_id"], run["id"], self.fence)
 
     def settle_reservations(self, budget: Any, outcome: StepOutcome) -> None:
         if isinstance(outcome, StepWaiting):
@@ -272,18 +263,6 @@ class Coordinator:
             for step in self.engine.steps_for_root(source["root_run_id"])
             if step["run_id"] == source["id"]
         }
-
-    def claim_events_in(self, conn: Any, artifact_id: str, source: str, keys: list[str], run_id: str) -> None:
-        for key in keys:
-            conn.execute(
-                sa.text(
-                    "INSERT INTO workflow_event_revisions (artifact_id, source, event_key, revision, first_run_id, "
-                    "notified_at) VALUES (:a, :s, :k, '', :run, CURRENT_TIMESTAMP) "
-                    "ON CONFLICT (artifact_id, source, event_key, revision) DO UPDATE SET "
-                    "notified_at = COALESCE(workflow_event_revisions.notified_at, CURRENT_TIMESTAMP)"
-                ),
-                {"a": artifact_id, "s": source, "k": key, "run": run_id},
-            )
 
     def load_info(self, run: dict[str, Any]) -> RunInfo | S.Status:
         row = self.engine.definition_for(run["activation_id"])
@@ -325,6 +304,13 @@ class Coordinator:
         return info
 
     def tick(self, root_run_id: str) -> TickResult:
+        try:
+            return self.run_tick(root_run_id)
+        except CancelPending:
+            self.finalize_cancel(root_run_id)
+            return TickResult(True, None, "cancelled")
+
+    def run_tick(self, root_run_id: str) -> TickResult:
         run = self.engine.get_run(root_run_id)
         if run is None or run["parent_run_id"] is not None:
             return TickResult(True, None, "missing")
@@ -351,17 +337,17 @@ class Coordinator:
         problem = self.access_problem(run)
         if problem is not None:
             return self.conclude(root_run_id, run, S.failed(problem))
-        if run["state"] in ("queued", "blocked"):
-            moved = self.engine.set_run_state(
+        if run["state"] != "running":
+            self.engine.set_run_state(
                 root_run_id,
                 root_run_id,
-                ("queued", "blocked"),
+                RESUMABLE_STATES,
                 "running",
                 clear_error=True,
                 fence=self.fence,
             )
             run = self.engine.get_run(root_run_id) or run
-            if not moved and run["cancel_requested_at"] is not None:
+            if run["cancel_requested_at"] is not None:
                 self.finalize_cancel(root_run_id)
                 return TickResult(True, None, "cancelled")
             info.run = run
@@ -391,40 +377,46 @@ class Coordinator:
             return "the person who started this test run can no longer open the workflow as an Editor"
         return None
 
-    def apply(self, root_run_id: str, run_id: str, result: S.Status) -> None:
+    def apply(self, root_run_id: str, run_id: str, result: S.Status) -> bool:
         kind = result.kind
-        if kind in ("done", "ended"):
-            self.engine.set_run_state(root_run_id, run_id, OPEN_STATES, "succeeded", fence=self.fence)
-        elif kind == "failed":
-            self.engine.set_run_state(root_run_id, run_id, OPEN_STATES, "failed", error=result.reason, fence=self.fence)
-        elif kind == "rejected":
-            self.engine.set_run_state(
-                root_run_id, run_id, OPEN_STATES, "rejected", error=result.reason, fence=self.fence
-            )
-        elif kind == "approval":
-            self.engine.set_run_state(root_run_id, run_id, OPEN_STATES, "waiting_for_approval", fence=self.fence)
-        elif kind == "wait":
-            self.engine.set_run_state(root_run_id, run_id, OPEN_STATES, "running", clear_error=True, fence=self.fence)
-        elif kind == "blocked":
-            self.engine.set_run_state(
-                root_run_id, run_id, OPEN_STATES, "blocked", error=result.reason, fence=self.fence
-            )
-        elif kind == "unknown":
-            self.engine.set_run_state(
-                root_run_id, run_id, OPEN_STATES, "outcome_unknown", error=result.reason, fence=self.fence
-            )
+        target = {
+            "done": "succeeded",
+            "ended": "succeeded",
+            "failed": "failed",
+            "rejected": "rejected",
+            "approval": "waiting_for_approval",
+            "wait": "running",
+            "blocked": "blocked",
+            "unknown": "outcome_unknown",
+        }.get(kind)
+        if target is None:
+            return False
+        return self.engine.set_run_state(
+            root_run_id,
+            run_id,
+            OPEN_STATES,
+            target,
+            error=result.reason if target in ("failed", "rejected", "blocked", "outcome_unknown") else None,
+            clear_error=target in ("running", "waiting_for_approval"),
+            fence=self.fence,
+        )
 
     def conclude(self, root_run_id: str, run: dict[str, Any], result: S.Status) -> TickResult:
         if result.kind == "cancel":
             self.finalize_cancel(root_run_id)
             return TickResult(True, None, "cancelled")
-        self.apply(root_run_id, root_run_id, result)
         if result.kind in ("failed", "rejected"):
             self.stop_open_work(root_run_id, result.kind)
+        applied = self.apply(root_run_id, root_run_id, result)
+        fresh = self.engine.get_run(root_run_id) or run
+        if fresh["cancel_requested_at"] is not None and fresh["state"] not in TERMINAL_STATES:
+            self.finalize_cancel(root_run_id)
+            return TickResult(True, None, "cancelled")
+        if result.kind in ("failed", "rejected"):
             return TickResult(True, None, result.kind)
         if result.finished:
-            self.release_leftovers(root_run_id)
-            return TickResult(True, None, "succeeded")
+            self.release_leftovers(root_run_id, confirmed=True)
+            return TickResult(True, None, "succeeded" if applied or fresh["state"] == "succeeded" else fresh["state"])
         if result.kind == "unknown":
             return TickResult(True, None, "outcome_unknown")
         wake = result.wake or self.after(S.POLL_HUMAN_SECONDS)
@@ -432,28 +424,64 @@ class Coordinator:
 
     def resolve_orphans(self, root_run_id: str) -> None:
         for attempt in self.engine.inflight_attempts(root_run_id):
-            lost_in_flight = attempt["state"] == "sent" and attempt["effect"] == "write"
+            write = attempt["effect"] == "write"
+            if attempt["state"] == "sent" and write:
+                outcome, why = "unknown", "the worker that held this attempt was lost while sending"
+            elif attempt["state"] == "claimed" and write and attempt["retry"] == "once":
+                outcome, why = (
+                    "unknown",
+                    (
+                        "claimed but not sent: the worker was lost before sending, and this action cannot be "
+                        "resent safely; check the destination, then reconcile"
+                    ),
+                )
+            else:
+                outcome, why = "rejected", "the worker that held this attempt was lost before it sent anything"
+            release = outcome == "rejected"
             self.dispatcher.record_result(
                 attempt["id"],
-                "unknown" if lost_in_flight else "rejected",
-                error="the worker that held this attempt was lost",
+                outcome,
+                error=why,
                 fence=self.fence,
+                in_txn=(lambda conn, receipt, owner=attempt["invocation_id"]: settle_pending_in(conn, owner, False))
+                if release
+                else None,
             )
 
     def cancel_step(
         self, info: RunInfo, name: str, body: dict[str, Any], kind: str, sr: dict[str, Any], scope: Scope
-    ) -> None:
+    ) -> bool:
         executor = self.registry.step_executor(kind) if kind in ("agent", "human") else None
         if executor is None:
-            return
+            return kind not in ("agent", "human")
         walk = Walk(self, info)
         context = walk.context(name, body, kind, Ctx(sr["branch"], sr["iteration"]), sr, {})
         try:
             executor.cancel(context)
         except Exception:
             logger.warning("workflow step %s: the executor could not cancel it", sr["step_path"], exc_info=True)
+            return False
+        return True
+
+    def cleanup(self, root_run_id: str) -> bool:
+        confirmed = True
+        for step in self.engine.open_step_runs(root_run_id):
+            stopped = self.cancel_open_step(step)
+            if not stopped:
+                self.engine.update_step(
+                    root_run_id,
+                    step["id"],
+                    fence=self.fence,
+                    decision={**(step["decision"] or {}), "stop_unconfirmed": True},
+                )
+            confirmed = stopped and confirmed
+        confirmed = confirmed and not self.engine.unconfirmed_stops(root_run_id)
+        self.approvals.cancel_open_for_root(root_run_id, fence=self.fence)
+        self.release_leftovers(root_run_id, confirmed=confirmed)
+        return confirmed
 
     def stop_open_work(self, root_run_id: str, reason: str) -> None:
+        self.cleanup(root_run_id)
         for step in self.engine.open_step_runs(root_run_id):
             self.engine.finish_step(
                 root_run_id,
@@ -462,41 +490,44 @@ class Coordinator:
                 {"cancelled": True, "error": f"the run {reason}"},
                 None,
                 fence=self.fence,
+                respect_cancel=False,
             )
         for run in self.engine.tree(root_run_id):
-            if run["state"] not in TERMINAL_STATES:
+            if run["state"] not in TERMINAL_STATES and run["id"] != root_run_id:
                 self.engine.set_run_state(
                     root_run_id, run["id"], OPEN_STATES, "failed", error=f"the root run {reason}", fence=self.fence
                 )
-        self.approvals.cancel_open_for_root(root_run_id)
-        self.release_leftovers(root_run_id)
 
-    def release_leftovers(self, root_run_id: str) -> None:
+    def release_leftovers(self, root_run_id: str, *, confirmed: bool) -> None:
         for reservation in self.engine.open_reservations(root_run_id):
-            self.budgets.release(reservation)
+            if confirmed:
+                self.budgets.release(reservation, fence=self.fence)
+            else:
+                self.budgets.mark_unknown(reservation, fence=self.fence)
 
     def finalize_cancel(self, root_run_id: str) -> None:
-        open_steps = self.engine.open_step_runs(root_run_id)
+        self.resolve_orphans(root_run_id)
+        self.cleanup(root_run_id)
         self.engine.finalize_cancel(root_run_id, fence=self.fence)
-        self.approvals.cancel_open_for_root(root_run_id)
-        self.release_leftovers(root_run_id)
-        for step in open_steps:
-            self.cancel_open_step(step)
 
-    def cancel_open_step(self, step: dict[str, Any]) -> None:
+    def cancel_open_step(self, step: dict[str, Any]) -> bool:
         try:
             info = self.load_for_cancel(step)
             body = info.step_bodies.get(step["step_path"]) if info else None
             kind = _kind_of(body or {})
-            executor = self.registry.step_executor(kind) if body and kind in ("agent", "human") else None
-            if info is None or body is None or executor is None:
-                return
+            if body is None or kind not in ("agent", "human"):
+                return True
+            executor = self.registry.step_executor(kind)
+            if info is None or executor is None:
+                return False
             context = Walk(self, info).context(
                 step["step_path"], body, kind, Ctx(step["branch"], step["iteration"]), step, {}
             )
             executor.cancel(context)
+            return True
         except Exception:
             logger.warning("workflow step %s: the executor could not cancel it", step["step_path"], exc_info=True)
+            return False
 
     def load_for_cancel(self, step: dict[str, Any]) -> RunInfo | None:
         row = self.engine.definition_for(step["activation_id"])
@@ -528,6 +559,7 @@ class Coordinator:
                 parent_run_id=walk.run["id"],
                 parent_invocation_key=walk.full_key(sr),
                 activation_id=activation["id"],
+                fence=self.fence,
             )
         except NestingTooDeep as exc:
             return walk.fail_step(sr, exc.message)
@@ -549,9 +581,7 @@ class Coordinator:
                 resolved_input if isinstance(resolved_input, dict) else {"value": resolved_input},
                 fence=self.fence,
             )
-        self.engine.set_run_state(
-            root, child["id"], ("queued", "blocked"), "running", clear_error=True, fence=self.fence
-        )
+        self.engine.set_run_state(root, child["id"], RESUMABLE_STATES, "running", clear_error=True, fence=self.fence)
         child = self.engine.get_run(child["id"]) or child
         info = self.load_info(child)
         if isinstance(info, S.Status):
