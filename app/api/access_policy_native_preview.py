@@ -345,21 +345,16 @@ class NativePolicyPreview:
             return None
         return max(_MIN_SAMPLE_PERCENT, math.floor(100.0 * budget / full_bytes * 100) / 100)
 
-    def _priced(self, estimate: int | None) -> int:
-        if self.price_source == "table_metadata" and not estimate:
-            return self.num_bytes
-        return int(estimate or 0)
-
     def _block_window(self, full_bytes: int, budget: int) -> _Window | None:
         percent = self._sample_percent(full_bytes, budget)
         if percent is None:
             sql = self.base_sample_sql(None)
-            return _Window(sql, [], self._priced(_estimate_of(self._dry_run(sql))), "limit")
+            return _Window(sql, [], _bytes_of(self._dry_run(sql)), "limit")
         if self.object_type in _DAY_WINDOW_TYPES:
             return None
         sql = self.base_sample_sql(percent)
         try:
-            estimated = self._priced(_estimate_of(self._dry_run(sql)))
+            estimated = _bytes_of(self._dry_run(sql))
         except NativePreviewFailed:
             logger.info("access-policy native preview: TABLESAMPLE refused for %s", self.table_id)
             return None
@@ -491,18 +486,15 @@ class NativePolicyPreview:
         if self.shadowed_sql is not None:
             try:
                 base_param = bq_rows_query_parameter(BASE_SAMPLE_PARAMETER, base_schema, [{}])
-                shadowed = _estimate_of(
+                sample_bytes = _bytes_of(
                     self._dry_run(self.shadowed_sample_sql(), self._query_parameters(first, [base_param]))
                 )
-                sample_bytes = self.num_bytes if shadowed is None else shadowed
             except (BqRowsUnencodable, NativePreviewFailed):
                 logger.info("access-policy native preview: base window not encodable for %s", self.table_id)
                 base_param = None
         if base_param is None:
             try:
-                sample_bytes = self._priced(
-                    _estimate_of(self._dry_run(self.policied_sample_sql(), self._query_parameters(first)))
-                )
+                sample_bytes = _bytes_of(self._dry_run(self.policied_sample_sql(), self._query_parameters(first)))
             except NativePreviewFailed:
                 raise _WindowUnavailable("sampling_unsupported")
         cost = window.estimated_bytes + persona_count * sample_bytes
@@ -611,17 +603,15 @@ class NativePolicyPreview:
             full_estimate, base_schema = None, None
 
         blind = None in (count_estimate, total_estimate) or (bool(self.num_bytes) and not full_estimate)
-        if self.object_type == "EXTERNAL" or (blind and not self.num_bytes):
+        if self.object_type == "EXTERNAL" or blind:
             self.price_source = "unknown"
-        elif blind:
-            self.price_source = "table_metadata"
         estimated: int | None = None
         job_limit = max_bytes
         if self.price_source == "unknown":
             if max_bytes:
                 job_limit = max(1, max_bytes // (1 + len(personas)))
         else:
-            estimated = self._priced(total_estimate) + len(personas) * self._priced(count_estimate)
+            estimated = int(total_estimate or 0) + len(personas) * int(count_estimate or 0)
             if max_bytes and estimated > max_bytes:
                 raise NativePreviewRefused(
                     "policy_preview_too_expensive",
@@ -640,7 +630,7 @@ class NativePolicyPreview:
         elif with_samples and estimated is not None:
             try:
                 window, base_param, window_cost = self._plan_window(
-                    first, len(personas), max_bytes, estimated, self._priced(full_estimate), base_schema
+                    first, len(personas), max_bytes, estimated, int(full_estimate or 0), base_schema
                 )
                 estimated += window_cost
             except _WindowUnavailable as exc:

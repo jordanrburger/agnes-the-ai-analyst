@@ -57734,7 +57734,7 @@ export interface components {
              * @default dry_run
              * @enum {string}
              */
-            estimate_source: "dry_run" | "table_metadata" | "unknown";
+            estimate_source: "dry_run" | "unknown";
             /** Estimated Bytes */
             estimated_bytes: number | null;
             /**

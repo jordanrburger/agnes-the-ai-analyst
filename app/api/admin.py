@@ -15639,7 +15639,7 @@ class PolicyTranspiled(BaseModel):
 class PolicyNativeExecution(BaseModel):
     dialect: str
     estimated_bytes: int | None
-    estimate_source: Literal["dry_run", "table_metadata", "unknown"] = "dry_run"
+    estimate_source: Literal["dry_run", "unknown"] = "dry_run"
     object_type: str | None = None
     count_filter_column: str | None = None
     bytes_billed: int

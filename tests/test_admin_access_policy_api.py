@@ -2750,8 +2750,12 @@ class TestPolicyPreviewNativeBigQuery:
             pytest.param(
                 {"view": False, "full_bytes": 3_087_000_000, "blind": True},
                 10 * 2**30,
-                {"estimate_source": "table_metadata", "sample_skipped_reason": "window_too_expensive"},
-                id="row-access-policy-table-priced-from-metadata",
+                {
+                    "estimated_bytes": None,
+                    "estimate_source": "unknown",
+                    "sample_skipped_reason": "window_price_unknown",
+                },
+                id="row-access-policy-table-price-not-visible",
             ),
             pytest.param(
                 {"view": False, "full_bytes": 3_087_000_000, "table_type": "EXTERNAL"},

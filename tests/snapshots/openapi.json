@@ -68457,7 +68457,6 @@
             "default": "dry_run",
             "enum": [
               "dry_run",
-              "table_metadata",
               "unknown"
             ],
             "title": "Estimate Source",
