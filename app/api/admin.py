@@ -1107,7 +1107,10 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         SESSION_ANALYSIS_TAXONOMY_INT_BOUNDS,
     )
 
+    from app.api.cli_auth import MAX_RESCOPE_ANCESTORS_CEILING
+
     rules: dict[tuple[str, ...], tuple[type, float, float | None]] = {}
+    rules[("auth", "max_rescope_ancestors")] = (int, 0, MAX_RESCOPE_ANCESTORS_CEILING)
     for key, (_default, lo, hi) in COMPANY_DECISIONS_BOUNDS.items():
         rules[("company_decisions", key)] = (int, lo, hi)
     for key in ("max_open_topics_per_agent", "max_posts_per_run"):
@@ -3542,6 +3545,7 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "sidecar_progress_ttl_hours"): "live",
     ("chat", "replay_stream_ttl_hours"): "live",
     ("auth", "sso", "group_sync_enabled"): "live",
+    ("auth", "max_rescope_ancestors"): "live",
 }
 
 #: Rank used to pick the "strongest" effect among a section's baseline and
@@ -8053,6 +8057,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "auth": {
+        "max_rescope_ancestors": {
+            "kind": "int",
+            "default": 8,
+            "hint": (
+                "How many times in a row (0-32) a token minted by `agnes init --as-admin` can itself be "
+                "rescoped before POST /cli/auth/rescope-surface answers 409. Every token in the chain is "
+                "checked on each request the newest one makes. Read on every call."
+            ),
+        },
         "allowed_domain": {
             "kind": "string",
             "hint": (
@@ -9980,6 +9993,12 @@ def update_server_config(
         _product_events_sink.resume()
         if product_events_patch.get("enabled") is True:
             _product_events_sink.mark_live()
+
+    features_patch = request.sections.get("features")
+    if isinstance(features_patch, dict) and "improvement_review_counts" in features_patch:
+        from app.services.admin_queue_notify import refresh_waiting_counts
+
+        refresh_waiting_counts()
 
     # Audit entry — diff is computed on RAW values then `_diff_dicts`
     # redacts each row whose leaf key matches `_is_secret_key`. Pre-

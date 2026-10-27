@@ -4,8 +4,10 @@ import { Selection, type Transaction } from '@tiptap/pm/state'
 import { ApiError } from '../../../api/errors'
 import { toast } from '../../../patterns/toast'
 import {
+  type AssistChatTurn,
   type AssistOutcome,
   type AssistTurn,
+  type DiagramTurn,
   errorBody,
   errorCode,
   isNetworkError,
@@ -83,6 +85,8 @@ export interface SentComment {
   truncated: boolean
 }
 
+export type ChatOutcome = 'open' | 'accepted' | 'dismissed' | 'superseded'
+
 export interface TranscriptEntry {
   instruction: string
   reply: string
@@ -92,7 +96,24 @@ export interface TranscriptEntry {
   diagram?: DiagramProposal | null
   placement?: string | null
   summary?: boolean
+  turnId?: string | null
+  outcome?: ChatOutcome | null
+  stored?: boolean
+  kind?: AssistChatTurn['kind']
 }
+
+const OUTCOME_OF: Record<AssistOutcome, ChatOutcome> = {
+  accepted: 'accepted',
+  rejected: 'dismissed',
+  superseded: 'superseded',
+}
+
+const DROPPED_UNSAVED =
+  'The conversation was cleared, or the working copy was published, while Agnes worked, so this answer was dropped. Ask again.'
+
+export class ChatUnavailable extends Error {}
+
+export type ChatStatus = 'idle' | 'loading' | 'ready' | 'failed'
 
 export interface SlidesProposal {
   breaks: number
@@ -108,6 +129,7 @@ export interface HistoryTurn {
   instruction: string
   reply: string
   proposal_markdown: string
+  turn_id?: string
 }
 
 export const MAX_HISTORY_TURNS = 6
@@ -125,6 +147,10 @@ export function fitHistory(turns: HistoryTurn[]): HistoryTurn[] {
     kept = kept.slice(1)
   }
   return kept
+}
+
+function slidesSummary(slides: number, breaks: number): string {
+  return `${slides} slides, ${breaks === 1 ? '1 page break' : `${breaks} page breaks`}`
 }
 
 function selectionKey(editor: Editor, reading: SelectionReading): string | null {
@@ -177,6 +203,9 @@ export interface AssistantState {
   appliedSummary: boolean
   transcript: TranscriptEntry[]
   liveEntry: number | null
+  activeProposalTurnId: string | null
+  chatStatus: ChatStatus
+  saveNotice: boolean
   diagram: DiagramProposal | null
   appliedDiagram: boolean
   insertion: { placement: string } | null
@@ -206,6 +235,9 @@ const IDLE: AssistantState = {
   appliedSummary: false,
   transcript: [],
   liveEntry: null,
+  activeProposalTurnId: null,
+  chatStatus: 'idle',
+  saveNotice: false,
   diagram: null,
   appliedDiagram: false,
   insertion: null,
@@ -224,6 +256,10 @@ export interface AssistantStore {
   canFollowUp: (ctx: EditorSlotContext) => boolean
   observeSelection: (editor: Editor, reading: SelectionReading) => void
   endThread: (editor: Editor) => void
+  loadChat: (ctx: EditorSlotContext) => void
+  afterPublish: (ctx: EditorSlotContext) => void
+  newConversation: (ctx: EditorSlotContext) => Promise<boolean>
+  askFromHistory: (index: number) => string | null
   rewriteStatus: (editor: Editor) => 'live' | 'edited' | 'deleted' | 'none'
   askRewriteAgain: (ctx: EditorSlotContext) => void
   insertInstead: (ctx: EditorSlotContext) => void
@@ -254,11 +290,18 @@ function shouldRetryOutcome(error: unknown): boolean {
   return isNetworkError(error) || (error instanceof ApiError && error.status >= 500)
 }
 
-function reportOutcome(ctx: EditorSlotContext, turnId: string | null, outcome: AssistOutcome) {
+function reportOutcome(
+  ctx: EditorSlotContext,
+  turnId: string | null,
+  outcome: AssistOutcome,
+  generation: number | null,
+) {
   if (!turnId) return
   const attempt = async (retry: number): Promise<void> => {
     try {
-      await ctx.api.assistOutcome(ctx.workingCopyId, turnId, outcome)
+      await (generation === null
+        ? ctx.api.assistOutcome(ctx.workingCopyId, turnId, outcome)
+        : ctx.api.assistOutcome(ctx.workingCopyId, turnId, outcome, generation))
     } catch (error) {
       const delay = OUTCOME_RETRY_DELAYS_MS[retry]
       if (delay === undefined || !shouldRetryOutcome(error)) return
@@ -275,6 +318,12 @@ function nextId(): string {
 }
 
 function describe(error: unknown): AssistantFailure {
+  if (error instanceof ChatUnavailable) {
+    return {
+      message: 'Could not load the conversation, so nothing was sent. Try again.',
+      tone: 'warn',
+    }
+  }
   if (isNetworkError(error)) {
     return {
       message:
@@ -359,24 +408,131 @@ function create(): AssistantStore {
   let log: TranscriptEntry[] = []
   let lastAsked = ''
   let loggedFailure: AssistantFailure | null = null
+  let chatGen: number | null = null
+  let chatStatus: ChatStatus = 'idle'
+  let loadPromise: Promise<number> | null = null
+  let epoch = 0
+  const turnGen = new Map<string, number>()
+  const reportedTurns = new Set<string>()
+  let clearedBelow = 0
+  let lastCtx: EditorSlotContext | null = null
+  let pendingSent: { seq: number; sent: number } | null = null
+  let requestSeq = 0
+  let saveNotice = false
+  let displaced: { turnId: string; ctx: EditorSlotContext } | null = null
 
   const record = (
     instruction: string,
     reply: string,
     proposal: string | null,
-    comment: SentComment | null = null,
-    diagram: DiagramProposal | null = null,
-    placement: string | null = null,
-    summary = false,
+    turnId: string | null,
+    extra: {
+      comment?: SentComment | null
+      diagram?: DiagramProposal | null
+      placement?: string | null
+      summary?: boolean
+    } = {},
   ) => {
     log = [
       ...log,
-      { instruction, reply, proposal, failure: null, comment, diagram, placement, summary },
+      {
+        instruction,
+        reply,
+        proposal,
+        failure: null,
+        comment: extra.comment ?? null,
+        diagram: extra.diagram ?? null,
+        placement: extra.placement ?? null,
+        summary: extra.summary ?? false,
+        turnId,
+        outcome: proposal === null ? null : 'open',
+      },
     ]
     lastAsked = ''
   }
 
-  const set = (next: AssistantState) => {
+  const staleGen = (turnId: string | null | undefined) => {
+    const g = turnId ? turnGen.get(turnId) : undefined
+    return g !== undefined && g < clearedBelow
+  }
+
+  const report = (ctx: EditorSlotContext, turnId: string | null, requested: AssistOutcome) => {
+    if (!turnId || reportedTurns.has(turnId)) return
+    const outcome: AssistOutcome = staleGen(turnId) ? 'rejected' : requested
+    reportedTurns.add(turnId)
+    log = log.map((entry) =>
+      entry.turnId === turnId && entry.outcome === 'open'
+        ? { ...entry, outcome: OUTCOME_OF[outcome] }
+        : entry,
+    )
+    reportOutcome(ctx, turnId, outcome, turnGen.get(turnId) ?? chatGen)
+  }
+
+  const kept = (turn: { saved?: boolean; save_failed?: boolean }) => {
+    saveNotice = turn.save_failed === true
+    return turn.saved !== false || turn.save_failed === true
+  }
+
+  const carriesProposal = (turn: { turn_id: string }): boolean => {
+    const fields = turn as unknown as Record<string, unknown>
+    return Boolean(
+      fields.operation ||
+      fields.insertion ||
+      fields.figure_html ||
+      fields.summary ||
+      (Array.isArray(fields.breaks) && fields.breaks.length > 0),
+    )
+  }
+
+  const settleLate = (ctx: EditorSlotContext, turn: { turn_id: string }) => {
+    if (staleGen(turn.turn_id) && carriesProposal(turn)) report(ctx, turn.turn_id, 'rejected')
+  }
+
+  const usable = (
+    ctx: EditorSlotContext,
+    turn: { saved?: boolean; save_failed?: boolean; turn_id: string },
+  ): boolean => {
+    lastCtx = ctx
+    if (!kept(turn)) {
+      dropUnsaved(ctx)
+      return false
+    }
+    if (staleGen(turn.turn_id)) {
+      discardStale(ctx, carriesProposal(turn) ? turn.turn_id : null)
+      set({ ...IDLE, phase: 'dropped', failure: { message: DROPPED_UNSAVED, tone: 'warn' } })
+      return false
+    }
+    return true
+  }
+
+  const settleDisplaced = (how: AssistOutcome) => {
+    if (!displaced) return
+    const { turnId, ctx } = displaced
+    displaced = null
+    report(ctx, turnId, how)
+  }
+
+  const discardStale = (ctx: EditorSlotContext, answered: string | null) => {
+    const ids = [answered, held?.turnId, hasOpenProposal() ? state.turnId : null]
+    for (const id of new Set(ids)) if (id && staleGen(id)) report(ctx, id, 'rejected')
+    abort()
+    clearAll(ctx.editor)
+  }
+
+  const set = (incoming: AssistantState) => {
+    let next = incoming
+    if (
+      lastCtx &&
+      next.turnId &&
+      next.phase !== 'pending' &&
+      OPEN_PHASES.has(next.phase) &&
+      staleGen(next.turnId)
+    ) {
+      const gone = next.turnId
+      discardStale(lastCtx, gone)
+      log = log.filter((entry) => entry.turnId !== gone)
+      next = { ...IDLE, phase: 'dropped', failure: { message: DROPPED_UNSAVED, tone: 'warn' } }
+    }
     if (next.failure) {
       if (next.failure !== loggedFailure) {
         log = [
@@ -393,13 +549,24 @@ function create(): AssistantStore {
       }
       loggedFailure = next.failure
     }
+    if (next.phase === 'pending') {
+      saveNotice = false
+    } else if (displaced && !held && displaced.turnId !== next.turnId) {
+      settleDisplaced(OPEN_PHASES.has(next.phase) ? 'superseded' : 'rejected')
+    }
+    const active = next.proposal !== null || next.phase === 'slides' ? next.turnId : null
     const live =
-      next.proposal !== null ? log.map((entry) => entry.proposal !== null).lastIndexOf(true) : -1
+      active === null
+        ? -1
+        : log.map((entry) => entry.stored !== true && entry.turnId === active).lastIndexOf(true)
     state = {
       ...next,
       inThread: thread !== null,
       transcript: log,
       liveEntry: live >= 0 ? live : null,
+      activeProposalTurnId: live >= 0 ? active : null,
+      chatStatus,
+      saveNotice,
     }
     for (const listener of Array.from(listeners)) listener()
   }
@@ -453,11 +620,15 @@ function create(): AssistantStore {
   let lastDiagram: { instruction: string; selection: string } | null = null
   let lastRouted: string | null = null
   let restoreOnCancel: { id: string; restore: () => void } | null = null
+  let heldDiagram: PendingDiagram | null = null
+  let holdsDiagram = false
 
   const clearAll = (editor: Editor) => {
     pendingSlides = null
     pendingSummary = null
     pendingDiagram = null
+    heldDiagram = null
+    holdsDiagram = false
     clearSummary(editor)
     thread = null
     held = null
@@ -482,7 +653,149 @@ function create(): AssistantStore {
   const hasOpenProposal = () => OPEN_PHASES.has(state.phase) && state.turnId !== null
 
   const supersede = (ctx: EditorSlotContext) => {
-    if (hasOpenProposal()) reportOutcome(ctx, state.turnId, 'rejected')
+    if (hasOpenProposal() && state.turnId) displaced = { turnId: state.turnId, ctx }
+  }
+
+  const storedEntry = (turn: AssistChatTurn): TranscriptEntry => ({
+    instruction: turn.asked,
+    reply: turn.answered,
+    proposal: turn.proposal === '' ? null : turn.proposal,
+    failure: null,
+    comment: null,
+    summary: turn.kind === 'summary',
+    turnId: turn.turn_id,
+    outcome: turn.outcome,
+    stored: true,
+    kind: turn.kind,
+  })
+
+  const newest = (): Promise<number> =>
+    chatGen !== null
+      ? Promise.resolve(chatGen)
+      : (loadPromise ?? Promise.reject(new ChatUnavailable()))
+
+  const startLoad = (ctx: EditorSlotContext, force: boolean): Promise<number> => {
+    if (!force && loadPromise) return loadPromise
+    epoch += 1
+    const token = epoch
+    chatGen = null
+    chatStatus = 'loading'
+    set({ ...state })
+    const promise: Promise<number> = Promise.resolve()
+      .then(() => ctx.api.assistChat(ctx.workingCopyId))
+      .then(
+        (chat) => {
+          if (token !== epoch) return newest()
+          loadPromise = null
+          chatGen = chat.generation
+          chatStatus = 'ready'
+          const localEntries = log.filter((entry) => entry.stored !== true)
+          const byId = new Map(
+            localEntries.flatMap((entry) => (entry.turnId ? [[entry.turnId, entry] as const] : [])),
+          )
+          for (const item of chat.turns) {
+            if (!turnGen.has(item.turn_id)) turnGen.set(item.turn_id, chat.generation)
+          }
+          const merged = chat.turns.map((item) => byId.get(item.turn_id) ?? storedEntry(item))
+          const seen = new Set(chat.turns.map((item) => item.turn_id))
+          log = [
+            ...merged,
+            ...localEntries.filter((entry) => !entry.turnId || !seen.has(entry.turnId)),
+          ]
+          if (!ctx.editor.isDestroyed) set({ ...state })
+          return chat.generation
+        },
+        () => {
+          if (token !== epoch) return newest()
+          loadPromise = null
+          chatStatus = 'failed'
+          if (!ctx.editor.isDestroyed) set({ ...state })
+          throw new ChatUnavailable()
+        },
+      )
+    loadPromise = promise
+    return promise
+  }
+
+  const bumpEpoch = () => {
+    epoch += 1
+    loadPromise = null
+  }
+
+  const sendWith = <T extends { turn_id: string }>(
+    ctx: EditorSlotContext,
+    call: (chat: { conversation_generation: number }) => Promise<T>,
+  ): Promise<T> => {
+    const go = (sent: number) => {
+      requestSeq += 1
+      const mine = requestSeq
+      pendingSent = { seq: mine, sent }
+      return call({ conversation_generation: sent })
+        .then((turn) => {
+          turnGen.set(turn.turn_id, sent)
+          return turn
+        })
+        .finally(() => {
+          if (pendingSent?.seq === mine) pendingSent = null
+        })
+    }
+    return chatGen !== null ? go(chatGen) : (loadPromise ?? startLoad(ctx, false)).then(go)
+  }
+
+  const dropUnsaved = (ctx: EditorSlotContext) => {
+    abort()
+    clearAll(ctx.editor)
+    log = []
+    set({ ...IDLE, phase: 'dropped', failure: { message: DROPPED_UNSAVED, tone: 'warn' } })
+    void startLoad(ctx, true).catch(() => undefined)
+  }
+
+  const holdPrevious = (keep: AssistantState | null) => {
+    held = keep
+    heldDiagram = keep ? pendingDiagram : null
+    holdsDiagram = keep !== null
+  }
+
+  const isReplacement = (turn: DiagramTurn | MessageTurn): boolean => {
+    if (!('kind' in turn)) return Boolean(turn.figure_html)
+    if (turn.kind === 'diagram') return Boolean(turn.figure_html)
+    if (turn.kind === 'insert') return Boolean(turn.insertion?.markdown?.trim())
+    return false
+  }
+
+  const keepOrRelease = (
+    ctx: EditorSlotContext,
+    data: PendingDiagram,
+    asked: string,
+    turn: DiagramTurn | MessageTurn,
+  ): boolean => {
+    if (!held) return false
+    if (isReplacement(turn)) {
+      clearAll(ctx.editor)
+      pendingDiagram = data
+      return false
+    }
+    const previous = held
+    held = null
+    if (holdsDiagram) pendingDiagram = heldDiagram
+    heldDiagram = null
+    holdsDiagram = false
+    displaced = null
+    record(asked, turn.reply, null, turn.turn_id)
+    set({ ...previous, answer: turn.reply, failure: null })
+    return true
+  }
+
+  const restorePrevious = (error: unknown): boolean => {
+    if (!held) return false
+    const previous = held
+    held = null
+    if (holdsDiagram) pendingDiagram = heldDiagram
+    heldDiagram = null
+    holdsDiagram = false
+    displaced = null
+    set({ ...previous, failure: describe(error), answer: null })
+    return true
   }
 
   const refuseSlides = (ctx: EditorSlotContext, note: string) => {
@@ -535,7 +848,7 @@ function create(): AssistantStore {
     pendingSlides = null
     clearSlideBreaks(editor)
     editor.view.focus()
-    reportOutcome(ctx, state.turnId, 'accepted')
+    report(ctx, state.turnId, 'accepted')
     set({ ...IDLE, phase: 'applied', appliedSlides: true })
     toast.success('Split into slides. Undo removes the page breaks; the page stays in Slides mode.')
   }
@@ -567,7 +880,7 @@ function create(): AssistantStore {
     pendingSummary = null
     clearSummary(editor)
     editor.view.focus()
-    reportOutcome(ctx, state.turnId, 'accepted')
+    report(ctx, state.turnId, 'accepted')
     set({ ...IDLE, phase: 'applied', appliedSummary: true })
     toast.success('Summary added. Undo removes it.')
   }
@@ -594,7 +907,7 @@ function create(): AssistantStore {
       return
     }
     editor.view.focus()
-    reportOutcome(ctx, state.turnId, 'accepted')
+    report(ctx, state.turnId, 'accepted')
     set({ ...IDLE, phase: 'applied', appliedDiagram: true })
     toast.success('Diagram added. Undo removes it.')
   }
@@ -608,7 +921,7 @@ function create(): AssistantStore {
   ) => {
     if (!turn.figure_html) {
       clearAll(ctx.editor)
-      record(asked, turn.reply, null)
+      record(asked, turn.reply, null, turn.turn_id)
       set({ ...IDLE, phase: 'reply', requestId: id, asked, reply: turn.reply })
       return
     }
@@ -624,7 +937,7 @@ function create(): AssistantStore {
     }
     data.figure = turn.figure_html
     const proposal = { caption: shown.caption, src: shown.src }
-    record(asked, turn.reply, shown.caption, null, proposal)
+    record(asked, turn.reply, shown.caption, turn.turn_id, { diagram: proposal })
     set({
       ...IDLE,
       phase: 'diagram',
@@ -648,13 +961,13 @@ function create(): AssistantStore {
     const markdown = turn.insertion?.markdown ?? ''
     if (!markdown.trim()) {
       clearAll(ctx.editor)
-      record(asked, turn.reply, null)
+      record(asked, turn.reply, null, turn.turn_id)
       set({ ...IDLE, phase: 'reply', requestId: id, asked, reply: turn.reply })
       return
     }
     data.markdown = markdown
     const placement = placementLabel(ctx.editor.state.doc, data.position, data.kind)
-    record(asked, turn.reply, markdown, null, null, placement)
+    record(asked, turn.reply, markdown, turn.turn_id, { placement })
     set({
       ...IDLE,
       phase: 'insert',
@@ -691,7 +1004,7 @@ function create(): AssistantStore {
       })
       return
     }
-    record(asked, turn.reply, null)
+    record(asked, turn.reply, null, turn.turn_id)
     set({ ...IDLE, phase: 'reply', requestId: id, asked, reply: turn.reply })
   }
 
@@ -709,7 +1022,7 @@ function create(): AssistantStore {
       return
     }
     editor.view.focus()
-    reportOutcome(ctx, state.turnId, 'accepted')
+    report(ctx, state.turnId, 'accepted')
     set({ ...IDLE, phase: 'applied', appliedInsert: true })
     toast.success('Added. Undo removes it.')
   }
@@ -719,33 +1032,43 @@ function create(): AssistantStore {
     data: PendingDiagram,
     instruction: string,
     selection: string,
+    keep: AssistantState | null = null,
   ) => {
     const id = nextId()
     const asked = instruction ? `${DIAGRAM_LABEL}: ${instruction}` : DIAGRAM_LABEL
     lastAsked = asked
+    holdPrevious(keep)
     pendingDiagram = data
     lastDiagram = { instruction, selection }
     abort()
     controller = new AbortController()
     const mine = controller
     set({ ...IDLE, phase: 'pending', requestId: id, asked, startedAt: Date.now() })
-    void ctx.api
-      .assistDiagram(
+    void sendWith(ctx, (chat) =>
+      ctx.api.assistDiagram(
         ctx.workingCopyId,
         {
           instruction,
           context_markdown: nearbyText(data.doc, data.position),
           base_revision: data.revision,
           ...(selection ? { selection_markdown: selection } : {}),
+          ...chat,
         },
         mine.signal,
-      )
+      ),
+    )
       .then((turn) => {
-        if (state.requestId !== id || mine.signal.aborted) return
+        if (state.requestId !== id || mine.signal.aborted) {
+          settleLate(ctx, turn)
+          return
+        }
+        if (!usable(ctx, turn)) return
+        if (keepOrRelease(ctx, data, asked, turn)) return
         presentDiagram(ctx, data, id, asked, turn)
       })
       .catch((error: unknown) => {
         if (state.requestId !== id || mine.signal.aborted) return
+        if (restorePrevious(error)) return
         clearAll(ctx.editor)
         fail(describe(error))
       })
@@ -778,25 +1101,37 @@ function create(): AssistantStore {
 
   const runRouted = (ctx: EditorSlotContext, message: string, routed: Routed) => {
     const data = anchoredData(ctx, routed.position, routed.kind)
-    if (!hasOpenProposal()) log = []
+    const keep = hasOpenProposal() ? state : null
     supersede(ctx)
     lastAsked = message
-    clearAll(ctx.editor)
+    if (!keep) clearAll(ctx.editor)
     const id = nextId()
+    holdPrevious(keep)
     pendingDiagram = data
     abort()
     controller = new AbortController()
     const mine = controller
     set({ ...IDLE, phase: 'pending', requestId: id, asked: message, startedAt: Date.now() })
-    void ctx.api
-      .assistMessage(ctx.workingCopyId, messageBody(message, routed, data.revision), mine.signal)
+    void sendWith(ctx, (chat) =>
+      ctx.api.assistMessage(
+        ctx.workingCopyId,
+        { ...messageBody(message, routed, data.revision), ...chat },
+        mine.signal,
+      ),
+    )
       .then((turn) => {
-        if (state.requestId !== id || mine.signal.aborted) return
+        if (state.requestId !== id || mine.signal.aborted) {
+          settleLate(ctx, turn)
+          return
+        }
+        if (!usable(ctx, turn)) return
+        if (keepOrRelease(ctx, data, message, turn)) return
         presentRouted(ctx, data, id, message, turn)
       })
       .catch((error: unknown) => {
         if (state.requestId !== id || mine.signal.aborted) return
         routed.onRefused?.()
+        if (restorePrevious(error)) return
         clearAll(ctx.editor)
         fail(describe(error))
       })
@@ -883,10 +1218,10 @@ function create(): AssistantStore {
   const beginDiagram = (ctx: EditorSlotContext, instruction: string, selection: string) => {
     const editor = ctx.editor
     const data = anchoredData(ctx, diagramAnchor(editor), 'after_cursor')
-    if (!hasOpenProposal()) log = []
+    const keep = hasOpenProposal() ? state : null
     supersede(ctx)
-    clearAll(editor)
-    runDiagram(ctx, data, instruction, selection)
+    if (!keep) clearAll(editor)
+    runDiagram(ctx, data, instruction, selection, keep)
   }
 
   const SUMMARY_LABEL = 'Add a summary at the top'
@@ -908,11 +1243,11 @@ function create(): AssistantStore {
     set({ ...IDLE, phase: 'pending', requestId: id, asked, startedAt: Date.now() })
     const history = message === null ? [] : fitHistory(data.turns)
     if (routed) pendingDiagram = anchoredData(ctx, routed.position, routed.kind)
-    const call: Promise<SummaryTurn | MessageTurn> =
+    const call = sendWith<SummaryTurn | MessageTurn>(ctx, (chat) =>
       routed && message !== null
         ? ctx.api.assistMessage(
             ctx.workingCopyId,
-            { ...messageBody(message, routed, data.revision), summary_history: history },
+            { ...messageBody(message, routed, data.revision), summary_history: history, ...chat },
             mine.signal,
           )
         : ctx.api.assistSummary(
@@ -921,12 +1256,18 @@ function create(): AssistantStore {
               markdown: data.text,
               base_revision: data.revision,
               ...(message === null ? {} : { message, history }),
+              ...chat,
             },
             mine.signal,
-          )
+          ),
+    )
     void call
       .then((turn) => {
-        if (state.requestId !== id || mine.signal.aborted) return
+        if (state.requestId !== id || mine.signal.aborted) {
+          settleLate(ctx, turn)
+          return
+        }
+        if (!usable(ctx, turn)) return
         if (ctx.editor.isDestroyed || data.generation !== ctx.getGeneration()) {
           held = null
           clearAll(ctx.editor)
@@ -949,7 +1290,7 @@ function create(): AssistantStore {
           (turn.kind === 'insert' || turn.kind === 'diagram' || turn.kind === 'rewrite')
         ) {
           const anchored = pendingDiagram
-          if (previous) reportOutcome(ctx, previous.turnId, 'rejected')
+          if (previous) report(ctx, previous.turnId, 'superseded')
           pendingSummary = null
           clearSummary(ctx.editor)
           presentRouted(ctx, anchored, id, asked, turn)
@@ -965,19 +1306,26 @@ function create(): AssistantStore {
               instruction: asked,
               reply: turn.reply,
               proposal_markdown: previous.proposal ?? '',
+              turn_id: turn.turn_id,
             })
             pendingSummary = data
-            record(asked, turn.reply, null)
+            record(asked, turn.reply, null, turn.turn_id)
             set({ ...previous, answer: turn.reply, failure: null })
             return
           }
           clearAll(ctx.editor)
-          record(asked, turn.reply, null)
+          record(asked, turn.reply, null, turn.turn_id)
           set({ ...IDLE, phase: 'reply', requestId: id, asked, reply: turn.reply })
           return
         }
-        data.turns.push({ instruction: asked, reply: turn.reply, proposal_markdown: summaryText })
-        record(asked, turn.reply, summaryText, null, null, null, true)
+        data.turns.push({
+          instruction: asked,
+          reply: turn.reply,
+          proposal_markdown: summaryText,
+          turn_id: turn.turn_id,
+        })
+        if (previous) report(ctx, previous.turnId, 'superseded')
+        record(asked, turn.reply, summaryText, turn.turn_id, { summary: true })
         pendingSummary = data
         if (fresh) showSummary(ctx.editor, data.position, summaryText)
         set({
@@ -1066,7 +1414,6 @@ function create(): AssistantStore {
         return
       }
       const started = readSelection(ctx.editor)
-      if (!hasOpenProposal()) log = []
       supersede(ctx)
       clearAll(ctx.editor)
       t = {
@@ -1120,7 +1467,7 @@ function create(): AssistantStore {
           ...(input.action ? { action: input.action } : { message }),
           ...(t.commentId ? { comment_id: t.commentId } : {}),
         }
-    const call: Promise<AssistTurn | MessageTurn> =
+    const call = sendWith<AssistTurn | MessageTurn>(ctx, (chat) =>
       routed && message
         ? ctx.api.assistMessage(
             ctx.workingCopyId,
@@ -1128,6 +1475,7 @@ function create(): AssistantStore {
               ...messageBody(message, routed, revision),
               selection: { markdown: t.markdown, context: t.context },
               ...(history.length > 0 ? { history } : {}),
+              ...chat,
             },
             mine.signal,
           )
@@ -1138,12 +1486,18 @@ function create(): AssistantStore {
               ...(history.length > 0 ? { history } : {}),
               selection: { markdown: t.markdown, context: t.context },
               base_revision: revision,
+              ...chat,
             },
             mine.signal,
-          )
+          ),
+    )
     void call
       .then((turn) => {
-        if (state.requestId !== id || mine.signal.aborted) return
+        if (state.requestId !== id || mine.signal.aborted) {
+          settleLate(ctx, turn)
+          return
+        }
+        if (!usable(ctx, turn)) return
         if (
           routed &&
           pendingDiagram &&
@@ -1152,7 +1506,7 @@ function create(): AssistantStore {
           turn.kind !== 'reply'
         ) {
           const data = pendingDiagram
-          if (previous) reportOutcome(ctx, previous.turnId, 'rejected')
+          if (previous) report(ctx, previous.turnId, 'superseded')
           thread = null
           held = null
           clearTarget(ctx.editor)
@@ -1183,13 +1537,14 @@ function create(): AssistantStore {
               instruction: asked,
               reply: turn.reply,
               proposal_markdown: previous.proposal ?? '',
+              turn_id: turn.turn_id,
             })
-            record(asked, turn.reply, null, sentComment ?? null)
+            record(asked, turn.reply, null, turn.turn_id, { comment: sentComment ?? null })
             set({ ...previous, answer: turn.reply, failure: null })
             return
           }
           clearAll(ctx.editor)
-          record(asked, turn.reply, null, sentComment ?? null)
+          record(asked, turn.reply, null, turn.turn_id, { comment: sentComment ?? null })
           set({
             ...IDLE,
             phase: 'reply',
@@ -1201,8 +1556,14 @@ function create(): AssistantStore {
           })
           return
         }
-        t.turns.push({ instruction: asked, reply: turn.reply, proposal_markdown: markdown })
-        record(asked, turn.reply, markdown, sentComment ?? null)
+        t.turns.push({
+          instruction: asked,
+          reply: turn.reply,
+          proposal_markdown: markdown,
+          turn_id: turn.turn_id,
+        })
+        if (previous) report(ctx, previous.turnId, 'superseded')
+        record(asked, turn.reply, markdown, turn.turn_id, { comment: sentComment ?? null })
         fillTarget(ctx.editor, t.id, markdown)
         const fits = fitsTarget(ctx.editor, t.kind, markdown)
         set({
@@ -1279,7 +1640,7 @@ function create(): AssistantStore {
       note('Agnes could not add this safely. Copy the proposal instead.')
       return
     }
-    reportOutcome(ctx, state.turnId, 'accepted')
+    report(ctx, state.turnId, 'accepted')
     thread = null
     clearTarget(editor)
     editor.view.focus()
@@ -1319,7 +1680,7 @@ function create(): AssistantStore {
     ask(ctx, input, false, undefined, single ? undefined : previous.turns.slice(0, -1))
   }
 
-  return {
+  const self: AssistantStore = {
     get: () => state,
     subscribe: (listener) => {
       listeners.add(listener)
@@ -1340,18 +1701,57 @@ function create(): AssistantStore {
         return
       }
       endThread()
-      if (
-        state.phase === 'idle' ||
-        state.phase === 'reply' ||
-        state.phase === 'failed' ||
-        state.phase === 'dropped' ||
-        state.phase === 'applied'
-      ) {
-        log = []
-        set({ ...state })
-      }
     },
     endThread: () => endThread(),
+    loadChat: (ctx) => {
+      if (chatGen === null) void startLoad(ctx, false).catch(() => undefined)
+    },
+    afterPublish: (ctx) => {
+      abort()
+      restoreOnCancel = null
+      clearAll(ctx.editor)
+      log = []
+      lastAsked = ''
+      loggedFailure = null
+      chatGen = null
+      bumpEpoch()
+      set(IDLE)
+      void startLoad(ctx, true).catch(() => undefined)
+    },
+    newConversation: async (ctx) => {
+      let cleared: number
+      try {
+        cleared = (await ctx.api.clearAssistChat(ctx.workingCopyId)).generation
+      } catch {
+        toast.error('Could not start a new conversation. Try again.')
+        return false
+      }
+      clearedBelow = Math.max(clearedBelow, cleared)
+      lastCtx = ctx
+      const stale = (turnId: string | null | undefined) =>
+        !turnId || (turnGen.get(turnId) ?? -1) < cleared
+      if (state.phase === 'pending' && pendingSent && pendingSent.sent < cleared) {
+        discardStale(ctx, null)
+        restoreOnCancel = null
+        set(IDLE)
+      } else if (hasOpenProposal() && stale(state.turnId)) {
+        discardStale(ctx, null)
+        restoreOnCancel = null
+        set(IDLE)
+      }
+      log = log.filter((entry) => entry.stored !== true && !stale(entry.turnId))
+      set({ ...state })
+      void startLoad(ctx, true).catch(() => undefined)
+      return true
+    },
+    askFromHistory: (index) => {
+      const entry = log[index]
+      if (!entry || entry.stored !== true) return null
+      if (entry.kind === 'slides' || entry.kind === 'summary') return null
+      return (
+        QUICK_ACTIONS.find((item) => item.value === entry.instruction)?.label ?? entry.instruction
+      )
+    },
     rewriteStatus,
     askRewriteAgain,
     insertInstead: (ctx) => insertProposal(ctx, 'instead'),
@@ -1387,7 +1787,6 @@ function create(): AssistantStore {
       const revision = ctx.getRevision()
       const generation = ctx.getGeneration()
       const frontMatter = ctx.getFrontMatter()
-      if (!hasOpenProposal()) log = []
       supersede(ctx)
       clearAll(ctx.editor)
       abort()
@@ -1400,14 +1799,19 @@ function create(): AssistantStore {
         asked: 'Split into slides',
         startedAt: Date.now(),
       })
-      void ctx.api
-        .assistSlides(
+      void sendWith(ctx, (chat) =>
+        ctx.api.assistSlides(
           ctx.workingCopyId,
-          { blocks: outline.blocks, base_revision: revision },
+          { blocks: outline.blocks, base_revision: revision, ...chat },
           mine.signal,
-        )
+        ),
+      )
         .then((turn) => {
-          if (state.requestId !== id || mine.signal.aborted) return
+          if (state.requestId !== id || mine.signal.aborted) {
+            settleLate(ctx, turn)
+            return
+          }
+          if (!usable(ctx, turn)) return
           if (ctx.editor.isDestroyed || generation !== ctx.getGeneration()) {
             set({
               ...IDLE,
@@ -1421,12 +1825,17 @@ function create(): AssistantStore {
             return
           }
           if (turn.breaks.length === 0) {
-            record(state.asked, turn.reply, null)
+            record(state.asked, turn.reply, null, turn.turn_id)
             set({ ...IDLE, phase: 'reply', requestId: id, asked: state.asked, reply: turn.reply })
             return
           }
           const positions = turn.breaks.map((index) => outline.starts[index] ?? -1)
-          record(state.asked, turn.reply, null)
+          record(
+            state.asked,
+            turn.reply,
+            slidesSummary(turn.slides, turn.breaks.length),
+            turn.turn_id,
+          )
           if (!ctx.editor.state.doc.eq(doc)) {
             set({
               ...IDLE,
@@ -1483,7 +1892,6 @@ function create(): AssistantStore {
         revision: ctx.getRevision(),
         turns: [],
       }
-      if (!hasOpenProposal()) log = []
       supersede(ctx)
       clearAll(ctx.editor)
       runSummary(ctx, data, null, null)
@@ -1549,15 +1957,18 @@ function create(): AssistantStore {
     sendRouted,
     insertBelow: (ctx) => insertProposal(ctx, 'below'),
     transacted: (transaction) => {
-      if (pendingDiagram === null || !transaction.docChanged) return
-      const next = followAnchor(
-        { from: pendingDiagram.from, to: pendingDiagram.position, invalid: pendingDiagram.invalid },
-        transaction,
-        pendingDiagram.kind === 'end',
-      )
-      pendingDiagram.from = next.from
-      pendingDiagram.position = next.to
-      pendingDiagram.invalid = next.invalid
+      if (!transaction.docChanged) return
+      for (const tracked of [pendingDiagram, heldDiagram]) {
+        if (tracked === null) continue
+        const next = followAnchor(
+          { from: tracked.from, to: tracked.position, invalid: tracked.invalid },
+          transaction,
+          tracked.kind === 'end',
+        )
+        tracked.from = next.from
+        tracked.position = next.to
+        tracked.invalid = next.invalid
+      }
     },
     diagramLive: (ctx) => pendingDiagram !== null && !diagramStale(ctx, pendingDiagram),
     cancel: (editor) => {
@@ -1570,6 +1981,10 @@ function create(): AssistantStore {
       const previous = held
       held = null
       if (previous && state.phase === 'pending') {
+        if (holdsDiagram) pendingDiagram = heldDiagram
+        heldDiagram = null
+        holdsDiagram = false
+        displaced = null
         set(previous)
         return
       }
@@ -1577,6 +1992,11 @@ function create(): AssistantStore {
       set(IDLE)
     },
     accept: (ctx) => {
+      lastCtx = ctx
+      if (hasOpenProposal() && staleGen(state.turnId)) {
+        set({ ...state })
+        return
+      }
       if (state.phase === 'slides') {
         acceptSlides(ctx)
         return
@@ -1609,7 +2029,7 @@ function create(): AssistantStore {
           )
           ctx.editor.view.focus()
         }
-        reportOutcome(ctx, state.turnId, 'accepted')
+        report(ctx, state.turnId, 'accepted')
         const viaComment = state.viaComment
         thread = null
         set({ ...IDLE, phase: 'applied', viaComment })
@@ -1624,16 +2044,7 @@ function create(): AssistantStore {
       })
     },
     reject: (ctx) => {
-      if (
-        (state.phase === 'proposal' ||
-          state.phase === 'slides' ||
-          state.phase === 'summary' ||
-          state.phase === 'diagram' ||
-          state.phase === 'insert') &&
-        state.canApply
-      ) {
-        reportOutcome(ctx, state.turnId, 'rejected')
-      }
+      if (hasOpenProposal()) report(ctx, state.turnId, 'rejected')
       clearAll(ctx.editor)
       set(IDLE)
     },
@@ -1652,12 +2063,16 @@ function create(): AssistantStore {
     },
     reset: (editor) => {
       log = []
+      chatGen = null
+      bumpEpoch()
+      displaced = null
       lastAsked = ''
       abort()
       clearAll(editor)
       set(IDLE)
     },
   }
+  return self
 }
 
 const stores = new WeakMap<Editor, AssistantStore>()
