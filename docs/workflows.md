@@ -23,6 +23,7 @@ saving a version never makes it run.
 |---|---|
 | `GET /api/workflows/dsl`, `agnes workflow dsl`, `workflow_dsl` | The JSON Schema and the action contracts |
 | `POST /api/workflows/validate`, `agnes workflow validate`, `workflow_validate` | Every problem of a definition, each with a code and a path; saves nothing |
+| `POST /api/workflows/bpmn-drafts`, `agnes workflow import-bpmn`, `workflow_import_bpmn` | Converts a BPMN 2.0 file into a draft and a report of what each element became; saves nothing |
 | `POST /api/workflows`, `agnes workflow create`, `workflow_create` | Saves a new workflow as an Artifact (a person or their agent) |
 | `POST /api/workflows/{id}/versions`, `agnes workflow update`, `workflow_update` | Saves a new version (an Editor); a stale `base_version` is refused with `409` |
 | `GET /api/workflows`, `agnes workflow list`, `workflow_list` | The workflows you can open |
@@ -84,6 +85,51 @@ Rules the validator enforces beyond the schema:
 the version number and the owner are set by Agnes. Output schemas may use a
 short notation (`{problem: bool, severity: [low, medium, high], quotes: [string]}`)
 that is stored as JSON Schema.
+
+## Importing a BPMN file
+
+`POST /api/workflows/bpmn-drafts` (`agnes workflow import-bpmn FILE`, `workflow_import_bpmn`) reads a BPMN 2.0
+file and answers with a **draft** definition, a **report** of every element and the validator's verdict on the
+draft. It saves nothing; the person reviews the draft and saves it through the normal create path. Any signed-in
+person may use it while the switch is on.
+
+The file is untrusted. `src/workflows/bpmn.py` parses it with `defusedxml` (no DTD, no entities, no external
+references, nothing is fetched), refuses a file over 1 MB, nested over 40 levels, with over 5000 elements, more than 50 attributes on an element, or names and namespaces over 100 characters (checked before the XML is parsed, so namespace expansion cannot exhaust memory), and
+replaces every `$` in imported text so a diagram label can never become a reference.
+
+| BPMN | Becomes |
+|---|---|
+| User, manual and plain task | `human` step; the person binding is proposed per lane |
+| Service, script, send and business-rule task | `agent` step placeholder; the designer picks an agent or replaces it with a `call`. A script body is never copied |
+| Exclusive gateway | An `agent` step that picks a labelled path (the flow conditions are copied into its task text, never evaluated), then a `switch`; the gateway's default flow is the `default` case |
+| Parallel gateway; several unconditioned flows out of one element | `fork`, joined when all finish (at most 8 branches) |
+| Inclusive, event-based and complex gateway | Approximated as an exclusive choice and reported: an inclusive gateway runs one path, not all matching ones |
+| Sub-process | An inline `do` group; an event sub-process is not carried |
+| Standard loop with `loopMaximum`, multi-instance with a numeric cardinality | `for` with `max_iterations` (capped at 20) and `while: true`; the loop condition is not carried |
+| A cycle in the graph, a loop without a maximum | Not carried: the back edge is cut and reported, the steps run once |
+| Timer, message, signal and link events, boundary events, receive task, call activity | Not carried, each with its reason; the flow continues past catch events |
+| Timer start event | Not carried: the draft is `trigger: manual` |
+| Lanes | One `person_<lane>` and `agent_<lane>` binding proposal per lane that holds a carried step |
+| A condition on a single outgoing flow | A deciding `agent` step and a one-case `switch` (no match ends the workflow), reported |
+| A path that ends the process after steps, while other paths go on | Left out of the switch when no default exists (no match ends the workflow) and reported; the steps on it are not carried |
+| Several flows meeting at a node that is not a parallel join after a fork (or a parallel join after an exclusive choice) | Carried as the draft allows and reported as approximated |
+| Assignees (`potentialOwner`, `performer`, modeller `assignee` attributes), extension elements, documentation that is not copied | Listed in the element's reason and, for assignees, as `hints` on the binding proposal; never applied |
+| Annotations, data objects, pools, message flows and definition-level messages, signals and errors | Ignored, each listed with a reason |
+
+Every binding in the draft holds the placeholder `unassigned`; the report lists each one with the steps that use it
+(`bindings_to_fill`). The draft validates as written, so the owner must replace those placeholders before the
+workflow does anything useful.
+
+### Presenting the report (designer agent)
+
+1. Say how many elements were `mapped`, `approximated`, `not_carried` and `ignored` (`report.summary`).
+2. Go through every `approximated` and `not_carried` element in the order of the report. For each, name it as the
+   diagram does (`name`), say what it became (`became`) or why it was left out (`reason`), and ask the person what
+   they want: accept, replace by a step of another kind, add a `for` loop with a limit, or drop it. Do not decide
+   silently and do not skip an element because it looks minor.
+3. Ask who or which agent fills each binding in `bindings_to_fill`. A person binding names a person; an agent binding
+   names one of the owner's agents.
+4. Apply the answers to `draft`, check it with `workflow_validate` and only then save it with `workflow_create`.
 
 ## Action contracts
 
