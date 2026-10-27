@@ -58,12 +58,16 @@ describe('Workflow detail', () => {
   it('takes a step picked in the diagram to its description below', async () => {
     const scrolled = vi.fn()
     Element.prototype.scrollIntoView = scrolled
-    window.matchMedia = vi.fn().mockReturnValue({ matches: false }) as unknown as typeof matchMedia
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }),
+    )
     renderAt(PAGE)
     fireEvent.click(await screen.findByRole('button', { name: 'Diagram step Ask' }))
     const row = document.getElementById('workflow-step-Decide_20_E2_80_BA_20Ask')!
     expect(row).toHaveFocus()
     expect(scrolled).toHaveBeenCalled()
+    vi.unstubAllGlobals()
   })
 
   it('checks the shown version, and asks the connections only on request', async () => {
