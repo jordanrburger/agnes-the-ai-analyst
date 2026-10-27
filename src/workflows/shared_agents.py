@@ -10,6 +10,7 @@ from typing import Any
 from src.agents_managed import MANAGED_PREFIX, MANAGED_SLUG_PREFIX, allow_writes
 from src.workflows import definition_view as view
 from src.workflows import rights
+from src.workflows.approval_policy import parse_policy
 from src.workflows.validator import iter_steps
 
 AGENT_PREFIX = "agent:"
@@ -18,7 +19,6 @@ RUN_PREFIX = "run:"
 CONSENT_KIND = "agent_loan"
 DISCLOSURE = "The resolved instructions of this agent are copied into runs of this workflow."
 
-_AGENT_APPROVAL = re.compile(r"^agent\(\$bindings\.([a-z][a-z0-9_]*)\)$")
 _AGENT_REF = re.compile(r"^\$bindings\.([a-z][a-z0-9_]*)$")
 
 
@@ -73,11 +73,9 @@ def agent_uses(definition: dict[str, Any]) -> dict[str, set[str]]:
         if not isinstance(body, dict):
             continue
         if body.get("call") or body.get("action"):
-            raw = body.get("approval")
-            for item in raw if isinstance(raw, list) else [raw]:
-                match = _AGENT_APPROVAL.match(item) if isinstance(item, str) else None
-                if match is not None:
-                    found.setdefault(match.group(1), set()).add(f"{APPROVE_PREFIX}{name}")
+            for stage in parse_policy(body.get("approval")):
+                if stage.mode == "agent" and stage.binding:
+                    found.setdefault(stage.binding, set()).add(f"{APPROVE_PREFIX}{name}")
         ref = body.get("agent")
         match = _AGENT_REF.match(ref) if isinstance(ref, str) else None
         if match is not None:
