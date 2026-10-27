@@ -32,51 +32,51 @@ const MAX_ENTRIES = 200;
 const entries = new Map<string, Entry>();
 const inflight = new Map<string, Promise<QueryResult>>();
 
-function cacheKey(sql: string, viewerSub?: string): string {
-  if (DATA_IDENTITY !== "viewer") return sql;
-  if (!viewerSub) throw new Error("viewer data identity: cache needs the viewer's sub");
-  return `${viewerSub}\u0000${sql}`;
-}
-
 export async function cachedQuery(
   sql: string,
-  opts: { viewerToken?: string; viewerSub?: string; force?: boolean } = {},
+  opts: { viewerToken?: string; force?: boolean } = {},
 ): Promise<QueryResult> {
-  const key = cacheKey(sql, opts.viewerSub);
-  const hit = entries.get(key);
+  if (DATA_IDENTITY === "viewer") return runQuery(sql, { viewerToken: opts.viewerToken });
+
+  const hit = entries.get(sql);
   if (hit && !opts.force && Date.now() - hit.at < TTL_MS) return hit.result;
 
-  const pending = inflight.get(key);
+  const pending = inflight.get(sql);
   if (pending) return pending;
 
-  const run = runQuery(sql, { viewerToken: opts.viewerToken })
+  const run = runQuery(sql)
     .then((result) => {
       if (entries.size >= MAX_ENTRIES) entries.delete(entries.keys().next().value as string);
-      entries.set(key, { at: Date.now(), result });
+      entries.set(sql, { at: Date.now(), result });
       return result;
     })
-    .finally(() => inflight.delete(key));
-  inflight.set(key, run);
+    .finally(() => inflight.delete(sql));
+  inflight.set(sql, run);
   return run;
 }
 ```
 
-Use `cachedQuery(sql, { viewerToken: viewerTokenFrom(req), viewerSub: getViewer(req)?.sub })`
-in route handlers instead of `runQuery`.
+Use `cachedQuery(sql, { viewerToken: viewerTokenFrom(req) })` in route handlers
+instead of `runQuery`. In `data_identity: viewer` it passes straight through to
+`runQuery` and caches nothing.
 
 ## Rules that are specific to Agnes
 
-- **Viewer data identity.** In `data_identity: viewer` each viewer sees a
-  different slice, so a cache shared across viewers would show one person
-  another's rows. The key above includes the viewer's `sub`, and a request
-  with no viewer throws instead of falling back to a shared entry. If in doubt,
-  do not cache in viewer mode.
+- **Cache only in owner data identity.** In `data_identity: viewer` each
+  viewer sees a different slice, and Agnes checks owner ∩ viewer grants live on
+  every query. A cached row would outlive a revoked grant until the TTL ends,
+  and a shared entry would show one person another's rows, so the recipe does
+  not cache in viewer mode at all. If viewer mode is too slow or too costly,
+  fix the query (aggregate in SQL, filter earlier) or switch the app to owner
+  identity only when every viewer may see the same output.
 - **Owner mode** shares one entry per query: every viewer sees the same
-  output anyway.
+  output anyway. A grant the owner loses still reaches the cache only through
+  a fresh query, so keep the TTL short for sensitive data.
 - **Warm-up at boot** has no viewer: call `runQuery(sql, { asOwner: true })`,
   and only in owner mode.
 - **Results are capped.** `runQuery` returns at most `limit` rows
-  (`truncated` is set when more exist). Cache aggregates, not raw tables.
+  (`truncated` is set when more exist). Cache aggregates, not raw tables, and
+  never total or chart rows you cannot prove are complete (see below).
 - **The process restarts.** A redeploy or a wake from sleep empties the cache.
   That is fine for a TTL cache; never keep anything in it that must survive.
 - **Never put the cache or `process.env` in a response** (section 8 of
@@ -84,8 +84,10 @@ in route handlers instead of `runQuery`.
 
 ## Refresh and freshness checks
 
-- A `POST /api/refresh` route that calls `cachedQuery(sql, { force: true })`
-  lets the owner refresh on demand. Gate it with `requireViewer`.
+- In owner mode, a `POST /api/refresh` route that calls
+  `cachedQuery(sql, { force: true })` lets the owner refresh on demand. Gate it
+  with `requireViewer` and check the viewer is the app owner. There is nothing
+  to refresh in viewer mode, because nothing is cached.
 - To refresh only when the data changed, compare a cheap probe before
   re-running the heavy query: `SELECT COUNT(*) AS n FROM <table>` on a `local`
   or `materialized` table, or the table's profile via `getTableProfile`. On a
@@ -96,7 +98,10 @@ in route handlers instead of `runQuery`.
 ## When the app slices the same data many ways
 
 If one dataset feeds many filters and charts, fetch it once with
-`runQuery`, then aggregate in the server in plain TypeScript. Reaching for an
+`runQuery`, then aggregate in the server in plain TypeScript, but only when
+`result.truncated` is `false`. When it is `true` the rows are a partial sample
+and every total computed from them is wrong, so push the aggregation into the
+SQL (`GROUP BY`) or page through the data until it is complete. Reaching for an
 in-memory DuckDB adds a native dependency to `package.json`; only do it when
 the dataset is large enough that hand-written aggregation is the problem, and
 check the deploy log after adding it. The Node and Python harnesses under
