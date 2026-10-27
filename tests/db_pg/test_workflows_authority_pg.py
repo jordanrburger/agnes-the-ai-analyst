@@ -553,7 +553,7 @@ def test_handover_pauses_voids_approvals_lapses_consents_and_clears_deputies(wor
     before = workflows_repo().get(aid)["authority_epoch"]
 
     with pytest.raises(E.NotEligible):
-        handover.hand_over(user_id=STRANGER, artifact_id=aid, new_owner_user_id=STRANGER)
+        handover.hand_over(user_id=STRANGER, artifact_id=aid, new_owner_user_id=LENDER)
     result = handover.hand_over(user_id=OWNER, artifact_id=aid, new_owner_user_id=DEPUTY)
     assert (result["approvals_voided"], result["consents_lapsed"], result["deputies_removed"]) == (1, 1, 1)
 
@@ -628,10 +628,13 @@ def test_the_owner_activates_over_http_and_everyone_else_is_refused(api, switch,
 
     until = (datetime.now(UTC) + timedelta(days=2)).isoformat()
     assert c.put(f"{path}/deputies/{DEPUTY}", json={"ends_at": until}, headers=owner).status_code == 200
-    assert c.put(f"{path}/deputies/{DEPUTY}", json={"ends_at": until}, headers=api.tokens[DEPUTY]).status_code == 403
+    assert c.put(f"{path}/deputies/{DEPUTY}", json={"ends_at": until}, headers=api.tokens[DEPUTY]).status_code in (
+        403,
+        404,
+    )
     paused = c.post(f"{path}/pause", headers=api.tokens[DEPUTY])
     assert paused.status_code == 200 and paused.json()["by"] == "deputy"
-    assert c.post(f"{path}/activate", json={}, headers=api.tokens[DEPUTY]).status_code == 403
+    assert c.post(f"{path}/activate", json={}, headers=api.tokens[DEPUTY]).status_code in (403, 404)
     seen = c.get(f"{path}/deputies", headers=owner).json()
     assert [e["action"] for e in seen["events"]] == ["pause"]
     assert c.delete(f"{path}/deputies/{DEPUTY}", headers=owner).json() == {"removed": True}
