@@ -1,4 +1,5 @@
-import { DIAGRAM_LANGUAGES, Markdown, splitSealedBlocks, withholdOpenTail } from '@keboola/design'
+import { Markdown, splitSealedBlocks, withholdOpenTail } from '@keboola/design'
+import { DIAGRAM_LANGUAGES } from '../../patterns/diagramLanguages'
 import { useMemo } from 'react'
 import { SealedBlock } from './SealedBlock'
 import { stripTrailerFences } from './trailerFences'
@@ -11,12 +12,22 @@ export const AnswerMarkdown = ({ text, streaming }: { text: string; streaming: b
     ? withholdOpenTail(tail, { diagram: HELD_FENCES, tableHead: true })
     : tail
   return (
-    <Markdown.Root>
+    <Markdown.Root headingScale="compact">
       {sealed.map((block, index) => (
-        <SealedBlock key={index} source={block} />
+        <SealedBlock
+          key={index}
+          source={block}
+          caret={streaming && !shownTail && index === sealed.length - 1 ? 'writing' : undefined}
+        />
       ))}
       {shownTail && (
-        <Markdown.Block highlight sortable allowSvgFences diagramDownload>
+        <Markdown.Block
+          highlight
+          sortable
+          allowSvgFences
+          diagramDownload
+          caret={streaming ? 'writing' : undefined}
+        >
           {shownTail}
         </Markdown.Block>
       )}

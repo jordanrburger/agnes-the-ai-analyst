@@ -120,6 +120,7 @@ export const Composer = ({
     >
       <AiBeam active={streaming} ready={!streaming && (focused || value.length > 0)} radius={26}>
         <PromptInput
+          sendIcon="arrow-up"
           value={value}
           onValueChange={onValueChange}
           onSend={(text) => {

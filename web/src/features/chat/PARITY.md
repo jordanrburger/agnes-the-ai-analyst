@@ -481,7 +481,7 @@ Ticked only once React /chat renders it through her patterns on AIKit (agreed on
 
 - [x] Reading column 720px, shared by the thread, its notices and the composer (`chatColumn`)
 - [x] No avatar on each answer; the header carries who answers
-- [x] Answer actions, muted, then the answer's time, show on hover or keyboard focus on every answer and stay visible on touch screens (`ChatAnswerFrame`, `ChatAnswerActions`)
+- [x] Answer actions, muted, with the answer's time as a clock's tooltip at the end of the row (decided: AIKit `AnswerActions` `timestamp`, no inline time), show on hover or keyboard focus on every answer and stay visible on touch screens (`ChatAnswerFrame`, `ChatAnswerActions`)
 - [x] Suggested actions are quiet full-width rows under the latest answer only (`ChatSuggestions`)
 - [x] How I got this and Assumptions open as light panels with a hairline instead of filled cards
 - [x] The composer is the Composer pill: the new-look AIKit input override in `look-next.css` skips `.composer-shell > form`, so the beam follows its corners

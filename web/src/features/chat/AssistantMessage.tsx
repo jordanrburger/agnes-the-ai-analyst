@@ -107,7 +107,8 @@ export const AssistantMessage = ({
       <MessageBubble
         variant="assistant"
         createdAt={message.createdAt}
-        collapseAfterPx={live ? undefined : COLLAPSE_AFTER_PX}
+        collapseAfterPx={live ? Number.POSITIVE_INFINITY : COLLAPSE_AFTER_PX}
+        footer={live ? undefined : <AnswerProvenance message={message} citations={citations} />}
         actions={
           live || failed || message.id.startsWith('local-') ? undefined : (
             <AnswerFooter
@@ -162,7 +163,6 @@ export const AssistantMessage = ({
             })}
           {fileChips && chipFiles.length > 0 && <FileChips files={chipFiles} context={fileChips} />}
           {!live && <DataAppNotes parts={message.parts} paneErrored={paneErrored} />}
-          {!live && <AnswerProvenance message={message} citations={citations} />}
           {decisionHandlers.memory &&
             !live &&
             notesOf(message).map((note) => (

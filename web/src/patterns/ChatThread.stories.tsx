@@ -109,7 +109,7 @@ export const Suggestions: Story = {
       }
     >
       <p>Revenue last month was 4.2M CZK, up 8% on the month before.</p>
-      <ChatAnswerActions time="Today 9:28 PM">
+      <ChatAnswerActions>
         <Button variant="invisible" size="small">
           <Copy aria-hidden />
           Copy

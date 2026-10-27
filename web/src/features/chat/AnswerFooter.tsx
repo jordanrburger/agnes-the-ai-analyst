@@ -1,7 +1,7 @@
 import { AnswerActions, type AnswerVote } from '@keboola/design'
 import { FilePlus, Pin, Zap } from '@keboola/design/icons'
 import { useState } from 'react'
-import { ChatAnswerActions, Timestamp } from '../../patterns'
+import { ChatAnswerActions, formatExact } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { apiErrorCode } from '../../api/errorMessages'
 import { handAnswerToArtifact, handQuestionToAgentBuilder } from './answerHandoff'
@@ -62,9 +62,12 @@ export const AnswerFooter = ({
     })
   }
   return (
-    <ChatAnswerActions time={createdAt ? <Timestamp value={createdAt} /> : undefined}>
+    <ChatAnswerActions>
       <AnswerActions
         copyText={copyText}
+        groupDivider
+        timestamp={createdAt ? formatExact(createdAt) : undefined}
+        voteStyle="quiet"
         extraActions={[
           ...(pinToHome
             ? [

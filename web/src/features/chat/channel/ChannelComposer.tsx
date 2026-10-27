@@ -61,6 +61,7 @@ export const ChannelComposer = ({
   return (
     <div className="tw:flex tw:flex-col tw:gap-1">
       <PromptInput
+        sendIcon="arrow-up"
         value={value}
         onValueChange={setValue}
         onSend={(text) => {
