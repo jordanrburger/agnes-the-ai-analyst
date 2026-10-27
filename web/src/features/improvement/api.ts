@@ -28,6 +28,7 @@ import type {
   StatementEdit,
   StatementEditBody,
   ShareTarget,
+  ReachPreview,
   UsageResponse,
 } from './types'
 
@@ -110,6 +111,12 @@ export function improvementApi(api: ApiClient) {
         api.POST('/api/memory/items/{item_id}/retire', {
           params: { path: { item_id: id } },
           body: note ? { note } : {},
+        }),
+      ),
+    reach: (scope: string, domainIds: readonly string[]): Promise<ReachPreview> =>
+      unwrap(
+        api.GET('/api/memory/reach', {
+          params: { query: { scope, domain_id: [...domainIds] } },
         }),
       ),
     domains: async (): Promise<Domain[]> => (await unwrap(api.GET('/api/memory/domains'))).domains,

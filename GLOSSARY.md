@@ -522,7 +522,7 @@ The mark on a Memory Signal or Improvement Proposal whose knowledge an external 
 _Avoid_: Pre-approved
 
 **Memory Item**:
-One statement Agnes keeps between conversations, with a Memory Scope and immutable revisions. In an organizational scope it is approved knowledge — a definition, a source of truth, a business rule — with domains, approved through an Improvement Proposal; in a person's or an agent's scope it is a Memory Note, and its owner approves it. A person can dismiss an organizational item they receive; it then stops reaching them, and only them.
+One statement Agnes keeps between conversations, with a Memory Scope and immutable revisions. In an organizational scope it is approved knowledge — a definition, a source of truth, a business rule — with domains, approved through an Improvement Proposal; in a person's or an agent's scope it is a Memory Note, and its owner approves it. A person can dismiss an organizational item they receive; it then stops reaching them, and only them. A retired item keeps a record of who retired it, the proposal that did, if any, and why.
 _Avoid_: Knowledge item (the removed legacy store), memory (alone), fact
 
 **Disputed Memory Item**:
@@ -530,7 +530,7 @@ An organizational Memory Item that an open Improvement Proposal says was never t
 _Avoid_: Contested, conflicted, Attribute Conflict (a different thing in the fact graph)
 
 **Memory Scope**:
-Who a memory item is kept for and delivered to: everyone, one group, one person, an agent for everyone who runs it, or an agent for one person who runs it. A group is named by its id, so renaming the group changes nothing. Domains are a separate axis: a scope says who, a domain says about what. The admin pages show the result of both as **Reaches** (Everyone, the groups, or Admins only), next to the item's **Domain**.
+Who a memory item is kept for and delivered to: everyone, one group, one person, an agent for everyone who runs it, or an agent for one person who runs it. A group is named by its id, so renaming the group changes nothing. Domains are a separate axis: a scope says who, a domain says about what. The admin pages show the result of both as **Reaches** (Everyone, the groups, or Admins only), next to the item's **Domain**. In the approve dialog the organization-wide scope reads **No extra limit**, because the item's domains still limit who it reaches; **Reaches** there shows the result before approval.
 _Avoid_: Audience (the field's old name), visibility, share
 
 **Improvement Proposal**:

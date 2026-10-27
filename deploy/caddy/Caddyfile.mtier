@@ -62,6 +62,12 @@
 	handle_errors 502 503 504 {
 		header Retry-After 15
 		header X-Agnes-Maintenance upgrading
+		@otlp_down path /api/otlp/*
+		handle @otlp_down {
+			header Retry-After 1
+			header -X-Agnes-Maintenance
+			respond 503
+		}
 		@maintenance_html header Accept *text/html*
 		handle @maintenance_html {
 			header Content-Type "text/html; charset=utf-8"

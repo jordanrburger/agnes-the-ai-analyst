@@ -5385,6 +5385,7 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/workflows/{artifact_id}/test-runs — `POST {from_step?, seed_run_id?, idempotency_key?}` starts a test run: reads run live, writes are simulated with labelled receipts. `from_step` with `seed_run_id` starts at that step with the earlier steps' saved outputs (same version, `409 seed_version_mismatch` otherwise). Only the owner. CLI `agnes workflow test-run`, MCP `workflow_test_run`.
 - /api/workflow-runs/{run_id} — `GET` one run for an Editor or the person who started it: `{run, runs, steps, invocations, paths}` with every attempt and receipt, the nested runs and the paths exercised, not exercised, simulated and seeded. Stays available when the switch is turned off. CLI `agnes workflow run-show`, MCP `workflow_run_show`.
 - /api/workflow-runs/{run_id}/cancel — `POST` stops the run and every run nested in it; an attempt in flight becomes outcome-unknown and is never retried. Idempotent; stays available when the switch is turned off. CLI `agnes workflow cancel`, MCP `workflow_cancel_run`.
+- /api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile — `POST {outcome: accepted|not_sent, note?}` settles an action whose outcome is unknown (invocation state `outcome_unknown`; `GET /api/workflow-runs/{run_id}` marks the ones you may settle with `can_reconcile`). Only the workflow's owner, an active deputy or the person whose connection made the send; a person's session or own PAT, never an agent or chat credential (`403`). Returns `{run_id, invocation_id, state, receipt_state, already_decided}` and wakes the run, which then carries on exactly as after any reconciliation. The same answer sent again returns `200` with `already_decided: true`; the opposite answer is `409 already_decided_differently`; an action that is not waiting is `409 not_unknown`. A stranger gets `404`, an Editor who is not allowed `403 not_allowed`. A deputy's answer is recorded and the owner notified. `not_sent` is final for that action: the step fails with "a person marked it as not sent" and the run never resends it (a later run may). `run_id` may be the root run or the run the action belongs to. Someone who may settle an action but is not an Editor gets `GET /api/workflow-runs/{run_id}` with `reduced: true` and only those actions (contract, digests, state, receipts). Stays available when the switch is turned off. CLI `agnes workflow reconcile`, MCP `workflow_reconcile`.
 - /api/workflows/{artifact_id}/versions — `POST {definition?, yaml?, base_version, note?}` saves a new version (Editor; `403 insufficient_level` otherwise). `409 base_not_head` when a newer version exists, `422 invalid_definition` for a definition with problems; a trashed artifact is refused. Saving never activates a version. CLI `agnes workflow update`, MCP `workflow_update`.
 - /api/workflow-approvals — `GET` the workflow actions waiting for the caller: `{data: [{id, artifact_id, run_id, step, contract, stage, policy, owner_routed, payload_hash, evidence_digest, policy_digest, expires_at, created_at, content}]}` (`?limit=`, 1 to 200; `?artifact_id=` keeps one workflow's, applied before the limit). The caller is the named approver, or the owner or an active deputy for an owner-routed approval. `content` (destination, payload, evidence digests) is untrusted text and is null when it cannot be verified against `payload_hash`. Behind the `agent_workflows` switch. CLI `agnes workflow approvals`, MCP `workflow_approvals`.
 - /api/workflow-approvals/{approval_id}/decision — `POST {decision: approve|reject, payload_hash, reason?}` decides one approval. Interactive web session only (a PAT, agent or chat credential gets `403`); `409` when the approval is closed, expired or the `payload_hash` no longer matches what was reviewed; `403 not_eligible` for anyone but the named approver, the owner or an active deputy. A deputy's answer is recorded and the owner notified. No CLI or MCP equivalent by design.
@@ -8916,6 +8917,7 @@ surface; the page is `/settings/notifications`.
 - /api/memory/open-questions/{question_id}
 - /api/memory/open-questions/{question_id}/answer
 - /api/memory/open-questions/{question_id}/dismissal
+- /api/memory/reach
 - /api/memory/open-questions/{question_id}/domain
 - /api/memory/open-questions/{question_id}/split
 - /api/memory/overview
@@ -9219,6 +9221,24 @@ the person who retired it. A retired
 item answers `409 target_not_active` on a second retire (which still closes a retire proposal left open), and an unknown one
 `404 item_not_found`. Every one of these routes is
 Postgres-only: the typed `501` on the DuckDB app-state backend.
+
+While the `memory_decision_effects` switch is on, decisions state their effect
+and leave a record. Every memory proposal (list and detail) carries `effects`:
+`{retires: [{id, title, active}], reason, result: {item_id, revision}, moved_to_memory, moved_to}`
+(`retires` names the items an approval retires, with `id` and `title` null for an
+item in a domain the reader cannot see; `reason` is a retire proposal's reason;
+`result` is the item and revision an applied proposal produced; `moved_to_memory`
+marks a semantic-layer finding an admin moved to memory, and `moved_to` names the
+memory proposal for an admin). A retired item's detail carries `retirement`,
+`{retired_by_name, note, proposal_id}`: who retired it, the retire note or the
+retire proposal's reason, and the proposal whose approval retired it when the
+reader may open it. `GET /api/memory/reach` (`scope`, default `all`, and
+repeated `domain_id`; admins, or a curator of every domain asked about) answers
+`{shared_with, reaches_almost_no_one}` for a scope and domains before they are
+approved, the same `shared_with` proposals and items carry;
+`reaches_almost_no_one` is true when the scope's group cannot read the domains.
+It answers `404` while the switch is off, when `effects` and `retirement` are
+`null`. The retire `note` is kept on the item either way.
 
 Source gaps found in conversations are kept apart from it as
 `target_kind=source_gap`: the improvement agent writes every proposal it draws
@@ -10423,7 +10443,12 @@ Spoken calls to an agent from the browser or by phone (design
 default behind the `voice_calls` switch; needs `agent_profiles` and the
 Postgres app-state backend (`501 requires_postgres_backend` on DuckDB). With
 the switch on but no Gemini key in the vault (or, for phone calls, no Twilio
-credentials), calls are refused with `503 voice_not_configured`. A call and
+credentials), calls are refused with `503 voice_not_configured`. With the
+switch off, `GET`/`PUT /api/v1/agents/{agent_id}/voice-settings`,
+and `GET /api/v1/agents/{agent_id}/instruction-artifact` answer
+`404 {"kind": "voice_calls_disabled"}` and no Agent Extension is allocated. A
+call already in progress when the switch goes off keeps running, and
+`GET /api/v1/voice/calls/current` still returns it to the caller. A call and
 its transcript are private to the caller; after it ends the caller gets a chat
 session with the transcript (its id, a UUID derived from the call id, is the
 call's `chat_session_id`) and, from the `voice-call-post`

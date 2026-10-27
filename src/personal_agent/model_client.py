@@ -6,7 +6,7 @@ from typing import Any
 
 from src.llm_client_select import messages_client
 
-__all__ = ["call_messages", "input_bound", "messages_client"]
+__all__ = ["call_messages", "input_bound", "messages_client", "runtime_spec"]
 
 log = logging.getLogger(__name__)
 
@@ -63,3 +63,18 @@ def input_bound(
     except Exception:
         log.warning("personal agent: token count unavailable, bounding by characters", exc_info=True)
     return len(json.dumps({"system": system, "messages": messages, "tools": tools}, default=str))
+
+
+def runtime_spec(model: str) -> Any:
+    from connectors.llm.factory import runtime_model_spec
+    from connectors.llm.runtime import ModelSpec
+    from src.llm_client_select import instance_credentials
+
+    if not model.strip().lower().startswith("claude"):
+        return runtime_model_spec(model)
+    credentials = instance_credentials()
+    if credentials.vertex is not None:
+        return ModelSpec("vertex", model, vertex=credentials.vertex)
+    if credentials.auth_token:
+        return ModelSpec("anthropic", model, auth_token=credentials.auth_token)
+    return ModelSpec("anthropic", model, api_key=credentials.api_key)

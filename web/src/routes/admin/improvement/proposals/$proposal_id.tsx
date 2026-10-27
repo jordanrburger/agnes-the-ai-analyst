@@ -4,7 +4,8 @@ import { useMemo, useState } from 'react'
 import { toast } from '../../../../patterns/toast'
 import { DetailPage, StateView } from '../../../../patterns'
 import { improvementApi } from '../../../../features/improvement/api'
-import { DecisionDialog } from '../../../../features/improvement/DecisionDialog'
+import { ApproveProposalDialog } from '../../../../features/improvement/ApproveProposalDialog'
+import { approvedText } from '../../../../features/improvement/effects'
 import { EditStatementDialog } from '../../../../features/improvement/EditStatementDialog'
 import { MergeDialog } from '../../../../features/improvement/MergeDialog'
 import { allWaiting, mergeMessage, mergeTargets } from '../../../../features/improvement/merge'
@@ -72,8 +73,13 @@ export const Route = createFileRoute('/admin/improvement/proposals/$proposal_id'
 
 type Dialog = 'approve' | 'reject' | 'edit' | 'retarget' | 'promote' | 'merge' | null
 
-const decisionMessage = (decision: Decision, gap: boolean): string => {
-  if (decision.proposal.status === 'applied') return 'Approved and applied.'
+const decisionMessage = (
+  decision: Decision,
+  before: Proposal | undefined,
+  body: DecisionBody,
+  gap: boolean,
+): string => {
+  if (decision.proposal.status === 'applied') return approvedText(before ?? decision.proposal, body)
   return gap ? 'Dismissed.' : 'Rejected.'
 }
 
@@ -161,13 +167,13 @@ function ProposalRoute() {
     mutationFn: async (body: DecisionBody) => {
       const decision = await client.decide(proposal_id, body)
       const next = await nextInFilter(decision.proposal).catch(() => null)
-      return { decision, next }
+      return { decision, next, body }
     },
-    onSuccess: ({ decision, next }) => {
+    onSuccess: ({ decision, next, body }) => {
       setDialog(null)
       const item = decision.item
       toast(
-        decisionMessage(decision, gap),
+        decisionMessage(decision, proposal.data, body, gap),
         'success',
         item
           ? {
@@ -288,13 +294,14 @@ function ProposalRoute() {
       {proposal.data && (
         <>
           {dialog === 'approve' && (
-            <DecisionDialog
+            <ApproveProposalDialog
               open
               proposal={proposal.data}
               domains={domains.data ?? []}
               audiences={audiences.data ?? []}
               busy={decide.isPending}
               asNewItem={approvalAddsNewItem(proposal.data, current.data ?? null)}
+              reach={client.reach}
               onCancel={() => setDialog(null)}
               onApprove={(body) => decide.mutate(body)}
             />

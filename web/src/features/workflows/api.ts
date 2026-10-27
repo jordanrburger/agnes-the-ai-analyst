@@ -15,6 +15,8 @@ import type {
   WorkflowRunCancel,
   WorkflowRunDetail,
   WorkflowReadiness,
+  WorkflowReconcile,
+  WorkflowReconcileOutcome,
   WorkflowShow,
 } from './types'
 
@@ -150,6 +152,17 @@ export function workflowsApi(api: ApiClient) {
     cancelRun: (runId: string): Promise<WorkflowRunCancel> =>
       unwrap(
         api.POST('/api/workflow-runs/{run_id}/cancel', { params: { path: { run_id: runId } } }),
+      ),
+    reconcileInvocation: (
+      runId: string,
+      invocationId: string,
+      outcome: WorkflowReconcileOutcome,
+    ): Promise<WorkflowReconcile> =>
+      unwrap(
+        api.POST('/api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile', {
+          params: { path: { run_id: runId, invocation_id: invocationId } },
+          body: { outcome },
+        }),
       ),
     startTestRun: (
       id: string,

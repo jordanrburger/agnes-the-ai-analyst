@@ -1006,10 +1006,11 @@ missing or does not match. A feature-branch image, a local `docker build` and an
   them (cached under `.build/cli-runtime-cache`), refuses an archive whose
   digest differs and extracts only after the check.
 - The dependencies are `uv export --locked --no-default-groups --no-emit-project`
-  from `uv.lock`, with hashes. The app edition leaves out six packages the
+  from `uv.lock`, with hashes. The app edition leaves out seven packages the
   app's commands never use, declared once in `build-cli-runtime.sh`
   (`excluded_distributions`: `duckdb`, `pyarrow`, `numpy`, `pillow`,
-  `anthropic`, `openai`); each is passed as `--prune <package>`, so uv also
+  `anthropic`, `openai`, `pydantic-ai-slim`); each is passed as
+  `--prune <package>`, so uv also
   drops the packages only they needed. The `uv` version is pinned by
   `uv_version` in the pin file (the script refuses another) and by the
   `setup-uv` step of both macOS workflows. The requirements are installed per
