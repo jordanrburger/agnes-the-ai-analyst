@@ -30,6 +30,7 @@ ATTEMPT_ERROR = "error"
 ATTEMPT_FINISHED_STATUSES = frozenset({"passed", "failed", "error"})
 LEASE_LOST = {"reason": "lease_lost"}
 REMATERIALISED_MISMATCH = "rematerialised_mismatch"
+SANDBOX_FULL = "sandbox_full"
 
 
 def _new_id(prefix: str) -> str:
