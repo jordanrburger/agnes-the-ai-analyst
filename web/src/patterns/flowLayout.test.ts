@@ -189,6 +189,15 @@ describe('orthogonal and labelOnPath', () => {
       ]),
     ).toEqual({ x: 50, y: 10 })
   })
+
+  it('keeps the label of a long straight line near its start, clear of what lies further down', () => {
+    expect(
+      labelOnPath([
+        { x: 5, y: 0 },
+        { x: 5, y: 200 },
+      ]),
+    ).toEqual({ x: 5, y: 28 })
+  })
 })
 
 describe('narrowZoom', () => {

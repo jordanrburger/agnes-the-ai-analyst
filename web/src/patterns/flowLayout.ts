@@ -285,16 +285,32 @@ export function orthogonal(points: readonly Point[], vertical: boolean): Point[]
   return out
 }
 
+interface Segment {
+  a: Point
+  b: Point
+  length: number
+}
+
+const longest = (segments: readonly Segment[]): Segment | undefined =>
+  segments.reduce<Segment | undefined>(
+    (top, s) => (!top || s.length > top.length ? s : top),
+    undefined,
+  )
+
 export function labelOnPath(points: readonly Point[]): Point {
-  let best: { a: Point; b: Point; length: number } | null = null
+  const segments: Segment[] = []
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1] as Point
     const b = points[i] as Point
-    const length = Math.abs(b.x - a.x) + Math.abs(b.y - a.y)
-    if (!best || length > best.length) best = { a, b, length }
+    segments.push({ a, b, length: Math.abs(b.x - a.x) + Math.abs(b.y - a.y) })
   }
-  if (!best) return points[0] as Point
-  return { x: (best.a.x + best.b.x) / 2, y: (best.a.y + best.b.y) / 2 }
+  const chosen =
+    longest(segments.filter((s) => s.a.y === s.b.y && s.length >= 40)) ?? longest(segments)
+  if (!chosen) return points[0] as Point
+  if (chosen.a.x === chosen.b.x && chosen.length > 56) {
+    return { x: chosen.a.x, y: chosen.a.y + Math.sign(chosen.b.y - chosen.a.y) * 28 }
+  }
+  return { x: (chosen.a.x + chosen.b.x) / 2, y: (chosen.a.y + chosen.b.y) / 2 }
 }
 
 export const MIN_NARROW_ZOOM = 0.85

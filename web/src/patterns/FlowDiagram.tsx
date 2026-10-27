@@ -343,10 +343,11 @@ function Canvas({
   const overflowing = narrow && layout.width * zoom > width - 12
   useEffect(() => {
     if (narrow) {
-      const x = Math.max(12, (width - layout.width * zoom) / 2)
+      const left = Math.min(...layout.nodes.filter((n) => !n.parent).map((n) => n.x))
+      const x = overflowing ? 12 - left * zoom : Math.max(12, (width - layout.width * zoom) / 2)
       void setViewport({ x, y: 24, zoom }, { duration: 0 })
     } else void fitView({ padding: 0.1, maxZoom: 1, duration: 0 })
-  }, [fitView, setViewport, layout, height, narrow, width, zoom])
+  }, [fitView, setViewport, layout, height, narrow, width, zoom, overflowing])
   return (
     <ReactFlow
       nodes={flow.nodes}
