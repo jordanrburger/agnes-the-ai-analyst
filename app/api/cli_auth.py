@@ -390,13 +390,12 @@ async def rescope_surface(
     expires_at = now + timedelta(days=_PAT_TTL_DAYS)
     if isinstance(caller.get("exp"), int):
         expires_at = min(expires_at, datetime.fromtimestamp(caller["exp"], UTC))
-    expires_delta = expires_at - now
     jwt_token = create_access_token(
         user_id=user["id"],
         email=user.get("email", ""),
         token_id=token_id,
         typ="pat",
-        expires_delta=expires_delta,
+        expires_at=expires_at,
         extra_claims={"scope": "cli-login", **lineage},
     )
     access_token_repo().create(

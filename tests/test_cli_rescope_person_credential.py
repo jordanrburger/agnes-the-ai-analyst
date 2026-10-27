@@ -144,3 +144,28 @@ def test_a_rescope_chain_stops_growing(admin_client):
 
     assert statuses == [200] * (_MAX_RESCOPE_ANCESTORS + 1) + [409]
     assert client.get("/api/me", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+
+
+def test_artifact_credentials_minted_with_a_rescoped_token_end_with_the_first_pat(admin_client):
+    from starlette.requests import Request
+
+    from app.artifacts.reader_auth import _binding_holds, _pat_user, origin_credential, origin_credential_live
+    from app.auth.jwt import verify_token
+
+    client, admin = admin_client
+    client.cookies.clear()
+    first = _mint_pat(admin, "cli-login")
+    resp = client.post("/cli/auth/rescope-surface", json={}, headers={"Authorization": f"Bearer {first}"})
+    assert resp.status_code == 200, resp.text
+    request = Request(
+        {"type": "http", "headers": [(b"authorization", f"Bearer {resp.json()['token']}".encode())], "path": "/"}
+    )
+    origin = origin_credential(request)
+    _user, binding = _pat_user(request)
+    assert origin_credential_live(origin, admin)
+    assert _binding_holds({"bnd": binding}, admin["id"])
+
+    _end(verify_token(first)["jti"], "revoke")
+
+    assert not origin_credential_live(origin, admin)
+    assert not _binding_holds({"bnd": binding}, admin["id"])

@@ -7,7 +7,8 @@
   The telemetry token `agnes telemetry enable` mints (`POST
   /auth/tokens/telemetry`) stops working when any token in that chain is
   revoked or deleted. Data-app git credentials, preview tokens, data-app viewer
-  tokens and file links minted from such a token follow the whole chain too. A
+  tokens, file links, artifact data tokens and artifact reader sessions minted
+  from such a token follow the whole chain too. A
   telemetry token still outlives the expiry of the tokens it came from, and one
   minted from a browser session is not bound to it. Tokens minted before this release are not bound:
   after revoking a leaked token, revoke its `agnes init --as-admin` and

@@ -521,7 +521,7 @@ def origin_credential(request: Request) -> dict | None:
     """The main-origin credential ``request`` authenticated with, as the
     binding a handoff or embed code (and the reader session it produces)
     carries: ``{"k": "session", "iat", "exp"}`` for a session JWT,
-    ``{"k": "pat", "jti"}`` for a PAT, ``{"k": "dev"}`` on a
+    ``{"k": "pat", "jti", "anc"}`` for a PAT, ``{"k": "dev"}`` on a
     ``LOCAL_DEV_MODE`` stack, where no credential exists at all.
 
     Same precedence as ``app.auth.dependencies.get_current_user``: the
@@ -547,7 +547,10 @@ def origin_credential(request: Request) -> dict | None:
     payload = verify_token(token) or {}
     typ = payload.get("typ")
     if typ == "pat" and payload.get("jti"):
-        return {"k": "pat", "jti": str(payload["jti"])}
+        ancestry = _pat_ancestry_field(payload)
+        if ancestry is None:
+            return None
+        return {"k": "pat", "jti": str(payload["jti"]), **ancestry}
     if typ in (None, "session") and payload.get("iat"):
         try:
             return {"k": "session", "iat": int(payload["iat"]), "exp": int(payload.get("exp") or 0)}
@@ -597,17 +600,35 @@ def code_binding_user(binding: Any, user_id: str) -> dict | None:
     return live_session_user(str(user_id), admin, issued_ms, origin=binding["origin"])
 
 
-def _pat_live(jti: str, subject: str) -> bool:
-    """The PAT ``jti`` still exists for ``subject``, unrevoked and unexpired."""
-    from app.auth.pat_resolver import pat_is_expired
+_PAT_ANCESTRY_KEY = "anc"
+
+
+def _pat_ancestry_field(payload: dict) -> dict | None:
+    from app.auth.pat_resolver import token_ancestry
+
+    ancestry = token_ancestry(payload)
+    if ancestry is None:
+        return None
+    return {_PAT_ANCESTRY_KEY: list(ancestry)} if ancestry else {}
+
+
+def _pat_live(jti: str, subject: str, ancestry: Any = None) -> bool:
+    """The PAT ``jti`` still exists for ``subject``, unrevoked and unexpired,
+    and so does every token it was minted from (``ancestry``)."""
+    from app.auth.pat_resolver import lineage_refusal, pat_is_expired
     from src.repositories import access_token_repo
 
-    record = access_token_repo().get_by_id(jti) if jti else None
+    ancestry = [] if ancestry is None else ancestry
+    if not isinstance(ancestry, list) or not all(isinstance(token_id, str) and token_id for token_id in ancestry):
+        return False
+    tokens = access_token_repo()
+    record = tokens.get_by_id(jti) if jti else None
     return (
         record is not None
         and str(record.get("user_id") or "") == str(subject)
         and record.get("revoked_at") is None
         and not pat_is_expired(record)
+        and lineage_refusal(tokens, ancestry) is None
     )
 
 
@@ -637,7 +658,7 @@ def origin_credential_live(origin: dict, owner: Any) -> bool:
             return False
         return not session_revoked(owner, iat)
     if kind == "pat":
-        return _pat_live(str(origin.get("jti") or ""), str(owner.get("id") or ""))
+        return _pat_live(str(origin.get("jti") or ""), str(owner.get("id") or ""), origin.get(_PAT_ANCESTRY_KEY))
     if kind == "dev":
         from app.auth.dependencies import is_local_dev_mode
 
@@ -733,8 +754,8 @@ def _viewer_user(request: Request, host: str) -> Any:
     return live_session_user(session.user_id, _session_admin(session), session.issued_ms, origin=session.origin)
 
 
-def _pat_user(request: Request) -> tuple[Any, str | None]:
-    """``(user, jti)`` an ``Authorization: Bearer`` PAT resolves to, or ``(None, None)``.
+def _pat_user(request: Request) -> tuple[Any, dict | None]:
+    """``(user, binding)`` an ``Authorization: Bearer`` PAT resolves to, or ``(None, None)``.
 
     A ``typ="pat"`` token only — see the module docstring. Everything else
     that the shared signing key can produce is refused before the resolver
@@ -755,7 +776,10 @@ def _pat_user(request: Request) -> tuple[Any, str | None]:
     user, _reason = resolve_token_to_user(None, token, request)
     if user is None or not isinstance(user, dict) or not account_usable(user):
         return None, None
-    return user, str(payload["jti"])
+    ancestry = _pat_ancestry_field(payload)
+    if ancestry is None:
+        return None, None
+    return user, {"sb": "pat", "pjti": str(payload["jti"]), **ancestry}
 
 
 def _credentials(request: Request, artifact: dict) -> _Credentials:
@@ -777,9 +801,7 @@ def _credentials(request: Request, artifact: dict) -> _Credentials:
             if session.origin is not None:
                 binding["org"] = dict(session.origin)
     else:
-        user, jti = _pat_user(request)
-        if user is not None:
-            binding = {"sb": "pat", "pjti": jti}
+        user, binding = _pat_user(request)
     if user is not None:
         level = reader_level(user, artifact)
         if level is None:
@@ -1294,7 +1316,7 @@ def _binding_holds(claims: dict, subject: str) -> bool:
         admin = str(binding.get("sadm") or "") or None
         return live_session_user(subject, admin, issued_ms, origin=origin) is not None
     if kind == "pat":
-        return _pat_live(str(binding.get("pjti") or ""), subject)
+        return _pat_live(str(binding.get("pjti") or ""), subject, binding.get(_PAT_ANCESTRY_KEY))
     if kind == "code":
         try:
             issued_ms = int(binding.get("cms") or 0)
