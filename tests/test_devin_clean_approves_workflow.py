@@ -49,7 +49,12 @@ case "$all" in
   *actions/runs/*/attempts/*/jobs*) cat "$FAKE_DIR/proof_jobs.json" | emit ;;
   *actions/runs/*/attempts/*) cat "$FAKE_DIR/proof_attempt.json" | emit ;;
   *actions/runs/*) cat "$FAKE_DIR/proof_run.json" | emit ;;
-  *actions/jobs/*/logs*) cat "$FAKE_DIR/proof_logs.txt" ;;
+  *actions/jobs/*/logs*)
+    if [[ "$all" != *"--allow-escape-sequences"* ]] && LC_ALL=C grep -q $'\033' "$FAKE_DIR/proof_logs.txt"; then
+      echo 'the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway' >&2
+      exit 1
+    fi
+    cat "$FAKE_DIR/proof_logs.txt" ;;
   *contents/.github/workflows/devin-clean-approves.yml*)
     if [[ "$all" == *"ref=cccccccccccccccccccccccccccccccccccccccc"* ]]; then
       echo '{"sha":"ffffffffffffffffffffffffffffffffffffffff"}' | emit
@@ -656,6 +661,7 @@ def runtime_prior_approval(verdict: dict) -> tuple[dict, dict]:
     "proof_change",
     [
         "valid",
+        "ansi-log",
         "running-attempt",
         "new-verdict",
         "edited-verdict",
@@ -670,7 +676,9 @@ def runtime_prior_approval(verdict: dict) -> tuple[dict, dict]:
 def test_runtime_reuses_only_a_current_verifiable_receipt(tmp_path: Path, proof_change: str) -> None:
     verdict = devin_review(VERDICT_ID, CLEAN, HEAD)
     previous, proof = runtime_prior_approval(verdict)
-    if proof_change == "running-attempt":
+    if proof_change == "ansi-log":
+        proof["logs"] = "2026-10-27T05:59:59Z \x1b[36;1mworkflow source\x1b[0m\n" + proof["logs"]
+    elif proof_change == "running-attempt":
         proof["run"] = {**proof["run"], "status": "in_progress", "conclusion": None}
     elif proof_change == "new-verdict":
         verdict = devin_review(VERDICT_ID + 1, CLEAN, HEAD)
@@ -689,7 +697,9 @@ def test_runtime_reuses_only_a_current_verifiable_receipt(tmp_path: Path, proof_
     elif proof_change == "wrong-source":
         proof["source"] = {"sha": "e" * 40}
     actions = run_runtime_bridge(tmp_path, reviews=[verdict, previous], threads=[], approval_proof=proof)
-    assert actions == ([] if proof_change in {"valid", "running-attempt"} else ["DISMISS", "777", "APPROVE", "7"])
+    assert actions == (
+        [] if proof_change in {"valid", "ansi-log", "running-attempt"} else ["DISMISS", "777", "APPROVE", "7"]
+    )
 
 
 @pytest.mark.parametrize("switch_at", [2, 3])
