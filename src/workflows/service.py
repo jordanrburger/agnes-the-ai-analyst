@@ -328,7 +328,10 @@ def list_workflows(user: Any, limit: int = 200) -> list[dict[str, Any]]:
             break
         for row in rows:
             artifact = artifacts_repo().get(row["artifact_id"])
-            if artifact is None or (effective_level(user, artifact) is None and row["artifact_id"] not in deputy_of):
+            if artifact is None or (
+                effective_level(user, artifact) is None
+                and (row["artifact_id"] not in deputy_of or artifact.get("status") == "trashed")
+            ):
                 continue
             out.append(
                 {

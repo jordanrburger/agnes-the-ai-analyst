@@ -105,6 +105,10 @@ describe('Workflow detail', () => {
           lent = true
           return json(own, 201)
         },
+        [`DELETE /api/workflows/${WF_ID}/consents/${own.id}`]: () => {
+          lent = false
+          return new Response(null, { status: 204 })
+        },
       },
       { id: LENDER_ID, email: 'lender@example.com' },
     )
@@ -123,6 +127,10 @@ describe('Workflow detail', () => {
       await screen.findByRole('button', { name: /Withdraw the consent of You/ }),
     ).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Lend it…' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Withdraw the consent of You/ }))
+    const confirm = await screen.findByRole('dialog')
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Withdraw' }))
+    expect(await screen.findByRole('button', { name: 'Lend it…' })).toBeInTheDocument()
   })
 
   it('offers activation again when the authority changed under the active version', async () => {

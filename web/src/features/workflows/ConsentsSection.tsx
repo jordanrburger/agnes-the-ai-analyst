@@ -43,7 +43,6 @@ export function ConsentsSection({
   })
   const [lending, setLending] = useState<ConsentRequest | null>(null)
   const [withdrawing, setWithdrawing] = useState<WorkflowConsent | null>(null)
-  const [lent, setLent] = useState<string[]>([])
   const [problem, setProblem] = useState<string | undefined>()
 
   const refresh = () =>
@@ -55,8 +54,7 @@ export function ConsentsSection({
   const grant = useMutation({
     mutationFn: (request: ConsentRequest) =>
       client.grantConsent(id, { connection: request.connection, operations: request.operations }),
-    onSuccess: (_row, request) => {
-      setLent((current) => [...current, request.connection])
+    onSuccess: () => {
       setLending(null)
       setProblem(undefined)
       toast.success('Lent. The owner has to activate the workflow again.')
@@ -80,7 +78,6 @@ export function ConsentsSection({
     () =>
       consentRequestsFor(show.version?.definition as Definition | undefined, viewer).filter(
         (request) =>
-          !lent.some((connection) => sameConnection(connection, request.connection)) &&
           !rows.some(
             (row) =>
               row.person_user_id === viewer.id &&
@@ -88,7 +85,7 @@ export function ConsentsSection({
               sameConnection(row.connection_ref, request.connection),
           ),
       ),
-    [show.version, viewer, rows, lent],
+    [show.version, viewer, rows],
   )
 
   const columns: Column<WorkflowConsent>[] = [

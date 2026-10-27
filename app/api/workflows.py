@@ -40,11 +40,14 @@ def _read_or_deputy(request: Request, user: Any = Depends(get_current_user)):
         return user, artifact, level
     if (
         artifact is not None
+        and artifact.get("status") != "trashed"
         and not isinstance(user, PRINCIPAL_TYPES)
         and workflow_authority_repo().is_active_deputy(artifact_id, human_id(user), datetime.now(UTC))
     ):
         return user, artifact, None
     raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+
+
 _require_manage = require_artifact_level("manage")
 
 

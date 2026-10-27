@@ -1348,6 +1348,11 @@ def test_a_deputy_sees_the_workflow_reduced_and_a_lender_only_their_own_consent(
     assert seen["deputy_view"] is True and seen["version"] is None and seen["versions"] == []
     assert c.get(path, headers=api.tokens[STRANGER]).status_code == 404
 
+    assert c.delete(f"/api/artifacts/{aid}", headers=owner).status_code in (200, 204)
+    assert c.get(path, headers=deputy).status_code == 404
+    assert c.get("/api/workflows", headers=deputy).json()["data"] == []
+    assert c.post(f"/api/artifacts/{aid}/restore", headers=owner).status_code == 200
+
     c.patch(f"/api/artifacts/{aid}", json={"instance_audience": "everyone"}, headers=owner)
     _grant(aid)
     mine = c.get(f"{path}/consents", headers=api.tokens[LENDER])

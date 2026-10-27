@@ -789,6 +789,8 @@ def _workflow_readable(artifact_id: str, user: dict[str, Any]) -> bool:
         return False
     if effective_level(user, artifact) is not None:
         return True
+    if artifact.get("status") == "trashed":
+        return False
     return workflow_authority_repo().is_active_deputy(artifact_id, str(user["id"]), datetime.now(UTC))
 
 
