@@ -3447,6 +3447,12 @@ CATALOG: dict[str, AuditEvent] = {
         "The browser reported whether the person accepted or rejected an editor assistant proposal "
         "(measurement only; the first outcome of a turn wins).",
     ),
+    "artifact.working_copy.assist_chat_clear": AuditEvent(
+        "artifact.working_copy.assist_chat_clear",
+        "mutation",
+        "The person erased the editor assistant conversation saved with their working copy to start a new one "
+        "(the conversation is also cleared when the draft is published, which the publish row covers).",
+    ),
     "artifact.working_copy.preview_code": AuditEvent(
         "artifact.working_copy.preview_code",
         "auth",

@@ -558,7 +558,7 @@ How Agnes learns from use: conversations yield memory signals, the improvement a
 _Avoid_: Learning pipeline, memory pipeline, feedback loop (alone)
 
 **Waiting Count**:
-How many improvement proposals wait for a decision on Review: the open memory proposals plus the open semantic-layer edits, which Review shows with the action *Edit*. The Review tab, the admin Overview, the Memory review Inbox item and the Improvement badge show this one number; the badge adds open questions and source gaps, and its label names each part. Review's filters and the counts beside them cover every proposal, not the page loaded so far, and a proposal with no domain is filtered as *No domain*.
+How many improvement proposals wait for a decision on Review: the open memory proposals plus the open semantic-layer edits, which Review shows with the action *Edit*. The Review tab, the admin Overview, the *Proposals to review* Inbox item and the Improvement badge show this one number, under one name; the badge adds open questions and source gaps, and its label names each part. Review's filters and the counts beside them cover every proposal, not the page loaded so far, and a proposal with no domain is filtered as *No domain*.
 _Avoid_: Queue size, backlog (alone), pending count
 
 **Source Gap**:

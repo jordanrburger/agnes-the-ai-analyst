@@ -599,7 +599,14 @@
   function composerHasWork() {
     return !!convFile || (!!convDraft.trim() && convDraft !== prefilledDraft);
   }
-  function hasPendingWork() { return !!current() && (!!creating || isDirty() || (isNewAgent && composerHasWork())); }
+  function sectionWork() {
+    if (!current() || isNewAgent) return [];
+    return [AgentAutonomy, AgentActionPolicy, AgentVoice].reduce(function (all, m) {
+      return typeof m.pending === 'function' ? all.concat(m.pending()) : all;
+    }, []);
+  }
+  function hasUnsaved() { return isDirty() || sectionWork().length > 0; }
+  function hasPendingWork() { return !!current() && (!!creating || hasUnsaved() || (isNewAgent && composerHasWork())); }
 
   /* A field changed. No network — just keep the header's Save button and the
      unsaved marker honest about the new state. */
@@ -694,13 +701,7 @@
          read as a change. Only for the agent this save was for — the owner
          may have opened another one meanwhile. */
       if (current() === a) baseline = sentSnap;
-      if (saveOpts && saveOpts.toast && window.appToast) {
-        var sh = a.card && a.card.sharing;
-        var isShared = !!(sh && ((sh.groups && sh.groups.length) || sh.visibility === 'workspace'));
-        window.appToast({ kind: 'success', msg: isShared
-          ? "Saved. Everyone it's shared with sees the change right away."
-          : 'Saved.' });
-      }
+      if (saveOpts && saveOpts.toast) savedToast(a);
       toolsetState = { agentId: null, state: null, body: null };
       if (current() === a && typeof loadToolset === 'function') loadToolset(a);
       if (current() === a) AgentActionPolicy.reloadTools(a);
@@ -712,6 +713,61 @@
       return null;
     }).finally(function () { saving = false; syncHeaderState(); });
   }
+  function savedToast(a) {
+    if (!window.appToast) return;
+    var sh = a.card && a.card.sharing;
+    var isShared = !!(sh && ((sh.groups && sh.groups.length) || sh.visibility === 'workspace'));
+    window.appToast({ kind: 'success', msg: isShared
+      ? "Saved. Everyone it's shared with sees the change right away."
+      : 'Saved.' });
+  }
+
+  function saveAll() {
+    var a = current();
+    if (!a) return Promise.resolve(null);
+    var agentChanged = isDirty() || isNewAgent;
+    if (isNewAgent) return saveAgent({ toast: true });
+    var first = agentChanged ? saveAgent() : Promise.resolve(a);
+    return first.then(function (saved) {
+      if (!saved || current() !== a) return saved;
+      saving = true; syncHeaderState();
+      var failed = [];
+      var titles = {};
+      sectionWork().forEach(function (p) { titles[p.key] = p.title; });
+      var chain = Promise.resolve();
+      [AgentAutonomy, AgentActionPolicy, AgentVoice].forEach(function (m) {
+        if (typeof m.commit !== 'function') return;
+        chain = chain.then(function () { return m.commit(); }).then(function (keys) { failed = failed.concat(keys || []); });
+      });
+      return chain.then(function () {
+        saving = false;
+        if (current() !== a) return saved;
+        if (failed.length) {
+          failed.forEach(function (k) { collapsed[k] = false; });
+          moreChoice = { id: a.id, open: true };
+          renderBuilder();
+          var first = document.querySelector('[data-sec="' + failed[0] + '"]');
+          if (first && first.scrollIntoView) first.scrollIntoView({ block: 'start', behavior: 'smooth' });
+          var names = failed.map(function (k) { return titles[k] || k; }).join(', ');
+          var others = agentChanged || Object.keys(titles).length > failed.length;
+          if (window.appToast) window.appToast({ kind: 'error', msg: others
+            ? 'Saved everything except ' + names + '. The section shows why.'
+            : names + ' wasn’t saved. The section shows why.' });
+          return null;
+        }
+        syncHeaderState();
+        savedToast(a);
+        return saved;
+      }, function (e) {
+        console.error('agents: save failed', e);
+        saving = false;
+        syncHeaderState();
+        if (window.appToast) window.appToast({ kind: 'error', msg: 'Could not save. Try again.' });
+        return null;
+      });
+    });
+  }
+
   function createOnServer(a, saveOpts) {
     if (creating) return creating;
     var sentSnap = snapshot(a);
@@ -3190,7 +3246,7 @@
       '<div class="ag-sch-err" data-sch-err hidden></div>' +
       '<div class="ag-sch-foot">' +
         (editing
-          ? '<button type="button" class="cc-btn cc-btn--primary" data-ag-sch-save' + (schedForm.busy ? ' disabled' : '') + '>Save changes</button>' +
+          ? '<button type="button" class="cc-btn cc-btn--primary" data-ag-sch-save' + (schedForm.busy ? ' disabled' : '') + '>Update schedule</button>' +
             '<button type="button" class="cc-btn" data-ag-sch-cancel>Cancel</button>' +
             // Said because it is the one surprising part of an edit: a new
             // cadence counts from now, so an edit never fires a catch-up run.
@@ -4091,7 +4147,7 @@
         'The tools it can use — plugins, skills and connected systems.',
         (a.plugins.length + conns(a).length) + ' enabled', capabilitiesBody(a) + toolsetHtml(a), 'capabilities') +
       section('schedules', 4 + afterStanding, 'Schedules', 'when it runs on its own',
-        'Run this agent unattended on a cadence — each schedule sends its own prompt.',
+        'Run this agent unattended on a cadence — each schedule sends its own prompt. Changes here apply right away.',
         scheduleSummary(), schedulesBody(a));
     var more = addressHtml(a) +
       section('surfaces', 5 + afterStanding, 'Surfaces', 'where it runs',
@@ -4307,7 +4363,7 @@
   }
 
   function headActionsHtml(a) {
-    var dirty = isDirty();
+    var dirty = hasUnsaved();
     var busy = saving ? ' disabled' : '';
     var blocked = a.status === 'ready' ? '' : readyBlocker(a);
     var markOff = busy || (blocked ? ' disabled title="' + esc(blocked) + '"' : '');
@@ -4333,12 +4389,8 @@
       (a.status === 'ready' ? '' : '<button type="button" class="cc-btn" data-ag-status' + markOff + '>Mark ready</button>') +
       '<button type="button" class="cc-btn cc-btn--primary" data-ag-save' +
         (saving || !dirty ? ' disabled' : '') +
-        // Which Save saves what: this one is the agent's own fields; the
-        // sections with a Save of their own (schedules, approvals, credentials,
-        // execution) saved already, and a disabled Save beside them read as
-        // "your change was not kept".
         ' title="' + (dirty ? 'Save your changes to this agent' :
-          'Nothing to save here. Schedules, Unattended approvals, Credentials and Execution save with their own buttons.') + '"' +
+          'Nothing to save. Lists like Schedules and Triggers apply each change right away.') + '"' +
         '>' + (saving ? 'Saving…' : 'Save') + '</button>';
   }
 
@@ -4606,7 +4658,7 @@
           : '') +
         (standing.editUnsaved !== null ? '<p class="ag-row-desc">Your unsaved text: ' + esc(standing.editUnsaved) + '</p>' : '') +
         '<div class="ag-sch-foot">' +
-          '<button type="button" class="cc-btn cc-btn--primary" data-ag-standing="save" data-id="' + esc(item.id) + '"' + (standing.busy || standing.editReloading ? ' disabled' : '') + '>Save changes</button>' +
+          '<button type="button" class="cc-btn cc-btn--primary" data-ag-standing="save" data-id="' + esc(item.id) + '"' + (standing.busy || standing.editReloading ? ' disabled' : '') + '>Update instruction</button>' +
           '<button type="button" class="cc-btn" data-ag-standing="cancel">Cancel</button>' +
         '</div></div></div>';
     }
@@ -5650,15 +5702,29 @@
     var box = builderView.querySelector('[data-ag-comp="create"]');
     if (box) box.focus();
   }
+  var IMAGE_UPLOAD_TIMEOUT_MS = 20000;
   function uploadImage(file) {
-    return builderEngine.connect().then(function () {
+    var timer;
+    var gaveUp = false;
+    var abort = typeof AbortController === 'function' ? new AbortController() : null;
+    var timeout = new Promise(function (_, reject) {
+      timer = setTimeout(function () {
+        gaveUp = true;
+        if (abort) abort.abort();
+        reject(new Error('Couldn\u2019t attach the image. Try again.'));
+      }, IMAGE_UPLOAD_TIMEOUT_MS);
+    });
+    var upload = builderEngine.connect().then(function () {
+      if (gaveUp) throw new Error('Couldn\u2019t attach the image. Try again.');
       var session = builderEngine.state.session;
       if (!session || !session.id) throw new Error('The conversation could not be opened for the image.');
       var fd = new FormData();
       fd.append('file', file.image, file.name);
       fd.append('kind', 'image');
       fd.append('chat_id', session.id);
-      return fetch('/api/chat/uploads', { method: 'POST', body: fd, credentials: 'same-origin' });
+      return fetch('/api/chat/uploads', {
+        method: 'POST', body: fd, credentials: 'same-origin', signal: abort ? abort.signal : undefined
+      });
     }).then(function (r) {
       if (r.ok) return r.json();
       return r.json().catch(function () { return {}; }).then(function (b) {
@@ -5666,6 +5732,8 @@
         throw new Error(typeof d === 'string' ? d : (r.status === 413 ? 'The image is too large to attach.' : 'The image could not be uploaded (HTTP ' + r.status + ').'));
       });
     });
+    return Promise.race([upload, timeout]).then(function (v) { clearTimeout(timer); return v; },
+      function (e) { clearTimeout(timer); throw e; });
   }
   function imageBlock(path) {
     return '\n\n[Attached image: ' + path + ' \u2014 open it with the Read tool before answering.]' +
@@ -6353,7 +6421,7 @@
     } else if (t.hasAttribute('data-ag-back')) {
       leaveBuilder();
     } else if (t.hasAttribute('data-ag-save') && a) {
-      saveAgent({ toast: true }).then(function (ok) { if (ok) renderBuilder(); });
+      saveAll().then(function (ok) { if (ok) renderBuilder(); });
     } else if (t.hasAttribute('data-ag-status') && a) {
       /* The status toggle is itself a decision worth committing, so it saves
          rather than leaving "Ready" on screen over a draft row on the server.
@@ -6804,6 +6872,13 @@
     touch();
     if (f === 'name') mirrorTitle();
     if (f === 'greeting') mirrorGreeting();
+  });
+
+  ['input', 'change', 'click', 'keydown'].forEach(function (type) {
+    document.addEventListener(type, function (e) {
+      if (!current() || !e.target || !e.target.closest || !e.target.closest('[data-sec]')) return;
+      setTimeout(syncHeaderState, 0);
+    }, true);
   });
 
   /* The in-page "← All agents" is not the only way out — a nav click, a
