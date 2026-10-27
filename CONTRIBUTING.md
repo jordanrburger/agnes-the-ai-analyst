@@ -306,7 +306,9 @@ source .venv/bin/activate
 `uv sync` creates `.venv` with the interpreter `.python-version` names (a
 `UV_PYTHON` in your shell overrides that, and 3.14 is outside the project's
 bound) and installs exactly what `uv.lock` pins; `--frozen` keeps it from
-rewriting the lock. `uv pip install ".[dev,server,extraction,session-analysis]"` is not the
+rewriting the lock. Keep the venv activated while you work: tests call host
+scripts through `python3`, which has to resolve to `.venv/bin/python3`.
+`uv pip install ".[dev,server,extraction,session-analysis]"` is not the
 same thing: it resolves `pyproject.toml`'s ranges afresh, so the venv drifts
 from the lock as soon as a dependency releases (on 2026-10-26 it picked
 starlette 1.10.0 and click 8.5.0 against the locked 1.3.1 and 8.3.2, and the

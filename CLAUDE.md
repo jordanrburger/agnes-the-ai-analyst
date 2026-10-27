@@ -176,8 +176,7 @@ names: [`docs/codex-development.md`](docs/codex-development.md#what-you-get).
 ## Commands
 
 ```bash
-uv sync --frozen --extra dev --extra server --extra extraction --extra session-analysis   # .venv from uv.lock, exactly
-source .venv/bin/activate                             # keep it activated: tests call host scripts via python3
+uv sync --frozen --extra dev --extra server --extra extraction --extra session-analysis && source .venv/bin/activate   # keep it activated: tests spawn python3
 uv lock                                               # after changing pyproject.toml; commit uv.lock
 python3 scripts/verify_syncmap.py                     # seconds; the sync-map checks no test covers
 .venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q        # the local gate, one to two minutes
