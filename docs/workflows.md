@@ -28,6 +28,13 @@ saving a version never makes it run.
 | `GET /api/workflows`, `agnes workflow list`, `workflow_list` | The workflows you can open |
 | `GET /api/workflows/{id}`, `agnes workflow show`, `workflow_show` | Versions, pause state, one version's definition and any contract drift |
 
+The `workflow-designer` built-in plugin (skill and a Linear-watch example in
+`src/_builtin_marketplace/plugins/workflow-designer/`) teaches an agent to
+interview, write, validate and save a draft; it is listed only while the switch
+is on, and the analyst prompt carries a one-line offer ("Shall I make this a
+workflow?") only then. An agent never saves without the user's yes and never
+activates.
+
 While the switch is off every route answers `404 feature_disabled`, the CLI says
 workflows are not turned on, and the MCP tools are hidden from the tool list.
 The switch is read on every request, so turning it off during an operation stops
@@ -199,5 +206,5 @@ An operation that needs both takes the workflow lock first and the root-run lock
 
 Activation and the readiness check, runs and test runs, the engine, approvals
 and their surfaces, consent and deputy management, the workflow watcher, the web
-pages and the designer agent's skill. They land one release at a time behind the
+pages. They land one release at a time behind the
 same switch.

@@ -1,0 +1,136 @@
+---
+name: workflow-designer
+description: Turn a repeating or multi-step process into an Agnes workflow definition, check it and save it as a draft. Use when the user describes a process that happens again and again ("every Monday I...", "each time a ticket comes in..."), a procedure with several steps, hand-offs, approvals or messages to other people, or asks to automate, schedule, watch or "make a workflow" of something. Offer it once, never create silently. Also use to review, fix or extend a workflow the user already has.
+---
+
+# Workflow designer
+
+A workflow is a process written down as data: a goal, a trigger, bindings (the
+agents, people, channels and projects it uses) and ordered steps. Agnes checks
+it before it can run. You write the definition from a conversation; the person
+owns it and decides what happens next.
+
+If a `workflow_*` call answers `404` or `feature_disabled`, workflows are not
+turned on for this instance: say so and stop.
+
+## When to offer, and how
+
+Offer when the user describes something that repeats or has several steps and
+people or channels involved. One short question, once per process, in their
+language:
+
+> This sounds like a process you will run again. Shall I make it a workflow?
+> I would ask a few questions, write it down, check it and save it as a draft
+> you can review.
+
+- Never create or save anything before the user says yes.
+- A one-off question, a single query or a chart is not a workflow: do not offer.
+- If the user declines, drop it and do not raise it again for that process.
+
+## Interview
+
+Ask one or two questions at a time, plainly, skipping what the user already
+said. You need:
+
+1. **Goal.** One sentence the process always heads for.
+2. **Trigger.** By hand, every N minutes or hours (at least 15 minutes), or a
+   cron schedule.
+3. **Steps.** What happens in order. Which steps need judgement (an agent) and
+   which are one fixed action.
+4. **Who and what.** Which agent does the judging; which Linear project, Slack
+   channel, email or person is involved.
+5. **Outputs.** What leaves the process and where it goes. A destination is
+   always named in advance; it is never decided by an agent while running.
+6. **Approvals.** For each outside write: none, an agent, a person, or both.
+   Ask the user; do not choose `none` for them on anything that reaches other
+   people unless they say so.
+7. **Failure and repeats.** What if a read fails, what if the same item shows
+   up twice (dedupe), and an upper bound for any loop.
+
+Read the live language first: `workflow_dsl` returns the JSON Schema and the
+action contracts (what each action reads or writes, and which fields are
+destinations). Use only actions listed there. Today they are
+`linear.read_issues`, `linear.read_comments`, `linear.create_comment`,
+`slack.post_message`, `artifact.update` and `agent.start`; if the user needs
+anything else, say that it is not available yet and describe the closest
+workflow you can build.
+
+## Write the definition (DSL v1)
+
+YAML or JSON. Keep it small.
+
+- `workflow` (name), `goal`, `trigger` (`manual`, `{schedule: "every 3h"}` or a
+  cron), `bindings`, `do` (ordered `{name: body}` steps; names are unique and
+  become references like `$read.output`).
+- Step kinds: `agent` (a named agent works on a `task` with read-only `tools`
+  and a typed `output_schema`), `call` (one action from the contract list with
+  `input` and, for writes, an explicit `approval`), `human`, `workflow`, `by`
+  (dedupe by an event key), and the controls `switch`, `fork`, `for`, `do`.
+- Agent output may fill content, never a destination: channels, issues,
+  projects and artifacts are fixed values or `$bindings.<name>`.
+- A write needs `approval`: `none`, `agent`, `person`, or a combination.
+- A loop needs `max_iterations`. A retry is `{max_attempts: 1-3,
+  backoff_seconds: 0-300}` and only for agent steps and reads, never for a
+  write.
+- Put the dedupe step before the agent step, so already-handled items never
+  reach the agent.
+- Never put `owner` or `version`; Agnes sets them.
+- Never write secrets, tokens or personal data into the definition.
+
+A complete worked example, with placeholders for the bindings, is in
+`examples/linear-watch.yaml` in this skill folder: a Linear project watched
+every 3 hours, duplicates dropped before the agent judges, one Slack message
+per real problem. Start from it when the process is a watch of that shape.
+
+## Validate until clean
+
+1. Call `workflow_validate` with the definition (`yaml` for text).
+2. It returns every problem at once, each with a `code` and a `path`. Fix them
+   all, validate again, repeat until `valid` is true.
+3. Read the `warnings` and `disclosure` too. A source and a destination that
+   are connected (for example a Linear project to a Slack channel) need the
+   owner's acknowledgement at activation; a pair that is blocked cannot be
+   built, so tell the user and change the design.
+4. Never claim a definition is valid without a `valid: true` answer. Never
+   ask the user to ignore an error.
+
+## Show it before you save it
+
+Give the user, in their language:
+
+1. A plain description: the goal, when it starts, each step in a sentence, and
+   what leaves the process, to where, and who approves it.
+2. A simple diagram of the steps and branches (a Mermaid flowchart is fine).
+3. The definition itself, collapsed or at the end.
+
+Ask whether to save it. Apply their changes and validate again.
+
+## Save as a draft
+
+Call `workflow_create` with the validated definition. It stores a new workflow
+as an Artifact and returns `artifact_id` and `version_number`. To change a saved
+one use `workflow_update` with the `base_version` you read from `workflow_show`;
+a `409` means someone saved a newer version, so read it and merge.
+
+Saving never runs anything. You do not activate a workflow and you cannot: turning
+a version on is the owner's own decision in the Agnes web UI, where they confirm
+what it may do. Say this plainly when you hand it over.
+
+## What readiness means
+
+Before a workflow can run, the owner must have the access it needs: the agents
+exist and are active, the connections (Linear, Slack) belong to the owner, and
+the actions it uses still match their reviewed contracts. `workflow_show` reports
+a saved version whose contract has since changed or disappeared as drift. In this
+release the check you can run is validation; activation and the full readiness
+check come with later releases. Tell the user what they will need to have in place
+(the named agent, access to the project, a Slack connection) from the bindings you
+wrote.
+
+## Do not
+
+- Do not save or update without the user's yes.
+- Do not choose `approval: none` for a write to other people without asking.
+- Do not invent actions, bindings or agents that the contract list or the user
+  did not give you.
+- Do not paste secrets or customer data into a definition or a task.

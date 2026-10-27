@@ -28,6 +28,14 @@ workflow; it reads the language with the `workflow_dsl` tool, drafts the
 definition, checks it with `workflow_validate` and saves it with
 `workflow_create`. You review the result.
 
+When you describe a process that repeats, your agent offers once: "Shall I make
+this a workflow?". It never creates one without your yes. On a yes the built-in
+`workflow-designer` skill interviews you (goal, trigger, steps, who and what,
+outputs, approvals), checks the draft until it is clean, shows you a plain
+description and a diagram, and saves it as a draft. Turning a draft on is always
+your own decision in the web UI. The skill ships a Linear-watch example you can
+adapt.
+
 A small example, checking a project every three hours and posting a problem once:
 
 ```yaml
