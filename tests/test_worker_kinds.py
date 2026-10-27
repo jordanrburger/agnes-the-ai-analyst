@@ -124,6 +124,7 @@ class TestRegisterAllKinds:
         "artifacts-usage-daily",
         "product-events-flush",
         "product-events-prune",
+        "product-events-unfinished-turns",
         "product-events-backfill",
         "wallet-reconcile",
         "push-deliver",

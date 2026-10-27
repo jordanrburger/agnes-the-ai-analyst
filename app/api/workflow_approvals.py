@@ -29,6 +29,10 @@ class ApprovalItem(BaseModel):
     policy_digest: str
     expires_at: datetime
     created_at: datetime
+    reason_required: bool = Field(
+        default=False,
+        description="True when rejecting needs a reason, because the action sits inside a rework block that repeats with it.",
+    )
     content: dict[str, Any] | None = Field(
         default=None,
         description="The exact destination, payload and evidence digests; null when the content cannot be verified.",
@@ -44,7 +48,11 @@ class DecisionBody(BaseModel):
     payload_hash: str = Field(
         min_length=1, max_length=100, description="The payload_hash of the content you reviewed; a mismatch is refused."
     )
-    reason: str | None = Field(default=None, max_length=500)
+    reason: str | None = Field(
+        default=None,
+        max_length=2000,
+        description="Why you reject it. Required when the item says reason_required; a rework block repeats with it.",
+    )
 
 
 class DecisionOut(BaseModel):

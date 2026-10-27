@@ -3032,6 +3032,7 @@ JOB_POSTURE: dict[str, str] = {
     "artifacts-usage-daily": "job.run",
     "product-events-flush": "job.run",
     "product-events-prune": "job.run",
+    "product-events-unfinished-turns": "job.run",
     "product-events-backfill": "job.run",
     "ops-export": "job.run",
     "wallet-reconcile": "job.run",

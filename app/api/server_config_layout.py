@@ -2063,6 +2063,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Pages that explain what Agnes can do and what is new, reached from the Help menu. Off by default.",
         "control": "toggle",
     },
+    "features.workflow_rework_loops": {
+        "label": "Workflow rework loops",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets a workflow return to the start of a declared block when an approval inside it is rejected, "
+        "and lets an approver agent hand an approval to a person. Needs Agentic workflows. Off by default.",
+    },
     "features.workflow_email_send": {
         "label": "Workflow email",
         "area": "server",
@@ -2208,6 +2216,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The Review list shows one Status per proposal, the next step for the person viewing, and lists "
         "what they can decide now first. Off by default: separate Check and Next step columns, newest first.",
+        "control": "toggle",
+    },
+    "features.product_events_unfinished_turns": {
+        "label": "Report chat answers that never finish",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "A chat question still unanswered after 30 minutes is reported as not answered, so a crash or a "
+        "restart mid-answer shows in the product events. Needs product events turned on. Off by default.",
         "control": "toggle",
     },
     "features.admin_queue_skips_linked_reports": {
