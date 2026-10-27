@@ -639,7 +639,9 @@ def list_artifacts(
         help="Search title, owner name/email, your own labels, the current summary and tags and the document text",
     ),
     view: str = typer.Option(
-        "all", "--view", help="mine | shared | all | instance (instance = every artifact, admins only)"
+        "all",
+        "--view",
+        help="mine | shared | all | instance (instance = every artifact; admins, or super admins when super admin mode is on)",
     ),
     tag: str | None = typer.Option(None, "--tag", help="Only artifacts carrying this one of your private labels"),
     keyword: str | None = typer.Option(
@@ -780,7 +782,11 @@ def list_artifacts(
 @artifact_app.command("facets", rich_help_panel=_SECTION_FIND)
 def facets(
     query: str | None = typer.Argument(None, help="Same search term as `artifact list`"),
-    view: str = typer.Option("all", "--view", help="mine | shared | all | instance (instance = admins only)"),
+    view: str = typer.Option(
+        "all",
+        "--view",
+        help="mine | shared | all | instance (instance = admins, or super admins when super admin mode is on)",
+    ),
     tag: str | None = typer.Option(None, "--tag", help="Only artifacts carrying this one of your private labels"),
     keyword: str | None = typer.Option(
         None, "--keyword", help="Only artifacts whose current version has this public tag"

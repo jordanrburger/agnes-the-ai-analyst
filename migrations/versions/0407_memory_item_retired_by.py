@@ -1,7 +1,7 @@
 """Memory items record who retired them, why, and through which proposal
 
-Revision ID: 0406_memory_item_retired_by
-Revises: 0405_workflow_watcher
+Revision ID: 0407_memory_item_retired_by
+Revises: 0406_workflow_budget_checked_at
 Create Date: 2026-10-27
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0406_memory_item_retired_by"
-down_revision: str | Sequence[str] | None = "0405_workflow_watcher"
+revision: str = "0407_memory_item_retired_by"
+down_revision: str | Sequence[str] | None = "0406_workflow_budget_checked_at"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

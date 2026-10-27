@@ -5,7 +5,12 @@ import { ApiError } from '../../api/errors'
 import { toast } from '../../patterns/toast'
 import type { DockTarget } from './artifactTarget'
 import { ArtifactCallError, artifactsApi, bodyMessage } from './artifactsApi'
-import { chatErrorTone, actionStartMessage, artifactStartMessage } from './errorCopy'
+import {
+  chatErrorTone,
+  actionStartMessage,
+  artifactStartMessage,
+  dataAppStartMessage,
+} from './errorCopy'
 import { errorCode, errorStatus, type ChatApi, type SessionRow } from './api'
 import { intentKey, type DiscussIntent } from './discussLink'
 import { loadFoldPrefill } from './foldComment'
@@ -175,6 +180,20 @@ export const useDiscussStart = ({
           live.current.onClearLink()
         },
       )
+      return
+    }
+    if (intent.kind === 'data_app') {
+      client
+        .createDataAppDiscuss(intent.slug)
+        .then((created) => open(created.id))
+        .catch((error: unknown) => {
+          const failure = failureOf(error)
+          toneToast(
+            chatErrorTone(failure.message, failure.code),
+            dataAppStartMessage(brand, failure.code, failure.message),
+          )
+          live.current.onClearLink()
+        })
       return
     }
     const ref = { artifact: intent.artifact, action: intent.action, preview: intent.preview }

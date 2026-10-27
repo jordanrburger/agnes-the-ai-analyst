@@ -29,9 +29,11 @@ import {
 } from './format'
 import { StatementBody } from './StatementBody'
 import { itemPath, proposalPath, SOURCE_GAPS_PATH } from './paths'
+import { proposalTitle } from './proposal-columns'
 import { ReachCell } from './ReachCell'
 import { RetiredItems } from './RetiredItems'
 import { movedToMemory } from './effects'
+import { SemanticEditChange } from './SemanticEditChange'
 import type { Domain, Item, Proposal, ProposalTopicFinding } from './types'
 import { decidedByText, viewerNextStep } from './who-decides'
 
@@ -39,6 +41,7 @@ const REEVALUABLE = ['unverified', 'verified']
 
 export interface ProposalHandlers {
   isAdmin: boolean
+  readable?: boolean
   approveLabel?: string
   approve: () => void
   reject: () => void
@@ -107,7 +110,7 @@ export function proposalHeader(
   if (proposal.can_merge) menu.push({ label: 'Merge into…', onSelect: handlers.merge })
   return {
     eyebrow: gap ? 'Source gap' : 'Improvement proposal',
-    title: proposal.semantic?.address || proposal.title,
+    title: proposalTitle(proposal, handlers.readable),
     subtitle: proposalChange(proposal, true),
     back: proposalBack(proposal, handlers.isAdmin, reviewHref),
     status: movedToMemory(proposal)
@@ -271,9 +274,15 @@ function statementSection(proposal: Proposal, current: Item | null): DetailSecti
   }
 }
 
-function semanticSection(proposal: Proposal): DetailSection | null {
+function semanticSection(proposal: Proposal, readable: boolean): DetailSection | null {
   const edit = proposal.semantic
   if (!edit) return null
+  if (readable)
+    return {
+      id: 'semantic',
+      title: 'Semantic layer edit',
+      body: <SemanticEditChange action={proposal.action} edit={edit} />,
+    }
   return {
     id: 'semantic',
     title: 'Semantic layer edit',
@@ -325,11 +334,11 @@ function checksSection(proposal: Proposal, client: ImprovementApi): DetailSectio
 
 export function proposalSections(
   proposal: Proposal,
-  ctx: { client: ImprovementApi; current: Item | null; isAdmin: boolean },
+  ctx: { client: ImprovementApi; current: Item | null; isAdmin: boolean; readable?: boolean },
 ): DetailSection[] {
   const sections: (DetailSection | null)[] = [
     statementSection(proposal, ctx.current),
-    semanticSection(proposal),
+    semanticSection(proposal, ctx.readable ?? false),
     teachingSection(proposal),
     evidenceSection(proposal, ctx.isAdmin),
     checksSection(proposal, ctx.client),

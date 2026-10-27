@@ -143,10 +143,14 @@ def start_test_run(
 
 
 @router.get("/api/workflows/{artifact_id}/runs", response_model=RunListOut)
-def list_runs(limit: int = Query(default=50, ge=1, le=200), ctx: Any = Depends(_require_manage)) -> dict:
+def list_runs(
+    limit: int = Query(default=50, ge=1, le=200),
+    before: str | None = Query(default=None, max_length=100, description="A run id: only runs older than it."),
+    ctx: Any = Depends(_require_manage),
+) -> dict:
     """The workflow's runs, newest first. An Editor sees them; stays available when workflows are turned off."""
     _user, pub, _level = ctx
-    return {"data": engine_runs.list_runs(artifact_id=pub["id"], limit=limit)}
+    return {"data": engine_runs.list_runs(artifact_id=pub["id"], limit=limit, before=before)}
 
 
 @router.get("/api/workflow-runs/{run_id}", response_model=RunDetailOut)

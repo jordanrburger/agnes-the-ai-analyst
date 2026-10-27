@@ -4,6 +4,7 @@ import json
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import typer
 
@@ -266,12 +267,19 @@ def workflow_update(
 
 
 @workflow_app.command("approvals", rich_help_panel="Run and own")
-def workflow_approvals(as_json: bool = typer.Option(False, "--json"), limit: int = typer.Option(100, "--limit")):
+def workflow_approvals(
+    as_json: bool = typer.Option(False, "--json"),
+    limit: int = typer.Option(100, "--limit"),
+    workflow: str | None = typer.Option(
+        None, "--workflow", callback=_resolve, help="Only this workflow's approvals: its id, share id, or link."
+    ),
+):
     """List the workflow actions waiting for your approval.
 
     Approving or rejecting is done in the web app, never here.
     """
-    resp = api_get(f"/api/workflow-approvals?limit={limit}")
+    query = f"limit={limit}" + (f"&artifact_id={quote(workflow, safe='')}" if workflow else "")
+    resp = api_get(f"/api/workflow-approvals?{query}")
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()

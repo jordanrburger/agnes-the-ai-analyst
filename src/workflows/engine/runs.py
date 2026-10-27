@@ -188,10 +188,10 @@ def cancel_run(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, Any]
     return {"run_id": root_id, "state": "cancelling", "already_finished": False}
 
 
-def list_runs(*, artifact_id: str, limit: int = 50) -> list[dict[str, Any]]:
+def list_runs(*, artifact_id: str, limit: int = 50, before: str | None = None) -> list[dict[str, Any]]:
     from src.repositories import workflow_runs_repo
 
-    return [_summary(r) for r in workflow_runs_repo().list_for_artifact(artifact_id, limit)]
+    return [_summary(r) for r in workflow_runs_repo().list_for_artifact(artifact_id, limit, before)]
 
 
 def _summary(run: dict[str, Any]) -> dict[str, Any]:

@@ -12,6 +12,7 @@ import {
 import { ArrowUpRight, Bell, ChevronDown, EyeIcon, Trash2Icon } from '@keboola/design/icons'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
+import { apiErrorCode } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
 import {
   AskAgnesButton,
@@ -626,6 +627,16 @@ export function ArtifactsFiltersPage({
   const listError = list.error
   const invalidFilters =
     listError instanceof ApiError && (listError.status === 400 || listError.status === 422)
+  const refused = apiErrorCode(listError) === 'super_admin_required'
+  const superAdmins = useQuery({
+    queryKey: KEYS.superAdmins,
+    queryFn: api.superAdmins,
+    enabled: refused,
+    staleTime: 5 * 60_000,
+  })
+  const superAdminNames = (superAdmins.data?.super_admins ?? [])
+    .map((person) => (person.name ? `${person.name} (${person.email})` : person.email))
+    .join(', ')
   const filtered = isFiltered(search)
   const nothingAtAll = settled && !failed && baseRows.length === 0 && !filtered && place === 'all'
   const examplesPlace = place === 'all' || place === 'mine'
@@ -1151,6 +1162,11 @@ export function ArtifactsFiltersPage({
       <>
         These filters could not be applied.{' '}
         <ButtonInline onClick={() => onSearch(clearFilters(search))}>Clear filters</ButtonInline>
+      </>
+    ) : refused ? (
+      <>
+        {readableError(listError)}
+        {superAdminNames && ` Ask a super admin: ${superAdminNames}.`}
       </>
     ) : (
       <>

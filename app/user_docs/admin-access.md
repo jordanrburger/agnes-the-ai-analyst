@@ -234,6 +234,10 @@ With it on:
 - **Audit log access** lets someone read the [Audit log](/admin/activity) of
   everyone, with its saved views. Everyone still reads their own entries.
 
+Anyone signed in can see who the super admins are, to know whom to ask when
+something needs one: run `agnes super-admins`. The Artifacts page lists them
+when it refuses the **All on instance** view.
+
 A super admin grants a right to a group on [Access](/admin/access), and the
 group need not consist of admins: a compliance group is the expected case. For
 one person, make a group of one. Someone who holds a right but is not an admin
