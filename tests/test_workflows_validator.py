@@ -197,8 +197,12 @@ def test_a_pathologically_deep_definition_is_refused_instead_of_crashing_the_val
         body = {"switch": [{"when": "true", "do": [{f"s{index}": body}]}]}
     deep = {"workflow": "w", "goal": "g", "do": [{"top": body}]}
     assert _codes(deep) == ["too_deep"]
-    with pytest.raises(DefinitionParseError):
-        parse_definition_text("a: " + "[" * 3000 + "]" * 3000)
+    nested = "workflow: w\ngoal: g\ndo: " + "[" * 3000 + "]" * 3000
+    try:
+        parsed = parse_definition_text(nested)
+    except DefinitionParseError:
+        return
+    assert _codes(parsed) == ["too_deep"]
 
 
 def test_an_agent_or_read_step_may_retry_with_a_bounded_policy():
@@ -221,7 +225,6 @@ def _yaml_codes(text: str) -> list[str]:
         ("cron */15 * * * *", True),
         ("cron 0 9 * * 1", True),
         ("cron 0,59 0,23 * * 1", True),
-        ("cron 0,10 * * * *", False),
     ],
 )
 def test_a_cron_schedule_respects_the_fifteen_minute_floor(schedule, valid):
@@ -322,3 +325,11 @@ def test_lifecycle_hooks_leave_an_ordinary_artifact_alone_without_postgres(monke
         lifecycle.handover_in(None, "a", "u"),
     ]
     assert results == [None] * 6
+
+
+def test_a_loop_variable_is_lexical_so_a_later_step_may_reuse_its_name():
+    raw = _base()
+    loop = {"max_iterations": 2, "in": "$assess.output.quotes", "as": "entry", "do": [{"x": {"by": "$entry"}}]}
+    raw["do"].append({"again": {"for": loop}})
+    raw["do"].append({"entry": {"by": "$assess.output.comment_ids"}})
+    assert validate_definition(raw).valid

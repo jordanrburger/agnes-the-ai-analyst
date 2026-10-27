@@ -202,8 +202,8 @@ repositories already enforce.
    moves claimed, sent, and ends accepted, rejected or unknown; the receipt keeps
    an append-only history, and an unknown outcome is settled only by an explicit
    reconciliation (`reconciled_accepted` or `reconciled_not_sent`).
-7. **Budget.** One reservation row per model call, approver or child, under a
-   per-root advisory lock: a reservation is refused when settled amounts plus
+7. **Budget.** One reservation row per model call, approver or child, under the
+   root-run lock: a reservation is refused when settled amounts plus
    outstanding reservations plus the new upper bound would pass the root run's
    cap. Uncertain charges stay reserved. Every nested run counts against its
    root.
@@ -225,12 +225,21 @@ repositories already enforce.
 |---|---|
 | Activation of one workflow | Serialized by a row lock on `workflows`; the caller states the active activation it saw and the epoch, and loses with `activation_conflict` or `epoch_mismatch` otherwise; one active activation per workflow is also a unique index |
 | Saving a version | Serialized by the Artifact version allocator; `require_head` refuses a stale base with `409` |
-| Dispatch claim | Row locks on the invocation (update), run and workflow (share) |
-| Budget | Advisory lock per root run |
+| Dispatch, cancel, approvals, nested runs, budget, consents, pause | The workflow lock, then the root-run lock, listed below |
+| Budget | The root-run lock (see Lock order) |
 | Version, workflow, artifact | A version that was ever activated is never deleted; a workflow that was activated is never purged; trashing only pauses |
 | Runs | Retained as evidence; deleting a root run removes its whole tree (steps, invocations, attempts, receipts, approvals, reservations) by cascade. The retention period is a setting of the engine release |
 | Consents, deputies | Deleted with an unactivated workflow; a revoked consent stays as a row. A deputy grant always has an end date; every deputy operation is stored with the deputy's identity and the owner is notified |
 | Debugging one step | A run may name `seeded_from_run_id`; the saved outputs of its steps are read by `(run, invocation key)` so a later test run can start at one step (the engine part comes later) |
+
+### Lock order
+
+Two transaction-scoped advisory locks decide every ordering question; row locks taken after them need no further rule. Both use the two-key form `pg_advisory_xact_lock(class, hashtext(key))`, whose key space is disjoint from the one-key form: class `0x5746574B` ("WFWK") for the workflow lock and `0x57465254` ("WFRT") for the root-run lock.
+
+1. **Workflow lock**, keyed by the workflow's artifact id. Every write that changes a workflow's authority or definition state takes it first: consent grant and revoke, activation and its retirement, pause, ownership handover and epoch bumps (so also the trash hook), and starting a root run and creating a nested run (each for the workflow it runs).
+2. **Root-run lock**, keyed by the root run id. Every write anywhere in a run tree takes it first: cancel, nested-run creation, step-run writes, run transitions, invocation planning, claim, mark-sent, record-result, reconcile, approval request, decision, expiry and cancellation, and budget reserve, settle, mark-unknown and release.
+
+An operation that needs both takes the workflow lock first and the root-run lock second. After its lock an operation may take row locks freely: a claim shares the workflow rows of its parent chain so a pause or an epoch bump either happens before it or waits for it, and it consumes only the approvals named for the invocation being claimed, in sorted id order. Expiry processes one root per transaction in sorted order. Reads take no locks.
 
 ## Not built yet
 

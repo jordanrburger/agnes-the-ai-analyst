@@ -7,6 +7,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.workflows.errors import WorkflowError, new_id
+from src.workflows.locks import lock_root
 
 
 class WorkflowBudgetPgRepository:
@@ -28,10 +29,7 @@ class WorkflowBudgetPgRepository:
     ) -> str | None:
         reservation_id = new_id("wfb")
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("SELECT pg_advisory_xact_lock(hashtext('workflow_budget:' || CAST(:root AS TEXT)))"),
-                {"root": root_run_id},
-            )
+            lock_root(conn, root_run_id)
             cap = conn.execute(
                 sa.text("SELECT budget_cap_usd FROM workflow_runs WHERE id = :root"), {"root": root_run_id}
             ).first()
@@ -69,8 +67,17 @@ class WorkflowBudgetPgRepository:
         ).scalar()
         return Decimal(value or 0)
 
+    @staticmethod
+    def _lock_for(conn: Any, reservation_id: str) -> None:
+        root = conn.execute(
+            sa.text("SELECT root_run_id FROM workflow_budget_reservations WHERE id = :id"), {"id": reservation_id}
+        ).scalar()
+        if root is not None:
+            lock_root(conn, root)
+
     def settle(self, reservation_id: str, actual_usd: Decimal) -> bool:
         with self._engine.begin() as conn:
+            self._lock_for(conn, reservation_id)
             result = conn.execute(
                 sa.text(
                     "UPDATE workflow_budget_reservations SET state = 'settled', actual_usd = :actual, "
@@ -82,6 +89,7 @@ class WorkflowBudgetPgRepository:
 
     def mark_unknown(self, reservation_id: str) -> bool:
         with self._engine.begin() as conn:
+            self._lock_for(conn, reservation_id)
             result = conn.execute(
                 sa.text(
                     "UPDATE workflow_budget_reservations SET state = 'unknown' WHERE id = :id AND state = 'reserved'"
@@ -92,6 +100,7 @@ class WorkflowBudgetPgRepository:
 
     def release(self, reservation_id: str) -> bool:
         with self._engine.begin() as conn:
+            self._lock_for(conn, reservation_id)
             result = conn.execute(
                 sa.text(
                     "UPDATE workflow_budget_reservations SET state = 'released', settled_at = CURRENT_TIMESTAMP "

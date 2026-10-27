@@ -853,10 +853,13 @@ class _Walk:
             self.error(
                 "loop_variable_shadows", f"{where}.as", f"{variable!r} is already a step, binding or reserved name"
             )
+        entered = variable not in self.loop_vars
         self.loop_vars.add(variable)
         out_loop["as"] = variable
         inner.add(variable)
         out_loop["do"] = self.steps(steps, f"{where}.do", inner, control_depth + 1, loop_depth + 1)
+        if entered:
+            self.loop_vars.discard(variable)
         scope |= inner - {variable}
         return {"for": out_loop}
 

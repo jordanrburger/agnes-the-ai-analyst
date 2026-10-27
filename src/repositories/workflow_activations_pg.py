@@ -15,6 +15,7 @@ from src.workflows.errors import (
     WorkflowPaused,
     new_id,
 )
+from src.workflows.locks import lock_workflow
 
 
 def _row(mapping: Any) -> dict[str, Any] | None:
@@ -44,6 +45,7 @@ class WorkflowActivationsPgRepository:
     ) -> dict[str, Any]:
         activation_id = new_id("wfa")
         with self._engine.begin() as conn:
+            lock_workflow(conn, artifact_id)
             workflow = (
                 conn.execute(
                     sa.text(
@@ -144,6 +146,15 @@ class WorkflowActivationsPgRepository:
 
     def retire(self, activation_id: str) -> bool:
         with self._engine.begin() as conn:
+            artifact_id = conn.execute(
+                sa.text("SELECT artifact_id FROM workflow_activations WHERE id = :id"), {"id": activation_id}
+            ).scalar()
+            if artifact_id is None:
+                return False
+            lock_workflow(conn, artifact_id)
+            conn.execute(
+                sa.text("SELECT 1 FROM workflows WHERE artifact_id = :id FOR UPDATE"), {"id": artifact_id}
+            ).all()
             result = conn.execute(
                 sa.text(
                     "UPDATE workflow_activations SET state = 'retired', retired_at = CURRENT_TIMESTAMP "
