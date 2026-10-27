@@ -2605,6 +2605,12 @@ _EXEMPT: dict[str, str] = {
         "against). The on-demand suggestion itself is triple-surface: "
         "`agnes artifact summary --suggest` / MCP `artifact_suggest_summary`"
     ),
+    "/api/admin/workflows/reply-mailbox": (
+        "workflow reply mailbox IMAP credentials presence/set/clear — write-only vault write; CLI-reachable via `agnes workflow reply-mailbox set|check|clear`, deliberately "
+        "never MCP-exposed. GET (presence-only) is the 'operator security-posture diagnostics' standing "
+        "exemption in CONTRIBUTING.md; PUT/DELETE are the 'admin credential-provisioning writes' standing "
+        "exemption (same reasoning as `/api/admin/artifacts/usage-telemetry/headers`)"
+    ),
     "/api/admin/artifacts/usage-telemetry/headers": (
         "workspace usage-telemetry OTLP auth headers presence/set/clear "
         "(design 2026-09-26 §2) — write-only vault write; CLI-reachable via "
@@ -3856,6 +3862,14 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/proposals/{proposal_id}/statement": (
         "a reviewer rewrites a waiting memory proposal's statement and checks it again; CLI only "
         "(agnes admin memory proposals edit), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/proposals/{proposal_id}/cosign": (
+        "a curator co-signs a multi-domain memory proposal for one domain; CLI only "
+        "(agnes admin memory proposals cosign), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/curated-questions": (
+        "a curator reads the open knowledge questions in their domains; CLI only "
+        "(agnes admin memory questions curated), never MCP: an agent never curates (spec §7)"
     ),
     "/api/memory/proposals/{proposal_id}/merge": (
         "a reviewer merges two waiting memory proposals of one domain into one; CLI only "

@@ -151,10 +151,26 @@ def _topic_findings_available() -> bool:
     return _corporate_memory_available() and bool(switch_value("session_analysis_topic_findings"))
 
 
+def _review_counts_enabled() -> bool:
+    from app.services.improvement_waiting import one_count_on
+
+    try:
+        return _corporate_memory_available() and one_count_on()
+    except Exception:
+        return False
+
+
 def _memory_reviewer_visible(user: dict[str, Any]) -> bool:
     from src.corporate_memory.curation import memory_reviewer_visible
 
     return memory_reviewer_visible(user)
+
+
+def _memory_question_reader_visible(user: dict[str, Any]) -> bool:
+    from app.auth.access import is_admin_session
+    from src.corporate_memory.curation import curator_tools_on
+
+    return is_admin_session(user) or (curator_tools_on() and _memory_reviewer_visible(user))
 
 
 def _memory_proposal_reviewer_visible(user: dict[str, Any]) -> bool:
@@ -276,6 +292,7 @@ ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "user_memory": _user_memory_page_visible,
     "memory_reviewer": _memory_reviewer_visible,
     "memory_proposal_reviewer": _memory_proposal_reviewer_visible,
+    "memory_question_reader": _memory_question_reader_visible,
 }
 WALLET_ACCESS: Final = frozenset({"wallet", "wallet_settings"})
 CHROMES: Final = frozenset({"admin", "app", "bare"})
@@ -1608,6 +1625,8 @@ def build_bootstrap(
         bootstrap["graph"] = True
     if _quiet_telemetry_enabled():
         bootstrap["quiet_telemetry"] = True
+    if _review_counts_enabled():
+        bootstrap["review_counts"] = True
     if _telemetry_health_enabled():
         bootstrap["telemetry_health"] = True
     if route.path.startswith("/admin/improvement") and uid is not None:
@@ -1635,15 +1654,23 @@ def _home_features() -> dict[str, bool]:
     return {"artifacts": safe(_artifacts_available), "agents": safe(get_agent_profiles_enabled)}
 
 
-def _memory_review_roles(user: dict[str, Any]) -> dict[str, bool]:
+def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
     from app.switches import switch_value
-    from src.corporate_memory.curation import memory_reviewer_visible, metric_owner_scope
+    from src.corporate_memory.curation import (
+        curated_domain_ids,
+        curator_tools_on,
+        memory_reviewer_visible,
+        metric_owner_scope,
+    )
 
-    roles = {"curator": memory_reviewer_visible(user), "metric_owner": bool(metric_owner_scope(user))}
+    roles: dict[str, Any] = {"curator": memory_reviewer_visible(user), "metric_owner": bool(metric_owner_scope(user))}
     if switch_value("improvement_five_tabs"):
         roles["five_tabs"] = True
     if switch_value("review_status_column"):
         roles["review_status"] = True
+    if curator_tools_on():
+        curated = curated_domain_ids(user)
+        roles = {**roles, "curator_tools": True, "curated_domain_ids": sorted(curated or [])}
     return {**roles, "topic_findings": True} if _topic_findings_available() else roles
 
 

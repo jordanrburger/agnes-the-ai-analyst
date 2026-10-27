@@ -89,7 +89,10 @@ What an agent step may and may not do:
   input, not chosen by the agent. If the agent has its own limits on a tool,
   those still apply.
 - It has no shell, files, web, delegation or wallet tools, and cannot reach other
-  data than the listed tools.
+  data than the listed tools. Where your administrator has turned it on, a step
+  before it can read {{ brand }} tables or a collection and pass the result in as
+  input; see [Data for workflow agents](/documentation/workflow-data). BigQuery
+  tables there need full dataset paths, and CTEs are not supported.
 - It costs at most the step's budget. {{ brand }} sets that amount aside
   before the agent starts and settles it when the agent has finished; if a run is
   cancelled while the agent works, the settling follows once the agent has
@@ -166,6 +169,28 @@ Only the owner activates, using their own session or token. Nothing runs without
 
 When a workflow uses someone else's connection, the definition names that person. They lend it with `agnes workflow consent grant <workflow> --connection slack --operation slack.post_message`, can narrow it, and withdraw it with `agnes workflow consent revoke`. Giving or withdrawing a consent means the owner activates the workflow again; withdrawing pauses it.
 
+## Email in a person's name
+
+When an administrator has turned on workflow email, a workflow can send a plain-text email with `email.send`. {{ brand }} sends it itself from the instance's own mail relay, the one used for sign-in links and invitations. The recipient sees it from "<Person> via <instance>"; the address is the instance's, and Reply-To is the named person's own {{ brand }} account email, so replies go to that person. {{ brand }} cannot guarantee how a recipient's mail system treats a message that carries one person's name from the instance's address; check your relay's SPF and DKIM before relying on it.
+
+- The workflow declares a person binding named `sender_person`. The recipients are fixed in the definition or by `email` bindings: one to five in `to`, up to five in `cc`, no Bcc, no attachments, no HTML. A step's output can fill only the subject (up to 200 characters) and the body (up to 50,000 characters), never a recipient.
+- The approval must include `person($bindings.sender_person)`. That person approves the exact subject and text; an agent they lend, for example their chief-of-staff agent, may approve before them, but never instead of them.
+- When the sender is not the workflow's owner, the sender agrees once with `agnes workflow consent grant <workflow> --connection agnes-mail --operation email.send --resource <each recipient> --definition-version <n> --contract-fingerprint <fingerprint> --disclosure-digest <digest>`. Readiness shows the version, the fingerprint and the digest. The grant is refused unless all of them equal what that workflow version sends, and only the latest or the active version can be granted. The consent names the exact recipients, the version of the action, the data that can reach the email and the domain that receives replies. If any of them changes, the sender agrees again and the owner activates again.
+- A send is tried at most once. If the relay accepts the message, the step succeeds: that means the relay took it, not that it was delivered, and bounces are not tracked. If the relay refuses any recipient, nothing is sent. If the connection drops after the text was handed over, the outcome is unknown and a person settles it; the Message-ID shown with the receipt is what to look for in the Sent folder. Use `dedupe_by` with a business key so a later run does not send the same email again.
+- Test runs never send email; they show what would have been sent.
+
+`email.find_replies` takes `send: $<send step>.output`, the output of an earlier `email.send` step in the same workflow, and nothing else. It reads the direct replies to that email from a technical mailbox that an administrator sets up for {{ brand }}: the email's Reply-To lists the sender and a reply address with a one-off token, and the email says that replies are also received by {{ brand }}. A reply is accepted only when it answers that exact message, comes from one of the original recipients, is not an automatic reply or bounce, and its sender domain passed DMARC at the trusted mail server. The result lists the replies (at most 10, 64 KB), how many messages were left out and why, and whether the answer is complete; if it is not, the empty list does not mean nobody replied. A reply's text is untrusted content: it can say anything, and the sender address proves the domain, not the person.
+
+Things to know:
+- Reply-To with two addresses is best effort. Some mail clients keep only one of them, so a reply may go only to the sender's own mailbox, where the workflow cannot see it.
+- Forwarding an email forwards its reply address; the token is not proof of who answered.
+- There is no waiting step yet. Reading replies is one read that may find nothing; to wait for an answer, put a person step or a later scheduled run before the read.
+- A send whose outcome is unknown cannot be read until a person settles it as accepted. Test runs never send and never read the mailbox, and only a send made in the same run can be read, so wait inside the run before reading.
+- Without a reply address template, workflow emails are not sent at all: every email carries its own reply address.
+- {{ brand }} only reads the mailbox (nothing is flagged, moved or deleted). How long messages stay there is up to your administrator, and reply text copied into a run follows run output retention.
+
+An administrator turns this on with the settings `workflows.email_reply_address_template` (an address containing `{token}`, for example `agnes-replies+{token}@example.com`, delivered to the mailbox; the plus-address delivery needs a manual check) and `workflows.email_trusted_authserv_id`, and sets the mailbox login with `agnes workflow reply-mailbox set` (`check` and `clear` too; the password is read from a prompt, never from the command line). Readiness shows what is missing.
+
 ## Deputies and handover
 
 The owner names a deputy until an end date with `agnes workflow deputy add <workflow> <user> --until <date>`. A deputy can pause and resume, rerun a failed run, settle an unknown outcome and answer approvals routed to the owner. Each of these is recorded under the deputy's name and the owner is told. A deputy never activates, changes consents or uses their own accounts.
@@ -178,7 +203,7 @@ Pausing, deactivating and withdrawing a consent keep working even when Workflows
 
 {{ brand }} shows workflows under **Workflows** in the left menu: the ones you can open, with their owner, state and saved version. Open one to see:
 
-- **Diagram**: the steps drawn in lanes for people, agents, checks and actions, and a plain sentence for each step.
+- **Diagram**: the steps drawn as cards with their kind, service and a short description, a decision with a labelled line for each outcome, an approval as its own card before the action it guards, and parallel and repeated steps inside titled boxes. Zoom, drag and fit with the buttons; on a phone the diagram stacks top to bottom. Select a step to jump to its sentence in the list below the diagram.
 - **Readiness**: the readiness check with the reason for every item. **Check connections** asks each connection whether it still answers.
 - **Runs**: every run of the workflow, labelled live or test, with its result and when it started. Open a run to see each step with its attempts, receipts and output, and, for a test run, which steps ran and which did not. A receipt from a test run says it is simulated: nothing was sent. An Editor or the person who started a run can cancel it while it is open. An action marked "Not sure it was sent" has buttons for the people allowed to settle it: "Carry on, it was sent" and "Mark as not sent". The owner can start a test run, and from a finished run can start another one from any step, which reuses the earlier steps' saved results.
 - **Waiting for you**: the questions a step of this workflow asks you by name, with a field for each part of the answer, and the actions that wait for your approval, each with where it goes and exactly what is sent. Approve or reject after a confirmation; approving covers only what is shown. If the content cannot be checked, you can only reject.

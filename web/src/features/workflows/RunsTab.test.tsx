@@ -10,9 +10,7 @@ import {
 } from './testing/fixtures'
 import { bodyOf, json, renderAt, requestsTo, stubFetch } from './testing/harness'
 
-vi.mock('../../patterns/ProseBlocks', () => ({
-  DiagramFigure: ({ source }: { source: string }) => <pre>{source}</pre>,
-}))
+vi.mock('../../patterns/FlowDiagram', () => ({ FlowDiagram: () => null }))
 
 stubFetch()
 

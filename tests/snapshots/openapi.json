@@ -6465,7 +6465,8 @@
               {
                 "enum": [
                   "claude-code",
-                  "kai-agent"
+                  "kai-agent",
+                  "agnes-tools"
                 ],
                 "type": "string"
               },
@@ -28714,6 +28715,17 @@
             ],
             "title": "Role"
           },
+          "runtime": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runtime"
+          },
           "sign_in_modes": {
             "anyOf": [
               {
@@ -30963,6 +30975,14 @@
       },
       "DashboardOverviewResponse": {
         "properties": {
+          "nav": {
+            "description": "The admin menu's waiting badges: each section with something waiting, its count and the label that names what waits.",
+            "items": {
+              "$ref": "#/components/schemas/NavWaiting"
+            },
+            "title": "Nav",
+            "type": "array"
+          },
           "needs_you": {
             "items": {
               "$ref": "#/components/schemas/DashboardSignal"
@@ -45179,6 +45199,18 @@
             "title": "Id",
             "type": "string"
           },
+          "reaches_nobody": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On a memory-domain curation grant just created: true when the domain is shared with no group, so its curators review knowledge nobody receives yet. Null everywhere else.",
+            "title": "Reaches Nobody"
+          },
           "requirement": {
             "default": "available",
             "title": "Requirement",
@@ -57181,6 +57213,62 @@
         "title": "MemoryCheckWaitOut",
         "type": "object"
       },
+      "MemoryCosignIn": {
+        "additionalProperties": false,
+        "properties": {
+          "domain_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Domain Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "domain_id"
+        ],
+        "title": "MemoryCosignIn",
+        "type": "object"
+      },
+      "MemoryCosignOut": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "domain_id": {
+            "title": "Domain Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "domain_id",
+          "user_id"
+        ],
+        "title": "MemoryCosignOut",
+        "type": "object"
+      },
       "MemoryCreateRequest": {
         "properties": {
           "content": {
@@ -58685,6 +58773,30 @@
       },
       "MemoryProposalListResponse": {
         "properties": {
+          "action_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many proposals have each action for the same status, `q`, `domain_id` and `check`.",
+            "title": "Action Counts",
+            "type": "object"
+          },
+          "check_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many proposals are in each check state for the same status, `q`, `action` and `domain_id`.",
+            "title": "Check Counts",
+            "type": "object"
+          },
+          "domain_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many proposals carry each domain id for the same status, `q`, `action` and `check`; `none` counts the proposals with no domain, and a proposal in two domains counts in both.",
+            "title": "Domain Counts",
+            "type": "object"
+          },
           "next_cursor": {
             "anyOf": [
               {
@@ -58708,9 +58820,15 @@
             "additionalProperties": {
               "type": "integer"
             },
-            "description": "How many proposals the reviewer can list in each status, for the same target kind and action; unaffected by `status`, `limit` and `cursor`.",
+            "description": "How many proposals the reviewer can list in each status, for the same target kind, `q`, `action`, `domain_id` and `check`; unaffected by `status`, `limit` and `cursor`.",
             "title": "Status Counts",
             "type": "object"
+          },
+          "total": {
+            "default": 0,
+            "description": "How many proposals match every filter and `status`; unaffected by `limit` and `cursor`.",
+            "title": "Total",
+            "type": "integer"
           }
         },
         "required": [
@@ -58865,6 +58983,14 @@
               "$ref": "#/components/schemas/ConflictItemOut"
             },
             "title": "Conflict Items",
+            "type": "array"
+          },
+          "cosigns": {
+            "description": "Curators who co-signed this proposal for one of its domains (\"Looks right for Sales\"), one per domain, while curator review tools are on. Only co-signs of the current statement and domains are listed. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.",
+            "items": {
+              "$ref": "#/components/schemas/MemoryCosignOut"
+            },
+            "title": "Cosigns",
             "type": "array"
           },
           "created_at": {
@@ -59291,6 +59417,14 @@
               "$ref": "#/components/schemas/ConflictItemOut"
             },
             "title": "Conflict Items",
+            "type": "array"
+          },
+          "cosigns": {
+            "description": "Curators who co-signed this proposal for one of its domains (\"Looks right for Sales\"), one per domain, while curator review tools are on. Only co-signs of the current statement and domains are listed. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.",
+            "items": {
+              "$ref": "#/components/schemas/MemoryCosignOut"
+            },
+            "title": "Cosigns",
             "type": "array"
           },
           "created_at": {
@@ -62966,6 +63100,29 @@
         "title": "MyWatchesResponse",
         "type": "object"
       },
+      "NavWaiting": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "section": {
+            "title": "Section",
+            "type": "string"
+          }
+        },
+        "required": [
+          "section",
+          "count",
+          "label"
+        ],
+        "title": "NavWaiting",
+        "type": "object"
+      },
       "NewInstanceDoctorRequest": {
         "properties": {
           "email_to": {
@@ -65412,6 +65569,14 @@
       },
       "OpenQuestionDomainOut": {
         "properties": {
+          "curators": {
+            "description": "The domain's memory curators, listed while curator review tools are on. They review the domain's knowledge but hold no decision rights unless also listed in `owners`.",
+            "items": {
+              "$ref": "#/components/schemas/OpenQuestionOwnerOut"
+            },
+            "title": "Curators",
+            "type": "array"
+          },
           "domain_id": {
             "title": "Domain Id",
             "type": "string"
@@ -74663,6 +74828,61 @@
           "body"
         ],
         "title": "ReplyCreate",
+        "type": "object"
+      },
+      "ReplyMailboxBody": {
+        "properties": {
+          "folder": {
+            "default": "INBOX",
+            "maxLength": 100,
+            "title": "Folder",
+            "type": "string"
+          },
+          "host": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Host",
+            "type": "string"
+          },
+          "password": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          },
+          "port": {
+            "default": 993,
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port",
+            "type": "integer"
+          },
+          "username": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "host",
+          "username",
+          "password"
+        ],
+        "title": "ReplyMailboxBody",
+        "type": "object"
+      },
+      "ReplyMailboxStatus": {
+        "properties": {
+          "has_value": {
+            "title": "Has Value",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "has_value"
+        ],
+        "title": "ReplyMailboxStatus",
         "type": "object"
       },
       "RepositoryBacklinkOut": {
@@ -98813,6 +99033,17 @@
             ],
             "title": "Role"
           },
+          "runtime": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runtime"
+          },
           "sign_in_modes": {
             "anyOf": [
               {
@@ -104728,6 +104959,45 @@
             "title": "Connection",
             "type": "string"
           },
+          "contract_fingerprint": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for connection 'agnes-mail': the fingerprint of the email action you reviewed.",
+            "title": "Contract Fingerprint"
+          },
+          "definition_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for connection 'agnes-mail': the workflow version you reviewed. With resources (the exact recipients), the digest and the fingerprint it must equal what that version sends, or the consent is refused.",
+            "title": "Definition Version"
+          },
+          "disclosure_digest": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for connection 'agnes-mail' (sending email in your name): the digest of the data sources that can reach the email, shown to you as the acknowledgement; the consent is refused when it is not the current one.",
+            "title": "Disclosure Digest"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -107511,7 +107781,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.44.0"
+    "version": "1.6.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -113492,7 +113762,7 @@
     },
     "/api/admin/dashboard/overview": {
       "get": {
-        "description": "The setup chain and the \"Needs you\" approval queues of `/admin`.\n\nBoth are cheap repo counts, resolved on every call. ``setup`` is null only\nwhen the whole chain failed to build; a step whose area could not be read\ncomes back with ``failed: true``.",
+        "description": "The setup chain, the \"Needs you\" approval queues of `/admin` and the admin menu's waiting badges.\n\nBoth are cheap repo counts, resolved on every call. ``setup`` is null only\nwhen the whole chain failed to build; a step whose area could not be read\ncomes back with ``failed: true``.",
         "operationId": "dashboard_overview_api_admin_dashboard_overview_get",
         "parameters": [
           {
@@ -146247,6 +146517,166 @@
         ]
       }
     },
+    "/api/admin/workflows/reply-mailbox": {
+      "delete": {
+        "description": "Remove the reply mailbox credentials.",
+        "operationId": "delete_reply_mailbox_api_admin_workflows_reply_mailbox_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Reply Mailbox",
+        "tags": [
+          "workflows"
+        ]
+      },
+      "get": {
+        "description": "Presence only: whether the reply mailbox credentials are set. Never a value.",
+        "operationId": "get_reply_mailbox_api_admin_workflows_reply_mailbox_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplyMailboxStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Reply Mailbox",
+        "tags": [
+          "workflows"
+        ]
+      },
+      "put": {
+        "description": "Store or rotate the IMAP credentials of the mailbox that receives replies to workflow emails. Write-only: the password is never returned or audited.",
+        "operationId": "set_reply_mailbox_api_admin_workflows_reply_mailbox_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplyMailboxBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Reply Mailbox",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
     "/api/admin/workspace-prompt-template": {
       "delete": {
         "operationId": "admin_reset_workspace_template_api_admin_workspace_prompt_template_delete",
@@ -178090,6 +178520,74 @@
         ]
       }
     },
+    "/api/memory/curated-questions": {
+      "get": {
+        "description": "The open knowledge questions in the domains you curate, for reading: an admin who may read conversation\ntranscripts sees every question that has a domain, any other caller only the domains their curation grants name\n(curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is\nempty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question\nwith no domain is not listed. Needs curator review tools on (`404 not_found` otherwise) and a curation grant\n(`403 not_a_curator`).",
+        "operationId": "list_curated_open_questions_api_memory_curated_questions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenQuestionListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Curated Open Questions",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/api/memory/domains": {
       "get": {
         "description": "List all memory domains for pickers and dropdowns.\n\nReturns every row in ``memory_domains``. Authenticated users only \u2014 the\ndomain catalog is non-sensitive metadata.",
@@ -179416,7 +179914,7 @@
     },
     "/api/memory/proposals": {
       "get": {
-        "description": "Proposals waiting for or past review, newest first, each with its latest check evaluation.\n\nAdmins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from\nthe semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings\ninstead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;\nboth are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics\nthey own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`. `status=open` lists every\nproposal still waiting for review (queued, checking, or checked), however many were decided since. `cursor` (the\n`next_cursor` of the previous page) pages through the list newest first, `q` narrows it to proposals whose\ntitle, statement or subject contains the text, and `status_counts` gives the true total per status for the\nsame filters. Each row's\n`can_decide` says whether the signed-in reviewer may reject it.",
+        "description": "Proposals waiting for or past review, newest first, each with its latest check evaluation.\n\nAdmins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from\nthe semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings\ninstead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;\nboth are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics\nthey own. `action` narrows the list to proposal actions, e.g. `resolve_conflict`, `domain_id` to proposals in\nany of the given domains (`none`: proposals with no domain) and `check` to check states (`queued`, `checking`,\n`verified`, `no_gain`, `failed`, `could_not_check`, `decided_without`, `not_checked`); each may repeat and\nkeeps the proposals matching any of its values. `status=open` lists every\nproposal still waiting for review (queued, checking, or checked), however many were decided since. `cursor` (the\n`next_cursor` of the previous page) pages through the list newest first, `q` narrows it to proposals whose\ntitle, statement or subject contains the text, and `status_counts` gives the true total per status for the\nsame filters. `total` counts every match, and `action_counts`, `domain_counts` and `check_counts` count the\nproposals each value of that filter would show with the other filters kept. Each row's\n`can_decide` says whether the signed-in reviewer may reject it.",
         "operationId": "list_memory_proposals_api_memory_proposals_get",
         "parameters": [
           {
@@ -179513,19 +180011,71 @@
             "schema": {
               "anyOf": [
                 {
-                  "enum": [
-                    "create",
-                    "update",
-                    "retire",
-                    "resolve_conflict"
-                  ],
-                  "type": "string"
+                  "items": {
+                    "enum": [
+                      "create",
+                      "update",
+                      "retire",
+                      "resolve_conflict"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 {
                   "type": "null"
                 }
               ],
               "title": "Action"
+            }
+          },
+          {
+            "in": "query",
+            "name": "domain_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 100,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Domain Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "check",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "queued",
+                      "checking",
+                      "verified",
+                      "no_gain",
+                      "failed",
+                      "could_not_check",
+                      "decided_without",
+                      "not_checked"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Check"
             }
           },
           {
@@ -179712,6 +180262,81 @@
           }
         },
         "summary": "Decide Memory Proposal",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/proposals/{proposal_id}/cosign": {
+      "put": {
+        "description": "Co-sign a memory proposal for one of its domains: \"Looks right for Sales\". Domain curators only.\n\nFor a proposal that names several domains when no one curates all of them, so an admin decides it. A curator\nof one of those domains records that it looks right for that domain; the proposal lists it in `cosigns`\n(one per domain, a later co-sign for the same domain replaces the earlier one) and the admin still approves\nor rejects. Needs curator review tools on (`404 not_found`). `403 not_a_curator` for a domain the caller\ndoes not curate or the proposal does not name, `409 proposal_not_open` once it is decided, and\n`409 curator_decides` when the caller may decide it themselves, and `409 proposal_changed` when its statement or\ndomains changed meanwhile; an admin decides instead of co-signing (`409 admin_decides`). A co-sign is tied to\nthe statement it approved: once the statement is edited or merged, or the domain is dropped, it is no longer\nlisted.",
+        "operationId": "cosign_memory_proposal_api_memory_proposals__proposal_id__cosign_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryCosignIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cosign Memory Proposal",
         "tags": [
           "memory"
         ]

@@ -2136,7 +2136,7 @@ export interface paths {
         };
         /**
          * Dashboard Overview
-         * @description The setup chain and the "Needs you" approval queues of `/admin`.
+         * @description The setup chain, the "Needs you" approval queues of `/admin` and the admin menu's waiting badges.
          *
          *     Both are cheap repo counts, resolved on every call. ``setup`` is null only
          *     when the whole chain failed to build; a step whose area could not be read
@@ -13306,6 +13306,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/workflows/reply-mailbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Reply Mailbox
+         * @description Presence only: whether the reply mailbox credentials are set. Never a value.
+         */
+        get: operations["get_reply_mailbox_api_admin_workflows_reply_mailbox_get"];
+        /**
+         * Set Reply Mailbox
+         * @description Store or rotate the IMAP credentials of the mailbox that receives replies to workflow emails. Write-only: the password is never returned or audited.
+         */
+        put: operations["set_reply_mailbox_api_admin_workflows_reply_mailbox_put"];
+        post?: never;
+        /**
+         * Delete Reply Mailbox
+         * @description Remove the reply mailbox credentials.
+         */
+        delete: operations["delete_reply_mailbox_api_admin_workflows_reply_mailbox_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/workspace-prompt-template": {
         parameters: {
             query?: never;
@@ -23434,6 +23462,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/curated-questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Curated Open Questions
+         * @description The open knowledge questions in the domains you curate, for reading: an admin who may read conversation
+         *     transcripts sees every question that has a domain, any other caller only the domains their curation grants name
+         *     (curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is
+         *     empty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question
+         *     with no domain is not listed. Needs curator review tools on (`404 not_found` otherwise) and a curation grant
+         *     (`403 not_a_curator`).
+         */
+        get: operations["list_curated_open_questions_api_memory_curated_questions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/memory/domains": {
         parameters: {
             query?: never;
@@ -23841,11 +23894,15 @@ export interface paths {
          *     the semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings
          *     instead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;
          *     both are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics
-         *     they own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`. `status=open` lists every
+         *     they own. `action` narrows the list to proposal actions, e.g. `resolve_conflict`, `domain_id` to proposals in
+         *     any of the given domains (`none`: proposals with no domain) and `check` to check states (`queued`, `checking`,
+         *     `verified`, `no_gain`, `failed`, `could_not_check`, `decided_without`, `not_checked`); each may repeat and
+         *     keeps the proposals matching any of its values. `status=open` lists every
          *     proposal still waiting for review (queued, checking, or checked), however many were decided since. `cursor` (the
          *     `next_cursor` of the previous page) pages through the list newest first, `q` narrows it to proposals whose
          *     title, statement or subject contains the text, and `status_counts` gives the true total per status for the
-         *     same filters. Each row's
+         *     same filters. `total` counts every match, and `action_counts`, `domain_counts` and `check_counts` count the
+         *     proposals each value of that filter would show with the other filters kept. Each row's
          *     `can_decide` says whether the signed-in reviewer may reject it.
          */
         get: operations["list_memory_proposals_api_memory_proposals_get"];
@@ -23896,6 +23953,36 @@ export interface paths {
          *     proposal whose item is already retired closes as applied without changing it.
          */
         patch: operations["decide_memory_proposal_api_memory_proposals__proposal_id__patch"];
+        trace?: never;
+    };
+    "/api/memory/proposals/{proposal_id}/cosign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Cosign Memory Proposal
+         * @description Co-sign a memory proposal for one of its domains: "Looks right for Sales". Domain curators only.
+         *
+         *     For a proposal that names several domains when no one curates all of them, so an admin decides it. A curator
+         *     of one of those domains records that it looks right for that domain; the proposal lists it in `cosigns`
+         *     (one per domain, a later co-sign for the same domain replaces the earlier one) and the admin still approves
+         *     or rejects. Needs curator review tools on (`404 not_found`). `403 not_a_curator` for a domain the caller
+         *     does not curate or the proposal does not name, `409 proposal_not_open` once it is decided, and
+         *     `409 curator_decides` when the caller may decide it themselves, and `409 proposal_changed` when its statement or
+         *     domains changed meanwhile; an admin decides instead of co-signing (`409 admin_decides`). A co-sign is tied to
+         *     the statement it approved: once the statement is edited or merged, or the domain is dropped, it is no longer
+         *     listed.
+         */
+        put: operations["cosign_memory_proposal_api_memory_proposals__proposal_id__cosign_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/memory/proposals/{proposal_id}/evaluations": {
@@ -36889,7 +36976,7 @@ export interface components {
              */
             context_exhausted: boolean;
             /** Engine */
-            engine?: ("claude-code" | "kai-agent") | null;
+            engine?: ("claude-code" | "kai-agent" | "agnes-tools") | null;
             /** Is Error */
             is_error?: boolean | null;
             /** Local Cause */
@@ -43916,6 +44003,8 @@ export interface components {
             plugins?: string[] | null;
             /** Role */
             role?: string | null;
+            /** Runtime */
+            runtime?: string | null;
             /** Sign In Modes */
             sign_in_modes?: {
                 [key: string]: string;
@@ -44645,6 +44734,11 @@ export interface components {
         };
         /** DashboardOverviewResponse */
         DashboardOverviewResponse: {
+            /**
+             * Nav
+             * @description The admin menu's waiting badges: each section with something waiting, its count and the label that names what waits.
+             */
+            nav?: components["schemas"]["NavWaiting"][];
             /** Needs You */
             needs_you: components["schemas"]["DashboardSignal"][];
             setup?: components["schemas"]["SetupChain"] | null;
@@ -49364,6 +49458,11 @@ export interface components {
             group_name: string;
             /** Id */
             id: string;
+            /**
+             * Reaches Nobody
+             * @description On a memory-domain curation grant just created: true when the domain is shared with no group, so its curators review knowledge nobody receives yet. Null everywhere else.
+             */
+            reaches_nobody?: boolean | null;
             /**
              * Requirement
              * @default available
@@ -54085,6 +54184,22 @@ export interface components {
              */
             runs_at: string | null;
         };
+        /** MemoryCosignIn */
+        MemoryCosignIn: {
+            /** Domain Id */
+            domain_id: string;
+        };
+        /** MemoryCosignOut */
+        MemoryCosignOut: {
+            /** At */
+            at?: string | null;
+            /** Domain Id */
+            domain_id: string;
+            /** Name */
+            name?: string | null;
+            /** User Id */
+            user_id: string;
+        };
         /** MemoryCreateRequest */
         MemoryCreateRequest: {
             /** Content */
@@ -54563,6 +54678,27 @@ export interface components {
         /** MemoryProposalListResponse */
         MemoryProposalListResponse: {
             /**
+             * Action Counts
+             * @description How many proposals have each action for the same status, `q`, `domain_id` and `check`.
+             */
+            action_counts?: {
+                [key: string]: number;
+            };
+            /**
+             * Check Counts
+             * @description How many proposals are in each check state for the same status, `q`, `action` and `domain_id`.
+             */
+            check_counts?: {
+                [key: string]: number;
+            };
+            /**
+             * Domain Counts
+             * @description How many proposals carry each domain id for the same status, `q`, `action` and `check`; `none` counts the proposals with no domain, and a proposal in two domains counts in both.
+             */
+            domain_counts?: {
+                [key: string]: number;
+            };
+            /**
              * Next Cursor
              * @description Pass as `cursor` to get the next page; null on the last page.
              */
@@ -54571,11 +54707,17 @@ export interface components {
             proposals: components["schemas"]["MemoryProposalSummaryOut"][];
             /**
              * Status Counts
-             * @description How many proposals the reviewer can list in each status, for the same target kind and action; unaffected by `status`, `limit` and `cursor`.
+             * @description How many proposals the reviewer can list in each status, for the same target kind, `q`, `action`, `domain_id` and `check`; unaffected by `status`, `limit` and `cursor`.
              */
             status_counts?: {
                 [key: string]: number;
             };
+            /**
+             * Total
+             * @description How many proposals match every filter and `status`; unaffected by `limit` and `cursor`.
+             * @default 0
+             */
+            total: number;
         };
         /** MemoryProposalMergeIn */
         MemoryProposalMergeIn: {
@@ -54654,6 +54796,11 @@ export interface components {
              * @description For a `resolve_conflict` proposal, the items involved: its target first, then the items it retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other action, and while the `improvement_five_tabs` switch is off.
              */
             conflict_items?: components["schemas"]["ConflictItemOut"][];
+            /**
+             * Cosigns
+             * @description Curators who co-signed this proposal for one of its domains ("Looks right for Sales"), one per domain, while curator review tools are on. Only co-signs of the current statement and domains are listed. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.
+             */
+            cosigns?: components["schemas"]["MemoryCosignOut"][];
             /** Created At */
             created_at: string | null;
             /** Decided At */
@@ -54806,6 +54953,11 @@ export interface components {
              * @description For a `resolve_conflict` proposal, the items involved: its target first, then the items it retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other action, and while the `improvement_five_tabs` switch is off.
              */
             conflict_items?: components["schemas"]["ConflictItemOut"][];
+            /**
+             * Cosigns
+             * @description Curators who co-signed this proposal for one of its domains ("Looks right for Sales"), one per domain, while curator review tools are on. Only co-signs of the current statement and domains are listed. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.
+             */
+            cosigns?: components["schemas"]["MemoryCosignOut"][];
             /** Created At */
             created_at: string | null;
             /** Decided At */
@@ -56043,6 +56195,15 @@ export interface components {
             /** Data */
             data: components["schemas"]["ArtifactWatch"][];
         };
+        /** NavWaiting */
+        NavWaiting: {
+            /** Count */
+            count: number;
+            /** Label */
+            label: string;
+            /** Section */
+            section: string;
+        };
         /** NewInstanceDoctorRequest */
         NewInstanceDoctorRequest: {
             /** Email To */
@@ -56857,6 +57018,11 @@ export interface components {
         };
         /** OpenQuestionDomainOut */
         OpenQuestionDomainOut: {
+            /**
+             * Curators
+             * @description The domain's memory curators, listed while curator review tools are on. They review the domain's knowledge but hold no decision rights unless also listed in `owners`.
+             */
+            curators?: components["schemas"]["OpenQuestionOwnerOut"][];
             /** Domain Id */
             domain_id: string;
             /** Name */
@@ -60123,6 +60289,30 @@ export interface components {
              * @description People to notify: user ids or emails of people who can read this thread (422 mention_not_allowed otherwise).
              */
             mentions?: string[] | null;
+        };
+        /** ReplyMailboxBody */
+        ReplyMailboxBody: {
+            /**
+             * Folder
+             * @default INBOX
+             */
+            folder: string;
+            /** Host */
+            host: string;
+            /** Password */
+            password: string;
+            /**
+             * Port
+             * @default 993
+             */
+            port: number;
+            /** Username */
+            username: string;
+        };
+        /** ReplyMailboxStatus */
+        ReplyMailboxStatus: {
+            /** Has Value */
+            has_value: boolean;
         };
         /** RepositoryBacklinkOut */
         RepositoryBacklinkOut: {
@@ -68035,6 +68225,8 @@ export interface components {
             plugins_mode?: string | null;
             /** Role */
             role?: string | null;
+            /** Runtime */
+            runtime?: string | null;
             /** Sign In Modes */
             sign_in_modes?: {
                 [key: string]: string;
@@ -69852,6 +70044,21 @@ export interface components {
         WorkflowConsentBody: {
             /** Connection */
             connection: string;
+            /**
+             * Contract Fingerprint
+             * @description Only for connection 'agnes-mail': the fingerprint of the email action you reviewed.
+             */
+            contract_fingerprint?: string | null;
+            /**
+             * Definition Version
+             * @description Only for connection 'agnes-mail': the workflow version you reviewed. With resources (the exact recipients), the digest and the fingerprint it must equal what that version sends, or the consent is refused.
+             */
+            definition_version?: number | null;
+            /**
+             * Disclosure Digest
+             * @description Only for connection 'agnes-mail' (sending email in your name): the digest of the data sources that can reach the email, shown to you as the acknowledgement; the consent is refused when it is not the current one.
+             */
+            disclosure_digest?: string | null;
             /** Expires At */
             expires_at?: string | null;
             /** Operations */
@@ -97170,6 +97377,141 @@ export interface operations {
             };
         };
     };
+    get_reply_mailbox_api_admin_workflows_reply_mailbox_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReplyMailboxStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_reply_mailbox_api_admin_workflows_reply_mailbox_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplyMailboxBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_reply_mailbox_api_admin_workflows_reply_mailbox_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     admin_get_workspace_template_api_admin_workspace_prompt_template_get: {
         parameters: {
             query?: never;
@@ -118847,6 +119189,53 @@ export interface operations {
             };
         };
     };
+    list_curated_open_questions_api_memory_curated_questions_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenQuestionListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_memory_domains_api_memory_domains_get: {
         parameters: {
             query?: never;
@@ -119722,7 +120111,9 @@ export interface operations {
                 cursor?: string | null;
                 q?: string | null;
                 target_kind?: "memory" | "semantic_model" | "source_gap";
-                action?: ("create" | "update" | "retire" | "resolve_conflict") | null;
+                action?: ("create" | "update" | "retire" | "resolve_conflict")[] | null;
+                domain_id?: string[] | null;
+                check?: ("queued" | "checking" | "verified" | "no_gain" | "failed" | "could_not_check" | "decided_without" | "not_checked")[] | null;
             };
             header?: {
                 authorization?: string | null;
@@ -119837,6 +120228,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryDecisionOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cosign_memory_proposal_api_memory_proposals__proposal_id__cosign_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryCosignIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryProposalOut"];
                 };
             };
             /** @description Not authenticated */

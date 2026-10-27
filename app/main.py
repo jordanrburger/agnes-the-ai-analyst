@@ -728,6 +728,7 @@ from app.api.artifacts_access_requests import router as artifacts_access_request
 from app.api.artifacts_admin import router as artifacts_admin_router
 from app.api.artifacts_gc import router as artifacts_gc_router
 from app.api.artifacts_store_credentials_admin import router as artifacts_store_credentials_admin_router
+from app.api.admin_workflow_reply_mailbox import router as admin_workflow_reply_mailbox_router
 from app.api.artifacts_usage_telemetry_admin import router as artifacts_usage_telemetry_admin_router
 from app.api.attachments import router as attachments_router
 from app.api.authoring_suggestions import (
@@ -836,6 +837,7 @@ from app.api.memory_domain_suggestions import (
     public_router as memory_domain_suggestions_public_router,
 )
 from app.api.memory_domains import router as memory_domains_router
+from app.api.memory_open_questions import curated_router as memory_curated_questions_router
 from app.api.memory_open_questions import router as memory_open_questions_router
 from app.api.memory_received import router as memory_received_router
 from app.api.memory_review import router as memory_review_router
@@ -2072,6 +2074,10 @@ async def lifespan(app):
             ensure_memory_check_runner_user()
         except Exception as e:
             logger.warning("Could not seed memory-check-runner user: %s", e)
+
+        from app.services.admin_queue_notify import request_refresh
+
+        request_refresh()
 
         # The DuckDB half of migration 0098 — "everyone" becoming a scope on
         # the grant instead of a group, and `marketplace_plugins.is_system`
@@ -3779,6 +3785,7 @@ def create_app() -> FastAPI:
     app.include_router(users_router)
     app.include_router(memory_signals_router)
     app.include_router(memory_open_questions_router)
+    app.include_router(memory_curated_questions_router)
     app.include_router(company_decisions_router)
     app.include_router(decision_requests_router)
     app.include_router(memory_review_router)
@@ -4049,6 +4056,7 @@ def create_app() -> FastAPI:
     app.include_router(content_system_examples_router)
     app.include_router(artifacts_admin_router)
     app.include_router(artifacts_usage_telemetry_admin_router)
+    app.include_router(admin_workflow_reply_mailbox_router)
     app.include_router(admin_ops_export_router)
     app.include_router(admin_product_events_router)
     app.include_router(me_product_events_router)

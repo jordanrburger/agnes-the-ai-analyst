@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import quote, urlencode
 
 import duckdb
 import jinja2
@@ -1003,16 +1003,12 @@ templates.env.globals["admin_nav_holder_entries"] = _admin_nav_holder_entries
 @jinja2.pass_context
 def _admin_nav_attention(ctx) -> dict[str, int]:
     try:
-        from app.services.admin_dashboard import resolve_waiting_decisions
+        from app.services.admin_dashboard import nav_signals, resolve_waiting_decisions
 
         resolved = ctx.get("needs_you")
         if resolved is None:
             resolved = resolve_waiting_decisions()
-        return attention_counts(
-            (urlsplit(item.signal.href).path, item.count)
-            for item in resolved
-            if item.signal is not None and not item.failed and item.severity == "action"
-        )
+        return attention_counts((item.path, item.count) for item in nav_signals(resolved))
     except Exception:
         logger.warning("rail: admin attention counts unavailable", exc_info=True)
         return {}
@@ -1024,23 +1020,31 @@ templates.env.globals["admin_nav_attention"] = _admin_nav_attention
 @jinja2.pass_context
 def _admin_nav_attention_hints(ctx) -> dict[str, str]:
     try:
-        from app.services.admin_dashboard import resolve_waiting_decisions
-        from app.services.admin_queue_notify import waiting_phrase
+        from app.services.admin_dashboard import nav_signals, resolve_waiting_decisions
 
         resolved = ctx.get("needs_you")
         if resolved is None:
             resolved = resolve_waiting_decisions()
-        return attention_hints(
-            (urlsplit(item.signal.href).path, waiting_phrase(item.key, item.count, item.title))
-            for item in resolved
-            if item.signal is not None and not item.failed and item.severity == "action"
-        )
+        return attention_hints((item.path, item.phrase) for item in nav_signals(resolved))
     except Exception:
         logger.warning("rail: admin attention hints unavailable", exc_info=True)
         return {}
 
 
 templates.env.globals["admin_nav_attention_hints"] = _admin_nav_attention_hints
+
+
+def _admin_nav_labelled() -> bool:
+    try:
+        from app.services.improvement_waiting import one_count_on
+
+        return one_count_on()
+    except Exception:
+        logger.warning("rail: admin attention labels unavailable", exc_info=True)
+        return False
+
+
+templates.env.globals["admin_nav_labelled"] = _admin_nav_labelled
 
 
 @jinja2.pass_context
@@ -2886,6 +2890,7 @@ async def agents_page(
     # The builder's Triggers section warns when the public fire route is off:
     # no API reports the flag (the management routes work either way), and
     # without the warning an owner would hand a sender a URL that 404s.
+    from app.chat.tool_runtime import tools_runtime_available
     from app.instance_config import get_agent_inbound_triggers_enabled
     from app.services.agent_activity import attention_by_agent
 
@@ -2897,6 +2902,7 @@ async def agents_page(
         can_chat_here=can_chat_here,
         active_tab="agents",
         inbound_triggers_enabled=get_agent_inbound_triggers_enabled(),
+        tools_runtime=tools_runtime_available(),
         # Which cards to mark "N schedules need you" — the rail badge's number,
         # split by agent (decision D2 of the scheduled-agents UX plan: the
         # badge lands here, so this page has to show where the problem is).
@@ -4355,6 +4361,34 @@ def _memory_review_nav_enabled(user: dict | None) -> bool:
         return False
 
 
+def _memory_review_main_nav(user: dict | None) -> dict[str, int] | None:
+    if not user:
+        return None
+    try:
+        from app.auth.access import is_admin_session
+        from app.services.memory_queue_counts import cached_count
+        from src.corporate_memory.curation import (
+            curator_tools_on,
+            explicit_curated_domain_ids,
+            memory_review_reachable,
+            metric_owner_scope,
+        )
+        from src.corporate_memory.curator_queue import open_memory_proposals, ready_count
+
+        if not curator_tools_on() or is_admin_session(user):
+            return None
+        if memory_review_reachable(user):
+            curated = frozenset(explicit_curated_domain_ids(user))
+            count = cached_count(f"curator_ready:{user['id']}", lambda: ready_count(open_memory_proposals(), curated))
+            return {"ready": count or 0}
+        if metric_owner_scope(user):
+            return {"ready": 0}
+        return None
+    except Exception:
+        logger.warning("memory review main nav could not be resolved", exc_info=True)
+        return None
+
+
 def _agent_panel_nav_enabled() -> bool:
     from app.instance_config import get_agent_profiles_enabled
     from app.switches import switch_value
@@ -4478,6 +4512,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # is off, so the row goes with it.
         "can_data_apps": _data_apps_nav_enabled(),
         **rail_capabilities(user),
+        "memory_review_nav": _memory_review_main_nav(user),
         "personal_agent_conversation_agent_id": _personal_agent_conversation_agent_id(user),
         # "Report a problem" rail/user-menu entry + dialog — issue reports
         # are a Postgres-only table pair (A3 PG-first ratchet), so a

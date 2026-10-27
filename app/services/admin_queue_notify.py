@@ -49,6 +49,15 @@ class RolledUpQueue:
     count: Callable[[], int | None]
     title: Callable[[int], str]
     url: str
+    name: str | None = None
+    body: Callable[[int], str] | None = None
+
+    def text(self, count: int) -> tuple[str, str | None]:
+        from app.services.improvement_waiting import one_count_on
+
+        if self.name and self.body and one_count_on():
+            return self.name, self.body(count)
+        return self.title(count), None
 
 
 def memory_enabled() -> bool:
@@ -67,6 +76,15 @@ def _open_proposals(target_kind: str) -> Callable[[], int | None]:
         return improvement_proposals_repo().count_open(target_kind, reader=MemoryReader.organisation())
 
     return count
+
+
+def _memory_review_count() -> int | None:
+    from app.services.improvement_waiting import one_count_on, review_waiting
+
+    if not one_count_on():
+        return _open_proposals("memory")()
+    waiting = review_waiting()
+    return None if waiting is None else waiting.total
 
 
 def _unrouted_source_gaps() -> int | None:
@@ -102,16 +120,22 @@ ROLLED_UP_QUEUES: dict[str, RolledUpQueue] = {
         count=_unrouted_source_gaps,
         title=_counted("source gap found in conversations", "source gaps found in conversations"),
         url="/admin/improvement/source-gaps",
+        name="Source gaps",
+        body=lambda count: f"{count} found in conversations",
     ),
     "open_questions": RolledUpQueue(
         count=_open_questions,
         title=_counted("open question nobody has answered", "open questions nobody has answered"),
         url="/admin/improvement/questions",
+        name="Open questions",
+        body=lambda count: f"{count} nobody has answered",
     ),
     "memory_review": RolledUpQueue(
-        count=_open_proposals("memory"),
+        count=_memory_review_count,
         title=lambda count: f"Memory review: {count} waiting",
         url="/admin/improvement",
+        name="Memory review",
+        body=lambda count: f"{count} waiting",
     ),
     "membership_change_tracking": RolledUpQueue(
         count=_membership_tracking_attention,
@@ -388,12 +412,14 @@ def _announce_queue_row(
     *,
     rearm: bool,
     target_type: str = ADMIN_QUEUE_TARGET,
+    body: str | None = None,
 ) -> None:
     from app.notifications import inbox_envelope, publish_notification
 
     payload = {
         "kind": ADMIN_QUEUE_KIND,
         "title": title,
+        "body": body,
         "url": url,
         "event_key": queue_event_key(queue_key),
         "target_type": target_type,
@@ -600,14 +626,16 @@ def _run_rolled_up_queue(
         if last:
             state.set_count(queue_key, 0)
         return "off" if count is None else 0
+    title, body = queue.text(count)
     _announce_queue_row(
         inbox,
         recipient_ids,
         queue_key,
-        queue.title(count),
+        title,
         queue.url,
         rearm=count > last,
         target_type=queue_key,
+        body=body,
     )
     inbox.resolve_except(event_key, recipient_ids, "You are no longer an admin")
     if count != last:
@@ -637,9 +665,15 @@ def run_admin_queue_notifications(payload: dict | None = None) -> dict[str, Any]
             return {"status": "skipped", "reason": "already_running"}
         owners = _run_owner_notifications()
         recipient_ids = [r["id"] for r in admin_recipients()]
+        curators = _run_curator_notifications(set(recipient_ids))
         if not recipient_ids:
             logger.warning("admin-queue-notifications: no admin recipients found, leaving every row as it is")
-            return {"status": "skipped", "reason": "no_admin_recipients", "metric_owners": owners}
+            return {
+                "status": "skipped",
+                "reason": "no_admin_recipients",
+                "metric_owners": owners,
+                "curators": curators,
+            }
         items = admin_queue_items_repo()
         previous = state.counts()
         rolled_out = set(state.cutoffs())
@@ -678,7 +712,13 @@ def run_admin_queue_notifications(payload: dict | None = None) -> dict[str, Any]
             except Exception:
                 logger.exception("admin-queue-notifications: queue %s could not be updated", queue_key)
                 report[queue_key] = "failed"
-        return {"status": "ok", "recipients": len(recipient_ids), "queues": report, "metric_owners": owners}
+        return {
+            "status": "ok",
+            "recipients": len(recipient_ids),
+            "queues": report,
+            "metric_owners": owners,
+            "curators": curators,
+        }
 
 
 def _run_owner_notifications() -> dict[str, Any]:
@@ -688,6 +728,16 @@ def _run_owner_notifications() -> dict[str, Any]:
         return run_metric_owner_notifications()
     except Exception:
         logger.exception("admin-queue-notifications: metric owner items could not be updated")
+        return {"status": "failed"}
+
+
+def _run_curator_notifications(admin_ids: set[str]) -> dict[str, Any]:
+    from app.services.curator_notify import run_curator_notifications
+
+    try:
+        return run_curator_notifications(admin_ids)
+    except Exception:
+        logger.exception("admin-queue-notifications: curator items could not be updated")
         return {"status": "failed"}
 
 
@@ -709,6 +759,11 @@ def request_refresh() -> None:
         )
     except Exception:
         logger.warning("admin-queue-notifications: could not queue a refresh after a decision", exc_info=True)
+
+
+def refresh_waiting_counts() -> None:
+    invalidate_counts()
+    request_refresh()
 
 
 def request_linked_report_refresh() -> None:

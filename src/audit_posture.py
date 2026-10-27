@@ -800,6 +800,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/memory/proposals/{proposal_id}/statement": "memory.proposal_statement_edited",
     "POST /api/memory/proposals/{proposal_id}/retargeting": "memory.proposal_retargeted",
     "POST /api/memory/proposals/{proposal_id}/merge": "memory.proposals_merged",
+    "PUT /api/memory/proposals/{proposal_id}/cosign": "memory.proposal_cosign",
     "POST /api/memory/proposals/{proposal_id}/promotion": "memory.source_gap_promoted",
     "POST /api/memory/open-questions/{question_id}/answer": "memory.open_question_answered",
     "PUT /api/memory/open-questions/{question_id}/dismissal": "memory.open_question_dismissed",
@@ -1260,6 +1261,8 @@ POSTURE: dict[str, str] = {
     # -- app.api.artifacts_usage_telemetry_admin (design 2026-09-26 §2, Task 4) --
     "PUT /api/admin/artifacts/usage-telemetry/headers": "artifact.usage_telemetry.headers.set",
     "DELETE /api/admin/artifacts/usage-telemetry/headers": "artifact.usage_telemetry.headers.clear",
+    "PUT /api/admin/workflows/reply-mailbox": "workflow.reply_mailbox.set",
+    "DELETE /api/admin/workflows/reply-mailbox": "workflow.reply_mailbox.clear",
     "PUT /api/admin/artifacts/store-credentials": "artifact.store_credentials.set",
     "DELETE /api/admin/artifacts/store-credentials": "artifact.store_credentials.clear",
     "POST /api/admin/artifacts/store-probe": "artifact.store.probe",
@@ -2072,6 +2075,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/reach": "memory.items_browse",
     "GET /api/memory/open-questions": "memory.signals_browse",
     "GET /api/memory/open-questions/{question_id}": "memory.signals_browse",
+    "GET /api/memory/curated-questions": "memory.signals_browse",
     "GET /api/decisions/bundle": "decision.bundle_download",
     "GET /api/decisions": "decision.browse",
     "GET /api/decisions/{decision_id}": "decision.browse",
@@ -2685,6 +2689,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/issue-screenshot-links/{issue_id}/{expires}/{signature}": "issue.screenshot_link_view",
     # -- app.api.artifacts_usage_telemetry_admin (design 2026-09-26 §2, Task 4) --
     "GET /api/admin/artifacts/usage-telemetry/headers": "artifact.usage_telemetry.headers.read",
+    "GET /api/admin/workflows/reply-mailbox": "workflow.reply_mailbox.read",
     "GET /api/admin/artifacts/store-credentials": "artifact.store_credentials.read",
     "GET /api/admin/artifacts/usage-telemetry/status": "artifact.usage_telemetry.status.read",
     "GET /api/admin/product-events/status": "product_events.status.read",
