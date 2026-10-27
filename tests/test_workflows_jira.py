@@ -266,3 +266,62 @@ def test_dispatch_rejects_a_missing_description_when_the_issue_type_requires_one
     assert _send(monkeypatch, _reply({"key": "SUP-1"}), plan=plan)[0].outcome == "accepted"
     monkeypatch.setattr(jira, "fetch_required_fields", lambda *a: None)
     assert _send(monkeypatch, _reply({"key": "SUP-1"}), plan=plan)[0].outcome == "rejected"
+
+
+ISSUE_TYPES_REPLY = {
+    "startAt": 0,
+    "maxResults": 3,
+    "total": 5,
+    "issueTypes": [
+        {"self": "https://example.invalid/issuetype/10130", "id": "10130", "name": "Task", "subtask": False},
+        {"self": "https://example.invalid/issuetype/10131", "id": "10131", "name": "Bug", "subtask": False},
+    ],
+}
+
+
+def _fields_reply(*extra):
+    required = [
+        {"required": True, "name": "Issue Type", "key": "issuetype", "hasDefaultValue": False, "fieldId": "issuetype"},
+        {"required": True, "name": "Project", "key": "project", "hasDefaultValue": False, "fieldId": "project"},
+        {"required": True, "name": "Summary", "key": "summary", "hasDefaultValue": False, "fieldId": "summary"},
+    ]
+    return {"startAt": 0, "maxResults": 50, "total": 13, "fields": [*required, *extra]}
+
+
+def _fetch(monkeypatch, fields_reply):
+    from src.workflows.actions import jira
+
+    calls = []
+
+    def call(source, tool, arguments, *, subject_user_id):
+        calls.append((tool, arguments))
+        data = ISSUE_TYPES_REPLY if tool == jira.JIRA_ISSUE_TYPES else fields_reply
+        return _reply(data)
+
+    monkeypatch.setattr(jira, "call_connected_tool", call)
+    return jira.fetch_required_fields({"id": "jira"}, "owner", SITE, "SUP", "Bug"), calls
+
+
+def test_the_real_issue_type_reply_resolves_a_name_to_its_id(monkeypatch):
+    result, calls = _fetch(monkeypatch, _fields_reply())
+    assert result == ([], False)
+    assert calls[1][1] == {"cloudId": SITE, "projectIdOrKey": "SUP", "issueTypeId": "10131"}
+
+
+def test_the_real_field_reply_with_only_the_basics_is_ready_even_when_total_is_larger(jira_on, monkeypatch):
+    result, _calls = _fetch(monkeypatch, _fields_reply())
+    assert result == ([], False)
+    assert _readiness_run(monkeypatch, result) == [("jira_issue_type_simple", "ok")]
+
+
+def test_the_real_field_reply_with_a_required_custom_field_is_red(jira_on, monkeypatch):
+    custom = {
+        "required": True,
+        "name": "Customer",
+        "key": "customfield_10042",
+        "hasDefaultValue": False,
+        "fieldId": "customfield_10042",
+    }
+    result, _calls = _fetch(monkeypatch, _fields_reply(custom))
+    assert result == (["Customer"], False)
+    assert _readiness_run(monkeypatch, result) == [("jira_required_fields", "red")]
