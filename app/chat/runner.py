@@ -3190,12 +3190,15 @@ async def _dispatch_frame(frame: dict, queue: asyncio.Queue[dict]) -> None:
     await queue.put(frame)
 
 
+STDIN_FRAME_LIMIT_BYTES = 32 * 1024 * 1024
+
+
 async def _stdin_lines() -> asyncio.Queue[dict]:
     queue: asyncio.Queue[dict] = asyncio.Queue()
 
     async def reader() -> None:
         loop = asyncio.get_running_loop()
-        reader_obj = asyncio.StreamReader()
+        reader_obj = asyncio.StreamReader(limit=STDIN_FRAME_LIMIT_BYTES)
         protocol = asyncio.StreamReaderProtocol(reader_obj)
         await loop.connect_read_pipe(lambda: protocol, sys.stdin)
         while True:
