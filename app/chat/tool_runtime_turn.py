@@ -420,7 +420,7 @@ class RunGuard(AbstractCapability[None]):
         stop = state.stop_now()
         if stop is not None:
             return stop
-        agent = agents_repo().get_by_id(state.agent_id)
+        agent = agents_repo().get_by_id(state.agent_id, include_managed=True)
         if agent is None or agent.get("deleted_at") is not None:
             return TurnStopped("agent_not_found", "The agent was deleted while it ran.")
         block = agent_run_block(agent, turn.caller_id)

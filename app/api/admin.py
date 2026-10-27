@@ -7003,6 +7003,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "configured mail relay. OFF by default. Off: the email actions do not exist."
             ),
         },
+        "workflow_shared_agents": {
+            "kind": "bool",
+            "default": _flag_default("features", "workflow_shared_agents", False),
+            "hint": (
+                "Other people's agents in workflows: a person can lend an agent to run or approve named steps "
+                "of one workflow; activation copies it into an agent of the workflow's owner. Needs "
+                "agent_workflows. OFF by default. Off: such workflows are not ready and their steps and "
+                "approvals stop. Read on every call."
+            ),
+        },
         "workflow_data_reads": {
             "kind": "bool",
             "default": _flag_default("features", "workflow_data_reads", False),

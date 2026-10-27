@@ -35,7 +35,7 @@ class _StubAgentsRepo:
     def __init__(self, agent_row):
         self._row = agent_row
 
-    def get_by_id(self, agent_id):
+    def get_by_id(self, agent_id, include_managed=False):
         return self._row if agent_id == self._row.get("id") else None
 
 

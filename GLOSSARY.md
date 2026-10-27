@@ -1364,7 +1364,7 @@ A question a human step of a Workflow asks one named person. Only that person an
 _Avoid_: To-do, assignment, ticket. The web app calls it a question: "Questions for you".
 
 **Workflow Consent**:
-Permission a person gives one Workflow to use their own connection for named operations and outputs. It is visible on the Workflow, expires and can be revoked by the person who gave it, and it ends at a handover unless succession was allowed.
+Permission a person gives one Workflow to use their own connection for named operations and outputs, or to lend one of their own agents to run or approve named steps; lending also agrees that the agent's instructions are copied into the Workflow's runs. It is visible on the Workflow, expires and can be revoked by the person who gave it, and it ends at a handover unless succession was allowed.
 _Avoid_: Delegation, grant, impersonation
 
 **Sender Consent**:

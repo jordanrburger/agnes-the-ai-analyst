@@ -259,7 +259,7 @@ class AgentStepExecutor:
         snapshot = (ctx.execution_snapshot.get("agents") or {}).get(ctx.step_name)
         if not isinstance(snapshot, Mapping) or not snapshot.get("agent_id"):
             return StepBlocked("this step has no activated agent snapshot")
-        agent = agents_repo().get_by_id(str(snapshot["agent_id"]))
+        agent = agents_repo().get_by_id(str(snapshot["agent_id"]), include_managed=True)
         if agent is None or agent.get("deleted_at") is not None:
             return StepBlocked("the step's agent no longer exists")
         if str(agent.get("owner_user_id")) != str(ctx.owner_user_id):
@@ -267,6 +267,13 @@ class AgentStepExecutor:
         block = agent_run_block(agent, ctx.owner_user_id)
         if block:
             return StepBlocked(f"the step's agent cannot run: {block}")
+        borrowed = snapshot.get("borrowed") or {}
+        if borrowed:
+            from src.workflows.shared_agents import borrow_problem
+
+            loan_problem = borrow_problem(borrowed)
+            if loan_problem:
+                return StepBlocked(f"the step's agent cannot run: {loan_problem}")
         pinned_digest = snapshot.get("agent_digest")
         if not pinned_digest:
             return StepBlocked("the activation did not pin this agent's configuration")
@@ -350,6 +357,7 @@ class AgentStepExecutor:
             instructions=instructions,
             tool_constraints=tool_constraints,
             tool_forbidden=tool_forbidden,
+            loan=dict(borrowed) or None,
         )
         return Prepared(claim, compose_prompt(ctx, response_format), response_format, bound, dict(subject), dict(agent))
 
@@ -464,7 +472,7 @@ def step_launch_kwargs(context: Any) -> dict[str, Any]:
     if claim.agent_digest:
         from src.repositories import agents_repo
 
-        agent = agents_repo().get_by_id(claim.agent_id)
+        agent = agents_repo().get_by_id(claim.agent_id, include_managed=True)
         try:
             unchanged = agent is not None and current_agent_digest(agent) == claim.agent_digest
         except Exception as exc:

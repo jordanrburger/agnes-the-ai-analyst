@@ -150,12 +150,12 @@ class AgentsRepository:
             ],
         )
 
-    def get_by_id(self, agent_id: str) -> Optional[Dict[str, Any]]:
+    def get_by_id(self, agent_id: str, *, include_managed: bool = False) -> Optional[Dict[str, Any]]:
         """Includes soft-deleted rows so slug tombstoning is inspectable."""
         row = self.conn.execute("SELECT * FROM agents WHERE id = ?", [agent_id]).fetchone()
         return self._row_to_dict(row)
 
-    def get_by_ids(self, agent_ids: List[str]) -> Dict[str, Dict[str, Any]]:
+    def get_by_ids(self, agent_ids: List[str], *, include_managed: bool = False) -> Dict[str, Dict[str, Any]]:
         ids = sorted(set(agent_ids))
         if not ids:
             return {}
@@ -163,7 +163,9 @@ class AgentsRepository:
         rows = self.conn.execute(f"SELECT * FROM agents WHERE id IN ({marks})", ids).fetchall()
         return {d["id"]: d for d in (self._row_to_dict(r) for r in rows)}
 
-    def get_by_slug(self, owner_user_id: str, slug: str, *, include_deleted: bool = False) -> Optional[Dict[str, Any]]:
+    def get_by_slug(
+        self, owner_user_id: str, slug: str, *, include_deleted: bool = False, include_managed: bool = False
+    ) -> Optional[Dict[str, Any]]:
         # include_deleted spans soft-deleted rows because the (owner_user_id,
         # slug) UNIQUE constraint does too — the builder's slug picker must see
         # tombstones or a create-delete-create reuses a slug and hits the
@@ -175,7 +177,7 @@ class AgentsRepository:
         ).fetchone()
         return self._row_to_dict(row)
 
-    def get_runnable_by_slug(self, user_id: str, slug: str) -> Optional[Dict[str, Any]]:
+    def get_runnable_by_slug(self, user_id: str, slug: str, *, include_managed: bool = False) -> Optional[Dict[str, Any]]:
         """Agent *user_id* may RUN at a `/api/v1/agents/{slug}/...` runtime
         route: owned, or reachable via a ``ResourceType.AGENT`` grant
         through one of the caller's groups (remediation-program C2.3,
@@ -221,7 +223,7 @@ class AgentsRepository:
             return agent
         return None
 
-    def list_for_user(self, owner_user_id: str) -> List[Dict[str, Any]]:
+    def list_for_user(self, owner_user_id: str, *, include_managed: bool = False) -> List[Dict[str, Any]]:
         """Every agent this user owns — EXCEPT scratch rows.
 
         A `status='scratch'` agent is not an agent anyone made; it is the
@@ -244,7 +246,7 @@ class AgentsRepository:
         ).fetchall()
         return self._rows_to_dicts(rows)
 
-    def list(self, *, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+    def list(self, *, limit: Optional[int] = None, include_managed: bool = False) -> List[Dict[str, Any]]:
         """All live (non-soft-deleted) agents across owners, ordered by name.
 
         Used by the ``/admin/access`` AGENT grant projection (see
@@ -259,7 +261,7 @@ class AgentsRepository:
         rows = self.conn.execute(sql, params).fetchall()
         return self._rows_to_dicts(rows)
 
-    def list_for_admin(self) -> List[Dict[str, Any]]:
+    def list_for_admin(self, *, include_managed: bool = False) -> List[Dict[str, Any]]:
         """Every live agent on the instance, across owners — the admin inventory
         behind ``/admin/agents``.
 
