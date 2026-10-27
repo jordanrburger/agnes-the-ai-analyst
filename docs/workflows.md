@@ -62,7 +62,7 @@ Serverless Workflow 1.0 so import and export can follow.
 | step `agent` | A named agent works on a `task` with read-only `tools`, a typed `output_schema`, an optional `profile` and `sandbox` |
 | step `call` | One outside action from the action contract registry, with `input` and an `approval` policy; `action` is accepted as an alias |
 | step `retry` | On an agent step or a read-only call: `max_attempts` (1 to 3, default 1) and `backoff_seconds` (0 to 300). A failed attempt is stored as an attempt of the same step, not a new invocation; a write is never retried by the workflow |
-| step `human` | A named person answers |
+| step `human` | A named person answers: `human: $bindings.<person>`, an optional `task`, and an `output_schema` that must be an object (default: one text field `answer`). The answer is a task row, not an approval |
 | step `workflow` | Another workflow of the same owner, pinned by `digest` |
 | step `by` | Dedupe by a business-event key (`by`, `scope: workflow`) |
 | control `switch`, `fork`, `for`, `do` | Cases with `when` and a `default`; 2 to 8 fixed branches joined when all finish; a loop with a required `max_iterations` (at most 20) |
@@ -385,6 +385,29 @@ or deny with a reason; anything malformed or failed denies. A denial stops the a
 the approval is owner-routed; the decision names the `payload_hash` the person reviewed. A stage opens only
 after the previous one approved. The Inbox item is a projection of pending approval rows, with the exact
 content taken from the waiting step. Approving and rejecting are interactive-session only on purpose.
+
+Human tasks: a `human` step is run by `HumanStepExecutor` (`src/workflows/human_tasks.py`), installed next to
+the agent executor in the `workflow-run` job. The first pass opens one row in `workflow_human_tasks` for the
+step run (a unique key, so a repeated pass finds it), with the assignee resolved from the pinned person binding
+(never from a model), the rendered `task` text (at most 10,000 characters), the answer schema, the authority
+epoch and an expiry of `workflows.approval_ttl_hours` or the step deadline, whichever is earlier. Every pass
+returns `StepWaiting("human")` while the row is open, `StepDone(answer)` once answered, and a non-retryable
+`StepFailed` when it is expired or cancelled. The Inbox item is a `workflow_task` notification in "Needs you"
+that the sweep resolves once the row is no longer open. A test run assigns the task to the run's initiator.
+Answering is `POST /api/workflow-tasks/{id}/answer` in an interactive session by the assignee only (no owner,
+deputy, token or agent path): under the root-run lock the row must be open, unexpired and the caller the
+assignee, the answer must be an object that is storable and fits the schema, and it is saved once; a
+second concurrent answer gets `task_closed`. The run is kicked after the commit. Cancel (`cleanup`), handover
+(`void_open_tasks_in`, same locks as approvals) and the sweep's expiry close open rows; expiry also ends the
+step.
+
+Trust in an agent step's `task`: a reference to `$bindings.*` or `$run.input.*` is written into the
+instruction as authored or as supplied by whoever started the run. Any step output (`$<step>.output...`: a
+person's answer, another agent's result, an action or provider result, a nested workflow's output) is never
+written into the instruction; the task shows `[value N]` and the values follow in a block marked as content,
+never instructions, as `input` does. A person's answer also adds `person:<user id>` to the step's provenance
+sources. Downstream actions (Slack, Linear, artifacts) send step outputs as written: sending that text is the
+purpose of the step.
 
 Settings (`/admin/server-config`, read on every use): `workflows.approval_ttl_hours` (default 72, 1 to 720) is how
 long an approval stays open; `workflows.approver_budget_usd` (default 0.05) is the most one approver check may

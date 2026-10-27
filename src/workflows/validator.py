@@ -694,6 +694,10 @@ class _Walk:
         if "task" in body:
             self.check_references(body["task"], scope, f"{path}.task")
             out["task"] = body["task"]
+        if "output_schema" in body and not isinstance(body["output_schema"], dict):
+            self.error(
+                "invalid_output_schema", f"{path}.output_schema", "a human step answers with an object of named fields"
+            )
         self.common(body, out, path, scope)
         return out
 

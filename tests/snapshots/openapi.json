@@ -45164,6 +45164,18 @@
             "title": "Id",
             "type": "string"
           },
+          "reaches_nobody": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On a memory-domain curation grant just created: true when the domain is shared with no group, so its curators review knowledge nobody receives yet. Null everywhere else.",
+            "title": "Reaches Nobody"
+          },
           "requirement": {
             "default": "available",
             "title": "Requirement",
@@ -57043,6 +57055,62 @@
         "title": "MemoryCheckWaitOut",
         "type": "object"
       },
+      "MemoryCosignIn": {
+        "additionalProperties": false,
+        "properties": {
+          "domain_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Domain Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "domain_id"
+        ],
+        "title": "MemoryCosignIn",
+        "type": "object"
+      },
+      "MemoryCosignOut": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "domain_id": {
+            "title": "Domain Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "domain_id",
+          "user_id"
+        ],
+        "title": "MemoryCosignOut",
+        "type": "object"
+      },
       "MemoryCreateRequest": {
         "properties": {
           "content": {
@@ -58729,6 +58797,14 @@
             "title": "Conflict Items",
             "type": "array"
           },
+          "cosigns": {
+            "description": "Curators who co-signed this proposal for one of its domains (\"Looks right for Sales\"), one per domain, while curator review tools are on. Only co-signs of the current statement and domains are listed. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.",
+            "items": {
+              "$ref": "#/components/schemas/MemoryCosignOut"
+            },
+            "title": "Cosigns",
+            "type": "array"
+          },
           "created_at": {
             "anyOf": [
               {
@@ -59153,6 +59229,14 @@
               "$ref": "#/components/schemas/ConflictItemOut"
             },
             "title": "Conflict Items",
+            "type": "array"
+          },
+          "cosigns": {
+            "description": "Curators who co-signed this proposal for one of its domains (\"Looks right for Sales\"), one per domain, while curator review tools are on. Only co-signs of the current statement and domains are listed. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.",
+            "items": {
+              "$ref": "#/components/schemas/MemoryCosignOut"
+            },
+            "title": "Cosigns",
             "type": "array"
           },
           "created_at": {
@@ -65274,6 +65358,14 @@
       },
       "OpenQuestionDomainOut": {
         "properties": {
+          "curators": {
+            "description": "The domain's memory curators, listed while curator review tools are on. They review the domain's knowledge but hold no decision rights unless also listed in `owners`.",
+            "items": {
+              "$ref": "#/components/schemas/OpenQuestionOwnerOut"
+            },
+            "title": "Curators",
+            "type": "array"
+          },
           "domain_id": {
             "title": "Domain Id",
             "type": "string"
@@ -68913,6 +69005,22 @@
             "title": "Group",
             "type": "string"
           },
+          "row_verdict": {
+            "anyOf": [
+              {
+                "enum": [
+                  "all_rows",
+                  "no_rows",
+                  "some_rows"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Verdict"
+          },
           "rows_visible": {
             "anyOf": [
               {
@@ -68937,13 +69045,40 @@
             "title": "Bytes Billed",
             "type": "integer"
           },
+          "count_filter_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count Filter Column"
+          },
           "dialect": {
             "title": "Dialect",
             "type": "string"
           },
+          "estimate_source": {
+            "default": "dry_run",
+            "enum": [
+              "dry_run",
+              "unknown"
+            ],
+            "title": "Estimate Source",
+            "type": "string"
+          },
           "estimated_bytes": {
-            "title": "Estimated Bytes",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Bytes"
           },
           "job_ids": {
             "default": [],
@@ -68953,9 +69088,44 @@
             "title": "Job Ids",
             "type": "array"
           },
+          "object_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Object Type"
+          },
+          "sample_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Column"
+          },
+          "sample_days": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Sample Days",
+            "type": "array"
+          },
           "sample_method": {
             "anyOf": [
               {
+                "enum": [
+                  "tablesample",
+                  "limit",
+                  "partition_days"
+                ],
                 "type": "string"
               },
               {
@@ -68974,6 +69144,25 @@
               }
             ],
             "title": "Sample Percent"
+          },
+          "sample_skipped_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "identity_only_policy",
+                  "sampling_unsupported",
+                  "no_partitioned_window",
+                  "window_too_expensive",
+                  "window_price_unknown",
+                  "window_failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Skipped Reason"
           }
         },
         "required": [
@@ -69191,6 +69380,22 @@
                 "type": "null"
               }
             ]
+          },
+          "row_verdict": {
+            "anyOf": [
+              {
+                "enum": [
+                  "all_rows",
+                  "no_rows",
+                  "some_rows"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Verdict"
           },
           "rows_total": {
             "anyOf": [
@@ -105366,6 +105571,147 @@
         "title": "WorkflowShow",
         "type": "object"
       },
+      "WorkflowTaskAnswerBody": {
+        "properties": {
+          "answer": {
+            "additionalProperties": true,
+            "description": "The answer, an object that satisfies the task's answer_schema.",
+            "title": "Answer",
+            "type": "object"
+          }
+        },
+        "required": [
+          "answer"
+        ],
+        "title": "WorkflowTaskAnswerBody",
+        "type": "object"
+      },
+      "WorkflowTaskAnswerOut": {
+        "properties": {
+          "answered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answered At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state"
+        ],
+        "title": "WorkflowTaskAnswerOut",
+        "type": "object"
+      },
+      "WorkflowTaskItem": {
+        "properties": {
+          "answer_schema": {
+            "additionalProperties": true,
+            "description": "The JSON Schema the answer must satisfy; always an object.",
+            "title": "Answer Schema",
+            "type": "object"
+          },
+          "artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Id"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "step": {
+            "title": "Step",
+            "type": "string"
+          },
+          "task": {
+            "description": "What the person is asked, written by the workflow's author; treat it as untrusted text.",
+            "title": "Task",
+            "type": "string"
+          },
+          "test_run": {
+            "title": "Test Run",
+            "type": "boolean"
+          },
+          "workflow_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Title"
+          }
+        },
+        "required": [
+          "id",
+          "run_id",
+          "step",
+          "state",
+          "task",
+          "answer_schema",
+          "test_run",
+          "expires_at",
+          "created_at"
+        ],
+        "title": "WorkflowTaskItem",
+        "type": "object"
+      },
+      "WorkflowTaskList": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowTaskItem"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "WorkflowTaskList",
+        "type": "object"
+      },
       "WorkflowVersionOut": {
         "properties": {
           "contract_drift": {
@@ -107107,7 +107453,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.6.0"
+    "version": "2026.44.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -177436,6 +177782,74 @@
         ]
       }
     },
+    "/api/memory/curated-questions": {
+      "get": {
+        "description": "The open knowledge questions in the domains you curate, for reading: an admin who may read conversation\ntranscripts sees every question that has a domain, any other caller only the domains their curation grants name\n(curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is\nempty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question\nwith no domain is not listed. Needs curator review tools on (`404 not_found` otherwise) and a curation grant\n(`403 not_a_curator`).",
+        "operationId": "list_curated_open_questions_api_memory_curated_questions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenQuestionListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Curated Open Questions",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/api/memory/domains": {
       "get": {
         "description": "List all memory domains for pickers and dropdowns.\n\nReturns every row in ``memory_domains``. Authenticated users only \u2014 the\ndomain catalog is non-sensitive metadata.",
@@ -179058,6 +179472,81 @@
           }
         },
         "summary": "Decide Memory Proposal",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/proposals/{proposal_id}/cosign": {
+      "put": {
+        "description": "Co-sign a memory proposal for one of its domains: \"Looks right for Sales\". Domain curators only.\n\nFor a proposal that names several domains when no one curates all of them, so an admin decides it. A curator\nof one of those domains records that it looks right for that domain; the proposal lists it in `cosigns`\n(one per domain, a later co-sign for the same domain replaces the earlier one) and the admin still approves\nor rejects. Needs curator review tools on (`404 not_found`). `403 not_a_curator` for a domain the caller\ndoes not curate or the proposal does not name, `409 proposal_not_open` once it is decided, and\n`409 curator_decides` when the caller may decide it themselves, and `409 proposal_changed` when its statement or\ndomains changed meanwhile; an admin decides instead of co-signing (`409 admin_decides`). A co-sign is tied to\nthe statement it approved: once the statement is edited or merged, or the domain is dropped, it is no longer\nlisted.",
+        "operationId": "cosign_memory_proposal_api_memory_proposals__proposal_id__cosign_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryCosignIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cosign Memory Proposal",
         "tags": [
           "memory"
         ]
@@ -206434,6 +206923,252 @@
           }
         },
         "summary": "Reconcile Invocation",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflow-tasks": {
+      "get": {
+        "description": "Workflow steps waiting for your answer: the tasks given to you by name.",
+        "operationId": "list_my_tasks_api_workflow_tasks_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only this workflow's tasks.",
+            "in": "query",
+            "name": "artifact_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this workflow's tasks.",
+              "title": "Artifact Id"
+            }
+          },
+          {
+            "description": "Only tasks whose step or question holds every word, any case.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only tasks whose step or question holds every word, any case.",
+              "title": "Q"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowTaskList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List My Tasks",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflow-tasks/{task_id}": {
+      "get": {
+        "description": "One workflow task, for the person it was given to. It needs no access to the workflow itself.",
+        "operationId": "show_task_api_workflow_tasks__task_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowTaskItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Show Task",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflow-tasks/{task_id}/answer": {
+      "post": {
+        "description": "Answer one workflow task. Only the named person in an interactive session may; tokens and agents are refused.",
+        "operationId": "answer_task_api_workflow_tasks__task_id__answer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowTaskAnswerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowTaskAnswerOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Answer Task",
         "tags": [
           "workflows"
         ]

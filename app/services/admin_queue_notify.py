@@ -637,9 +637,15 @@ def run_admin_queue_notifications(payload: dict | None = None) -> dict[str, Any]
             return {"status": "skipped", "reason": "already_running"}
         owners = _run_owner_notifications()
         recipient_ids = [r["id"] for r in admin_recipients()]
+        curators = _run_curator_notifications(set(recipient_ids))
         if not recipient_ids:
             logger.warning("admin-queue-notifications: no admin recipients found, leaving every row as it is")
-            return {"status": "skipped", "reason": "no_admin_recipients", "metric_owners": owners}
+            return {
+                "status": "skipped",
+                "reason": "no_admin_recipients",
+                "metric_owners": owners,
+                "curators": curators,
+            }
         items = admin_queue_items_repo()
         previous = state.counts()
         rolled_out = set(state.cutoffs())
@@ -678,7 +684,13 @@ def run_admin_queue_notifications(payload: dict | None = None) -> dict[str, Any]
             except Exception:
                 logger.exception("admin-queue-notifications: queue %s could not be updated", queue_key)
                 report[queue_key] = "failed"
-        return {"status": "ok", "recipients": len(recipient_ids), "queues": report, "metric_owners": owners}
+        return {
+            "status": "ok",
+            "recipients": len(recipient_ids),
+            "queues": report,
+            "metric_owners": owners,
+            "curators": curators,
+        }
 
 
 def _run_owner_notifications() -> dict[str, Any]:
@@ -688,6 +700,16 @@ def _run_owner_notifications() -> dict[str, Any]:
         return run_metric_owner_notifications()
     except Exception:
         logger.exception("admin-queue-notifications: metric owner items could not be updated")
+        return {"status": "failed"}
+
+
+def _run_curator_notifications(admin_ids: set[str]) -> dict[str, Any]:
+    from app.services.curator_notify import run_curator_notifications
+
+    try:
+        return run_curator_notifications(admin_ids)
+    except Exception:
+        logger.exception("admin-queue-notifications: curator items could not be updated")
         return {"status": "failed"}
 
 
