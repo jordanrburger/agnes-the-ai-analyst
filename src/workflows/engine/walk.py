@@ -315,16 +315,16 @@ class Walk:
             "input": resolve(body.get("input") or {}, scope),
         }
         if kind == "agent":
-            decision = self.co.authorize(
+            granted = self.co.authorize(
                 run_id=self.run["id"],
                 contract="agent.start",
                 step=sr["step_path"],
                 agent_slug=stringify(resolve(body.get("agent"), scope)),
             )
-            if decision is not None and not decision.allowed:
-                return S.blocked(f"not authorized: {decision.message}", self.co.after(S.BLOCKED_RECHECK_SECONDS))
-            if decision is not None:
-                resolved["limits"] = dict(decision.limits)
+            if granted is not None and not granted.allowed:
+                return S.blocked(f"not authorized: {granted.message}", self.co.after(S.BLOCKED_RECHECK_SECONDS))
+            if granted is not None:
+                resolved["limits"] = dict(granted.limits)
         sctx = self.context(name, body, kind, ctx, sr, resolved)
         budget = sctx.budget
         try:
