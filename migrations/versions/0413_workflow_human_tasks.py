@@ -1,7 +1,7 @@
 """workflow human tasks: a person step waits for an answer from the named person
 
-Revision ID: 0411_workflow_human_tasks
-Revises: 0410_otlp_outcome_ledger
+Revision ID: 0413_workflow_human_tasks
+Revises: 0412_projection_dirty_trigger
 Create Date: 2026-10-27
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0411_workflow_human_tasks"
-down_revision: str | Sequence[str] | None = "0410_otlp_outcome_ledger"
+revision: str = "0413_workflow_human_tasks"
+down_revision: str | Sequence[str] | None = "0412_projection_dirty_trigger"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

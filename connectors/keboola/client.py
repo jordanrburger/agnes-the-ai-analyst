@@ -363,7 +363,7 @@ class KeboolaClient:
 
         return date_columns
 
-    def get_pyarrow_schema(self, table_id: str, *, exact: bool = False) -> Optional[pa.Schema]:
+    def get_pyarrow_schema(self, table_id: str, *, exact: bool = True) -> Optional[pa.Schema]:
         """
         Get PyArrow schema for given table from Keboola metadata.
 
@@ -407,6 +407,15 @@ class KeboolaClient:
             )
 
         return pa.schema(fields)
+
+    def exact_decimal_columns(self, table_id: str) -> List[str]:
+        column_metadata = self.get_table_metadata(table_id).get("column_metadata", {})
+        columns = []
+        for col_name, col_meta_list in column_metadata.items():
+            kbc_type, length = self._resolve_keboola_column(col_meta_list)
+            if kbc_type in DECIMAL_KBC_TYPES and decimal_target(kbc_type, length)[0] is not None:
+                columns.append(col_name)
+        return columns
 
     def _convert_to_unix_timestamp(self, timestamp_str: str) -> str:
         """
