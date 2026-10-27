@@ -103408,6 +103408,32 @@
             "title": "Connection",
             "type": "string"
           },
+          "contract_fingerprint": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for connection 'agnes-mail': the fingerprint of the email action you reviewed.",
+            "title": "Contract Fingerprint"
+          },
+          "definition_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for connection 'agnes-mail': the workflow version you reviewed. With resources (the exact recipients), the digest and the fingerprint it must equal what that version sends, or the consent is refused.",
+            "title": "Definition Version"
+          },
           "disclosure_digest": {
             "anyOf": [
               {

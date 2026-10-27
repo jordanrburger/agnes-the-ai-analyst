@@ -179,7 +179,9 @@ def consent_grant(
     connection: str = typer.Option(..., "--connection", help="The connection's name, as the workflow lists it."),
     operation: list[str] = typer.Option(..., "--operation", help="An operation you allow; repeatable."),
     resource: list[str] = typer.Option(
-        [], "--resource", help="Only this destination; repeatable. Omitted: the workflow's own."
+        [],
+        "--resource",
+        help="Only this destination; repeatable. Omitted: the workflow's own. For agnes-mail: every recipient.",
     ),
     output: list[str] = typer.Option(
         [], "--output", help="FIELD=VALUE: the only value that may be sent in that field; repeatable."
@@ -190,6 +192,12 @@ def consent_grant(
         None,
         "--disclosure-digest",
         help="Connection agnes-mail only: the digest of the data sources that can reach the email, as readiness shows it.",
+    ),
+    contract_fingerprint: str | None = typer.Option(
+        None, "--contract-fingerprint", help="Connection agnes-mail only: the email action version you reviewed."
+    ),
+    definition_version: int | None = typer.Option(
+        None, "--definition-version", help="Connection agnes-mail only: the workflow version you reviewed."
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
@@ -217,6 +225,10 @@ def consent_grant(
         payload["expires_at"] = expires_at
     if disclosure_digest:
         payload["disclosure_digest"] = disclosure_digest
+    if contract_fingerprint:
+        payload["contract_fingerprint"] = contract_fingerprint
+    if definition_version is not None:
+        payload["definition_version"] = definition_version
     resp = api_post(f"/api/workflows/{artifact_id}/consents", json=payload)
     if resp.status_code != 201:
         _fail(resp)

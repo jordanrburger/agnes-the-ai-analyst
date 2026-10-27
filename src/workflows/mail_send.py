@@ -5,6 +5,7 @@ import hashlib
 import os
 import re
 import smtplib
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email import errors, policy
@@ -18,7 +19,7 @@ MAX_DISPLAY_NAME = 80
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _DISPLAY_FORBIDDEN = re.compile(r'[\x00-\x1f\x7f"<>\\]')
 
-Status = Literal["accepted", "rejected", "unknown"]
+Status = Literal["accepted", "rejected", "unknown", "blocked"]
 
 
 @dataclass(frozen=True)
@@ -92,7 +93,13 @@ def _reply_text(reply: object) -> str:
     return str(reply)[:300]
 
 
-def deliver(message: EmailMessage, *, envelope_from: str, recipients: list[str]) -> MailOutcome:
+def deliver(
+    message: EmailMessage,
+    *,
+    envelope_from: str,
+    recipients: list[str],
+    before_data: Callable[[], str | None] | None = None,
+) -> MailOutcome:
     host = os.environ.get("SMTP_HOST")
     if not host:
         return MailOutcome("rejected", "the instance has no mail relay configured")
@@ -122,6 +129,12 @@ def deliver(message: EmailMessage, *, envelope_from: str, recipients: list[str])
             with contextlib.suppress(smtplib.SMTPException, OSError):
                 smtp.rset()
             return MailOutcome("rejected", f"the relay refused {len(refused)} of {len(recipients)} recipients")
+        if before_data is not None:
+            reason = before_data()
+            if reason:
+                with contextlib.suppress(smtplib.SMTPException, OSError):
+                    smtp.rset()
+                return MailOutcome("blocked", reason)
         code, reply = smtp.docmd("DATA")
         if code != 354:
             return MailOutcome("rejected", f"the relay did not accept DATA ({code})")
@@ -139,7 +152,7 @@ def deliver(message: EmailMessage, *, envelope_from: str, recipients: list[str])
             with contextlib.suppress(smtplib.SMTPException, OSError):
                 smtp.close()
     text = _reply_text(reply)
-    if 200 <= code < 300:
+    if code == 250:
         return MailOutcome("accepted", "the relay accepted the message", text)
     if 400 <= code < 600:
         return MailOutcome("rejected", f"the relay refused the message ({code})", text)

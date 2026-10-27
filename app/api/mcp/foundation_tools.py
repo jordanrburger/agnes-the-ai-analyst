@@ -14339,6 +14339,8 @@ def register_foundation_tools(
         expires_at: str | None = None,
         succession_allowed: bool = False,
         disclosure_digest: str | None = None,
+        contract_fingerprint: str | None = None,
+        definition_version: int | None = None,
     ) -> dict:
         """Lend your own connection to a workflow that asks for it — only you can, and only a person, not an agent.
 
@@ -14357,6 +14359,9 @@ def register_foundation_tools(
             succession_allowed: Keep the consent when the workflow is handed to a new owner.
             disclosure_digest:  Only for connection ``agnes-mail`` (agreeing to send email in your name): the
                                 digest of the data sources that can reach the email, as readiness shows it.
+            contract_fingerprint: Only for ``agnes-mail``: the email action version you reviewed.
+            definition_version: Only for ``agnes-mail``: the workflow version you reviewed. With ``resources``
+                                (every recipient) and the digest it must equal what that version sends.
 
         Mirrors ``POST /api/workflows/{id}/consents`` and ``agnes workflow consent grant``.
         """
@@ -14371,6 +14376,8 @@ def register_foundation_tools(
             ("outputs", outputs),
             ("expires_at", expires_at),
             ("disclosure_digest", disclosure_digest),
+            ("contract_fingerprint", contract_fingerprint),
+            ("definition_version", definition_version),
         ):
             if value is not None:
                 payload[key] = value

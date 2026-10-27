@@ -134,16 +134,29 @@ def pin_for(req: SenderRequirement, row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def candidate_requirements(artifact_id: str, owner_user_id: str) -> list[tuple[dict[str, Any], SenderRequirement]]:
-    from src.workflows import consents as consent_rules
+def candidate_requirements(
+    artifact_id: str, owner_user_id: str
+) -> list[tuple[int, dict[str, Any], SenderRequirement]]:
+    from src.repositories import workflow_activations_repo, workflows_repo
     from src.workflows import service
 
-    found: list[tuple[dict[str, Any], SenderRequirement]] = []
-    for definition in consent_rules._candidate_definitions(artifact_id):
+    repo = workflows_repo()
+    rows: list[dict[str, Any]] = []
+    latest = repo.latest_version(artifact_id)
+    if latest is not None:
+        rows.append(latest)
+    active = workflow_activations_repo().get_active(artifact_id)
+    if active is not None:
+        pinned = repo.get_version(artifact_id, active["version_number"])
+        if pinned is not None and all(pinned["version_number"] != r["version_number"] for r in rows):
+            rows.append(pinned)
+    found: list[tuple[int, dict[str, Any], SenderRequirement]] = []
+    for row in rows:
+        definition = row["definition"]
         result = service.validate(definition, owner_user_id=owner_user_id, artifact_id=artifact_id)
         req = requirement(definition, result.disclosure)
         if req is not None:
-            found.append((definition, req))
+            found.append((int(row["version_number"]), definition, req))
     return found
 
 
@@ -152,7 +165,10 @@ def grant(
     person_user_id: str,
     artifact_id: str,
     operations: list[str],
+    recipients: list[str] | None,
     acknowledged_disclosure_digest: str | None,
+    contract_fingerprint: str | None,
+    definition_version: int | None,
     expires_at: datetime | None,
     succession_allowed: bool,
     now: datetime | None = None,
@@ -170,18 +186,35 @@ def grant(
         raise consent_rules.ConsentInvalid(f"a sender consent covers {SEND_CONTRACT} only")
     if not rights.user_is_active(person_user_id):
         raise consent_rules.ConsentInvalid("your account is not active")
-    match: SenderRequirement | None = None
-    for _definition, req in candidate_requirements(artifact_id, workflow["owner_user_id"]):
-        if req.sender_user_id == person_user_id:
-            match = req
-            break
-    if match is None:
+    candidates = [
+        (number, req)
+        for number, _definition, req in candidate_requirements(artifact_id, workflow["owner_user_id"])
+        if req.sender_user_id == person_user_id
+    ]
+    if not candidates:
         raise consent_rules.ConsentNotRequested("this workflow does not ask to send email in your name")
-    if match.sender_user_id == workflow["owner_user_id"]:
+    if any(req.sender_user_id == workflow["owner_user_id"] for _n, req in candidates):
         raise consent_rules.ConsentNotRequested("you own this workflow; sending in your own name needs no consent")
-    if acknowledged_disclosure_digest != match.disclosure_digest:
+    if recipients is None or acknowledged_disclosure_digest is None or contract_fingerprint is None:
         raise consent_rules.ConsentInvalid(
-            "acknowledge the data that can reach the email: the digest you confirmed is not the current one"
+            "confirm the recipients, the data that can reach the email, the action version and the workflow version"
+        )
+    if definition_version is None:
+        raise consent_rules.ConsentInvalid("name the workflow version you reviewed")
+    match = next((req for number, req in candidates if number == definition_version), None)
+    if match is None:
+        raise consent_rules.ConsentInvalid(
+            "that workflow version is no longer the latest or the active one; review the current version"
+        )
+    submitted = (
+        sorted({a.strip().lower() for a in recipients}),
+        acknowledged_disclosure_digest,
+        contract_fingerprint,
+    )
+    if submitted != (list(match.recipients), match.disclosure_digest, match.contract_fingerprint):
+        raise consent_rules.ConsentInvalid(
+            "what you confirmed (recipients, data that can reach the email, action version) is not what that "
+            "workflow version sends"
         )
     if not match.recipients:
         raise consent_rules.ConsentInvalid("the workflow names no recipients")
@@ -195,7 +228,7 @@ def grant(
         artifact_id=artifact_id,
         person_user_id=person_user_id,
         connection_ref=SENDER_CONNECTION,
-        scope=scope_for(match),
+        scope={**scope_for(match), "definition_version": definition_version},
         expires_at=expiry,
         succession_allowed=succession_allowed,
         expected_owner=workflow["owner_user_id"],

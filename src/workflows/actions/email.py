@@ -27,6 +27,7 @@ from src.workflows.engine.executors import AttemptRef, EffectPlan, SendResult, S
 
 MAX_SUBJECT_CHARS = 200
 MAX_BODY_CHARS = 50000
+SIMULATED_DOMAIN = "simulated.invalid"
 MAX_TO = 5
 MAX_CC = 5
 MAX_REPLIES = 10
@@ -167,6 +168,7 @@ class EmailSend:
             "reply_to": sender["email"],
             "from_display": mail_send.display_name(sender["name"] or sender["email"], instance_label()),
             "from_address": from_address,
+            "message_id": mail_send.message_id_for(ctx.root_run_id, ctx.invocation_key, from_address),
         }
         return build_plan(ctx, contract, content=content, destination={"to": to_set, "cc": cc_set})
 
@@ -177,21 +179,26 @@ class EmailSend:
         return authorize_resources(plan, ctx, connection=None, resources=recipients)
 
     def simulate(self, ctx: StepContext, plan: EffectPlan) -> Mapping[str, Any]:
-        reference = "simulated:" + digest_of(plan.payload)[7:19]
+        reference = f"<wf-{digest_of(plan.payload)[7:39]}@{SIMULATED_DOMAIN}>"
         return {"ref": reference, "message_id": reference}
+
+    def recheck(self, ctx: StepContext, plan: EffectPlan) -> None:
+        fresh = self.plan(ctx)
+        if digest_of(fresh.payload) != digest_of(plan.payload) or digest_of(fresh.destination) != digest_of(
+            plan.destination
+        ):
+            raise ActionBlocked("the action changed between planning and sending", code="plan_changed")
+        reauthorize(plan, ctx, self.authorize(plan, ctx))
 
     def send(self, ctx: StepContext, plan: EffectPlan, attempt: AttemptRef) -> SendResult:
         try:
-            fresh = self.plan(ctx)
-            if digest_of(fresh.payload) != digest_of(plan.payload) or digest_of(fresh.destination) != digest_of(
-                plan.destination
-            ):
-                raise ActionBlocked("the action changed between planning and sending", code="plan_changed")
-            reauthorize(plan, ctx, self.authorize(plan, ctx))
+            self.recheck(ctx, plan)
+        except ActionBlocked:
+            raise
         except ActionRefused as exc:
             return SendResult("rejected", error=exc.message)
         content = plan.payload["input"]
-        message_id = mail_send.message_id_for(ctx.root_run_id, attempt.invocation_id, content["from_address"])
+        message_id = content["message_id"]
         try:
             message = mail_send.build_message(
                 from_name=content["from_display"],
@@ -206,21 +213,42 @@ class EmailSend:
             )
         except (ValueError, TypeError) as exc:
             return SendResult("rejected", error=f"the message could not be built: {type(exc).__name__}")
-        outcome = mail_send.deliver(
-            message,
-            envelope_from=content["from_address"],
-            recipients=[*content["to"], *content["cc"]],
-        )
+
+        def still_allowed() -> str | None:
+            try:
+                self.recheck(ctx, plan)
+            except ActionRefused as exc:
+                return exc.message or "authority changed"
+            return None
+
+        known = {"ref": message_id, "message_id": message_id}
+        try:
+            outcome = mail_send.deliver(
+                message,
+                envelope_from=content["from_address"],
+                recipients=[*content["to"], *content["cc"]],
+                before_data=still_allowed,
+            )
+        except Exception as exc:  # noqa: BLE001
+            return SendResult(
+                "unknown",
+                output=known,
+                provider_ref=message_id,
+                error=f"the send ended unexpectedly: {type(exc).__name__}",
+            )
+        if outcome.status == "blocked":
+            raise ActionBlocked(outcome.detail, code="authority_changed")
         digest = digest_of({"status": outcome.status, "queue": outcome.queue_response})
+        provider_ref = f"{message_id} {outcome.queue_response or ''}".strip()[:500]
         if outcome.status == "accepted":
             return SendResult(
-                "accepted",
-                output={"ref": message_id, "message_id": message_id},
-                provider_ref=f"{message_id} {outcome.queue_response or ''}".strip()[:500],
-                response_digest=digest,
-                cost_usd=Decimal(0),
+                "accepted", output=known, provider_ref=provider_ref, response_digest=digest, cost_usd=Decimal(0)
             )
-        return SendResult(outcome.status, error=outcome.detail, response_digest=digest)
+        if outcome.status == "unknown":
+            return SendResult(
+                "unknown", output=known, provider_ref=provider_ref, error=outcome.detail, response_digest=digest
+            )
+        return SendResult("rejected", error=outcome.detail, response_digest=digest)
 
 
 def _headers(message: Mapping[str, Any]) -> dict[str, str]:
@@ -330,9 +358,13 @@ class EmailFindReplies:
                 raise ActionBlocked("the action changed between planning and sending", code="plan_changed")
             subject = reauthorize(plan, ctx, self.authorize(plan, ctx))
             source = find_connection(ctx, "gmail")
+        except ActionBlocked:
+            raise
         except ActionRefused as exc:
             return SendResult("rejected", error=exc.message)
         content = plan.payload["input"]
+        if content["message_id"].endswith(f"@{SIMULATED_DOMAIN}>"):
+            return SendResult("accepted", output={"replies": []}, response_digest=digest_of([]))
         allowed = set(content["from"])
         query = f"from:({' OR '.join(content['from'])}) after:{content['since']}"
         try:

@@ -384,9 +384,10 @@ Switch `workflow_email_send` (rollout, default off; also needs `agent_workflows`
   configuration that already serves sign-in links). It is a separate sender from `send_smtp_email`, which is
   untouched. Headers are built with `email.headerregistry.Address`; `From:` is "<sender name> via <instance>"
   (sanitised, 80 characters) on the instance's own address, `Reply-To:` the sender's account email, `Message-ID`
-  `<wf-{sha256(root run, invocation)[:32]}@domain>` (stable per invocation, returned in the receipt). The session
+  `<wf-{sha256(root run, invocation key)[:32]}@domain>` (derived at planning, part of the approved payload, kept in the output of accepted and unknown results). The session
   is driven command by command: `mail`, `rcpt` for every recipient (any refusal means `rset` and rejected),
-  `DATA`, body, final reply. Failure before the body is rejected; a final 4xx or 5xx is rejected; a final 2xx is
+  an authority and switch recheck (a change aborts with `rset` and the step is blocked, the attempt is withdrawn),
+  `DATA`, body, final reply (exactly 250 is accepted). Failure before the body is rejected; a final 4xx or 5xx is rejected; a final 2xx is
   accepted even if `QUIT` fails; a dropped connection or timeout after the body is `unknown`.
 - Contract `email.send`: write, retry `once`, `owner_service`; destinations `to[]` (1 to 5) and `cc[]` (0 to 5),
   canonicalised (lower case, sorted); the whole recipient set is compared at planning, authorisation, claim and

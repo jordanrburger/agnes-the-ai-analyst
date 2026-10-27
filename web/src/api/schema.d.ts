@@ -69223,6 +69223,16 @@ export interface components {
             /** Connection */
             connection: string;
             /**
+             * Contract Fingerprint
+             * @description Only for connection 'agnes-mail': the fingerprint of the email action you reviewed.
+             */
+            contract_fingerprint?: string | null;
+            /**
+             * Definition Version
+             * @description Only for connection 'agnes-mail': the workflow version you reviewed. With resources (the exact recipients), the digest and the fingerprint it must equal what that version sends, or the consent is refused.
+             */
+            definition_version?: number | null;
+            /**
              * Disclosure Digest
              * @description Only for connection 'agnes-mail' (sending email in your name): the digest of the data sources that can reach the email, shown to you as the acknowledgement; the consent is refused when it is not the current one.
              */

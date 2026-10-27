@@ -436,7 +436,7 @@ class _Walk:
                 out[key] = copy.deepcopy(body[key])
         tools = []
         for tool in body.get("tools") or []:
-            contract = contract_registry.get_contract(tool)
+            contract = contract_registry.available_contract(tool)
             if contract is None:
                 self.error("unknown_tool", f"{path}.tools", f"{tool!r} has no action contract")
             elif contract.effect != "read":

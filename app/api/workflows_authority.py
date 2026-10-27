@@ -89,6 +89,20 @@ class WorkflowConsentBody(BaseModel):
             "is not the current one."
         ),
     )
+    contract_fingerprint: str | None = Field(
+        default=None,
+        max_length=100,
+        description="Only for connection 'agnes-mail': the fingerprint of the email action you reviewed.",
+    )
+    definition_version: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Only for connection 'agnes-mail': the workflow version you reviewed. With resources (the exact "
+            "recipients), the digest and the fingerprint it must equal what that version sends, or the "
+            "consent is refused."
+        ),
+    )
 
 
 class WorkflowConsentOut(BaseModel):
@@ -369,6 +383,8 @@ def grant_consent(artifact_id: str, body: WorkflowConsentBody, user: Any = Depen
             expires_at=body.expires_at,
             succession_allowed=body.succession_allowed,
             disclosure_digest=body.disclosure_digest,
+            contract_fingerprint=body.contract_fingerprint,
+            definition_version=body.definition_version,
         )
     except E.WorkflowError as exc:
         raise _fail(user, artifact_id, exc) from exc

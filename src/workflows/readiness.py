@@ -629,8 +629,9 @@ def _email_checks(
         if row is None:
             run.red(
                 "sender_consent_missing",
-                f"{email} has not agreed to send to {recipients}; the data that can reach the email has "
-                f"digest {req.disclosure_digest}, which the sender confirms with the consent",
+                f"{email} has not agreed to send to {recipients}; with the consent the sender confirms workflow "
+                f"version {report.version_number}, the email action {req.contract_fingerprint} and the digest "
+                f"{req.disclosure_digest} of the data that can reach the email",
                 subject=email,
             )
         else:

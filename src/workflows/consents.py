@@ -160,6 +160,8 @@ def grant_consent(
     succession_allowed: bool,
     now: datetime | None = None,
     disclosure_digest: str | None = None,
+    contract_fingerprint: str | None = None,
+    definition_version: int | None = None,
 ) -> dict[str, Any]:
     from src.repositories import workflow_authority_repo, workflows_repo
     from src.workflows import sender_identity
@@ -173,7 +175,10 @@ def grant_consent(
             person_user_id=person_user_id,
             artifact_id=artifact_id,
             operations=operations,
+            recipients=resources,
             acknowledged_disclosure_digest=disclosure_digest,
+            contract_fingerprint=contract_fingerprint,
+            definition_version=definition_version,
             expires_at=expires_at,
             succession_allowed=succession_allowed,
             now=now,
