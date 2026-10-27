@@ -453,6 +453,7 @@ async def invoke_passthrough_tool(
     tools_repo = tool_registry_repo()
     tool = tools_repo.get(tool_id)
     if tool is None or tool.get("mode") != PASSTHROUGH or not tool.get("enabled", True):
+        note_denial(authority, {"tool_id": tool_id}, "tool_unavailable")
         raise HTTPException(status_code=404, detail="passthrough tool not found")
 
     # Authorization + policy gates (RFC #461 §3), via the one gate stack shared
@@ -488,6 +489,7 @@ async def invoke_passthrough_tool(
     sources_repo = mcp_sources_repo()
     source = sources_repo.get(tool["source_id"])
     if source is None or not source.get("enabled", True):
+        note_denial(authority, tool, "source_unavailable")
         raise HTTPException(
             status_code=409,
             detail=source_unavailable_text(source, tool.get("original_name") or tool_id, tool["source_id"]),

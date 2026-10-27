@@ -134,6 +134,17 @@ def passthrough_arguments(schema: Any, arguments: Optional[Mapping[str, Any]]) -
     return {name: value for name, value in given.items() if name in properties and value is not None}
 
 
+def _note_unavailable(caller: Any, caller_agent_id: Optional[str], tool_id: str, code: str) -> None:
+    try:
+        from app.api.mcp_policy import agent_call_authority, credential_agent_id, note_denial
+
+        active = _active_caller(caller)
+        agent_id = caller_agent_id if caller_agent_id is not None else credential_agent_id(active)
+        note_denial(agent_call_authority(active, agent_id), {"tool_id": tool_id}, code)
+    except Exception:
+        logger.warning("a refused passthrough call could not be recorded", exc_info=True)
+
+
 def _authorize_call(
     *,
     source: Optional[Dict[str, Any]],
@@ -177,8 +188,10 @@ def _authorize_call(
 
     fresh = tool_registry_repo().get(tool_id)
     if fresh is None or fresh.get("mode") != PASSTHROUGH or not fresh.get("enabled", True):
+        _note_unavailable(caller, caller_agent_id, tool_id, "tool_unavailable")
         raise PassthroughRefusal(f"passthrough tool {tool_id!r} not found or disabled")
     if row is not None and any(row.get(name) != fresh.get(name) for name in _IDENTITY_FIELDS):
+        _note_unavailable(caller, caller_agent_id, tool_id, "tool_changed")
         raise PassthroughRefusal(TOOL_CHANGED_MESSAGE)
     caller = _active_caller(caller)
     if caller_agent_id is None:
@@ -198,6 +211,7 @@ def _authorize_call(
     arguments = shaped["arguments"]
     live_source = mcp_sources_repo().get(fresh["source_id"])
     if live_source is None or not live_source.get("enabled", True):
+        note_denial(authority, fresh, "source_unavailable")
         raise PassthroughRefusal(
             source_unavailable_text(live_source or source, fresh["original_name"], fresh["source_id"])
         )

@@ -460,7 +460,7 @@ def step_refusal(run: Mapping[str, Any] | None) -> str | None:
             outcome = json.loads(outcome)
         except ValueError:
             return None
-    refusal = outcome.get("step_refusal") if isinstance(outcome, dict) else None
+    refusal = outcome.get("_agnes_step_refusal") if isinstance(outcome, dict) else None
     if not isinstance(refusal, dict):
         return None
     return str(refusal.get("tool") or refusal.get("code") or "unknown tool")

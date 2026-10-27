@@ -386,19 +386,21 @@ def close_run_row_on(
                 WHEN outcome_json IS NOT NULL
                      AND jsonb_typeof(CAST(outcome_json AS JSONB)) = 'object'
                      AND ((CAST(outcome_json AS JSONB) -> 'external_outcome') IS NOT NULL
-                          OR (CAST(outcome_json AS JSONB) -> 'step_refusal') IS NOT NULL)
+                          OR (CAST(outcome_json AS JSONB) -> '_agnes_step_refusal') IS NOT NULL)
                 THEN CAST(
                   (CASE
-                     WHEN jsonb_typeof(CAST(:outcome AS JSONB)) = 'object' THEN CAST(:outcome AS JSONB)
+                     WHEN jsonb_typeof(CAST(:outcome AS JSONB)) = 'object' THEN (CAST(:outcome AS JSONB) - '_agnes_step_refusal')
                      ELSE jsonb_build_object('value', CAST(:outcome AS JSONB))
                    END)
                   || (CASE WHEN (CAST(outcome_json AS JSONB) -> 'external_outcome') IS NOT NULL
                            THEN jsonb_build_object('external_outcome', CAST(outcome_json AS JSONB) -> 'external_outcome')
                            ELSE '{{}}'::jsonb END)
-                  || (CASE WHEN (CAST(outcome_json AS JSONB) -> 'step_refusal') IS NOT NULL
-                           THEN jsonb_build_object('step_refusal', CAST(outcome_json AS JSONB) -> 'step_refusal')
+                  || (CASE WHEN (CAST(outcome_json AS JSONB) -> '_agnes_step_refusal') IS NOT NULL
+                           THEN jsonb_build_object('_agnes_step_refusal', CAST(outcome_json AS JSONB) -> '_agnes_step_refusal')
                            ELSE '{{}}'::jsonb END)
                   AS JSON)
+                WHEN jsonb_typeof(CAST(:outcome AS JSONB)) = 'object'
+                THEN CAST((CAST(:outcome AS JSONB) - '_agnes_step_refusal') AS JSON)
                 ELSE CAST(:outcome AS JSON)
               END,
               attention_reason = COALESCE(:attention_reason, attention_reason),
@@ -995,12 +997,12 @@ class AgentRunsPgRepository:
                          WHEN outcome_json IS NULL THEN '{}'::jsonb
                          WHEN jsonb_typeof(CAST(outcome_json AS JSONB)) = 'object' THEN CAST(outcome_json AS JSONB)
                          ELSE jsonb_build_object('value', CAST(outcome_json AS JSONB))
-                       END) || jsonb_build_object('step_refusal', CAST(:refusal AS JSONB))
+                       END) || jsonb_build_object('_agnes_step_refusal', CAST(:refusal AS JSONB))
                       AS JSON)
                     WHERE session_id = :sid
                       AND (outcome_json IS NULL
                            OR jsonb_typeof(CAST(outcome_json AS JSONB)) <> 'object'
-                           OR (CAST(outcome_json AS JSONB) -> 'step_refusal') IS NULL)
+                           OR (CAST(outcome_json AS JSONB) -> '_agnes_step_refusal') IS NULL)
                     """
                 ),
                 {"sid": session_id, "refusal": json.dumps(refusal)},

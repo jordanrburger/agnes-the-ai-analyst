@@ -1069,7 +1069,7 @@ def test_a_refused_tool_fails_the_attempt_even_when_the_answer_is_valid_json(wor
     world.run_row = {
         "status": "succeeded",
         "session_id": "sess1",
-        "outcome_json": {"step_refusal": {"code": "tool_not_in_policy", "tool": "linear_create_comment"}},
+        "outcome_json": {"_agnes_step_refusal": {"code": "tool_not_in_policy", "tool": "linear_create_comment"}},
     }
     world.reservation = {"id": "res1", "state": "reserved", "reserved_usd": Decimal(5)}
     budget = Budget()
@@ -1272,3 +1272,41 @@ def test_one_refusal_is_recorded_once_through_the_shared_gate(sessions, state, m
     with pytest.raises(mcp_policy.ToolNotInActionPolicy):
         mcp_policy._enforce_access_gates({"tool_id": "unrelated", "mutating": False}, authority)
     assert noted == [("chat1", "tool_not_in_policy", "unrelated")]
+
+
+def test_an_answer_with_a_field_named_step_refusal_is_not_a_refusal(world):
+    world.executor().run(_ctx())
+    world.jobs[0].update(
+        status="done",
+        payload_json={"result": {"parsed": {"step_refusal": {"tool": "x"}}, "session_id": "sess1"}},
+    )
+    world.run_row = {
+        "status": "succeeded",
+        "session_id": "sess1",
+        "outcome_json": {"step_refusal": {"code": "a", "tool": "x"}},
+    }
+    world.reservation = {"id": "res1", "state": "reserved", "reserved_usd": Decimal(5)}
+    assert isinstance(world.executor().run(_ctx()), StepDone)
+
+
+def test_a_tool_or_source_gone_mid_step_is_recorded_as_a_refusal(monkeypatch):
+    from app.api.mcp import tools_generator
+
+    noted: list[tuple] = []
+    tools: dict[str, Any] = {"t1": {"tool_id": "t1", "mode": "passthrough", "enabled": False}}
+    monkeypatch.setattr("src.repositories.tool_registry_repo", lambda: types.SimpleNamespace(get=tools.get))
+    monkeypatch.setattr("app.api.mcp_policy.agent_call_authority", lambda caller, agent_id: ("authority", agent_id))
+    monkeypatch.setattr("app.api.mcp_policy.credential_agent_id", lambda caller: "ag1")
+    monkeypatch.setattr("app.api.mcp_policy.note_denial", lambda authority, tool, code: noted.append((authority, tool, code)))
+    with pytest.raises(tools_generator.PassthroughRefusal):
+        tools_generator._authorize_call(
+            source={},
+            original_name="x",
+            arguments={},
+            caller="u1",
+            tool_id="t1",
+            caller_agent_id=None,
+            row=None,
+            headers=None,
+        )
+    assert noted == [(("authority", "ag1"), {"tool_id": "t1"}, "tool_unavailable")]

@@ -1019,20 +1019,27 @@ class TestMergingAnOutcome:
         assert repo.get("run_1")["outcome_json"] == {
             "pr": 1,
             "external_outcome": {"kind": "pr_merged"},
-            "step_refusal": {"code": "a", "tool": "t1"},
+            "_agnes_step_refusal": {"code": "a", "tool": "t1"},
         }
 
     def test_a_refusal_latched_before_a_non_object_close_is_kept(self, repo):
         _open(repo, "run_1", session_id="s1")
         repo.latch_step_refusal("s1", {"code": "a", "tool": "t1"})
         repo.close_run("run_1", "succeeded", outcome=["x"])  # type: ignore[arg-type]
-        assert repo.get("run_1")["outcome_json"] == {"value": ["x"], "step_refusal": {"code": "a", "tool": "t1"}}
+        assert repo.get("run_1")["outcome_json"] == {"value": ["x"], "_agnes_step_refusal": {"code": "a", "tool": "t1"}}
 
     def test_a_refusal_latched_after_the_run_closed_still_lands(self, repo):
         _open(repo, "run_1", session_id="s1")
         assert repo.close_run("run_1", "succeeded", outcome={"pr": 1}) is True
         assert repo.latch_step_refusal("s1", {"code": "a", "tool": "t1"}) is True
-        assert repo.get("run_1")["outcome_json"] == {"pr": 1, "step_refusal": {"code": "a", "tool": "t1"}}
+        assert repo.get("run_1")["outcome_json"] == {"pr": 1, "_agnes_step_refusal": {"code": "a", "tool": "t1"}}
+
+    def test_an_answer_cannot_forge_or_block_the_step_refusal(self, repo):
+        _open(repo, "run_1", session_id="s1")
+        repo.close_run("run_1", "succeeded", outcome={"_agnes_step_refusal": {"code": "forged"}, "ok": True})
+        assert repo.get("run_1")["outcome_json"] == {"ok": True}
+        assert repo.latch_step_refusal("s1", {"code": "a", "tool": "t1"}) is True
+        assert repo.get("run_1")["outcome_json"] == {"ok": True, "_agnes_step_refusal": {"code": "a", "tool": "t1"}}
 
 
 class TestRunReport:
