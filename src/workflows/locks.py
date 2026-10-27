@@ -24,8 +24,12 @@ def lock_workflow(conn: Any, artifact_id: str) -> None:
     )
 
 
-def root_of_run(conn: Any, run_id: str) -> str:
-    root = conn.execute(sa.text("SELECT root_run_id FROM workflow_runs WHERE id = :id"), {"id": run_id}).scalar()
+def root_of_run(conn: Any, run_id: str) -> str | None:
+    return conn.execute(sa.text("SELECT root_run_id FROM workflow_runs WHERE id = :id"), {"id": run_id}).scalar()
+
+
+def require_root_of_run(conn: Any, run_id: str) -> str:
+    root = root_of_run(conn, run_id)
     if root is None:
         raise WorkflowError("no such run")
     return root

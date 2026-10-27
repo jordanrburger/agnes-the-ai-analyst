@@ -6,12 +6,6 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.repositories.workflow_approvals_pg import consume_in
-from src.repositories.workflow_locks import (
-    lock_root,
-    root_of_invocation,
-    run_chain_ids,
-    share_chain_workflows,
-)
 from src.workflows.errors import (
     ActivationInactive,
     AlreadyCompleted,
@@ -25,6 +19,12 @@ from src.workflows.errors import (
     WorkflowError,
     WorkflowPaused,
     new_id,
+)
+from src.workflows.locks import (
+    lock_root,
+    root_of_invocation,
+    run_chain_ids,
+    share_chain_workflows,
 )
 
 _RESULT_STATES = {"accepted": "succeeded", "rejected": "failed", "unknown": "outcome_unknown"}

@@ -912,7 +912,7 @@ def _wait_until_blocked(pg_engine, expected: int, timeout: float = 15.0) -> None
             ).scalar()
         if seen >= expected:
             return
-        time.sleep(0.05)
+        threading.Event().wait(0.05)
     raise AssertionError(f"only {seen} of {expected} operations are waiting on a lock")
 
 
@@ -947,7 +947,7 @@ def test_every_write_in_a_run_tree_queues_on_the_one_root_lock_and_none_deadlock
         workflow_dispatch_repo,
         workflow_runs_repo,
     )
-    from src.repositories.workflow_locks import lock_root
+    from src.workflows.locks import lock_root
 
     approvals, budget, dispatch, runs = (
         workflow_approvals_repo(),
@@ -1008,7 +1008,7 @@ def test_every_write_in_a_run_tree_queues_on_the_one_root_lock_and_none_deadlock
 
 def test_workflow_level_writes_queue_on_the_workflow_lock_and_the_root_lock_comes_second(svc, pg_engine):
     from src.repositories import workflow_authority_repo, workflow_runs_repo, workflows_repo
-    from src.repositories.workflow_locks import lock_root, lock_workflow
+    from src.workflows.locks import lock_root, lock_workflow
 
     authority, runs = workflow_authority_repo(), workflow_runs_repo()
     parent_saved, child_saved = _save(svc), _save(svc)
@@ -1060,7 +1060,6 @@ def test_an_approval_that_expires_while_its_consumer_waits_for_the_row_lock_is_n
     approvals = workflow_approvals_repo()
     run = _running_run(_activate(_save(svc)))
     invocation, _ = _plan(run, approvals=1)
-    expires = datetime.now(UTC) + timedelta(seconds=3)
     approval, _ = approvals.request(
         root_run_id=run["root_run_id"],
         invocation_id=invocation["id"],
@@ -1073,7 +1072,7 @@ def test_an_approval_that_expires_while_its_consumer_waits_for_the_row_lock_is_n
         assignee_user_id=OTHER,
         owner_routed=False,
         approver_agent_id=None,
-        expires_at=expires,
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
     )
     approvals.decide(approval["id"], approve=True, decided_by_user_id=OTHER, via="person", now=datetime.now(UTC))
     outcome: list[bool] = []
@@ -1098,8 +1097,20 @@ def test_an_approval_that_expires_while_its_consumer_waits_for_the_row_lock_is_n
         holder.execute(sa.text("SELECT id FROM workflow_approvals WHERE id = :id FOR UPDATE"), {"id": approval["id"]})
         worker.start()
         _wait_until_blocked(pg_engine, 1)
-        assert datetime.now(UTC) < expires
-        time.sleep(max(0.0, (expires - datetime.now(UTC)).total_seconds()) + 0.3)
+        assert outcome == []
+        started = holder.execute(
+            sa.text(
+                "SELECT xact_start FROM pg_stat_activity WHERE datname = current_database() "
+                "AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()"
+            )
+        ).scalar_one()
+        holder.execute(
+            sa.text(
+                "UPDATE workflow_approvals SET expires_at = :started + (clock_timestamp() - :started) / 2 "
+                "WHERE id = :id"
+            ),
+            {"started": started, "id": approval["id"]},
+        )
     worker.join(timeout=30)
     assert outcome == [False]
 
@@ -1117,13 +1128,13 @@ def _wait_until_waiting_on(pg_engine, class_id: int, key: str, timeout: float = 
             ).scalar()
         if waiting:
             return
-        time.sleep(0.05)
+        threading.Event().wait(0.05)
     raise AssertionError(f"nobody is waiting on advisory lock class {class_id:#x} for {key}")
 
 
 def test_nested_run_creation_takes_the_workflow_lock_first_and_the_root_lock_second(svc, pg_engine):
     from src.repositories import workflow_runs_repo
-    from src.repositories.workflow_locks import ROOT_RUN_LOCK_CLASS, WORKFLOW_LOCK_CLASS, lock_root, lock_workflow
+    from src.workflows.locks import ROOT_RUN_LOCK_CLASS, WORKFLOW_LOCK_CLASS, lock_root, lock_workflow
 
     runs = workflow_runs_repo()
     parent_saved, child_saved = _save(svc), _save(svc)
@@ -1149,3 +1160,36 @@ def test_nested_run_creation_takes_the_workflow_lock_first_and_the_root_lock_sec
         _wait_until_waiting_on(pg_engine, ROOT_RUN_LOCK_CLASS, parent["root_run_id"])
     worker.join(timeout=30)
     assert not worker.is_alive() and errors == []
+
+
+def test_an_editor_cannot_seed_from_or_read_another_users_run_outputs(svc, pg_engine):
+    from src.repositories import artifacts_repo
+
+    saved = _save(svc)
+    activation = _activate(saved)
+    owner_run = _running_run(activation)
+    with pg_engine.begin() as conn:
+        artifacts_repo().replace_user_grants(conn, saved["artifact_id"], {OTHER: "manage"}, actor_id=OWNER)
+
+    editor = {"id": OTHER}
+    with pytest.raises(E.SeedNotAllowed):
+        workflows.start_seeded_test_run(
+            user=editor, activation_id=activation["id"], seed_run_id=owner_run["id"], trigger_key="x"
+        )
+    seeded, _ = workflows.start_seeded_test_run(
+        user={"id": OWNER}, activation_id=activation["id"], seed_run_id=owner_run["id"], trigger_key="y"
+    )
+    with pytest.raises(E.SeedNotAllowed):
+        workflows.read_seed_outputs(user=editor, run_id=seeded["id"])
+    assert workflows.read_seed_outputs(user={"id": OWNER}, run_id=seeded["id"]) == {}
+
+
+def test_updates_on_a_run_that_no_longer_exists_return_their_empty_result(svc):
+    from src.repositories import workflow_runs_repo
+
+    runs = workflow_runs_repo()
+    assert runs.transition("wfr_gone", ("running",), "failed") is False
+    assert runs.request_cancel("wfr_gone") == 0
+    activation = _activate(_save(svc))
+    with pytest.raises(E.ActivationInactive):
+        runs.create_child_run(parent_run_id="wfr_gone", parent_invocation_key="k", activation_id=activation["id"])

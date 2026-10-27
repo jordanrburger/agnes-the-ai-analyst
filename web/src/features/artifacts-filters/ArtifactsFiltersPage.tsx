@@ -1,5 +1,6 @@
 import { Button, ButtonInline, DropdownMenu, TooltipProvider } from '@keboola/design'
 import { toast } from '../../patterns/toast'
+import { dialogOpener } from '../../patterns/DialogShell'
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -754,8 +755,7 @@ export function ArtifactsFiltersPage({
     designSystem?: string
   }) => {
     setNewArtifactPreset(preset)
-    newArtifactOpener.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    newArtifactOpener.current = dialogOpener()
     setNewArtifactOpen(true)
   }
   const useContentSystem = (row: ContentSystemRow) =>
@@ -768,8 +768,7 @@ export function ArtifactsFiltersPage({
   }, [newArtifactRequest])
   const newArtifactOpener = useRef<HTMLElement | null>(null)
   const openNewArtifactDialog = () => {
-    newArtifactOpener.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    newArtifactOpener.current = dialogOpener()
     setNewArtifactOpen(true)
   }
   const [needsChannel, setNeedsChannel] = useState(false)

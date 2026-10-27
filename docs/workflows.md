@@ -156,8 +156,8 @@ repositories already enforce.
    moves claimed, sent, and ends accepted, rejected or unknown; the receipt keeps
    an append-only history, and an unknown outcome is settled only by an explicit
    reconciliation (`reconciled_accepted` or `reconciled_not_sent`).
-7. **Budget.** One reservation row per model call, approver or child, under a
-   per-root advisory lock: a reservation is refused when settled amounts plus
+7. **Budget.** One reservation row per model call, approver or child, under the
+   root-run lock: a reservation is refused when settled amounts plus
    outstanding reservations plus the new upper bound would pass the root run's
    cap. Uncertain charges stay reserved. Every nested run counts against its
    root.
@@ -180,7 +180,7 @@ repositories already enforce.
 | Activation of one workflow | Serialized by a row lock on `workflows`; the caller states the active activation it saw and the epoch, and loses with `activation_conflict` or `epoch_mismatch` otherwise; one active activation per workflow is also a unique index |
 | Saving a version | Serialized by the Artifact version allocator; `require_head` refuses a stale base with `409` |
 | Dispatch, cancel, approvals, nested runs, budget, consents, pause | The workflow lock, then the root-run lock, listed below |
-| Budget | Advisory lock per root run |
+| Budget | The root-run lock (see Lock order) |
 | Version, workflow, artifact | A version that was ever activated is never deleted; a workflow that was activated is never purged; trashing only pauses |
 | Runs | Retained as evidence; deleting a root run removes its whole tree (steps, invocations, attempts, receipts, approvals, reservations) by cascade. The retention period is a setting of the engine release |
 | Consents, deputies | Deleted with an unactivated workflow; a revoked consent stays as a row. A deputy grant always has an end date; every deputy operation is stored with the deputy's identity and the owner is notified |
