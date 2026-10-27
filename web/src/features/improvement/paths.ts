@@ -86,6 +86,10 @@ export function topicFindingsOn(bootstrap: Bootstrap): boolean {
   return bootstrap.memory_review?.topic_findings === true
 }
 
+export function reviewCountsOn(bootstrap: Bootstrap): boolean {
+  return bootstrap.review_counts === true
+}
+
 export function fiveTabsOn(bootstrap: Bootstrap): boolean {
   return bootstrap.memory_review?.five_tabs === true
 }

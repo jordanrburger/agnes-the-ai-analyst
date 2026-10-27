@@ -19,6 +19,7 @@ class DestinationField:
     path: str
     binding_kinds: tuple[str, ...]
     allow_literal: bool = True
+    required: bool = True
 
 
 @dataclass(frozen=True)
@@ -46,8 +47,22 @@ class ActionContract:
     mcp_tool: str | None = None
     mcp_destination_args: tuple[tuple[str, str], ...] = ()
     mcp_forbidden_args: tuple[str, ...] = ()
+    sender_binding: str | None = None
+    requires_person_approval: bool = False
+    switch: str | None = None
+    derived_sources: bool = False
 
     def definition(self) -> dict[str, Any]:
+        body = self._base_definition()
+        if self.sender_binding is not None:
+            body["sender_binding"] = self.sender_binding
+        if self.requires_person_approval:
+            body["requires_person_approval"] = True
+        if self.derived_sources:
+            body["derived_sources"] = True
+        return body
+
+    def _base_definition(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "provider": self.provider,
@@ -56,7 +71,12 @@ class ActionContract:
             "retry": self.retry,
             "via": self.via,
             "destinations": [
-                {"path": d.path, "binding_kinds": list(d.binding_kinds), "allow_literal": d.allow_literal}
+                {
+                    "path": d.path,
+                    "binding_kinds": list(d.binding_kinds),
+                    "allow_literal": d.allow_literal,
+                    **({} if d.required else {"required": False}),
+                }
                 for d in self.destinations
             ],
             "inputs": [{"name": i.name, "required": i.required, "type": i.schema} for i in self.inputs],
@@ -113,6 +133,38 @@ _LINEAR_ISSUES = {
         }
     },
     "required": ["issues"],
+}
+
+_QUERY_RESULT = {
+    "type": "object",
+    "properties": {
+        "columns": {"type": "array", "items": {"type": "string"}},
+        "rows": {"type": "array", "items": {"type": "array"}},
+        "row_count": {"type": "integer"},
+        "truncated": {"type": "boolean"},
+        "sources": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["columns", "rows", "row_count", "truncated", "sources"],
+}
+
+_SEARCH_RESULT = {
+    "type": "object",
+    "properties": {
+        "results": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string"},
+                    "filename": {"type": ["string", "null"]},
+                    "score": {"type": "number"},
+                },
+                "required": ["text"],
+            },
+        },
+        "sources": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["results", "sources"],
 }
 
 _ACK = {
@@ -226,6 +278,36 @@ _CONTRACTS: tuple[ActionContract, ...] = (
         audience_kind="artifact",
     ),
     ActionContract(
+        name="agnes.query",
+        title="Agnes data: run a fixed query",
+        provider="agnes",
+        effect="read",
+        credential_source="owner_service",
+        retry="safe",
+        destinations=(),
+        inputs=(InputField("sql"),),
+        output_schema=_QUERY_RESULT,
+        source_label="agnes_table",
+        switch="workflow_data_reads",
+    ),
+    ActionContract(
+        name="agnes.search_collection",
+        title="Agnes data: search a collection",
+        provider="agnes",
+        effect="read",
+        credential_source="owner_service",
+        retry="safe",
+        destinations=(DestinationField("collection", ("collection",), allow_literal=False),),
+        inputs=(
+            InputField("collection", destination=True),
+            InputField("query"),
+            InputField("top_k", required=False, schema="integer"),
+        ),
+        output_schema=_SEARCH_RESULT,
+        source_label="collection",
+        switch="workflow_data_reads",
+    ),
+    ActionContract(
         name="agent.start",
         title="Agent: start a run",
         provider="agnes",
@@ -239,7 +321,85 @@ _CONTRACTS: tuple[ActionContract, ...] = (
     ),
 )
 
-REGISTRY: dict[str, ActionContract] = {c.name: c for c in _CONTRACTS}
+_EMAIL_REPLIES = {
+    "type": "object",
+    "properties": {
+        "replies": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "from": {"type": "string"},
+                    "received_at": {"type": "string"},
+                    "subject": {"type": "string"},
+                    "text": {"type": "string"},
+                    "truncated": {"type": "boolean"},
+                    "html_only": {"type": "boolean"},
+                    "uid": {"type": "integer"},
+                },
+                "required": ["from", "text"],
+            },
+        },
+        "excluded": {"type": "object"},
+        "complete": {"type": "boolean"},
+        "has_more": {"type": "boolean"},
+    },
+    "required": ["replies", "complete", "has_more"],
+}
+
+EMAIL_SWITCH = "workflow_email_send"
+EMAIL_SENDER_BINDING = "sender_person"
+
+_SWITCHED_CONTRACTS: tuple[ActionContract, ...] = (
+    ActionContract(
+        name="email.send",
+        title="Email: send in a person's name",
+        provider="agnes",
+        effect="write",
+        credential_source="owner_service",
+        retry="once",
+        destinations=(
+            DestinationField("to[]", ("email",)),
+            DestinationField("cc[]", ("email",), required=False),
+        ),
+        inputs=(
+            InputField("to", destination=True, schema="string_list"),
+            InputField("cc", required=False, destination=True, schema="string_list"),
+            InputField("subject"),
+            InputField("body"),
+        ),
+        output_schema={
+            "type": "object",
+            "properties": {"ref": {"type": "string"}, "message_id": {"type": "string"}},
+            "required": ["ref", "message_id"],
+        },
+        audience_kind="email",
+        sender_binding=EMAIL_SENDER_BINDING,
+        requires_person_approval=True,
+        switch=EMAIL_SWITCH,
+    ),
+    ActionContract(
+        name="email.find_replies",
+        title="Email: read the direct replies to a sent message",
+        provider="agnes",
+        effect="read",
+        credential_source="owner_service",
+        retry="safe",
+        destinations=(DestinationField("from[]", ("email",)),),
+        inputs=(InputField("send", schema="object"),),
+        output_schema=_EMAIL_REPLIES,
+        source_label="email_reply",
+        switch=EMAIL_SWITCH,
+        derived_sources=True,
+    ),
+)
+
+REGISTRY: dict[str, ActionContract] = {c.name: c for c in (*_CONTRACTS, *_SWITCHED_CONTRACTS)}
+
+
+def switch_on(contract: ActionContract) -> bool:
+    return _available(contract.name)
+
 
 _GATED_BY_JIRA = frozenset({"jira.create_issue"})
 
@@ -249,6 +409,11 @@ def _available(name: str) -> bool:
         from app.instance_config import get_workflow_jira_actions_enabled
 
         return get_workflow_jira_actions_enabled()
+    contract = REGISTRY.get(name)
+    if contract is not None and contract.switch is not None:
+        from app.switches import switch_value
+
+        return bool(switch_value(contract.switch))
     return True
 
 
@@ -256,8 +421,12 @@ def get_contract(name: str) -> ActionContract | None:
     return REGISTRY.get(name) if _available(name) else None
 
 
+def available_contract(name: str) -> ActionContract | None:
+    return get_contract(name)
+
+
 def list_contracts() -> list[ActionContract]:
-    return [c for c in _CONTRACTS if _available(c.name)]
+    return [c for c in (*_CONTRACTS, *_SWITCHED_CONTRACTS) if _available(c.name)]
 
 
 def fingerprints_for(names: set[str] | list[str]) -> dict[str, str]:

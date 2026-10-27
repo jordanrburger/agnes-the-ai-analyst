@@ -1215,7 +1215,13 @@ def _run_agent_response(payload: dict) -> dict:
 
     timeout_s = _agent_response_job_timeout_seconds()
     mode = payload.get("mode", "fresh")
-    if mode == "continue":
+    if mode == "continue" and payload.get("runtime") == "tools":
+        from app.chat import tool_runtime
+
+        coro = tool_runtime.await_result(
+            chat_id=payload["chat_id"], turn_id=payload.get("expected_turn_id"), timeout_s=timeout_s
+        )
+    elif mode == "continue":
         coro = await_completion(
             manager,
             chat_id=payload["chat_id"],

@@ -1259,6 +1259,8 @@ POSTURE: dict[str, str] = {
     # -- app.api.artifacts_usage_telemetry_admin (design 2026-09-26 §2, Task 4) --
     "PUT /api/admin/artifacts/usage-telemetry/headers": "artifact.usage_telemetry.headers.set",
     "DELETE /api/admin/artifacts/usage-telemetry/headers": "artifact.usage_telemetry.headers.clear",
+    "PUT /api/admin/workflows/reply-mailbox": "workflow.reply_mailbox.set",
+    "DELETE /api/admin/workflows/reply-mailbox": "workflow.reply_mailbox.clear",
     "PUT /api/admin/artifacts/store-credentials": "artifact.store_credentials.set",
     "DELETE /api/admin/artifacts/store-credentials": "artifact.store_credentials.clear",
     "POST /api/admin/artifacts/store-probe": "artifact.store.probe",
@@ -2683,6 +2685,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/issue-screenshot-links/{issue_id}/{expires}/{signature}": "issue.screenshot_link_view",
     # -- app.api.artifacts_usage_telemetry_admin (design 2026-09-26 §2, Task 4) --
     "GET /api/admin/artifacts/usage-telemetry/headers": "artifact.usage_telemetry.headers.read",
+    "GET /api/admin/workflows/reply-mailbox": "workflow.reply_mailbox.read",
     "GET /api/admin/artifacts/store-credentials": "artifact.store_credentials.read",
     "GET /api/admin/artifacts/usage-telemetry/status": "artifact.usage_telemetry.status.read",
     "GET /api/admin/product-events/status": "product_events.status.read",

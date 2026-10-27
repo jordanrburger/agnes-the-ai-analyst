@@ -5042,6 +5042,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Clamped to 1-720; default 72. Read each time an approval is opened."
             ),
         },
+        "email_reply_address_template": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Where replies to workflow emails are received: an address that contains {token}, for example "
+                "agnes-replies+{token}@example.com, delivered to the reply mailbox. Empty means workflow emails "
+                "carry no reply address and replies cannot be read. Read on every send."
+            ),
+        },
+        "email_trusted_authserv_id": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "The authserv-id your reply mailbox's mail server writes in Authentication-Results. A reply is "
+                "accepted only when the topmost header with this id reports dmarc=pass. Empty means no reply is "
+                "accepted. Read on every read of replies."
+            ),
+        },
         "approver_budget_usd": {
             "kind": "float",
             "default": 0.05,
@@ -6959,6 +6977,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "default. Off: every workflow surface answers 404. Read on every request."
             ),
         },
+        "workflow_email_send": {
+            "kind": "bool",
+            "default": _flag_default("features", "workflow_email_send", False),
+            "hint": (
+                "Workflow email: a workflow sends an email from the instance's mail relay in a named "
+                "person's name after that person approves the exact text, and reads direct replies "
+                "from the instance's technical reply mailbox. Needs agentic workflows and a "
+                "configured mail relay. OFF by default. Off: the email actions do not exist."
+            ),
+        },
+        "workflow_data_reads": {
+            "kind": "bool",
+            "default": _flag_default("features", "workflow_data_reads", False),
+            "hint": (
+                "Data for workflow agents: the agnes.query and agnes.search_collection actions, whose "
+                "results reach an agent step as input. Needs agentic workflows. OFF by default. Off: "
+                "workflows cannot use them. Read on every call."
+            ),
+        },
         "workflow_jira_actions": {
             "kind": "bool",
             "default": _flag_default("features", "workflow_jira_actions", False),
@@ -7278,6 +7315,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "reads everyone's sessions there, except sessions their owner marked private. agnes_sessions, "
                 "telemetry events, turns, LLM calls, the audit log, issue reports and transcripts stay each "
                 "person's own. OFF by default. Takes effect on the next query."
+            ),
+        },
+        "improvement_review_counts": {
+            "kind": "bool",
+            "default": _flag_default("features", "improvement_review_counts", False),
+            "hint": (
+                "Review filters and counts cover every proposal, not only the loaded page, and the Review tab, "
+                "Overview, Inbox and Improvement badge show one waiting count. OFF by default. Takes effect on "
+                "the next request."
             ),
         },
         "admin_pause_covers_reads": {
