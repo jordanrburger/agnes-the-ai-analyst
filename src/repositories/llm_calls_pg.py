@@ -382,11 +382,12 @@ class LlmCallsPgRepository:
             row = conn.execute(stmt, {"since": since, "grade": grade_purpose}).one()
         return {"attempt": float(row.attempt or 0), "grade": float(row.grade or 0)}
 
-    def memory_check_costs_finished_since(self, *, since: datetime, skip_reason: str | None = None) -> list[float]:
+    def memory_check_costs_finished_since(self, *, since: datetime, skip_reason: str) -> list[float]:
         stmt = sa.text(
             "SELECT COALESCE(SUM(c.cost_usd), 0) AS cost FROM memory_check_attempts a "
             "LEFT JOIN llm_calls c ON c.session_id = a.session_id "
-            "WHERE a.finished_at >= :since AND (a.detail ->> 'reason') IS DISTINCT FROM CAST(:skip AS TEXT) GROUP BY a.session_id"
+            "WHERE a.finished_at >= :since AND (a.detail ->> 'reason') IS DISTINCT FROM CAST(:skip AS TEXT) "
+            "GROUP BY a.session_id"
         )
         with self._engine.connect() as conn:
             return [float(row.cost or 0) for row in conn.execute(stmt, {"since": since, "skip": skip_reason})]
