@@ -143,27 +143,26 @@ export function summaryPosition(doc: PmNode, mode: EditorMode = 'document'): num
   return position
 }
 
-interface LexedToken {
-  type?: string
-  raw?: string
-  href?: string
-  tokens?: LexedToken[]
-  items?: LexedToken[]
-}
-
-function writtenDestinations(
-  manager: NonNullable<Editor['markdown']>,
-  source: string,
-): Set<string> {
+function writtenDestinations(manager: NonNullable<Editor['markdown']>, source: string): Set<string> {
   const found = new Set<string>()
-  const walk = (tokens: LexedToken[] | undefined) => {
-    for (const token of tokens ?? []) {
-      if (token.type === 'link' && token.raw?.startsWith('[') && token.href) found.add(token.href)
-      walk(token.tokens)
-      walk(token.items)
+  const walk = (value: unknown) => {
+    if (Array.isArray(value)) {
+      for (const item of value) walk(item)
+      return
     }
+    if (value === null || typeof value !== 'object') return
+    const token = value as { type?: unknown; raw?: unknown; href?: unknown }
+    if (
+      token.type === 'link' &&
+      typeof token.raw === 'string' &&
+      token.raw.startsWith('[') &&
+      typeof token.href === 'string'
+    ) {
+      found.add(token.href)
+    }
+    for (const child of Object.values(token)) walk(child)
   }
-  walk(manager.instance.lexer(source) as unknown as LexedToken[])
+  walk(manager.instance.lexer(source))
   return found
 }
 

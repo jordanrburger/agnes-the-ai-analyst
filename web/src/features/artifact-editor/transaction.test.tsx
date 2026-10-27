@@ -378,4 +378,14 @@ describe('the block outline and edits to any part of the document', () => {
     edit(editor, [{ kind: 'replace', block: 0, markdown }])
     expect(JSON.stringify(editor.getJSON())).not.toContain('"type":"link"')
   })
+
+  it('keeps explicit links in table cells, header cells and tables inside a quote', () => {
+    const editor = open('One\n\nTwo\n')
+    const markdown =
+      '| [head](https://example.com/h) | b |\n| - | - |\n| [cell](https://example.com/c) | d |\n\n' +
+      '> | x |\n> | - |\n> | [quoted](https://example.com/q) |'
+    expect(edit(editor, [{ kind: 'replace', block: 0, markdown }])).toBe('applied')
+    const json = JSON.stringify(editor.getJSON())
+    for (const href of ['h', 'c', 'q']) expect(json).toContain(`"href":"https://example.com/${href}"`)
+  })
 })
