@@ -20,6 +20,7 @@ import {
 } from '../../../features/improvement/proposalList'
 import { ProposalQuickActions } from '../../../features/improvement/ProposalQuickActions'
 import {
+  fiveTabsOn,
   IMPROVEMENT_PATH,
   improvementTabs,
   isConflictFilter,
@@ -115,7 +116,7 @@ function ReviewRoute() {
   const open = (row: ProposalSummary) => void navigate({ href: linkFor(row) })
   const waiting = view === 'waiting'
   const columns = proposalColumns(isAdmin, domains.data ?? [], linkFor, topicFindingsOn(bootstrap))
-  const conflictView = isConflictFilter(search.f)
+  const conflictView = fiveTabsOn(bootstrap) && isConflictFilter(search.f)
   const chosen = useMemo(() => rows?.filter((row) => selected.has(row.id)) ?? [], [rows, selected])
 
   const cancelDialog = () => {

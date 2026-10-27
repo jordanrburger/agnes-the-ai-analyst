@@ -992,7 +992,8 @@ def test_a_curator_of_another_domain_cannot_read_item_usage(api):
     assert response.status_code == 403
 
 
-def test_proposals_filter_by_action_and_name_the_items_a_conflict_involves(api):
+def test_proposals_filter_by_action_and_name_the_items_a_conflict_involves(api, monkeypatch):
+    from app import switches
     from src.repositories import memory_items_repo
 
     item_id = api["approve"](["md_data"])
@@ -1001,6 +1002,10 @@ def test_proposals_filter_by_action_and_name_the_items_a_conflict_involves(api):
     conflict = api["propose"](action="resolve_conflict", target_id=item_id, conflicts=("mem_y",))
     rows = api["client"].get("/api/memory/proposals?action=resolve_conflict", headers=api["admin"]).json()
     assert [r["id"] for r in rows["proposals"]] == [conflict["id"]]
+    assert rows["proposals"][0]["conflict_items"] == []
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "improvement_five_tabs" or real(name))
+    rows = api["client"].get("/api/memory/proposals?action=resolve_conflict", headers=api["admin"]).json()
     assert rows["proposals"][0]["conflict_items"] == [{"id": item_id, "title": title}, {"id": "mem_y", "title": None}]
 
 

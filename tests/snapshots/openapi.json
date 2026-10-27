@@ -58135,7 +58135,7 @@
             "type": "array"
           },
           "conflict_items": {
-            "description": "For a `resolve_conflict` proposal, the items involved: its target first, then the items it retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other action.",
+            "description": "For a `resolve_conflict` proposal, the items involved: its target first, then the items it retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other action, and while the `improvement_five_tabs` switch is off.",
             "items": {
               "$ref": "#/components/schemas/ConflictItemOut"
             },
@@ -58550,7 +58550,7 @@
             "type": "array"
           },
           "conflict_items": {
-            "description": "For a `resolve_conflict` proposal, the items involved: its target first, then the items it retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other action.",
+            "description": "For a `resolve_conflict` proposal, the items involved: its target first, then the items it retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other action, and while the `improvement_five_tabs` switch is off.",
             "items": {
               "$ref": "#/components/schemas/ConflictItemOut"
             },

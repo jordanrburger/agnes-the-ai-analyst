@@ -54201,7 +54201,7 @@ export interface components {
             conflict_item_ids: string[];
             /**
              * Conflict Items
-             * @description For a `resolve_conflict` proposal, the items involved: its target first, then the items it retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other action.
+             * @description For a `resolve_conflict` proposal, the items involved: its target first, then the items it retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other action, and while the `improvement_five_tabs` switch is off.
              */
             conflict_items?: components["schemas"]["ConflictItemOut"][];
             /** Created At */
@@ -54351,7 +54351,7 @@ export interface components {
             conflict_item_ids: string[];
             /**
              * Conflict Items
-             * @description For a `resolve_conflict` proposal, the items involved: its target first, then the items it retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other action.
+             * @description For a `resolve_conflict` proposal, the items involved: its target first, then the items it retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other action, and while the `improvement_five_tabs` switch is off.
              */
             conflict_items?: components["schemas"]["ConflictItemOut"][];
             /** Created At */

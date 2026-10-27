@@ -232,7 +232,7 @@ class MemoryProposalSummaryOut(BaseModel):
         default_factory=list,
         description="For a `resolve_conflict` proposal, the items involved: its target first, then the items it "
         "retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other "
-        "action.",
+        "action, and while the `improvement_five_tabs` switch is off.",
     )
     support_distinct_users: int
     evidence_count: int = 0
@@ -790,7 +790,7 @@ def _summary(
         "audience_hint": payload.get("audience_hint"),
         "domain_ids": domain_ids,
         "conflict_item_ids": list(payload.get("conflict_item_ids") or []),
-        "conflict_items": [{"id": i, "title": (item_titles or {}).get(i)} for i in _conflict_ids(row)],
+        "conflict_items": [] if item_titles is None else [{"id": i, "title": item_titles.get(i)} for i in _conflict_ids(row)],
         "support_distinct_users": int(row.get("support_distinct_users") or 0),
         "evidence_count": int((evidence or {}).get("evidence_count") or 0),
         "signal_kinds": dict((evidence or {}).get("signal_kinds") or {}),
@@ -1218,7 +1218,11 @@ def _conflict_ids(row: Mapping[str, Any]) -> list[str]:
     return list(dict.fromkeys(str(i) for i in named if i))
 
 
-def _conflict_titles(rows: Sequence[dict[str, Any]], reviewer: _Reviewer) -> dict[str, str]:
+def _conflict_titles(rows: Sequence[dict[str, Any]], reviewer: _Reviewer) -> dict[str, str] | None:
+    from app.switches import switch_value
+
+    if not switch_value("improvement_five_tabs"):
+        return None
     wanted = [i for r in rows for i in _conflict_ids(r)]
     items = memory_items_repo()
     titles = items.current_titles(wanted, reader=MemoryReader.organisation())
