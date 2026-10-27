@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import secrets
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -1183,6 +1184,22 @@ class ImprovementProposalsPgRepository:
             sa.update(proposals)
             .where(proposals.c.id == proposal_id, proposals.c.status.in_(OPEN_STATUSES))
             .values(payload=payload, updated_at=sa.func.now())
+        )
+        with self._engine.begin() as conn:
+            return (conn.execute(stmt).rowcount or 0) == 1
+
+    def add_cosign(self, proposal_id: str, domain_id: str, entry: dict[str, str]) -> bool:
+        proposals = self._proposals
+        cosigns = sa.func.coalesce(proposals.c.payload["cosigns"], sa.cast("{}", JSONB)).op("||")(
+            sa.func.jsonb_build_object(domain_id, sa.cast(json.dumps(entry), JSONB))
+        )
+        stmt = (
+            sa.update(proposals)
+            .where(proposals.c.id == proposal_id, proposals.c.status.in_(OPEN_STATUSES))
+            .values(
+                payload=proposals.c.payload.op("||")(sa.func.jsonb_build_object("cosigns", cosigns)),
+                updated_at=sa.func.now(),
+            )
         )
         with self._engine.begin() as conn:
             return (conn.execute(stmt).rowcount or 0) == 1

@@ -2694,6 +2694,29 @@ SWITCHES: tuple[Switch, ...] = (
             "Databricks) and the estimate ignores `from_query`, as before. Live, read on every request."
         ),
     ),
+    Switch(
+        name="memory_curator_tools",
+        purpose="rollout",
+        issue=0,
+        introduced="2026-10-27",
+        config_keys=("features", "memory_curator_tools"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Domain curators review like admins: each curator gets one rolling Inbox item per domain they "
+            'curate ("Finance memory review", how many proposals are ready to decide and how many wait), '
+            "re-announced only when the ready count grows; curators and metric owners get Improvement in the "
+            "main navigation with that count; a group given a curation grant is told about the role in its "
+            "Inbox, and the Access page warns when the curated domain reaches nobody; curators see the open "
+            "questions in their domains read-only; and a curator of one domain a proposal names can co-sign "
+            'it ("Looks right for Sales") while an admin keeps the decision. Off: none of these, as before. '
+            "Live, read on every call."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

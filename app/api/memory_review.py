@@ -40,6 +40,7 @@ from src.corporate_memory.check_summary import (
 )
 from src.corporate_memory.curation import (
     curated_domain_ids,
+    curator_tools_on,
     explicit_curated_domain_ids,
     metric_owner_scope,
     sees_domains,
@@ -203,6 +204,19 @@ class MemoryProposalTopicFindingOut(BaseModel):
     conversations: int = Field(description="How many of this proposal's evidence conversations sit in the node.")
 
 
+class MemoryCosignOut(BaseModel):
+    domain_id: str
+    user_id: str
+    name: str | None = None
+    at: str | None = None
+
+
+class MemoryCosignIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    domain_id: str = Field(..., min_length=1, max_length=200)
+
+
 class MemoryProposalSummaryOut(BaseModel):
     id: str
     target_kind: str
@@ -280,6 +294,12 @@ class MemoryProposalSummaryOut(BaseModel):
         None,
         description="Who may decide an open memory proposal, named by role and domain, never by person. Absent once "
         "it is decided and for semantic-layer findings and source gaps.",
+    )
+    cosigns: list[MemoryCosignOut] = Field(
+        default_factory=list,
+        description="Curators who co-signed this proposal for one of its domains (\"Looks right for Sales\"), one "
+        "per domain, while curator review tools are on. A co-sign is a note for the admin who decides: it neither "
+        "approves nor rejects anything.",
     )
     can_merge: bool = Field(
         False,
@@ -804,7 +824,33 @@ def _summary(
         "merged_from": [str(i) for i in payload.get(MERGED_FROM_KEY) or []],
         "target_scope": target_scope,
         "who_decides": who_decides(row, curator_sets),
+        "cosigns": _cosigns(payload, names or {}),
     }
+
+
+def _cosigns(payload: Mapping[str, Any], names: Mapping[str, str | None]) -> list[dict[str, Any]]:
+    if not curator_tools_on():
+        return []
+    entries = payload.get("cosigns") or {}
+    return [
+        {
+            "domain_id": str(domain_id),
+            "user_id": str(entry.get("user_id") or ""),
+            "name": names.get(str(entry.get("user_id") or "")),
+            "at": entry.get("at"),
+        }
+        for domain_id, entry in sorted(entries.items())
+        if isinstance(entry, Mapping)
+    ]
+
+
+def _cosigner_ids(rows: Sequence[Mapping[str, Any]]) -> list[str]:
+    return [
+        str(entry.get("user_id"))
+        for row in rows
+        for entry in ((row.get("payload") or {}).get("cosigns") or {}).values()
+        if isinstance(entry, Mapping) and entry.get("user_id")
+    ]
 
 
 def _findings_on() -> bool:
@@ -1022,7 +1068,7 @@ def _proposal(
             latest,
             DomainSharing.load(),
             evidence,
-            _user_names([row.get("decided_by"), *owners.values()]),
+            _user_names([row.get("decided_by"), *owners.values(), *_cosigner_ids([row])]),
             owners,
             wait,
             can_decide=can_decide,
@@ -1330,7 +1376,7 @@ def list_memory_proposals(
     owners = _gap_owners(rows)
     evidence = {r["id"]: _visible_evidence(evidence.get(r["id"]), withheld=reviewer.owns_only(r)) for r in rows}
     reviewers = [user_id for counts in evidence.values() for user_id in counts.get("reviewer_ids") or []]
-    names = _user_names([*(r.get("decided_by") for r in rows), *owners.values(), *reviewers])
+    names = _user_names([*(r.get("decided_by") for r in rows), *owners.values(), *reviewers, *_cosigner_ids(rows)])
     waits = _check_waits(ids) if target_kind == "memory" else {}
     topics = {} if owner_list else _proposal_topics(ids)
     target_scopes = _target_scopes(rows, reviewer)
@@ -1451,6 +1497,48 @@ def decide_memory_proposal(
         result="success",
     )
     return response
+
+
+@router.put("/proposals/{proposal_id}/cosign", response_model=MemoryProposalOut)
+def cosign_memory_proposal(
+    proposal_id: str, body: MemoryCosignIn, reviewer: _Reviewer = Depends(_reviewer)
+) -> MemoryProposalOut:
+    """Co-sign a memory proposal for one of its domains: "Looks right for Sales". Domain curators only.
+
+    For a proposal that names several domains when no one curates all of them, so an admin decides it. A curator
+    of one of those domains records that it looks right for that domain; the proposal lists it in `cosigns`
+    (one per domain, a later co-sign for the same domain replaces the earlier one) and the admin still approves
+    or rejects. Needs curator review tools on (`404 not_found`). `403 not_a_curator` for a domain the caller
+    does not curate or the proposal does not name, `409 proposal_not_open` once it is decided, and
+    `409 curator_decides` when the caller may decide it themselves; an admin decides instead of co-signing
+    (`409 admin_decides`).
+    """
+    if not curator_tools_on():
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    if reviewer.curated is None:
+        raise HTTPException(status_code=409, detail={"error": "admin_decides"})
+    row = _proposal_or_404(proposal_id)
+    if not reviewer.sees_proposal(row):
+        raise _forbidden()
+    if row["status"] not in OPEN_STATUSES or row["target_kind"] != TARGET_KIND_MEMORY:
+        raise HTTPException(status_code=409, detail={"error": "proposal_not_open"})
+    named = {str(d) for d in (row.get("payload") or {}).get("domain_ids") or []}
+    if body.domain_id not in named or body.domain_id not in reviewer.curated:
+        raise _forbidden()
+    if reviewer.may_decide(row):
+        raise HTTPException(status_code=409, detail={"error": "curator_decides"})
+    entry = {"user_id": reviewer.id, "at": datetime.now(UTC).isoformat()}
+    if not improvement_proposals_repo().add_cosign(proposal_id, body.domain_id, entry):
+        raise HTTPException(status_code=409, detail={"error": "proposal_not_open"})
+    log_safe(
+        user_id=reviewer.id,
+        action="memory.proposal_cosign",
+        resource=f"improvement_proposal:{proposal_id}",
+        params={"domain_id": body.domain_id},
+        result="success",
+    )
+    fresh = _proposal_or_404(proposal_id)
+    return _proposal(fresh, reviewer, withhold_evidence=reviewer.withholds_proposal_quotes(fresh))
 
 
 @router.put("/proposals/{proposal_id}/statement", response_model=MemoryStatementEditOut)

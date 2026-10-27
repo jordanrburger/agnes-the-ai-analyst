@@ -2515,6 +2515,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A reviewer rewrote the statement of a waiting memory proposal; its drafted checks were retired and queued again.",
     ),
+    "memory.proposal_cosign": AuditEvent(
+        "memory.proposal_cosign",
+        "mutation",
+        "A domain curator co-signed a waiting memory proposal that names several domains, recording that it looks "
+        "right for one domain they curate; an admin still decides it.",
+    ),
     "memory.proposals_merged": AuditEvent(
         "memory.proposals_merged",
         "mutation",
