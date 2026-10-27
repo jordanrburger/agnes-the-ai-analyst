@@ -30,6 +30,12 @@ def _artifacts_env(monkeypatch):
     monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
 
 
+@pytest.fixture(autouse=True)
+def _claim_authority_is_not_under_test(monkeypatch):
+    monkeypatch.setattr("src.workflows.authority.claim_precheck", lambda inv: None)
+    monkeypatch.setattr("src.workflows.authority.claim_check", lambda conn, inv: None)
+
+
 @pytest.fixture
 def svc(state_backend, pg_engine):
     _skip_unless_pg(state_backend)
