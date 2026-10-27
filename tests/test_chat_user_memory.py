@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 import app.chat.user_memory as um
+from app.api.agent_memory import ORGANIZATION_CORRECTION_HINT
 
 
 def test_a_switch_that_cannot_be_read_means_unavailable(monkeypatch):
@@ -162,8 +163,7 @@ def test_correcting_an_organization_item_is_told_to_suggest_the_fact_without_rep
     out = um.remember_from_chat(
         "Bearer t", content="Our fiscal year starts in July.", scope="organization", replaces="mem_1"
     )
-    assert (out["ok"], out["code"]) == (False, "invalid_organization_note")
-    assert "without replaces" in out["hint"]
+    assert out == {"ok": False, "code": "invalid_organization_note", "hint": ORGANIZATION_CORRECTION_HINT}
     assert stored == []
 
 

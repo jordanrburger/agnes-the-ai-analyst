@@ -51,8 +51,9 @@ _RECIPE_OUTCOME = (
 )
 
 _RETRY_EXCEPTION = (
-    "The one exception is a refusal whose `hint` says how to call it instead, such as a correction of an "
-    "organization memory item suggested again for everyone without `replaces`: follow that hint once.\n"
+    "The one exception: when a fact for everyone sent with `replaces` is refused with "
+    "`invalid_organization_note`, call `remember` once more with the same fact and `scope=\"organization\"` "
+    "and without `replaces`, as its `hint` says.\n"
 )
 
 _PROPOSE_RECIPE = (
