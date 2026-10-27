@@ -3858,6 +3858,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Keeps track of every running answer, so a restart or a lost server marks it "
         "interrupted instead of leaving it spinning. Needs a Postgres-backed server.",
     },
+    "features.chat_merge_follow_ups_enabled": {
+        "label": "Answer follow-up messages together",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "A message sent while the agent is still answering stops that answer at the next safe point, "
+        "and the agent answers all waiting messages in one reply. Web chat only. Off by default: each "
+        "message gets its own answer.",
+        "control": "toggle",
+    },
     "chat.durable_turn_lease_seconds": {
         "label": "Hand a chat to another server after",
         "area": "server",
