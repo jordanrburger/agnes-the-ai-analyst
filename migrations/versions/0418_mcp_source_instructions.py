@@ -1,7 +1,7 @@
 """MCP Source instructions received at connection and approved by an admin
 
-Revision ID: 0416_mcp_source_instructions
-Revises: 0415_artifact_working_copy_chat
+Revision ID: 0418_mcp_source_instructions
+Revises: 0417_workflow_approval_decisions
 Create Date: 2026-10-26
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0416_mcp_source_instructions"
-down_revision: str | Sequence[str] | None = "0415_artifact_working_copy_chat"
+revision: str = "0418_mcp_source_instructions"
+down_revision: str | Sequence[str] | None = "0417_workflow_approval_decisions"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

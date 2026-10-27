@@ -1,6 +1,8 @@
 {
   "apply": [
-    "0415_artifact_working_copy_chat"
+    "0415_artifact_working_copy_chat",
+    "0416_memory_item_source",
+    "0417_workflow_approval_decisions"
   ],
-  "stamp": "0416_mcp_source_instructions"
+  "stamp": "0418_mcp_source_instructions"
 }

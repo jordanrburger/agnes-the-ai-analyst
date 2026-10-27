@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0416_memory_item_source",
+    "0417_workflow_approval_decisions"
+  ],
+  "stamp": "0418_mcp_source_instructions"
+}
