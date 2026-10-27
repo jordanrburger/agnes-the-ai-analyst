@@ -25,6 +25,7 @@ from src.workflows.engine.evaluate import (
     output_problems,
     reject_unstorable,
     resolve,
+    resolve_untrusted,
     stringify,
     truthy,
 )
@@ -54,6 +55,7 @@ from src.workflows.errors import (
     RunCancelled,
     WorkflowPaused,
 )
+from src.workflows.expressions import references_in
 from src.workflows.fence import LeaseLost
 
 if TYPE_CHECKING:
@@ -367,6 +369,15 @@ class Walk:
             "task": resolve(body.get("task"), scope),
             "input": resolve(body.get("input") or {}, scope),
         }
+        if kind == "agent":
+            resolved["task"], resolved["task_values"] = resolve_untrusted(body.get("task"), scope)
+            resolved["human_sources"] = sorted(
+                {
+                    ref.root
+                    for ref in references_in([body.get("task"), body.get("input")])
+                    if "human" in self.info.step_bodies.get(ref.root, {})
+                }
+            )
         sctx = self.context(name, body, kind, ctx, sr, resolved)
         budget = sctx.budget
         if kind == "agent":
@@ -683,6 +694,8 @@ class Walk:
             decision = dict(current["decision"] or {})
             if state == "failed":
                 self.repo.settle_pending(invocation["id"], False, fence=self.co.fence)
+                if self.marked_not_sent(invocation):
+                    return self.fail_step(sr, "a person marked it as not sent")
                 if int(current["attempts"]) >= int(current["max_attempts"]):
                     return self.fail_step(sr, decision.get("last_error") or "the action was refused")
                 retry_after = parse_time(decision.get("retry_after"))
@@ -894,6 +907,13 @@ class Walk:
             decision={**(current["decision"] or {}), "last_error": error, "retry_after": retry_at.isoformat()},
         )
         return None
+
+    def marked_not_sent(self, invocation: dict[str, Any]) -> bool:
+        dispatcher = self.co.dispatcher
+        latest = dispatcher.latest_receipt(invocation["id"])
+        if latest is None or latest["state"] != "reconciled_not_sent":
+            return False
+        return len(dispatcher.list_attempts(invocation["id"])) >= int(invocation["max_attempts"])
 
     def read_problems(self, body: dict[str, Any], contract: contract_registry.ActionContract, output: Any) -> list[str]:
         problem = reject_unstorable(output)

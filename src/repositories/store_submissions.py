@@ -83,6 +83,19 @@ BLOCKING_SUBMISSION_STATUSES = ("blocked_inline", "blocked_llm")
 BLOCKING_SUBMISSION_STATUS_SQL = ", ".join(f"'{s}'" for s in BLOCKING_SUBMISSION_STATUSES)
 
 
+def review_quarantine_sql(live_submission_id_sql: str, history_submission_ids_sql: str) -> str:
+    live = live_submission_id_sql
+    return (
+        "EXISTS (SELECT 1 FROM store_submissions qs WHERE qs.entity_id = se.id"
+        f" AND qs.status IN ({BLOCKING_SUBMISSION_STATUS_SQL})"
+        f" AND (qs.id = {live}"
+        f" OR NOT EXISTS (SELECT 1 FROM store_submissions ls WHERE ls.entity_id = se.id AND ls.id = {live})"
+        f" OR (NOT EXISTS (SELECT 1 FROM ({history_submission_ids_sql}) hs WHERE hs.sid = qs.id)"
+        f" AND qs.created_at >= (SELECT ls.created_at FROM store_submissions ls"
+        f" WHERE ls.entity_id = se.id AND ls.id = {live}))))"
+    )
+
+
 def _escape_like(term: str) -> str:
     return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 

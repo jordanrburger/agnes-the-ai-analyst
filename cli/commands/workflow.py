@@ -266,6 +266,37 @@ def workflow_update(
     _issues("warning", body["warnings"])
 
 
+@workflow_app.command("tasks", rich_help_panel="Run and own")
+def workflow_tasks(
+    as_json: bool = typer.Option(False, "--json"),
+    limit: int = typer.Option(100, "--limit"),
+    workflow: str | None = typer.Option(
+        None, "--workflow", callback=_resolve, help="Only this workflow's tasks: its id, share id, or link."
+    ),
+):
+    """List the workflow steps waiting for your answer.
+
+    Answering is done in the web app, never here.
+    """
+    query = f"limit={limit}" + (f"&artifact_id={quote(workflow, safe='')}" if workflow else "")
+    resp = api_get(f"/api/workflow-tasks?{query}")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    items = body["data"]
+    if not items:
+        typer.echo("No workflow steps are waiting for your answer.")
+        return
+    for item in items:
+        typer.echo(
+            f"{item['id']}  step {item['step']}  workflow {item.get('artifact_id') or '-'}  expires {item['expires_at']}"
+        )
+    typer.echo("Answering needs you in the web app; the command line only lists.")
+
+
 @workflow_app.command("approvals", rich_help_panel="Run and own")
 def workflow_approvals(
     as_json: bool = typer.Option(False, "--json"),

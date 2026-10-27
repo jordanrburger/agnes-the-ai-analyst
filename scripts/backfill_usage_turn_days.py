@@ -1,6 +1,6 @@
-"""Rebuild ``usage_turn_days``, the per-day rollup of ``usage_turns`` (migration
-``0393_usage_turn_days``), on an instance whose ``usage_turns`` was too large
-for the migration to populate in place.
+"""Rebuild ``usage_turn_days``, the per-day rollup of ``usage_turns`` (migrations
+``0393_usage_turn_days`` and ``0409_usage_turn_days_model``), on an instance whose
+``usage_turns`` was too large for the migration to populate in place.
 
 Postgres only. Run it once, off-peak, from inside the app container::
 

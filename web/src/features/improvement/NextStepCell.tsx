@@ -1,15 +1,15 @@
 import { AppLink, InfoTip } from '../../patterns'
 import { useCanOpenAccess } from './access'
 import type { Domain } from './types'
-import { viewerNextStep } from './who-decides'
+import { viewerNextStep, withCosigns } from './who-decides'
 
 export interface NextStepCellProps {
-  proposal: Parameters<typeof viewerNextStep>[0]
+  proposal: Parameters<typeof viewerNextStep>[0] & Parameters<typeof withCosigns>[1]
   domains: readonly Domain[]
 }
 
 export const NextStepCell = ({ proposal, domains }: NextStepCellProps) => {
-  const step = viewerNextStep(proposal, domains, useCanOpenAccess())
+  const step = withCosigns(viewerNextStep(proposal, domains, useCanOpenAccess()), proposal, domains)
   if (!step) return null
   return (
     <span className="tw:inline-flex tw:items-center tw:gap-1">

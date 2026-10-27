@@ -81,6 +81,7 @@ from src.agent_action_policy import is_action_mode_session
 from src.agent_scope_intersection import agent_is_passthrough
 from src.audit_context import broker_replay
 from src.audit_helpers import log_safe
+from src.workflows.agent_claims import note_step_refusal
 from src.repositories import (
     access_token_repo,
     agents_repo,
@@ -573,8 +574,10 @@ def require_broker_ticket(request: Request) -> Dict[str, Any]:
 
     session = ticket_session(row)
     if session is not None and agent_is_paused(getattr(session, "agent_id", None)):
+        note_step_refusal(row.get("session_id"), AGENT_PAUSED)
         raise HTTPException(status_code=403, detail=AGENT_PAUSED)
     if session_run_is_yielded(row.get("session_id")):
+        note_step_refusal(row.get("session_id"), TASK_YIELDED)
         raise HTTPException(status_code=403, detail=TASK_YIELDED)
     step_refusal = ticket_refusal(row)
     if step_refusal is not None:
@@ -585,6 +588,7 @@ def require_broker_ticket(request: Request) -> Dict[str, Any]:
             result="denied",
             client_kind="broker",
         )
+        note_step_refusal(row.get("session_id"), step_refusal)
         raise HTTPException(status_code=403, detail=step_refusal)
     return row
 
@@ -604,6 +608,7 @@ def _require_scope(row: Dict[str, Any], *scopes: str) -> None:
     narrower ticket narrow.
     """
     if row.get("scope") not in scopes:
+        note_step_refusal(row.get("session_id"), "ticket_scope_mismatch")
         try:
             audit_repo().log(
                 action="broker_ticket_scope_mismatch",
@@ -783,6 +788,7 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
             result="denied",
             client_kind="broker",
         )
+        await asyncio.to_thread(note_step_refusal, row.get("session_id"), "action_mode_path_forbidden")
         raise HTTPException(status_code=403, detail="action_mode_path_forbidden")
 
     # Admin mutations are never brokered — refuse before touching identity,
@@ -836,6 +842,7 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
                 result="denied",
                 client_kind="broker",
             )
+            await asyncio.to_thread(note_step_refusal, row.get("session_id"), fresh)
             raise HTTPException(status_code=403, detail=fresh)
     shared = {"refusal": row["_step_refusal"]} if "_step_refusal" in row else {}
     scope = (
@@ -979,6 +986,7 @@ async def agnes_foundation(request: Request, row: Dict[str, Any] = Depends(requi
     """
     _require_scope(row, "foundation_mcp")
     if is_action_mode_session(await asyncio.to_thread(lambda: chat_session_repo().get_session(row["session_id"]))):
+        await asyncio.to_thread(note_step_refusal, row.get("session_id"), "action_mode_path_forbidden")
         raise HTTPException(status_code=403, detail="action_mode_path_forbidden")
     if not foundation_mcp_enabled():
         raise HTTPException(status_code=404, detail="foundation_mcp_disabled")

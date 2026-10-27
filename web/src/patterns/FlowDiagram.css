@@ -1,0 +1,299 @@
+.flow-diagram {
+  width: 100%;
+  min-width: 0;
+}
+
+.flow-diagram__canvas {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--ds-radius-lg);
+  background: var(--ds-surface-sunken);
+  --xy-background-color: transparent;
+  --xy-edge-stroke: var(--ds-text-muted);
+  --xy-edge-stroke-width: 1.6;
+  --xy-controls-button-background-color: var(--ds-surface);
+  --xy-controls-button-background-color-hover: var(--ds-surface-dim);
+  --xy-controls-button-color: var(--ds-text-secondary);
+  --xy-controls-button-border-color: var(--ds-border);
+  --xy-controls-box-shadow: var(--ds-shadow-sm);
+}
+
+.flow-diagram__canvas .react-flow {
+  font-family: var(--ds-font);
+}
+
+.flow-diagram__canvas .react-flow__node-group,
+.flow-diagram__canvas .react-flow__node-card,
+.flow-diagram__canvas .react-flow__node-group.selectable:hover {
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.flow-diagram__canvas .react-flow__handle {
+  width: 6px;
+  height: 6px;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+  opacity: 0;
+}
+
+.flow-diagram__canvas .react-flow__controls {
+  overflow: hidden;
+  border-radius: var(--ds-radius-lg);
+}
+
+.flow-diagram__canvas .react-flow__attribution {
+  display: none;
+}
+
+.flow-diagram__node {
+  --tone: var(--ds-text-secondary);
+  --tone-soft: var(--ds-surface-dim);
+  position: relative;
+  display: flex;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-card);
+  background: var(--ds-surface);
+  box-shadow: var(--ds-shadow-sm);
+  color: var(--ds-text-primary);
+  font: inherit;
+  text-align: left;
+}
+
+button.flow-diagram__node {
+  cursor: pointer;
+}
+
+button.flow-diagram__node:hover {
+  background-image: linear-gradient(var(--ds-state-hover), var(--ds-state-hover));
+}
+
+button.flow-diagram__node:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+
+.flow-diagram__node[data-selected] {
+  border-color: var(--ds-state-selected-line);
+  background: var(--ds-state-selected-bg);
+}
+
+[data-tone='agent'] {
+  --tone: var(--ds-kind-agent);
+  --tone-soft: var(--ds-kind-agent-soft);
+}
+
+[data-tone='action'] {
+  --tone: var(--ds-kind-data);
+  --tone-soft: var(--ds-kind-data-soft);
+}
+
+[data-tone='person'] {
+  --tone: var(--ds-kind-memory);
+  --tone-soft: var(--ds-kind-memory-soft);
+}
+
+[data-tone='trigger'] {
+  --tone: var(--ds-primary);
+  --tone-soft: var(--ds-primary-light);
+}
+
+.flow-diagram__node--gate {
+  border-color: transparent;
+  background: var(--tone-soft);
+}
+
+.flow-diagram__node--stack {
+  box-shadow:
+    var(--ds-shadow-sm),
+    4px 4px 0 -1px var(--ds-surface),
+    4px 4px 0 0 var(--ds-border);
+}
+
+.flow-diagram__node--pill,
+.flow-diagram__node--end {
+  gap: 8px;
+  padding: 0 12px 0 7px;
+  border-radius: var(--ds-radius-pill);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.flow-diagram__node--pill {
+  border-color: transparent;
+  border-radius: var(--ds-radius-lg);
+  background: var(--ds-surface-dim);
+}
+
+.flow-diagram__node--end {
+  justify-content: center;
+  border-color: transparent;
+  background: var(--ds-surface-dim);
+  box-shadow: none;
+}
+
+.flow-diagram__mark {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  place-items: center;
+  border-radius: var(--ds-radius-md);
+  background: var(--tone-soft);
+  color: var(--tone);
+}
+
+.flow-diagram__node--pill .flow-diagram__mark,
+.flow-diagram__node--end .flow-diagram__mark {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--ds-radius-sm);
+  background: transparent;
+  color: var(--ds-text-secondary);
+}
+
+.flow-diagram__pill-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-diagram__text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.flow-diagram__kind {
+  color: var(--tone);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.flow-diagram__title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.flow-diagram__detail {
+  overflow: hidden;
+  color: var(--ds-text-muted);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-diagram__group {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  border: 1px dashed var(--ds-border-strong);
+  border-radius: var(--ds-radius-card);
+}
+
+.flow-diagram__group[data-tone='flow'] {
+  --tone: var(--ds-text-secondary);
+}
+
+.flow-diagram__group-head {
+  position: absolute;
+  top: 9px;
+  right: 14px;
+  left: 14px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ds-text-secondary);
+  font-size: 11.5px;
+  font-weight: 650;
+}
+
+.flow-diagram__group-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-diagram__group-detail {
+  overflow: hidden;
+  color: var(--ds-text-muted);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-diagram__badge {
+  position: absolute;
+  top: -11px;
+  right: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 8px 1px 6px;
+  border: 2px solid var(--ds-surface-sunken);
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-surface);
+  font-size: 10.5px;
+  font-weight: 700;
+  box-shadow: var(--ds-shadow-sm);
+  pointer-events: none;
+}
+
+.flow-diagram__node[data-skipped] {
+  border-style: dashed;
+  box-shadow: none;
+  opacity: 0.55;
+}
+
+.flow-diagram__node[data-unreached],
+.flow-diagram__group[data-unreached] {
+  box-shadow: none;
+  opacity: 0.6;
+}
+
+.flow-diagram__node[data-unreached] .flow-diagram__mark {
+  filter: saturate(0.35);
+}
+
+.flow-diagram__edge-label {
+  position: absolute;
+  padding: 2px 8px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-surface);
+  color: var(--ds-text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  pointer-events: all;
+  white-space: nowrap;
+}
+
+.flow-diagram[data-narrow] .react-flow__renderer,
+.flow-diagram[data-narrow] .react-flow__pane {
+  touch-action: pan-y !important;
+}
+
+.flow-diagram__hint {
+  margin: 6px 0 0;
+  color: var(--ds-text-muted);
+  font-size: 12px;
+  text-align: center;
+}

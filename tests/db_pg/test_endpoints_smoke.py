@@ -586,6 +586,15 @@ class TestMemoryReviewSmoke:
         assert r.status_code == 403, r.text
         assert r.json()["detail"] == {"error": "not_a_curator"}
 
+    def test_curator_tools_are_off_until_switched_on(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        responses = [
+            c.get("/api/memory/curated-questions", headers=h),
+            c.put("/api/memory/proposals/prop_x/cosign", json={"domain_id": "md_x"}, headers=h),
+        ]
+        assert [r.status_code for r in responses] == [404, 404], [r.text for r in responses]
+        assert {r.json()["detail"]["error"] for r in responses} == {"not_found"}
+
 
 class TestMemoryLoopReadsSmoke:
     def test_pipeline_and_impact_answer_on_both_backends(self, seeded_app_both):
@@ -5235,6 +5244,22 @@ class TestTelemetryIngestAdminSmoke:
         assert admin.status_code == 200 and admin.json()["members"] == [], admin.text
         assert mine.status_code == 200 and mine.json()["quiet"] is False, mine.text
 
+    def test_telemetry_health_answers_per_backend(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        s = seeded_app_both
+        c = s["client"]
+        assert c.get("/api/admin/telemetry/health", headers=_admin_headers(s)).status_code == 404
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "telemetry_health" or real(name))
+        admin = c.get("/api/admin/telemetry/health?window=1h", headers=_admin_headers(s))
+        if s["backend"] == "duckdb":
+            assert admin.status_code == 501 and admin.json()["error"] == "requires_postgres_backend", admin.text
+            return
+        body = admin.json()
+        assert admin.status_code == 200 and body["verdict"]["loss_measured"] is False, admin.text
+        assert body["requests"]["total"] == 0 and body["period"]["minutes"] == 60
+
 
 class TestUiPreviewsSmoke:
     def test_routes_answer_per_backend(self, seeded_app_both, monkeypatch):
@@ -5322,9 +5347,7 @@ class TestAgentInstructionRevisionsSmoke:
 
         env = seeded_app_both
         real = switches.switch_value
-        monkeypatch.setattr(
-            switches, "switch_value", lambda name: name == "agent_instruction_history" or real(name)
-        )
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "agent_instruction_history" or real(name))
         agent_id = str(_uuid.uuid4())
         agents_repo().create(
             id=agent_id, owner_user_id="analyst1", name="History Smoke", slug="history-smoke", system_prompt="Be brief."
@@ -5341,7 +5364,9 @@ class TestAgentInstructionRevisionsSmoke:
 
         edited = env["client"].put(f"/api/v1/agents/{agent_id}", json={"instructions": "Be thorough."}, headers=owner)
         assert edited.status_code == 200, edited.text
-        unchanged = env["client"].put(f"/api/v1/agents/{agent_id}", json={"instructions": "Be thorough."}, headers=owner)
+        unchanged = env["client"].put(
+            f"/api/v1/agents/{agent_id}", json={"instructions": "Be thorough."}, headers=owner
+        )
         assert unchanged.status_code == 200, unchanged.text
         body = env["client"].get(base, headers=owner).json()
         assert [r["source"] for r in body["data"]] == ["manual", "manual"]
