@@ -251,13 +251,14 @@ def test_incremental_keeps_float_policy_when_the_switch_is_on(tmp_path, monkeypa
     _decimal_client(monkeypatch)
     monkeypatch.setattr(KeboolaClient, "__init__", lambda self, **kw: None)
     monkeypatch.setattr(KeboolaClient, "get_date_columns", lambda self, tid: [])
-    monkeypatch.setattr(
-        KeboolaClient,
-        "export_table",
-        lambda self, table_id, output_path, **kw: Path(output_path).write_text(
+
+    def fake_export(self, table_id, output_path, changed_since=None, **kw):
+        Path(output_path).write_text(
             "exact_key,mixed_providers,bare_precision,number_no_length,too_wide,empty_length\n1,1.5,7,x,2.5,3.5\n"
-        ),
-    )
+        )
+        return {"exported_rows": 1}
+
+    monkeypatch.setattr(KeboolaClient, "export_table", fake_export)
     _switch(monkeypatch, True)
 
     pq_path = tmp_path / "data" / "t.parquet"

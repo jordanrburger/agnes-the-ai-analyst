@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import decimal
 import logging
+import re
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -223,13 +224,15 @@ def _try_pandas_fallback(
 
 
 _DECIMAL_CONTEXT = decimal.Context(prec=76, rounding=decimal.ROUND_HALF_UP)
+_DECIMAL_TEXT = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", re.ASCII)
 
 
 def _cast_strings_to_decimal(col: pa.ChunkedArray, name: str, target: pa.DataType) -> pa.Array:
     """Exact string → decimal128 cast that never passes through float.
 
     Rounds half away from zero to the target scale (as DuckDB TRY_CAST does);
-    empty text is NULL silently; NaN, Infinity, malformed text and values
+    empty text is NULL silently; anything outside an ASCII decimal grammar (NaN,
+    Infinity, underscores, non-ASCII digits), malformed text and values
     with more integer digits than the target holds become NULL with a warning.
     """
     quantum = decimal.Decimal(1).scaleb(-target.scale)
@@ -240,13 +243,14 @@ def _cast_strings_to_decimal(col: pa.ChunkedArray, name: str, target: pa.DataTyp
             values.append(None)
             continue
         try:
-            parsed = decimal.Decimal(raw.strip())
-            if not parsed.is_finite():
+            text = raw.strip()
+            if _DECIMAL_TEXT.fullmatch(text) is None:
                 raise decimal.InvalidOperation
+            parsed = decimal.Decimal(text)
             rounded = _DECIMAL_CONTEXT.quantize(parsed, quantum)
             if len(rounded.as_tuple().digits) > target.precision:
                 raise decimal.InvalidOperation
-        except decimal.InvalidOperation:
+        except decimal.DecimalException:
             invalid.append(raw)
             values.append(None)
             continue

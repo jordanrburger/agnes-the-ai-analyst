@@ -86,15 +86,18 @@ class TestSelectUnchanged:
         base = cd.extraction_fingerprint(_row())
         assert cd.extraction_fingerprint({**_row(), field: "changed"}) != base
 
-    def test_exact_decimals_switch_moves_the_fingerprint_and_off_is_unchanged(self, monkeypatch):
-        monkeypatch.setattr("app.switches.switch_value", lambda name: False)
+    def test_exact_decimals_policy_moves_the_fingerprint_and_is_never_reread(self, monkeypatch, tmp_path):
         legacy = cd.extraction_fingerprint(_row())
         assert legacy == hashlib.sha256(
             json.dumps({k: v for k, v in _row().items() if k in cd.FINGERPRINT_FIELDS and v is not None},
                        sort_keys=True, default=str, separators=(",", ":")).encode()
         ).hexdigest()
+        assert cd.extraction_fingerprint(_row(), exact_decimals=True) != legacy
+
         monkeypatch.setattr("app.switches.switch_value", lambda name: True)
-        assert cd.extraction_fingerprint(_row()) != legacy
+        assert cd.extraction_fingerprint(_row()) == legacy
+        cd.write_extraction_fingerprints(tmp_path, [_row()], exact_decimals=False)
+        assert cd.read_extraction_fingerprints(tmp_path) == {"orders": legacy}
 
     def test_the_connection_identity_is_part_of_the_fingerprint(self):
         """Devin BUG on #2758 round 2: the row names a connection; the stack

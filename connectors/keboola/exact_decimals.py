@@ -32,6 +32,13 @@ def exact_decimals_enabled() -> bool:
         return False
 
 
+def resolve_exact_decimals(table_config: dict) -> bool:
+    captured = table_config.get("__exact_decimals__")
+    if captured is None:
+        return exact_decimals_enabled()
+    return bool(captured)
+
+
 def decimal_target(kbc_type: str, length: str | None) -> tuple[pa.DataType | None, str | None]:
     """Return ``(decimal128 type, None)`` or ``(None, reason)`` for an unusable length."""
     import pyarrow as pa

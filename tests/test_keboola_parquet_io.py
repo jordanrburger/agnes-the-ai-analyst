@@ -398,9 +398,9 @@ def test_string_to_decimal_is_exact_and_aligned_with_duckdb_rounding(caplog):
     ]
 
     with caplog.at_level(logging.WARNING):
-        table = pa.table({"v": pa.array(["1.235", "-1.235", "123456", "NaN", "Infinity", "abc", "1E+2"], pa.string())})
+        table = pa.table({"v": pa.array(["1.235", "-1.235", "123456", "NaN", "Infinity", "abc", "1E+2", "1_._2", "\uff11\uff12", ".5"], pa.string())})
         out = apply_schema_to_table(table, pa.schema([pa.field("v", pa.decimal128(5, 2))]))
     assert [str(x) if x is not None else None for x in out.column("v").to_pylist()] == [
-        "1.24", "-1.24", None, None, None, None, "100.00",
+        "1.24", "-1.24", None, None, None, None, "100.00", None, None, "0.50",
     ]
     assert "not representable" in caplog.text
