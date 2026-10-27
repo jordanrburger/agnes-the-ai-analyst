@@ -2555,6 +2555,12 @@ def _run_product_events_prune(payload: dict) -> dict:
     return prune()
 
 
+def _run_product_events_unfinished_turns(payload: dict) -> dict:
+    from src.product_events.unfinished_turns import run
+
+    return run()
+
+
 def _run_product_events_backfill(payload: dict) -> dict:
     from datetime import datetime
 
@@ -3280,6 +3286,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="product-events-prune",
             handler=_run_product_events_prune,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="product-events-unfinished-turns",
+            handler=_run_product_events_unfinished_turns,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
