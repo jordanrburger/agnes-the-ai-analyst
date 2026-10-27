@@ -243,6 +243,10 @@ def _was_settler(user: Any, caller_user_id: str, run: dict[str, Any]) -> bool:
     )
 
 
+def can_settle_any(user: Any, caller_user_id: str, run: dict[str, Any]) -> bool:
+    return _settle_view(user, caller_user_id, run) is not None or _was_settler(user, caller_user_id, run)
+
+
 def _settle_view(user: Any, caller_user_id: str, run: dict[str, Any]) -> dict[str, Any] | None:
     from app.artifacts.access import PRINCIPAL_TYPES
     from src.repositories import workflow_engine_repo

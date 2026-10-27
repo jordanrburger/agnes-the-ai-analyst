@@ -49,7 +49,7 @@ import type {
 
 const POLL_MS = 4000
 
-function SettleUnknown({
+export function SettleUnknown({
   invocation,
   owner,
   onSettle,
@@ -80,7 +80,7 @@ function SettleUnknown({
   )
 }
 
-function InvocationFacts({ invocation }: { invocation: RunInvocation }) {
+export function InvocationFacts({ invocation }: { invocation: RunInvocation }) {
   const facts: Fact[] = [
     { label: 'Action', value: invocation.contract_name },
     { label: 'Result', value: invocationWord(invocation.state) },

@@ -97,6 +97,8 @@ def workflow_run_show(run_id: str = typer.Argument(..., metavar="RUN"), as_json:
         typer.echo(
             f"  action {inv['contract_name']}  {inv['state']}  attempts {len(inv['attempts'])}  id {inv['id']}{hint}"
         )
+    if body.get("reduced"):
+        return
     paths = body["paths"]
     typer.echo(f"Exercised: {', '.join(paths['exercised']) or 'none'}")
     if paths["not_exercised"]:

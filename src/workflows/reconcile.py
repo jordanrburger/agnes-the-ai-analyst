@@ -4,6 +4,7 @@ import logging
 from typing import Any, Literal
 
 from src.workflows import operators, rights
+from src.workflows.engine.coordinator import TERMINAL_STATES
 from src.workflows.errors import NotEligible, WorkflowError
 
 logger = logging.getLogger(__name__)
@@ -137,7 +138,9 @@ def reconcile_invocation(
         answer = _answer(
             run_id, root_run_id, dispatch.get_invocation(invocation_id) or invocation, settled, already=False
         )
-    _wake(root_run_id)
+    root = workflow_runs_repo().get(root_run_id)
+    if root is not None and root["state"] not in TERMINAL_STATES:
+        _wake(root_run_id)
     if events:
         _tell_owner(user_id, artifact_id, events[0], outcome)
     return answer

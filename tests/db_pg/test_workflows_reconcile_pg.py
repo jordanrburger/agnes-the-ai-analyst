@@ -477,7 +477,7 @@ def test_the_lender_gets_a_minimal_notice_with_the_reduced_view_link_and_nobody_
 
     mine = inbox(LENDER)
     assert len(mine) == 1
-    assert mine[0]["url"] == f"/workflows/{artifact_id}?tab=runs&run={root}"
+    assert mine[0]["url"] == f"/workflow-runs/{root}/settle"
     assert "secret step detail" not in mine[0]["body"]
     assert inbox(STRANGER) == [] and inbox(DEPUTY) == []
     again = watcher._deliver(OWNER, "b1", [item], {}, [], datetime.now(UTC))
@@ -535,3 +535,20 @@ def test_a_lender_reopening_a_settled_run_is_told_nothing_is_left_to_answer(svc,
     assert (again.status_code, again.json()["detail"]["error"]) == (403, "nothing_to_settle")
     stranger = client.get(f"/api/workflow-runs/{root}", headers=tokens[STRANGER])
     assert stranger.json()["detail"]["error"] != "nothing_to_settle"
+
+
+def test_settling_in_a_cancelled_run_records_the_decision_and_leaves_the_run_cancelled(svc, kicks):
+    from src.repositories import workflow_dispatch_repo, workflow_runs_repo
+
+    _, root, notify, _, scripted = _unknown(svc)
+    workflow_runs_repo().request_cancel(root)
+    _tick(root, scripted)
+    assert workflow_runs_repo().get(root)["state"] == "cancelled"
+    attempts_before = len(workflow_dispatch_repo().list_attempts(notify["id"]))
+    kicks.clear()
+    result = _reconcile(notify, OWNER, "accepted")
+    assert result["receipt_state"] == "reconciled_accepted"
+    assert kicks == []
+    assert workflow_runs_repo().get(root)["state"] == "cancelled"
+    assert len(workflow_dispatch_repo().list_attempts(notify["id"])) == attempts_before
+    assert _tick(root, scripted).state == "cancelled"
