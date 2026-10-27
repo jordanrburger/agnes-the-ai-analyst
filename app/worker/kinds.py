@@ -1237,6 +1237,10 @@ def _run_agent_response(payload: dict) -> dict:
             }
         if payload.get("response_format") is not None:
             mandate_kwargs["response_format"] = payload["response_format"]
+        if payload.get("workflow_step") is not None:
+            from src.workflows.agent_steps import step_launch_kwargs
+
+            mandate_kwargs.update(step_launch_kwargs(payload["workflow_step"]))
         try:
             bind_kwargs = _legacy_run_bind(payload)
         except RunDispatchRefused as exc:
@@ -1522,8 +1526,10 @@ def _run_agent_notify_sweep(payload: dict) -> dict:
 
 
 def _run_workflow_run(payload: dict, claim: ClaimContext) -> dict:
+    from src.workflows.agent_steps import install_agent_executor
     from src.workflows.engine.jobs import run_workflow_job
 
+    install_agent_executor()
     return run_workflow_job(payload, claim)
 
 

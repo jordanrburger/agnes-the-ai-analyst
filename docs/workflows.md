@@ -195,6 +195,14 @@ Two transaction-scoped advisory locks decide every ordering question; row locks 
 
 An operation that needs both takes the workflow lock first and the root-run lock second. After its lock an operation may take row locks freely: a claim shares the workflow rows of its parent chain so a pause or an epoch bump either happens before it or waits for it, and it consumes only the approvals named for the invocation being claimed, in sorted id order. Expiry processes one root per transaction in sorted order. Reads take no locks.
 
+## Agent steps
+
+An `agent` step is run by the agent executor (`src/workflows/agent_steps.py`). Each attempt of a step is one governed agent run. The executor checks the activated execution snapshot against the current agent and restrictions (`authorize_operation` for `agent.start`). An edited agent, a template without an image, an egress allow-list, a provider that cannot confine the session or a read tool that is not registered all block the step before anything starts. It then reserves the step's budget bound on the root run and enqueues the existing `agent_response` job with the step's claim. Retrying a tick never launches twice: the job is keyed by the invocation and the attempt, and the reservation is found again by the same marker. The agent returns JSON for the step's `output_schema`; the engine validates it before any successor is scheduled, and an invalid answer is a failed attempt that the step's `retry` policy may repeat. The cost of the session settles the reservation; a failed attempt with no known cost keeps the reservation as uncertain. The run's outcome record carries a provenance label (the step, its read tools and their source labels) for the disclosure checks.
+
+The session runs with the profile `workflow-step`, a stricter form of the action-mode confinement: no shell, files, web, delegation or wallet tools, and no `data_apps`, `git` or `foundation_mcp` tickets. The claim lives on the session row, written by the server; the broker never takes a client flag. On every broker call (`require_broker_ticket`) and every connected-tool call the claim is checked against the database: the run and root run are running and not cancelled, the workflow is not paused, the authority epoch is unchanged, and the step still has this attempt open. Only the `main` and `mcp` legs are served, `/agnes-api` replays and `/agnes-foundation` are refused as in action mode, and a connected tool is allowed only if its registry id is in the claim and it is not mutating. The model budget of the session is the reservation bound. A dry run is launched the same way.
+
+A read contract named in a step's `tools` reaches a connected MCP tool when a registered, enabled, non-mutating passthrough tool has the contract name as its id, exposed name or original name; a tool that cannot be matched blocks the step.
+
 ## Not built yet
 
 Activation and the readiness check, runs and test runs, the engine, approvals

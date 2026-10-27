@@ -225,6 +225,40 @@ class WorkflowEnginePgRepository:
                 .all()
             )
 
+    def step_claim_state(self, run_id: str, step_run_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            return _row(
+                conn.execute(
+                    sa.text(
+                        "SELECT r.state AS run_state, r.cancel_requested_at AS run_cancel, "
+                        "r.authority_epoch AS run_epoch, r.mode AS mode, root.state AS root_state, "
+                        "root.cancel_requested_at AS root_cancel, w.authority_epoch AS workflow_epoch, "
+                        "w.paused_at AS workflow_paused, s.state AS step_state, "
+                        "s.decision ->> 'open_attempt' AS open_attempt, s.finished_at AS step_finished "
+                        "FROM workflow_runs r JOIN workflow_runs root ON root.id = r.root_run_id "
+                        "JOIN workflows w ON w.artifact_id = r.artifact_id "
+                        "JOIN workflow_step_runs s ON s.run_id = r.id AND s.id = :step WHERE r.id = :run"
+                    ),
+                    {"run": run_id, "step": step_run_id},
+                )
+                .mappings()
+                .first()
+            )
+
+    def find_reservation(self, root_run_id: str, kind: str, invocation_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            return _row(
+                conn.execute(
+                    sa.text(
+                        "SELECT id, state, reserved_usd FROM workflow_budget_reservations WHERE root_run_id = :root "
+                        "AND kind = :kind AND invocation_id = :inv ORDER BY created_at DESC LIMIT 1"
+                    ),
+                    {"root": root_run_id, "kind": kind, "inv": invocation_id},
+                )
+                .mappings()
+                .first()
+            )
+
     def reservation_state(self, reservation_id: str) -> str | None:
         with self._engine.connect() as conn:
             return conn.execute(

@@ -1,0 +1,104 @@
+from __future__ import annotations
+
+from decimal import Decimal
+
+import pytest
+import sqlalchemy as sa
+
+from src.workflows import agent_claims
+from src.workflows.agent_claims import StepClaim
+from src.workflows.engine.deterministic import Scripted
+from src.workflows.engine.executors import StepWaiting
+from tests.db_pg import test_workflows_engine_pg as base
+from tests.db_pg.test_workflows_engine_pg import BASIC, _root, _save, _scripted, _steps, _tick
+
+pytestmark = pytest.mark.pg_only
+
+_artifacts_env = base._artifacts_env
+svc = base.svc
+
+
+class Probe(Scripted):
+    claim: StepClaim | None = None
+
+    def run(self, ctx):
+        self.claim = StepClaim(
+            agent_id="ag1",
+            run_id=ctx.run_id,
+            root_run_id=ctx.root_run_id,
+            step_run_id=ctx.step_run_id,
+            step_name=ctx.step_name,
+            attempt=ctx.attempt,
+            mode=ctx.mode,
+            owner_user_id=ctx.owner_user_id,
+            authority_epoch=ctx.authority_epoch,
+            tools=(),
+            tool_ids=(),
+            profile=None,
+            bound_usd="1",
+        )
+        return StepWaiting("agent_run")
+
+
+def _started(svc):
+    _, activation = _save(svc, BASIC)
+    root = _root(activation)
+    probe = Probe(outputs={"read": {"comments": [{"id": "c1", "text": "hello"}]}})
+    assert not _tick(root, probe).done
+    assert probe.claim is not None
+    return activation, root, probe.claim
+
+
+def test_a_claim_is_live_only_while_its_step_attempt_is_open(svc):
+    _, _root_id, claim = _started(svc)
+    assert agent_claims.live_refusal(claim) is None
+    stale = StepClaim(**{**claim.__dict__, "attempt": claim.attempt + 1})
+    assert agent_claims.live_refusal(stale) == agent_claims.CLAIM_ENDED
+    gone = StepClaim(**{**claim.__dict__, "step_run_id": "missing"})
+    assert agent_claims.live_refusal(gone) == agent_claims.CLAIM_ENDED
+
+
+def test_cancelling_the_run_revokes_the_claim_at_once(svc):
+    from src.repositories import workflow_runs_repo
+
+    _, root, claim = _started(svc)
+    workflow_runs_repo().request_cancel(root)
+    assert agent_claims.live_refusal(claim) == agent_claims.CLAIM_CANCELLED
+
+
+def test_moving_the_authority_or_pausing_revokes_the_claim_mid_run(svc, pg_engine):
+    activation, _root_id, claim = _started(svc)
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE workflows SET authority_epoch = authority_epoch + 1 WHERE artifact_id = :a"),
+            {"a": activation["artifact_id"]},
+        )
+    assert agent_claims.live_refusal(claim) == agent_claims.CLAIM_EPOCH
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE workflows SET authority_epoch = authority_epoch - 1, paused_at = CURRENT_TIMESTAMP "
+                "WHERE artifact_id = :a"
+            ),
+            {"a": activation["artifact_id"]},
+        )
+    assert agent_claims.live_refusal(claim) == agent_claims.CLAIM_PAUSED
+
+
+def test_a_finished_step_no_longer_holds_a_claim(svc):
+    _, root, claim = _started(svc)
+    assert _tick(root, _scripted()).done
+    assert _steps(root)["assess"]["state"] == "succeeded"
+    assert agent_claims.live_refusal(claim) == agent_claims.CLAIM_ENDED
+
+
+def test_the_reservation_of_an_attempt_is_found_again_after_a_crash(svc):
+    from src.repositories import workflow_budget_repo, workflow_engine_repo
+
+    _, root, _claim = _started(svc)
+    reserved = workflow_budget_repo().reserve(
+        root_run_id=root, run_id=root, invocation_id="assess#1", kind="step", bound_usd=Decimal(2)
+    )
+    found = workflow_engine_repo().find_reservation(root, "step", "assess#1")
+    assert found and found["id"] == reserved and found["state"] == "reserved"
+    assert workflow_engine_repo().find_reservation(root, "step", "assess#2") is None

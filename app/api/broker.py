@@ -574,6 +574,18 @@ def require_broker_ticket(request: Request) -> Dict[str, Any]:
         raise HTTPException(status_code=403, detail=AGENT_PAUSED)
     if session_run_is_yielded(row.get("session_id")):
         raise HTTPException(status_code=403, detail=TASK_YIELDED)
+    from src.workflows.agent_claims import ticket_refusal
+
+    step_refusal = ticket_refusal(row)
+    if step_refusal is not None:
+        log_safe(
+            user_id=_replay_actor_user_id(row.get("session_id")),
+            action="broker_workflow_step_rejected",
+            params={"reason": step_refusal, "scope": row.get("scope"), "session_id": row.get("session_id")},
+            result="denied",
+            client_kind="broker",
+        )
+        raise HTTPException(status_code=403, detail=step_refusal)
     return row
 
 

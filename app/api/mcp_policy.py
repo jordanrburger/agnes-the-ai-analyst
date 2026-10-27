@@ -563,14 +563,34 @@ def agent_tool_policy(agent_id: Optional[str]) -> Optional[dict[str, dict[str, A
     return policy or None
 
 
+def authority_tool_policy(authority: "CallerAuthority") -> Optional[dict[str, dict[str, Any]]]:
+    if authority.action_mode and authority.session_id:
+        from src.workflows.agent_claims import StepClaimRevoked, step_tool_policy
+
+        try:
+            step_policy = step_tool_policy(authority.session_id)
+        except StepClaimRevoked as exc:
+            raise ToolNotInActionPolicy(f"this workflow step can no longer use tools ({exc.code})") from exc
+        except Exception as exc:
+            raise ActionPolicyUnavailable() from exc
+        if step_policy is not None:
+            return step_policy
+    return agent_tool_policy(authority.agent_id)
+
+
 def enforce_agent_tool_policy(tool: Dict[str, Any], authority: CallerAuthority) -> None:
     if not authority.agent_id:
         return
-    policy = agent_tool_policy(authority.agent_id)
+    policy = authority_tool_policy(authority)
     if policy is None:
         if authority.action_mode:
             raise ToolNotInActionPolicy("this agent has no action policy, so it has no tools in action mode")
         return
+    if authority.action_mode and tool.get("mutating") and authority.session_id:
+        from src.workflows.agent_claims import claim_for_session_id
+
+        if claim_for_session_id(authority.session_id) is not None:
+            raise ToolNotInActionPolicy(f"tool {tool.get('tool_id')!r} writes, which a workflow step cannot do")
     if tool.get("tool_id") not in policy:
         raise ToolNotInActionPolicy(f"tool {tool.get('tool_id')!r} is not allowed by this agent's action policy")
 
@@ -579,8 +599,8 @@ def filter_by_agent_tool_policy(rows: List[Dict[str, Any]], authority: CallerAut
     if not authority.agent_id:
         return rows
     try:
-        policy = agent_tool_policy(authority.agent_id)
-    except ActionPolicyUnavailable:
+        policy = authority_tool_policy(authority)
+    except (ActionPolicyUnavailable, ToolNotInActionPolicy):
         return []
     if policy is None:
         return [] if authority.action_mode else rows
@@ -592,11 +612,16 @@ def enforce_agent_tool_arguments(tool: Dict[str, Any], authority: CallerAuthorit
         return
     from src.agent_action_policy import argument_violation
 
-    policy = agent_tool_policy(authority.agent_id)
+    policy = authority_tool_policy(authority)
     if policy is None:
         if authority.action_mode:
             raise ToolNotInActionPolicy("this agent has no action policy, so it has no tools in action mode")
         return
+    if authority.action_mode and tool.get("mutating") and authority.session_id:
+        from src.workflows.agent_claims import claim_for_session_id
+
+        if claim_for_session_id(authority.session_id) is not None:
+            raise ToolNotInActionPolicy(f"tool {tool.get('tool_id')!r} writes, which a workflow step cannot do")
     constraints = policy.get(tool.get("tool_id"))
     if constraints is None:
         raise ToolNotInActionPolicy(f"tool {tool.get('tool_id')!r} is not allowed by this agent's action policy")

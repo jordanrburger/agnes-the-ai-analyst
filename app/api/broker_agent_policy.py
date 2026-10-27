@@ -371,9 +371,14 @@ def run_budget_state(agent_id: str, session_id: Optional[str]) -> Optional[tuple
     if not session_id:
         return None
     from app.agent_execution_policy import load_effective_profile
+    from src.workflows.agent_claims import step_budget_usd
 
-    profile = load_effective_profile(agent_id, strict=True)
-    budget = (profile or {}).get("run_budget_usd")
+    step_budget = step_budget_usd(session_id)
+    if step_budget is not None:
+        budget = step_budget
+    else:
+        profile = load_effective_profile(agent_id, strict=True)
+        budget = (profile or {}).get("run_budget_usd")
     if budget is None:
         return None
     try:
