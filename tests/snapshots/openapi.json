@@ -17313,6 +17313,24 @@
         "title": "BindResult",
         "type": "object"
       },
+      "BlindSpot": {
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "text"
+        ],
+        "title": "BlindSpot",
+        "type": "object"
+      },
       "Body_chat_upload_api_chat_uploads_post": {
         "properties": {
           "chat_id": {
@@ -44683,6 +44701,19 @@
         "title": "FreezeStatus",
         "type": "object"
       },
+      "FreshnessThresholds": {
+        "properties": {
+          "overdue_seconds": {
+            "title": "Overdue Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "overdue_seconds"
+        ],
+        "title": "FreshnessThresholds",
+        "type": "object"
+      },
       "FullPermissionRefresh": {
         "properties": {
           "ancestor_folders": {
@@ -45935,6 +45966,431 @@
           "mode"
         ],
         "title": "HeadUpdate",
+        "type": "object"
+      },
+      "HeadroomThresholds": {
+        "properties": {
+          "minutes": {
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "utilisation": {
+            "title": "Utilisation",
+            "type": "number"
+          },
+          "wait_ms": {
+            "title": "Wait Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "utilisation",
+          "wait_ms",
+          "minutes"
+        ],
+        "title": "HeadroomThresholds",
+        "type": "object"
+      },
+      "HeadroomTiming": {
+        "properties": {
+          "max_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Ms"
+          },
+          "mean_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Ms"
+          },
+          "measured": {
+            "title": "Measured",
+            "type": "integer"
+          },
+          "p95_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 Ms"
+          },
+          "p95_over": {
+            "title": "P95 Over",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "measured",
+          "mean_ms",
+          "p95_ms",
+          "p95_over",
+          "max_ms"
+        ],
+        "title": "HeadroomTiming",
+        "type": "object"
+      },
+      "HeadroomWeek": {
+        "properties": {
+          "ingest_ms_max": {
+            "title": "Ingest Ms Max",
+            "type": "integer"
+          },
+          "requests_per_minute_peak": {
+            "title": "Requests Per Minute Peak",
+            "type": "integer"
+          },
+          "utilisation_peak": {
+            "title": "Utilisation Peak",
+            "type": "number"
+          },
+          "wait_ms_max": {
+            "title": "Wait Ms Max",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "utilisation_peak",
+          "wait_ms_max",
+          "ingest_ms_max",
+          "requests_per_minute_peak"
+        ],
+        "title": "HeadroomWeek",
+        "type": "object"
+      },
+      "HealthCoverage": {
+        "properties": {
+          "rejected": {
+            "$ref": "#/components/schemas/RejectedTokens"
+          },
+          "required": {
+            "$ref": "#/components/schemas/RequiredCoverage"
+          },
+          "senders": {
+            "$ref": "#/components/schemas/SenderCounts"
+          },
+          "sessions_without_account": {
+            "$ref": "#/components/schemas/SessionsWithoutAccount"
+          }
+        },
+        "required": [
+          "required",
+          "senders",
+          "sessions_without_account",
+          "rejected"
+        ],
+        "title": "HealthCoverage",
+        "type": "object"
+      },
+      "HealthFreshness": {
+        "properties": {
+          "behind": {
+            "title": "Behind",
+            "type": "boolean"
+          },
+          "failed_jobs_in_period": {
+            "title": "Failed Jobs In Period",
+            "type": "integer"
+          },
+          "lag_seconds": {
+            "title": "Lag Seconds",
+            "type": "integer"
+          },
+          "oldest_behind_received_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Behind Received At"
+          },
+          "overdue_seconds": {
+            "title": "Overdue Seconds",
+            "type": "integer"
+          },
+          "queued_jobs": {
+            "title": "Queued Jobs",
+            "type": "integer"
+          },
+          "reports_current_until": {
+            "format": "date-time",
+            "title": "Reports Current Until",
+            "type": "string"
+          },
+          "running_jobs": {
+            "title": "Running Jobs",
+            "type": "integer"
+          },
+          "sessions_behind": {
+            "title": "Sessions Behind",
+            "type": "integer"
+          },
+          "thresholds": {
+            "$ref": "#/components/schemas/FreshnessThresholds"
+          }
+        },
+        "required": [
+          "sessions_behind",
+          "oldest_behind_received_at",
+          "reports_current_until",
+          "lag_seconds",
+          "queued_jobs",
+          "running_jobs",
+          "overdue_seconds",
+          "failed_jobs_in_period",
+          "thresholds",
+          "behind"
+        ],
+        "title": "HealthFreshness",
+        "type": "object"
+      },
+      "HealthHeadroom": {
+        "properties": {
+          "busy_share": {
+            "title": "Busy Share",
+            "type": "number"
+          },
+          "hot_minutes": {
+            "title": "Hot Minutes",
+            "type": "integer"
+          },
+          "ingest": {
+            "$ref": "#/components/schemas/HeadroomTiming"
+          },
+          "lock_waits": {
+            "$ref": "#/components/schemas/LockWaits"
+          },
+          "requests_per_minute": {
+            "$ref": "#/components/schemas/RequestRate"
+          },
+          "slots_per_process": {
+            "title": "Slots Per Process",
+            "type": "integer"
+          },
+          "thresholds": {
+            "$ref": "#/components/schemas/HeadroomThresholds"
+          },
+          "utilisation": {
+            "$ref": "#/components/schemas/SlotUtilisation"
+          },
+          "wait": {
+            "$ref": "#/components/schemas/HeadroomTiming"
+          },
+          "wait_limit_ms": {
+            "title": "Wait Limit Ms",
+            "type": "integer"
+          },
+          "week": {
+            "$ref": "#/components/schemas/HeadroomWeek"
+          }
+        },
+        "required": [
+          "slots_per_process",
+          "wait_limit_ms",
+          "thresholds",
+          "requests_per_minute",
+          "utilisation",
+          "hot_minutes",
+          "busy_share",
+          "lock_waits",
+          "wait",
+          "ingest",
+          "week"
+        ],
+        "title": "HealthHeadroom",
+        "type": "object"
+      },
+      "HealthLedger": {
+        "properties": {
+          "counting_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counting Since"
+          },
+          "covers_period": {
+            "title": "Covers Period",
+            "type": "boolean"
+          },
+          "flush_interval_seconds": {
+            "title": "Flush Interval Seconds",
+            "type": "integer"
+          },
+          "retention_days": {
+            "title": "Retention Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "counting_since",
+          "covers_period",
+          "flush_interval_seconds",
+          "retention_days"
+        ],
+        "title": "HealthLedger",
+        "type": "object"
+      },
+      "HealthPeriod": {
+        "properties": {
+          "minutes": {
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "until": {
+            "format": "date-time",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since",
+          "until",
+          "minutes"
+        ],
+        "title": "HealthPeriod",
+        "type": "object"
+      },
+      "HealthPoint": {
+        "properties": {
+          "bucket": {
+            "format": "date-time",
+            "title": "Bucket",
+            "type": "string"
+          },
+          "lock_waiters": {
+            "title": "Lock Waiters",
+            "type": "integer"
+          },
+          "outcomes": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Outcomes",
+            "type": "object"
+          },
+          "utilisation": {
+            "title": "Utilisation",
+            "type": "number"
+          },
+          "wait_ms_max": {
+            "title": "Wait Ms Max",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "bucket",
+          "outcomes",
+          "utilisation",
+          "wait_ms_max",
+          "lock_waiters"
+        ],
+        "title": "HealthPoint",
+        "type": "object"
+      },
+      "HealthRequests": {
+        "properties": {
+          "by_outcome": {
+            "items": {
+              "$ref": "#/components/schemas/OutcomeCount"
+            },
+            "title": "By Outcome",
+            "type": "array"
+          },
+          "by_signal": {
+            "items": {
+              "$ref": "#/components/schemas/SignalCount"
+            },
+            "title": "By Signal",
+            "type": "array"
+          },
+          "refused": {
+            "title": "Refused",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "refused",
+          "by_outcome",
+          "by_signal"
+        ],
+        "title": "HealthRequests",
+        "type": "object"
+      },
+      "HealthVerdict": {
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/VerdictEvidence"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "headline": {
+            "title": "Headline",
+            "type": "string"
+          },
+          "loss_measured": {
+            "title": "Loss Measured",
+            "type": "boolean"
+          },
+          "state": {
+            "enum": [
+              "refusing",
+              "missing_events",
+              "near_limit",
+              "ok"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "loss_measured",
+          "headline",
+          "detail",
+          "evidence"
+        ],
+        "title": "HealthVerdict",
         "type": "object"
       },
       "HistoryChange": {
@@ -52305,6 +52761,42 @@
           "removed_from_head"
         ],
         "title": "LocalOnlyPathsResponse",
+        "type": "object"
+      },
+      "LockWaits": {
+        "properties": {
+          "longest_ms": {
+            "title": "Longest Ms",
+            "type": "integer"
+          },
+          "minutes": {
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "peak_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peak At"
+          },
+          "peak_waiters": {
+            "title": "Peak Waiters",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "peak_waiters",
+          "longest_ms",
+          "minutes",
+          "peak_at"
+        ],
+        "title": "LockWaits",
         "type": "object"
       },
       "LockedGroupOut": {
@@ -65845,6 +66337,29 @@
         "title": "OtlpTestResult",
         "type": "object"
       },
+      "OutcomeCount": {
+        "properties": {
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "share": {
+            "title": "Share",
+            "type": "number"
+          }
+        },
+        "required": [
+          "outcome",
+          "requests",
+          "share"
+        ],
+        "title": "OutcomeCount",
+        "type": "object"
+      },
       "OverviewDelivery": {
         "properties": {
           "auto_people": {
@@ -73598,6 +74113,115 @@
         "title": "ReissuedTicket",
         "type": "object"
       },
+      "RejectedToken": {
+        "properties": {
+          "first_seen_at": {
+            "format": "date-time",
+            "title": "First Seen At",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "reason_text": {
+            "title": "Reason Text",
+            "type": "string"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "token_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Id"
+          },
+          "token_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Name"
+          },
+          "user_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Email"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "token_id",
+          "token_name",
+          "user_id",
+          "user_email",
+          "reason",
+          "reason_text",
+          "requests",
+          "first_seen_at",
+          "last_seen_at"
+        ],
+        "title": "RejectedToken",
+        "type": "object"
+      },
+      "RejectedTokens": {
+        "properties": {
+          "anonymous_requests": {
+            "title": "Anonymous Requests",
+            "type": "integer"
+          },
+          "identified_requests": {
+            "title": "Identified Requests",
+            "type": "integer"
+          },
+          "tokens": {
+            "items": {
+              "$ref": "#/components/schemas/RejectedToken"
+            },
+            "title": "Tokens",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tokens",
+          "identified_requests",
+          "anonymous_requests"
+        ],
+        "title": "RejectedTokens",
+        "type": "object"
+      },
       "RejectionDoc": {
         "properties": {
           "collection": {
@@ -74388,6 +75012,109 @@
         "title": "RepositoryStatus",
         "type": "object"
       },
+      "RequestRate": {
+        "properties": {
+          "mean": {
+            "title": "Mean",
+            "type": "number"
+          },
+          "peak": {
+            "title": "Peak",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mean",
+          "peak"
+        ],
+        "title": "RequestRate",
+        "type": "object"
+      },
+      "RequiredCoverage": {
+        "properties": {
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/RequiredGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "never_sent": {
+            "title": "Never Sent",
+            "type": "integer"
+          },
+          "never_sent_people": {
+            "items": {
+              "$ref": "#/components/schemas/RequiredPerson"
+            },
+            "title": "Never Sent People",
+            "type": "array"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "quiet": {
+            "title": "Quiet",
+            "type": "integer"
+          },
+          "quiet_people": {
+            "items": {
+              "$ref": "#/components/schemas/RequiredPerson"
+            },
+            "title": "Quiet People",
+            "type": "array"
+          },
+          "sent": {
+            "title": "Sent",
+            "type": "integer"
+          },
+          "setting": {
+            "title": "Setting",
+            "type": "string"
+          }
+        },
+        "required": [
+          "setting",
+          "configured",
+          "groups",
+          "people",
+          "sent",
+          "never_sent",
+          "quiet",
+          "never_sent_people",
+          "quiet_people"
+        ],
+        "title": "RequiredCoverage",
+        "type": "object"
+      },
+      "RequiredGroup": {
+        "properties": {
+          "found": {
+            "title": "Found",
+            "type": "boolean"
+          },
+          "members": {
+            "title": "Members",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "found",
+          "members"
+        ],
+        "title": "RequiredGroup",
+        "type": "object"
+      },
       "RequiredGroupRow": {
         "properties": {
           "found": {
@@ -74470,6 +75197,47 @@
           "stale"
         ],
         "title": "RequiredMemberRow",
+        "type": "object"
+      },
+      "RequiredPerson": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "last_telemetry_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Telemetry At"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "email"
+        ],
+        "title": "RequiredPerson",
         "type": "object"
       },
       "RequiredTelemetryResponse": {
@@ -81497,6 +82265,24 @@
         "title": "SendSessionMessageBody",
         "type": "object"
       },
+      "SenderCounts": {
+        "properties": {
+          "new_senders": {
+            "title": "New Senders",
+            "type": "integer"
+          },
+          "sent": {
+            "title": "Sent",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sent",
+          "new_senders"
+        ],
+        "title": "SenderCounts",
+        "type": "object"
+      },
       "SentimentRow": {
         "properties": {
           "total": {
@@ -83939,6 +84725,37 @@
         "title": "SessionTrendPoint",
         "type": "object"
       },
+      "SessionsWithoutAccount": {
+        "properties": {
+          "identities": {
+            "items": {
+              "$ref": "#/components/schemas/UnassignedIdentity"
+            },
+            "title": "Identities",
+            "type": "array"
+          },
+          "sessions_in_period": {
+            "title": "Sessions In Period",
+            "type": "integer"
+          },
+          "sessions_in_period_without_identity": {
+            "title": "Sessions In Period Without Identity",
+            "type": "integer"
+          },
+          "sessions_total": {
+            "title": "Sessions Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sessions_in_period",
+          "sessions_total",
+          "sessions_in_period_without_identity",
+          "identities"
+        ],
+        "title": "SessionsWithoutAccount",
+        "type": "object"
+      },
       "SetCollaboratorsRequest": {
         "properties": {
           "confirm_owner_data_access": {
@@ -86100,6 +86917,24 @@
         "title": "SheetPreview",
         "type": "object"
       },
+      "SignalCount": {
+        "properties": {
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "signal": {
+            "title": "Signal",
+            "type": "string"
+          }
+        },
+        "required": [
+          "signal",
+          "requests"
+        ],
+        "title": "SignalCount",
+        "type": "object"
+      },
       "SignalVolumeOut": {
         "properties": {
           "by_kind": {
@@ -86539,6 +87374,32 @@
           "charged"
         ],
         "title": "SlidesTurnOut",
+        "type": "object"
+      },
+      "SlotUtilisation": {
+        "properties": {
+          "peak": {
+            "title": "Peak",
+            "type": "number"
+          },
+          "peak_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peak At"
+          }
+        },
+        "required": [
+          "peak",
+          "peak_at"
+        ],
+        "title": "SlotUtilisation",
         "type": "object"
       },
       "SourceCertificate": {
@@ -93311,6 +94172,75 @@
         "title": "TelemetryHeadersStatus",
         "type": "object"
       },
+      "TelemetryHealthResponse": {
+        "properties": {
+          "blind_spots": {
+            "items": {
+              "$ref": "#/components/schemas/BlindSpot"
+            },
+            "title": "Blind Spots",
+            "type": "array"
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/HealthCoverage"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/HealthFreshness"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "headroom": {
+            "$ref": "#/components/schemas/HealthHeadroom"
+          },
+          "ledger": {
+            "$ref": "#/components/schemas/HealthLedger"
+          },
+          "period": {
+            "$ref": "#/components/schemas/HealthPeriod"
+          },
+          "requests": {
+            "$ref": "#/components/schemas/HealthRequests"
+          },
+          "series": {
+            "items": {
+              "$ref": "#/components/schemas/HealthPoint"
+            },
+            "title": "Series",
+            "type": "array"
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/HealthVerdict"
+          },
+          "window": {
+            "enum": [
+              "1h",
+              "24h",
+              "7d",
+              "30d"
+            ],
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "generated_at",
+          "period",
+          "ledger",
+          "verdict",
+          "requests",
+          "series",
+          "headroom",
+          "freshness",
+          "coverage",
+          "blind_spots"
+        ],
+        "title": "TelemetryHealthResponse",
+        "type": "object"
+      },
       "TelemetryStatus": {
         "properties": {
           "backlog": {
@@ -97325,6 +98255,40 @@
         "title": "UiPreviewSummary",
         "type": "object"
       },
+      "UnassignedIdentity": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "value",
+          "last_seen_at",
+          "sessions"
+        ],
+        "title": "UnassignedIdentity",
+        "type": "object"
+      },
       "UnbackedEvidenceOut": {
         "properties": {
           "count": {
@@ -100552,6 +101516,29 @@
           "disclosure"
         ],
         "title": "ValidationOut",
+        "type": "object"
+      },
+      "VerdictEvidence": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "count",
+          "text"
+        ],
+        "title": "VerdictEvidence",
         "type": "object"
       },
       "VerificationUpdateRequest": {
@@ -141208,6 +142195,78 @@
         "summary": "Feedback",
         "tags": [
           "admin-telemetry"
+        ]
+      }
+    },
+    "/api/admin/telemetry/health": {
+      "get": {
+        "description": "Session telemetry health for one period: whether the OTLP receiver refused requests, how close its slots are to the limit, how far the usage reports are behind what was received, and who is covered. Every figure covers the same minutes (`period`) except `freshness`, which is the state now. `verdict.loss_measured` is false until event completeness is measured, so `ok` never means nothing was lost. Answers 404 while the telemetry health switch is off.",
+        "operationId": "telemetry_health_api_admin_telemetry_health_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": "24h",
+              "enum": [
+                "1h",
+                "24h",
+                "7d",
+                "30d"
+              ],
+              "title": "Window",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryHealthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Telemetry Health",
+        "tags": [
+          "admin-telemetry-health"
         ]
       }
     },

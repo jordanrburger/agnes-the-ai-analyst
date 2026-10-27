@@ -2037,9 +2037,20 @@ class UsagePgRepository:
             return self.replace_events_in(conn, session_file, rows, processor_version=processor_version)
 
     def replace_events_in(
-        self, conn: sa.Connection, session_file: str, rows: list[dict], *, processor_version: int
+        self,
+        conn: sa.Connection,
+        session_file: str,
+        rows: list[dict],
+        *,
+        processor_version: int,
+        since: datetime | None = None,
+        event_uuids: Sequence[str] = (),
     ) -> int:
-        conn.execute(sa.text("DELETE FROM usage_events WHERE session_file = :sf"), {"sf": session_file})
+        window = " AND (occurred_at >= :since OR event_uuid = ANY(CAST(:uuids AS text[])))" if since else ""
+        conn.execute(
+            sa.text("DELETE FROM usage_events WHERE session_file = :sf" + window),
+            {"sf": session_file, "since": since, "uuids": list(event_uuids)},
+        )
         _insert_events(conn, rows, processor_version)
         return len(rows)
 
