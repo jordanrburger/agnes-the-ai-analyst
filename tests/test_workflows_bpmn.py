@@ -486,6 +486,60 @@ def test_a_discarded_conditional_path_releases_its_conditional_flow_entry_too():
     assert not any("abort" in n or "cancel" in n for n in _names(imported))
 
 
+def test_two_paths_that_meet_only_at_the_final_end_event_are_both_kept():
+    body = (
+        '<bpmn:startEvent id="S"/><bpmn:exclusiveGateway id="G"/><bpmn:exclusiveGateway id="H" default="hc"/>'
+        '<bpmn:task id="B" name="B"/><bpmn:task id="C" name="C"/><bpmn:task id="Abort" name="Abort"/>'
+        '<bpmn:endEvent id="E1"/><bpmn:endEvent id="E2"/><bpmn:sequenceFlow id="hc" sourceRef="H" targetRef="C"/>'
+        + _flows(("S", "G"), ("G", "H"), ("G", "B"), ("H", "Abort"), ("C", "E2"), ("B", "E2"), ("Abort", "E1"))
+    )
+    imported = _convert(body)
+    assert {"abort", "c", "b"} <= set(_names(imported))
+
+
+def test_a_direct_reject_path_beside_a_continuing_default_ends_the_workflow_instead_of_disappearing():
+    imported = _convert(
+        '<bpmn:startEvent id="S"/><bpmn:exclusiveGateway id="G" default="gp"/><bpmn:task id="Pay" name="Pay"/>'
+        '<bpmn:endEvent id="E2"/><bpmn:endEvent id="ER"/><bpmn:sequenceFlow id="gp" name="ok" sourceRef="G" targetRef="Pay"/>'
+        + _flows(("S", "G"), ("G", "ER"), ("Pay", "E2"))
+    )
+    top = [next(iter(i)) for i in imported.draft["do"]]
+    assert "pay" not in top
+    switch = next(i for i in imported.draft["do"] if "switch" in next(iter(i.values())))
+    cases = next(iter(switch.values()))["switch"]
+    assert cases[-1] == {"default": "end"}
+    assert "pay" in [n for n, _ in iter_steps(cases[0]["do"])]
+
+
+def test_conditions_of_a_discarded_gateway_are_released_with_it():
+    imported = _convert(
+        '<bpmn:startEvent id="S"/><bpmn:exclusiveGateway id="G"/><bpmn:exclusiveGateway id="H"/><bpmn:task id="B" name="B"/>'
+        '<bpmn:task id="C" name="C"/><bpmn:task id="Abort" name="Abort"/><bpmn:exclusiveGateway id="K"/>'
+        '<bpmn:task id="Cancel1" name="Cancel1"/><bpmn:task id="Cancel2" name="Cancel2"/><bpmn:exclusiveGateway id="J"/>'
+        '<bpmn:task id="Pay" name="Pay"/><bpmn:endEvent id="E1"/><bpmn:endEvent id="E2"/>'
+        '<bpmn:sequenceFlow id="k1" name="one" sourceRef="K" targetRef="Cancel1"><bpmn:conditionExpression>false</bpmn:conditionExpression></bpmn:sequenceFlow>'
+        '<bpmn:sequenceFlow id="k2" name="two" sourceRef="K" targetRef="Cancel2"><bpmn:conditionExpression>true</bpmn:conditionExpression></bpmn:sequenceFlow>'
+        + _flows(
+            ("S", "G"),
+            ("G", "H"),
+            ("G", "B"),
+            ("H", "C"),
+            ("H", "Abort"),
+            ("Abort", "K"),
+            ("C", "J"),
+            ("B", "J"),
+            ("J", "Pay"),
+            ("Pay", "E2"),
+            ("Cancel1", "E1"),
+            ("Cancel2", "E1"),
+        )
+    )
+    for ident in ("k1", "k2"):
+        entry = _entry(imported, ident)
+        assert entry["outcome"] == "not_carried" and entry["became"] is None, ident
+    assert not any("cancel" in n or "abort" in n for n in _names(imported))
+
+
 HOSTILE = {
     "external_entity": '<?xml version="1.0"?><!DOCTYPE d [<!ENTITY x SYSTEM "file:///etc/passwd">]>'
     f'<bpmn:definitions {NS}><bpmn:process id="p" name="&x;"/></bpmn:definitions>',

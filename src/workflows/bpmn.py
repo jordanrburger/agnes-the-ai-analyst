@@ -559,6 +559,12 @@ class _Converter:
             )
         return None
 
+    def has_work(self, ctx: _Container, node_id: str) -> bool:
+        return any(
+            _local(ctx.nodes[n]) in _TASKS and n not in self.done and n not in self.active
+            for n in self.reachable(ctx, node_id, set())
+        )
+
     def find_join(self, ctx: _Container, starts: list[str], stop: set[str]) -> str | None:
         reach = [self.reachable(ctx, start, stop) for start in starts]
         sets = [set(r) for r in reach]
@@ -961,7 +967,9 @@ class _Converter:
         if merge_note:
             reasons.append(merge_note)
         end_only: list[_Flow] = []
-        continues = join is not None or any(w[3] == "stop" for w in walked)
+        after = ([join] if join is not None else []) + [n for n in stops if n]
+        continues = any(self.has_work(ctx, n) for n in after)
+        default_label: str | None = None
         other_default = default_id is not None and any(w[0].id == default_id for w in walked)
         for flow, label, steps, halt in walked:
             is_default = flow.id == default_id
@@ -1007,15 +1015,18 @@ class _Converter:
                 )
             if is_default:
                 default = steps
+                default_label = label
             else:
                 cases.append({"when": f'${decide}.output.choice == "{label}"', "do": steps})
         for flow in end_only:
-            label = labels[[w[0].id for w in walked].index(flow.id)]
             if default is None:
                 default = "end"
-            else:
+            elif isinstance(default, list) and default_label is not None:
+                cases.append({"when": f'${decide}.output.choice == "{default_label}"', "do": default})
+                default = "end"
                 reasons.append(
-                    f"the path '{label}' ends the process directly; only a default case can end it, so it is not carried"
+                    f"the default path '{default_label}' became an explicit case so that the path ending the process "
+                    "directly can be the default, which ends the workflow"
                 )
         if dropped:
             reasons.append(f"{len(dropped)} path(s) beyond {MAX_SWITCH_CASES} are not carried over")
@@ -1061,6 +1072,7 @@ class _Converter:
                 "mapped",
                 f"path '{label}'" + (" (default)" if flow.id == default_id else ""),
                 None,
+                step=switch if cases else None,
             )
         return items, join
 
