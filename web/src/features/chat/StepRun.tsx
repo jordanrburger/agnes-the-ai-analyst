@@ -19,8 +19,17 @@ export const StepRun = ({
   const now = useNow(running)
   const [expanded, setExpanded] = useState(false)
   const label = runLabel(parts, live, now, recovered)
-  const connect = parts.map((p) => notConnectedTarget(p.result)).find((t) => t !== null) ?? null
-  const footer = connect ? null : runFooter(parts, live, recovered)
+  const connects = parts
+    .map((p) => notConnectedTarget(p.result))
+    .filter(
+      (t, i, all): t is NonNullable<typeof t> =>
+        t !== null && all.findIndex((o) => o?.href === t.href) === i,
+    )
+  const footer = runFooter(
+    parts.filter((p) => notConnectedTarget(p.result) === null),
+    live,
+    recovered,
+  )
   return (
     <div className="tailwindcss-preflight tw:flex tw:flex-col tw:gap-1">
       <InlineStepGroup
@@ -35,14 +44,15 @@ export const StepRun = ({
           <StepRow key={part.tool_use_id} part={part} live={live} now={now} />
         ))}
       </InlineStepGroup>
-      {connect && !running && (
-        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-          {`${connect.label} isn't connected for you yet. `}
-          <Link href={connect.href} target="_blank" rel="noopener">
-            {`Connect ${connect.label}`}
-          </Link>
-        </p>
-      )}
+      {!running &&
+        connects.map((connect) => (
+          <p key={connect.href} className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+            {`${connect.label} isn't connected for you yet. `}
+            <Link href={connect.href} target="_blank" rel="noopener">
+              {`Connect ${connect.label}`}
+            </Link>
+          </p>
+        ))}
       {footer && <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">{footer}</p>}
     </div>
   )

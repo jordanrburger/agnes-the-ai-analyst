@@ -1577,7 +1577,15 @@ def build_bootstrap(
         bootstrap["memory_review"] = _memory_review_roles(user)
     if route.guard == "password_change" and uid is not None:
         bootstrap["password"] = {"has_password": has_password(str(uid))}
+    if request is not None and _framed(request):
+        bootstrap["framed"] = True
     return bootstrap
+
+
+def _framed(request: Request) -> bool:
+    from app.middleware.frame_embedding import embedded_page
+
+    return embedded_page(request.scope) is not None
 
 
 def _home_features() -> dict[str, bool]:
