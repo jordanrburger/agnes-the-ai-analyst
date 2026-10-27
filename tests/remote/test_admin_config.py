@@ -118,6 +118,7 @@ class SweptFlag:
 
 
 SWEEP: dict[str, SweptFlag] = {
+    "access_policy_native_preview": SweptFlag(("access_policies", "native_preview_enabled")),
     "issue_reports": SweptFlag(
         ("features", "issue_reports_enabled"),
         (
@@ -247,6 +248,11 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "agents_inbox_next_enabled"),
         (StatusProbe("analyst_a", "/api/v1/agent-runs/recent?since=2026-01-01T00:00:00Z", (404,), (200,)),),
         surface_needs_on=("agent_profiles",),
+    ),
+    "agent_workflows": SweptFlag(
+        ("features", "agent_workflows"),
+        (StatusProbe("analyst_a", "/api/workflows/{slug_prefix}none", (404,), (404,), off_code="feature_disabled"),),
+        surface_needs_on=("artifacts",),
     ),
     "agnes_features": SweptFlag(
         ("features", "agnes_features"),

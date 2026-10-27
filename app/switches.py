@@ -283,6 +283,31 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="access_policy_native_preview",
+        purpose="rollout",
+        issue=5288,
+        introduced="2026-10-26",
+        config_keys=("access_policies", "native_preview_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Access-policy previews (POST /api/admin/registry/{id}/policy/preview, "
+            "preview-groups and preview-matrix; agnes admin table-policy preview) of a "
+            "query_mode='remote' BigQuery table run on BigQuery itself: the policy body as "
+            "a live read transpiles it, the persona's identity bound as query parameters, "
+            "row counts over the whole table, the before/after sample over one block-sampled "
+            "window, every job labelled like /api/query. Each call is dry-run first and "
+            "refused past access_policies.native_preview_max_bytes or "
+            "access_policies.native_preview_max_personas. Off: previews of such a table run on "
+            "the server's local DuckDB connection, which reads the table through the BigQuery "
+            "extension."
+        ),
+    ),
+    Switch(
         name="mcp_passthrough_cap",
         purpose="rollout",
         issue=4458,
@@ -2246,6 +2271,26 @@ SWITCHES: tuple[Switch, ...] = (
             "timeline of what is new, reached from the Help menu, plus their API "
             "(/api/agnes-features*). Off by default. Off: the pages and the API answer 404 "
             "and the Help menu keeps pointing at the documentation and the changelog. "
+            "Read on every request."
+        ),
+    ),
+    Switch(
+        name="agent_workflows",
+        purpose="rollout",
+        issue=5670,
+        introduced="2026-10-27",
+        config_keys=("features", "agent_workflows"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agentic workflows: processes written in a declarative language, stored as a workflow "
+            "Artifact, validated before they can run, with their API (/api/workflows*), `agnes workflow` "
+            "and the workflow_* MCP tools. Needs Artifacts and the Postgres app-state backend. Off by "
+            "default. Off: every workflow surface answers 404 and the MCP tools are hidden. "
             "Read on every request."
         ),
     ),

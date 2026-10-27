@@ -1,0 +1,240 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+from typing import Any, Literal
+
+Effect = Literal["read", "write"]
+Retry = Literal["safe", "keyed", "once"]
+CredentialSource = Literal["owner_connection", "consenter_connection", "owner_service"]
+
+EFFECTS = ("read", "write")
+RETRIES = ("safe", "keyed", "once")
+CREDENTIAL_SOURCES = ("owner_connection", "consenter_connection", "owner_service")
+
+
+@dataclass(frozen=True)
+class DestinationField:
+    path: str
+    binding_kinds: tuple[str, ...]
+    allow_literal: bool = True
+
+
+@dataclass(frozen=True)
+class InputField:
+    name: str
+    required: bool = True
+    destination: bool = False
+    schema: str = "string"
+
+
+@dataclass(frozen=True)
+class ActionContract:
+    name: str
+    title: str
+    provider: str
+    effect: Effect
+    credential_source: CredentialSource
+    retry: Retry
+    destinations: tuple[DestinationField, ...]
+    inputs: tuple[InputField, ...]
+    output_schema: dict[str, Any]
+    via: Literal["call", "agent_step"] = "call"
+    source_label: str | None = None
+    audience_kind: str | None = None
+
+    def definition(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "provider": self.provider,
+            "effect": self.effect,
+            "credential_source": self.credential_source,
+            "retry": self.retry,
+            "via": self.via,
+            "destinations": [
+                {"path": d.path, "binding_kinds": list(d.binding_kinds), "allow_literal": d.allow_literal}
+                for d in self.destinations
+            ],
+            "inputs": [{"name": i.name, "required": i.required, "type": i.schema} for i in self.inputs],
+            "output_schema": self.output_schema,
+            "source_label": self.source_label,
+            "audience_kind": self.audience_kind,
+        }
+
+    def fingerprint(self) -> str:
+        payload = json.dumps(self.definition(), sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        return "sha256:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def public(self) -> dict[str, Any]:
+        return {**self.definition(), "title": self.title, "fingerprint": self.fingerprint()}
+
+
+_LINEAR_COMMENTS = {
+    "type": "object",
+    "properties": {
+        "comments": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "issue_id": {"type": "string"},
+                    "author": {"type": "string"},
+                    "text": {"type": "string"},
+                    "revision": {"type": "string"},
+                },
+                "required": ["id", "text"],
+            },
+        }
+    },
+    "required": ["comments"],
+}
+
+_LINEAR_ISSUES = {
+    "type": "object",
+    "properties": {
+        "issues": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "identifier": {"type": "string"},
+                    "title": {"type": "string"},
+                    "state": {"type": "string"},
+                    "revision": {"type": "string"},
+                },
+                "required": ["id", "title"],
+            },
+        }
+    },
+    "required": ["issues"],
+}
+
+_ACK = {
+    "type": "object",
+    "properties": {"ref": {"type": "string"}},
+    "required": ["ref"],
+}
+
+_CONTRACTS: tuple[ActionContract, ...] = (
+    ActionContract(
+        name="linear.read_issues",
+        title="Linear: read issues",
+        provider="linear",
+        effect="read",
+        credential_source="owner_connection",
+        retry="safe",
+        destinations=(DestinationField("project", ("linear_project",)),),
+        inputs=(InputField("project", destination=True), InputField("since", required=False)),
+        output_schema=_LINEAR_ISSUES,
+        source_label="linear_project",
+    ),
+    ActionContract(
+        name="linear.read_comments",
+        title="Linear: read comments",
+        provider="linear",
+        effect="read",
+        credential_source="owner_connection",
+        retry="safe",
+        destinations=(DestinationField("project", ("linear_project",)),),
+        inputs=(InputField("project", destination=True), InputField("since", required=False)),
+        output_schema=_LINEAR_COMMENTS,
+        source_label="linear_project",
+    ),
+    ActionContract(
+        name="linear.create_comment",
+        title="Linear: comment on an issue",
+        provider="linear",
+        effect="write",
+        credential_source="owner_connection",
+        retry="once",
+        destinations=(DestinationField("issue", ("linear_issue",)),),
+        inputs=(InputField("issue", destination=True), InputField("body")),
+        output_schema=_ACK,
+        audience_kind="linear_issue",
+    ),
+    ActionContract(
+        name="slack.post_message",
+        title="Slack: post a message",
+        provider="slack",
+        effect="write",
+        credential_source="owner_connection",
+        retry="once",
+        destinations=(DestinationField("channel", ("slack_channel",)),),
+        inputs=(InputField("channel", destination=True), InputField("text")),
+        output_schema=_ACK,
+        audience_kind="slack_channel",
+    ),
+    ActionContract(
+        name="artifact.update",
+        title="Artifact: publish a new version",
+        provider="agnes",
+        effect="write",
+        credential_source="owner_service",
+        retry="keyed",
+        destinations=(DestinationField("artifact", ("artifact",)),),
+        inputs=(
+            InputField("artifact", destination=True),
+            InputField("markdown"),
+            InputField("note", required=False),
+        ),
+        output_schema={
+            "type": "object",
+            "properties": {"version": {"type": "integer"}},
+            "required": ["version"],
+        },
+        audience_kind="artifact",
+    ),
+    ActionContract(
+        name="agent.start",
+        title="Agent: start a run",
+        provider="agnes",
+        effect="write",
+        credential_source="owner_service",
+        retry="once",
+        destinations=(DestinationField("agent", ("agent",)),),
+        inputs=(InputField("agent", destination=True), InputField("task")),
+        output_schema={"type": "object"},
+        via="agent_step",
+    ),
+)
+
+REGISTRY: dict[str, ActionContract] = {c.name: c for c in _CONTRACTS}
+
+
+def get_contract(name: str) -> ActionContract | None:
+    return REGISTRY.get(name)
+
+
+def list_contracts() -> list[ActionContract]:
+    return list(_CONTRACTS)
+
+
+def fingerprints_for(names: set[str] | list[str]) -> dict[str, str]:
+    return {name: REGISTRY[name].fingerprint() for name in sorted(set(names)) if name in REGISTRY}
+
+
+@dataclass(frozen=True)
+class Drift:
+    name: str
+    code: Literal["removed", "changed"]
+    pinned: str
+    current: str | None
+
+    def public(self) -> dict[str, Any]:
+        return {"name": self.name, "code": self.code, "pinned": self.pinned, "current": self.current}
+
+
+def detect_drift(pinned: dict[str, str]) -> list[Drift]:
+    out: list[Drift] = []
+    for name in sorted(pinned):
+        contract = REGISTRY.get(name)
+        if contract is None:
+            out.append(Drift(name, "removed", pinned[name], None))
+            continue
+        current = contract.fingerprint()
+        if current != pinned[name]:
+            out.append(Drift(name, "changed", pinned[name], current))
+    return out

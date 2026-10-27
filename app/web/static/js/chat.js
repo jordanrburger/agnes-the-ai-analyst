@@ -16325,6 +16325,7 @@ function _settleIslandStep(stub, frame) {
     elapsedMs: Number.isFinite(startedAt) ? performance.now() - startedAt : undefined,
     ..._islandStepOutcome(tool, stub._toolArgs || {}, result, isError),
   });
+  if (!isError) _notePinCandidate(tool, stub._toolArgs, result);
   const artifact = isError ? null : _artifactResultOf(tool, stub._toolArgs, result);
   if (artifact) {
     _endToolGroup("answered");
@@ -17469,7 +17470,7 @@ function _asToolResultObject(result) {
   if (typeof result === "string") {
     try {
       const parsed = JSON.parse(result);
-      if (parsed && typeof parsed === "object") return parsed;
+      if (parsed && typeof parsed === "object") return _unwrapMcpEnvelope(parsed);
     } catch (_e) {
       /* not JSON */
     }
