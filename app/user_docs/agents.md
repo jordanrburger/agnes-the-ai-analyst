@@ -1007,8 +1007,10 @@ Whoever holds a link can open that file until it expires, so do not paste it
 where others should not read it. A link stops working when the person who made
 it is deactivated or loses access to chat, and a link made with a personal
 access token stops working once that token is revoked or expires. A link made
-through a connector (Claude Desktop, Cowork) stops working once that
-connector's token is revoked. The list in `agent_ask`'s result
+through a [connector](/documentation/connect-your-tools) (Claude Desktop,
+Claude.ai) stops working once that connector's token is revoked. A Cowork
+setup bundle signs in with a personal access token, so its links follow the
+personal access token rule. The list in `agent_ask`'s result
 leaves out uploaded files and helper scripts, and `agnes agent ask` leaves out
 uploaded files; `agent_session_files` and `agnes agent files` list everything.
 
