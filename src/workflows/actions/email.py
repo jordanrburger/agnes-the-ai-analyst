@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from dataclasses import replace
 from decimal import Decimal
 from typing import Any
 
@@ -28,6 +29,7 @@ from src.workflows.engine.executors import AttemptRef, EffectPlan, SendResult, S
 MAX_SUBJECT_CHARS = 200
 MAX_BODY_CHARS = 50000
 SIMULATED_DOMAIN = "simulated.invalid"
+SIMULATED_MARK = "sim-"
 MAX_TO = 5
 MAX_CC = 5
 MAX_REPLIES = 10
@@ -40,7 +42,7 @@ GMAIL_PROFILE_TOOL = "get_profile"
 _SUBJECT_FORBIDDEN = re.compile(r"[\x00-\x1f\x7f]")
 _BODY_FORBIDDEN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _ADDRESS_SAFE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+$")
-_MESSAGE_ID = re.compile(r"^<wf-[0-9a-f]{32}@[A-Za-z0-9.\-]+>$")
+_MESSAGE_ID = re.compile(r"^<wf-(?:sim-)?[0-9a-f]{32}@[A-Za-z0-9.\-]+>$")
 
 
 def require_email_switch() -> None:
@@ -170,7 +172,9 @@ class EmailSend:
             "from_address": from_address,
             "message_id": mail_send.message_id_for(ctx.root_run_id, ctx.invocation_key, from_address),
         }
-        return build_plan(ctx, contract, content=content, destination={"to": to_set, "cc": cc_set})
+        planned = build_plan(ctx, contract, content=content, destination={"to": to_set, "cc": cc_set})
+        known = content["message_id"]
+        return replace(planned, recovery_output={"ref": known, "message_id": known})
 
     def authorize(self, plan: EffectPlan, ctx: StepContext) -> Any:
         from src.workflows.actions.common import authorize_resources
@@ -179,7 +183,7 @@ class EmailSend:
         return authorize_resources(plan, ctx, connection=None, resources=recipients)
 
     def simulate(self, ctx: StepContext, plan: EffectPlan) -> Mapping[str, Any]:
-        reference = f"<wf-{digest_of(plan.payload)[7:39]}@{SIMULATED_DOMAIN}>"
+        reference = f"<wf-{SIMULATED_MARK}{digest_of(plan.payload)[7:39]}@{SIMULATED_DOMAIN}>"
         return {"ref": reference, "message_id": reference}
 
     def recheck(self, ctx: StepContext, plan: EffectPlan) -> None:
@@ -363,7 +367,7 @@ class EmailFindReplies:
         except ActionRefused as exc:
             return SendResult("rejected", error=exc.message)
         content = plan.payload["input"]
-        if content["message_id"].endswith(f"@{SIMULATED_DOMAIN}>"):
+        if ctx.mode == "test" and content["message_id"].startswith(f"<wf-{SIMULATED_MARK}"):
             return SendResult("accepted", output={"replies": []}, response_digest=digest_of([]))
         allowed = set(content["from"])
         query = f"from:({' OR '.join(content['from'])}) after:{content['since']}"

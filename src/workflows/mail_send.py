@@ -107,6 +107,7 @@ def deliver(
     wire = _wire(message)
     smtp: smtplib.SMTP | None = None
     phase = "connect"
+    abandoned = False
     try:
         smtp = smtplib.SMTP(host, port, timeout=SMTP_TIMEOUT_SECONDS)
         phase = "session"
@@ -129,15 +130,17 @@ def deliver(
             with contextlib.suppress(smtplib.SMTPException, OSError):
                 smtp.rset()
             return MailOutcome("rejected", f"the relay refused {len(refused)} of {len(recipients)} recipients")
-        if before_data is not None:
-            reason = before_data()
-            if reason:
-                with contextlib.suppress(smtplib.SMTPException, OSError):
-                    smtp.rset()
-                return MailOutcome("blocked", reason)
         code, reply = smtp.docmd("DATA")
         if code != 354:
             return MailOutcome("rejected", f"the relay did not accept DATA ({code})")
+        if before_data is not None:
+            try:
+                reason = before_data()
+            except Exception:  # noqa: BLE001
+                reason = "the authority check could not finish, so nothing was sent"
+            if reason:
+                abandoned = True
+                return MailOutcome("blocked", reason)
         phase = "body_sent"
         smtp.send(wire)
         code, reply = smtp.getreply()
@@ -147,8 +150,9 @@ def deliver(
         return MailOutcome("rejected", f"the relay could not be used: {type(exc).__name__}")
     finally:
         if smtp is not None:
-            with contextlib.suppress(smtplib.SMTPException, OSError):
-                smtp.quit()
+            if not abandoned:
+                with contextlib.suppress(smtplib.SMTPException, OSError):
+                    smtp.quit()
             with contextlib.suppress(smtplib.SMTPException, OSError):
                 smtp.close()
     text = _reply_text(reply)

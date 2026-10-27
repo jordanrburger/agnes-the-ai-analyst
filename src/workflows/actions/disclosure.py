@@ -12,6 +12,7 @@ from src.workflows.engine.executors import StepContext
 from src.workflows.validator import (
     SUPPORTED_DISCLOSURE_PAIRS,
     ValidationContext,
+    _values_at,
     iter_steps,
     nested_references,
     validate_definition,
@@ -109,15 +110,21 @@ def read_sources_of(definition: Mapping[str, Any]) -> list[dict[str, Any]]:
                 continue
             if contract.effect != "read" or contract.source_label is None:
                 continue
-            raw = (body.get("input") or {}).get(contract.destinations[0].path) if contract.destinations else None
-            match = _REF.match(raw) if isinstance(raw, str) else None
-            value = None
-            if match is not None:
-                bound = bindings.get(match.group(1))
-                value = bound.get(contract.source_label) if isinstance(bound, Mapping) else None
-            elif isinstance(raw, str) and not raw.startswith("$"):
-                value = raw
-            out.append({"kind": contract.source_label, "value": value if isinstance(value, str) else None})
+            field = contract.destinations[0] if contract.destinations else None
+            values = _values_at(body.get("input") or {}, field.path) if field is not None else None
+            if not values:
+                out.append({"kind": contract.source_label, "value": None})
+                continue
+            for raw in values:
+                match = _REF.match(raw) if isinstance(raw, str) else None
+                value = None
+                if match is not None:
+                    bound = bindings.get(match.group(1))
+                    if isinstance(bound, Mapping) and field is not None:
+                        value = next((bound[k] for k in field.binding_kinds if k in bound), None)
+                elif isinstance(raw, str) and not raw.startswith("$"):
+                    value = raw
+                out.append({"kind": contract.source_label, "value": value if isinstance(value, str) else None})
     return out
 
 

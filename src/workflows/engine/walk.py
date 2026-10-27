@@ -666,7 +666,7 @@ class Walk:
             if current["finished_at"] is not None:
                 return self.replay(name, current, scope)
             if state == "succeeded":
-                return self.finish_recorded(name, current, scope, invocation)
+                return self.finish_recorded(name, current, scope, invocation, plan)
             if state == "outcome_unknown":
                 self.repo.update_step(
                     self.root_id,
@@ -725,7 +725,9 @@ class Walk:
                 return outcome
         return S.waiting("dispatch in progress", self.co.after(S.CLAIM_CONTENTION_SECONDS))
 
-    def finish_recorded(self, name: str, sr: dict[str, Any], scope: Scope, invocation: dict[str, Any]) -> Status:
+    def finish_recorded(
+        self, name: str, sr: dict[str, Any], scope: Scope, invocation: dict[str, Any], plan: EffectPlan
+    ) -> Status:
         receipt = next((r for r in self.repo.invocations_for_root(self.root_id) if r["id"] == invocation["id"]), None)
         provider_ref = None
         if receipt and receipt["receipts"]:
@@ -736,6 +738,7 @@ class Walk:
         output = dict(decision.get("unknown_output") or {}) if bound else {}
         if provider_ref and "ref" not in output:
             output["ref"] = provider_ref
+        output = plan.recovered(output)
         self.repo.settle_pending(invocation["id"], True, fence=self.co.fence)
         self.finish(sr, "succeeded", {"recovered": True, "invocation_id": invocation["id"]}, output)
         self.record_step(scope, name, "succeeded", output)

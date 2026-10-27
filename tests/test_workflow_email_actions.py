@@ -35,9 +35,7 @@ def _plan(**content) -> EffectPlan:
 
 
 def _ctx(mode="live"):
-    return SimpleNamespace(
-        root_run_id="root", artifact_id="art_1", invocation_key="do[0].note#0", mode=mode
-    )
+    return SimpleNamespace(root_run_id="root", artifact_id="art_1", invocation_key="do[0].note#0", mode=mode)
 
 
 ATTEMPT = AttemptRef(invocation_id="inv_1", attempt_id="att_1", attempt_no=1, keyed=False)
@@ -192,9 +190,7 @@ def test_a_simulated_id_in_a_live_run_still_reads_the_mailbox(monkeypatch):
 
 def test_a_recovered_send_gets_its_message_id_from_the_plan():
     plan = _plan()
-    recoverable = EffectPlan(
-        **{**plan.__dict__, "recovery_output": {"ref": MESSAGE_ID, "message_id": MESSAGE_ID}}
-    )
+    recoverable = EffectPlan(**{**plan.__dict__, "recovery_output": {"ref": MESSAGE_ID, "message_id": MESSAGE_ID}})
     assert recoverable.recovered({}) == {"ref": MESSAGE_ID, "message_id": MESSAGE_ID}
     assert recoverable.recovered({"ref": "x"})["ref"] == "x"
     assert recoverable.recovered({"ref": "x"})["message_id"] == MESSAGE_ID
