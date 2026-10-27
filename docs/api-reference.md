@@ -10403,7 +10403,11 @@ Spoken calls to an agent from the browser or by phone (design
 default behind the `voice_calls` switch; needs `agent_profiles` and the
 Postgres app-state backend (`501 requires_postgres_backend` on DuckDB). With
 the switch on but no Gemini key in the vault (or, for phone calls, no Twilio
-credentials), calls are refused with `503 voice_not_configured`. A call and
+credentials), calls are refused with `503 voice_not_configured`. With the
+switch off, `GET`/`PUT /api/v1/agents/{agent_id}/voice-settings`,
+`GET /api/v1/agents/{agent_id}/instruction-artifact` and
+`GET /api/v1/voice/calls/current` answer `404 {"kind": "voice_calls_disabled"}`
+and no Agent Extension is allocated. A call and
 its transcript are private to the caller; after it ends the caller gets a chat
 session with the transcript (its id, a UUID derived from the call id, is the
 call's `chat_session_id`) and, from the `voice-call-post`

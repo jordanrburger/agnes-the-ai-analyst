@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.api.agents_admin import _load_agent
-from app.auth.access import is_user_admin, require_agent_profiles_enabled
+from app.auth.access import is_user_admin, require_agent_profiles_enabled, require_voice_calls_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat
 from app.auth.super_admin import admin_reaches_item
 from src.repositories import agent_voice_extensions_repo, agent_voice_settings_repo, agents_repo, voice_calls_repo
@@ -102,8 +102,12 @@ def _settings_response(agent_id: str) -> VoiceSettingsResponse:
     )
 
 
-@router.get("/api/v1/voice/calls/current", response_model=CurrentCallResponse | None)
-async def get_current_call(
+@router.get(
+    "/api/v1/voice/calls/current",
+    response_model=CurrentCallResponse | None,
+    dependencies=[Depends(require_voice_calls_enabled)],
+)
+def get_current_call(
     user: Annotated[dict, Depends(require_session_or_user_pat())],
 ) -> CurrentCallResponse | None:
     """The caller's own active call, so a reloaded page can show it again; null when there is none."""
@@ -126,7 +130,7 @@ async def get_current_call(
 @router.get(
     "/api/v1/agents/{agent_id}/voice-settings",
     response_model=VoiceSettingsResponse,
-    dependencies=[Depends(require_agent_profiles_enabled)],
+    dependencies=[Depends(require_agent_profiles_enabled), Depends(require_voice_calls_enabled)],
 )
 async def get_voice_settings(
     agent_id: str,
@@ -141,7 +145,7 @@ async def get_voice_settings(
 @router.put(
     "/api/v1/agents/{agent_id}/voice-settings",
     response_model=VoiceSettingsResponse,
-    dependencies=[Depends(require_agent_profiles_enabled)],
+    dependencies=[Depends(require_agent_profiles_enabled), Depends(require_voice_calls_enabled)],
     responses={409: {"description": "twilio_number_taken, twilio_number_is_switchboard or agent_extensions_exhausted"}},
 )
 async def put_voice_settings(
