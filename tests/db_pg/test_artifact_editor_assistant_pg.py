@@ -2236,6 +2236,9 @@ def test_superseded_for_an_unknown_or_reply_only_turn_is_refused_like_the_other_
     reply = _route(env, "what is this?", conversation_generation=0).json()["turn_id"]
     assert _outcome_in(env, "no-such-turn", "superseded", 0).status_code == 404
     assert _outcome_in(env, reply, "superseded", 0).status_code == 404
+    env["holder"]["extractor"] = FakeExtractor(
+        {"reply": "Done.", "markdown": "A fast brown fox leaps over a sleepy dog."}
+    )
     proposal = _ask(env, conversation_generation=0).json()["turn_id"]
     assert _outcome_in(env, proposal, "superseded", 0).status_code == 204
     from src.repositories import artifact_editor_assist_spend_repo

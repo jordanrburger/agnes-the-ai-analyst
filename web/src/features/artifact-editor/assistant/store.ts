@@ -1757,9 +1757,9 @@ function create(): AssistantStore {
       }
       if (entry.kind === 'rewrite') {
         if (!readSelection(ctx.editor).ok) return 'needs-selection'
-        const action = QUICK_ACTIONS.find((item) => item.label === entry.instruction)?.value
+        const action = QUICK_ACTIONS.find((item) => item.value === entry.instruction)?.value
         if (action) self.send(ctx, { action })
-        else self.send(ctx, { message: entry.instruction })
+        else self.sendRouted(ctx, { message: entry.instruction })
         return 'sent'
       }
       self.sendRouted(ctx, { message: entry.instruction })
