@@ -1197,6 +1197,11 @@ def _run_agent_response(payload: dict) -> dict:
     from src.workflows.agent_claims import assert_managed_session_allowed
 
     assert_managed_session_allowed(payload.get("agent_id"), payload.get("workflow_step"))
+    if payload.get("mode") == "continue" and payload.get("chat_id"):
+        from src.repositories import chat_session_repo
+        from src.workflows.agent_claims import assert_session_may_use_agent
+
+        assert_session_may_use_agent(chat_session_repo().get_session(payload["chat_id"]))
 
     from app.chat.manager import ConcurrencyCapHit, get_current_chat_loop, get_current_chat_manager
 

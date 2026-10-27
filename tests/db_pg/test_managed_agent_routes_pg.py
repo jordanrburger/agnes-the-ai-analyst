@@ -87,3 +87,29 @@ def test_no_claimless_job_or_session_can_run_a_managed_copy(state_backend, seede
     with pytest.raises(ManagedSessionRefused):
         kinds._run_agent_response({"agent_id": "bw-claimless", "prompt": "x", "mode": "fresh"})
     assert_managed_session_allowed("an-ordinary-agent", None)
+
+
+def test_an_existing_claimless_session_of_a_managed_copy_gets_no_turn_ticket_or_continue_job(
+    state_backend, seeded_app_both, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from app.chat.manager import ChatManager
+    from app.worker import kinds
+    from src.workflows.agent_claims import ManagedSessionRefused, ticket_refusal
+
+    claimless = SimpleNamespace(id="s-claimless", agent_id="bw-existing", profile=None, profile_context=None)
+    ordinary = SimpleNamespace(id="s-ordinary", agent_id="an-ordinary-agent", profile=None, profile_context=None)
+
+    assert ticket_refusal({"session_id": "s-claimless", "scope": "main", "_session": claimless}) is not None
+    assert ticket_refusal({"session_id": "s-ordinary", "scope": "main", "_session": ordinary}) is None
+
+    manager = ChatManager.__new__(ChatManager)
+    with pytest.raises(ManagedSessionRefused):
+        manager._load_agent_row("bw-existing", claimless)
+
+    monkeypatch.setattr(
+        "src.repositories.chat_session_repo", lambda: SimpleNamespace(get_session=lambda chat_id: claimless)
+    )
+    with pytest.raises(ManagedSessionRefused):
+        kinds._run_agent_response({"mode": "continue", "chat_id": "s-claimless", "agent_id": "an-ordinary-agent"})

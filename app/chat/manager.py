@@ -4179,7 +4179,7 @@ class ChatManager:
             stamp_frame(live.chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight, "heartbeat": True})
         )
 
-    def _load_agent_row(self, agent_id: str | None) -> dict | None:
+    def _load_agent_row(self, agent_id: str | None, session: Any = None) -> dict | None:
         """Best-effort load of an `agents` row for spawn-time profile
         resolution (Task 7). Returns ``None`` on a missing id, a missing
         row, or any repo error — a lookup failure must never block a chat
@@ -4187,6 +4187,9 @@ class ChatManager:
         profile behavior and no scope snapshot is recorded."""
         if not agent_id:
             return None
+        from src.workflows.agent_claims import assert_session_may_use_agent
+
+        assert_session_may_use_agent(session)
         try:
             from src.repositories import agents_repo
 
@@ -4324,7 +4327,7 @@ class ChatManager:
         if step_claim is not None:
             text = (step_claim.instructions or "").strip()
         else:
-            agent_row = self._load_agent_row(session.agent_id)
+            agent_row = self._load_agent_row(session.agent_id, session)
             text = resolve_agent_instructions(agent_row).text.strip() if agent_row else ""
         if not text:
             return ACTION_MODE_CLAUDE_MD
@@ -4514,7 +4517,7 @@ class ChatManager:
         """
 
         chat_id = session.id
-        agent_row = self._load_agent_row(session.agent_id)
+        agent_row = self._load_agent_row(session.agent_id, session)
         companion: CompanionResolution | None = None
         channel_seat = bool(getattr(session, "channel_thread_id", None))
         if session.is_co_session:
@@ -5516,7 +5519,7 @@ class ChatManager:
             and not is_action_mode_session(session)
             and getattr(self._provider, "provides_own_credentials", False) is not True
         ):
-            agent_row = self._load_agent_row(session.agent_id)
+            agent_row = self._load_agent_row(session.agent_id, session)
             companion_prof = self._resolve_native_persona(session, agent_row)
         if await self._durable.prepare(session.id) is not None:
             refreshed = self._repo.get_session(session.id)

@@ -159,6 +159,12 @@ def assert_managed_session_allowed(agent_id: Any, context: Any) -> None:
         raise ManagedSessionRefused("a managed copy of an agent runs only inside the workflow step it was made for")
 
 
+def assert_session_may_use_agent(session: Any) -> None:
+    if session is None:
+        return
+    assert_managed_session_allowed(getattr(session, "agent_id", None), getattr(session, "profile_context", None))
+
+
 def claim_from_session(session: Any) -> StepClaim | None:
     if session is None or not is_workflow_step_session(session):
         return None
@@ -257,6 +263,10 @@ def live_refusal(
 
 def ticket_refusal(row: dict[str, Any]) -> str | None:
     session = ticket_session(row)
+    try:
+        assert_session_may_use_agent(session)
+    except ManagedSessionRefused:
+        return CLAIM_INVALID
     if session is None or not is_workflow_step_session(session):
         return None
     try:
