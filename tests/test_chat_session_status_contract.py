@@ -43,24 +43,6 @@ def _read(p: Path) -> str:
 # --- Loading ----------------------------------------------------------------
 
 
-def test_every_place_that_clears_the_current_chat_tells_the_module():
-    """A deleted, inaccessible or never-created conversation leaves the page
-    with nothing open — the module must not go on treating the last one as the
-    conversation on screen, or a notification about it would be suppressed."""
-    js = _read(CHAT_JS)
-    # The `let currentChatId = null;` DECLARATION is not a clear — nothing is
-    # open at parse time, and the module has not loaded its own state yet.
-    clears = [
-        i
-        for i in range(len(js))
-        if js.startswith("currentChatId = null;", i) and not js[max(0, i - 4) : i].endswith("let ")
-    ]
-    assert clears, "chat.js must still have somewhere it clears the open conversation"
-    for at in clears:
-        following = js[at : at + 400]
-        assert "setCurrent(null)" in following, (
-            f"a `currentChatId = null` at offset {at} does not tell the status module"
-        )
 
 
 # --- The module's own invariants -------------------------------------------

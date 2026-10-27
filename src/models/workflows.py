@@ -76,6 +76,7 @@ RECEIPT_STATES: tuple[str, ...] = (
 )
 APPROVAL_POLICIES: tuple[str, ...] = ("agent", "person")
 APPROVAL_STATES: tuple[str, ...] = ("pending", "approved", "denied", "expired", "cancelled", "consumed")
+HUMAN_TASK_STATES: tuple[str, ...] = ("open", "answered", "expired", "cancelled")
 RESERVATION_KINDS: tuple[str, ...] = ("model_call", "approver", "child", "step")
 RESERVATION_STATES: tuple[str, ...] = ("reserved", "settled", "unknown", "released")
 RETRY_CLASSES: tuple[str, ...] = ("safe", "keyed", "once")
@@ -514,6 +515,40 @@ class WorkflowApproval(Base):
         ),
         Index("ix_workflow_approvals_assignee", "assignee_user_id", "state"),
         Index("ix_workflow_approvals_expiry", "expires_at", postgresql_where=text("state = 'pending'")),
+    )
+
+
+class WorkflowHumanTask(Base):
+    __tablename__ = "workflow_human_tasks"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    root_run_id: Mapped[str] = mapped_column(String, ForeignKey("workflow_runs.id", ondelete="CASCADE"), nullable=False)
+    run_id: Mapped[str] = mapped_column(String, ForeignKey("workflow_runs.id", ondelete="CASCADE"), nullable=False)
+    step_run_id: Mapped[str] = mapped_column(
+        String, ForeignKey("workflow_step_runs.id", ondelete="CASCADE"), nullable=False
+    )
+    step_name: Mapped[str] = mapped_column(String, nullable=False)
+    assignee_user_id: Mapped[str] = mapped_column(String, nullable=False)
+    authority_epoch: Mapped[int] = mapped_column(Integer, nullable=False)
+    task: Mapped[str] = mapped_column(Text, nullable=False)
+    output_schema: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    schema_digest: Mapped[str] = mapped_column(String, nullable=False)
+    state: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'open'"))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    answer: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    answered_by_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        CheckConstraint(_in("state", HUMAN_TASK_STATES), name="ck_workflow_human_tasks_state"),
+        CheckConstraint("(state = 'answered') = (answered_at IS NOT NULL)", name="ck_workflow_human_tasks_answered"),
+        UniqueConstraint("step_run_id", name="uq_workflow_human_tasks_step"),
+        Index("ix_workflow_human_tasks_assignee", "assignee_user_id", "state"),
+        Index("ix_workflow_human_tasks_root", "root_run_id", "state"),
+        Index("ix_workflow_human_tasks_expiry", "expires_at", postgresql_where=text("state = 'open'")),
     )
 
 

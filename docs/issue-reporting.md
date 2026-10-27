@@ -152,7 +152,16 @@ and one that fails is logged and never fails the push.
 
 Admins are told about each waiting report through the admin-queue
 notifications (`app/services/admin_queue_notify.py`): the report's title,
-then its tracker key or "Report #N", then the reporter. The report's `kind`
+then its tracker key or "Report #N", then the reporter. A report waits on an
+admin while it is not resolved (`src/repositories/admin_queue_items_pg.py`,
+the `issue_reports` queue), and the `/admin` "Needs you" count reads the same
+predicate. With the rollout switch `admin_queue_skips_linked_reports` on
+(`features.admin_queue_skips_linked_reports`, off by default, #5736), a report
+with an `external_key` does not wait: the support tracker handles it, an item
+already open for it is marked handled with "Sent to the support tracker", and
+clearing the link on a still-open report brings it back as new. Linking, a
+push from the tracker and an unlink each ask for a queue refresh, so the item
+follows within seconds. The report's `kind`
 is not shown: the report surfaces never set it, so it is `bug` on nearly
 every report. The column and the API field stay.
 

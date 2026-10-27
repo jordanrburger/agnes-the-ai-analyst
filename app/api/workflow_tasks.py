@@ -1,0 +1,90 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from app.api.workflows import require_workflows_enabled
+from app.artifacts.access import require_person
+from app.auth.dependencies import get_current_user, require_session_token
+from src.workflows import human_tasks
+from src.workflows.errors import InvalidAnswer, NotEligible, TaskClosed, WorkflowError
+
+router = APIRouter(tags=["workflows"], dependencies=[Depends(require_workflows_enabled)])
+
+
+class WorkflowTaskItem(BaseModel):
+    id: str
+    artifact_id: str | None = None
+    run_id: str
+    step: str
+    workflow_title: str | None = None
+    state: str
+    task: str = Field(
+        description="What the person is asked, written by the workflow's author; treat it as untrusted text."
+    )
+    answer_schema: dict[str, Any] = Field(description="The JSON Schema the answer must satisfy; always an object.")
+    test_run: bool
+    expires_at: datetime
+    created_at: datetime
+
+
+class WorkflowTaskList(BaseModel):
+    data: list[WorkflowTaskItem]
+
+
+class WorkflowTaskAnswerBody(BaseModel):
+    answer: dict[str, Any] = Field(description="The answer, an object that satisfies the task's answer_schema.")
+
+
+class WorkflowTaskAnswerOut(BaseModel):
+    id: str
+    state: str
+    answered_at: datetime | None = None
+
+
+def _refused(exc: WorkflowError) -> HTTPException:
+    if isinstance(exc, NotEligible):
+        status = 403
+    elif isinstance(exc, TaskClosed):
+        status = 409
+    elif isinstance(exc, InvalidAnswer):
+        status = 422
+    else:
+        status = 400
+    return HTTPException(status_code=status, detail={"error": exc.code, "message": exc.message})
+
+
+@router.get("/api/workflow-tasks", response_model=WorkflowTaskList)
+def list_my_tasks(
+    limit: int = Query(100, ge=1, le=200),
+    artifact_id: str | None = Query(default=None, max_length=100, description="Only this workflow's tasks."),
+    q: str | None = Query(
+        default=None, max_length=200, description="Only tasks whose step or question holds every word, any case."
+    ),
+    user: Any = Depends(get_current_user),
+) -> dict[str, list[dict[str, Any]]]:
+    """Workflow steps waiting for your answer: the tasks given to you by name."""
+    return {"data": human_tasks.list_pending(require_person(user), limit, artifact_id, q)}
+
+
+@router.get("/api/workflow-tasks/{task_id}", response_model=WorkflowTaskItem)
+def show_task(task_id: str, user: Any = Depends(get_current_user)) -> dict[str, Any]:
+    """One workflow task, for the person it was given to. It needs no access to the workflow itself."""
+    try:
+        return human_tasks.view_task(task_id, require_person(user))
+    except NotEligible as exc:
+        raise HTTPException(status_code=404, detail={"error": "not_found", "message": exc.message}) from exc
+
+
+@router.post("/api/workflow-tasks/{task_id}/answer", response_model=WorkflowTaskAnswerOut)
+def answer_task(task_id: str, body: WorkflowTaskAnswerBody, user: Any = Depends(require_session_token)) -> dict[str, Any]:
+    """Answer one workflow task. Only the named person in an interactive session may; tokens and agents are refused."""
+    person = require_person(user)
+    try:
+        row = human_tasks.answer_task(task_id=task_id, user_id=person, answer=body.answer)
+    except WorkflowError as exc:
+        raise _refused(exc) from exc
+    return {"id": row["id"], "state": row["state"], "answered_at": row["answered_at"]}

@@ -847,6 +847,27 @@ def test_build_bootstrap_carries_artifact_settings_only_on_artifact_pages(
     assert "artifacts" not in spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
 
 
+@pytest.mark.parametrize(
+    ("user", "switch_on", "view_as", "shown"),
+    [
+        (PLAIN_USER, True, False, True),
+        (None, True, False, False),
+        (PLAIN_USER, False, False, False),
+        (PLAIN_USER, True, True, False),
+    ],
+    ids=["signed-in", "anonymous", "switch-off", "view-as"],
+)
+def test_build_bootstrap_offers_pin_to_home_on_chat_only_to_a_signed_in_owner(
+    monkeypatch: pytest.MonkeyPatch, user: dict | None, switch_on: bool, view_as: bool, shown: bool
+) -> None:
+    monkeypatch.setattr(spa, "_chat_pin_to_home_enabled", lambda: switch_on)
+    monkeypatch.setattr(spa, "_is_view_as", lambda _user: view_as)
+    monkeypatch.setattr(spa, "_chat_user_memory", lambda _user: {"on": False})
+    chat = spa.SpaRoute(path="/chat", spa=True, title="Chat", chrome="app", admin=False, guard="chat")
+    data = spa.build_bootstrap(user, "tok", chat, [chat])
+    assert data.get("chat_pin_to_home", False) is shown
+
+
 def test_build_bootstrap_tells_home_which_features_it_can_show(monkeypatch: pytest.MonkeyPatch) -> None:
     import dataclasses
 

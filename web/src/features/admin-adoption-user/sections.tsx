@@ -192,7 +192,7 @@ export function adoptionUserSections(
     {
       id: 'trends',
       title: 'Daily trends',
-      meta: 'last 30 days · per day',
+      meta: 'last 30 calendar days (UTC) · per day',
       frame: false,
       body: <Trends api={api} userId={userId} />,
     },

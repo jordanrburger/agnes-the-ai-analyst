@@ -65,6 +65,7 @@ from app.services.library_sharing import (
 from app.services.user_shares import shares_owned_by
 from connectors.sharepoint import site_group_map
 from src.audit_helpers import log_safe
+from src.corporate_memory.curation import curator_tools_on
 from src.grant_scopes import (
     AUDIENCE_KIND_GROUP,
     EVERYONE_TARGET_ID,
@@ -1465,6 +1466,11 @@ class GrantResponse(BaseModel):
     # for every account. When set, `group_id`/`group_name` name the CARRIER
     # row the scope is stored on and must not be read as the audience.
     scope: str | None = None
+    reaches_nobody: bool | None = Field(
+        None,
+        description="On a memory-domain curation grant just created: true when the domain is shared with no group, "
+        "so its curators review knowledge nobody receives yet. Null everywhere else.",
+    )
 
 
 class CreateGrantRequest(BaseModel):
@@ -1506,6 +1512,7 @@ def _grant_to_response(g: dict) -> GrantResponse:
         assigned_by=g.get("assigned_by"),
         requirement=g.get("requirement") or "available",
         scope=g.get("scope"),
+        reaches_nobody=g.get("reaches_nobody"),
     )
 
 
@@ -1799,7 +1806,20 @@ def _finish_create_grant(
         except Exception:
             logger.exception("access: grant %s created but its template share request could not be closed", grant_id)
         release_store_review(rt.value, payload.resource_id, background_tasks)
+    if rt == ResourceType.MEMORY_DOMAIN_CURATION and curator_tools_on():
+        return {**fresh, "reaches_nobody": _tell_new_curators(payload.resource_id, fresh["group_id"])}
     return fresh
+
+
+def _tell_new_curators(domain_id: str, group_id: str) -> bool:
+    from app.services.curator_notify import notify_new_curators
+    from src.corporate_memory.sharing import DomainSharing
+
+    try:
+        notify_new_curators(domain_id, group_id)
+    except Exception:
+        logger.warning("access: could not tell group %s it now curates %s", group_id, domain_id, exc_info=True)
+    return bool(DomainSharing.load().describe("all", [domain_id]).unshared_domains)
 
 
 @router.post("/grants", response_model=GrantResponse, status_code=201)
@@ -2159,8 +2179,7 @@ def _missing_resource_items(
     detail = getattr(getattr(getattr(exc, "orig", None), "diag", None), "message_detail", None) or ""
     named = [(index, request) for index, request in candidates if f"=({request.resource_id})" in detail]
     return [
-        _batch_item_error(index, _resource_not_found(resource_type, request.resource_id))
-        for index, request in named
+        _batch_item_error(index, _resource_not_found(resource_type, request.resource_id)) for index, request in named
     ]
 
 

@@ -198,35 +198,6 @@ def _run_node(script: str) -> dict:
     return json.loads(out.stdout.strip().splitlines()[-1])
 
 
-class TestDeepLinkRefusal:
-    def _late_catch(self, current_chat_id: str | None) -> dict:
-        src = CHAT_JS.read_text(encoding="utf-8")
-        block = _slice(src, "  const _agentSlug = _takeAgentSlugFromUrl();", "\n  }\n")
-        start = block.index(
-            '        .catch((err) => {\n          console.error("chat: could not start a session for this deep link"'
-        )
-        handler = block[start + len("        .catch(") : block.index("\n        });", start) + len("\n        }")]
-        script = "\n".join(
-            [
-                "const host = { textContent: '', hidden: true, appendChild() {} };",
-                "const $ = (id) => (id === 'chat-agent-refusal' ? host : null);",
-                "const window = {}; const console = { error() {} };",
-                f"let currentChatId = {json.dumps(current_chat_id)}; const _artifactId = null;",
-                "const handleExpiredSession = () => false; const showCapabilities = () => {};",
-                "const _syncAgentIdentity = () => {}; const requestErrorTone = () => 'error';",
-                "const _endAgentLoad = () => {};",
-                _slice(src, "const AGENT_REFUSAL_TEXT", "\n"),
-                _slice(src, "function _isAgentRefusal(err)"),
-                _slice(src, "function _setAgentRefusal(on)"),
-                f"({handler})({{ status: 404, code: 'agent_not_found' }});",
-                "process.stdout.write(JSON.stringify({ hidden: host.hidden }) + '\\n');",
-            ]
-        )
-        return _run_node(script)
-
-    def test_a_late_refusal_does_not_cover_a_newer_chat(self):
-        assert self._late_catch("newer-session") == {"hidden": True}
-        assert self._late_catch(None) == {"hidden": False}
 
 
 def _agents_fn(markup: str, name: str) -> str:

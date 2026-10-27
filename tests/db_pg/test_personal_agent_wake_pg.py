@@ -11,6 +11,7 @@ from tests.db_pg._personal_agent_wake_util import (
     build_world,
     claim_batch,
     install_client,
+    install_runtime_client,
     make_artifact,
     narrow,
     reply,
@@ -245,3 +246,31 @@ def test_counted_tokens_are_what_gets_reserved(world, pg_engine, monkeypatch):
 
     reserved = rows(pg_engine, "SELECT reserved_usd, model FROM personal_agent_spend")[0]
     assert reserved["reserved_usd"] == spend.upper_bound_usd(reserved["model"], 1234, 1000)
+
+
+def test_runtime_wake_reads_with_the_offered_tools_and_settles_each_call(world, pg_engine, monkeypatch):
+    pub = make_artifact(world)
+    share_event(pg_engine, pub["id"])
+    batch = claim_batch()
+    requests = install_runtime_client(
+        monkeypatch,
+        [reply(tool("artifact_get", "t1", artifact_id=pub["id"])), reply(text("Nothing here matters."))],
+        counted_tokens=1234,
+    )
+
+    result = run(batch)
+
+    assert result["state"] == "done"
+    assert {t["name"] for t in requests[0]["tools"]} == wake_prompt.TOOL_NAMES
+    returned = requests[1]["messages"][-1]["content"][0]
+    assert (returned["type"], returned["tool_use_id"]) == ("tool_result", "t1")
+    assert "Travel policy" in json.dumps(returned["content"])
+    from src.personal_agent import spend
+
+    spent = rows(pg_engine, "SELECT state, model, reserved_usd FROM personal_agent_spend ORDER BY created_at")
+    assert [(r["state"], r["model"]) for r in spent] == [("settled", "claude-haiku-5-5")] * 2
+    assert spent[0]["reserved_usd"] == spend.upper_bound_usd("claude-haiku-5-5", 1234, 1000)
+    done = rows(pg_engine, "SELECT * FROM personal_agent_batches")[0]
+    assert set(done["dispositions"].values()) == {"unimportant"}
+    run_row = rows(pg_engine, "SELECT status FROM agent_runs WHERE trigger_ref = :b", b=batch["id"])[0]
+    assert run_row["status"] == "succeeded"

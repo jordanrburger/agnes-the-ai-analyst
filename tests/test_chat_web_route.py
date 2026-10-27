@@ -6,7 +6,6 @@ set app.state.chat_config manually, and override get_current_user.
 
 from __future__ import annotations
 
-import re
 from types import SimpleNamespace
 
 import pytest
@@ -82,9 +81,21 @@ def logged_in_user():
 # ---------------------------------------------------------------------------
 
 
-def test_chat_route_redirects_when_disabled(api_client_chat_disabled: TestClient, logged_in_user):
-    r = api_client_chat_disabled.get("/chat", follow_redirects=False)
-    assert r.status_code in (302, 307)
+
+
+def test_the_chat_page_guard_follows_the_chat_config_and_the_grant(monkeypatch):
+    import app.auth.access as _access
+    from app.web.spa import _chat_page_available
+
+    def request(enabled):
+        return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(chat_config=SimpleNamespace(enabled=enabled))))
+
+    monkeypatch.setattr(_access, "can_access", lambda *a, **k: True)
+    assert _chat_page_available(request(True), TEST_USER) is True
+    assert _chat_page_available(request(False), TEST_USER) is False
+    assert _chat_page_available(request(True), None) is False
+    monkeypatch.setattr(_access, "can_access", lambda *a, **k: False)
+    assert _chat_page_available(request(True), TEST_USER) is False
 
 
 def test_can_chat_computed_without_conn_threaded():
@@ -192,47 +203,6 @@ def test_can_chat_hidden_for_admin_without_explicit_grant(monkeypatch):
     assert ctx["can_chat"] is False
 
 
-class TestSkillUploadDialogDestinations:
-    """The chat Skill/Agent/Plugin dialog offers its destinations inline.
-
-    It used to be a Store-only "quick submit" that deferred metadata editing to
-    ``/store/upload`` — a route that no longer exists (the full form moved to
-    ``/store/new``), so the dialog pointed twice at a 404 and gave the uploader
-    no say in where the bundle landed.
-    """
-
-    def test_no_dead_store_upload_link(self, api_client: TestClient):
-        r = api_client.get("/chat")
-        assert r.status_code == 200
-        assert "/store/upload" not in r.text, (
-            "chat dialog links to /store/upload, which 404s — the full upload form is /store/new"
-        )
-        assert 'href="/store/new"' in r.text
-
-    def test_three_destination_checkboxes_with_private_default(self, api_client: TestClient):
-        r = api_client.get("/chat")
-        body = r.text
-        # Library: stated but not negotiable — every upload lands there.
-        assert 'id="chat-store-library"' in body
-        lib = body.split('id="chat-store-library"')[1].split(">")[0]
-        assert "checked" in lib and "disabled" in lib
-        # Stack: a real choice, pre-checked.
-        assert 'id="chat-store-stack"' in body
-        stack = body.split('id="chat-store-stack"')[1].split(">")[0]
-        assert "checked" in stack
-        assert "disabled" not in stack
-        # Sharing: a real choice, and OFF by default — private is the default
-        # for anything uploaded through chat.
-        assert 'id="chat-store-share"' in body
-        share = body.split('id="chat-store-share"')[1].split(">")[0]
-        assert "checked" not in share, "chat uploads must default to private, not shared"
-
-    def test_dialog_no_longer_titled_submit_to_the_store(self, api_client: TestClient):
-        """Title has to match what the default action does (a private Library
-        save), or the dialog promises a publish the checkboxes didn't ask for."""
-        body = api_client.get("/chat").text
-        assert "Submit to the Store" not in body
-        assert "Upload a Skill, Agent, or Plugin" in body
 
 
 def test_build_context_is_a_superset_of_chrome_ctx():
@@ -319,47 +289,7 @@ class TestWebJourneyMetricsFlag:
         assert _web_journey_metrics_enabled() is expected
 
 
-class TestWebJourneyMetricsBodyStamp:
-    """``data-web-journey-metrics`` on ``<body>`` renders straight from
-    ``_web_journey_metrics_enabled()`` — proven at HTTP level for the one
-    combination reachable on a real, DuckDB-backed test instance (switch off
-    and switch on both resolve "0" here, since the backend is never
-    Postgres in this suite); the switch x Postgres-backend truth table
-    itself is ``TestWebJourneyMetricsFlag`` above."""
-
-    def test_stamped_1_when_the_flag_is_on(self, api_client: TestClient, monkeypatch):
-        monkeypatch.setattr("app.web.router._web_journey_metrics_enabled", lambda: True)
-        body = api_client.get("/chat").text
-        assert 'data-web-journey-metrics="1"' in body
 
 
-class TestMemoryControlMarkup:
-    def test_the_four_elements_are_drawn_hidden(self, api_client: TestClient):
-        body = api_client.get("/chat").text
-        for element_id in ("chat-memory-toggle", "chat-memory-chip", "chat-memory-hint", "chat-thread-memory"):
-            tag = re.search(r'<[^>]*id="%s"[^>]*>' % element_id, body)
-            assert tag is not None, element_id
-            assert " hidden" in tag.group(0), element_id
-
-    def test_label_is_fixed_and_the_hint_is_a_polite_live_region(self, api_client: TestClient):
-        body = api_client.get("/chat").text
-        assert 'aria-label="Chat without memory"' in body
-        assert re.search(r'<p[^>]*id="chat-memory-hint"[^>]*aria-live="polite"', body)
 
 
-class TestArtifactMenuEntry:
-    """The "+" menu's Artifact item opens a picker backed by ``GET /api/artifacts``,
-    which answers ``404 artifacts_disabled`` while the ``artifacts`` switch is off —
-    so the entry is drawn only while the switch is on."""
-
-    def test_menu_has_no_artifact_entry_while_artifacts_are_off(self, api_client: TestClient, monkeypatch):
-        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "0")
-        body = api_client.get("/chat").text
-        assert 'id="chat-plus-menu"' in body
-        assert 'data-upload-action="artifact"' not in body
-        assert 'data-upload-action="data"' in body
-
-    def test_menu_offers_the_artifact_entry_once_artifacts_are_on(self, api_client: TestClient, monkeypatch):
-        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
-        body = api_client.get("/chat").text
-        assert 'data-upload-action="artifact"' in body

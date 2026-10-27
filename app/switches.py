@@ -241,6 +241,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="admin_queue_skips_linked_reports",
+        purpose="rollout",
+        issue=5736,
+        introduced="2026-10-27",
+        config_keys=("features", "admin_queue_skips_linked_reports"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An issue report that reached the support tracker no longer waits in the admins' Needs you: it gets "
+            "no admin item, an item already open for it is marked handled with 'Sent to the support tracker', "
+            "and the /admin count leaves it out. Clearing its tracker link while it is open brings it back as "
+            "new, which is also how a report with a stale link returns. It stays listed on /admin/issues. Off: "
+            "every report that is not resolved waits for the admins, as before."
+        ),
+    ),
+    Switch(
         name="issue_reply_follow_up",
         purpose="rollout",
         issue=5629,
@@ -2337,6 +2357,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="workflow_jira_actions",
+        purpose="rollout",
+        issue=5670,
+        introduced="2026-10-27",
+        config_keys=("features", "workflow_jira_actions"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Workflow Jira action: the `jira.create_issue` action creates an issue in a Jira project "
+            "through the Atlassian connection, with the site, project and issue type fixed by a "
+            "`jira_project` binding. Needs `agent_workflows`. Off by default. Off: the action does "
+            "not exist, a definition that uses it does not validate, and an activated workflow that "
+            "uses it fails readiness. Read on every call."
+        ),
+    ),
+    Switch(
         name="desktop_app_download",
         purpose="rollout",
         introduced="2026-10-18",
@@ -2645,6 +2685,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="telemetry_health",
+        purpose="rollout",
+        issue=5705,
+        introduced="2026-10-27",
+        config_keys=("features", "telemetry_health"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Session telemetry health: the Telemetry health admin page, `GET /api/admin/telemetry/health`, "
+            "`agnes admin telemetry health` and the MCP tool `admin_telemetry_health` show whether the OTLP "
+            "receiver refused requests in a period, how close its slots are to the limit, how far the usage "
+            "reports are behind what was received, and who is covered (required people, new senders, sessions "
+            "without an account, tokens the server refuses). The receiver counts every answer whatever this "
+            "switch says, so the history exists when it is turned on. Off: the route answers 404 and the page, "
+            "the command and the tool are hidden. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
         name="agent_instruction_history",
         purpose="rollout",
         issue=4330,
@@ -2755,6 +2817,75 @@ SWITCHES: tuple[Switch, ...] = (
             "\"Is it running\" and an \"Is it helping\" section under one 7, 14 or 30 day window (14 by default). "
             "`/admin/improvement/conflicts` and `/admin/improvement/impact` redirect there. Off: the seven tabs, "
             "as before. Read on every page load."
+        ),
+    ),
+    Switch(
+        name="inprocess_llm_runtime",
+        purpose="rollout",
+        issue=5658,
+        introduced="2026-10-26",
+        config_keys=("features", "inprocess_llm_runtime_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "In-process LLM runtime: the server's own LLM calls (the structured calls configured under `ai:` "
+            "and the personal artifact agent's wakes) run through one provider-neutral runtime inside the Agnes "
+            "process. On, `ai.provider` also accepts `google` (Gemini API) and `openai` (OpenAI API), both "
+            "with the AI key, `vertex` serves Gemini models as well as Claude, and `personal_agent.model` may "
+            "name a model that is not Claude, served by the `ai:` provider. Off: the existing Anthropic, "
+            "Vertex and OpenAI-compatible clients run these calls and `google` and `openai` are refused. Chat "
+            "and sandboxed agent runs are unaffected. Read on every call. Turn on only once every API "
+            "process and worker runs this release."
+        ),
+    ),
+    Switch(
+        name="session_projection_incremental",
+        purpose="rollout",
+        issue=5359,
+        introduced="2026-10-26",
+        config_keys=("features", "session_projection_incremental"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Incremental session projection: the worker job that turns a Claude Code or Codex telemetry session "
+            "into its usage rows (`usage_turns`, `usage_events`, `usage_session_summary`) re-reads only the events "
+            "from 15 minutes before the newest one it already projected, carrying what came before in "
+            "`client_session_projections`, instead of the whole session on every batch. The rows are the same as "
+            "a full projection; a run falls back to the full projection whenever it cannot prove that, and every "
+            "job result says which path it took and why (`projection`, `fallback`). Sessions with an uploaded "
+            "transcript merged in always project in full. Off: every run projects the whole session, as before. "
+            "Postgres only. Read on every job."
+        ),
+    ),
+    Switch(
+        name="memory_curator_tools",
+        purpose="rollout",
+        issue=5709,
+        introduced="2026-10-27",
+        config_keys=("features", "memory_curator_tools"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Domain curators review like admins: each curator gets one rolling Inbox item per domain they "
+            'curate ("Finance memory review", how many proposals are ready to decide and how many wait), '
+            "re-announced only when the ready count grows; curators and metric owners get Improvement in the "
+            "main navigation with that count; a group given a curation grant is told about the role in its "
+            "Inbox, and the Access page warns when the curated domain reaches nobody; curators see the open "
+            "questions in their domains read-only; and a curator of one domain a proposal names can co-sign "
+            'it ("Looks right for Sales") while an admin keeps the decision. Off: none of these, as before. '
+            "Live, read on every call."
         ),
     ),
 )

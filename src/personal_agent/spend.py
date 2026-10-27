@@ -29,8 +29,10 @@ def current_period(now: datetime | None = None) -> str:
 
 
 def upper_bound_usd(model: str, max_input: int, max_output: int) -> Decimal:
-    as_input = cost_usd(model=model, input_tokens=max_input, output_tokens=max_output)
-    as_cache_write = cost_usd(model=model, cache_creation_tokens=max_input, output_tokens=max_output)
+    as_input = cost_usd(model=model, input_tokens=max_input, output_tokens=max_output, external_rates=True)
+    as_cache_write = cost_usd(
+        model=model, cache_creation_tokens=max_input, output_tokens=max_output, external_rates=True
+    )
     return _money(max(as_input, as_cache_write))
 
 
@@ -73,6 +75,7 @@ def actual_usd(model: str, usage: dict[str, Any]) -> Decimal:
             cache_creation_tokens=int(
                 usage.get("cache_creation_input_tokens") or usage.get("cache_creation_tokens") or 0
             ),
+            external_rates=True,
         )
     )
 
