@@ -18415,12 +18415,6 @@ export interface paths {
          *     holder reaches the same repo one `git push` away with no mint call at all.
          *     The mint is a convenience wrapper over authority the caller already holds,
          *     not the gate that grants it.
-         *
-         *     What the mint DID add was persistence: the credential is its own
-         *     `personal_access_tokens` row, so revoking the PAT that produced it left it
-         *     pushing for the rest of its 24 hours. `revocable_credential_id` closes
-         *     that — when the caller holds a PAT, the successor is stamped with its id
-         *     and dies with it.
          */
         post: operations["mint_git_credential_api_data_apps__slug__git_credential_post"];
         delete?: never;

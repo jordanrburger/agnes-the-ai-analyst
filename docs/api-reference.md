@@ -7381,7 +7381,13 @@ connector tokens, Cowork PATs, the scheduler token, the
 `X-StorageApi-Token` header and PATs of service accounts. The CLI treats
 the `403` as "skip the `.env`", and the connector-gws skill falls back to
 its interactive setup. `POST /cli/auth/rescope-surface` applies the same
-rule.
+rule. The `surface=all` token it mints (`agnes init --as-admin`) stops working
+when the personal access token that asked for it, or any token that one was
+minted from, is revoked, deleted or expires; its `expires_at` is never later
+than the calling token's. A token that is itself the end of a chain of more
+than `auth.max_rescope_ancestors` rescopes (8 by default, 0-32, read on every
+call) gets `409`; `agnes auth login`, then `agnes init --as-admin`, starts a
+new chain.
 
 ### `POST /cli/auth/start` and `POST /cli/auth/exchange` — browser sign-in
 
@@ -7429,6 +7435,9 @@ tool by design, since minting a credential is never MCP-exposed. This is the
 only route a person mints a telemetry token through: `POST /auth/tokens`
 accepts only `scope` `general` (the default) or `bootstrap-analyst` and
 answers `400` to any other scope, `telemetry` included, whatever the expiry.
+A token minted with a personal access token stops working when that token, or
+any token that one was minted from, is revoked or deleted, but not when one of
+them expires; one minted with a browser session is not bound to it.
 
 ### `/api/data-apps` — Hosted data apps control plane
 
