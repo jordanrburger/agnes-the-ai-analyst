@@ -37,9 +37,11 @@ describe('Workflow tasks', () => {
     const fields = taskFields(SCHEMA)
     expect(buildAnswer(fields, { verdict: '', note: '', count: '' })).toEqual({
       problem: 'Verdict needs an answer.',
+      field: 'verdict',
     })
     expect(buildAnswer(fields, { verdict: 'yes', note: '', count: '2.5' })).toEqual({
       problem: 'Count must be a whole number.',
+      field: 'count',
     })
     expect(buildAnswer(fields, { verdict: 'yes', note: '', count: '3' })).toEqual({
       answer: { verdict: 'yes', count: 3 },
@@ -62,7 +64,7 @@ describe('Workflow tasks', () => {
     })
     expect(await screen.findByText('Does the branch agree with the plan?')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Send answer' }))
-    expect(await screen.findByText('The answer was not sent')).toBeInTheDocument()
+    expect(await screen.findByText('Answer needs an answer.')).toBeInTheDocument()
     expect(requestsTo('POST', '/api/workflow-tasks/wht-1/answer')).toHaveLength(0)
     fireEvent.change(screen.getByLabelText('Answer'), { target: { value: 'Yes, it agrees' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send answer' }))
