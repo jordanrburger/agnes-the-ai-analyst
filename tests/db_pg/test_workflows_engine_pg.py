@@ -1102,3 +1102,14 @@ def test_an_agent_handle_is_kept_when_the_late_guard_stops_the_step(svc):
     scripted.run = run_then_switch_off
     assert not _tick(root, scripted, switch=lambda: flag["on"]).done
     assert _steps(root)["assess"]["agent_run_id"] == "agent-9"
+
+
+def test_a_later_verdict_naming_another_credential_subject_blocks_the_send(svc):
+    _, activation = _save(svc, BASIC)
+    root = _root(activation)
+    scripted = _scripted()
+    scripted.subject_queue["notify"] = [OWNER, OTHER]
+    assert not _tick(root, scripted).done
+    assert _state(root) == "blocked" and "another credential subject" in _run_error(root)
+    assert [name for name, _ in scripted.delivered] == ["read"]
+    assert _tick(root, scripted).state in ("succeeded", "blocked")

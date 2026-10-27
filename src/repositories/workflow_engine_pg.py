@@ -146,7 +146,7 @@ def settle_pending_in(conn: Connection, owner: str, notified: bool) -> None:
         ),
         {"p": PENDING, "owner": owner},
     ).all()
-    for artifact_id, source, event_key in held:
+    for artifact_id, source, event_key in sorted(tuple(r) for r in held):
         lock_event(conn, artifact_id, source, event_key)
     rows = conn.execute(
         sa.text(

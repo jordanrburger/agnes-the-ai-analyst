@@ -657,6 +657,17 @@ class Walk:
             )
         except PayloadConflict as exc:
             return self.fail_step(sr, str(exc))
+        bound_subject = invocation.get("credential_subject_user_id")
+        bound_consent = invocation.get("consent_id")
+        if (getattr(granted, "credential_subject_user_id", None), getattr(granted, "consent_id", None)) != (
+            bound_subject,
+            bound_consent,
+        ):
+            return S.blocked(
+                "authority now names another credential subject or consent than this invocation was planned with",
+                self.co.after(S.BLOCKED_RECHECK_SECONDS),
+            )
+        sctx = replace(sctx, credential_subject_user_id=bound_subject)
         for _ in range(DISPATCH_PASSES):
             invocation = self.co.dispatcher.get_invocation(invocation["id"])
             assert invocation is not None
@@ -711,6 +722,14 @@ class Walk:
             again = self.verdict(getattr(executor, "authorize", None), plan, sctx)
             if isinstance(again, Status):
                 return again
+            if (getattr(again, "credential_subject_user_id", None), getattr(again, "consent_id", None)) != (
+                bound_subject,
+                bound_consent,
+            ):
+                return S.blocked(
+                    "authority now names another credential subject or consent than this invocation was planned with",
+                    self.co.after(S.BLOCKED_RECHECK_SECONDS),
+                )
             outcome = self.attempt(body, sr, contract, executor, sctx, plan, invocation, approval_ids, decision, keys)
             if outcome is not None:
                 return outcome
