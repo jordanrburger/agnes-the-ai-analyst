@@ -305,7 +305,7 @@ def _ctx(budget=None, **over) -> StepContext:
             "tools": ["linear.read_issues"],
             "output_schema": {"type": "object", "properties": {"problem": {"type": "boolean"}}},
         },
-        "resolved": {"task": "judge", "input": {"issues": []}},
+        "resolved": {"task": "judge", "input": {"issues": []}, "limits": {"max_turns": 5, "sandbox_template": None}},
         "bindings": {},
         "execution_snapshot": {
             "agents": {"assess": {"agent_id": "ag1", "slug": "reviewer", "profile": {"max_turns": 5}}}
@@ -322,13 +322,7 @@ class World:
         self.jobs: list[dict] = []
         self.created: list[dict] = []
         self.reservation: dict | None = None
-        self.decision = types.SimpleNamespace(
-            allowed=True,
-            code="ok",
-            message="",
-            credential_subject_user_id="u1",
-            limits={"max_turns": 5, "sandbox_template": None},
-        )
+        self.open_attempt = "1"
         self.agent = {"id": "ag1", "owner_user_id": "u1", "deleted_at": None}
         self.config = types.SimpleNamespace(provider="docker", docker_images={"big": "img"})
         self.costs = {"sess1": 0.75}
@@ -349,7 +343,7 @@ class World:
             "src.repositories.workflow_engine_repo",
             lambda: types.SimpleNamespace(
                 find_reservation=lambda root, kind, inv: self.reservation,
-                step_claim_state=lambda r, s: dict(LIVE_STATE),
+                step_claim_state=lambda r, s: {**LIVE_STATE, "open_attempt": self.open_attempt},
             ),
         )
         monkeypatch.setattr(
@@ -375,7 +369,7 @@ class World:
         monkeypatch.setattr("app.chat.agent_jobs.create_legacy_job", create)
 
     def executor(self):
-        return agent_steps.AgentStepExecutor(authorizer=lambda op: self.decision)
+        return agent_steps.AgentStepExecutor()
 
 
 @pytest.fixture
@@ -444,6 +438,7 @@ def test_the_next_attempt_is_a_new_job_with_its_own_reservation(world):
     world.executor().run(_ctx())
     world.jobs[0].update(status="failed", error="boom", payload_json={})
     second = _ctx(attempt=2)
+    world.open_attempt = "2"
     world.jobs[:] = []
     assert isinstance(world.executor().run(second), StepWaiting)
     assert world.created[-1]["idempotency_key"] == "wfstep:assess:2"
@@ -461,9 +456,6 @@ def test_an_exhausted_root_budget_fails_the_step_without_launching(world):
         lambda w: setattr(w, "agent", {"id": "ag1", "owner_user_id": "other", "deleted_at": None}),
         lambda w: setattr(w, "agent", None),
         lambda w: setattr(w, "config", types.SimpleNamespace(provider="kai-agent", docker_images={})),
-        lambda w: setattr(w.decision, "limits", {"sandbox_template": "unmapped"}),
-        lambda w: setattr(w.decision, "limits", {"egress_allow": ["example.com"]}),
-        lambda w: setattr(w.decision, "allowed", False),
     ],
 )
 def test_a_snapshot_that_cannot_be_applied_blocks_the_step_before_any_launch(world, mutate):
@@ -472,10 +464,17 @@ def test_a_snapshot_that_cannot_be_applied_blocks_the_step_before_any_launch(wor
     assert not world.created
 
 
-def test_a_denied_authority_check_names_its_code(world):
-    world.decision = types.SimpleNamespace(allowed=False, code="agent_changed", message="edited", limits={})
-    outcome = world.executor().run(_ctx())
-    assert isinstance(outcome, StepBlocked) and "agent_changed" in outcome.reason
+@pytest.mark.parametrize(
+    "resolved",
+    [
+        {"task": "t", "input": {}},
+        {"task": "t", "input": {}, "limits": {"sandbox_template": "unmapped"}},
+        {"task": "t", "input": {}, "limits": {"egress_allow": ["example.com"]}},
+    ],
+)
+def test_a_missing_authority_grant_or_unenforceable_limits_block_the_step(world, resolved):
+    assert isinstance(world.executor().run(_ctx(resolved=resolved)), StepBlocked)
+    assert not world.created
 
 
 def test_an_unresolvable_tool_blocks_the_step(world, monkeypatch):

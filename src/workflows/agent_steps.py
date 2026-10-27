@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -29,8 +29,6 @@ TRIGGER_KIND = "event"
 KEY_PREFIX = "wfstep:"
 DEFAULT_BOUND_USD = Decimal(5)
 
-Authorizer = Callable[[Mapping[str, Any]], Any]
-
 
 @dataclass(frozen=True)
 class Prepared:
@@ -52,12 +50,6 @@ def agent_run_id_for(key: str) -> str:
 
 def reservation_marker(ctx: StepContext) -> str:
     return f"{ctx.invocation_key}#{ctx.attempt}"
-
-
-def _default_authorizer(operation: Mapping[str, Any]) -> Any:
-    from src.workflows.authority import Operation, authorize_operation
-
-    return authorize_operation(Operation(**operation))
 
 
 def _chat_config() -> Any:
@@ -114,9 +106,6 @@ def provenance_label(ctx: StepContext) -> dict[str, Any]:
 
 
 class AgentStepExecutor:
-    def __init__(self, authorizer: Authorizer | None = None) -> None:
-        self._authorize = authorizer or _default_authorizer
-
     def run(self, ctx: StepContext) -> StepOutcome:
         if ctx.kind != "agent":
             return StepFailed(error=f"the agent executor cannot run a {ctx.kind} step")
@@ -173,21 +162,10 @@ class AgentStepExecutor:
         block = agent_run_block(agent, ctx.owner_user_id)
         if block:
             return StepBlocked(f"the step's agent cannot run: {block}")
-        try:
-            decision = self._authorize(
-                {
-                    "run_id": ctx.run_id,
-                    "contract": "agent.start",
-                    "agent_slug": str(snapshot.get("slug") or ""),
-                    "step": ctx.step_name,
-                }
-            )
-        except Exception:
-            logger.warning("workflow step %s: the authority check failed", ctx.step_path, exc_info=True)
-            return StepBlocked("the authority check could not be made")
-        if not decision.allowed:
-            return StepBlocked(f"{decision.code}: {decision.message}")
-        limits = dict(decision.limits or {})
+        granted = ctx.resolved.get("limits")
+        if not isinstance(granted, Mapping):
+            return StepBlocked("the authority check did not grant this agent step")
+        limits = dict(granted)
         if limits.get("egress_allow"):
             return StepBlocked("per-step network allow-lists are not enforced by Agnes sandboxes")
         try:
@@ -205,8 +183,7 @@ class AgentStepExecutor:
         tool_ids, problem = resolve_tool_ids(tools)
         if problem:
             return StepBlocked(problem)
-        subject_id = decision.credential_subject_user_id or ctx.owner_user_id
-        subject = users_repo().get_by_id(subject_id)
+        subject = users_repo().get_by_id(ctx.owner_user_id)
         if subject is None or not subject.get("email"):
             return StepBlocked("the credential subject has no active account")
         candidates = [
