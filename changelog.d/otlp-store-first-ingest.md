@@ -10,7 +10,8 @@
   `agnes admin telemetry ingest-status`, `GET /api/admin/telemetry/ingest` and the
   MCP tool `admin_telemetry_ingest_status` show the telemetry inbox: waiting
   batches and bytes, how long the oldest has waited, and failed batches by reason.
-  On Telemetry health, a stored batch that could not be processed shows as
-  **Events missing**; it is counted once, as the request that stored it.
+  On Telemetry health, failed batches waiting in the inbox show as **Events
+  missing** until they are processed or expire; each is counted once, as the
+  request that stored it.
   Off: requests do the session work themselves, as before, and the worker still
   empties whatever is left in the inbox. Needs the Postgres app-state backend.

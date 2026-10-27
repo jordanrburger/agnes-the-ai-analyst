@@ -8,6 +8,7 @@ from typing import Any
 from src.repositories import (
     access_token_repo,
     client_sessions_repo,
+    otlp_inbox_repo,
     telemetry_health_repo,
     user_group_members_repo,
     user_groups_repo,
@@ -65,8 +66,8 @@ OUTCOME_EVIDENCE = {
 }
 
 PROCESSING_EVIDENCE = {
-    "processing_failed": "Stored batches that could not be processed, or whose account no longer exists",
-    "processing_undecodable": "Stored batches that could not be decoded",
+    "processing_failed": "Stored batches that could not be processed and wait in the inbox",
+    "processing_undecodable": "Stored batches that could not be decoded and wait in the inbox",
 }
 
 BLIND_SPOTS: tuple[dict[str, str], ...] = (
@@ -403,11 +404,12 @@ def verdict(
     headroom: dict[str, Any],
     freshness: dict[str, Any],
     rejected: dict[str, Any],
-    processing: dict[str, int],
+    inbox_failed: dict[str, int],
 ) -> dict[str, Any]:
     total = sum(totals.values())
     refused = sum(totals.get(name, 0) for name in REFUSED_OUTCOMES)
-    unprocessed = sum(processing.get(name, 0) for name in PROCESSING_EVIDENCE)
+    processing = _processing_evidence(inbox_failed)
+    unprocessed = sum(processing.values())
     turned_away = rejected["identified_requests"]
     hot = headroom["hot_minutes"]
     words = WINDOW_WORDS[period.window]
@@ -464,8 +466,8 @@ def verdict(
         sentences = []
         if unprocessed:
             sentences.append(
-                f"{_plural(unprocessed, 'stored batch', 'stored batches')} could not be processed "
-                f"in the last {words}, so their events are missing from the reports."
+                f"{_plural(unprocessed, 'stored batch', 'stored batches')} could not be processed and "
+                "wait in the inbox now, so their events are missing from the reports."
             )
         if refused:
             sentences.append(
@@ -476,7 +478,7 @@ def verdict(
             sentences.append(f"{_plural(turned_away, 'request', 'requests')} came with a token the server refuses.")
         headline = " ".join(sentences)
         detail = (
-            "A stored batch that failed stays in the inbox for seven days and is processed again after the next deploy. "
+            "A failed batch is processed again after the next deploy and expires after seven days. "
             if unprocessed
             else "Clients retry a refused request, so this is not the same as lost data. "
         ) + "Missing events are not measured yet."
@@ -489,6 +491,14 @@ def verdict(
         headline = f"Nothing refused in the last {words}."
         detail = "Missing events are not measured yet."
     return {"state": state, "loss_measured": False, "headline": headline, "detail": detail, "evidence": evidence}
+
+
+def _processing_evidence(inbox_failed: dict[str, int]) -> dict[str, int]:
+    undecodable = int(inbox_failed.get("undecodable", 0))
+    return {
+        "processing_failed": sum(int(count) for reason, count in inbox_failed.items() if reason != "undecodable"),
+        "processing_undecodable": undecodable,
+    }
 
 
 def _utc(value: Any) -> Any:
@@ -541,7 +551,7 @@ def build_report(window: str = DEFAULT_WINDOW, now: datetime | None = None) -> d
             headroom,
             freshness,
             coverage["rejected"],
-            repo.processing_totals(period.since, period.until),
+            otlp_inbox_repo().status()["failed"],
         ),
         "requests": {
             "total": total,

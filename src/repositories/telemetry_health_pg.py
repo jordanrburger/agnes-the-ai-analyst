@@ -118,17 +118,6 @@ class TelemetryHealthPgRepository:
             ).mappings()
             return [dict(row) for row in rows]
 
-    def processing_totals(self, since: datetime, until: datetime) -> dict[str, int]:
-        with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.text(
-                    "select outcome, sum(requests)::bigint as batches from otlp_outcome_minutes "
-                    "where minute >= :since and minute < :until and outcome = any(:processing) group by outcome"
-                ),
-                {"since": since, "until": until, "processing": list(PROCESSING_OUTCOMES)},
-            ).mappings()
-            return {row["outcome"]: int(row["batches"]) for row in rows}
-
     def outcome_series(self, since: datetime, until: datetime, step_seconds: int) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(

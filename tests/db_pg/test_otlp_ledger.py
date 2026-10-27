@@ -115,8 +115,11 @@ def test_every_answer_is_counted_and_the_report_agrees(env, telemetry_token, mon
 
 
 def test_a_stored_batch_counts_as_one_request_and_a_failed_one_as_missing_events(env, telemetry_token, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
     from app import switches
     from app.worker import otlp_inbox_drain
+    from src.repositories import otlp_inbox_repo
     from src.session_telemetry import inbox
 
     client, admin_token, engine = env
@@ -144,6 +147,13 @@ def test_a_stored_batch_counts_as_one_request_and_a_failed_one_as_missing_events
     assert report["headroom"]["requests_per_minute"]["peak"] <= 2
     assert report["verdict"]["state"] == "missing_events"
     assert [(e["code"], e["count"]) for e in report["verdict"]["evidence"]] == [("processing_undecodable", 1)]
+
+    assert otlp_inbox_repo().expire_failed(datetime.now(UTC) + timedelta(days=1)) == 1
+    report = client.get("/api/admin/telemetry/health?window=1h", headers=admin).json()
+    assert report["verdict"]["state"] == "ok"
+    assert [e["code"] for e in report["verdict"]["evidence"]] == []
+    assert _rows(engine)[("logs", "processing_undecodable")] == 1
+
 
 def test_a_failed_flush_keeps_the_counts_and_never_reaches_the_request(env, telemetry_token, monkeypatch):
     from src import repositories
