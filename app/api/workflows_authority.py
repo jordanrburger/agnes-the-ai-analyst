@@ -6,7 +6,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
-from app.api.workflows import require_workflows_enabled
+from app.api.workflows import people_info, require_workflows_enabled
 from app.artifacts.access import effective_level, human_id
 from app.auth.dependencies import get_current_user, require_person_credential
 from src.audit_helpers import log_safe
@@ -80,12 +80,37 @@ class WorkflowConsentBody(BaseModel):
     )
     expires_at: datetime | None = None
     succession_allowed: bool = False
+    disclosure_digest: str | None = Field(
+        default=None,
+        max_length=100,
+        description=(
+            "Only for connection 'agnes-mail' (sending email in your name): the digest of the data sources "
+            "that can reach the email, shown to you as the acknowledgement; the consent is refused when it "
+            "is not the current one."
+        ),
+    )
+    contract_fingerprint: str | None = Field(
+        default=None,
+        max_length=100,
+        description="Only for connection 'agnes-mail': the fingerprint of the email action you reviewed.",
+    )
+    definition_version: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Only for connection 'agnes-mail': the workflow version you reviewed. With resources (the exact "
+            "recipients), the digest and the fingerprint it must equal what that version sends, or the "
+            "consent is refused."
+        ),
+    )
 
 
 class WorkflowConsentOut(BaseModel):
     id: str
     artifact_id: str
     person_user_id: str
+    person_name: str | None = None
+    person_email: str | None = None
     connection_ref: str
     scope: dict[str, Any]
     succession_allowed: bool
@@ -108,6 +133,8 @@ class WorkflowDeputyBody(BaseModel):
 class WorkflowDeputyOut(BaseModel):
     artifact_id: str
     deputy_user_id: str
+    deputy_name: str | None = None
+    deputy_email: str | None = None
     granted_by: str | None = None
     granted_at: datetime
     ends_at: datetime
@@ -315,11 +342,30 @@ def _fail(user: Any, artifact_id: str, exc: E.WorkflowError) -> HTTPException:
 
 @router.get("/{artifact_id}/consents", response_model=WorkflowConsentListOut)
 def list_consents(artifact_id: str, user: Any = Depends(get_current_user)) -> dict:
-    """Who lends which connection to the workflow, and what each consent allows (owner and deputies)."""
-    operator = _operator(user, artifact_id, "view")
-    if operator.acting_as_deputy and not _can_read(user, artifact_id):
+    """Who lends which connection to the workflow, and what each consent allows (owner and deputies). Anyone else who can open the workflow sees only the consents they gave themselves."""
+    try:
+        operator = _operator(user, artifact_id, "view")
+    except HTTPException as exc:
+        if exc.status_code != 403:
+            raise
+        operator = None
+    if operator is not None and operator.acting_as_deputy and not _can_read(user, artifact_id):
         raise HTTPException(status_code=404, detail={"error": "not_found"})
-    return {"data": consent_rules.list_consents(artifact_id)}
+    rows = consent_rules.list_consents(artifact_id)
+    if operator is None:
+        me = human_id(user)
+        rows = [row for row in rows if row["person_user_id"] == me]
+    people = people_info([row["person_user_id"] for row in rows])
+    return {
+        "data": [
+            {
+                **row,
+                "person_name": (people.get(row["person_user_id"]) or {}).get("name"),
+                "person_email": (people.get(row["person_user_id"]) or {}).get("email"),
+            }
+            for row in rows
+        ]
+    }
 
 
 @router.post("/{artifact_id}/consents", status_code=201, response_model=WorkflowConsentOut)
@@ -336,6 +382,9 @@ def grant_consent(artifact_id: str, body: WorkflowConsentBody, user: Any = Depen
             outputs=body.outputs,
             expires_at=body.expires_at,
             succession_allowed=body.succession_allowed,
+            disclosure_digest=body.disclosure_digest,
+            contract_fingerprint=body.contract_fingerprint,
+            definition_version=body.definition_version,
         )
     except E.WorkflowError as exc:
         raise _fail(user, artifact_id, exc) from exc
@@ -376,7 +425,19 @@ def revoke_consent(artifact_id: str, consent_id: str, user: Any = Depends(requir
 def list_deputies(artifact_id: str, user: Any = Depends(get_current_user)) -> dict:
     """The active deputies and everything they did (owner and deputies)."""
     _operator(user, artifact_id, "view")
-    return operators.list_deputies(user_id=human_id(user), artifact_id=artifact_id)
+    found = operators.list_deputies(user_id=human_id(user), artifact_id=artifact_id)
+    people = people_info([row["deputy_user_id"] for row in found["deputies"]])
+    return {
+        **found,
+        "deputies": [
+            {
+                **row,
+                "deputy_name": (people.get(row["deputy_user_id"]) or {}).get("name"),
+                "deputy_email": (people.get(row["deputy_user_id"]) or {}).get("email"),
+            }
+            for row in found["deputies"]
+        ],
+    }
 
 
 @router.put("/{artifact_id}/deputies/{deputy_user_id}", response_model=WorkflowDeputyOut)

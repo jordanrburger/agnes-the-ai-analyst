@@ -71,6 +71,14 @@ class ApprovalClosed(WorkflowError):
     code = "approval_closed"
 
 
+class TaskClosed(WorkflowError):
+    code = "task_closed"
+
+
+class InvalidAnswer(WorkflowError):
+    code = "invalid_answer"
+
+
 class ConsentExists(WorkflowError):
     code = "consent_exists"
 
@@ -85,3 +93,6 @@ class SeedNotAllowed(WorkflowError):
 
 class AuthorityRevoked(WorkflowError):
     code = "authority_revoked"
+
+
+SWITCH_OFF_ERROR = "workflows are switched off"

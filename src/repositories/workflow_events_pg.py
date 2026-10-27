@@ -6,8 +6,12 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.workflows.errors import WorkflowError
+from src.workflows.fence import Fence, assert_fence
 
 CURSOR_KINDS = ("text", "number", "timestamp")
+EVENT_LOCK_CLASS = 0x5746454B
+RESERVED_SOURCE_PREFIX = "agnes:"
+ARTIFACT_WRITE_SOURCE = "agnes:artifact.update"
 
 _NEWER = {
     "number": "CAST(EXCLUDED.cursor_value AS numeric) > CAST(workflow_cursors.cursor_value AS numeric)",
@@ -24,9 +28,21 @@ class WorkflowEventsPgRepository:
     def engine(self) -> Engine:
         return self._engine
 
-    def observe(self, *, artifact_id: str, source: str, event_key: str, revision: str, run_id: str | None) -> str:
+    def observe(
+        self,
+        *,
+        artifact_id: str,
+        source: str,
+        event_key: str,
+        revision: str,
+        run_id: str | None,
+        fence: Fence | None = None,
+    ) -> str:
+        if source.startswith(RESERVED_SOURCE_PREFIX):
+            raise WorkflowError(f"event sources starting with {RESERVED_SOURCE_PREFIX!r} are reserved")
         params = {"a": artifact_id, "s": source, "k": event_key, "rev": revision, "run": run_id}
         with self._engine.begin() as conn:
+            assert_fence(conn, fence)
             inserted = conn.execute(
                 sa.text(
                     "INSERT INTO workflow_event_keys (artifact_id, source, event_key, revision, first_run_id, "
@@ -60,6 +76,45 @@ class WorkflowEventsPgRepository:
         if added is None:
             return "unchanged"
         return "new" if first else "revised"
+
+    @staticmethod
+    def _lock_event(conn: Any, artifact_id: str, source: str, key: str) -> None:
+        conn.execute(
+            sa.text("SELECT pg_advisory_xact_lock(:class_id, hashtext(CAST(:key AS TEXT)))"),
+            {"class_id": EVENT_LOCK_CLASS, "key": f"{artifact_id}|{source}|{key}"},
+        )
+
+    def record_artifact_write_in(
+        self, conn: Any, *, workflow_artifact_id: str, invocation_id: str, version_number: int, run_id: str | None
+    ) -> None:
+        self._lock_event(conn, workflow_artifact_id, ARTIFACT_WRITE_SOURCE, invocation_id)
+        conn.execute(
+            sa.text(
+                "INSERT INTO workflow_event_revisions (artifact_id, source, event_key, revision, first_run_id, "
+                "notified_at) SELECT CAST(:a AS VARCHAR), CAST(:s AS VARCHAR), CAST(:k AS VARCHAR), CAST(:rev AS VARCHAR), "
+                "CAST(:run AS VARCHAR), CURRENT_TIMESTAMP WHERE NOT EXISTS (SELECT 1 FROM "
+                "workflow_event_revisions WHERE artifact_id = :a AND source = :s AND event_key = :k) "
+                "ON CONFLICT DO NOTHING"
+            ),
+            {
+                "a": workflow_artifact_id,
+                "s": ARTIFACT_WRITE_SOURCE,
+                "k": invocation_id,
+                "rev": str(int(version_number)),
+                "run": run_id,
+            },
+        )
+
+    def artifact_write(self, workflow_artifact_id: str, invocation_id: str) -> int | None:
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                sa.text(
+                    "SELECT revision FROM workflow_event_revisions WHERE artifact_id = :a AND source = :s "
+                    "AND event_key = :k ORDER BY first_seen_at LIMIT 1"
+                ),
+                {"a": workflow_artifact_id, "s": ARTIFACT_WRITE_SOURCE, "k": invocation_id},
+            ).scalar()
+        return int(value) if isinstance(value, str) and value.isascii() and value.isdigit() else None
 
     def claim_notification(self, *, artifact_id: str, source: str, event_key: str, revision: str) -> bool:
         with self._engine.begin() as conn:

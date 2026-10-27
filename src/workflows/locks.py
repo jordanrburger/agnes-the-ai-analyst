@@ -66,3 +66,33 @@ def share_chain_workflows(conn: Any, run_ids: list[str]) -> None:
         ),
         {"ids": run_ids},
     ).all()
+
+
+def chain_gates(conn: Any, run_ids: list[str]) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        sa.text(
+            "SELECT r.id, r.state AS run_state, r.mode, r.authority_epoch AS run_epoch, "
+            "r.cancel_requested_at, w.authority_epoch AS current_epoch, w.paused_at, "
+            "a.state AS activation_state, a.authority_epoch AS activation_epoch "
+            "FROM workflow_runs r JOIN workflows w ON w.artifact_id = r.artifact_id "
+            "JOIN workflow_activations a ON a.id = r.activation_id "
+            "WHERE r.id = ANY(CAST(:ids AS VARCHAR[]))"
+        ),
+        {"ids": run_ids},
+    ).mappings()
+    return [dict(r) for r in rows]
+
+
+def chain_problem(gates: list[dict[str, Any]]) -> str | None:
+    if any(g["cancel_requested_at"] is not None or g["run_state"] == "cancelled" for g in gates):
+        return "cancel"
+    if any(g["paused_at"] is not None for g in gates):
+        return "paused"
+    if any(
+        g["current_epoch"] != g["run_epoch"]
+        or g["activation_epoch"] != g["run_epoch"]
+        or g["activation_state"] != "active"
+        for g in gates
+    ):
+        return "authority"
+    return None

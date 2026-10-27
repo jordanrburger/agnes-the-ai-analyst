@@ -206,8 +206,9 @@ def test_the_snapshot_carries_is_admin(seeded_app):
     assert analyst["is_admin"] is False
 
 
+
+
 def test_the_zero_data_override_keeps_is_admin(seeded_app, monkeypatch):
-    import json
     from types import SimpleNamespace
 
     import app.auth.dependencies as deps
@@ -219,15 +220,13 @@ def test_the_zero_data_override_keeps_is_admin(seeded_app, monkeypatch):
     _register("t_override", "override_orders")
 
     resp = seeded_app["client"].get(
-        "/chat?preview=empty", headers={"Authorization": f"Bearer {seeded_app['admin_token']}"}
+        "/api/chat/landing?preview=empty", headers={"Authorization": f"Bearer {seeded_app['admin_token']}"}
     )
 
     assert resp.status_code == 200
-    blob = resp.text.split('<script id="chat-capabilities-data" type="application/json">', 1)[1]
-    caps = json.loads(blob.split("</script>", 1)[0])
+    caps = resp.json()["chat_capabilities"]
     assert caps["is_admin"] is True
     assert caps["tables_total"] == 0
-    assert caps["tables_by_source"] == {}
 
 
 @pytest.mark.parametrize(

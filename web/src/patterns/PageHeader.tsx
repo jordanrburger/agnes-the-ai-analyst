@@ -5,7 +5,7 @@ import { KindTile, type KindTileProps } from './KindTile'
 import { hueFor, monogram, monogramInk } from './LogoOrMonogram'
 import { useLogoPlate } from './logoPlate'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
-import { usePaneHost } from './PaneHost'
+import { usePaneHost, usePaneTitleTag } from './PaneHost'
 import { SignInStatus } from './SignInStatus'
 import { StatusMark } from './StatusMark'
 import { type SignInState, type StatusTone } from './statusWords'
@@ -128,6 +128,7 @@ export function PageHeader({
   menuLabel,
 }: PageHeaderProps) {
   const host = usePaneHost()
+  const TitleTag = usePaneTitleTag()
   const slotted = secondaryAction || primaryAction || (menu && menu.length > 0)
   const actionNodes =
     actions || slotted ? (
@@ -156,7 +157,7 @@ export function PageHeader({
       </>
     ) : null
   const heading = (
-    <h1 className="page-header__title">
+    <TitleTag className="page-header__title">
       {title}
       {count !== undefined && count !== null && (
         <>
@@ -164,7 +165,7 @@ export function PageHeader({
           <span className="page-header__count">{count}</span>
         </>
       )}
-    </h1>
+    </TitleTag>
   )
   const text = (
     <>

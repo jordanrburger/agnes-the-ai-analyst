@@ -31,6 +31,7 @@ PAUSE_REASONS: tuple[str, ...] = (
     "failure_threshold",
     "owner_request",
 )
+WATCH_OUTCOMES: tuple[str, ...] = ("failed", "blocked", "outcome_unknown")
 ACTIVATION_STATES: tuple[str, ...] = ("active", "superseded", "retired")
 RUN_STATES: tuple[str, ...] = (
     "queued",
@@ -75,6 +76,7 @@ RECEIPT_STATES: tuple[str, ...] = (
 )
 APPROVAL_POLICIES: tuple[str, ...] = ("agent", "person")
 APPROVAL_STATES: tuple[str, ...] = ("pending", "approved", "denied", "expired", "cancelled", "consumed")
+HUMAN_TASK_STATES: tuple[str, ...] = ("open", "answered", "expired", "cancelled")
 RESERVATION_KINDS: tuple[str, ...] = ("model_call", "approver", "child", "step")
 RESERVATION_STATES: tuple[str, ...] = ("reserved", "settled", "unknown", "released")
 RETRY_CLASSES: tuple[str, ...] = ("safe", "keyed", "once")
@@ -94,6 +96,7 @@ class Workflow(Base):
     paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     paused_reason: Mapped[str | None] = mapped_column(String, nullable=True)
     schema_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    failure_streak_reset_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -109,6 +112,7 @@ class Workflow(Base):
         ),
         CheckConstraint("(paused_at IS NULL) = (paused_reason IS NULL)", name="ck_workflows_paused_pair"),
         Index("ix_workflows_owner", "owner_user_id"),
+        Index("ix_workflows_recent", text("updated_at DESC"), text("artifact_id DESC")),
     )
 
 
@@ -514,6 +518,40 @@ class WorkflowApproval(Base):
     )
 
 
+class WorkflowHumanTask(Base):
+    __tablename__ = "workflow_human_tasks"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    root_run_id: Mapped[str] = mapped_column(String, ForeignKey("workflow_runs.id", ondelete="CASCADE"), nullable=False)
+    run_id: Mapped[str] = mapped_column(String, ForeignKey("workflow_runs.id", ondelete="CASCADE"), nullable=False)
+    step_run_id: Mapped[str] = mapped_column(
+        String, ForeignKey("workflow_step_runs.id", ondelete="CASCADE"), nullable=False
+    )
+    step_name: Mapped[str] = mapped_column(String, nullable=False)
+    assignee_user_id: Mapped[str] = mapped_column(String, nullable=False)
+    authority_epoch: Mapped[int] = mapped_column(Integer, nullable=False)
+    task: Mapped[str] = mapped_column(Text, nullable=False)
+    output_schema: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    schema_digest: Mapped[str] = mapped_column(String, nullable=False)
+    state: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'open'"))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    answer: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    answered_by_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        CheckConstraint(_in("state", HUMAN_TASK_STATES), name="ck_workflow_human_tasks_state"),
+        CheckConstraint("(state = 'answered') = (answered_at IS NOT NULL)", name="ck_workflow_human_tasks_answered"),
+        UniqueConstraint("step_run_id", name="uq_workflow_human_tasks_step"),
+        Index("ix_workflow_human_tasks_assignee", "assignee_user_id", "state"),
+        Index("ix_workflow_human_tasks_root", "root_run_id", "state"),
+        Index("ix_workflow_human_tasks_expiry", "expires_at", postgresql_where=text("state = 'open'")),
+    )
+
+
 class WorkflowBudgetReservation(Base):
     __tablename__ = "workflow_budget_reservations"
 
@@ -529,6 +567,7 @@ class WorkflowBudgetReservation(Base):
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
     settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         CheckConstraint(_in("kind", RESERVATION_KINDS), name="ck_workflow_budget_kind"),
@@ -590,3 +629,30 @@ class WorkflowCursor(Base):
     )
 
     __table_args__ = (CheckConstraint("kind IN ('text', 'number', 'timestamp')", name="ck_workflow_cursors_kind"),)
+
+
+class WorkflowWatchItem(Base):
+    __tablename__ = "workflow_watch_items"
+
+    run_id: Mapped[str] = mapped_column(String, ForeignKey("workflow_runs.id", ondelete="CASCADE"), primary_key=True)
+    artifact_id: Mapped[str] = mapped_column(
+        String, ForeignKey("workflows.artifact_id", ondelete="CASCADE"), nullable=False
+    )
+    outcome: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    handled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    batch_key: Mapped[str | None] = mapped_column(String, nullable=True)
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    seen_error: Mapped[str] = mapped_column(String, nullable=False, server_default="")
+    generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+
+    __table_args__ = (
+        CheckConstraint(_in("outcome", WATCH_OUTCOMES), name="ck_workflow_watch_items_outcome"),
+        Index("ix_workflow_watch_items_artifact", "artifact_id"),
+        Index("ix_workflow_watch_items_open", "created_at", postgresql_where=text("handled_at IS NULL")),
+    )

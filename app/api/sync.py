@@ -1594,7 +1594,10 @@ class _KeboolaMaterializedChangeCheck:
             if identity is None:
                 return
             write_extraction_fingerprints(
-                self._extract_dir, [row], connection_identity=identity, extracted_at=started_at
+                self._extract_dir,
+                [row],
+                connection_identity=identity,
+                extracted_at=started_at,
             )
             self._status = None  # re-read lazily on the next check
         except Exception:

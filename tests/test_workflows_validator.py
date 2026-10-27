@@ -333,3 +333,161 @@ def test_a_loop_variable_is_lexical_so_a_later_step_may_reuse_its_name():
     raw["do"].append({"again": {"for": loop}})
     raw["do"].append({"entry": {"by": "$assess.output.comment_ids"}})
     assert validate_definition(raw).valid
+
+
+def test_every_shipped_example_validates_without_warnings():
+    from src.marketplace import _BUILTIN_CONTENT_DIR
+
+    examples = sorted(
+        (_BUILTIN_CONTENT_DIR / "plugins" / "workflow-designer" / "skills" / "workflow-designer" / "examples").glob(
+            "*.yaml"
+        )
+    )
+    assert examples
+    for path in examples:
+        result = validate_definition(parse_definition_text(path.read_text(encoding="utf-8")))
+        assert result.valid, (path.name, [i.public() for i in result.errors])
+        assert result.warnings == [], (path.name, [i.public() for i in result.warnings])
+
+
+def test_a_bare_manual_trigger_is_accepted_and_normalized():
+    raw = _base()
+    raw["trigger"] = "manual"
+    result = validate_definition(raw)
+    assert result.valid, [i.public() for i in result.errors]
+    assert result.normalized["trigger"] == {"manual": True}
+
+
+def test_the_published_schema_admits_the_bare_manual_trigger():
+    from jsonschema import Draft202012Validator
+
+    from src.workflows.dsl import workflow_json_schema
+
+    validator = Draft202012Validator(workflow_json_schema())
+    raw = _base()
+    raw["trigger"] = "manual"
+    assert list(validator.iter_errors(raw)) == []
+    raw["trigger"] = "weekly"
+    assert list(validator.iter_errors(raw)) != []
+
+
+def test_a_connection_binding_a_call_step_needs_is_not_reported_unused():
+    raw = _base()
+    raw["bindings"]["linear"] = {"connection": "x"}
+    result = validate_definition(raw)
+    assert "binding_unused" not in [w.code for w in result.warnings]
+
+
+def test_the_shipped_linear_watch_example_validates_and_dedupes_before_the_agent():
+    from src.marketplace import _BUILTIN_CONTENT_DIR
+
+    example = _BUILTIN_CONTENT_DIR / "plugins" / "workflow-designer" / "skills" / "workflow-designer" / "examples"
+    raw = parse_definition_text((example / "linear-watch.yaml").read_text(encoding="utf-8"))
+    result = validate_definition(raw)
+    assert result.valid, [i.public() for i in result.errors]
+    assert result.warnings == []
+    names = [next(iter(step)) for step in raw["do"]]
+    assert names.index("fresh") < names.index("assess")
+
+
+def _mail_definition(*, approval, to=None, cc=None) -> dict:
+    step = {
+        "action": "email.send",
+        "input": {"to": to if to is not None else ["$bindings.partner"], "subject": "Hello", "body": "Hi there"},
+        "approval": approval,
+    }
+    if cc is not None:
+        step["input"]["cc"] = cc
+    return {
+        "workflow": "partner-note",
+        "version": 1,
+        "owner": "owner@example.com",
+        "goal": "Send one note to a partner",
+        "trigger": {"schedule": "every 3h"},
+        "bindings": {
+            "sender_person": {"person": "ann@example.com"},
+            "partner": {"email": "p@example.com"},
+            "other": {"email": "o@example.com"},
+        },
+        "do": [{"note": step}],
+    }
+
+
+@pytest.fixture
+def email_on(monkeypatch):
+    monkeypatch.setattr("app.switches.switch_value", lambda name: name == "workflow_email_send")
+
+
+def test_email_send_is_unknown_while_its_switch_is_off():
+    raw = _mail_definition(approval="person($bindings.sender_person)")
+    assert "unknown_action" in _codes(raw)
+
+
+def test_email_send_validates_with_the_sender_person_approving(email_on):
+    raw = _mail_definition(approval=["agent($bindings.sender_person)", "person($bindings.sender_person)"])
+    assert "approval_person_required" not in _codes(raw)
+    raw = _mail_definition(approval="person($bindings.sender_person)", cc=["$bindings.other"])
+    assert _codes(raw) == []
+
+
+@pytest.mark.parametrize(
+    ("approval", "to", "code"),
+    [
+        ("none", None, "approval_person_required"),
+        ("person($bindings.partner)", None, "invalid_approval"),
+        ("person($bindings.sender_person)", ["a@x.com"] * 6, "recipient_count"),
+        ("person($bindings.sender_person)", [], "recipient_count"),
+        ("person($bindings.sender_person)", ["$step.output.mail"], "destination_from_data"),
+    ],
+)
+def test_email_send_refuses(email_on, approval, to, code):
+    assert code in _codes(_mail_definition(approval=approval, to=to))
+
+
+def test_email_send_needs_a_sender_person_binding(email_on):
+    raw = _mail_definition(approval="person($bindings.sender_person)")
+    del raw["bindings"]["sender_person"]
+    assert "sender_missing" in _codes(raw)
+
+
+def test_an_address_in_to_and_cc_is_refused(email_on):
+    raw = _mail_definition(approval="person($bindings.sender_person)", cc=["p@example.com"])
+    assert "recipient_duplicate" in _codes(raw)
+
+
+def _replies_definition(send_ref="$note.output"):
+    raw = _mail_definition(approval="person($bindings.sender_person)", to=["$bindings.partner", "$bindings.other"])
+    raw["do"].append({"replies": {"call": "email.find_replies", "input": {"send": send_ref}}})
+    return raw
+
+
+def test_find_replies_takes_the_output_of_an_email_send_step(email_on):
+    assert _codes(_replies_definition()) == []
+
+
+@pytest.mark.parametrize(
+    "send_ref",
+    ["$bindings.partner", "$note.output.message_id", "$missing.output", "plain text", "$run.id"],
+)
+def test_find_replies_refuses_anything_but_a_direct_send_reference(email_on, send_ref):
+    assert "send_reference_invalid" in _codes(_replies_definition(send_ref))
+
+
+def test_find_replies_refuses_a_step_that_is_not_an_email_send(email_on):
+    raw = _replies_definition("$reader.output")
+    raw["do"].insert(0, {"reader": {"agent": "writer-agent", "task": "x"}})
+    assert "send_reference_invalid" in _codes(raw)
+
+
+def test_find_replies_is_unknown_while_the_switch_is_off():
+    assert "unknown_action" in _codes(_replies_definition())
+
+
+def test_reply_sources_are_the_recipients_of_the_referenced_send(email_on):
+    from src.workflows.actions.disclosure import read_sources_of
+
+    sources = read_sources_of(_replies_definition())
+    assert sources == [
+        {"kind": "email_reply", "value": "p@example.com"},
+        {"kind": "email_reply", "value": "o@example.com"},
+    ]

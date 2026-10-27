@@ -2063,6 +2063,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Pages that explain what Agnes can do and what is new, reached from the Help menu. Off by default.",
         "control": "toggle",
     },
+    "features.workflow_email_send": {
+        "label": "Workflow email",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets a workflow send an email from the instance's mail relay in a named person's name, after that "
+        "person approves the exact text. Needs agentic workflows and a configured mail relay. Off by default.",
+    },
     "features.agent_workflows": {
         "label": "Agentic workflows",
         "area": "server",
@@ -2070,6 +2078,22 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets people write, validate and list workflows: processes in a declarative language stored as "
         "Artifacts. Needs Artifacts. Off by default.",
+    },
+    "features.workflow_data_reads": {
+        "label": "Data for workflow agents",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets workflows read a fixed query over catalog tables and search a collection, and hand the "
+        "result to an agent step. Needs agentic workflows. Off by default.",
+    },
+    "features.workflow_jira_actions": {
+        "label": "Workflow Jira action",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets workflows create Jira issues through the Atlassian connection, in a project and issue type "
+        "fixed by the workflow. Needs agentic workflows. Off by default.",
     },
     "features.desktop_app_download": {
         "label": "macOS app download",
@@ -2176,6 +2200,24 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Shows the Discuss in Agnes menu item on a data app's detail page, "
         "opening a chat seeded with that app. Off by default.",
+    },
+    "features.review_status_column": {
+        "label": "Review list worked out for each reviewer",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The Review list shows one Status per proposal, the next step for the person viewing, and lists "
+        "what they can decide now first. Off by default: separate Check and Next step columns, newest first.",
+        "control": "toggle",
+    },
+    "features.admin_queue_skips_linked_reports": {
+        "label": "Leave reports sent to the support tracker out of Needs you",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "A report that reached the support tracker is handled there, so it no longer waits in the "
+        "admins' Needs you or the Admin count. Clearing its tracker link brings it back. Off by default.",
+        "control": "toggle",
     },
     "features.issue_reply_follow_up": {
         "label": "Open a follow-up ticket on a reply to a closed report",
@@ -2417,6 +2459,24 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lists people who uploaded sessions but sent no session telemetry within the quiet window on "
         "the Telemetry page, and shows each person when their telemetry last arrived.",
+        "control": "toggle",
+    },
+    "features.telemetry_health": {
+        "label": "Show session telemetry health",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Adds the Telemetry health page: whether the receiver refused requests, how close it is to "
+        "its limit, how far the reports are behind and who is covered. The receiver counts either way.",
+        "control": "toggle",
+    },
+    "features.session_projection_incremental": {
+        "label": "Project long telemetry sessions incrementally",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Builds the usage rows of a live Claude Code or Codex session from its last few minutes instead "
+        "of the whole session on every batch, with the same result. Each projection job names the path it took.",
         "control": "toggle",
     },
     "features.directory": {
@@ -2841,6 +2901,33 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 28,
     },
+    "features.memory_curator_tools": {
+        "label": "Curator review tools",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Curators get an Inbox item per domain they curate, Improvement in the main navigation, their "
+        "domains' open questions read-only, and can co-sign proposals that name two domains. Off by default.",
+        "control": "toggle",
+    },
+    "features.improvement_five_tabs": {
+        "label": "Show Improvement in five tabs",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Conflicts becomes a view of Review, and Loop health and Impact become one Health & impact "
+        "page. Off by default: the seven tabs.",
+        "control": "toggle",
+    },
+    "features.improvement_review_counts": {
+        "label": "Review filters and counts cover every proposal",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The Review page filters and counts every proposal on the server, not only the loaded page, and "
+        "the Review tab, Overview, Inbox and Improvement badge show the same waiting number.",
+        "control": "toggle",
+    },
     "memory.rules_budget_tokens": {
         "label": "Memory budget per conversation",
         "area": "knowledge",
@@ -3249,8 +3336,19 @@ FIELDS: dict[str, _Field] = {
             "anthropic": ["Anthropic", "Claude models, direct"],
             "vertex": ["Google Cloud (Vertex AI)", "Claude through your Google Cloud account"],
             "openai_compat": ["Other compatible service", "A gateway that speaks the OpenAI format"],
+            "google": ["Google Gemini", "Gemini models with the AI key"],
+            "openai": ["OpenAI", "GPT models with the AI key"],
         },
         "essential": 4,
+    },
+    "features.inprocess_llm_runtime_enabled": {
+        "label": "Run AI calls on any provider",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Runs the server's own AI calls and the personal agent on one runtime inside Agnes, and adds Google "
+        "Gemini and OpenAI as AI companies. Chat is unchanged. Off by default.",
+        "control": "toggle",
     },
     "ai.model": {
         "label": "AI model",
@@ -4304,6 +4402,38 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "How long a stop may spend closing the run's sandbox before it is retried later.",
     },
+    "workflows.approval_ttl_hours": {
+        "label": "Workflow approvals stay open for",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "How long a workflow approval waits for an answer before it expires. An expired approval never approves.",
+    },
+    "workflows.email_reply_address_template": {
+        "label": "Workflow email reply address",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "Where replies to workflow emails arrive, with {token} where the per-email token goes, such as "
+        "agnes-replies+{token}@example.com. Empty means replies are not collected.",
+    },
+    "workflows.email_trusted_authserv_id": {
+        "label": "Trusted mail server id for replies",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "The server id in Authentication-Results that vouches for a reply's sender domain. A reply is "
+        "accepted only with a DMARC pass from this server.",
+    },
+    "workflows.approver_budget_usd": {
+        "label": "Most one approver check may cost",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "unit": "US dollars",
+        "help": "The ceiling for one approver-agent check of a workflow action. A longer action is denied unchecked.",
+    },
     "agent_runtime.file_link_ttl_s": {
         "label": "Agent file links work for",
         "area": "ai",
@@ -4358,6 +4488,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Keep one piece of knowledge in one proposal: combine a caveat into the open proposal on the same "
         "task, and let reviewers merge two waiting proposals of one domain.",
+        "control": "toggle",
+    },
+    "features.memory_decision_effects": {
+        "label": "Show what memory decisions do",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The approve dialog shows who an item will reach and what it retires, edited text is approved "
+        "as Approve without checks, and retired items say who retired them and why. Off by default.",
         "control": "toggle",
     },
     "corporate_memory_v2.check_daily_budget_usd": {

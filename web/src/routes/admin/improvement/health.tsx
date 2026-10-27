@@ -4,13 +4,14 @@ import { useMemo, useState } from 'react'
 import { FactStrip, IndexPage, IndexSection, SectionTabs, ViewTabs } from '../../../patterns'
 import { improvementApi } from '../../../features/improvement/api'
 import { CheckBudgetNote } from '../../../features/improvement/check-budget'
+import { healthFacts } from '../../../features/improvement/health-facts'
+import { HelpingSections } from '../../../features/improvement/HelpingSections'
 import {
   captureCounts,
   COST_COLUMNS,
   COUNT_COLUMNS,
   counts,
   JUDGEMENT_COLUMNS,
-  money,
   signalCounts,
   slice,
   STAGE_COLUMNS,
@@ -21,19 +22,29 @@ import {
 } from '../../../features/improvement/loop-columns'
 import { EmbeddingsNote } from '../../../features/improvement/EmbeddingsNote'
 import {
+  fiveTabsOn,
   HEALTH_PATH,
   improvementTabs,
   REVIEW_GUIDE_MENU,
+  RUNNING_ANCHOR,
 } from '../../../features/improvement/paths'
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 
-const DEFAULT_DAYS = 7
+const HEALTH_DAYS = 7
+const MERGED_DAYS = 14
 
 const SUBTITLE =
   'Whether the improvement loop is running and what it costs. Numbers cover the last 7, 14 or 30 days unless they say otherwise.'
 
+const MERGED_SUBTITLE =
+  'Is it running: the jobs, signals and cost of the improvement loop. Is it helping: proposals approved, checks passed, items delivered, and how conversations that used an item went. Numbers cover the last 7, 14 or 30 days unless they say otherwise.'
+
+function termSearch(raw: Record<string, unknown>): { q?: string } {
+  return typeof raw.q === 'string' && raw.q !== '' ? { q: raw.q } : {}
+}
+
 export const Route = createFileRoute('/admin/improvement/health')({
-  validateSearch: (raw: Record<string, unknown>) => windowSearch(raw),
+  validateSearch: (raw: Record<string, unknown>) => ({ ...windowSearch(raw), ...termSearch(raw) }),
   component: HealthRoute,
 })
 
@@ -41,77 +52,55 @@ function HealthRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
-  const days = Route.useSearch().days ?? DEFAULT_DAYS
+  const search = Route.useSearch()
+  const merged = fiveTabsOn(bootstrap)
+  const defaultDays = merged ? MERGED_DAYS : HEALTH_DAYS
+  const days = search.days ?? defaultDays
   const [unbackedSearch, setUnbackedSearch] = useState('')
   const pipeline = useQuery({
     queryKey: ['improvement', 'pipeline', days],
     queryFn: () => client.pipeline(days),
   })
+  const impact = useQuery({
+    queryKey: ['improvement', 'impact', days],
+    queryFn: () => client.impact(days),
+    enabled: merged,
+  })
   const data = pipeline.data
-  const signalsTotal = data
-    ? Object.values(data.signals.by_kind).reduce((sum, n) => sum + n, 0)
-    : undefined
   const failed = pipeline.error ? 'Failed to load: ' + pipeline.error.message : undefined
+  const impactFailed = impact.error ? 'Failed to load: ' + impact.error.message : undefined
+  const setTerm = (next: string) =>
+    void navigate({
+      resetScroll: false,
+      search: (prev) => ({ ...prev, q: next === '' ? undefined : next }),
+      replace: true,
+    })
 
   return (
     <IndexPage
       header={{
         title: 'Improvement',
-        subtitle: <UnclampedSubtitle text={SUBTITLE} />,
+        subtitle: <UnclampedSubtitle text={merged ? MERGED_SUBTITLE : SUBTITLE} />,
         menu: REVIEW_GUIDE_MENU,
       }}
       tabs={<SectionTabs items={improvementTabs(bootstrap, HEALTH_PATH)} />}
       views={
         <ViewTabs
-          views={windowTabs(HEALTH_PATH, DEFAULT_DAYS)}
+          views={windowTabs(HEALTH_PATH, defaultDays, { q: search.q })}
           activeId={String(days)}
           onSelect={(id) =>
             void navigate({
               resetScroll: false,
-              search: { days: Number(id) === DEFAULT_DAYS ? undefined : Number(id) },
+              search: (prev) => ({
+                ...prev,
+                days: Number(id) === defaultDays ? undefined : Number(id),
+              }),
             })
           }
         />
       }
       intro={
-        data ? (
-          <FactStrip
-            label="Loop health"
-            facts={[
-              {
-                label: `Signals stored, last ${days} days`,
-                value: signalsTotal ?? 0,
-                hint: `Memory signals stored in the last ${days} days from every source, including notes imported from Keboola Kai.`,
-              },
-              {
-                label: `Stored from conversations, last ${days} days`,
-                value: `${data.captures.stored} of ${data.captures.refs}`,
-                hint: 'Of the knowledge references found in conversations, how many were stored. The breakdown is under Memory signals from conversations.',
-              },
-              {
-                label: 'Proposals made, still open',
-                value: data.proposals_open,
-                hint: `Memory proposals created in the last ${days} days that nobody has decided yet.`,
-              },
-              {
-                label: 'Proposals with unbacked evidence',
-                value: data.unbacked_evidence.count,
-                hint: 'Open proposals whose conversation evidence no stored signal backs. Review them before switching approval to automatic.',
-              },
-              {
-                label: 'Memory checks today',
-                value: `${money(data.check_spent_today_usd)} of ${money(data.check_budget_usd)}`,
-              },
-              {
-                label: 'Memory search',
-                value: data.embeddings.available ? 'By meaning' : 'Keywords only',
-                hint: data.embeddings.available
-                  ? 'The embeddings add-on is installed, so memory search matches meaning, not just words.'
-                  : 'Embeddings are unavailable (the add-on is missing or its model failed to load), so memory search matches words only.',
-              },
-            ]}
-          />
-        ) : null
+        data && !merged ? <FactStrip label="Loop health" facts={healthFacts(data, days)} /> : null
       }
       notice={
         data ? (
@@ -123,6 +112,19 @@ function HealthRoute() {
       }
       sections={
         <>
+          {merged ? (
+            <IndexSection
+              title="Is it running"
+              anchorId={RUNNING_ANCHOR}
+              meta={`last ${days} days`}
+              query={slice(pipeline, (d) => [d])}
+              body={{
+                results: ([d]) =>
+                  d ? <FactStrip label="Is it running" facts={healthFacts(d, days)} /> : null,
+                messages: { loading: 'Loading loop health', empty: 'No loop health yet.', failed },
+              }}
+            />
+          ) : null}
           <IndexSection
             title="Jobs"
             meta={`last ${days} days`}
@@ -242,6 +244,16 @@ function HealthRoute() {
               },
             }}
           />
+          {merged ? (
+            <HelpingSections
+              impact={impact}
+              failed={impactFailed}
+              fixShown={data ? !data.embeddings.available : false}
+              days={days}
+              term={search.q ?? ''}
+              onTermChange={setTerm}
+            />
+          ) : null}
         </>
       }
     />

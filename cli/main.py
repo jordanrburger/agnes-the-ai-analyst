@@ -101,6 +101,7 @@ from cli.commands.admin import admin_app
 from cli.commands.agent import agent_app
 from cli.commands.artifact import artifact_app
 from cli.commands.workflow import workflow_app
+from cli.commands import workflow_runs as _workflow_runs  # noqa: F401
 from cli.commands import workflow_authority as _workflow_authority  # noqa: F401
 from cli.commands.attachment import attachment_app
 from cli.commands.auth import auth_app
@@ -564,9 +565,11 @@ app.add_typer(auth_app, name="auth", rich_help_panel=_PANEL_GETTING_STARTED)
 # implementation, two names, exactly like self-upgrade / self-update above
 # (spec §5.5: the desktop's bootstrap identity read is top-level, not nested
 # under `auth`).
+from cli.commands.auth import super_admins as _super_admins
 from cli.commands.auth import whoami as _whoami
 
 app.command("whoami", rich_help_panel=_PANEL_GETTING_STARTED)(_whoami)
+app.command("super-admins", rich_help_panel=_PANEL_GETTING_STARTED)(_super_admins)
 app.add_typer(status_app, name="status", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(notifications_app, name="notifications", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(push_devices_app, name="push-devices", rich_help_panel=_PANEL_GETTING_STARTED)

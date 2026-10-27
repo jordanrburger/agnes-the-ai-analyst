@@ -25,6 +25,7 @@ MIN_SCHEDULE_MINUTES = 15
 
 NAME_PATTERN = r"^[a-z][a-z0-9_]{0,31}$"
 WORKFLOW_NAME_PATTERN = r"^[a-z0-9][a-z0-9-]{0,62}$"
+JIRA_PROJECT_PATTERN = r"^[A-Za-z0-9-]{1,64}/[A-Z][A-Z0-9_]{1,19}/[A-Za-z0-9][A-Za-z0-9 _.()-]{0,59}$"
 DIGEST_PATTERN = r"^sha256:[0-9a-f]{64}$"
 
 BINDING_KINDS = (
@@ -33,13 +34,15 @@ BINDING_KINDS = (
     "slack_channel",
     "linear_project",
     "linear_issue",
+    "jira_project",
     "email",
     "phone",
     "artifact",
+    "collection",
     "connection",
 )
 
-RUN_VARIABLES = ("previous_success", "id", "trigger_kind", "started_at")
+RUN_VARIABLES = ("previous_success", "id", "trigger_kind", "started_at", "input")
 
 STEP_KIND_KEYS = ("agent", "call", "action", "human", "workflow", "by")
 CONTROL_KEYS = ("switch", "fork", "for", "do")
@@ -168,7 +171,7 @@ def workflow_json_schema() -> dict[str, Any]:
             },
             "approval": {"type": ["string", "array"], "items": {"type": "string"}, "maxItems": 3},
             "scope": {"enum": ["workflow"]},
-            "source": _string(100),
+            "source": {**_string(100), "pattern": "^(?!agnes:)"},
             "digest": {"type": "string", "pattern": DIGEST_PATTERN},
         }
     )
@@ -194,14 +197,19 @@ def workflow_json_schema() -> dict[str, Any]:
             "goal": _string(500),
             "description": _string(2000),
             "trigger": {
-                "type": "object",
-                "minProperties": 1,
-                "maxProperties": 1,
-                "propertyNames": {"enum": ["manual", "schedule"]},
-                "properties": {
-                    "manual": {"type": ["boolean", "object"]},
-                    "schedule": _string(100),
-                },
+                "oneOf": [
+                    {"const": "manual"},
+                    {
+                        "type": "object",
+                        "minProperties": 1,
+                        "maxProperties": 1,
+                        "propertyNames": {"enum": ["manual", "schedule"]},
+                        "properties": {
+                            "manual": {"type": ["boolean", "object"]},
+                            "schedule": _string(100),
+                        },
+                    },
+                ]
             },
             "bindings": {
                 "type": "object",
@@ -233,6 +241,11 @@ def workflow_json_schema() -> dict[str, Any]:
                     "tokens": {"type": "integer", "minimum": 1},
                     "minutes": {"type": "integer", "minimum": 1},
                 },
+            },
+            "watch": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {"max_failures": {"type": "integer", "minimum": 1, "maximum": 20}},
             },
             "do": step_list,
             "tests": {

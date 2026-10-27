@@ -4,6 +4,7 @@ import json
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import typer
 
@@ -161,7 +162,7 @@ def workflow_import_bpmn(
 
 @workflow_app.command("list", rich_help_panel="Read")
 def workflow_list(
-    limit: int = typer.Option(100, "--limit", min=1, max=200, help="At most this many."),
+    limit: int = typer.Option(100, "--limit", min=1, max=10000, help="At most this many."),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """List the workflows you can open."""
@@ -179,6 +180,8 @@ def workflow_list(
         paused = f", paused ({row['paused_reason']})" if row.get("paused_reason") else ""
         active = f"active v{row['active_version']}" if row.get("active_version") else "not activated"
         typer.echo(f"[{row['artifact_id']}] {row.get('title')}  latest v{row.get('latest_version')}, {active}{paused}")
+    if body.get("truncated"):
+        typer.echo(f"The list may be incomplete (newest {limit} shown); raise --limit or look a workflow up by id.")
 
 
 @workflow_app.command("show", rich_help_panel="Read")
@@ -261,3 +264,65 @@ def workflow_update(
         return
     typer.echo(f"Saved v{body['version_number']} of {body['artifact_id']} ({body['digest']})")
     _issues("warning", body["warnings"])
+
+
+@workflow_app.command("tasks", rich_help_panel="Run and own")
+def workflow_tasks(
+    as_json: bool = typer.Option(False, "--json"),
+    limit: int = typer.Option(100, "--limit"),
+    workflow: str | None = typer.Option(
+        None, "--workflow", callback=_resolve, help="Only this workflow's tasks: its id, share id, or link."
+    ),
+):
+    """List the workflow steps waiting for your answer.
+
+    Answering is done in the web app, never here.
+    """
+    query = f"limit={limit}" + (f"&artifact_id={quote(workflow, safe='')}" if workflow else "")
+    resp = api_get(f"/api/workflow-tasks?{query}")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    items = body["data"]
+    if not items:
+        typer.echo("No workflow steps are waiting for your answer.")
+        return
+    for item in items:
+        typer.echo(
+            f"{item['id']}  step {item['step']}  workflow {item.get('artifact_id') or '-'}  expires {item['expires_at']}"
+        )
+    typer.echo("Answering needs you in the web app; the command line only lists.")
+
+
+@workflow_app.command("approvals", rich_help_panel="Run and own")
+def workflow_approvals(
+    as_json: bool = typer.Option(False, "--json"),
+    limit: int = typer.Option(100, "--limit"),
+    workflow: str | None = typer.Option(
+        None, "--workflow", callback=_resolve, help="Only this workflow's approvals: its id, share id, or link."
+    ),
+):
+    """List the workflow actions waiting for your approval.
+
+    Approving or rejecting is done in the web app, never here.
+    """
+    query = f"limit={limit}" + (f"&artifact_id={quote(workflow, safe='')}" if workflow else "")
+    resp = api_get(f"/api/workflow-approvals?{query}")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    items = body["data"]
+    if not items:
+        typer.echo("No workflow actions are waiting for you.")
+        return
+    for item in items:
+        typer.echo(
+            f"{item['id']}  {item.get('contract') or '-'}  step {item.get('step') or '-'}  expires {item['expires_at']}"
+        )
+    typer.echo("Approving or rejecting needs a person in the web app; the command line only lists.")

@@ -688,6 +688,35 @@ the mode with `agnes agent create … --graph-mode none` or
 (`graph_mode`); `agnes agent show <slug>` prints the current mode. A mode of
 `none` needs a Postgres-backed instance.
 
+## Running an agent without a sandbox
+
+Every run of an agent normally starts a sandbox with a shell, files, skills
+and plugins. An agent that only needs to look things up and act
+through {{ brand }}'s own tools (query data, search documents, read and
+comment on artifacts, call a connected system) can skip it. Choose where its
+unattended runs execute under **Runtime** in the builder's **Execution** section:
+
+| Runtime | What its runs get |
+|---|---|
+| Sandbox (shell and files), the default | A sandbox per run, with a shell, files, skills and plugins. |
+| Tools only (no sandbox) | No sandbox: the run starts at once inside {{ brand }} and can use only the tools the agent can reach. There is no shell, no files, no skills or plugins, and no web search. |
+
+Tools only applies to the runs nobody watches: the agent API, schedules,
+triggers and a hand-off from another agent. Chatting with the agent, on the
+web or in Slack, always uses a sandbox. A run on tools only reaches exactly
+the data and tools it would reach in a sandbox, a tool that asks for approval
+still needs one of its unattended approvals, and its runs, transcript, budget
+and costs show up in the same places. Your daily spend cap, message rate and
+the number of runs you may have going at once apply as they do in a chat. The
+agent's model must be a Claude model. A run that needs a spending mandate
+always uses a sandbox.
+
+The choice is offered only where your admin has turned on the in-process LLM
+runtime. If it is turned off later, an agent set to tools only runs in a
+sandbox again until it is turned back on. The same setting is
+`agnes agent update <slug> --runtime tools` (or `--runtime sandbox`), and
+`runtime` in the agent API; `agnes agent show <slug>` prints it.
+
 ## For technical users: CLI and API
 
 These commands use the {{ brand }} CLI (see

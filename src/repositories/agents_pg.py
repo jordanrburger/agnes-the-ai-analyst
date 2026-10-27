@@ -31,6 +31,7 @@ _UPDATABLE = frozenset(
         "memory_mode",
         "memory_write_mode",
         "graph_mode",
+        "runtime",
         # v110 paper-theme agent-builder superset (knowledge/plugins/surfaces
         # are JSON text the caller encodes).
         "role",
@@ -71,6 +72,7 @@ class AgentsPgRepository:
         memory_write_mode: str = "propose",
         is_default: bool = False,
         graph_mode: str = "all",
+        runtime: str = "sandbox",
         # v110 paper-theme agent-builder superset. knowledge/plugins/surfaces
         # are opaque JSON text the caller encodes; None falls back to the
         # column DEFAULT.
@@ -91,13 +93,13 @@ class AgentsPgRepository:
                     INSERT INTO agents
                       (id, owner_user_id, name, slug, description, system_prompt, model,
                        token_budget_monthly, plugins_mode, connections_mode, tables_mode,
-                       memory_mode, memory_write_mode, is_default, graph_mode,
+                       memory_mode, memory_write_mode, is_default, graph_mode, runtime,
                        role, tone, greeting, knowledge, plugins, surfaces, status,
                        created_at, updated_at)
                     VALUES
                       (:id, :owner_user_id, :name, :slug, :description, :system_prompt, :model,
                        :token_budget_monthly, :plugins_mode, :connections_mode, :tables_mode,
-                       :memory_mode, :memory_write_mode, :is_default, :graph_mode,
+                       :memory_mode, :memory_write_mode, :is_default, :graph_mode, :runtime,
                        COALESCE(:role, ''), COALESCE(:tone, 'concise'), COALESCE(:greeting, ''),
                        COALESCE(:knowledge, '[]'), COALESCE(:plugins, '[]'), COALESCE(:surfaces, '{}'),
                        COALESCE(:status, 'draft'), :created_at, :updated_at)
@@ -119,6 +121,7 @@ class AgentsPgRepository:
                     "memory_write_mode": memory_write_mode,
                     "is_default": is_default,
                     "graph_mode": graph_mode,
+                    "runtime": runtime,
                     "role": role,
                     "tone": tone,
                     "greeting": greeting,

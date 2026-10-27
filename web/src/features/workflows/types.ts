@@ -1,0 +1,91 @@
+import type { components } from '../../api/schema'
+
+export type WorkflowListItem = components['schemas']['WorkflowListItem']
+export type WorkflowShow = components['schemas']['WorkflowShow']
+export type WorkflowVersion = components['schemas']['WorkflowVersionOut']
+export type WorkflowReadiness = components['schemas']['WorkflowReadinessOut']
+export type WorkflowCheck = components['schemas']['WorkflowCheckOut']
+export type WorkflowActivation = components['schemas']['WorkflowActivationOut']
+export type WorkflowConsent = components['schemas']['WorkflowConsentOut']
+export type WorkflowDeputy = components['schemas']['WorkflowDeputyOut']
+export type WorkflowDeputies = components['schemas']['WorkflowDeputiesOut']
+export type WorkflowPause = components['schemas']['WorkflowPauseOut']
+export type WorkflowHandover = components['schemas']['WorkflowHandoverOut']
+
+export type WorkflowRun = components['schemas']['RunOut']
+export type WorkflowRunDetail = components['schemas']['RunDetailOut']
+export type WorkflowRunCancel = components['schemas']['CancelOut']
+
+export interface RunStep {
+  id: string
+  run_id: string
+  step_path: string
+  branch: string
+  iteration: number
+  state: string
+  attempts: number
+  max_attempts: number
+  decision: Record<string, unknown> | null
+  output: unknown
+  started_at: string | null
+  finished_at: string | null
+}
+
+export interface RunAttempt {
+  id: string
+  attempt_no: number
+  state: string
+  error: string | null
+}
+
+export interface RunReceipt {
+  id: string
+  state: string
+  provider_ref: string | null
+}
+
+export interface RunInvocation {
+  id: string
+  run_id: string
+  step_run_id: string | null
+  contract_name: string
+  effect: string
+  state: string
+  attempts: RunAttempt[]
+  receipts: RunReceipt[]
+  can_reconcile?: boolean
+}
+
+export interface RunPaths {
+  mode: string
+  exercised: string[]
+  not_exercised: string[]
+  simulated_writes: string[]
+  seeded: string[]
+  deduped: string[]
+}
+
+export type WorkflowReconcileOutcome = 'accepted' | 'not_sent'
+export type WorkflowReconcile = components['schemas']['ReconcileOut']
+
+export type WorkflowApproval = components['schemas']['ApprovalItem']
+export type WorkflowApprovalDecision =
+  components['schemas']['app__api__workflow_approvals__DecisionOut']
+
+export type WorkflowTask = components['schemas']['WorkflowTaskItem']
+export type WorkflowTaskAnswered = components['schemas']['WorkflowTaskAnswerOut']
+
+export type Definition = Record<string, unknown>
+
+export interface Disclosure {
+  pair_id: string
+  text: string
+}
+
+export interface Viewer {
+  id: string | null
+  email: string | null
+  isAdmin: boolean
+}
+
+export type WorkflowStateKind = 'draft' | 'active' | 'paused'

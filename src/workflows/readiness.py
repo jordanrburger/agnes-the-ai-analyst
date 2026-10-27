@@ -87,6 +87,17 @@ class ProbeResult:
 Prober = Callable[[dict[str, Any], str], Awaitable[ProbeResult]]
 
 
+def probe_failure_reason(exc: BaseException) -> str:
+    from src.mcp_source_health import diagnose, failure_leaf
+
+    diag = diagnose(exc)
+    if diag is not None:
+        status = f", HTTP {diag.http_status}" if diag.http_status else ""
+        return f"{diag.error_class}{status}"
+    leaf = failure_leaf(exc)
+    return type(leaf).__name__ if leaf is not None else "Error"
+
+
 async def default_prober(source: dict[str, Any], user_id: str) -> ProbeResult:
     from src.mcp_source_health import is_auth_failure
 
@@ -99,7 +110,7 @@ async def default_prober(source: dict[str, Any], user_id: str) -> ProbeResult:
     except Exception as exc:  # noqa: BLE001
         if is_auth_failure(exc):
             return ProbeResult("red", "rejected the credentials")
-        return ProbeResult("red", f"could not be reached ({type(exc).__name__})")
+        return ProbeResult("red", f"could not be reached ({probe_failure_reason(exc)})")
     return ProbeResult("ok")
 
 
@@ -241,15 +252,18 @@ def _evaluate(
     report.pins["contracts"] = contract_registry.fingerprints_for(contracts_used)
     borrowed = _borrowed_connections(definition)
     _binding_checks(run, definition, owner, borrowed)
+    _data_read_checks(run, report, definition, owner)
     agents = _agent_checks(run, report, definition, owner)
     _sandbox_checks(run, definition)
     connection_sources = _connection_checks(run, definition, owner)
     consent_pins = _consent_checks(run, report, definition, owner, connection_sources)
     report.pins["consents"] = consent_pins
+    _email_checks(run, report, definition, owner, validated, probe)
     report.pins["connections"] = {
         rights.norm_connection(name): source["id"] for (_who, name), source in connection_sources.items()
     }
     _mutation_checks(run, definition, owner)
+    _jira_checks(run, definition, owner, probe)
     _nested_checks(run, report, definition, owner, probe, prober, depth, visited | {run.artifact_id})
     _disclosure_checks(run, report, validated.disclosure, acknowledged, definition)
     report.pins["agents"] = {slug: data["agent_id"] for slug, data in agents.items()}
@@ -290,13 +304,28 @@ def _budget_check(run: _Run, definition: dict[str, Any]) -> None:
         run.ok("budget_cap", f"the run is capped at {cap} USD", path="budget")
 
 
-def _borrowed_connections(definition: dict[str, Any]) -> set[str]:
+def _borrowed_connections(definition: dict[str, Any]) -> set[tuple[str, str]]:
     from src.workflows.consents import required_consents
 
-    return {req.connection for req in required_consents(definition)}
+    out: set[tuple[str, str]] = set()
+    for req in required_consents(definition):
+        source = rights.find_connection(req.connection_ref or req.connection)
+        out.add((req.connection, str(source["id"]) if source is not None else ""))
+    return out
 
 
-def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed: set[str]) -> None:
+def _is_borrowed(name: str, ref: str, borrowed: set[tuple[str, str]]) -> bool:
+    wanted = rights.norm_connection(name)
+    source = rights.find_connection(ref)
+    sid = str(source["id"]) if source is not None else None
+    if any(p == wanted and (s == "" or s == sid) for p, s in borrowed):
+        return True
+    if wanted in rights.PROVIDER_CONNECTIONS:
+        return False
+    return any(p == rights.norm_connection(ref) for p, _s in borrowed)
+
+
+def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed: set[tuple[str, str]]) -> None:
     for name, entry in (definition.get("bindings") or {}).items():
         kind = next((k for k in entry if k != "owner"), None)
         value = str(entry.get(kind)) if kind else ""
@@ -313,7 +342,7 @@ def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed:
                 run.ok("binding_artifact", "the owner can change the artifact", path=path)
             else:
                 run.red("binding_artifact", result.message, path=path)
-        elif kind == "connection" and rights.norm_connection(value) in borrowed:
+        elif kind == "connection" and _is_borrowed(name, value, borrowed):
             run.ok("binding_connection", f"connection {value} is lent by a consenter", path=path)
         elif kind == "connection":
             result = rights.connection_rights(owner, value)
@@ -321,10 +350,63 @@ def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed:
                 run.ok("binding_connection", f"connection {value} is available to the owner", path=path)
             else:
                 run.red("binding_connection", result.message, path=path)
-        elif kind == "agent":
+        elif kind in ("agent", "collection"):
             continue
         else:
             run.ok("binding_resolves", f"{kind} {value} is fixed in the definition", path=path)
+
+
+def _data_read_checks(run: _Run, report: ReadinessReport, definition: dict[str, Any], owner: str) -> None:
+    from src.workflows import data_sources
+    from src.workflows.actions.errors import ActionRefused
+
+    if not data_sources.enabled():
+        return
+    tables: dict[str, list[str]] = {}
+    for name, contract_name, call_input in view.call_steps(definition):
+        if contract_name != data_sources.QUERY:
+            continue
+        where = f"do.{name}.input.sql"
+        sql = call_input.get("sql") if isinstance(call_input, dict) else None
+        problem = data_sources.static_sql_problem(sql)
+        if problem is not None:
+            run.red("data_sql_invalid", problem, path=where, subject=name)
+            continue
+        try:
+            found = data_sources.table_identities(str(sql))
+        except ActionRefused as exc:
+            run.red("data_tables_unresolved", exc.message, path=where, subject=name)
+            continue
+        except Exception:
+            logger.warning("workflow readiness: the tables of step %s could not be read", name, exc_info=True)
+            run.red("data_tables_unresolved", "the tables this query reads could not be looked up", path=where)
+            continue
+        denied = sorted(table for table in found if not data_sources.owner_can_read_table(owner, table))
+        if denied:
+            run.red(
+                "data_table_access",
+                f"the workflow's owner cannot read {', '.join(denied)}",
+                path=where,
+                subject=name,
+            )
+            continue
+        tables[name] = sorted(found.values())
+        run.ok(
+            "data_tables_pinned", f"{name} reads {len(found)} table(s), pinned by identity", path=where, subject=name
+        )
+    collections: dict[str, str] = {}
+    for binding, entry in (definition.get("bindings") or {}).items():
+        if not isinstance(entry, dict) or "collection" not in entry:
+            continue
+        collection = str(entry["collection"])
+        path = f"bindings.{binding}"
+        if data_sources.owner_can_read_collection(owner, collection):
+            collections[binding] = collection
+            run.ok("binding_collection", f"the owner can read collection {collection}", path=path)
+        else:
+            run.red("binding_collection", f"the owner cannot read collection {collection}", path=path)
+    report.pins["tables"] = tables
+    report.pins["collections"] = collections
 
 
 def _agent_owner(definition: dict[str, Any], step: view.AgentStep, owner: str) -> tuple[str | None, str | None]:
@@ -430,22 +512,20 @@ def _sandbox_checks(run: _Run, definition: dict[str, Any]) -> None:
 
 
 def _connection_checks(run: _Run, definition: dict[str, Any], owner: str) -> dict[tuple[str, str], dict[str, Any]]:
-    from src.workflows.consents import required_consents
-
-    borrowed = {req.connection.lower() for req in required_consents(definition)}
+    borrowed = _borrowed_connections(definition)
     sources: dict[tuple[str, str], dict[str, Any]] = {}
-    for connection in sorted(view.owner_connections(definition)):
-        if rights.norm_connection(connection) in borrowed:
-            run.ok("connection_borrowed", f"connection {connection} is lent by a consenter", subject=connection)
+    for key, ref in sorted(view.owner_connections(definition).items()):
+        if _is_borrowed(key, ref, borrowed):
+            run.ok("connection_borrowed", f"connection {key} is lent by a consenter", subject=key)
             continue
-        result = rights.connection_rights(owner, connection)
+        result = rights.connection_rights(owner, ref)
         if result.ok:
-            run.ok("connection_available", f"connection {connection} is available to the owner", subject=connection)
-            source = rights.find_connection(connection)
+            run.ok("connection_available", f"connection {ref} is available to the owner", subject=key)
+            source = rights.find_connection(ref)
             if source is not None:
-                sources[(owner, connection)] = source
+                sources[(owner, key)] = source
         else:
-            run.red(result.code, result.message, subject=connection)
+            run.red(result.code, result.message, subject=key)
     return sources
 
 
@@ -528,12 +608,12 @@ def _consent_checks(
                     subject=req.person_label,
                 )
                 continue
-        access = rights.connection_rights(req.person_user_id, req.connection)
+        access = rights.connection_rights(req.person_user_id, req.connection_ref or req.connection)
         if not access.ok:
             run.red(access.code, f"{req.person_label}: {access.message}", path=path, subject=req.person_label)
             continue
         run.ok("consent_given", f"{req.person_label} agreed to lend {req.connection}", path=path)
-        source = rights.find_connection(req.connection)
+        source = rights.find_connection(req.connection_ref or req.connection)
         if source is not None:
             sources[(req.person_user_id, req.connection)] = source
         pins.append(
@@ -559,13 +639,113 @@ def _consent_checks(
     return pins
 
 
+def _email_checks(
+    run: _Run,
+    report: ReadinessReport,
+    definition: dict[str, Any],
+    owner: str,
+    validated: Any,
+    probe: bool,
+) -> None:
+    from app.auth._common import smtp_configured
+    from app.switches import switch_value
+    from src.repositories import workflow_authority_repo
+    from src.workflows import sender_identity as si
+
+    used = view.used_contracts(definition) & {si.SEND_CONTRACT, si.REPLIES_CONTRACT}
+    if not used:
+        return
+    if not switch_value(contract_registry.EMAIL_SWITCH):
+        run.red("email_switched_off", "sending email from workflows is not turned on on this instance")
+        return
+    if si.SEND_CONTRACT in used:
+        if smtp_configured():
+            run.ok("mail_relay_configured", "the instance has a mail relay")
+        else:
+            run.red(
+                "mail_not_configured",
+                "the instance has no usable mail relay configured (host missing or SMTP_PORT malformed), so no email can be sent",
+            )
+        from app.auth._common import smtp_settings
+
+        if smtp_settings().insecure_login:
+            run.red("mail_insecure", "the mail relay needs a login but TLS is off; no email is sent without TLS")
+        from src.workflows import reply_mailbox as routing
+
+        problem = routing.routing_problem()
+        if problem:
+            run.red("replies_template_invalid", problem)
+        else:
+            run.ok("replies_template_set", "every email carries a reply address that the reply mailbox can search")
+    disclosure = getattr(validated, "disclosure", None) or {"acknowledgements_required": [], "blocked": []}
+    email = si.sender_email(definition)
+    user = rights.user_by_email(email) if email else None
+    if email is None or user is None:
+        run.red("sender_unknown", "the sender person is not a known account", subject=email)
+        return
+    if not rights.user_is_active(user["id"]):
+        run.red("sender_inactive", f"{email} is not an active account", subject=email)
+        return
+    req = si.requirement(definition, disclosure) if si.SEND_CONTRACT in used else None
+    if user["id"] == owner:
+        run.ok("sender_is_owner", "the email is sent in the owner's own name")
+    elif req is not None:
+        live = workflow_authority_repo().live_consents(run.artifact_id, run.now)
+        row = si.live_sender_row(live, req)
+        recipients = ", ".join(req.recipients)
+        if row is None:
+            run.red(
+                "sender_consent_missing",
+                f"{email} has not agreed to send to {recipients}; with the consent the sender confirms workflow "
+                f"version {report.version_number}, the email action {req.contract_fingerprint}, that replies are "
+                f"received and processed by Agnes at {req.reply_domain or 'no reply domain'} and the digest "
+                f"{req.disclosure_digest} of the data that can reach the email",
+                subject=email,
+            )
+        else:
+            run.ok("sender_consent_given", f"{email} agreed to send to {recipients}", subject=email)
+            report.pins["sender_identity"] = si.pin_for(req, row)
+    if si.REPLIES_CONTRACT in used:
+        _reply_mailbox_checks(run, probe)
+
+
+def _reply_mailbox_checks(run: _Run, probe: bool) -> None:
+    from src.workflows import reply_mailbox as rm
+
+    problem = rm.routing_problem()
+    if problem:
+        run.red("replies_template_invalid", problem)
+    else:
+        run.ok("replies_template_set", "replies are received at the configured reply address")
+    if not rm.trusted_authserv_id():
+        run.red(
+            "replies_authserv_missing",
+            "workflows.email_trusted_authserv_id is not set, so no reply can be accepted",
+        )
+    else:
+        run.ok("replies_authserv_set", "replies are accepted only with a DMARC pass from the trusted server")
+    secret = rm.load_secret()
+    if secret is None:
+        run.red("replies_mailbox_missing", "the reply mailbox credentials are not set")
+        return
+    if not probe:
+        run.ok("replies_mailbox_configured", "the reply mailbox credentials are set")
+        return
+    try:
+        rm.open_mailbox(secret).close()
+    except rm.MailboxError as exc:
+        run.red("replies_mailbox_unreachable", str(exc))
+    else:
+        run.ok("replies_mailbox_reachable", "the reply mailbox accepts the login and opens read-only")
+
+
 def _mutation_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
     from src.repositories import workflows_repo
     from src.workflows.consents import operation_matches, required_consents
 
     requirements = required_consents(definition)
     for provider, used in view.used_operations_by_provider(definition).items():
-        source = rights.find_connection(provider)
+        source = rights.find_connection(view.connection_ref(definition, provider))
         if source is None:
             continue
         for operation in sorted(used):
@@ -584,6 +764,83 @@ def _mutation_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
                 gap = rights.mutating_tool_gap(conn, source["id"], lender or owner, contract)
             if gap:
                 run.red("mutating_tool_not_granted", gap, subject=operation)
+
+
+def _jira_projects(definition: dict[str, Any]) -> dict[str, tuple[str, bool]]:
+    found: dict[str, tuple[str, bool]] = {}
+    for step, contract, call_input in view.call_steps(definition):
+        if contract != "jira.create_issue" or not isinstance(call_input, dict):
+            continue
+        value = view.resolve_value(definition, call_input.get("project"))
+        if not isinstance(value, str):
+            continue
+        description = call_input.get("description")
+        provided = description is not None and not (isinstance(description, str) and description.strip() == "")
+        first_step, all_provide = found.get(value, (step, True))
+        found[value] = (first_step, all_provide and provided)
+    return found
+
+
+def _jira_subject(definition: dict[str, Any], owner: str) -> str:
+    from src.workflows.consents import operation_matches, required_consents
+
+    for req in required_consents(definition):
+        if req.connection == "jira" and req.person_user_id and operation_matches(req.operations, "jira.create_issue"):
+            return req.person_user_id
+    return owner
+
+
+def _jira_checks(run: _Run, definition: dict[str, Any], owner: str, probe: bool) -> None:
+    from src.workflows.actions import jira
+
+    projects = _jira_projects(definition)
+    if not projects:
+        return
+    source = rights.find_connection(view.connection_ref(definition, "jira"))
+    subject = _jira_subject(definition, owner)
+    for project, (step, provides_description) in sorted(projects.items()):
+        try:
+            site, key, issue_type = jira.parse_project(project)
+        except ValueError as exc:
+            run.red("jira_project_invalid", str(exc), subject=step)
+            continue
+        if not probe or source is None:
+            continue
+        try:
+            fetched = jira.fetch_required_fields(source, subject, site, key, issue_type)
+        except Exception as exc:  # noqa: BLE001
+            run.unknown(
+                "jira_issue_type_unchecked",
+                f"could not read the fields of {issue_type} in {key} ({probe_failure_reason(exc)})",
+                subject=step,
+            )
+            continue
+        if fetched is None:
+            run.unknown(
+                "jira_issue_type_unchecked", f"the fields of {issue_type} in {key} were not understood", subject=step
+            )
+            continue
+        extra, needs_description = fetched
+        if extra:
+            run.red(
+                "jira_required_fields",
+                f"issue type {issue_type} in {key} also requires {', '.join(extra)}; pick an issue type that needs "
+                "only a summary and a description",
+                subject=step,
+            )
+        elif needs_description and not provides_description:
+            run.red(
+                "jira_description_required",
+                f"issue type {issue_type} in {key} requires a description; give the step a non-blank description",
+                subject=step,
+            )
+        else:
+            run.ok(
+                "jira_issue_type_simple",
+                f"{issue_type} in {key} needs only a summary and a description",
+                kind="probe",
+                subject=step,
+            )
 
 
 def _nested_checks(
@@ -748,7 +1005,7 @@ async def _run_probes(
             except TimeoutError:
                 return key, ProbeResult("unknown", f"did not answer within {int(PROBE_TIMEOUT_S)} seconds")
             except Exception as exc:  # noqa: BLE001
-                return key, ProbeResult("red", f"could not be checked ({type(exc).__name__})")
+                return key, ProbeResult("red", f"could not be checked ({probe_failure_reason(exc)})")
 
     tasks = [asyncio.ensure_future(one(key, source)) for key, source in live]
     done, pending = await asyncio.wait(tasks, timeout=PROBE_BUDGET_S)

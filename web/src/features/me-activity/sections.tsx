@@ -180,6 +180,7 @@ function RhythmChart({
       )
     return (
       <Chart
+        label={`Daily ${RHYTHM_LABELS[metric].toLowerCase()} in the last ${days} days`}
         kind="bar"
         data={strip.daily}
         xKey="label"
@@ -197,6 +198,7 @@ function RhythmChart({
   const data = strip.daily.map((day) => ({ label: day.label, tokens: byDay.get(day.day) ?? 0 }))
   return (
     <Chart
+      label={`Daily token usage in the last ${days} days`}
       kind="bar"
       data={data}
       xKey="label"
@@ -363,6 +365,7 @@ function personalSections(summary: ActivitySummary, ctx: ActivityContext): Detai
           />
           {strip.daily_available && strip.prompts.total > 0 ? (
             <Chart
+              label={`Daily prompts in the last ${days} days`}
               kind="bar"
               data={strip.daily}
               xKey="label"
@@ -662,6 +665,7 @@ function TokensRecord({ api, days }: { api: ApiClient; days: number }) {
       <TokenSummary api={api} days={days} />
       {tokens.data && tokens.data.daily.some((day) => day.total > 0) ? (
         <Chart
+          label={`Daily token usage in the last ${days} days`}
           kind="bar"
           data={tokens.data.daily}
           xKey="day"
@@ -968,6 +972,7 @@ function skillsSections(skills: ActivitySkills, days: number): DetailSection[] {
         ) : (
           <>
             <Chart
+              label={`Weekly skill contributions in the last ${days} days`}
               kind="bar"
               data={skills.weeks}
               xKey="label"

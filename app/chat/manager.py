@@ -1785,8 +1785,8 @@ class ChatManager:
         """
         return daily_token_totals(self._repo, user_email)
 
+    @staticmethod
     def _record_daily_tokens(
-        self,
         user_email: str,
         tokens_in: int | None,
         tokens_out: int | None,
@@ -1813,7 +1813,7 @@ class ChatManager:
         tout = tokens_out or 0
         if not tin and not tout:
             return
-        key_in, key_out = self._daily_token_keys(user_email)
+        key_in, key_out = ChatManager._daily_token_keys(user_email)
         try:
             if tin:
                 coordination().incr(key_in, amount=tin, ttl_s=_DAILY_TOKENS_TTL_SEC)
@@ -3136,8 +3136,10 @@ class ChatManager:
         # under the SAME per-user lock the resume path checks-and-reserves
         # under, or the two could still race each other the same way two
         # concurrent resumes used to (see _enforce_concurrency_cap_on_resume).
+        from app.chat.tool_runtime import running_session_ids
+
         async with self._get_cap_lock(user_email):
-            active_ids = self._cap_counted_ids(open_ids)
+            active_ids = self._cap_counted_ids(open_ids | running_session_ids(user_email))
             active = len(active_ids)
             # Resolved per create, not read off the boot config — an admin who
             # raises the cap in /admin/server-config must not have to restart the
@@ -3487,13 +3489,15 @@ class ChatManager:
         so it is included here while a local PAUSED one is not — both uses err
         toward safety for sessions we cannot see the state of.
         """
+        from app.chat.tool_runtime import running_session_ids
+
         live = dict(self._live)
         open_ids = {
             chat_id
             for chat_id, s in live.items()
             if s.state in (SessionState.NEW, SessionState.ACTIVE, SessionState.IDLE)
             and (s.user_email == user_email or user_email in getattr(s, "participant_emails", []))
-        }
+        } | running_session_ids(user_email)
         try:
             open_ids |= foreign_lease_session_ids(self._repo, user_email, skip_chat_ids=live)
         except Exception:
@@ -3523,6 +3527,9 @@ class ChatManager:
     def cap_counted_session_ids(self, user_email: str) -> set[str]:
         open_ids, _ = self._open_session_ids(user_email)
         return self._cap_counted_ids(open_ids)
+
+    def cap_lock(self, user_email: str) -> asyncio.Lock:
+        return self._get_cap_lock(user_email)
 
     def active_count_for_user(self, user_email: str) -> int:
         """Public wrapper over the private cap predicate so callers
@@ -4308,8 +4315,14 @@ class ChatManager:
     def _action_claude_md(self, session: ChatSession) -> str:
         from src.voice.instructions import resolve_agent_instructions
 
-        agent_row = self._load_agent_row(session.agent_id)
-        text = resolve_agent_instructions(agent_row).text.strip() if agent_row else ""
+        from src.workflows.agent_claims import claim_from_session
+
+        step_claim = claim_from_session(session)
+        if step_claim is not None:
+            text = (step_claim.instructions or "").strip()
+        else:
+            agent_row = self._load_agent_row(session.agent_id)
+            text = resolve_agent_instructions(agent_row).text.strip() if agent_row else ""
         if not text:
             return ACTION_MODE_CLAUDE_MD
         return f"{ACTION_MODE_CLAUDE_MD}\n# Agent instructions\n\n{text}\n"
@@ -6353,7 +6366,13 @@ class ChatManager:
         if agent_id:
             from app import agent_execution_policy as _exec_policy
 
-            exec_profile = await asyncio.to_thread(_exec_policy.load_effective_profile, agent_id)
+            from src.workflows.agent_claims import claim_from_session
+
+            step_claim = claim_from_session(session)
+            if step_claim is not None:
+                exec_profile = step_claim.profile
+            else:
+                exec_profile = await asyncio.to_thread(_exec_policy.load_effective_profile, agent_id)
             env.update(_exec_policy.runner_env_overrides(exec_profile))
             sandbox_template = (exec_profile or {}).get("sandbox_template")
             # Git broker (§D): tells the runner to route `https://github.com/`
@@ -7233,6 +7252,7 @@ class ChatManager:
                 self._open_tool_span(live, frame)
             elif ftype == "tool_result":
                 self._close_tool_span(live, frame)
+                await self._note_step_runner_refusal(live, frame)
                 self._audit_tool_call_finished(live, frame, arrived)
             if ftype in _STATUS_FRAME_TYPES:
                 # One publish point for the whole frame taxonomy, AFTER every
@@ -7279,6 +7299,18 @@ class ChatManager:
             )
             return
         live.pending_tool_audits[tool_use_id] = (arrived, _producer_stamp(frame), details)
+
+    async def _note_step_runner_refusal(self, live: LiveSession, frame: dict) -> None:
+        from src.agent_action_policy import is_workflow_step_session
+        from src.workflows.agent_claims import note_step_refusal
+
+        if not frame.get("is_error") or not is_workflow_step_session(live):
+            return
+        pending = live.pending_tool_audits.get(str(frame.get("tool_use_id") or ""))
+        tool = str(pending[2].get("tool") or "") if pending else ""
+        if tool.startswith("mcp__agnes__"):
+            return
+        await asyncio.to_thread(note_step_refusal, live.chat_id, "runner_confinement", tool or None)
 
     def _audit_tool_call_finished(self, live: LiveSession, frame: dict, arrived: float) -> None:
         """Write the paired ``chat.tool_call`` row for a ``tool_result``,
@@ -9459,19 +9491,33 @@ class ChatManager:
                 "message": f"Agent '{target_slug}' has exhausted its monthly token budget; continuing without it.",
             }
 
+        from app.chat import tool_runtime
+
+        in_process = await asyncio.to_thread(tool_runtime.in_process_agent, target["id"])
         try:
             # The child's depth is written on its row at creation, before it
             # is ever attached, so every later rebuild of it — this process
             # or another, after a restart or a takeover — reads it back.
-            child = await self.create_session(
-                user_email=caller_email,
-                surface=Surface.API,
-                agent_id=target["id"],
-                delegation_depth=live.delegation_depth + 1,
-                origin=await asyncio.to_thread(inherited_origin, chat_id),
-                delegated_from=chat_id,
-                private=child_private,
-            )
+            if in_process is not None:
+                child = await asyncio.to_thread(
+                    tool_runtime.open_session,
+                    user_email=caller_email,
+                    agent=in_process,
+                    origin=await asyncio.to_thread(inherited_origin, chat_id),
+                    delegation_depth=live.delegation_depth + 1,
+                    delegated_from=chat_id,
+                    private=child_private,
+                )
+            else:
+                child = await self.create_session(
+                    user_email=caller_email,
+                    surface=Surface.API,
+                    agent_id=target["id"],
+                    delegation_depth=live.delegation_depth + 1,
+                    origin=await asyncio.to_thread(inherited_origin, chat_id),
+                    delegated_from=chat_id,
+                    private=child_private,
+                )
         except ConcurrencyCapHit:
             return {
                 "status": "degraded",
@@ -9481,19 +9527,40 @@ class ChatManager:
                 "message": f"Agent '{target_slug}' could not be started right now (too many active sessions).",
             }
 
-        from app.chat.headless import HeadlessSink, _wait_for_sink
+        failure: dict | None = None
+        if in_process is not None:
+            try:
+                delegated = await tool_runtime.run_one_shot(
+                    user_email=caller_email,
+                    agent=in_process,
+                    prompt=message,
+                    timeout_s=_DELEGATION_TIMEOUT_S,
+                    session=child,
+                )
+            except ConcurrencyCapHit:
+                return {
+                    "status": "degraded",
+                    "reason": "concurrency_cap",
+                    "agent_slug": target_slug,
+                    "answer": None,
+                    "message": f"Agent '{target_slug}' could not be started right now (too many active sessions).",
+                }
+            answer, timed_out, failure = delegated["answer"], delegated["timed_out"], delegated["error"]
+        else:
+            from app.chat.headless import HeadlessSink, _wait_for_sink
 
-        sink = HeadlessSink()
-        await self.attach(child.id, sink, is_primary=True)
-        await self.send_user_message(child.id, message, sender_email=caller_email)
-        timed_out = await _wait_for_sink(
-            self,
-            child.id,
-            sink,
-            _DELEGATION_TIMEOUT_S,
-            agent_id=target["id"],
-            owner_user_id=caller_user_id,
-        )
+            sink = HeadlessSink()
+            await self.attach(child.id, sink, is_primary=True)
+            await self.send_user_message(child.id, message, sender_email=caller_email)
+            timed_out = await _wait_for_sink(
+                self,
+                child.id,
+                sink,
+                _DELEGATION_TIMEOUT_S,
+                agent_id=target["id"],
+                owner_user_id=caller_user_id,
+            )
+            answer = sink.answer
 
         try:
             await turn_record.fold_child(_executing_turn_id(live), child.id)
@@ -9506,7 +9573,6 @@ class ChatManager:
                 "child_session_id": child.id,
                 "message": f"Agent '{target_slug}' answered, but its sources could not be recorded; continuing without it.",
             }
-        answer = sink.answer
         if answer and not await asyncio.to_thread(session_audience.delegated_answer_may_return, chat_id, child.id):
             write_audit(
                 user_email=caller_email,
@@ -9545,6 +9611,15 @@ class ChatManager:
                 "answer": None,
                 "child_session_id": child.id,
                 "message": f"Agent '{target_slug}' did not answer in time.",
+            }
+        if failure is not None and not answer:
+            return {
+                "status": "degraded",
+                "reason": str(failure.get("kind") or "turn_failed"),
+                "agent_slug": target_slug,
+                "answer": None,
+                "child_session_id": child.id,
+                "message": f"Agent '{target_slug}' could not finish: {failure.get('message')}",
             }
         return {
             "status": "ok",
@@ -11787,6 +11862,9 @@ class ChatManager:
 # (deploy/caddy/Caddyfile.mtier; docs/DEPLOYMENT.md -> chat HA -> LB routing
 # rule) — this producer path is the graceful-degradation fallback for
 # webhooks that land on an api replica anyway, not the primary route.
+
+
+record_daily_tokens = ChatManager._record_daily_tokens
 
 
 def daily_token_totals(repo: ChatRepository, user_email: str) -> tuple[int, int]:

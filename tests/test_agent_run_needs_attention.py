@@ -204,3 +204,90 @@ class TestTheManagerCountsAnUnattendedDenialOnTheLiveSession:
             assert live.turn_unattended_denied_tool is None
 
         asyncio.run(_run())
+
+
+class TestARunnerRefusalInAWorkflowStepIsRecordedOnce:
+    async def _tool_round(self, manager, live, tool, is_error):
+        pump = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        live.handle.emit({"type": "tool_call", "tool": tool, "args": {}, "tool_use_id": "t1"})
+        live.handle.emit({"type": "tool_result", "tool_use_id": "t1", "is_error": is_error, "content": "x"})
+        await _wait_until(lambda: len(live.turn_buffer) >= 2)
+        await asyncio.sleep(0.05)
+        pump.cancel()
+        try:
+            await pump
+        except asyncio.CancelledError:
+            pass
+
+    def _run(self, manager, monkeypatch, tool, is_error, step=True):
+        from src.agent_action_policy import WORKFLOW_STEP_PROFILE
+
+        noted: list[tuple] = []
+        monkeypatch.setattr(
+            "src.workflows.agent_claims.note_step_refusal", lambda sid, code, tool=None: noted.append((code, tool))
+        )
+
+        async def go():
+            live = await _api_live(manager)
+            if step:
+                live.profile = WORKFLOW_STEP_PROFILE
+            await self._tool_round(manager, live, tool, is_error)
+            assert live.turn_unattended_denials == 0
+
+        asyncio.run(go())
+        return noted
+
+    def test_a_denied_non_agnes_tool_in_a_step_session_is_recorded(self, manager, monkeypatch):  # noqa: F811
+        assert self._run(manager, monkeypatch, "Bash", True) == [("runner_confinement", "Bash")]
+
+    def test_a_transient_error_of_an_agnes_tool_is_not_a_refusal(self, manager, monkeypatch):  # noqa: F811
+        assert self._run(manager, monkeypatch, "mcp__agnes__linear_issues", True) == []
+
+    def test_a_successful_result_is_not_a_refusal(self, manager, monkeypatch):  # noqa: F811
+        assert self._run(manager, monkeypatch, "Bash", False) == []
+
+    def test_an_ordinary_session_is_unaffected(self, manager, monkeypatch):  # noqa: F811
+        assert self._run(manager, monkeypatch, "Bash", True, step=False) == []
+
+    def test_the_refusal_is_recorded_before_the_turn_completes(self, manager, monkeypatch):  # noqa: F811
+        import threading
+
+        from src.agent_action_policy import WORKFLOW_STEP_PROFILE
+
+        noted: list[str] = []
+        seen_at_done: list[bool] = []
+
+        done_published = threading.Event()
+
+        def slow_note(sid, code, tool=None):
+            done_published.wait(0.3)
+            noted.append(code)
+
+        monkeypatch.setattr("src.workflows.agent_claims.note_step_refusal", slow_note)
+        original = manager._broadcast
+
+        async def spy(live, frame):
+            if frame.get("type") == "done":
+                seen_at_done.append(bool(noted))
+                done_published.set()
+            return await original(live, frame)
+
+        monkeypatch.setattr(manager, "_broadcast", spy)
+
+        async def go():
+            live = await _api_live(manager)
+            live.profile = WORKFLOW_STEP_PROFILE
+            pump = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+            live.handle.emit({"type": "tool_call", "tool": "Bash", "args": {}, "tool_use_id": "t1"})
+            live.handle.emit({"type": "tool_result", "tool_use_id": "t1", "is_error": True, "content": "x"})
+            live.handle.emit({"type": "done", "turn_id": live.turn_id})
+            await _wait_until(lambda: bool(seen_at_done))
+            pump.cancel()
+            try:
+                await pump
+            except asyncio.CancelledError:
+                pass
+
+        asyncio.run(go())
+        assert seen_at_done == [True]
+        assert noted == ["runner_confinement"]
