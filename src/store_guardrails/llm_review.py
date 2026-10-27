@@ -15,6 +15,7 @@ bounds wall-clock cost.
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,7 @@ from src.observability import llm_context
 from .prompts import (
     REVIEW_JSON_SCHEMA,
     SYSTEM_PROMPT,
+    _ranked_text_files,
     build_review_prompt,
 )
 
@@ -41,6 +43,42 @@ logger = logging.getLogger(__name__)
 # Haiku/Sonnet — output cost is negligible compared to the cost of a
 # truncated verdict pinning the submission in `review_error`.
 MAX_RESPONSE_TOKENS = 6000
+
+
+_PURPOSE_MAX_CHARS = 240
+
+
+def _tool_purpose(description: str) -> str:
+    first = " ".join((description or "").split("\n\n", 1)[0].split())
+    sentence = re.split(r"(?<=[.!?])\s", first, maxsplit=1)[0]
+    return sentence[:_PURPOSE_MAX_CHARS]
+
+
+def _named(tool_name: str, text: str) -> bool:
+    escaped = re.escape(tool_name)
+    if "_" in tool_name:
+        return re.search(rf"(?<![A-Za-z0-9_]){escaped}(?![A-Za-z0-9_])", text) is not None
+    return re.search(rf"`{escaped}`|(?<![A-Za-z0-9_]){escaped}\(", text) is not None
+
+
+def platform_tools_named(plugin_dir: Path) -> list[tuple[str, str]]:
+    try:
+        from app.api import mcp_http
+        from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+
+        text = "\n".join(body for _, body in _ranked_text_files(plugin_dir))
+        manager = mcp_http.mcp._tool_manager
+        named: list[tuple[str, str]] = []
+        for tool_name in FOUNDATION_TOOL_NAMES:
+            if not _named(tool_name, text):
+                continue
+            served = manager.get_tool(tool_name)
+            if served is not None:
+                named.append((tool_name, _tool_purpose(served.description or "")))
+        return named
+    except Exception:
+        logger.warning("LLM guardrail review: could not resolve Agnes platform tools", exc_info=True)
+        return []
 
 
 def review_bundle(
@@ -70,6 +108,7 @@ def review_bundle(
         name=name,
         version=version,
         description=description,
+        platform_tools=platform_tools_named(plugin_dir),
     )
 
     try:
