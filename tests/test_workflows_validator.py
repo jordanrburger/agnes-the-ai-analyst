@@ -333,3 +333,15 @@ def test_a_loop_variable_is_lexical_so_a_later_step_may_reuse_its_name():
     raw["do"].append({"again": {"for": loop}})
     raw["do"].append({"entry": {"by": "$assess.output.comment_ids"}})
     assert validate_definition(raw).valid
+
+
+def test_the_shipped_linear_watch_example_validates_and_dedupes_before_the_agent():
+    from src.marketplace import _BUILTIN_CONTENT_DIR
+
+    example = _BUILTIN_CONTENT_DIR / "plugins" / "workflow-designer" / "skills" / "workflow-designer" / "examples"
+    raw = parse_definition_text((example / "linear-watch.yaml").read_text(encoding="utf-8"))
+    result = validate_definition(raw)
+    assert result.valid, [i.public() for i in result.errors]
+    assert result.warnings == []
+    names = [next(iter(step)) for step in raw["do"]]
+    assert names.index("fresh") < names.index("assess")
