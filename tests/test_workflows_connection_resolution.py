@@ -8,7 +8,7 @@ import pytest
 from src.workflows import definition_view as view
 from src.workflows import rights
 from src.workflows.actions import common
-from src.workflows.dsl import parse_definition_text
+from src.workflows.canonical import parse_definition_text
 
 FIXTURE = Path(__file__).parent / "fixtures" / "workflows" / "linear_watch.yaml"
 
