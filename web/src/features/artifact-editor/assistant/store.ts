@@ -1747,6 +1747,7 @@ function create(): AssistantStore {
     askFromHistory: (index) => {
       const entry = log[index]
       if (!entry || entry.stored !== true) return null
+      if (entry.kind === 'slides' || entry.kind === 'summary') return null
       return (
         QUICK_ACTIONS.find((item) => item.value === entry.instruction)?.label ?? entry.instruction
       )

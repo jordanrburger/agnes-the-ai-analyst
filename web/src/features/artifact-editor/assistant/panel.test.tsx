@@ -380,4 +380,25 @@ describe('the assistant panel as a chat', () => {
     release({ generation: 1 })
     await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'Starting' })).toBeNull())
   })
+
+  it('offers no Ask again on a stored slides or summary turn', async () => {
+    const turn = (id: string, kind: string) => ({
+      turn_id: id,
+      kind,
+      asked: `ask ${id}`,
+      answered: `answer ${id}`,
+      proposal: `text ${id}`,
+      outcome: 'open',
+      created_at: '2026-10-27T10:00:00+00:00',
+    })
+    chatApi.assistChat.mockResolvedValueOnce({
+      generation: 1,
+      turns: [turn('a', 'slides'), turn('b', 'summary'), turn('c', 'insert')],
+    })
+    mount(open(), vi.fn())
+    const log = within(screen.getByRole('log'))
+    await log.findByText('text c')
+    expect(log.getAllByText(/Not applied/)).toHaveLength(3)
+    expect(log.getAllByRole('button', { name: 'Ask again' })).toHaveLength(1)
+  })
 })

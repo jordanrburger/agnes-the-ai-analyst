@@ -288,9 +288,11 @@ function Turn({
           <Note tone="neutral">
             Not applied. The proposal cannot be accepted after the editor was closed.
           </Note>
-          <Button type="button" variant="secondary" size="small" onClick={onAskAgain}>
-            Ask again
-          </Button>
+          {entry.kind !== 'slides' && entry.kind !== 'summary' && (
+            <Button type="button" variant="secondary" size="small" onClick={onAskAgain}>
+              Ask again
+            </Button>
+          )}
         </div>
       )}
       {entry.failure && <FailureNote failure={entry.failure} />}
