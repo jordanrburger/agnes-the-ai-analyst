@@ -17,9 +17,9 @@ A workflow is a kind of [Artifact](/artifacts). It has versions, sharing and
 comments like any other. Agents decide freely inside a step; the shape of the
 process and everything it may do outside {{ brand }} are written in it.
 
-This release lets you write, check, save and read workflows, and lets the owner
-check readiness and activate a version. Saving a version does not run or
-activate anything, and running comes in a later release.
+You write, check, save and read workflows, and the owner checks readiness,
+activates a version and runs it. Saving a version does not run or activate
+anything.
 
 ## Write one
 
@@ -67,6 +67,34 @@ The rules that matter most:
 - An agent step may only read. Writing goes through a `call` step.
 - Loops need a limit, and a workflow may contain at most three levels of other
   workflows, never itself.
+
+## Agent steps
+
+An agent step hands one piece of work to a named agent and takes back an answer
+in the shape the step declares (`output_schema`, for example
+`{ok: bool, summary: string}`). The answer is checked against that shape before
+the next step starts; a wrong answer counts as a failed attempt and the step's
+`retry` setting decides whether it is tried again.
+
+What an agent step may and may not do:
+
+- It can only read, and only through the tools the step lists. Each tool is a
+  read-only tool on a connection that was pinned when the workflow was activated
+  and that uses your own sign-in. A tool that can write is never available.
+- Where a tool looks (a Linear project, for example) is fixed by the step's
+  input, not chosen by the agent. If the agent has its own limits on a tool,
+  those still apply.
+- It has no shell, files, web, delegation or wallet tools, and cannot reach other
+  data than the listed tools.
+- It costs at most the step's budget. {{ brand }} sets that amount aside
+  before the agent starts and settles it when the agent has finished; if a run is
+  cancelled while the agent works, the settling follows once the agent has
+  stopped. In rare cases one answer already under way when the budget is reached
+  can finish and be charged at its real cost.
+- Its instructions are fixed at activation. If you edit the agent or the
+  artifact its instructions come from, the step is blocked with a notice to
+  activate the workflow again. Pausing or handing over the workflow, or
+  cancelling the run, stops the agent at its next call.
 
 ## Check, save, read
 
@@ -125,6 +153,8 @@ agnes workflow activate <workflow> --acknowledge <pair-id>
 ```
 
 `readiness` checks, without calling a model, that the agents, people, connections, consents and permissions the workflow depends on exist and may be used, and that its dollar cap is set. Anything that is not green blocks activation; a connection that did not answer in time shows as unknown. Where information from one place would be visible in a wider one (a Linear project posted to a Slack channel) the check lists the pair with an id; you acknowledge it when you activate, and the acknowledgement is tied to those exact places.
+
+A workflow reaches a connection such as Linear or Slack through a binding named after it, for example `linear: {connection: "your-linear-connection"}`. The value is the connection's id or its name. {{ brand }} tries the id first, then the exact name, and a name that differs only in capital letters works when exactly one connection matches. The readiness check and the running workflow pick the connection the same way.
 
 Only the owner activates, using their own session or token. Nothing runs without it, and every new version is activated again.
 

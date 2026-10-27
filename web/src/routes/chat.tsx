@@ -10,6 +10,7 @@ const KEYS: readonly (keyof ChatSearch)[] = [
   'session',
   'agent',
   'artifact',
+  'data_app',
   'ask',
   'v',
   'comment',
@@ -87,6 +88,7 @@ function ChatRoute() {
       admin={user.is_admin}
       userMemory={bootstrap.user_memory}
       mediaUpload={bootstrap.chat_media_upload}
+      pinToHome={bootstrap.chat_pin_to_home === true}
       voice={bootstrap.voice}
       onCreated={(id) => void navigate({ search: { session: id, ...paneAgent }, replace: true })}
       onOpen={(id) => void navigate({ search: { session: id, ...paneAgent } })}

@@ -87,6 +87,7 @@ from app.web.router import (
     _artifacts_enabled,
     _artifacts_nav_enabled,
     _build_context,
+    _chat_pin_to_home_enabled,
     _company_decisions_available,
     _data_apps_nav_enabled,
     _detail_back,
@@ -1563,6 +1564,8 @@ def build_bootstrap(
         bootstrap["user_memory"] = _chat_user_memory(user)
     if route.guard == "chat":
         bootstrap["chat_media_upload"] = _chat_media_upload()
+        if uid is not None and _chat_pin_to_home_enabled() and not _is_view_as(user):
+            bootstrap["chat_pin_to_home"] = True
         bootstrap["voice"] = _voice_page_state() if _voice_enabled() else {"available": False, "ready": False}
     if get_news_enabled():
         bootstrap["news"] = True
@@ -1617,6 +1620,12 @@ def _chat_user_memory(user: dict) -> dict[str, Any]:
     from src.source_access.principal import is_view_as
 
     return composer_state(str(user["id"]), user.get("email"), viewing_as=is_view_as(user))
+
+
+def _is_view_as(user: dict) -> bool:
+    from src.source_access.principal import is_view_as
+
+    return is_view_as(user)
 
 
 def _chat_media_upload() -> dict[str, str]:

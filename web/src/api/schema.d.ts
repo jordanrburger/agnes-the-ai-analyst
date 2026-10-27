@@ -13455,8 +13455,9 @@ export interface paths {
          *
          *     ``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a
          *     Commenter/Editor role or instance-wide visibility, not owned), ``all``
-         *     (both — the default), ``instance`` (every artifact; admins only, ``403``
-         *     otherwise). ``q`` searches title, owner name/email, the caller's own
+         *     (both — the default), ``instance`` (every artifact; admins only, or super
+         *     admins while super admin mode is on: ``403 super_admin_required`` for a
+         *     Content admin, ``403 admin_required`` for anyone else). ``q`` searches title, owner name/email, the caller's own
          *     tags, the head version's summary and keywords and the text of the head
          *     document, ranked by relevance unless ``sort`` says otherwise (each row
          *     then carries ``search_snippet``); ``tag`` filters to one
@@ -23177,6 +23178,32 @@ export interface paths {
          *     index — see ``src/db.py::_v94_to_v95`` for why).
          */
         get: operations["get_tokens_api_me_stats_tokens_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/super-admins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Super Admins
+         * @description Who the super admins are, so a person refused with ``super_admin_required`` knows whom to ask.
+         *
+         *     Each super admin's name and email and nothing else: the addresses listed in
+         *     ``access.super_admins`` and the active members of the Super Admin group.
+         *     ``mode`` is ``off`` with an empty list while super admin mode is off. Open
+         *     to any signed-in person with their own session or personal access token;
+         *     an agent, a service account or a chat or MCP credential gets ``403``.
+         */
+        get: operations["get_super_admins_api_me_super_admins_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -62710,9 +62737,9 @@ export interface components {
         SessionSubject: {
             /**
              * Kind
-             * @constant
+             * @enum {string}
              */
-            kind: "artifact";
+            kind: "artifact" | "data_app";
             /** Suggested Questions */
             suggested_questions?: string[];
             /** Title */
@@ -65098,6 +65125,23 @@ export interface components {
             suggestion_token?: string | null;
             /** Summary */
             summary?: string | null;
+        };
+        /** SuperAdminContact */
+        SuperAdminContact: {
+            /** Email */
+            email: string;
+            /** Name */
+            name?: string | null;
+        };
+        /** SuperAdminContactsResponse */
+        SuperAdminContactsResponse: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "on" | "off";
+            /** Super Admins */
+            super_admins: components["schemas"]["SuperAdminContact"][];
         };
         /** SuperAdminResponse */
         SuperAdminResponse: {
@@ -117362,6 +117406,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SelfTokensResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_super_admins_api_me_super_admins_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuperAdminContactsResponse"];
                 };
             };
             /** @description Not authenticated */

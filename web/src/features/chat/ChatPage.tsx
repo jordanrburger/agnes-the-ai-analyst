@@ -49,11 +49,20 @@ import { useSessionFiles } from './useSessionFiles'
 import { FILE_PREVIEW } from '../../islands/deck-preview/events'
 import { ArtifactsStrip } from './ArtifactsStrip'
 import { ChatLayout } from './ChatLayout'
+import { homeDashboardApi } from '../dashboard/api'
 import { DiscussSubject } from './DiscussSubject'
+import type { PinToHome } from './pinHome'
 import { LegacyCompanionNote } from './LegacyCompanionNote'
 import { StarterQuestions } from './StarterQuestions'
 import { artifactsApi } from './artifactsApi'
-import { httpHref, refusalCopy, subjectTitle, targetFrom } from './artifactTarget'
+import {
+  dataAppTitle,
+  httpHref,
+  refusalCopy,
+  subjectHref,
+  subjectTitle,
+  targetFrom,
+} from './artifactTarget'
 import { intentOf, type DiscussSearch } from './discussLink'
 import { agentStartMessage, chatErrorCopy } from './errorCopy'
 import { acceptBody, type ComposerSeed } from './nextActions'
@@ -129,6 +138,7 @@ export interface ChatPageProps {
   admin: boolean
   userMemory: UserMemory | undefined
   mediaUpload: MediaUpload | undefined
+  pinToHome: boolean
   voice: Bootstrap['voice']
   onCreated: (chatId: string) => void
   onOpen: (chatId: string) => void
@@ -159,6 +169,7 @@ export const ChatPage = ({
   admin,
   userMemory,
   mediaUpload,
+  pinToHome,
   voice,
   onCreated,
   onOpen,
@@ -506,6 +517,14 @@ export const ChatPage = ({
     skipStarter: starterQuestions.length > 0,
     focus: () => textareaRef.current?.focus(),
   })
+  const pinHome = useMemo<PinToHome>(
+    () =>
+      async ({ sql, title }) => {
+        const { reused } = await homeDashboardApi(api).pinFromQuery({ sql, title: title || null })
+        return { reused }
+      },
+    [api],
+  )
   const intent = useMemo(() => intentOf(link), [link])
   const start = useDiscussStart({
     api,
@@ -1011,6 +1030,17 @@ export const ChatPage = ({
                   newBusy={start.starting}
                 />
               )}
+              {discuss.dataAppSubject && (
+                <DiscussSubject
+                  title={dataAppTitle(discuss.dataAppSubject.title)}
+                  href={subjectHref(discuss.dataAppSubject.url)}
+                  version={null}
+                  foldLabel={null}
+                  onDock={null}
+                  onNewConversation={null}
+                  newBusy={false}
+                />
+              )}
               {prefill.actionNote && (
                 <ActionNote label={prefill.actionNote.label} agent={prefill.actionNote.agent} />
               )}
@@ -1167,6 +1197,7 @@ export const ChatPage = ({
               citations={{ onOpen: citationPane.open }}
               paneErrored={appPreview.paneErrored}
               runCards={runCards.views}
+              pinToHome={pinToHome ? pinHome : undefined}
               artifactCards={{ artifacts: artifactsClient, origin: readerOrigin }}
               fileChips={
                 chatId

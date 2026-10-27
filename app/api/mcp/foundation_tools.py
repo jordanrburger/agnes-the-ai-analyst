@@ -11471,7 +11471,8 @@ def register_foundation_tools(
             view:   ``"mine"`` (you own it), ``"shared"`` (someone else's,
                     reachable through one of your groups, a Commenter/Editor
                     role or instance-wide visibility), ``"all"`` (both,
-                    default), ``"instance"`` (every artifact — admins only).
+                    default), ``"instance"`` (every artifact — admins only,
+                    or super admins while super admin mode is on).
             q:      Search title, owner name/email, your own labels, the
                     current version's summary and tags and the text of
                     the current document. Ranked by relevance; each row then

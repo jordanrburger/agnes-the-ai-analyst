@@ -179,6 +179,15 @@ export const artifactStartMessage = (brand: string, code: string, message: strin
   return ARTIFACT_START_FALLBACK
 }
 
+export const DATA_APP_START_FALLBACK =
+  'Could not open a conversation about this data app — you may not have access to build it.'
+
+export const dataAppStartMessage = (brand: string, code: string, message: string): string => {
+  if (code === 'concurrency_cap') return say(brand).conversationCap
+  if (code || message.includes('429')) return chatErrorCopy(brand, message, code)
+  return DATA_APP_START_FALLBACK
+}
+
 export const ACTION_START_FALLBACK =
   'Could not open this action in chat. Prepare it again from the report.'
 

@@ -160,6 +160,8 @@ def render_error(status_code: int, body: Any, web_path: str | None = None) -> st
     """
     detail = _detail_dict(body)
     refusal = credential_refusal_text(detail, web_path)
+    if refusal is None and isinstance(body, dict):
+        refusal = super_admin_refusal_text(body.get("detail"))
     if refusal is not None:
         return f"{_http_prefix(status_code)}{refusal}"
     if detail is not None and detail.get("code") == "validation_failed":
@@ -215,6 +217,18 @@ def _with_session_only_hint(rendered: str, detail: str) -> str:
         f"        From the CLI, `agnes agent ask <slug>` and `agnes chat <slug>` "
         f"work with your token."
     )
+
+
+SUPER_ADMIN_REQUIRED = "super_admin_required"
+SUPER_ADMINS_HINT = "Run `agnes super-admins` to see who the super admins are."
+
+
+def super_admin_refusal_text(detail: Any) -> str | None:
+    if detail == SUPER_ADMIN_REQUIRED:
+        return f"{SUPER_ADMIN_REQUIRED}\n  hint: {SUPER_ADMINS_HINT}"
+    if not isinstance(detail, dict) or detail.get("error") != SUPER_ADMIN_REQUIRED:
+        return None
+    return f"{detail.get('message') or SUPER_ADMIN_REQUIRED}\n  hint: {SUPER_ADMINS_HINT}"
 
 
 CREDENTIAL_REFUSAL_CODES = frozenset(

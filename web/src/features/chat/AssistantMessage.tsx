@@ -4,6 +4,7 @@ import { AgentQuestionCard } from './AgentQuestionCard'
 import { notesOf } from './userNotes'
 import { UserNoteLine } from './UserNoteLine'
 import { AnswerFooter, type SendFeedback } from './AnswerFooter'
+import { lastPinCandidate, type PinToHome } from './pinHome'
 import { AnswerProvenance } from './AnswerProvenance'
 import { answerShows } from './answerShows'
 import type { Citations } from './citation'
@@ -52,6 +53,7 @@ export const AssistantMessage = ({
   fileChips,
   citations,
   paneErrored,
+  pinToHome,
 }: {
   message: ChatMessage
   identity: AssistantIdentity
@@ -67,6 +69,7 @@ export const AssistantMessage = ({
   fileChips: FileChipsContext | undefined
   citations: Citations | undefined
   paneErrored: ReadonlySet<string>
+  pinToHome: PinToHome | undefined
 }) => {
   const live = message.streaming === true
   const segments = segmentsOf(message.parts)
@@ -82,6 +85,13 @@ export const AssistantMessage = ({
   const chipFiles =
     fileChips && !live ? chipFilesOf(message.files, fileChips.delivered[message.id]) : []
   const claims = live ? [] : (message.sources?.claims ?? [])
+  const pinCandidate =
+    pinToHome && !live
+      ? lastPinCandidate(
+          message.parts.filter((part) => part.type === 'tool'),
+          question,
+        )
+      : null
   const copyText = live ? '' : stripTrailerFences(messageText(message.parts)).trim()
   const suggestions =
     suggest && actions.length > 0 ? (
@@ -107,6 +117,9 @@ export const AssistantMessage = ({
               turnId={message.turnId}
               onFeedback={onFeedback}
               onAskAgain={onAskAgain}
+              pinToHome={
+                pinToHome && pinCandidate ? { candidate: pinCandidate, pin: pinToHome } : undefined
+              }
             />
           )
         }

@@ -67,7 +67,8 @@ export const PLACE_DESCRIPTIONS: Record<Place, string> = {
   shared: 'Artifacts sent to you or to one of your groups.',
   watching: 'Artifacts you hear about when they get a new version or a comment.',
   trash: 'Artifacts moved to trash. Restoring one brings it back as a draft.',
-  instance: 'Every artifact on this instance, private ones included. Only admins see this.',
+  instance:
+    'Every artifact on this instance, private ones included. Only admins see this, and only super admins while super admin mode is on.',
   systems:
     'How artifacts look and read: design systems give colours, type and components; document types give the outline; writing styles shape the sentences.',
 }
