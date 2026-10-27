@@ -198,6 +198,7 @@ function GroupNode({ data }: NodeProps<FlowGroup>) {
 interface LinkData extends Record<string, unknown> {
   points: PlacedEdge['points']
   labelAt: PlacedEdge['labelAt']
+  title: string | undefined
 }
 
 function LinkEdge(props: EdgeProps<Edge<LinkData, 'link'>>) {
@@ -222,6 +223,7 @@ function LinkEdge(props: EdgeProps<Edge<LinkData, 'link'>>) {
         <EdgeLabelRenderer>
           <div
             className="flow-diagram__edge-label"
+            title={data?.title}
             style={{ transform: `translate(-50%, -50%) translate(${at.x}px, ${at.y}px)` }}
           >
             {label}
@@ -294,7 +296,7 @@ function toFlow(
     focusable: false,
     selectable: false,
     deletable: false,
-    data: { points: edge.points, labelAt: edge.labelAt } satisfies LinkData,
+    data: { points: edge.points, labelAt: edge.labelAt, title: edge.title } satisfies LinkData,
     markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14 },
   }))
   return { nodes, edges }

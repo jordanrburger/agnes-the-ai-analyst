@@ -37,6 +37,7 @@ export interface FlowEdgeSpec {
   from: string
   to: string
   label?: string
+  title?: string
 }
 
 export interface FlowStatus {
@@ -66,6 +67,7 @@ export interface PlacedEdge {
   from: string
   to: string
   label?: string
+  title?: string
   points: Point[]
   labelAt: Point | null
 }
@@ -98,7 +100,7 @@ export function nodeSize(spec: Pick<FlowNodeSpec, 'shape'>, narrow: boolean): [n
 }
 
 export function shortLabel(text: string, narrow: boolean): string {
-  const max = narrow ? 18 : 40
+  const max = narrow ? 26 : 64
   return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text
 }
 
@@ -237,6 +239,7 @@ export function readElkResult(
       from: spec?.from ?? '',
       to: spec?.to ?? '',
       label: spec?.label ? shortLabel(spec.label, narrow) : undefined,
+      title: spec?.title || spec?.label,
       points,
       labelAt:
         label && sameLevel && label.x !== undefined && label.y !== undefined

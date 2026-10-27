@@ -12,6 +12,7 @@ import {
   triggerText,
   type Obj,
 } from './present'
+import { describeCondition } from './conditions'
 import { stepMark } from './runs'
 import type { Definition, RunStep } from './types'
 
@@ -31,11 +32,12 @@ export interface DiagramModel {
 interface Link {
   id: string
   label?: string
+  title?: string
 }
 
 const TITLE_MAX = 56
 const DETAIL_MAX = 88
-const WHEN_MAX = 36
+const WHEN_MAX = 64
 
 function approvers(value: unknown): string[] {
   return (Array.isArray(value) ? value : value === undefined ? [] : [value])
@@ -74,7 +76,7 @@ export function diagramModel(definition: Definition): DiagramModel {
     return id
   }
   const join = (from: readonly Link[], to: string) => {
-    for (const link of from) edges.push({ from: link.id, to, label: link.label })
+    for (const link of from) edges.push({ from: link.id, to, label: link.label, title: link.title })
   }
 
   const walk = (
@@ -112,11 +114,14 @@ export function diagramModel(definition: Definition): DiagramModel {
         for (const [index, entry] of cases.entries()) {
           if (!isObj(entry)) continue
           if (Array.isArray(entry.do)) {
-            const when = typeof entry.when === 'string' ? entry.when : `case ${index + 1}`
+            const said =
+              typeof entry.when === 'string'
+                ? describeCondition(entry.when)
+                : { text: `case ${index + 1}`, exact: '' }
             exits.push(
               ...walk(
                 items(entry.do),
-                [{ id: decision, label: clip(when, WHEN_MAX) }],
+                [{ id: decision, label: clip(`If ${said.text}`, WHEN_MAX), title: said.exact }],
                 parent,
                 path,
               ),

@@ -29,6 +29,15 @@ describe('diagramModel', () => {
     expect(g.next(gate.id)).toEqual([g.byTitle('Notify').id])
   })
 
+  it('labels each branch of a decision in plain words and keeps the exact condition for the tooltip', () => {
+    const g = graphOf(DEFINITION_V2)
+    const labelled = g.edges.find(
+      (e) => e.from === g.byTitle('Decide?').id && e.label !== 'otherwise',
+    )!
+    expect(labelled.label).toBe('If problem from Read is yes')
+    expect(labelled.title).toBe('$read.output.problem == true')
+  })
+
   it('starts at a trigger card that says when it runs', () => {
     const g = graphOf(DEFINITION_V2)
     expect(g.nodes[0]).toMatchObject({ kindLabel: 'Starts', title: 'Runs every 3 hours' })
