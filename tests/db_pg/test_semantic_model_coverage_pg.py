@@ -28,10 +28,9 @@ def pg_state(pg_engine_at_head, tmp_path, monkeypatch):
     """Postgres app-state backend, migrated to head, repos routed to it."""
     import importlib
 
-
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
-    import src.db_pg as db_pg
+    from src import db_pg
 
     db_pg.dispose()
     db_pg.get_engine()
@@ -233,7 +232,7 @@ class TestSemantic:
         assert "semantic source" in semantic["detail"]
 
     def test_a_native_adapter_source_with_an_imported_model_is_ok(self, pg_state):
-        from datetime import datetime, timezone
+        from datetime import UTC, datetime
 
         from src.repositories import semantic_model_repo, semantic_source_repo
         from src.semantic.coverage import compute_cross_domain_coverage
@@ -259,7 +258,7 @@ class TestSemantic:
             source_ref="ss_1",
             status="valid",
             validation_errors=None,
-            validated_at=datetime.now(timezone.utc),
+            validated_at=datetime.now(UTC),
         )
 
         semantic = _domains(compute_cross_domain_coverage(), "conn-sf")["semantic"]
@@ -284,7 +283,7 @@ class TestSemantic:
         assert "semantic source" in semantic["detail"]
 
     def test_a_databricks_connection_with_an_imported_model_is_ok(self, pg_state):
-        from datetime import datetime, timezone
+        from datetime import UTC, datetime
 
         from src.repositories import semantic_model_repo, semantic_source_repo
         from src.semantic.coverage import compute_cross_domain_coverage
@@ -310,7 +309,7 @@ class TestSemantic:
             source_ref="ss_dbx",
             status="valid",
             validation_errors=None,
-            validated_at=datetime.now(timezone.utc),
+            validated_at=datetime.now(UTC),
         )
 
         semantic = _domains(compute_cross_domain_coverage(), "conn-dbx")["semantic"]
@@ -648,7 +647,7 @@ class TestTheCli:
         # … and, beneath it, what to do about each gap. A grid alone is a
         # scoreboard, and this report is not one.
         assert "metrics:" in result.output
-        assert "/admin/studio/semantic-layer" in result.output
+        assert "/semantic-layer/new" in result.output
 
     @PG_ONLY
     def test_json_emits_the_endpoint_payload(self, state_backend, cli_client_both):
@@ -727,7 +726,8 @@ class TestTheCli:
         _connection("conn-a", source_type="bigquery", name="Warehouse")
 
         assert (
-            cli_client_both["invoke"](["admin", "semantic", "coverage", "tag", "agent", "ag-1", "conn-a"]).exit_code == 0
+            cli_client_both["invoke"](["admin", "semantic", "coverage", "tag", "agent", "ag-1", "conn-a"]).exit_code
+            == 0
         )
         again = cli_client_both["invoke"](["admin", "semantic", "coverage", "tag", "agent", "ag-1", "conn-a"])
         assert again.exit_code == 1
