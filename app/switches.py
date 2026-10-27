@@ -261,6 +261,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_decision_effects",
+        purpose="rollout",
+        issue=954,
+        introduced="2026-10-27",
+        config_keys=("features", "memory_decision_effects"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Memory decisions state their effect and leave a record: the Approve dialog previews who the "
+            "knowledge will reach (GET /api/memory/reach) and names the items an approval retires, an edited "
+            "statement is approved as 'Approve without checks', retire proposals show their reason, decided "
+            "proposals link to the item they produced, a semantic finding moved to memory reads 'Moved to "
+            "memory', and a retired item says who retired it, through which proposal and why. Off: proposals "
+            "and items carry no effects or retirement record in the API and the review pages look as before. "
+            "Who retired an item is recorded either way."
+        ),
+    ),
+    Switch(
         name="knowledge_search_relevance_floor",
         purpose="rollout",
         issue=5272,

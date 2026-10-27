@@ -574,6 +574,12 @@ class TestMemoryReviewSmoke:
         assert r.status_code == 404, r.text
         assert r.json()["detail"] == {"error": "proposal_merge_disabled"}
 
+    def test_reach_preview_is_off_until_switched_on(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        r = c.get("/api/memory/reach", params={"scope": "all"}, headers=h)
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"] == {"error": "memory_decision_effects_disabled"}
+
     def test_requires_a_curator(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
         r = c.get("/api/memory/proposals", headers=h)

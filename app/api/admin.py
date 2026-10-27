@@ -7095,6 +7095,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "is rescaled to 0 to 1. Takes effect on the next search."
             ),
         },
+        "memory_decision_effects": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_decision_effects", False),
+            "hint": (
+                "Memory review shows what each decision will do (who it reaches, what it retires, "
+                "whether checks are skipped) and records what happened (who retired an item and why, "
+                "what a proposal produced). OFF by default. Takes effect on the next page load."
+            ),
+        },
         "mcp_passthrough_cap": {
             "kind": "bool",
             "default": _flag_default("features", "mcp_passthrough_cap", False),
