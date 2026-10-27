@@ -1375,6 +1375,11 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "workflow_show",
     "workflow_create",
     "workflow_update",
+    "workflow_run",
+    "workflow_test_run",
+    "workflow_cancel_run",
+    "workflow_runs",
+    "workflow_run_show",
     "workflow_readiness",
     "workflow_activate",
     "workflow_deactivate",
@@ -1733,6 +1738,10 @@ WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
     }
 )
 
+WORKFLOW_RUN_START_TOOL_NAMES: frozenset[str] = frozenset({"workflow_run", "workflow_test_run"})
+
+WORKFLOW_RUN_VIEW_TOOL_NAMES: frozenset[str] = frozenset({"workflow_cancel_run", "workflow_runs", "workflow_run_show"})
+
 ARTIFACT_TOOL_NAMES: frozenset[str] = frozenset(
     n for n in FOUNDATION_TOOL_NAMES if n.startswith(("artifact_", "design_system_", "admin_artifacts_"))
 )
@@ -1867,6 +1876,26 @@ def is_reserved_tool_name(name: str) -> bool:
     return name in _RESERVED_TOOL_NAMES or adapter_tool(name) is not None
 
 
+_RUNS_EXIST_CACHE: dict[str, float] = {}
+
+
+def _workflow_runs_exist() -> bool:
+    import time
+
+    cached = _RUNS_EXIST_CACHE.get("until", 0.0)
+    if time.monotonic() < cached:
+        return bool(_RUNS_EXIST_CACHE.get("value", 0.0))
+    try:
+        from src.workflows.engine.runs import runs_exist
+
+        value = bool(runs_exist())
+    except Exception:  # noqa: BLE001
+        value = False
+    _RUNS_EXIST_CACHE["value"] = 1.0 if value else 0.0
+    _RUNS_EXIST_CACHE["until"] = time.monotonic() + 30.0
+    return value
+
+
 def feature_hidden_tool_names() -> frozenset[str]:
     """Foundation tools ``tools/list`` must hide on THIS instance right now.
 
@@ -1906,6 +1935,9 @@ def feature_hidden_tool_names() -> frozenset[str]:
         workflows_on = False
     if not workflows_on:
         hidden |= WORKFLOW_TOOL_NAMES
+        hidden |= WORKFLOW_RUN_START_TOOL_NAMES
+        if not _workflow_runs_exist():
+            hidden |= WORKFLOW_RUN_VIEW_TOOL_NAMES
     try:
         from app.switches import switch_value
 
@@ -14066,6 +14098,80 @@ def register_foundation_tools(
             {k: v for k, v in {"definition": definition, "yaml": yaml, "note": note}.items() if v is not None}
         )
         return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/versions", json=payload)
+
+    @tool(read_only=False, title="Run A Workflow")
+    async def workflow_run(artifact_id: str, idempotency_key: str | None = None) -> dict:
+        """Start a live run of a workflow's active version. Only the workflow's owner may; it acts with the owner's authority.
+
+        Args:
+            artifact_id:     The workflow's artifact id, share id, or reader link.
+            idempotency_key: Send the same key again to get the same run instead of starting another.
+
+        Returns the run (``id``, ``state``, ``mode``). Mirrors ``POST /api/workflows/{id}/runs`` and ``agnes workflow run``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        payload = {"idempotency_key": idempotency_key} if idempotency_key else {}
+        return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/runs", json=payload)
+
+    @tool(read_only=False, title="Run A Workflow Test")
+    async def workflow_test_run(
+        artifact_id: str,
+        from_step: str | None = None,
+        seed_run_id: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Start a test run: reads run live, writes are simulated and labelled. Only the owner may.
+
+        Args:
+            artifact_id:     The workflow's artifact id, share id, or reader link.
+            from_step:       Start at this step; earlier steps take their outputs from ``seed_run_id``.
+            seed_run_id:     A saved run of the same version whose step outputs seed the test run.
+            idempotency_key: Send the same key again to get the same run.
+
+        Returns the run. Mirrors ``POST /api/workflows/{id}/test-runs`` and ``agnes workflow test-run``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        payload = {
+            k: v
+            for k, v in {"from_step": from_step, "seed_run_id": seed_run_id, "idempotency_key": idempotency_key}.items()
+            if v is not None
+        }
+        return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/test-runs", json=payload)
+
+    @tool(read_only=True, title="List Workflow Runs")
+    async def workflow_runs(artifact_id: str, limit: int = 50) -> dict:
+        """List a workflow's runs, newest first (Editors).
+
+        Args:
+            artifact_id: The workflow's artifact id, share id, or reader link.
+            limit:       At most this many (1 to 200).
+
+        Mirrors ``GET /api/workflows/{id}/runs`` and ``agnes workflow runs``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call("get", f"/api/workflows/{_path_segment(artifact_id)}/runs?limit={int(limit)}")
+
+    @tool(read_only=True, title="Show A Workflow Run")
+    async def workflow_run_show(run_id: str) -> dict:
+        """Read one run: steps, nested runs, every attempt and receipt, and which paths it exercised.
+
+        Args:
+            run_id: The run id.
+
+        Mirrors ``GET /api/workflow-runs/{id}`` and ``agnes workflow run-show``.
+        """
+        return await _artifact_call("get", f"/api/workflow-runs/{_path_segment(run_id)}")
+
+    @tool(read_only=False, title="Cancel A Workflow Run")
+    async def workflow_cancel_run(run_id: str) -> dict:
+        """Stop a run and every run nested in it. An attempt in flight becomes outcome-unknown and is never retried.
+
+        Args:
+            run_id: The run id.
+
+        Mirrors ``POST /api/workflow-runs/{id}/cancel`` and ``agnes workflow cancel``.
+        """
+        return await _artifact_call("post", f"/api/workflow-runs/{_path_segment(run_id)}/cancel", json={})
 
     @tool(read_only=True, title="Check A Workflow Is Ready")
     async def workflow_readiness(
