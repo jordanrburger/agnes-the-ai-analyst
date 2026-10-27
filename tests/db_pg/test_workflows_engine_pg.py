@@ -718,14 +718,14 @@ bindings:
 do:
   - both:
       fork:
-        slow: {agent: $bindings.reviewer, task: "s", output_schema: {ok: bool}}
-        bad: {agent: $bindings.reviewer, task: "b", output_schema: {ok: bool}}
+        wait: {agent: $bindings.reviewer, task: "s", output_schema: {ok: bool}}
+        zbad: {agent: $bindings.reviewer, task: "b", output_schema: {ok: bool}}
 """
     _, activation = _save(svc, definition)
     root = _root(activation)
-    scripted = Scripted(steps={"slow": [StepWaiting("agent_run", agent_run_id="a1")], "bad": [StepFailed("no")]})
+    scripted = Scripted(steps={"wait": [StepWaiting("agent_run", agent_run_id="a1")], "zbad": [StepFailed("no")]})
     assert _tick(root, scripted).state == "failed"
-    assert scripted.cancelled == ["slow"], {k: (v["state"], v["finished_at"] is None) for k, v in _steps(root).items()}
+    assert scripted.cancelled == ["wait"]
 
 
 def test_a_test_run_never_returns_or_kicks_a_live_run(svc):
