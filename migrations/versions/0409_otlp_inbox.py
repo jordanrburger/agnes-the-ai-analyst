@@ -1,7 +1,7 @@
 """otlp_inbox: OTLP export requests stored first, processed by the worker
 
-Revision ID: 0408_otlp_inbox
-Revises: 0407_memory_item_retired_by
+Revision ID: 0409_otlp_inbox
+Revises: 0408_session_events_ref_idx
 Create Date: 2026-10-27
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0408_otlp_inbox"
-down_revision: str | Sequence[str] | None = "0407_memory_item_retired_by"
+revision: str = "0409_otlp_inbox"
+down_revision: str | Sequence[str] | None = "0408_session_events_ref_idx"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

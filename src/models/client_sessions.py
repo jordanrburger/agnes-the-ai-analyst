@@ -82,6 +82,7 @@ class ClientSessionEvent(Base):
 
     __table_args__ = (
         Index("ix_client_session_events_order", "session_id", "occurred_at", "rank", "seq"),
+        Index("ix_client_session_events_ref", "session_id", "ref", postgresql_where=text("ref IS NOT NULL")),
         {"postgresql_partition_by": "RANGE (part)"},
     )
 

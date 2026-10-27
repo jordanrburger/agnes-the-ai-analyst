@@ -712,7 +712,8 @@ class ClientSessionsPgRepository:
             sa.text(
                 "update client_session_events c set occurred_at = p.occurred_at "
                 "from client_session_events p where c.part = :p and p.part = :p and c.session_id = :sid "
-                "and p.session_id = :sid and c.ref = p.ref and c.ref = any(:refs) and c.source = 'telemetry' "
+                "and p.session_id = :sid and c.ref = p.ref and c.ref = any(:refs) and p.ref = any(:refs) "
+                "and c.source = 'telemetry' "
                 "and c.occurred_at <> p.occurred_at and ((c.kind = 'response' and p.kind = 'usage') "
                 "or (c.kind = 'tool_result' and p.kind = 'tool_call'))"
             ),

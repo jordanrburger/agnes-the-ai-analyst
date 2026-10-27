@@ -11,6 +11,7 @@ from typing import Any
 
 import duckdb
 
+from connectors.keboola.exact_decimals import exact_decimals_enabled, resolve_exact_decimals
 from connectors.keboola.remote_attach import GLOBAL_ALIAS as _KBC_GLOBAL_ALIAS
 from connectors.keboola.remote_attach import alias_for_connection as _kbc_alias_for_connection
 from src.duckdb_conn import _open_duckdb
@@ -213,6 +214,8 @@ def _duckdb_type_for(pa_type) -> str | None:
         return "DATE"
     if pa.types.is_timestamp(pa_type):
         return "TIMESTAMPTZ" if pa_type.tz else "TIMESTAMP"
+    if pa.types.is_decimal(pa_type):
+        return f"DECIMAL({pa_type.precision},{pa_type.scale})"
     return None
 
 
@@ -283,19 +286,28 @@ def _retype_parquet_streaming(tmp_parquet: Path, target_schema) -> None:
     regardless of whether *dest* happens to be a "final" path or, as here,
     the caller's own intermediate one.
     """
+    import pyarrow as pa
     import pyarrow.parquet as pq  # footer-only read, never data
 
     source_schema = pq.read_schema(str(tmp_parquet))
     target_types = {f.name: f.type for f in target_schema}
 
     casts: dict[str, str] = {}
+    unrecoverable: list[str] = []
     for field in source_schema:
         target = target_types.get(field.name)
         if target is None or field.type == target:
             continue
+        if pa.types.is_decimal(target) and pa.types.is_floating(field.type):
+            unrecoverable.append(field.name)
         duck_type = _duckdb_type_for(target)
         if duck_type is not None:
             casts[field.name] = duck_type
+    if unrecoverable:
+        logger.warning(
+            "Columns %s arrived as floating point; casting them to an exact decimal cannot restore digits already lost",
+            unrecoverable,
+        )
     if not casts:
         return  # nothing to retype — skip the rewrite entirely
 
@@ -348,7 +360,9 @@ def _retype_parquet_streaming(tmp_parquet: Path, target_schema) -> None:
         _warn_on_coerced_nulls(tmp_parquet, str(typed_tmp), casts)
 
 
-def _retype_best_effort(tmp_parquet: Path, storage_client, full_table_id: str) -> None:
+def _retype_best_effort(
+    tmp_parquet: Path, storage_client, full_table_id: str, exact_decimals: bool | None = None
+) -> None:
     """Best-effort typed-parquet retype, shared by every ``materialize_query``
     export branch (native parquet *and* the CSV fallback/pin) so they cannot
     drift the way the CSV branch once did (#1979): Storage API's CSV export
@@ -384,6 +398,8 @@ def _retype_best_effort(tmp_parquet: Path, storage_client, full_table_id: str) -
     passes a pre-built storage_client and may leave those unset.
     """
     pyarrow_schema = None
+    if exact_decimals is None:
+        exact_decimals = exact_decimals_enabled()
     if isinstance(getattr(storage_client, "token", None), str) and isinstance(
         getattr(storage_client, "base", None), str
     ):
@@ -394,7 +410,9 @@ def _retype_best_effort(tmp_parquet: Path, storage_client, full_table_id: str) -
                 token=storage_client.token,
                 url=storage_client.base.removesuffix("/v2/storage"),
             )
-            pyarrow_schema = metadata_client.get_pyarrow_schema(full_table_id)
+            pyarrow_schema = metadata_client.get_pyarrow_schema(
+                full_table_id, **({"exact": True} if exact_decimals else {})
+            )
         except Exception as e:
             logger.warning(
                 "Keboola schema unavailable for %s (%s); materialized parquet "
@@ -431,6 +449,7 @@ def materialize_query(
     keboola_url: str | None = None,
     keboola_token: str | None = None,
     output_dir: Path,
+    exact_decimals: bool | None = None,
 ) -> dict:
     """Materialize a Keboola Storage table to a local parquet via Storage API.
 
@@ -714,7 +733,7 @@ def materialize_query(
                     # `_retype_best_effort`, shared with the CSV branch below
                     # so the two cannot drift the way they did in #1979)
                     # rather than reimplemented.
-                    _retype_best_effort(tmp_parquet, storage_client, full_table_id)
+                    _retype_best_effort(tmp_parquet, storage_client, full_table_id, exact_decimals)
             else:
                 # CSV path. Reached two ways: the explicit
                 # `{"file_type":"csv"}` opt-in, and the automatic downgrade
@@ -783,7 +802,7 @@ def materialize_query(
                     # UNLOAD produces, and the same fix applies: retype from
                     # the source table's real schema (#1979 gap — this branch
                     # used to skip typing entirely).
-                    _retype_best_effort(tmp_parquet, storage_client, full_table_id)
+                    _retype_best_effort(tmp_parquet, storage_client, full_table_id, exact_decimals)
     except BaseException:
         # Cleanup belongs on the failure path only — see
         # `src.parquet_publish`'s module docstring for why (not a `finally`,
@@ -1844,7 +1863,7 @@ def _extract_via_extension(
                 from connectors.keboola.storage_api import KeboolaStorageClient
 
                 storage_client = KeboolaStorageClient(url=keboola_url, token=keboola_token)
-                _retype_best_effort(tmp_dest, storage_client, f"{bucket}.{source_table}")
+                _retype_best_effort(tmp_dest, storage_client, f"{bucket}.{source_table}", resolve_exact_decimals(tc))
             except Exception as e:
                 logger.warning(
                     "Keboola extension-path retype skipped for %s.%s (%s); keeping native (extension-served) types",
@@ -1922,8 +1941,9 @@ def _extract_via_legacy(
     # PyArrow schema; storage_api.KeboolaStorageClient handles the export
     # path. Both are kept side by side intentionally.
     metadata_client = KeboolaClient(token=keboola_token, url=keboola_url)
+    exact_decimals = resolve_exact_decimals(tc)
     try:
-        pyarrow_schema = metadata_client.get_pyarrow_schema(table_id)
+        pyarrow_schema = metadata_client.get_pyarrow_schema(table_id, **({"exact": True} if exact_decimals else {}))
     except Exception as e:
         logger.warning(
             "Keboola schema unavailable for %s (%s); writing string-typed parquet",
@@ -1932,7 +1952,13 @@ def _extract_via_legacy(
         )
         pyarrow_schema = None
     try:
-        dtypes = metadata_client.get_pandas_dtypes(table_id) if pyarrow_schema else {}
+        dtypes = (
+            metadata_client.get_pandas_dtypes(
+                table_id, **({"pyarrow_schema": pyarrow_schema} if exact_decimals else {})
+            )
+            if pyarrow_schema
+            else {}
+        )
     except Exception:
         dtypes = {}
     try:
