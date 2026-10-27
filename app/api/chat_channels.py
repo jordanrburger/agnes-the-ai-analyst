@@ -114,12 +114,21 @@ class ChatChannelScopeItemIn(BaseModel):
     id: str = Field(min_length=1, max_length=400)
 
 
+class ChatChannelCopyFromIn(BaseModel):
+    channel_id: str = Field(min_length=1, max_length=200)
+    own_contributions: bool = False
+    policy: bool = False
+    members: bool = False
+    consent: bool = False
+
+
 class ChatChannelCreateBody(BaseModel):
     name: str = Field(min_length=1, max_length=400)
     description: str = Field(default="", max_length=channel_config.DESCRIPTION_MAX_CHARS)
     agent: str = Field(min_length=1, max_length=200)
     scope: list[ChatChannelScopeItemIn] = Field(default_factory=list, max_length=200)
     context_mode: Literal["floor", "contributed"] = "floor"
+    copy_from: ChatChannelCopyFromIn | None = None
 
     @field_validator("name")
     @classmethod
@@ -217,6 +226,7 @@ class ChatChannelOut(BaseModel):
     can_ask_agent: bool | None = None
     ask_agent_refusal: str | None = None
     context_mode: str = "floor"
+    copied: dict[str, Any] | None = None
 
 
 class ChatChannelListOut(BaseModel):
@@ -291,6 +301,21 @@ class ChatChannelUsedContributionOut(BaseModel):
     status: str
 
 
+class ChatChannelToolCallOut(BaseModel):
+    id: str
+    tool: str
+    contribution_id: str | None = None
+    contribution_title: str | None = None
+    contributed_by_user_id: str | None = None
+    contributed_by_name: str | None = None
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    result_summary: str | None = None
+    status: str
+    guard_rails: list[str] = Field(default_factory=list)
+    blocked_by: str | None = None
+    created_at: datetime
+
+
 class ChatChannelMessageOut(BaseModel):
     id: str
     thread_id: str
@@ -303,6 +328,7 @@ class ChatChannelMessageOut(BaseModel):
     turn_id: str | None = None
     created_at: datetime
     contributions_used: list[ChatChannelUsedContributionOut] | None = None
+    tool_calls: list[ChatChannelToolCallOut] | None = None
 
 
 class ChatChannelMessageListOut(BaseModel):
@@ -678,6 +704,7 @@ def create_channel(body: ChatChannelCreateBody, user: dict = Depends(_person)) -
             raise _error(404, "channel_shared_context_disabled")
         if body.scope:
             raise _error(422, "scope_not_used_in_contributed_mode")
+    source = _copy_source(body, user)
     agent = agents_repo().get_runnable_by_slug(user["id"], body.agent)
     if agent is None or agent.get("deleted_at") is not None:
         raise _error(404, "agent_not_found")
@@ -711,7 +738,8 @@ def create_channel(body: ChatChannelCreateBody, user: dict = Depends(_person)) -
         f"chat_channel:{channel['id']}",
         {"agent_id": agent["id"], "scope_items": len(items), "context_mode": body.context_mode},
     )
-    return _channel_view(channel, role=pg.ROLE_OWNER)
+    copied = _copy_into(channel, source, body.copy_from, user) if source is not None else None
+    return _channel_view(channel, role=pg.ROLE_OWNER, copied=copied)
 
 
 @router.get("/chat-channels/{channel_id}", response_model=ChatChannelOut)
@@ -919,6 +947,76 @@ def remove_member(channel_id: str, member_user_id: str, user: dict = Depends(_pe
     return Response(status_code=204)
 
 
+def _copy_source(body: ChatChannelCreateBody, user: dict) -> dict | None:
+    from src.chat_channels.contributions import is_contributed
+
+    copy = body.copy_from
+    if copy is None:
+        return None
+    if body.context_mode != "contributed":
+        raise _error(422, "copy_from_requires_contributed_mode")
+    source = chat_channel_repo().get_channel(copy.channel_id)
+    if source is None or rules.channel_member(copy.channel_id, user["id"]) is None:
+        raise _error(404, "channel_not_found", id=copy.channel_id)
+    if not is_contributed(source):
+        raise _error(409, "channel_not_contributed", id=copy.channel_id)
+    if copy.own_contributions and not copy.consent:
+        raise _error(422, "contribution_consent_required")
+    return source
+
+
+def _copy_into(channel: dict, source: dict, copy: ChatChannelCopyFromIn, user: dict) -> dict:
+    from app.api.chat_channel_contributions import copy_own_contributions
+    from src.repositories import chat_channel_contributions_repo
+
+    repo = chat_channel_repo()
+    report: dict[str, Any] = {"from_channel_id": source["id"], "policy": False, "members_added": 0, "contributions": 0}
+    if copy.policy:
+        policy = chat_channel_contributions_repo().get_policy(source["id"])
+        chat_channel_contributions_repo().put_policy(
+            channel["id"],
+            allowed_kinds=policy.get("allowed_kinds"),
+            contributors=policy.get("contributors") or "members",
+            approval_required=bool(policy.get("approval_required")),
+            updated_by_user_id=user["id"],
+        )
+        report["policy"] = True
+    if copy.members:
+        for member in repo.list_members(source["id"]):
+            if member["user_id"] == user["id"]:
+                continue
+            if not rules.user_is_active(member["user_id"]) or not can_access(
+                member["user_id"], ResourceType.CHAT.value, "chat", None
+            ):
+                continue
+            try:
+                repo.add_member(
+                    channel["id"],
+                    member["user_id"],
+                    role=member["role"],
+                    added_by_user_id=user["id"],
+                    max_members=channel_config.max_members(),
+                )
+            except pg.MemberLimitReached:
+                break
+            _audit(
+                user,
+                "chat_channel.member_add",
+                f"chat_channel:{channel['id']}",
+                {"member_user_id": member["user_id"], "role": member["role"], "copied_from": source["id"]},
+            )
+            report["members_added"] += 1
+    if copy.own_contributions:
+        owner = repo.get_member(channel["id"], user["id"])
+        try:
+            report["contributions"] = len(
+                copy_own_contributions(channel, owner, user, source["id"], None, consent=copy.consent)
+            )
+        except HTTPException as exc:
+            report["contributions_refused"] = exc.detail
+    return report
+
+
 def _end_contributions_of(channel: dict, member_user_id: str, user: dict) -> int:
     from src.chat_channels.contributions import REASON_LEFT, is_contributed
     from src.repositories import chat_channel_contributions_repo
@@ -936,6 +1034,43 @@ def _end_contributions_of(channel: dict, member_user_id: str, user: dict) -> int
             {"contribution_id": row["id"], "kind": row["kind"], "reason": REASON_LEFT},
         )
     return len(ended)
+
+
+def _tool_calls(channel: dict, page: list[dict]) -> dict[str, list[dict]]:
+    from src.chat_channels.contributions import is_contributed
+    from src.repositories import chat_channel_contributions_repo
+
+    if not is_contributed(channel):
+        return {}
+    turn_ids = [m["turn_id"] for m in page if m.get("author_kind") == "agent" and m.get("turn_id")]
+    if not turn_ids:
+        return {}
+    repo = chat_channel_contributions_repo()
+    calls = repo.tool_calls_for_turns(turn_ids)
+    if not calls:
+        return {}
+    rows = {c["id"]: c for c in repo.list_for_channel(channel["id"], include_ended=True)}
+    names = _names({c["contributor_user_id"] for cs in calls.values() for c in cs if c.get("contributor_user_id")})
+    out: dict[str, list[dict]] = {}
+    for turn_id, items in calls.items():
+        out[turn_id] = [
+            {
+                "id": c["id"],
+                "tool": c["tool"],
+                "contribution_id": c.get("contribution_id"),
+                "contribution_title": (rows.get(c.get("contribution_id") or "") or {}).get("title"),
+                "contributed_by_user_id": c.get("contributor_user_id"),
+                "contributed_by_name": names.get(c.get("contributor_user_id") or ""),
+                "arguments": c.get("arguments") or {},
+                "result_summary": c.get("result_summary"),
+                "status": c["status"],
+                "guard_rails": list(c.get("guard_rails") or []),
+                "blocked_by": c.get("blocked_by"),
+                "created_at": c["created_at"],
+            }
+            for c in items
+        ]
+    return out
 
 
 def _used_contributions(channel: dict, page: list[dict]) -> dict[str, list[dict]]:
@@ -1086,10 +1221,13 @@ def list_messages(thread_id: str, after_seq: int = 0, limit: int = 100, user: di
     names = _names({m["author_user_id"] for m in page if m["author_user_id"]})
     last_seq = max(int(thread["message_seq"]), int(page[-1]["seq"]) if page else 0)
     used = _used_contributions(channel, page)
+    calls = _tool_calls(channel, page)
     views = [_message_view(m, names) for m in page]
     for view in views:
         if view["author_kind"] == "agent" and view["turn_id"] in used:
             view["contributions_used"] = used[view["turn_id"]]
+        if view["author_kind"] == "agent" and view["turn_id"] in calls:
+            view["tool_calls"] = calls[view["turn_id"]]
     return {
         "source": "server",
         "data": views,

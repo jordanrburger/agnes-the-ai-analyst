@@ -73,6 +73,18 @@ REASON_KIND_INSTANCE = "kind_not_allowed_by_instance"
 REASON_BLOCKED = "blocked_by_policy"
 REASON_SECRET = "contains_secret"
 
+ENFORCE_READ_ONLY = "read_only"
+ENFORCE_VOCABULARY = frozenset({ENFORCE_READ_ONLY})
+GUARD_RAIL_MAX_CHARS = 500
+GUARD_RAILS_PER_SHARE_MAX = 20
+ARGUMENT_VALUE_MAX_CHARS = 500
+RESULT_SUMMARY_MAX_CHARS = 500
+_READ_ONLY_TEXT = re.compile(
+    r"read[- ]?only|never (create|change|modify|delete|write|send|post|edit|update)|no (writes|changes)|"
+    r"don.?t (create|change|modify|delete|write|send|post|edit|update)|do not (create|change|modify|delete|write|send|post|edit|update)",
+    re.IGNORECASE,
+)
+
 _READ_NAME = re.compile(
     r"(^|_)(get|list|search|read|query|fetch|describe|find|lookup|show|view|count|retrieve|browse|summarize|"
     r"history|status|info|whoami|me)(_|$)"
@@ -105,6 +117,11 @@ class Resolved:
     tools: list[dict] = field(default_factory=list)
     source: dict | None = None
     asset: dict = field(default_factory=dict)
+    guard_rails: list[dict] = field(default_factory=list)
+
+    @property
+    def enforce(self) -> frozenset[str]:
+        return frozenset(e for rail in self.guard_rails for e in (rail.get("enforce") or []))
 
     @property
     def usable(self) -> bool:
@@ -410,6 +427,7 @@ def resolve_one(
     blocks: frozenset[tuple[str, str]],
     member_ids: frozenset[str],
     joined_at: dict[str, Any] | None = None,
+    guard_rails: list[dict] | None = None,
 ) -> Resolved:
     from src.chat_channels.config import shared_context_enabled
     from src.chat_channels.rules import _chat_allowed, user_is_active
@@ -420,8 +438,10 @@ def resolve_one(
     name = display_name(person)
     status = contribution["status"]
 
+    rails = list(guard_rails or [])
+
     def ended(reason: str) -> Resolved:
-        return Resolved(contribution=contribution, reason=reason, contributor_name=name)
+        return Resolved(contribution=contribution, reason=reason, contributor_name=name, guard_rails=rails)
 
     if status == STATUS_PENDING:
         return ended(REASON_PENDING)
@@ -467,6 +487,7 @@ def resolve_one(
         tools=asset.get("tools", []) if reason is None else [],
         source=asset.get("source"),
         asset=asset,
+        guard_rails=rails,
     )
 
 
@@ -479,9 +500,18 @@ def effective_context(channel: dict, *, include_ended: bool = False) -> ChannelC
     members = chat_channel_repo().list_members(channel["id"])
     member_ids = frozenset(m["user_id"] for m in members)
     joined_at = {m["user_id"]: m.get("joined_at") for m in members}
+    rows = repo.list_for_channel(channel["id"], include_ended=include_ended)
+    rails = repo.guard_rails_for(c["id"] for c in rows)
     items = [
-        resolve_one(c, policy=policy, blocks=blocks, member_ids=member_ids, joined_at=joined_at)
-        for c in repo.list_for_channel(channel["id"], include_ended=include_ended)
+        resolve_one(
+            c,
+            policy=policy,
+            blocks=blocks,
+            member_ids=member_ids,
+            joined_at=joined_at,
+            guard_rails=rails.get(c["id"], []),
+        )
+        for c in rows
     ]
     return ChannelContext(channel=channel, policy=policy, blocks=blocks, member_ids=member_ids, items=items)
 
@@ -666,8 +696,14 @@ def _refuse_secret_at_use(text: str) -> None:
         raise ContributionError(409, "contribution_unusable", reason=REASON_SECRET)
 
 
+def rails_text(r: Resolved) -> str:
+    return "; ".join(_clean(rail["text"]) for rail in r.guard_rails)
+
+
 def provenance_line(r: Resolved) -> str:
-    return f"Contributed by {r.contributor_name} ({KIND_WORDS.get(r.kind, r.kind)} «{r.contribution['title']}»)"
+    head = f"Contributed by {r.contributor_name} ({KIND_WORDS.get(r.kind, r.kind)} «{r.contribution['title']}»)"
+    rails = rails_text(r)
+    return f"{head} · guard rails, follow them for every member: {rails}" if rails else head
 
 
 def read_content(r: Resolved) -> str:
@@ -714,6 +750,7 @@ def describe(r: Resolved) -> dict:
         "title": r.contribution["title"],
         "contributed_by": r.contributor_name,
         "provenance": provenance_line(r),
+        "guard_rails": [rail_view(rail) for rail in r.guard_rails],
     }
     if r.kind == KIND_MCP:
         out["tools"] = [
@@ -736,14 +773,24 @@ def prompt_block(ctx: ChannelContext) -> str:
     for r in usable:
         if r.kind == KIND_INSTRUCTIONS:
             continue
-        lines.append(
-            f"- {KIND_WORDS.get(r.kind, r.kind)} «{_clean(r.contribution['title'])}» — from {r.contributor_name} (id {r.id})"
-        )
+        line = f"- {KIND_WORDS.get(r.kind, r.kind)} «{_clean(r.contribution['title'])}» — from {r.contributor_name} (id {r.id})"
+        rails = rails_text(r)
+        lines.append(f"{line} · guard rails: {rails}" if rails else line)
     instructions = [r for r in usable if r.kind == KIND_INSTRUCTIONS]
     for r in instructions:
         lines.append("")
         lines.append(f"Instructions from {r.contributor_name} («{_clean(r.contribution['title'])}»):")
         lines.append(_clean(r.contribution.get("body") or ""))
+        rails = rails_text(r)
+        if rails:
+            lines.append(f"Guard rails on these instructions: {rails}")
+    if any(r.guard_rails for r in usable):
+        lines.append("")
+        lines.append(
+            "Guard rails are the contributor's conditions for using their item. They bind you for every "
+            "member's question, also the contributor's own. If a request would break one, refuse that part "
+            "and name the guard rail."
+        )
     text = "\n".join(lines)
     if len(text) > PROMPT_CONTEXT_MAX_CHARS:
         text = text[:PROMPT_CONTEXT_MAX_CHARS] + "\n[channel context truncated; call channel_context for the rest]"
@@ -795,6 +842,9 @@ async def call_contributed_tool(r: Resolved, tool_name: str, arguments: dict, *,
     )
     if tool is None:
         raise ContributionError(403, "contribution_tool_not_shared", tool=tool_name)
+    read_only_rail = next((rail for rail in r.guard_rails if ENFORCE_READ_ONLY in (rail.get("enforce") or [])), None)
+    if read_only_rail is not None and not tool_is_read_only(tool):
+        raise ContributionError(403, "contribution_guard_rail", tool=tool_name, guard_rail=read_only_rail["text"])
     if not tool_is_read_only(tool):
         raise ContributionError(403, "contribution_tool_mutating", tool=tool_name)
     source = r.source or {}
@@ -845,6 +895,9 @@ async def call_contributed_tool(r: Resolved, tool_name: str, arguments: dict, *,
         },
     )
     head = f"Result from {source.get('name') or source.get('id')} as {r.contributor_name} (contributed connection)"
+    rails = rails_text(r)
+    if rails:
+        head += f"\nGuard rails from {r.contributor_name}, follow them in what you say: {rails}"
     return bool(result.is_error), f"{head}\n\n{text}"
 
 
@@ -989,3 +1042,128 @@ def data_provenance_note(ctx: ChannelContext) -> str:
         label = _table_name(ident) if kind == ResourceType.TABLE.value else ident
         lines.append(f"- {kind} {label}: {', '.join(dict.fromkeys(names))}")
     return "\n".join(lines)
+
+
+def suggest_enforce(text: str) -> list[str]:
+    return [ENFORCE_READ_ONLY] if _READ_ONLY_TEXT.search(text or "") else []
+
+
+def rail_view(rail: dict) -> dict:
+    enforce = [e for e in (rail.get("enforce") or []) if e in ENFORCE_VOCABULARY]
+    return {
+        "guard_rail_id": rail.get("guard_rail_id") or rail.get("id"),
+        "text": rail.get("text") or "",
+        "enforce": enforce,
+        "enforced": bool(enforce),
+    }
+
+
+def clean_rail_text(text: Any) -> str:
+    from src.store_guardrails.static_scan import secret_findings
+
+    if not isinstance(text, str):
+        raise ContributionError(422, "guard_rail_invalid", reason="text_required")
+    cleaned = " ".join(_clean(text).split())
+    if not cleaned:
+        raise ContributionError(422, "guard_rail_invalid", reason="text_required")
+    if len(cleaned) > GUARD_RAIL_MAX_CHARS:
+        raise ContributionError(422, "guard_rail_invalid", reason="too_long", limit=GUARD_RAIL_MAX_CHARS)
+    if secret_findings(cleaned):
+        raise ContributionError(422, "guard_rail_contains_secret")
+    return cleaned
+
+
+def clean_enforce(enforce: Any, text: str) -> list[str]:
+    if enforce is None:
+        return suggest_enforce(text)
+    if not isinstance(enforce, list) or any(e not in ENFORCE_VOCABULARY for e in enforce):
+        raise ContributionError(422, "guard_rail_invalid", reason="unknown_enforce", allowed=sorted(ENFORCE_VOCABULARY))
+    return sorted(set(enforce))
+
+
+def resolve_rails(rails_in: list[dict] | None, user: dict) -> list[dict]:
+    if not rails_in:
+        return []
+    if len(rails_in) > GUARD_RAILS_PER_SHARE_MAX:
+        raise ContributionError(422, "guard_rail_invalid", reason="too_many", limit=GUARD_RAILS_PER_SHARE_MAX)
+    repo = _repo()
+    out: list[dict] = []
+    seen: set[str] = set()
+    for entry in rails_in:
+        rail_id = entry.get("id") if isinstance(entry, dict) else None
+        if rail_id:
+            rail = repo.get_guard_rail(rail_id)
+            if rail is None or rail["user_id"] != user["id"] or rail.get("retired_at") is not None:
+                raise ContributionError(404, "guard_rail_not_found", id=rail_id)
+        else:
+            text = clean_rail_text((entry or {}).get("text"))
+            rail = repo.create_guard_rail(
+                user["id"], text=text, enforce=clean_enforce((entry or {}).get("enforce"), text)
+            )
+        if rail["id"] in seen:
+            continue
+        seen.add(rail["id"])
+        out.append({"guard_rail_id": rail["id"], "text": rail["text"], "enforce": list(rail.get("enforce") or [])})
+    return out
+
+
+def _cut(value: Any) -> Any:
+    if isinstance(value, str):
+        return value[:ARGUMENT_VALUE_MAX_CHARS]
+    if isinstance(value, dict):
+        return {str(k)[:100]: _cut(v) for k, v in list(value.items())[:50]}
+    if isinstance(value, list):
+        return [_cut(v) for v in value[:50]]
+    return value
+
+
+def record_call(
+    r: Resolved | None,
+    *,
+    channel_id: str,
+    turn_id: str | None,
+    actor_user_id: str | None,
+    tool: str,
+    arguments: dict | None,
+    status: str,
+    result: str | None = None,
+    blocked_by: str | None = None,
+) -> None:
+    try:
+        _repo().record_tool_call(
+            channel_id=channel_id,
+            turn_id=turn_id,
+            contribution_id=r.id if r is not None else None,
+            contributor_user_id=r.contribution["contributed_by_user_id"] if r is not None else None,
+            actor_user_id=actor_user_id,
+            tool=tool[:200],
+            arguments=_cut(arguments or {}),
+            status=status,
+            result_summary=(result or "")[:RESULT_SUMMARY_MAX_CHARS] or None,
+            guard_rails=[rail["text"] for rail in r.guard_rails] if r is not None else [],
+            blocked_by=blocked_by,
+        )
+    except Exception:
+        logger.warning("tool call on %s not recorded", r.id if r is not None else tool, exc_info=True)
+
+
+def record_data_call(
+    channel: dict, *, turn_id: str | None, actor_user_id: str | None, tool: str, arguments: dict, result: str | None
+) -> list[Resolved]:
+    if not is_contributed(channel):
+        return []
+    ctx = effective_context(channel)
+    used = data_uses(ctx, tool, arguments)
+    for r in used:
+        record_use(r, turn_id=turn_id, actor_user_id=actor_user_id, channel_id=channel["id"], how=f"data:{tool}")
+        record_call(
+            r,
+            channel_id=channel["id"],
+            turn_id=turn_id,
+            actor_user_id=actor_user_id,
+            tool=tool,
+            arguments=arguments,
+            status="done",
+            result=result,
+        )
+    return used

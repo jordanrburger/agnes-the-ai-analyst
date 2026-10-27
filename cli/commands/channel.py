@@ -692,11 +692,25 @@ def context_add(
     tools: list[str] | None = typer.Option(
         None, "--tool", help="A tool of the connection to share (repeat); default every read-only tool"
     ),
+    guard_rail: list[str] | None = typer.Option(
+        None, "--guard-rail", help="A guard rail for this item, new text (repeat)"
+    ),
+    guard_rail_id: list[str] | None = typer.Option(
+        None, "--guard-rail-id", help="A guard rail from your library by id (repeat)"
+    ),
     consent: bool = typer.Option(False, "--consent", help="Agree that any member can make the agent use this as you"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Bring one of your own items into a contributed channel. It runs as you whenever any member makes the agent use it; `--consent` is required."""
-    payload: dict[str, Any] = {"kind": kind, "ref_id": ref, "title": title, "tools": tools or None, "consent": consent}
+    """Bring one of your own items into a contributed channel. It runs as you whenever any member makes the agent use it; `--consent` is required. Guard rails are your conditions for using it; new texts are saved to your library (`agnes channel context guard-rails`)."""
+    rails = [{"id": rid} for rid in guard_rail_id or []] + [{"text": text} for text in guard_rail or []]
+    payload: dict[str, Any] = {
+        "kind": kind,
+        "ref_id": ref,
+        "title": title,
+        "tools": tools or None,
+        "guard_rails": rails or None,
+        "consent": consent,
+    }
     if body_file is not None:
         payload["body"] = body_file.read_text(encoding="utf-8")
     _mutate(
@@ -720,3 +734,16 @@ def context_withdraw(
         ),
         lambda _body: f"{contribution_id} withdrawn.",
     )
+
+
+@context_app.command("guard-rails")
+def context_guard_rails(as_json: bool = typer.Option(False, "--json")) -> None:
+    """Your guard rail library: the conditions you attach to what you share, and whether Agnes enforces each."""
+
+    def render(body: dict) -> None:
+        for row in body.get("data") or []:
+            mark = " (enforced: " + ", ".join(row.get("enforce") or []) + ")" if row.get("enforced") else ""
+            typer.echo(f"{row['id']}  {row['text']}{mark}")
+        typer.echo("source: server")
+
+    _show(as_json, lambda: api_get_json("/api/v1/me/guard-rails"), render)

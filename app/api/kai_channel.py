@@ -126,18 +126,18 @@ def _after_data_tool(session_id: str, channel: dict, name: str, arguments: Any, 
     from src.request_memo import request_memo
 
     with request_memo():
-        ctx = cc.effective_context(channel)
-        turn = chat_channel_repo().running_turn_for_session(session_id)
-        for r in cc.data_uses(ctx, name, arguments if isinstance(arguments, dict) else {}):
-            cc.record_use(
-                r,
+        if name != "query":
+            turn = chat_channel_repo().running_turn_for_session(session_id)
+            cc.record_data_call(
+                channel,
                 turn_id=turn["id"] if turn else None,
                 actor_user_id=turn["actor_user_id"] if turn else None,
-                channel_id=channel["id"],
-                how=f"data:{name}",
+                tool=name,
+                arguments=arguments if isinstance(arguments, dict) else {},
+                result=text,
             )
         if name in ("catalog", "collections_list"):
-            note = cc.data_provenance_note(ctx)
+            note = cc.data_provenance_note(cc.effective_context(channel))
             if note:
                 return f"{text}\n\n{note}"
     return text

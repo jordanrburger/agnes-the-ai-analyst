@@ -55,6 +55,44 @@ class ContributionToolOut(BaseModel):
     description: str = ""
 
 
+class GuardRailIn(BaseModel):
+    id: str | None = Field(default=None, max_length=100)
+    text: str | None = Field(default=None, max_length=2000)
+    enforce: list[str] | None = Field(default=None, max_length=10)
+
+
+class GuardRailOut(BaseModel):
+    guard_rail_id: str | None = None
+    text: str
+    enforce: list[str] = Field(default_factory=list)
+    enforced: bool = False
+
+
+class LibraryGuardRailOut(BaseModel):
+    id: str
+    text: str
+    enforce: list[str] = Field(default_factory=list)
+    enforced: bool = False
+    created_at: datetime
+    updated_at: datetime
+
+
+class LibraryGuardRailListOut(BaseModel):
+    source: Literal["server"] = "server"
+    data: list[LibraryGuardRailOut]
+    enforce_vocabulary: list[str]
+
+
+class LibraryGuardRailBody(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+    enforce: list[str] | None = Field(default=None, max_length=10)
+
+
+class LibraryGuardRailUpdateBody(BaseModel):
+    text: str | None = Field(default=None, max_length=2000)
+    enforce: list[str] | None = Field(default=None, max_length=10)
+
+
 class ContributionOut(BaseModel):
     id: str
     channel_id: str
@@ -75,6 +113,7 @@ class ContributionOut(BaseModel):
     usable: bool
     unusable_reason: str | None = None
     provenance: str
+    guard_rails: list[GuardRailOut] = Field(default_factory=list)
     mine: bool
     can_withdraw: bool
     can_remove: bool
@@ -127,6 +166,36 @@ class ContributeBody(BaseModel):
     title: str | None = Field(default=None, max_length=400)
     body: str | None = Field(default=None, max_length=200_000)
     tools: list[str] | None = Field(default=None, max_length=200)
+    guard_rails: list[GuardRailIn] | None = Field(default=None, max_length=20)
+    consent: bool = False
+
+
+class BatchItemIn(BaseModel):
+    kind: Kind
+    ref_id: str | None = Field(default=None, max_length=400)
+    title: str | None = Field(default=None, max_length=400)
+    body: str | None = Field(default=None, max_length=200_000)
+    tools: list[str] | None = Field(default=None, max_length=200)
+
+
+class BatchContributeBody(BaseModel):
+    items: list[BatchItemIn] = Field(min_length=1, max_length=50)
+    guard_rails: list[GuardRailIn] | None = Field(default=None, max_length=20)
+    consent: bool = False
+
+
+class ContributionListOut(BaseModel):
+    source: Literal["server"] = "server"
+    data: list[ContributionOut]
+
+
+class GuardRailsPutBody(BaseModel):
+    guard_rails: list[GuardRailIn] = Field(default_factory=list, max_length=20)
+
+
+class CopyContributionsBody(BaseModel):
+    from_channel_id: str = Field(min_length=1, max_length=200)
+    contribution_ids: list[str] | None = Field(default=None, max_length=200)
     consent: bool = False
 
 
@@ -162,6 +231,7 @@ class SeatContextItemOut(BaseModel):
     tables: list[str] | None = None
     collections: list[str] | None = None
     read_with: str | None = None
+    guard_rails: list[GuardRailOut] = Field(default_factory=list)
 
 
 class SeatUnusableOut(BaseModel):
@@ -270,6 +340,7 @@ def _contribution_view(r: cc.Resolved, user: dict, member: dict, uses: dict, ema
         "usable": r.usable,
         "unusable_reason": r.reason,
         "provenance": cc.provenance_line(r),
+        "guard_rails": [cc.rail_view(rail) for rail in r.guard_rails],
         "mine": mine,
         "can_withdraw": live and mine,
         "can_remove": live and member["role"] in MANAGER_ROLES,
@@ -312,7 +383,14 @@ def _resolved(channel: dict, row: dict) -> cc.Resolved:
         blocks=blocks,
         member_ids=frozenset(m["user_id"] for m in members),
         joined_at={m["user_id"]: m.get("joined_at") for m in members},
+        guard_rails=repo.guard_rails_for([row["id"]]).get(row["id"], []),
     )
+
+
+def _rails_in(rails: list[GuardRailIn] | None) -> list[dict] | None:
+    if rails is None:
+        return None
+    return [r.model_dump(exclude_none=True) for r in rails]
 
 
 @router.get("/chat-channels/{channel_id}/context", response_model=ChannelContextOut)
@@ -377,6 +455,10 @@ def contribute(channel_id: str, body: ContributeBody, user: dict = Depends(_pers
         )
     except cc.ContributionError as exc:
         raise _from(exc) from exc
+    try:
+        rails = cc.resolve_rails(_rails_in(body.guard_rails), user)
+    except cc.ContributionError as exc:
+        raise _from(exc) from exc
     status = (
         cpg.STATUS_PENDING
         if policy.get("approval_required") and member["role"] not in MANAGER_ROLES
@@ -388,6 +470,7 @@ def contribute(channel_id: str, body: ContributeBody, user: dict = Depends(_pers
             contributed_by_user_id=user["id"],
             status=status,
             max_live=channel_config.max_contributions(),
+            guard_rails=rails,
             **prepared,
         )
     except cpg.ContributionDuplicate as exc:
@@ -404,6 +487,7 @@ def contribute(channel_id: str, body: ContributeBody, user: dict = Depends(_pers
             "ref_id": row.get("ref_id"),
             "status": row["status"],
             "tools": len(row["options"].get("tools") or []),
+            "guard_rails": len(rails),
         },
     )
     return _views([_resolved(channel, row)], user, member)[0]
@@ -617,7 +701,9 @@ def _seat(user: Any = Depends(get_current_user)) -> tuple[Any, dict]:
     return user, channel
 
 
-def _seat_item(principal: Any, channel: dict, contribution_id: str) -> cc.Resolved:
+def _seat_item(
+    principal: Any, channel: dict, contribution_id: str, tool: str, arguments: dict | None = None
+) -> cc.Resolved:
     ctx = cc.effective_context(channel)
     r = ctx.find(contribution_id)
     if r is None:
@@ -631,6 +717,16 @@ def _seat_item(principal: Any, channel: dict, contribution_id: str) -> cc.Resolv
             "chat_channel.contribution_use",
             channel["id"],
             {"contribution_id": r.id, "kind": r.kind, "turn_id": principal.turn_id, "refused": r.reason},
+        )
+        cc.record_call(
+            r,
+            channel_id=channel["id"],
+            turn_id=principal.turn_id,
+            actor_user_id=principal.actor_user_id,
+            tool=tool,
+            arguments=arguments,
+            status="blocked",
+            blocked_by=r.reason,
         )
         raise _error(409, "contribution_unusable", reason=r.reason, contributed_by=r.contributor_name)
     return r
@@ -663,14 +759,24 @@ def seat_context(seat: tuple[Any, dict] = Depends(_seat)) -> dict:
 def seat_read(contribution_id: str, seat: tuple[Any, dict] = Depends(_seat)) -> dict:
     """For the channel's agent only: read one contribution (instructions, a note, a skill or plugin's skills, a file's text, or how to use a data item or a connection), headed by its contributor. `409 contribution_unusable` with the reason when it stopped working."""
     principal, channel = seat
-    r = _seat_item(principal, channel, contribution_id)
+    tool = "channel_context_read"
+    r = _seat_item(principal, channel, contribution_id, tool)
+    call = {
+        "channel_id": channel["id"],
+        "turn_id": principal.turn_id,
+        "actor_user_id": principal.actor_user_id,
+        "tool": tool,
+        "arguments": {},
+    }
     try:
         text = cc.read_content(r)
     except cc.ContributionError as exc:
+        cc.record_call(r, **call, status="blocked", blocked_by=str(exc.detail.get("reason") or exc.code))
         raise _from(exc) from exc
     cc.record_use(
         r, turn_id=principal.turn_id, actor_user_id=principal.actor_user_id, channel_id=channel["id"], how="read"
     )
+    cc.record_call(r, **call, status="done", result=f"read {len(text)} characters")
     return {"id": r.id, "kind": r.kind, "contributed_by": r.contributor_name, "text": text}
 
 
@@ -680,13 +786,26 @@ async def seat_call(contribution_id: str, body: SeatCallBody, seat: tuple[Any, d
     import asyncio
 
     principal, channel = seat
-    r = await asyncio.to_thread(_seat_item, principal, channel, contribution_id)
+    r = await asyncio.to_thread(_seat_item, principal, channel, contribution_id, body.tool, body.arguments)
     if r.kind != cc.KIND_MCP:
         raise _error(422, "contribution_not_a_connection", kind=r.kind)
+    call = {
+        "channel_id": channel["id"],
+        "turn_id": principal.turn_id,
+        "actor_user_id": principal.actor_user_id,
+        "tool": body.tool,
+        "arguments": body.arguments,
+    }
     try:
         is_error, text = await cc.call_contributed_tool(r, body.tool, body.arguments, channel_id=channel["id"])
     except cc.ContributionError as exc:
+        blocked_by = exc.detail.get("guard_rail") or exc.detail.get("detail") or exc.code
+        await asyncio.to_thread(
+            cc.record_call, r, **call, status="error" if exc.status >= 500 else "blocked", blocked_by=str(blocked_by)
+        )
         raise _from(exc) from exc
+    summary = text.split("\n\n", 1)[-1]
+    await asyncio.to_thread(cc.record_call, r, **call, status="error" if is_error else "done", result=summary)
     await asyncio.to_thread(
         cc.record_use,
         r,
@@ -696,3 +815,271 @@ async def seat_call(contribution_id: str, body: SeatCallBody, seat: tuple[Any, d
         how=f"tool:{body.tool}",
     )
     return {"id": r.id, "tool": body.tool, "contributed_by": r.contributor_name, "is_error": is_error, "text": text}
+
+
+def _library_view(rail: dict) -> dict:
+    view = cc.rail_view(rail)
+    return {**view, "id": rail["id"], "created_at": rail["created_at"], "updated_at": rail["updated_at"]}
+
+
+def _own_rail(rail_id: str, user: dict) -> dict:
+    rail = chat_channel_contributions_repo().get_guard_rail(rail_id)
+    if rail is None or rail["user_id"] != user["id"] or rail.get("retired_at") is not None:
+        raise _error(404, "guard_rail_not_found", id=rail_id)
+    return rail
+
+
+@router.get("/me/guard-rails", response_model=LibraryGuardRailListOut)
+def list_my_guard_rails(user: dict = Depends(_person)) -> dict:
+    """Your guard rail library: the rules you wrote for what you share into contributed channels, newest first. `enforced` says whether Agnes enforces a rule mechanically (`enforce: ["read_only"]`) or the agent follows it."""
+    rails = chat_channel_contributions_repo().list_guard_rails(user["id"])
+    return {
+        "source": "server",
+        "data": [_library_view(r) for r in rails],
+        "enforce_vocabulary": sorted(cc.ENFORCE_VOCABULARY),
+    }
+
+
+@router.post("/me/guard-rails", response_model=LibraryGuardRailOut, status_code=201)
+def create_my_guard_rail(body: LibraryGuardRailBody, user: dict = Depends(_person)) -> dict:
+    """Save a guard rail to your library. Without `enforce` the server suggests it from the text ("read only", "never create, change or delete" give `read_only`). The same text and enforcement saved twice returns the existing entry. `422 guard_rail_invalid`, `422 guard_rail_contains_secret`."""
+    try:
+        text = cc.clean_rail_text(body.text)
+        enforce = cc.clean_enforce(body.enforce, text)
+    except cc.ContributionError as exc:
+        raise _from(exc) from exc
+    rail = chat_channel_contributions_repo().create_guard_rail(user["id"], text=text, enforce=enforce)
+    log_safe(
+        user_id=user["id"], action="guard_rail.create", resource=f"guard_rail:{rail['id']}", params={"enforce": enforce}
+    )
+    return _library_view(rail)
+
+
+@router.patch("/me/guard-rails/{rail_id}", response_model=LibraryGuardRailOut)
+def update_my_guard_rail(rail_id: str, body: LibraryGuardRailUpdateBody, user: dict = Depends(_person)) -> dict:
+    """Edit a guard rail in your library. Items you already shared keep the guard rails they were shared with; change those per item."""
+    rail = _own_rail(rail_id, user)
+    if body.text is None and body.enforce is None:
+        raise _error(422, "nothing_to_update")
+    try:
+        text = cc.clean_rail_text(body.text) if body.text is not None else rail["text"]
+        enforce = cc.clean_enforce(body.enforce, text) if body.enforce is not None else None
+    except cc.ContributionError as exc:
+        raise _from(exc) from exc
+    updated = chat_channel_contributions_repo().update_guard_rail(
+        rail_id, text=text if body.text is not None else None, enforce=enforce
+    )
+    log_safe(user_id=user["id"], action="guard_rail.update", resource=f"guard_rail:{rail_id}", params={})
+    return _library_view(updated)
+
+
+@router.delete("/me/guard-rails/{rail_id}", status_code=204)
+def retire_my_guard_rail(rail_id: str, user: dict = Depends(_person)) -> Response:
+    """Retire a guard rail from your library. Items already shared with it keep it."""
+    _own_rail(rail_id, user)
+    chat_channel_contributions_repo().retire_guard_rail(rail_id)
+    log_safe(user_id=user["id"], action="guard_rail.retire", resource=f"guard_rail:{rail_id}", params={})
+    return Response(status_code=204)
+
+
+def _share(
+    channel: dict,
+    member: dict,
+    user: dict,
+    items: list[dict],
+    *,
+    rails: list[dict] | None,
+    consent: bool,
+    audit_action: str = "chat_channel.contribution_add",
+    audit_extra: dict | None = None,
+) -> list[dict]:
+    _require_open(channel)
+    repo = chat_channel_contributions_repo()
+    policy = repo.get_policy(channel["id"])
+    refusal = _contribute_refusal(member, policy)
+    if refusal is not None:
+        raise _error(403, refusal)
+    if not consent:
+        raise _error(422, "contribution_consent_required", consent_text=cc.CONSENT_TEXT)
+    prepared_items = []
+    for index, item in enumerate(items):
+        kind_reason = cc.kind_allowed(item["kind"], policy)
+        if kind_reason is not None:
+            raise _error(422, "contribution_kind_not_allowed", kind=item["kind"], reason=kind_reason, index=index)
+        ref = (item.get("ref_id") or "").strip() or None
+        if ref and repo.is_blocked(channel["id"], item["kind"], ref):
+            raise _error(422, "contribution_blocked", kind=item["kind"], id=ref, index=index)
+        try:
+            prepared = cc.prepare(
+                kind=item["kind"],
+                ref_id=item.get("ref_id"),
+                title=item.get("title"),
+                body=item.get("body"),
+                tools=item.get("tools"),
+                contributor=user,
+            )
+        except cc.ContributionError as exc:
+            raise _error(exc.status, exc.code, index=index, **exc.detail) from exc
+        if "guard_rails" in item:
+            prepared["guard_rails"] = item["guard_rails"]
+        prepared_items.append(prepared)
+    status = (
+        cpg.STATUS_PENDING
+        if policy.get("approval_required") and member["role"] not in MANAGER_ROLES
+        else cpg.STATUS_ACTIVE
+    )
+    try:
+        rows = repo.add_many(
+            channel["id"],
+            prepared_items,
+            contributed_by_user_id=user["id"],
+            status=status,
+            max_live=channel_config.max_contributions(),
+            guard_rails=rails or [],
+        )
+    except cpg.ContributionDuplicate as exc:
+        raise _error(409, "contribution_duplicate", existing_id=exc.existing_id, index=exc.index) from exc
+    except cpg.ContributionLimitReached as exc:
+        raise _error(409, "contribution_limit_reached", limit=exc.limit) from exc
+    for row in rows:
+        _audit(
+            user["id"],
+            audit_action,
+            channel["id"],
+            {
+                "contribution_id": row["id"],
+                "kind": row["kind"],
+                "ref_id": row.get("ref_id"),
+                "status": row["status"],
+                **(audit_extra or {}),
+            },
+        )
+    return rows
+
+
+@router.post("/chat-channels/{channel_id}/contributions/batch", response_model=ContributionListOut, status_code=201)
+def contribute_batch(channel_id: str, body: BatchContributeBody, user: dict = Depends(_person)) -> dict:
+    """One share action: several of your items at once, all under the same guard rails. `guard_rails` takes entries from your library (`{"id": ...}`) or new ones (`{"text": ..., "enforce": [...]}`), which are saved to your library. Every item is checked first; either all are shared or none, and a refusal names the failing item by `index` with the same codes as a single contribution. `consent: true` is required."""
+    channel, member = _contributed_ctx(channel_id, user)
+    try:
+        rails = cc.resolve_rails(_rails_in(body.guard_rails), user)
+    except cc.ContributionError as exc:
+        raise _from(exc) from exc
+    rows = _share(
+        channel,
+        member,
+        user,
+        [i.model_dump() for i in body.items],
+        rails=rails,
+        consent=body.consent,
+        audit_extra={"batch": len(body.items), "guard_rails": len(rails)},
+    )
+    resolved = [_resolved(channel, row) for row in rows]
+    return {"source": "server", "data": _views(resolved, user, member)}
+
+
+@router.put("/chat-channels/{channel_id}/contributions/{contribution_id}/guard-rails", response_model=ContributionOut)
+def put_contribution_guard_rails(
+    channel_id: str, contribution_id: str, body: GuardRailsPutBody, user: dict = Depends(_person)
+) -> dict:
+    """The contributor replaces the guard rails of their item (library entries by `id` or new texts). In a channel that requires approval, removing or changing a guard rail sends a member's item back to `pending`; adding guard rails never does. `403 contribution_not_yours` for anyone else."""
+    channel, member = _contributed_ctx(channel_id, user)
+    _require_open(channel)
+    row = _one(channel, contribution_id)
+    if row["contributed_by_user_id"] != user["id"]:
+        raise _error(403, "contribution_not_yours")
+    repo = chat_channel_contributions_repo()
+    try:
+        rails = cc.resolve_rails(_rails_in(body.guard_rails), user)
+    except cc.ContributionError as exc:
+        raise _from(exc) from exc
+    before = {
+        (r["text"], tuple(r.get("enforce") or []))
+        for r in repo.guard_rails_for([contribution_id]).get(contribution_id, [])
+    }
+    after = {(r["text"], tuple(r.get("enforce") or [])) for r in rails}
+    try:
+        repo.set_contribution_guard_rails(contribution_id, rails)
+    except cpg.ContributionNotLive as exc:
+        raise _error(409, "contribution_not_live", status=exc.status) from exc
+    updated = repo.get(contribution_id)
+    if (
+        not before <= after
+        and updated["status"] == cpg.STATUS_ACTIVE
+        and repo.get_policy(channel_id).get("approval_required")
+        and member["role"] not in MANAGER_ROLES
+    ):
+        updated = repo.set_status(
+            contribution_id,
+            status=cpg.STATUS_PENDING,
+            reason="guard_rails_loosened",
+            by_user_id=user["id"],
+            only_from=(cpg.STATUS_ACTIVE,),
+        )
+    _audit(
+        user["id"],
+        "chat_channel.guard_rails_update",
+        channel_id,
+        {"contribution_id": contribution_id, "guard_rails": len(rails), "status": updated["status"]},
+    )
+    return _views([_resolved(channel, updated)], user, member)[0]
+
+
+def copy_own_contributions(
+    target: dict, member: dict, user: dict, from_channel_id: str, contribution_ids: list[str] | None, *, consent: bool
+) -> list[dict]:
+    from src.chat_channels import rules
+    from src.repositories import chat_channel_repo
+
+    source = chat_channel_repo().get_channel(from_channel_id)
+    if source is None or rules.channel_member(from_channel_id, user["id"]) is None:
+        raise _error(404, "channel_not_found", id=from_channel_id)
+    if not cc.is_contributed(source):
+        raise _error(409, "channel_not_contributed", id=from_channel_id)
+    repo = chat_channel_contributions_repo()
+    mine = [
+        c
+        for c in repo.list_for_channel(from_channel_id)
+        if c["contributed_by_user_id"] == user["id"] and c["status"] == cpg.STATUS_ACTIVE
+    ]
+    if contribution_ids is not None:
+        wanted = set(contribution_ids)
+        missing = sorted(wanted - {c["id"] for c in mine})
+        if missing:
+            raise _error(404, "contribution_not_found", ids=missing)
+        mine = [c for c in mine if c["id"] in wanted]
+    if not mine:
+        return []
+    rails = repo.guard_rails_for(c["id"] for c in mine)
+    items = [
+        {
+            "kind": c["kind"],
+            "ref_id": c.get("ref_id"),
+            "title": c["title"],
+            "body": c.get("body"),
+            "tools": (c["options"].get("tools") or None) if c["kind"] == cc.KIND_MCP else None,
+            "guard_rails": rails.get(c["id"], []),
+        }
+        for c in mine
+    ]
+    return _share(
+        target,
+        member,
+        user,
+        items,
+        rails=None,
+        consent=consent,
+        audit_action="chat_channel.contribution_copy",
+        audit_extra={"from_channel_id": from_channel_id},
+    )
+
+
+@router.post("/chat-channels/{channel_id}/contributions/copy", response_model=ContributionListOut, status_code=201)
+def copy_contributions(channel_id: str, body: CopyContributionsBody, user: dict = Depends(_person)) -> dict:
+    """ "Same as in #x": share your own live contributions from another contributed channel you belong to into this one, each with its guard rails (`contribution_ids` to pick, default all of yours). Each is checked again as a new contribution; other members' contributions are never copied. All or none, with the batch codes."""
+    channel, member = _contributed_ctx(channel_id, user)
+    rows = copy_own_contributions(
+        channel, member, user, body.from_channel_id, body.contribution_ids, consent=body.consent
+    )
+    resolved = [_resolved(channel, row) for row in rows]
+    return {"source": "server", "data": _views(resolved, user, member)}

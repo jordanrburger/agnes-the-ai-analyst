@@ -26,9 +26,10 @@ class ContributionNotFound(LookupError):
 
 
 class ContributionDuplicate(Exception):
-    def __init__(self, existing_id: str) -> None:
+    def __init__(self, existing_id: str, *, index: int = 0) -> None:
         super().__init__(existing_id)
         self.existing_id = existing_id
+        self.index = index
 
 
 class ContributionLimitReached(Exception):
@@ -50,6 +51,16 @@ def _contribution(row: Any) -> dict:
         out["options"] = json.loads(options) if options else {}
     elif options is None:
         out["options"] = {}
+    return out
+
+
+def _rail(row: Any) -> dict:
+    out = dict(row)
+    enforce = out.get("enforce")
+    if isinstance(enforce, str):
+        out["enforce"] = json.loads(enforce) if enforce else []
+    elif enforce is None:
+        out["enforce"] = []
     return out
 
 
@@ -209,20 +220,47 @@ class ChatChannelContributionsPgRepository:
         contributed_by_user_id: str,
         status: str,
         max_live: int,
+        guard_rails: list[dict] | None = None,
     ) -> dict:
-        contribution_id = f"cc_{secrets.token_hex(8)}"
+        rows = self.add_many(
+            channel_id,
+            [{"kind": kind, "ref_id": ref_id, "title": title, "body": body, "options": options}],
+            contributed_by_user_id=contributed_by_user_id,
+            status=status,
+            max_live=max_live,
+            guard_rails=guard_rails,
+        )
+        return rows[0]
+
+    def add_many(
+        self,
+        channel_id: str,
+        items: list[dict],
+        *,
+        contributed_by_user_id: str,
+        status: str,
+        max_live: int,
+        guard_rails: list[dict] | None = None,
+    ) -> list[dict]:
+        ids = [f"cc_{secrets.token_hex(8)}" for _ in items]
         with self._engine.begin() as conn:
             conn.execute(sa.text("SELECT id FROM chat_channels WHERE id = :c FOR UPDATE"), {"c": channel_id})
-            if ref_id:
+            seen: set[tuple[str, str]] = set()
+            for index, item in enumerate(items):
+                ref_id = item.get("ref_id")
+                if not ref_id:
+                    continue
+                key = (item["kind"], ref_id)
                 existing = conn.execute(
                     sa.text(
                         "SELECT id FROM chat_channel_contributions WHERE channel_id = :c AND kind = :k AND ref_id = :r "
                         "AND status IN ('pending', 'active')"
                     ),
-                    {"c": channel_id, "k": kind, "r": ref_id},
+                    {"c": channel_id, "k": item["kind"], "r": ref_id},
                 ).first()
-                if existing is not None:
-                    raise ContributionDuplicate(existing[0])
+                if existing is not None or key in seen:
+                    raise ContributionDuplicate(existing[0] if existing is not None else f"item {index}", index=index)
+                seen.add(key)
             live = conn.execute(
                 sa.text(
                     "SELECT count(*) FROM chat_channel_contributions WHERE channel_id = :c "
@@ -230,29 +268,236 @@ class ChatChannelContributionsPgRepository:
                 ),
                 {"c": channel_id},
             ).scalar_one()
-            if int(live) >= max_live:
+            if int(live) + len(items) > max_live:
                 raise ContributionLimitReached(max_live)
+            for contribution_id, item in zip(ids, items, strict=True):
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO chat_channel_contributions "
+                        "(id, channel_id, kind, ref_id, title, body, options, contributed_by_user_id, status) "
+                        "VALUES (:id, :c, :k, :r, :title, :body, CAST(:options AS jsonb), :by, :status)"
+                    ),
+                    {
+                        "id": contribution_id,
+                        "c": channel_id,
+                        "k": item["kind"],
+                        "r": item.get("ref_id"),
+                        "title": item["title"],
+                        "body": item.get("body"),
+                        "options": json.dumps(item.get("options") or {}),
+                        "by": contributed_by_user_id,
+                        "status": status,
+                    },
+                )
+                rails = item["guard_rails"] if item.get("guard_rails") is not None else (guard_rails or [])
+                self._write_rails(conn, contribution_id, rails)
+        out = []
+        for contribution_id in ids:
+            found = self.get(contribution_id)
+            assert found is not None
+            out.append(found)
+        return out
+
+    @staticmethod
+    def _write_rails(conn: Any, contribution_id: str, rails: list[dict]) -> None:
+        conn.execute(
+            sa.text("DELETE FROM chat_channel_contribution_guard_rails WHERE contribution_id = :c"),
+            {"c": contribution_id},
+        )
+        for position, rail in enumerate(rails):
             conn.execute(
                 sa.text(
-                    "INSERT INTO chat_channel_contributions "
-                    "(id, channel_id, kind, ref_id, title, body, options, contributed_by_user_id, status) "
-                    "VALUES (:id, :c, :k, :r, :title, :body, CAST(:options AS jsonb), :by, :status)"
+                    "INSERT INTO chat_channel_contribution_guard_rails "
+                    "(contribution_id, position, guard_rail_id, text, enforce) "
+                    "VALUES (:c, :p, :g, :t, CAST(:e AS jsonb))"
                 ),
                 {
-                    "id": contribution_id,
-                    "c": channel_id,
-                    "k": kind,
-                    "r": ref_id,
-                    "title": title,
-                    "body": body,
-                    "options": json.dumps(options or {}),
-                    "by": contributed_by_user_id,
-                    "status": status,
+                    "c": contribution_id,
+                    "p": position,
+                    "g": rail.get("guard_rail_id"),
+                    "t": rail["text"],
+                    "e": json.dumps(list(rail.get("enforce") or [])),
                 },
             )
-        found = self.get(contribution_id)
+
+    def set_contribution_guard_rails(self, contribution_id: str, rails: list[dict]) -> None:
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text("SELECT status FROM chat_channel_contributions WHERE id = :id FOR UPDATE"),
+                {"id": contribution_id},
+            ).first()
+            if row is None:
+                raise ContributionNotFound(contribution_id)
+            if row[0] not in LIVE_STATUSES:
+                raise ContributionNotLive(str(row[0]))
+            self._write_rails(conn, contribution_id, rails)
+            conn.execute(
+                sa.text("UPDATE chat_channel_contributions SET updated_at = now() WHERE id = :id"),
+                {"id": contribution_id},
+            )
+
+    def guard_rails_for(self, contribution_ids: Iterable[str]) -> dict[str, list[dict]]:
+        ids = sorted(set(contribution_ids))
+        if not ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT contribution_id, position, guard_rail_id, text, enforce "
+                        "FROM chat_channel_contribution_guard_rails WHERE contribution_id = ANY(:ids) "
+                        "ORDER BY contribution_id, position"
+                    ),
+                    {"ids": ids},
+                )
+                .mappings()
+                .all()
+            )
+        out: dict[str, list[dict]] = {}
+        for r in rows:
+            enforce = r["enforce"]
+            if isinstance(enforce, str):
+                enforce = json.loads(enforce) if enforce else []
+            out.setdefault(r["contribution_id"], []).append(
+                {"guard_rail_id": r["guard_rail_id"], "text": r["text"], "enforce": list(enforce or [])}
+            )
+        return out
+
+    def list_guard_rails(self, user_id: str) -> list[dict]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM chat_channel_guard_rails WHERE user_id = :u AND retired_at IS NULL "
+                        "ORDER BY updated_at DESC, id"
+                    ),
+                    {"u": user_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [_rail(r) for r in rows]
+
+    def get_guard_rail(self, rail_id: str) -> dict | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(sa.text("SELECT * FROM chat_channel_guard_rails WHERE id = :id"), {"id": rail_id})
+                .mappings()
+                .first()
+            )
+        return _rail(row) if row else None
+
+    def create_guard_rail(self, user_id: str, *, text: str, enforce: list[str]) -> dict:
+        rail_id = f"gr_{secrets.token_hex(8)}"
+        with self._engine.begin() as conn:
+            existing = (
+                conn.execute(
+                    sa.text(
+                        "SELECT id FROM chat_channel_guard_rails WHERE user_id = :u AND retired_at IS NULL "
+                        "AND text = :t AND enforce = CAST(:e AS jsonb)"
+                    ),
+                    {"u": user_id, "t": text, "e": json.dumps(enforce)},
+                )
+                .scalars()
+                .first()
+            )
+            if existing is not None:
+                rail_id = existing
+            else:
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO chat_channel_guard_rails (id, user_id, text, enforce) "
+                        "VALUES (:id, :u, :t, CAST(:e AS jsonb))"
+                    ),
+                    {"id": rail_id, "u": user_id, "t": text, "e": json.dumps(enforce)},
+                )
+        found = self.get_guard_rail(rail_id)
         assert found is not None
         return found
+
+    def update_guard_rail(self, rail_id: str, *, text: str | None, enforce: list[str] | None) -> dict:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE chat_channel_guard_rails SET text = COALESCE(:t, text), "
+                    "enforce = COALESCE(CAST(:e AS jsonb), enforce), updated_at = now() "
+                    "WHERE id = :id AND retired_at IS NULL"
+                ),
+                {"id": rail_id, "t": text, "e": json.dumps(enforce) if enforce is not None else None},
+            )
+        found = self.get_guard_rail(rail_id)
+        assert found is not None
+        return found
+
+    def retire_guard_rail(self, rail_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE chat_channel_guard_rails SET retired_at = now(), updated_at = now() WHERE id = :id"),
+                {"id": rail_id},
+            )
+
+    def record_tool_call(
+        self,
+        *,
+        channel_id: str,
+        turn_id: str | None,
+        contribution_id: str | None,
+        contributor_user_id: str | None,
+        actor_user_id: str | None,
+        tool: str,
+        arguments: dict,
+        status: str,
+        result_summary: str | None,
+        guard_rails: list[str],
+        blocked_by: str | None,
+    ) -> str:
+        call_id = f"tc_{secrets.token_hex(8)}"
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO chat_channel_tool_calls (id, channel_id, turn_id, contribution_id, "
+                    "contributor_user_id, actor_user_id, tool, arguments, status, result_summary, guard_rails, "
+                    "blocked_by) VALUES (:id, :c, :t, :cid, :cu, :a, :tool, CAST(:args AS jsonb), :s, :r, "
+                    "CAST(:g AS jsonb), :b)"
+                ),
+                {
+                    "id": call_id,
+                    "c": channel_id,
+                    "t": turn_id,
+                    "cid": contribution_id,
+                    "cu": contributor_user_id,
+                    "a": actor_user_id,
+                    "tool": tool,
+                    "args": json.dumps(arguments, default=str),
+                    "s": status,
+                    "r": result_summary,
+                    "g": json.dumps(guard_rails),
+                    "b": blocked_by,
+                },
+            )
+        return call_id
+
+    def tool_calls_for_turns(self, turn_ids: Iterable[str]) -> dict[str, list[dict]]:
+        ids = sorted({t for t in turn_ids if t})
+        if not ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text("SELECT * FROM chat_channel_tool_calls WHERE turn_id = ANY(:ids) ORDER BY created_at, id"),
+                    {"ids": ids},
+                )
+                .mappings()
+                .all()
+            )
+        out: dict[str, list[dict]] = {}
+        for r in rows:
+            row = dict(r)
+            for key in ("arguments", "guard_rails"):
+                if isinstance(row.get(key), str):
+                    row[key] = json.loads(row[key]) if row[key] else None
+            out.setdefault(row["turn_id"], []).append(row)
+        return out
 
     def get(self, contribution_id: str) -> dict | None:
         with self._engine.connect() as conn:

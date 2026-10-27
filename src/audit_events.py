@@ -1181,6 +1181,21 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "A channel's agent used a member's contribution in a turn, or was refused it with the reason.",
     ),
+    "chat_channel.guard_rails_update": AuditEvent(
+        "chat_channel.guard_rails_update", "mutation", "A contributor changed the guard rails of their contribution."
+    ),
+    "chat_channel.contribution_copy": AuditEvent(
+        "chat_channel.contribution_copy",
+        "mutation",
+        "A member shared their own contributions from another channel into this one, with their guard rails.",
+    ),
+    "guard_rail.create": AuditEvent(
+        "guard_rail.create", "mutation", "A person saved a guard rail to their own guard rail library."
+    ),
+    "guard_rail.update": AuditEvent("guard_rail.update", "mutation", "A person edited a guard rail in their library."),
+    "guard_rail.retire": AuditEvent(
+        "guard_rail.retire", "mutation", "A person retired a guard rail from their library."
+    ),
     "chat_channel.context_policy": AuditEvent(
         "chat_channel.context_policy", "mutation", "A channel owner or manager changed the channel's context policy."
     ),
