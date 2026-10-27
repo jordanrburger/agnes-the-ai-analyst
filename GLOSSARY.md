@@ -1035,6 +1035,14 @@ _Avoid_: Owner credentials, borrowed login, delegated auth, credential sharing
 Whoever runs the host an instance runs on and holds its keys: the organization itself on its own infrastructure, or the company that hosts the instance for it. An Operator acts on the host and an Admin acts inside Agnes. An Operator is not by that fact a Maintainer: a Maintainer is a member of the Maintainer group, which an Operator typically reaches through a service account.
 _Avoid_: Vendor, host admin, sysadmin
 
+**Identity-only policy**:
+A table access policy whose row filter reads no column of the table, only who is asking (their groups, email or user ID) and fixed values, and which passes the table's columns through unmasked. Each person therefore sees either every row or none, so a policy preview answers it with a Row verdict rather than sample rows. A policy that compares the person's groups with a column of the table is not one.
+_Avoid_: Group-only policy, table-level policy
+
+**Row verdict**:
+What a policy preview concludes for one person or group under an Identity-only policy: sees every row, or sees none, read from that persona's exact row count over the whole table. Never derived from a sample.
+_Avoid_: Verdict (alone), access result
+
 ## Administration
 
 How an admin shapes the instance itself, apart from who may reach what.

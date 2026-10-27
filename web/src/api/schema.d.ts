@@ -57955,6 +57955,8 @@ export interface components {
             error?: string | null;
             /** Group */
             group: string;
+            /** Row Verdict */
+            row_verdict?: ("all_rows" | "no_rows" | "some_rows") | null;
             /** Rows Visible */
             rows_visible?: number | null;
         };
@@ -57962,19 +57964,38 @@ export interface components {
         PolicyNativeExecution: {
             /** Bytes Billed */
             bytes_billed: number;
+            /** Count Filter Column */
+            count_filter_column?: string | null;
             /** Dialect */
             dialect: string;
+            /**
+             * Estimate Source
+             * @default dry_run
+             * @enum {string}
+             */
+            estimate_source: "dry_run" | "unknown";
             /** Estimated Bytes */
-            estimated_bytes: number;
+            estimated_bytes: number | null;
             /**
              * Job Ids
              * @default []
              */
             job_ids: string[];
+            /** Object Type */
+            object_type?: string | null;
+            /** Sample Column */
+            sample_column?: string | null;
+            /**
+             * Sample Days
+             * @default []
+             */
+            sample_days: string[];
             /** Sample Method */
-            sample_method?: string | null;
+            sample_method?: ("tablesample" | "limit" | "partition_days") | null;
             /** Sample Percent */
             sample_percent?: number | null;
+            /** Sample Skipped Reason */
+            sample_skipped_reason?: ("identity_only_policy" | "sampling_unsupported" | "no_partitioned_window" | "window_too_expensive" | "window_price_unknown" | "window_failed") | null;
         };
         /** PolicyPreviewColumn */
         PolicyPreviewColumn: {
@@ -58070,6 +58091,8 @@ export interface components {
             /** Mapping Warning */
             mapping_warning?: string | null;
             native_execution?: components["schemas"]["PolicyNativeExecution"] | null;
+            /** Row Verdict */
+            row_verdict?: ("all_rows" | "no_rows" | "some_rows") | null;
             /** Rows Total */
             rows_total?: number | null;
             /** Rows Visible */

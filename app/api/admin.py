@@ -4270,10 +4270,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 10737418240,
             "hint": (
-                "Cost guardrail (bytes) for one native preview call: the summed dry-run "
-                "estimate of every statement it would run; above it the call is refused with "
-                "policy_preview_too_expensive before any job runs, and each job also carries "
-                "the cap as its maximum bytes billed. 0 disables the gate. Read on every call. "
+                "Cost guardrail (bytes) for one native preview call. The dry-run estimate of the "
+                "row counts above it refuses the call with policy_preview_too_expensive before any "
+                "job runs; a sample window that does not fit in what is left is skipped and the "
+                "counts are returned without sample rows. Each job carries the cap as its maximum "
+                "bytes billed, except a block sample, which carries the table's unsampled size as "
+                "BigQuery requires. 0 disables the gate. Read on every call. "
                 "Default 10737418240 = 10 GiB."
             ),
         },
@@ -15667,11 +15669,30 @@ class PolicyTranspiled(BaseModel):
 
 class PolicyNativeExecution(BaseModel):
     dialect: str
-    estimated_bytes: int
+    estimated_bytes: int | None
+    estimate_source: Literal["dry_run", "unknown"] = "dry_run"
+    object_type: str | None = None
+    count_filter_column: str | None = None
     bytes_billed: int
     job_ids: list[str] = []
-    sample_method: str | None = None
+    sample_method: Literal["tablesample", "limit", "partition_days"] | None = None
     sample_percent: float | None = None
+    sample_skipped_reason: (
+        Literal[
+            "identity_only_policy",
+            "sampling_unsupported",
+            "no_partitioned_window",
+            "window_too_expensive",
+            "window_price_unknown",
+            "window_failed",
+        ]
+        | None
+    ) = None
+    sample_column: str | None = None
+    sample_days: list[str] = []
+
+
+PolicyRowVerdict = Literal["all_rows", "no_rows", "some_rows"]
 
 
 class PolicyPreviewResponse(BaseModel):
@@ -15684,12 +15705,14 @@ class PolicyPreviewResponse(BaseModel):
     transpiled: PolicyTranspiled | None = None
     mapping_warning: str | None = None
     native_execution: PolicyNativeExecution | None = None
+    row_verdict: PolicyRowVerdict | None = None
 
 
 class PolicyGroupPreview(BaseModel):
     group: str
     rows_visible: int | None = None
     error: str | None = None
+    row_verdict: PolicyRowVerdict | None = None
 
 
 class PolicyPreviewGroupsResponse(BaseModel):
@@ -15974,6 +15997,7 @@ def preview_table_policy(
             "transpiled": transpiled,
             "mapping_warning": mapping_warning,
             "native_execution": outcome.execution(),
+            "row_verdict": persona_outcome.row_verdict,
         }
 
     from src.access_policy_validate import PolicyValidationError, probe_policy
@@ -16205,6 +16229,7 @@ def preview_table_policy_all_groups(
                         if r.error is not None
                         else None
                     ),
+                    "row_verdict": r.row_verdict,
                 }
                 for g, r in zip(group_names, outcome.personas)
             ],
@@ -16734,11 +16759,21 @@ def _preview_table_policy_matrix_native(
                 "hidden_columns": hidden_columns,
                 "masked_columns": masked_columns,
                 "sample_rows": _sanitize_for_json(result.sample_rows),
+                "row_verdict": result.row_verdict,
             }
         )
-    union_coverage, no_op, pairwise_overlap = _policy_preview_matrix_derived(
-        entries, persona_visible_keys, universe_keys
-    )
+    union_coverage: float | None
+    no_op: bool | None
+    pairwise_overlap: list[dict[str, Any]] | None
+    if outcome.has_sample:
+        union_coverage, no_op, pairwise_overlap = _policy_preview_matrix_derived(
+            entries, persona_visible_keys, universe_keys
+        )
+    else:
+        union_coverage, pairwise_overlap = None, None
+        no_op = (
+            bool(entries) and all(e["rows_visible"] == e["rows_total"] for e in entries) if outcome.rows_total else None
+        )
 
     log_safe(
         user_id=user.get("id"),
