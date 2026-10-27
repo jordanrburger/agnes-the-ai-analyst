@@ -7249,6 +7249,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Takes effect on the next request."
             ),
         },
+        "session_projection_incremental": {
+            "kind": "bool",
+            "default": _flag_default("features", "session_projection_incremental", False),
+            "hint": (
+                "Project live Claude Code and Codex telemetry sessions incrementally: each projection job re-reads "
+                "only the last 15 minutes of events instead of the whole session, with the same usage rows, and "
+                "falls back to a full projection whenever it cannot prove them equal. Each job result names the "
+                "path it took. OFF by default. Takes effect on the next job. Needs a Postgres-backed instance."
+            ),
+        },
         "usage_visible_to_everyone": {
             "kind": "bool",
             "default": _flag_default("features", "usage_visible_to_everyone", False),

@@ -236,6 +236,8 @@ class UsageTurnsPgRepository:
         *,
         surface: str,
         user_id: str | None = None,
+        since: datetime | None = None,
+        recheck: Iterable[str] = (),
     ) -> dict[str, Any]:
         materialized = [dict(r) for r in rows]
         for row in materialized:
@@ -247,11 +249,16 @@ class UsageTurnsPgRepository:
         if user_id is not None:
             conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"usage_turns:{user_id}"})
             elsewhere = self._recorded_elsewhere(
-                conn, session_file, [row["turn_uuid"] for row in materialized], user_id=user_id, surface=surface
+                conn,
+                session_file,
+                [row["turn_uuid"] for row in materialized] + list(recheck),
+                user_id=user_id,
+                surface=surface,
             )
+        window = " AND occurred_at >= :since" if since else ""
         removed = conn.execute(
-            sa.text("DELETE FROM usage_turns WHERE session_file = :session_file RETURNING 1"),
-            {"session_file": session_file},
+            sa.text("DELETE FROM usage_turns WHERE session_file = :session_file" + window + " RETURNING 1"),
+            {"session_file": session_file, "since": since},
         ).fetchall()
         inserted = self._insert(conn, [row for row in materialized if row["turn_uuid"] not in elsewhere])
         refresh_turn_days_in(conn, [session_file])
