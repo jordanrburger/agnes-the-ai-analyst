@@ -897,6 +897,30 @@ def _chief_of_staff_owner_section(agent_row: dict) -> str:
     return owner_section(agent_row)
 
 
+def _self_setup_section(agent_row: dict) -> str:
+    agent_id = agent_row.get("id")
+    if not agent_id:
+        return ""
+    try:
+        from app.api.agent_self_settings import own_settings_summary
+
+        summary = own_settings_summary(str(agent_id))
+    except Exception:
+        logger.warning("self setup summary unavailable for agent %s", agent_id, exc_info=True)
+        return ""
+    if not summary:
+        return ""
+    try:
+        from src.repositories import agent_settings_versions_repo
+
+        priorities = agent_settings_versions_repo().get_priorities(str(agent_id)).strip()
+    except Exception:
+        logger.warning("self setup priorities unavailable for agent %s", agent_id, exc_info=True)
+        priorities = ""
+    block = f"\nPriorities, in this order:\n{priorities}\n" if priorities else ""
+    return f"\n{summary}\n{block}"
+
+
 def build_profile(
     agent_row: dict,
     *,
@@ -963,7 +987,8 @@ def build_profile(
         return None
     system_prompt = _chief_of_staff_owner_section(agent_row) + system_prompt
     slug = agent_row.get("slug") or agent_row.get("id") or "agent"
-    claude_md = system_prompt + _tone_and_greeting(agent_row, surface) + DATA_ACCESS_RAILS
+    claude_md = system_prompt + _tone_and_greeting(agent_row, surface) + _self_setup_section(agent_row)
+    claude_md += DATA_ACCESS_RAILS
     claude_md += WRITING_LOCALE_RAILS
     claude_md += PERIOD_BOUND_RAILS
     if graph_enabled_for(agent_row):

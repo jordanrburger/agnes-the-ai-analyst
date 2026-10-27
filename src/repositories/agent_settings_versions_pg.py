@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from typing import Any
+from uuid import uuid4
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Engine
+
+
+class AgentSettingsVersionsPgRepository:
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    def save(self, agent_id: str, snapshot: dict[str, Any], *, by_user_id: str | None, reason: str) -> dict[str, Any]:
+        row_id = str(uuid4())
+        now = datetime.now(UTC)
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("DELETE FROM agent_settings_versions WHERE agent_id = :a"), {"a": agent_id})
+            conn.execute(
+                sa.text(
+                    "INSERT INTO agent_settings_versions "
+                    "(id, agent_id, snapshot_json, replaced_by_user_id, reason, created_at) "
+                    "VALUES (:id, :a, :snap, :by, :reason, :now)"
+                ),
+                {
+                    "id": row_id,
+                    "a": agent_id,
+                    "snap": json.dumps(snapshot, ensure_ascii=False, default=str),
+                    "by": by_user_id,
+                    "reason": reason,
+                    "now": now,
+                },
+            )
+        return {"id": row_id, "agent_id": agent_id, "snapshot": snapshot, "reason": reason, "created_at": now}
+
+    def get_latest(self, agent_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT id, agent_id, snapshot_json, replaced_by_user_id, reason, created_at "
+                        "FROM agent_settings_versions WHERE agent_id = :a ORDER BY created_at DESC LIMIT 1"
+                    ),
+                    {"a": agent_id},
+                )
+                .mappings()
+                .first()
+            )
+        if row is None:
+            return None
+        out = dict(row)
+        out["snapshot"] = json.loads(out.pop("snapshot_json") or "{}")
+        return out
+
+    def delete(self, row_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("DELETE FROM agent_settings_versions WHERE id = :id"), {"id": row_id})
+
+    def get_priorities(self, agent_id: str) -> str:
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                sa.text("SELECT body FROM agent_priorities WHERE agent_id = :a"), {"a": agent_id}
+            ).scalar()
+        return str(value or "")
+
+    def set_priorities(self, agent_id: str, text: str) -> None:
+        with self._engine.begin() as conn:
+            if not text.strip():
+                conn.execute(sa.text("DELETE FROM agent_priorities WHERE agent_id = :a"), {"a": agent_id})
+                return
+            conn.execute(
+                sa.text(
+                    "INSERT INTO agent_priorities (agent_id, body, updated_at) VALUES (:a, :t, CURRENT_TIMESTAMP) "
+                    "ON CONFLICT (agent_id) DO UPDATE SET body = EXCLUDED.body, updated_at = EXCLUDED.updated_at"
+                ),
+                {"a": agent_id, "t": text},
+            )

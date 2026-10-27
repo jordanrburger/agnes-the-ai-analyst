@@ -580,6 +580,9 @@ _POSTING_TOOLS = frozenset(
         "my_schedules_list",
         "my_schedule_set",
         "my_schedule_delete",
+        "my_settings_get",
+        "my_settings_update",
+        "my_settings_undo",
         "remember_standing_instruction",
         "agent_schedule_propose",
     )

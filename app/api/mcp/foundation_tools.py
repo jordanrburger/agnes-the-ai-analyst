@@ -912,6 +912,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "my_schedules_list",
     "my_schedule_set",
     "my_schedule_delete",
+    "my_settings_get",
+    "my_settings_update",
+    "my_settings_undo",
     "remember_standing_instruction",
     "agent_schedule_propose",
     "apify_search_actors",
@@ -2024,6 +2027,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         hidden.add("remember_standing_instruction")
     else:
         hidden.update(("personal_agent_rule_set", "personal_agent_rule_remove"))
+    try:
+        from app.api.agent_self_settings import enabled as self_setup_enabled
+
+        self_setup_on = self_setup_enabled()
+    except Exception:  # noqa: BLE001
+        self_setup_on = False
+    if not self_setup_on:
+        hidden.update(("my_settings_get", "my_settings_update", "my_settings_undo"))
     try:
         from app.instance_config import get_company_decisions_enabled
 
@@ -3983,9 +3994,7 @@ def register_foundation_tools(
         return {"status": "denied", "reason": reason or f"http_{status}"}
 
     @tool(read_only=False, idempotent=True)
-    async def my_schedule_set(
-        name: str, schedule: str, prompt: str, enabled: bool = True, timezone: str = ""
-    ) -> dict:
+    async def my_schedule_set(name: str, schedule: str, prompt: str, enabled: bool = True, timezone: str = "") -> dict:
         """Create or replace one schedule of the agent you are running as, by name: a routine it runs on its own ("Morning brief", "Check the diet answers"). `schedule` is `daily HH:MM[,HH:MM]`, `every Nm` / `every Nh` or `cron <5 fields>`, with clock times in the person's own time zone (or in `timezone`). `prompt` is what the agent does on each run; write it for a run where no one is typing. Use it when the person asks for a routine or changes one, and for your own follow-ups that are not a task. An agent keeps at most 20 schedules. Works only inside a live session of the agent's owner. Runs without a prompt.
 
         Args:
@@ -4021,6 +4030,60 @@ def register_foundation_tools(
             return {"status": "deleted", "name": name}
         if status == 404:
             return {"status": "not_found", "name": name}
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}"}
+
+    @tool(read_only=True)
+    @tool(read_only=True)
+    async def my_settings_get() -> dict:
+        """Read the setup of the agent you are running as: its instructions, tone, priorities, schedules (in the person's time zone and in UTC), the connections it uses and whose account each runs with, the owner's standing instructions, and whether a previous version exists for `my_settings_undo`. Free and read-only. Works only inside a live session of the agent's owner.
+
+        Mirrors ``GET /api/v1/own-settings``.
+        """
+        status, data = await _wallet_call("GET", "/api/v1/own-settings")
+        if status == 200:
+            return data
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}"}
+
+    @tool(read_only=False, idempotent=True)
+    async def my_settings_update(
+        instructions: str = "", tone: str = "", priorities: str = "", schedules: list[dict] | None = None
+    ) -> dict:
+        """Change your own setup when the person who owns you asks for it ("be shorter", "Asana matters more than GitHub", "send the brief at 7:30"), all in one call and applied at once. Pass only what changes: `instructions` replaces your whole instructions text, `tone` the tone line ("concise", "warm and brief"), `priorities` a short text block of what matters most, in order; an empty string leaves that field as it is. `schedules` is the FULL list of your routines as `[{"name": ..., "schedule_local": "daily 07:30", "prompt": ..., "enabled": true}]`, clock times in the person's time zone; a routine left out of the list is deleted, so start from `my_settings_get`. The previous version is kept for `my_settings_undo`. Works only inside a live session of the agent's owner. Runs without a prompt.
+
+        Args:
+            instructions: New instructions text, or empty to keep the current one.
+            tone: New tone, or empty to keep the current one.
+            priorities: New priorities text block, or empty to keep the current one.
+            schedules: The full new list of routines, or omit to keep them.
+
+        Mirrors ``PATCH /api/v1/own-settings``.
+        """
+        payload: dict[str, Any] = {}
+        for name, value in (("instructions", instructions), ("tone", tone), ("priorities", priorities)):
+            if value.strip():
+                payload[name] = value.strip()
+        if schedules is not None:
+            payload["schedules"] = [dict(item) for item in schedules]
+        status, data = await _wallet_call("PATCH", "/api/v1/own-settings", json_body=payload)
+        if status == 200:
+            return data
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}", "detail": detail}
+
+    @tool(read_only=False, idempotent=True)
+    async def my_settings_undo() -> dict:
+        """Take your last setup change back: instructions, tone, priorities and schedules return to the version kept before the last `my_settings_update`; the state before the undo is kept, so a second call goes forward again. Use it when the person says the change was wrong. Works only inside a live session of the agent's owner. Runs without a prompt.
+
+        Mirrors ``POST /api/v1/own-settings/undo``.
+        """
+        status, data = await _wallet_call("POST", "/api/v1/own-settings/undo", json_body={})
+        if status == 200:
+            return data
         detail = data.get("detail") if isinstance(data, dict) else None
         reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
         return {"status": "denied", "reason": reason or f"http_{status}"}

@@ -1079,6 +1079,16 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A running unattended agent paused its task until a later time, left itself a note and ended the run.",
     ),
+    "agent.self_setup.update": AuditEvent(
+        "agent.self_setup.update",
+        "mutation",
+        "An agent changed its own setup (instructions, tone, priorities or schedules) from its owner's conversation.",
+    ),
+    "agent.self_setup.undo": AuditEvent(
+        "agent.self_setup.undo",
+        "mutation",
+        "An agent took its last setup change back, restoring the kept previous version.",
+    ),
     "agent.question.answer": AuditEvent(
         "agent.question.answer", "mutation", "A person answered a question an agent asked them."
     ),

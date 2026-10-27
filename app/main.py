@@ -697,6 +697,7 @@ from app.api.agent_runtime import shared_files_router as agent_runtime_shared_fi
 from app.api.agent_schedule_proposals import router as agent_schedule_proposals_router
 from app.api.agent_schedules import own_router as own_schedules_router
 from app.api.agent_schedules import router as agent_schedules_router
+from app.api.agent_self_settings import router as own_settings_router
 from app.api.agent_sessions import router as agent_sessions_router
 from app.api.agent_tasks import router as agent_tasks_router
 from app.api.agent_templates import router as agent_templates_router
@@ -3845,6 +3846,7 @@ def create_app() -> FastAPI:
     app.include_router(agent_schedules_router)
     app.include_router(agent_schedule_proposals_router)
     app.include_router(own_schedules_router)
+    app.include_router(own_settings_router)
     app.include_router(agent_tool_approvals_router)
     app.include_router(agent_triggers_router)
     app.include_router(agent_triggers_public_router)

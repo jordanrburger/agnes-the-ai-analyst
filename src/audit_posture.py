@@ -450,6 +450,8 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/schedule-proposals/{proposal_id}/decline": "agent_schedule_proposals.decline",
     "PUT /api/v1/own-schedules/{name}": "agent_schedules.self_set",
     "DELETE /api/v1/own-schedules/{name}": "agent_schedules.self_delete",
+    "PATCH /api/v1/own-settings": "agent.self_setup.update",
+    "POST /api/v1/own-settings/undo": "agent.self_setup.undo",
     # -- app.api.agent_triggers ------------------------------------------------
     # The handlers write their own log_safe rows (with the agent id the
     # middleware cannot derive); the declared action is what those rows use.
@@ -1718,6 +1720,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/agents/{slug}/schedules": "exempt:self",
     "GET /api/v1/schedule-proposals/{proposal_id}": "exempt:self",
     "GET /api/v1/own-schedules": "exempt:self",
+    "GET /api/v1/own-settings": "exempt:self",
     # -- app.api.agent_triggers --
     # The owner's own trigger config (never the secret) and its delivery
     # history (ids + statuses, never payloads).
@@ -3119,6 +3122,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "my_schedules_list": "exempt:self",
     "my_schedule_set": "agent_schedules.self_set",
     "my_schedule_delete": "agent_schedules.self_delete",
+    "my_settings_get": "exempt:self",
+    "my_settings_update": "agent.self_setup.update",
+    "my_settings_undo": "agent.self_setup.undo",
     "remember_standing_instruction": "standing_instruction.capture",
     "apify_search_actors": "wallet.access.call",
     "apify_fetch_actor_details": "wallet.access.call",

@@ -1,0 +1,375 @@
+from __future__ import annotations
+
+import hashlib
+import logging
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+
+from app.api.agent_schedules import (
+    MAX_SCHEDULES_PER_AGENT,
+    _own_serialize,
+    _own_zone,
+    _validate_name,
+    _validate_prompt,
+    _validate_schedule,
+)
+from app.api.agent_topics import require_posting_session
+from app.auth.access import require_agent_profiles_enabled
+from src.audit_helpers import log_safe
+from src.repositories import agent_schedules_repo, agent_settings_versions_repo, agents_repo, chat_session_repo
+
+logger = logging.getLogger(__name__)
+
+DISABLED_CODE = "agent_self_setup_disabled"
+TONE_MAX = 200
+PRIORITIES_MAX = 4000
+INSTRUCTIONS_MAX = 20000
+SUMMARY_MAX = 600
+
+
+def enabled() -> bool:
+    from src.chief_of_staff.provisioning import enabled as chief_of_staff_enabled
+
+    return chief_of_staff_enabled()
+
+
+def require_agent_self_setup_enabled() -> None:
+    if not enabled():
+        raise HTTPException(status_code=404, detail={"code": DISABLED_CODE})
+
+
+router = APIRouter(
+    prefix="/api/v1/own-settings",
+    tags=["agent-self-setup"],
+    dependencies=[Depends(require_agent_profiles_enabled), Depends(require_agent_self_setup_enabled)],
+)
+
+
+def _err(status_code: int, code: str, message: str) -> HTTPException:
+    return HTTPException(status_code=status_code, detail={"code": code, "message": message})
+
+
+class OwnScheduleItem(BaseModel):
+    name: str
+    schedule_local: str
+    prompt: str
+    enabled: bool = True
+
+
+class OwnSettingsPatch(BaseModel):
+    instructions: str | None = None
+    tone: str | None = None
+    priorities: str | None = None
+    schedules: list[OwnScheduleItem] | None = None
+    timezone: str | None = None
+
+
+def _own_agent(principal: tuple[str, str, str]) -> tuple[dict[str, Any], str]:
+    session_id, caller_user_id, _email = principal
+    session = chat_session_repo().get_session(session_id)
+    agent = agents_repo().get_by_id(session.agent_id) if session is not None and session.agent_id else None
+    if agent is None or agent.get("deleted_at") is not None:
+        raise _err(409, "own_settings_require_agent_session", "Only an agent's own session can read its settings")
+    if str(agent["owner_user_id"]) != str(caller_user_id):
+        raise _err(403, "own_settings_owner_only", "Only the agent's owner may run it to change its settings")
+    return _with_priorities(agent), caller_user_id
+
+
+def _with_priorities(agent: dict[str, Any]) -> dict[str, Any]:
+    return {**agent, "priorities": agent_settings_versions_repo().get_priorities(str(agent["id"]))}
+
+
+def _schedule_rows(agent_id: str) -> list[dict[str, Any]]:
+    return agent_schedules_repo().list_for_agent(agent_id)
+
+
+def _snapshot(agent: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "instructions": agent.get("system_prompt") or "",
+        "tone": agent.get("tone") or "",
+        "priorities": agent.get("priorities") or "",
+        "schedules": [
+            {"name": r["name"], "schedule": r["schedule"], "prompt": r["prompt"], "enabled": bool(r["enabled"])}
+            for r in _schedule_rows(agent["id"])
+        ],
+    }
+
+
+def _connections(agent: dict[str, Any]) -> list[dict[str, Any]]:
+    try:
+        from app.api.mcp_policy import agent_sign_in_modes
+        from app.services import agent_share_preview as preview_svc
+
+        built = preview_svc.build_share_preview(agent, "", "", True, show_all=True, attached_connections=True)
+        modes = agent_sign_in_modes(str(agent["id"])) or {}
+    except Exception:
+        logger.warning("own settings: connections unreadable for agent %s", agent.get("id"), exc_info=True)
+        return []
+    out = []
+    for item in built.get("items") or []:
+        if item.get("type") != "connection":
+            continue
+        mode = modes.get(str(item["id"])) or ("owner" if item.get("acts_as_owner") else "caller")
+        out.append({"id": str(item["id"]), "name": item.get("name") or str(item["id"]), "mode": mode})
+    return out
+
+
+def _standing_instructions(agent_id: str, owner_id: str) -> list[dict[str, Any]]:
+    try:
+        from src.standing_instructions import service as standing_service
+        from src.standing_instructions import settings as standing_settings
+
+        if not standing_settings.enabled():
+            return []
+        return [
+            {"id": item["id"], "text": item["text"], "shared": item["shared"]}
+            for item in standing_service.list_for(agent_id, owner_id)
+        ]
+    except Exception:
+        logger.warning("own settings: standing instructions unreadable for agent %s", agent_id, exc_info=True)
+        return []
+
+
+def settings_view(agent: dict[str, Any], owner_id: str) -> dict[str, Any]:
+    zone_name, zone = _own_zone(owner_id, None)
+    now = datetime.now(UTC)
+    previous = agent_settings_versions_repo().get_latest(agent["id"])
+    return {
+        "agent_id": agent["id"],
+        "name": agent.get("name"),
+        "instructions": agent.get("system_prompt") or "",
+        "tone": agent.get("tone") or "",
+        "priorities": agent.get("priorities") or "",
+        "timezone": zone_name,
+        "schedules": [_own_serialize(r, zone_name, zone, now) for r in _schedule_rows(agent["id"])],
+        "connections": _connections(agent),
+        "standing_instructions": _standing_instructions(agent["id"], owner_id),
+        "previous_version": None
+        if previous is None
+        else {"saved_at": str(previous["created_at"]), "reason": previous["reason"]},
+    }
+
+
+def _replace_schedules(agent: dict[str, Any], items: list[dict[str, Any]], now: datetime) -> None:
+    from app.services.agent_attention_notify import resolve_schedule_attention
+
+    repo = agent_schedules_repo()
+    wanted = {item["name"]: item for item in items}
+    for row in repo.list_for_agent(agent["id"]):
+        if row["name"] in wanted:
+            continue
+        repo.delete(row["id"])
+        resolve_schedule_attention(row["id"], "Schedule deleted")
+    for name, item in wanted.items():
+        existing = repo.get_by_name(agent["id"], name)
+        if existing is None:
+            repo.create(
+                id=str(uuid.uuid4()),
+                agent_id=agent["id"],
+                name=name,
+                schedule=item["schedule"],
+                prompt=item["prompt"],
+                enabled=bool(item["enabled"]),
+            )
+        else:
+            repo.update(
+                existing["id"],
+                reanchor_at=now if item["schedule"] != existing["schedule"] else None,
+                schedule=item["schedule"],
+                prompt=item["prompt"],
+                enabled=bool(item["enabled"]),
+            )
+
+
+def _text_field(value: str | None, *, name: str, limit: int, required: bool) -> str | None:
+    if value is None:
+        return None
+    text = value.strip()
+    if required and not text:
+        raise _err(400, f"invalid_{name}", f"{name} must not be empty")
+    if len(text) > limit:
+        raise _err(400, f"invalid_{name}", f"{name} must be at most {limit} characters")
+    return text
+
+
+def _validated_schedules(payload: OwnSettingsPatch, owner_id: str, now: datetime) -> list[dict[str, Any]] | None:
+    from src.agent_tasks.when import schedule_to_utc
+
+    if payload.schedules is None:
+        return None
+    if len(payload.schedules) > MAX_SCHEDULES_PER_AGENT:
+        raise _err(400, "schedule_limit", f"an agent keeps at most {MAX_SCHEDULES_PER_AGENT} schedules")
+    _zone_name, zone = _own_zone(owner_id, payload.timezone)
+    items: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in payload.schedules:
+        name = _validate_name(item.name)
+        if name in seen:
+            raise _err(400, "invalid_name", f"schedule name '{name}' is given twice")
+        seen.add(name)
+        items.append(
+            {
+                "name": name,
+                "schedule": _validate_schedule(schedule_to_utc(item.schedule_local, zone, now)),
+                "prompt": _validate_prompt(item.prompt),
+                "enabled": item.enabled,
+            }
+        )
+    return items
+
+
+def _apply(
+    agent: dict[str, Any], fields: dict[str, Any], schedules: list[dict[str, Any]] | None, now: datetime
+) -> None:
+    fields = dict(fields)
+    if "priorities" in fields:
+        agent_settings_versions_repo().set_priorities(str(agent["id"]), fields.pop("priorities") or "")
+    if fields:
+        agents_repo().update(agent["id"], **fields)
+    if schedules is not None:
+        _replace_schedules(agent, schedules, now)
+
+
+@router.get("")
+async def get_own_settings(principal: tuple[str, str, str] = Depends(require_posting_session)):
+    """The setup of the agent the calling session belongs to, for the agent itself: instructions, tone, priorities, schedules (stored UTC cadence plus `schedule_local` in the owner's time zone), connections with the account each runs with (`mode`), the owner's standing instructions and whether a `previous_version` exists for undo. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`); `404 agent_self_setup_disabled` while the switch is off."""
+    agent, owner_id = _own_agent(principal)
+    return settings_view(agent, owner_id)
+
+
+@router.patch("")
+async def patch_own_settings(
+    payload: OwnSettingsPatch, principal: tuple[str, str, str] = Depends(require_posting_session)
+):
+    """Change the setup of the agent the calling session belongs to, in one call: any of `instructions`, `tone`, `priorities` (a free text block the agent follows) and `schedules`, a full list of `{name, schedule_local, prompt, enabled}` that replaces the agent's schedules, clock times read in the owner's time zone (or `timezone`) and stored in UTC. Fields left out stay as they are. The previous version is kept for `POST /api/v1/own-settings/undo`. `400 invalid_instructions|invalid_tone|invalid_priorities|invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`, `400 nothing_to_change` for an empty patch. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`)."""
+    agent, owner_id = _own_agent(principal)
+    now = datetime.now(UTC)
+    fields: dict[str, Any] = {}
+    instructions = _text_field(payload.instructions, name="instructions", limit=INSTRUCTIONS_MAX, required=True)
+    if instructions is not None:
+        fields["system_prompt"] = instructions
+    tone = _text_field(payload.tone, name="tone", limit=TONE_MAX, required=True)
+    if tone is not None:
+        fields["tone"] = tone
+    priorities = _text_field(payload.priorities, name="priorities", limit=PRIORITIES_MAX, required=False)
+    if priorities is not None:
+        fields["priorities"] = priorities
+    schedules = _validated_schedules(payload, owner_id, now)
+    if not fields and schedules is None:
+        raise _err(400, "nothing_to_change", "give at least one of instructions, tone, priorities or schedules")
+    previous = _snapshot(agent)
+    agent_settings_versions_repo().save(agent["id"], previous, by_user_id=owner_id, reason="update")
+    _apply(agent, fields, schedules, now)
+    changed = sorted(
+        {"instructions" if k == "system_prompt" else k for k in fields}
+        | ({"schedules"} if schedules is not None else set())
+    )
+    log_safe(
+        user_id=owner_id,
+        action="agent.self_setup.update",
+        resource=f"agent:{agent['id']}",
+        params={"agent_id": agent["id"], "changed": changed},
+        result="success",
+    )
+    fresh = _with_priorities(agents_repo().get_by_id(agent["id"]) or agent)
+    return {**settings_view(fresh, owner_id), "changed": changed}
+
+
+@router.post("/undo")
+async def undo_own_settings(principal: tuple[str, str, str] = Depends(require_posting_session)):
+    """Take the last change to the agent's setup back: instructions, tone, priorities and schedules return to the kept previous version, and the state before the undo becomes the new previous version. `404 own_settings_no_previous_version` when nothing was changed yet. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`)."""
+    agent, owner_id = _own_agent(principal)
+    repo = agent_settings_versions_repo()
+    previous = repo.get_latest(agent["id"])
+    if previous is None:
+        raise _err(
+            404, "own_settings_no_previous_version", "There is no previous version of the settings to go back to"
+        )
+    now = datetime.now(UTC)
+    snapshot = previous["snapshot"]
+    current = _snapshot(agent)
+    repo.save(agent["id"], current, by_user_id=owner_id, reason="undo")
+    fields = {
+        "system_prompt": snapshot.get("instructions") or "",
+        "tone": snapshot.get("tone") or "",
+        "priorities": snapshot.get("priorities") or "",
+    }
+    _apply(agent, fields, list(snapshot.get("schedules") or []), now)
+    log_safe(
+        user_id=owner_id,
+        action="agent.self_setup.undo",
+        resource=f"agent:{agent['id']}",
+        params={"agent_id": agent["id"], "restored_from": str(previous["created_at"])},
+        result="success",
+    )
+    fresh = _with_priorities(agents_repo().get_by_id(agent["id"]) or agent)
+    return {**settings_view(fresh, owner_id), "restored": True}
+
+
+def _clip(text: str, limit: int) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def own_settings_summary(agent_id: str) -> str:
+    if not enabled():
+        return ""
+    try:
+        agent = agents_repo().get_by_id(agent_id)
+        if agent is None or agent.get("deleted_at") is not None:
+            return ""
+        agent = _with_priorities(agent)
+        owner_id = str(agent.get("owner_user_id") or "")
+        zone_name, zone = _own_zone(owner_id, None)
+        now = datetime.now(UTC)
+        from src.agent_tasks.when import schedule_to_local
+
+        schedules = [
+            f"{r['name']} ({schedule_to_local(r['schedule'], zone, now)}{'' if r['enabled'] else ', paused'})"
+            for r in _schedule_rows(agent_id)
+        ]
+        connections = [f"{c['name']} ({c['mode']})" for c in _connections(agent)]
+        standing = len(_standing_instructions(agent_id, owner_id)) if owner_id else 0
+    except Exception:
+        logger.warning("own settings summary unavailable for agent %s", agent_id, exc_info=True)
+        return ""
+    parts = [
+        (
+            "Your current setup (read it with my_settings_get, change it with my_settings_update when your "
+            "owner asks, take a change back with my_settings_undo):"
+        ),
+        f"Tone: {_clip(agent.get('tone') or 'concise', 80)}.",
+    ]
+    priorities = (agent.get("priorities") or "").strip()
+    parts.append(f"Priorities: {_clip(priorities, 220)}" if priorities else "Priorities: none set.")
+    parts.append(f"Schedules ({zone_name}): {_clip('; '.join(schedules), 150)}." if schedules else "Schedules: none.")
+    parts.append(f"Connections: {_clip(', '.join(connections), 100)}." if connections else "Connections: none.")
+    parts.append(f"Standing instructions from your owner: {standing}.")
+    return _clip(" ".join(parts), SUMMARY_MAX)
+
+
+def own_settings_version(agent_id: str) -> str:
+    summary = own_settings_summary(agent_id)
+    return "empty" if not summary else hashlib.sha256(summary.encode("utf-8")).hexdigest()[:16]
+
+
+def own_settings_turn_note(agent_id: str) -> str:
+    summary = own_settings_summary(agent_id)
+    if not summary:
+        return ""
+    return "[Your setup changed. This replaces every earlier description of your setup.]\n" + summary + "\n"
+
+
+__all__ = [
+    "DISABLED_CODE",
+    "enabled",
+    "own_settings_summary",
+    "own_settings_turn_note",
+    "own_settings_version",
+    "router",
+    "settings_view",
+]
