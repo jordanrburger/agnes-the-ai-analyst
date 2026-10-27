@@ -36,6 +36,8 @@ export interface ReviewRoles {
   isAdmin: boolean
   curator: boolean
   metricOwner: boolean
+  curatorTools: boolean
+  curatedDomainIds: readonly string[]
 }
 
 export function reviewRoles(bootstrap: Bootstrap): ReviewRoles {
@@ -45,6 +47,8 @@ export function reviewRoles(bootstrap: Bootstrap): ReviewRoles {
     isAdmin,
     curator: roles ? roles.curator : true,
     metricOwner: roles ? roles.metric_owner : false,
+    curatorTools: roles?.curator_tools === true,
+    curatedDomainIds: roles?.curated_domain_ids ?? [],
   }
 }
 
@@ -55,7 +59,10 @@ export function improvementTabs(bootstrap: Bootstrap, path: string): SectionTab[
     (tab) =>
       (tab.href !== FINDINGS_PATH || topicFindingsOn(bootstrap)) &&
       (tab.href === IMPROVEMENT_PATH ||
-        (roles.curator && (roles.isAdmin || !ADMIN_ONLY_TABS.has(tab.href)))),
+        (roles.curator &&
+          (roles.isAdmin ||
+            !ADMIN_ONLY_TABS.has(tab.href) ||
+            (roles.curatorTools && tab.href === QUESTIONS_PATH)))),
   )
 }
 

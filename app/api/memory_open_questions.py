@@ -8,10 +8,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.access import require_admin
 from app.auth.dependencies import require_person_credential
-from app.auth.super_admin import require_transcript_access
+from app.auth.super_admin import can_read_transcripts, require_transcript_access
 from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
-from src.corporate_memory.curation import curated_domain_ids, curator_tools_on
+from src.corporate_memory.curation import curated_domain_ids, curator_tools_on, explicit_curated_domain_ids
 from src.corporate_memory.open_questions import (
     OpenQuestion,
     OpenQuestionError,
@@ -487,15 +487,16 @@ def list_curated_open_questions(
     limit: int = Query(50, ge=1, le=200),
     user: dict = Depends(require_person_credential),
 ) -> OpenQuestionListResponse:
-    """The open knowledge questions in the domains you curate, for reading: an admin sees every question that has a
-    domain. Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is
+    """The open knowledge questions in the domains you curate, for reading: an admin who may read conversation
+    transcripts sees every question that has a domain, any other caller only the domains their curation grants name
+    (curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is
     empty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question
     with no domain is not listed. Needs curator review tools on (`404 not_found` otherwise) and a curation grant
     (`403 not_a_curator`).
     """
     if not curator_tools_on():
         raise HTTPException(status_code=404, detail={"error": "not_found"})
-    curated = curated_domain_ids(user)
+    curated = curated_domain_ids(user) if can_read_transcripts(user["id"]) else explicit_curated_domain_ids(user)
     if curated is not None and not curated:
         raise HTTPException(status_code=403, detail={"error": "not_a_curator"})
     questions = list_domain_questions(curated, limit=limit)

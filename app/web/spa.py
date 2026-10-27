@@ -1587,10 +1587,18 @@ def _home_features() -> dict[str, bool]:
     return {"artifacts": safe(_artifacts_available), "agents": safe(get_agent_profiles_enabled)}
 
 
-def _memory_review_roles(user: dict[str, Any]) -> dict[str, bool]:
-    from src.corporate_memory.curation import memory_reviewer_visible, metric_owner_scope
+def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
+    from src.corporate_memory.curation import (
+        curated_domain_ids,
+        curator_tools_on,
+        memory_reviewer_visible,
+        metric_owner_scope,
+    )
 
-    roles = {"curator": memory_reviewer_visible(user), "metric_owner": bool(metric_owner_scope(user))}
+    roles: dict[str, Any] = {"curator": memory_reviewer_visible(user), "metric_owner": bool(metric_owner_scope(user))}
+    if curator_tools_on():
+        curated = curated_domain_ids(user)
+        roles = {**roles, "curator_tools": True, "curated_domain_ids": sorted(curated or [])}
     return {**roles, "topic_findings": True} if _topic_findings_available() else roles
 
 
