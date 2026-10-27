@@ -1,5 +1,5 @@
-import { useQuery } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   CollapsibleList,
@@ -22,13 +22,20 @@ import type { WorkflowShow } from './types'
 export function TasksSection({ api, show }: { api: ApiClient; show: WorkflowShow }) {
   const client = useMemo(() => workflowsApi(api), [api])
   const id = show.artifact_id
-  const query = useQuery({
-    queryKey: TASKS_KEY(id),
-    queryFn: () => client.tasks(id),
-    retry: false,
-  })
   const [filter, setFilter] = useState('')
+  const [capped, setCapped] = useState(false)
+  const serverQuery = capped ? filter.trim() : ''
+  const query = useQuery({
+    queryKey: [...TASKS_KEY(id), serverQuery],
+    queryFn: () => client.tasks(id, serverQuery),
+    retry: false,
+    placeholderData: keepPreviousData,
+  })
   const { problems, busyTaskId, answer } = useAnswerTask(api, [TASKS_KEY(id), RUNS_KEY(id)])
+
+  useEffect(() => {
+    if (query.data && query.data.length >= TASKS_CAP) setCapped(true)
+  }, [query.data])
 
   if (query.isPending) return null
   if (query.isError) return <StateView state="failed" message={workflowError(query.error)} />
@@ -58,7 +65,7 @@ export function TasksSection({ api, show }: { api: ApiClient; show: WorkflowShow
       title="Questions for you"
       description="Steps of this workflow that wait for your answer. The run continues as soon as you send it."
     >
-      {(query.data.length > QUICK_FILTER_THRESHOLD || filter !== '') && (
+      {(query.data.length > QUICK_FILTER_THRESHOLD || capped || filter !== '') && (
         <DebouncedSearchInput
           q={filter}
           label="Filter questions"
@@ -68,7 +75,8 @@ export function TasksSection({ api, show }: { api: ApiClient; show: WorkflowShow
       )}
       {query.data.length >= TASKS_CAP && (
         <Note tone="neutral" heading={`Showing the first ${TASKS_CAP}`}>
-          More questions wait than fit here. Answer these and the rest appear.
+          More questions wait than fit here. Use the filter to find one, or answer these and the
+          rest appear.
         </Note>
       )}
       {items.length === 0 ? (

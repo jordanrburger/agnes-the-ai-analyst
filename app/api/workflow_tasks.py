@@ -61,10 +61,13 @@ def _refused(exc: WorkflowError) -> HTTPException:
 def list_my_tasks(
     limit: int = Query(100, ge=1, le=200),
     artifact_id: str | None = Query(default=None, max_length=100, description="Only this workflow's tasks."),
+    q: str | None = Query(
+        default=None, max_length=200, description="Only tasks whose step or question holds every word, any case."
+    ),
     user: Any = Depends(get_current_user),
 ) -> dict[str, list[dict[str, Any]]]:
     """Workflow steps waiting for your answer: the tasks given to you by name."""
-    return {"data": human_tasks.list_pending(require_person(user), limit, artifact_id)}
+    return {"data": human_tasks.list_pending(require_person(user), limit, artifact_id, q)}
 
 
 @router.get("/api/workflow-tasks/{task_id}", response_model=WorkflowTaskItem)

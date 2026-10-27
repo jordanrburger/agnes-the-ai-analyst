@@ -410,3 +410,14 @@ def test_the_open_task_notice_is_pushed_live_through_the_checked_path(svc, monke
     _tick(root)
     assert len(sent) == 1
     assert len(_notices(OTHER)) == 1
+
+
+def test_the_list_filters_on_the_server_by_every_word_of_step_or_question(svc):
+    _, activation = _save(svc, ASK)
+    root = _root(activation)
+    _tick(root)
+    assert len(human_tasks.list_pending(OTHER, q="PLAN fine")) == 1
+    assert len(human_tasks.list_pending(OTHER, q="ask plan")) == 1
+    assert human_tasks.list_pending(OTHER, q="plan nothing") == []
+    assert human_tasks.list_pending(OTHER, q="%") == []
+    assert human_tasks.list_pending(OTHER, q="_") == []

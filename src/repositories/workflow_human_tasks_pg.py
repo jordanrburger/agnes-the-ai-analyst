@@ -198,17 +198,31 @@ class WorkflowHumanTasksPgRepository:
         return int(result.rowcount or 0)
 
     def pending_for_user(
-        self, user_id: str, now: datetime, limit: int = 100, artifact_id: str | None = None
+        self,
+        user_id: str,
+        now: datetime,
+        limit: int = 100,
+        artifact_id: str | None = None,
+        terms: list[str] | None = None,
     ) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {"user": user_id, "now": now, "limit": limit, "artifact": artifact_id}
+        matching = ""
+        for index, term in enumerate(terms or []):
+            escaped = term.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            params[f"term{index}"] = f"%{escaped}%"
+            matching += (
+                f" AND (replace(replace(lower(t.step_name), '_', ' '), '-', ' ') || ' ' || lower(t.task)) "
+                f"LIKE :term{index} ESCAPE '\\'"
+            )
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
                     "SELECT t.*, r.artifact_id, r.mode AS run_mode FROM workflow_human_tasks t "
                     "JOIN workflow_runs r ON r.id = t.run_id WHERE t.state = 'open' AND t.expires_at > :now "
                     "AND t.assignee_user_id = :user AND (CAST(:artifact AS VARCHAR) IS NULL "
-                    "OR r.artifact_id = :artifact) ORDER BY t.created_at, t.id LIMIT :limit"
+                    "OR r.artifact_id = :artifact)" + matching + " ORDER BY t.created_at, t.id LIMIT :limit"
                 ),
-                {"user": user_id, "now": now, "limit": limit, "artifact": artifact_id},
+                params,
             ).mappings()
             return [dict(r) for r in rows]
 

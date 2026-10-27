@@ -197,10 +197,13 @@ def item_view(row: Mapping[str, Any], workflow_title: str | None = None) -> dict
     }
 
 
-def list_pending(user_id: str, limit: int = 100, artifact_id: str | None = None) -> list[dict[str, Any]]:
+def list_pending(
+    user_id: str, limit: int = 100, artifact_id: str | None = None, q: str | None = None
+) -> list[dict[str, Any]]:
     from src.repositories import workflow_human_tasks_repo
 
-    rows = workflow_human_tasks_repo().pending_for_user(user_id, _now(), limit, artifact_id)
+    terms = (q or "").lower().split()[:10]
+    rows = workflow_human_tasks_repo().pending_for_user(user_id, _now(), limit, artifact_id, terms)
     return [item_view(r) for r in rows]
 
 

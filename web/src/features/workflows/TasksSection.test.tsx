@@ -74,6 +74,25 @@ describe('Workflow tasks', () => {
     expect(await screen.findByRole('searchbox', { name: 'Filter questions' })).toBeInTheDocument()
   })
 
+  it('asks the server to filter once the list is cut off at its limit', async () => {
+    const many = Array.from({ length: 200 }, (_, n) => ({
+      ...TASK,
+      id: `wht-${n}`,
+      step: `step_${n}`,
+      task: `Question number ${n}`,
+    }))
+    renderAt(TAB, { 'GET /api/workflow-tasks': () => json({ data: many }) })
+    const box = await screen.findByRole('searchbox', { name: 'Filter questions' })
+    fireEvent.change(box, { target: { value: 'budget' } })
+    await waitFor(() =>
+      expect(
+        requestsTo('GET', '/api/workflow-tasks').some(
+          (r) => new URL(r.url).searchParams.get('q') === 'budget',
+        ),
+      ).toBe(true),
+    )
+  })
+
   it('shows the question and sends the answer', async () => {
     const plain = {
       ...TASK,

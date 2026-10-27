@@ -196,11 +196,11 @@ export function workflowsApi(api: ApiClient) {
           body: { decision, payload_hash: payloadHash, ...(reason ? { reason } : {}) },
         }),
       ),
-    tasks: async (id: string): Promise<WorkflowTask[]> =>
+    tasks: async (id: string, q?: string): Promise<WorkflowTask[]> =>
       (
         await unwrap(
           api.GET('/api/workflow-tasks', {
-            params: { query: { limit: TASKS_CAP, artifact_id: id } },
+            params: { query: { limit: TASKS_CAP, artifact_id: id, ...(q ? { q } : {}) } },
           }),
         )
       ).data,

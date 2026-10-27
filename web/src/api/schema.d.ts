@@ -137554,6 +137554,8 @@ export interface operations {
                 limit?: number;
                 /** @description Only this workflow's tasks. */
                 artifact_id?: string | null;
+                /** @description Only tasks whose step or question holds every word, any case. */
+                q?: string | null;
             };
             header?: {
                 authorization?: string | null;
