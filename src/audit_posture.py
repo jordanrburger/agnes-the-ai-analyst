@@ -1766,6 +1766,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/collaborative-sessions": "exempt:self",
     "GET /api/v1/collaborative-sessions/{session_id}": "collaborative_session.read",
     "GET /api/v1/collaborative-sessions/{session_id}/guard-rails/me": "exempt:self",
+    "GET /api/v1/collaborative-sessions/{session_id}/harness-uses": "exempt:self",
+    "GET /api/v1/me/harness-options": "exempt:self",
     "GET /api/v1/collaborative-sessions/{session_id}/guard-rail-questions": "collaborative_session.questions_read",
     "GET /api/v1/channel-seat/collab/artifact": "collaborative_session.artifact_read",
     "GET /api/v1/channel-seat/collab/changes": "exempt:noise",

@@ -90,6 +90,10 @@ def _session_heading(body: dict) -> str:
     return f"{body.get('id', '')}  {body.get('title', '')}{state}"
 
 
+def _scope(connections: list[str] | None, data: bool, skills: bool) -> dict:
+    return {"connections": list(connections or []), "data": data, "skills": skills}
+
+
 @collab_app.command("list", rich_help_panel=_SECTION_SESSIONS)
 def collab_list(
     conversation: str | None = typer.Option(
@@ -251,8 +255,13 @@ def collab_promote(
     artifact: str | None = typer.Option(
         None, "--artifact", help="Id of an artifact the conversation wrote, to share with the session"
     ),
+    lend_connection: list[str] | None = typer.Option(
+        None, "--lend-connection", help="Id of a connection to lend, read-only (repeat; see agnes collab options)"
+    ),
+    lend_data: bool = typer.Option(False, "--lend-data", help="Lend the tables and collections you can read"),
+    lend_skills: bool = typer.Option(False, "--lend-skills", help="Lend your Store skills"),
     consent: bool = typer.Option(
-        False, "--consent", help="Agree to lend your whole harness to the session under your guard rails"
+        False, "--consent", help="Agree to lend what you pick to the session under your guard rails"
     ),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
@@ -280,6 +289,7 @@ def collab_promote(
         "guard_rails": rails,
         "artifact_id": artifact,
         "consent": True,
+        "scope": _scope(lend_connection, lend_data, lend_skills),
     }
     _mutate(as_json, lambda: api_post_json(_BASE, payload), _promoted)
 
@@ -322,8 +332,13 @@ def collab_accept(
     guard_rails_file: Path | None = typer.Option(
         None, "--guard-rails-file", exists=True, dir_okay=False, help="Read your guard rails from this UTF-8 file"
     ),
+    lend_connection: list[str] | None = typer.Option(
+        None, "--lend-connection", help="Id of a connection to lend, read-only (repeat; see agnes collab options)"
+    ),
+    lend_data: bool = typer.Option(False, "--lend-data", help="Lend the tables and collections you can read"),
+    lend_skills: bool = typer.Option(False, "--lend-skills", help="Lend your Store skills"),
     consent: bool = typer.Option(
-        False, "--consent", help="Agree to lend your whole harness to the session under your guard rails"
+        False, "--consent", help="Agree to lend what you pick to the session under your guard rails"
     ),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
@@ -334,7 +349,7 @@ def collab_accept(
     """
     rails = _guard_rails_input(guard_rails, guard_rails_file, required=False, as_json=as_json)
     _require_consent(consent, "`agnes collab list` shows the consent text with the invitation", as_json=as_json)
-    payload: dict[str, Any] = {"consent": True}
+    payload: dict[str, Any] = {"consent": True, "scope": _scope(lend_connection, lend_data, lend_skills)}
     if rails is not None:
         payload["guard_rails"] = rails
 
@@ -437,6 +452,64 @@ def collab_guard_rails(
             "they apply from the next use of your harness."
         ),
     )
+
+
+@collab_app.command("options", rich_help_panel=_SECTION_GUARD_RAILS)
+def collab_options(as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show what you could lend: your connections with their read-only tools, your data and your Store skills."""
+
+    def render(body: dict) -> None:
+        for c in body.get("connections") or []:
+            typer.echo(f"connection {c.get('id')}  {c.get('name')} ({c.get('tools')} read-only tools)")
+        typer.echo(f"data: {body.get('tables')} table(s), {body.get('collections')} collection(s)")
+        typer.echo(f"skills: {body.get('skills')}")
+
+    _show(as_json, lambda: api_get_json("/api/v1/me/harness-options"), render)
+
+
+@collab_app.command("scope", rich_help_panel=_SECTION_GUARD_RAILS)
+def collab_scope(
+    session_id: str = typer.Argument(..., help="Session id"),
+    lend_connection: list[str] | None = typer.Option(
+        None, "--lend-connection", help="Id of a connection to lend, read-only (repeat; see agnes collab options)"
+    ),
+    lend_data: bool = typer.Option(False, "--lend-data", help="Lend the tables and collections you can read"),
+    lend_skills: bool = typer.Option(False, "--lend-skills", help="Lend your Store skills"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Replace what you lend to a Collaborative Session; nothing you leave out is lent. Applies from the next use."""
+    path = f"{_session_path(session_id)}/guard-rails/me"
+    current = api_get_json(path)
+    _mutate(
+        as_json,
+        lambda: api_put_json(
+            path,
+            {"markdown": current.get("markdown") or "", "scope": _scope(lend_connection, lend_data, lend_skills)},
+        ),
+        lambda body: f"Saved what you lend in {session_id}: {body.get('scope')}.",
+    )
+
+
+@collab_app.command("uses", rich_help_panel=_SECTION_GUARD_RAILS)
+def collab_uses(
+    session_id: str = typer.Argument(..., help="Session id"),
+    limit: int = typer.Option(50, "--limit", min=1, max=200),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """List every use the session made of your lent harness, newest first, with the guard-rail decision."""
+
+    def render(body: dict) -> None:
+        rows = body.get("data") or []
+        if not rows:
+            typer.echo("Nobody has used your harness in this session yet.")
+        for row in rows:
+            asker = (row.get("asker") or {}).get("name") or "someone"
+            decision = row.get("decision") or row.get("status")
+            typer.echo(f"{row.get('created_at')}  {decision}  {row.get('request')}  asked by {asker}")
+            if row.get("reason"):
+                typer.echo(f"    {row['reason']}")
+
+    _show(as_json, lambda: api_get_json(f"{_session_path(session_id)}/harness-uses", limit=limit), render)
 
 
 @collab_app.command("questions", rich_help_panel=_SECTION_GUARD_RAILS)

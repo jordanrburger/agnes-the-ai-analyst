@@ -58,6 +58,39 @@ class HarnessConnectionOut(BaseModel):
     tools: int
 
 
+class HarnessScope(BaseModel):
+    """What a member lends: the connections they picked by id (their read-only tools only), whether their tables and collections, and whether their Store skills. Nothing is lent that is not picked."""
+
+    connections: list[str] = Field(default_factory=list, max_length=50)
+    data: bool = False
+    skills: bool = False
+
+
+class HarnessOptionsOut(BaseModel):
+    source: Literal["server"] = "server"
+    connections: list[HarnessConnectionOut] = Field(default_factory=list)
+    tables: int = 0
+    collections: int = 0
+    skills: int = 0
+
+
+class HarnessUseOut(BaseModel):
+    id: str
+    tool: str
+    request: str
+    status: str
+    decision: str | None = None
+    reason: str | None = None
+    asker: PersonOut | None = None
+    turn_id: str | None = None
+    created_at: datetime
+
+
+class HarnessUsesOut(BaseModel):
+    source: Literal["server"] = "server"
+    data: list[HarnessUseOut]
+
+
 class HarnessOut(BaseModel):
     contribution_id: str
     usable: bool
@@ -69,11 +102,13 @@ class HarnessOut(BaseModel):
     skills: int = 0
     memory_notes: int = 0
     instructions: int = 0
+    scope: HarnessScope | None = None
 
 
 class GuardRailsOut(BaseModel):
     markdown: str
     updated_at: datetime
+    scope: HarnessScope | None = None
 
 
 class MemberOut(BaseModel):
@@ -179,6 +214,7 @@ class CreateBody(BaseModel):
     guard_rails: str = Field(min_length=1, max_length=cs.GUARD_RAILS_MAX_CHARS)
     artifact_id: str | None = Field(default=None, max_length=200)
     consent: bool = False
+    scope: HarnessScope | None = None
 
 
 class CollaborativeSessionInviteBody(BaseModel):
@@ -193,6 +229,7 @@ class InvitationsOut(BaseModel):
 class AcceptBody(BaseModel):
     guard_rails: str | None = Field(default=None, max_length=cs.GUARD_RAILS_MAX_CHARS)
     consent: bool = False
+    scope: HarnessScope | None = None
 
 
 class DeclineOut(BaseModel):
@@ -202,6 +239,7 @@ class DeclineOut(BaseModel):
 
 class GuardRailsBody(BaseModel):
     markdown: str = Field(min_length=1, max_length=cs.GUARD_RAILS_MAX_CHARS)
+    scope: HarnessScope | None = None
 
 
 class QuestionOut(BaseModel):
@@ -292,6 +330,7 @@ def create_collaborative_session(body: CreateBody, user: dict = Depends(_person)
             artifact_id=body.artifact_id,
             consent=body.consent,
             session=body.session.model_dump() if body.session else None,
+            scope=body.scope.model_dump() if body.scope else None,
         )
     except cs.CollaborativeError as exc:
         raise _from(exc) from exc
@@ -357,7 +396,12 @@ def accept_collaborative_session_invitation(
     """Accept an invitation: the caller joins as a member, their `guard_rails` are stored (left out: the drafted text as it is), their whole harness is lent as one `harness` contribution, their member session is created and the main session gets a `member_joined:<user_id>` note. `consent` must be true. `404 invitation_not_found` (not the caller's), `409 invitation_not_pending` with its `status`, `422 guard_rails_*`, `422 contribution_consent_required`, `422 member_lacks_chat`, `409 member_limit_reached`, `409 channel_archived`."""
     try:
         channel = cs.accept(
-            invitation_id, user, session_id=session_id, guard_rails=body.guard_rails, consent=body.consent
+            invitation_id,
+            user,
+            session_id=session_id,
+            guard_rails=body.guard_rails,
+            consent=body.consent,
+            scope=body.scope.model_dump() if body.scope else None,
         )
     except cs.CollaborativeError as exc:
         raise _from(exc) from exc
@@ -399,7 +443,7 @@ def get_my_collaborative_guard_rails(session_id: str, user: dict = Depends(_pers
     row = cs.my_guard_rails(channel, user)
     if row is None:
         raise _error(404, "guard_rails_not_found")
-    return {"markdown": row["markdown"], "updated_at": row["updated_at"]}
+    return {"markdown": row["markdown"], "updated_at": row["updated_at"], "scope": row["scope"]}
 
 
 @router.put("/collaborative-sessions/{session_id}/guard-rails/me", response_model=GuardRailsOut)
@@ -407,11 +451,33 @@ def put_my_collaborative_guard_rails(session_id: str, body: GuardRailsBody, user
     """Replace the caller's guard rails document in this session; it applies from the next use of their harness. `422 guard_rails_required|guard_rails_too_long|guard_rails_contains_secret`."""
     channel, _member = _session(session_id, user)
     try:
-        row = cs.put_guard_rails(channel, user, body.markdown)
+        row = cs.put_guard_rails(
+            channel, user, body.markdown, body.scope.model_dump() if body.scope is not None else None
+        )
     except cs.CollaborativeError as exc:
         raise _from(exc) from exc
-    _audit(user, "collaborative_session.guard_rails_update", channel["id"], {"chars": len(row["markdown"])})
-    return {"markdown": row["markdown"], "updated_at": row["updated_at"]}
+    _audit(
+        user,
+        "collaborative_session.guard_rails_update",
+        channel["id"],
+        {"chars": len(row["markdown"]), "scope": row["scope"]},
+    )
+    return {"markdown": row["markdown"], "updated_at": row["updated_at"], "scope": row["scope"]}
+
+
+@router.get("/collaborative-sessions/{session_id}/harness-uses", response_model=HarnessUsesOut)
+def list_my_harness_uses(session_id: str, limit: int = 100, user: dict = Depends(_person)) -> dict:
+    """Every use of the caller's lent harness in this session, newest first, at most 200: the tool, a short form of its arguments, the outcome (`done`, `blocked`, `error`), the guard-rail decision and its reason, and who asked. Only the lender sees this list."""
+    channel, _member = _session(session_id, user)
+    return {"data": cs.harness_uses(channel, user, limit=limit)}
+
+
+@router.get("/me/harness-options", response_model=HarnessOptionsOut)
+def get_my_harness_options(user: dict = Depends(_person)) -> dict:
+    """What the caller could lend to a Collaborative Session right now, to pick their scope from: the connections they are signed in to with their read-only tool counts, how many tables and collections they can read, and how many Store skills they have."""
+    from src.chat_channels import contributions as cc
+
+    return cc.harness_options(user)
 
 
 @router.get("/collaborative-sessions/{session_id}/guard-rail-questions", response_model=QuestionListOut)

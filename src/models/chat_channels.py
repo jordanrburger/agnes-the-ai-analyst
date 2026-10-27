@@ -333,6 +333,7 @@ class ChatChannelToolCall(Base):
     __table_args__ = (
         CheckConstraint("status IN ('done', 'blocked', 'error', 'pending')", name="ck_chat_channel_tool_calls_status"),
         Index("idx_chat_channel_tool_calls_turn", "turn_id", "created_at"),
+        Index("idx_chat_channel_tool_calls_contributor", "channel_id", "contributor_user_id", "created_at"),
     )
 
     id: Mapped[str] = mapped_column(String, primary_key=True)

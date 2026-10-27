@@ -4,6 +4,7 @@ import contextvars
 import hashlib
 import json
 import logging
+import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
@@ -45,6 +46,11 @@ class Verdict:
 
 
 ENGINE_OWN_SESSION = "own_session"
+ENGINE_RULE = "rule"
+ENGINE_FALLBACK = "fallback_in_scope"
+DENIED_TOOL_WORDS = re.compile(
+    r"(?:^|[_\-.])(delete|drop|destroy|remove|revoke|grant|admin|purge|wipe|truncate|transfer|send)(?:$|[_\-.])"
+)
 
 
 class GateRefused(cc.ContributionError):
@@ -283,6 +289,25 @@ def _notify_lender(channel: dict, r: cc.Resolved, question: dict, asker_name: st
             logger.warning("guard rail question note failed for %s", question["id"], exc_info=True)
 
 
+def fixed_rule(tool: str, mutating: bool) -> str | None:
+    if mutating:
+        return "A lent harness only reads: this call would change something."
+    if DENIED_TOOL_WORDS.search(tool.lower()):
+        return "A lent harness never runs a tool that deletes, grants, sends or administers anything."
+    return None
+
+
+def in_lent_scope(r: cc.Resolved, how: str, tool: str, mutating: bool) -> bool:
+    if mutating:
+        return False
+    scope = cc.harness_scope(r.contribution.get("options"))
+    if how.startswith("data:"):
+        return scope["data"]
+    if how.startswith("tool:"):
+        return any(tool in (t.get("exposed_name"), t.get("original_name"), t.get("tool_id")) for t in r.tools)
+    return how == "read"
+
+
 def own_member_session(principal: Any, lender_id: str) -> bool:
     from src.repositories import chat_channel_repo
 
@@ -311,9 +336,21 @@ def decide(
     lender_id = str(r.contribution["contributed_by_user_id"])
     if own_member_session(principal, lender_id):
         return Verdict(DECISION_ALLOW, "Your own harness in your own member session.", engine=ENGINE_OWN_SESSION)
+    rails = _rails_document(r)
+    ruled = fixed_rule(tool, mutating)
+    if ruled is not None:
+        verdict = Verdict(DECISION_REFUSE, ruled, engine=ENGINE_RULE)
+        raise GateRefused(
+            403,
+            CODE_REFUSED,
+            verdict,
+            tool=tool,
+            guard_rail=rails[:REASON_MAX_CHARS],
+            guard_rail_reason=ruled,
+            contributed_by=r.contributor_name,
+        )
     asker_name, asking_message = _asking(principal)
     precedents = _precedents(channel["id"], lender_id)
-    rails = _rails_document(r)
     args_digest = arguments_hash(arguments)
     rails_digest = rails_hash(rails)
     key = precedent_key or tool
@@ -374,6 +411,13 @@ def decide(
     try:
         decision = classify(request)
     except ClassifierUnavailable as exc:
+        if in_lent_scope(r, how, tool, mutating):
+            return Verdict(
+                DECISION_ALLOW,
+                f"The guard-rail judge was unavailable ({exc.code}); this read is inside what "
+                f"{r.contributor_name} chose to lend.",
+                engine=ENGINE_FALLBACK,
+            )
         verdict = Verdict(DECISION_REFUSE, f"The decision could not be made ({exc.code}).", engine=exc.engine)
         raise GateRefused(
             403, CODE_UNAVAILABLE, verdict, tool=tool, reason=exc.code, contributed_by=r.contributor_name

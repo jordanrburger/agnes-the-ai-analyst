@@ -1399,6 +1399,11 @@ _CHANNEL_SEAT_REASON = (
     "inside its sandbox through `agnes channel context …` / `agnes channel collab …`. No MCP tool: the seat "
     "token exists only inside that sandbox"
 )
+_HARNESS_LENDER_REASON = (
+    "a lender's own view of their harness: what they could lend (to pick their scope) and every use the session "
+    "made of it, on the session page and `agnes collab options|uses`. No MCP tool: choosing what to lend and "
+    "checking its uses are the lender's own acts"
+)
 _COLLAB_SESSIONS_REASON = (
     "Collaborative Sessions: invite, cancel an invitation, accept or decline, and the lender's answers to "
     "guard-rail questions, with `agnes collab …` (promote and the guard-rails write share their paths with the "
@@ -3093,6 +3098,8 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/collaborative-sessions/{session_id}/invitations/{invitation_id}": _COLLAB_SESSIONS_REASON,
     "/api/v1/collaborative-sessions/{session_id}/invitations/{invitation_id}/accept": _COLLAB_SESSIONS_REASON,
     "/api/v1/collaborative-sessions/{session_id}/invitations/{invitation_id}/decline": _COLLAB_SESSIONS_REASON,
+    "/api/v1/collaborative-sessions/{session_id}/harness-uses": _HARNESS_LENDER_REASON,
+    "/api/v1/me/harness-options": _HARNESS_LENDER_REASON,
     "/api/v1/chat-channels/{channel_id}/members": _CHAT_CHANNEL_REASON,
     "/api/v1/chat-channels/{channel_id}/members/{member_user_id}": _CHAT_CHANNEL_REASON,
     "/api/v1/chat-channels/{channel_id}/scope": _CHAT_CHANNEL_REASON,

@@ -286,33 +286,49 @@ def _upload_path(row: dict, email: str) -> Path | None:
     return path
 
 
-def _standing_instructions(uid: str) -> list[dict]:
-    from src.repositories import agents_repo, standing_instructions_repo
-
-    def compute() -> list[dict]:
-        agent = agents_repo().get_or_create_default(uid)
-        rows = standing_instructions_repo().list_active(agent["id"], uid)
-        return [{"id": str(r.get("id") or ""), "text": str(r.get("text") or "")} for r in rows]
-
-    return memoized(("contrib_standing_instructions", uid), compute)
+HARNESS_SCOPE_CONNECTIONS_MAX = 50
+FULL_SCOPE = {"connections": None, "data": True, "skills": True}
 
 
-def _harness_assets(contributor: dict) -> dict:
+def normalize_scope(raw: Any) -> dict:
+    raw = raw if isinstance(raw, dict) else {}
+    connections = raw.get("connections")
+    picked = sorted({str(c).strip() for c in connections if str(c).strip()}) if isinstance(connections, list) else []
+    return {
+        "connections": picked[:HARNESS_SCOPE_CONNECTIONS_MAX],
+        "data": bool(raw.get("data")),
+        "skills": bool(raw.get("skills")),
+    }
+
+
+def harness_scope(options: dict | None) -> dict:
+    return normalize_scope((options or {}).get("scope"))
+
+
+def _harness_assets(contributor: dict, scope: dict) -> dict:
     from app.api.mcp_policy import visible_mcp_source_ids
     from src.repositories import mcp_sources_repo, tool_registry_repo
     from src.repositories.chat_channels_pg import POLICY_OPEN
 
     uid = str(contributor["id"])
     reach = _reach()
-    tables, _present = _open_tables(sorted(reach(uid, ResourceType.TABLE.value)))
-    collection_ids = reach(uid, ResourceType.COLLECTION.value)
-    states = _data_states((ResourceType.COLLECTION.value, c) for c in collection_ids)
-    collections = frozenset(c for c in collection_ids if states.get((ResourceType.COLLECTION.value, c)) == POLICY_OPEN)
+    tables: list[str] = []
+    collections: frozenset[str] = frozenset()
+    if scope["data"]:
+        tables, _present = _open_tables(sorted(reach(uid, ResourceType.TABLE.value)))
+        collection_ids = reach(uid, ResourceType.COLLECTION.value)
+        states = _data_states((ResourceType.COLLECTION.value, c) for c in collection_ids)
+        collections = frozenset(
+            c for c in collection_ids if states.get((ResourceType.COLLECTION.value, c)) == POLICY_OPEN
+        )
+    picked = scope["connections"]
     enabled = memoized(("contrib_sources_enabled",), lambda: mcp_sources_repo().list_all(enabled_only=True))
     visible = set(visible_mcp_source_ids(uid, [s["id"] for s in enabled]))
     sources: dict[str, dict] = {}
     tools: list[dict] = []
     for source in enabled:
+        if picked is not None and source["id"] not in picked:
+            continue
         if source["id"] not in visible or not _source_signed_in(source, uid):
             continue
         usable = [
@@ -328,20 +344,42 @@ def _harness_assets(contributor: dict) -> dict:
         sources[source["id"]] = source
         tools.extend(usable)
     repo = _repo()
-    skills = [
-        {"id": r["id"], "title": r["name"], "kind": kind}
-        for kind in (KIND_SKILL, KIND_PLUGIN)
-        for r in repo.list_store_entities(uid, kind, limit=HARNESS_LIST_MAX)
-    ]
-    notes = [{"id": r["id"], "title": r["title"]} for r in repo.list_personal_notes(uid, limit=HARNESS_LIST_MAX)]
+    skills = (
+        [
+            {"id": r["id"], "title": r["name"], "kind": kind}
+            for kind in (KIND_SKILL, KIND_PLUGIN)
+            for r in repo.list_store_entities(uid, kind, limit=HARNESS_LIST_MAX)
+        ]
+        if scope["skills"]
+        else []
+    )
     return {
         "sources": sources,
         "tools": tools,
         "tables": frozenset(tables),
         "collections": collections,
         "skills": skills,
-        "notes": notes,
-        "instructions": _standing_instructions(uid),
+        "notes": [],
+        "instructions": [],
+        "scope": scope,
+    }
+
+
+def harness_options(user: dict) -> dict:
+    a = _harness_assets(user, FULL_SCOPE)
+    sources = a["sources"]
+    return {
+        "connections": [
+            {
+                "id": sid,
+                "name": str(source.get("name") or sid),
+                "tools": sum(1 for t in a["tools"] if t.get("source_id") == sid),
+            }
+            for sid, source in sources.items()
+        ],
+        "tables": len(a["tables"]),
+        "collections": len(a["collections"]),
+        "skills": len(a["skills"]),
     }
 
 
@@ -351,7 +389,7 @@ def check_item(kind: str, ref_id: str | None, options: dict, contributor: dict) 
     if kind == KIND_INSTRUCTIONS:
         return None, {}
     if kind == KIND_HARNESS:
-        return None, _harness_assets(contributor)
+        return None, _harness_assets(contributor, harness_scope(options))
     if not ref_id:
         return REASON_MISSING, {}
     if kind == KIND_TABLE:

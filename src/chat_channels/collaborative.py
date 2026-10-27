@@ -244,7 +244,7 @@ def _require_room_for_harness(channel: dict, user: dict) -> None:
         raise CollaborativeError(409, "contribution_limit_reached", limit=channel_config.max_contributions())
 
 
-def lend_harness(channel: dict, user: dict) -> dict:
+def lend_harness(channel: dict, user: dict, scope: dict | None = None) -> dict:
     from src.repositories import chat_channel_contributions_pg as cpg
     from src.repositories import chat_channel_contributions_repo
 
@@ -259,7 +259,7 @@ def lend_harness(channel: dict, user: dict) -> dict:
             ref_id=None,
             title=f"{cc.display_name(user)}'s harness"[: cc.TITLE_MAX_CHARS],
             body=None,
-            options={},
+            options={"scope": cc.normalize_scope(scope)},
             contributed_by_user_id=user["id"],
             status=cpg.STATUS_ACTIVE,
             max_live=channel_config.max_contributions(),
@@ -508,6 +508,7 @@ def promote(
     artifact_id: str | None,
     consent: bool,
     session: dict | None = None,
+    scope: dict | None = None,
 ) -> dict:
     from src.repositories.chat_channel_contributions_pg import MODE_CONTRIBUTED
     from src.repositories.collaborative_sessions_pg import KIND_COLLABORATIVE
@@ -569,7 +570,7 @@ def promote(
             conversation_id=source or "",
         )
         _repo().put_member_guard_rails(channel["id"], user["id"], rails)
-        lend_harness(channel, user)
+        lend_harness(channel, user, scope)
         ensure_member_session(channel, user)
     except Exception:
         logger.warning("promotion of %s failed half-way; archiving %s", source, channel["id"], exc_info=True)
@@ -611,7 +612,15 @@ def _invitation_for(invitation_id: str, user: dict, *, session_id: str) -> tuple
     return invitation, channel
 
 
-def accept(invitation_id: str, user: dict, *, session_id: str, guard_rails: str | None, consent: bool) -> dict:
+def accept(
+    invitation_id: str,
+    user: dict,
+    *,
+    session_id: str,
+    guard_rails: str | None,
+    consent: bool,
+    scope: dict | None = None,
+) -> dict:
     from src.repositories import chat_channels_pg as pg
     from src.repositories.collaborative_sessions_pg import INVITATION_ACCEPTED, INVITATION_PENDING
 
@@ -644,7 +653,7 @@ def accept(invitation_id: str, user: dict, *, session_id: str, guard_rails: str 
             raise CollaborativeError(409, "member_limit_reached", limit=exc.limit) from exc
         raise CollaborativeError(409, "channel_archived") from exc
     _repo().put_member_guard_rails(channel["id"], user["id"], rails)
-    lend_harness(channel, user)
+    lend_harness(channel, user, scope)
     ensure_member_session(channel, user)
     grant_artifact_access(channel, user)
     if channel.get("main_thread_id"):
@@ -699,12 +708,31 @@ def cancel_invitation(channel: dict, invitation_id: str, user: dict, *, manager:
     return answered
 
 
+def my_scope(channel: dict, user: dict) -> dict:
+    own = _own_harness(channel, user)
+    return cc.harness_scope(own.get("options") if own else None)
+
+
 def my_guard_rails(channel: dict, user: dict) -> dict | None:
-    return _repo().get_member_guard_rails(channel["id"], user["id"])
+    row = _repo().get_member_guard_rails(channel["id"], user["id"])
+    return {**row, "scope": my_scope(channel, user)} if row else None
 
 
-def put_guard_rails(channel: dict, user: dict, markdown: str) -> dict:
-    return _repo().put_member_guard_rails(channel["id"], user["id"], clean_guard_rails(markdown))
+def put_scope(channel: dict, user: dict, scope: dict) -> dict:
+    from src.repositories import chat_channel_contributions_repo
+
+    own = _own_harness(channel, user)
+    if own is None:
+        raise CollaborativeError(404, "harness_not_found")
+    options = {**(own.get("options") or {}), "scope": cc.normalize_scope(scope)}
+    chat_channel_contributions_repo().update_options(own["id"], title=None, body=None, options=options)
+    return options["scope"]
+
+
+def put_guard_rails(channel: dict, user: dict, markdown: str, scope: dict | None = None) -> dict:
+    row = _repo().put_member_guard_rails(channel["id"], user["id"], clean_guard_rails(markdown))
+    applied = put_scope(channel, user, scope) if scope is not None else my_scope(channel, user)
+    return {**row, "scope": applied}
 
 
 def _person_view(user_id: str, info: dict) -> dict:
@@ -733,7 +761,36 @@ def harness_view(r: cc.Resolved) -> dict:
         "skills": len(a.get("skills") or []),
         "memory_notes": len(a.get("notes") or []),
         "instructions": len(a.get("instructions") or []),
+        "scope": cc.harness_scope(r.contribution.get("options")),
     }
+
+
+HARNESS_USES_MAX = 200
+
+
+def harness_uses(channel: dict, user: dict, *, limit: int) -> list[dict]:
+    from src.chat_channels.guard_rail_gate import request_summary
+    from src.repositories import chat_channel_contributions_repo, users_repo
+
+    rows = chat_channel_contributions_repo().tool_calls_by_contributor(
+        channel["id"], user["id"], limit=max(1, min(limit, HARNESS_USES_MAX))
+    )
+    askers = {str(r["actor_user_id"]) for r in rows if r.get("actor_user_id")}
+    info = {uid: users_repo().get_by_id(uid) or {} for uid in askers}
+    return [
+        {
+            "id": row["id"],
+            "tool": row["tool"],
+            "request": request_summary(row["tool"], row.get("arguments")),
+            "status": row["status"],
+            "decision": row.get("classifier_decision"),
+            "reason": row.get("classifier_reason") or row.get("blocked_by"),
+            "asker": _person_view(str(row["actor_user_id"]), info) if row.get("actor_user_id") else None,
+            "turn_id": row.get("turn_id"),
+            "created_at": row["created_at"],
+        }
+        for row in rows
+    ]
 
 
 def invitation_views(channel: dict, rows: list[dict], info: dict | None = None) -> list[dict]:

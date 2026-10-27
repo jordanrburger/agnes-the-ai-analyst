@@ -7,6 +7,7 @@ from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
+
 from src.chat_channels.context_cache import invalidates_context
 
 STATUS_PENDING = "pending"
@@ -654,6 +655,27 @@ class ChatChannelContributionsPgRepository:
                 .first()
             )
         return _question(row) if row else None
+
+    def tool_calls_by_contributor(self, channel_id: str, contributor_user_id: str, *, limit: int) -> list[dict]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM chat_channel_tool_calls WHERE channel_id = :c AND contributor_user_id = :u "
+                        "ORDER BY created_at DESC, id DESC LIMIT :n"
+                    ),
+                    {"c": channel_id, "u": contributor_user_id, "n": limit},
+                )
+                .mappings()
+                .all()
+            )
+        out = []
+        for r in rows:
+            row = dict(r)
+            if isinstance(row.get("arguments"), str):
+                row["arguments"] = json.loads(row["arguments"]) if row["arguments"] else {}
+            out.append(row)
+        return out
 
     def tool_calls_for_turns(self, turn_ids: Iterable[str]) -> dict[str, list[dict]]:
         ids = sorted({t for t in turn_ids if t})
