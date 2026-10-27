@@ -2377,27 +2377,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="keboola_exact_decimals",
-        purpose="rollout",
-        issue=5723,
-        introduced="2026-10-27",
-        config_keys=("features", "keboola_exact_decimals"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Exact Keboola decimals: a Keboola NUMBER, NUMERIC or DECIMAL column whose Storage metadata "
-            "declares a precision and scale is stored as an exact decimal instead of a floating-point "
-            "number, so 19-digit keys keep every digit. Applies to tables that are fully re-extracted on "
-            "each sync; incremental and partitioned tables keep the floating-point behavior. Off by "
-            "default. Off: every table is stored exactly as before. Turning it on or off re-extracts "
-            "each Keboola table on its next scheduled sync. Read on every extraction."
-        ),
-    ),
-    Switch(
         name="desktop_app_download",
         purpose="rollout",
         introduced="2026-10-18",
@@ -2882,6 +2861,29 @@ SWITCHES: tuple[Switch, ...] = (
             "Vertex and OpenAI-compatible clients run these calls and `google` and `openai` are refused. Chat "
             "and sandboxed agent runs are unaffected. Read on every call. Turn on only once every API "
             "process and worker runs this release."
+        ),
+    ),
+    Switch(
+        name="session_projection_incremental",
+        purpose="rollout",
+        issue=5359,
+        introduced="2026-10-26",
+        config_keys=("features", "session_projection_incremental"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Incremental session projection: the worker job that turns a Claude Code or Codex telemetry session "
+            "into its usage rows (`usage_turns`, `usage_events`, `usage_session_summary`) re-reads only the events "
+            "from 15 minutes before the newest one it already projected, carrying what came before in "
+            "`client_session_projections`, instead of the whole session on every batch. The rows are the same as "
+            "a full projection; a run falls back to the full projection whenever it cannot prove that, and every "
+            "job result says which path it took and why (`projection`, `fallback`). Sessions with an uploaded "
+            "transcript merged in always project in full. Off: every run projects the whole session, as before. "
+            "Postgres only. Read on every job."
         ),
     ),
 )

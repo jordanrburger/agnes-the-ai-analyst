@@ -1,23 +1,24 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 from services.session_processors.telemetry_merge import adopt_uploaded_file
-from services.session_processors.usage_lib import (
-    TOKEN_COLUMNS,
-    USAGE_PROCESSOR_VERSION,
-    MarketplaceItemLookup,
-    compute_summary,
-    iter_events,
-    iter_turn_usage,
-    usage_event_rows,
-)
+from services.session_processors.usage_lib import TOKEN_COLUMNS, USAGE_PROCESSOR_VERSION, MarketplaceItemLookup
 from src.product_events.sessions import record_session_summary
 from src.repositories import client_sessions_repo, usage_repo, usage_turns_repo, users_repo
-from src.session_telemetry.legacy_turns import legacy_turns
+from src.session_telemetry.projection_window import (
+    CHECKPOINT_MARGIN,
+    STATE_VERSION,
+    Fallback,
+    ProjectionPass,
+    project_rows,
+)
 
 ORIGIN = "telemetry"
 MERGED_ORIGIN = "telemetry+upload"
@@ -48,27 +49,16 @@ def _owner(session: Mapping[str, Any]) -> tuple[str | None, str | None]:
     return (user.get("email") if user else None), user_id
 
 
-def build_projection(
+def _assemble(
     session: Mapping[str, Any],
-    rows: Sequence[Mapping[str, Any]],
+    projected: ProjectionPass,
     *,
     session_file: str,
     username: str | None,
     user_id: str | None,
-    lookup: Any,
 ) -> dict[str, Any]:
     client_session_id = session["client_session_id"]
-    turns = legacy_turns(rows, client_session_id=client_session_id, client=session["client"])
-    event_rows = usage_event_rows(
-        list(iter_events(turns)),
-        session_id=client_session_id,
-        session_file=session_file,
-        username=username,
-        user_id=user_id,
-        lookup=lookup,
-    )
-    events = event_rows if username else []
-    summary = compute_summary(turns, event_rows)
+    summary = dict(projected.summary)
     summary.update(
         session_file=session_file,
         session_id=client_session_id,
@@ -78,7 +68,7 @@ def build_projection(
         uploaded_at=session.get("first_received_at"),
     )
     surface = "codex" if session["client"] == "codex" else "claude_code"
-    agent_by_uuid = {line.get("uuid"): line.get("agent") for line in turns}
+    agent_by_uuid = {line.get("uuid"): line.get("agent") for line in projected.lines}
     turn_rows = [
         {
             **turn,
@@ -89,35 +79,226 @@ def build_projection(
             "processor_version": USAGE_PROCESSOR_VERSION,
             "agent": agent_by_uuid.get(turn["turn_uuid"]),
         }
-        for turn in iter_turn_usage(turns)
+        for turn in projected.turns
     ]
+    events = projected.event_rows if username else []
     return {"summary": summary, "events": events, "turns": turn_rows, "surface": surface, "client": session["client"]}
 
 
+def _build(
+    session: Mapping[str, Any],
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    session_file: str,
+    username: str | None,
+    user_id: str | None,
+    lookup: Any,
+    prior: Mapping[str, Any] | None = None,
+    cut: datetime | None = None,
+) -> tuple[dict[str, Any], ProjectionPass]:
+    projected = project_rows(
+        session,
+        rows,
+        session_file=session_file,
+        username=username,
+        user_id=user_id,
+        lookup=lookup,
+        prior=prior,
+        cut=cut,
+    )
+    return _assemble(session, projected, session_file=session_file, username=username, user_id=user_id), projected
+
+
+def build_projection(
+    session: Mapping[str, Any],
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    session_file: str,
+    username: str | None,
+    user_id: str | None,
+    lookup: Any,
+) -> dict[str, Any]:
+    return _build(session, rows, session_file=session_file, username=username, user_id=user_id, lookup=lookup)[0]
+
+
+def _subtract(summary: dict, turns: Iterable[Mapping[str, Any]]) -> None:
+    for row in turns:
+        for column in TOKEN_COLUMNS:
+            summary[column] = (summary.get(column) or 0) - (row.get(column) or 0)
+
+
+def _excluded(turns: Sequence[Mapping[str, Any]], elsewhere: set[str], cut: datetime) -> dict[str, dict[str, int]]:
+    return {
+        row["turn_uuid"]: {column: row.get(column) or 0 for column in TOKEN_COLUMNS}
+        for row in turns
+        if row["turn_uuid"] in elsewhere and row["occurred_at"] is not None and row["occurred_at"] < cut
+    }
+
+
+@dataclass(frozen=True)
+class _Checkpoint:
+    state: dict | None
+    cut: datetime | None
+    inputs: Mapping[str, Any]
+    excluded: Mapping[str, Mapping[str, int]] = field(default_factory=dict)
+    since: datetime | None = None
+    reopened: Sequence[str] = ()
+
+    def row(self, revision: int, turns: Sequence[Mapping[str, Any]], elsewhere: set[str]) -> dict | None:
+        if self.state is None or self.cut is None:
+            return None
+        state = {**self.state, "excluded": {**self.excluded, **_excluded(turns, elsewhere, self.cut)}}
+        text = json.dumps(state, ensure_ascii=False)
+        try:
+            text.encode()
+        except UnicodeEncodeError:
+            return None
+        if "\\u0000" in text:
+            return None
+        return {**self.inputs, "revision": revision, "checkpoint_at": self.cut, "state": text}
+
+
+def _marks(session: Mapping[str, Any]) -> tuple[Any, bool]:
+    return session.get("projection_dirty_from"), bool(session.get("projection_full"))
+
+
 def _write(
-    store: Any, session_id: str, revision: int, session_file: str, projection: dict, user_id: str | None
+    store: Any,
+    session: Mapping[str, Any],
+    session_file: str,
+    projection: dict,
+    user_id: str | None,
+    checkpoint: _Checkpoint | None = None,
 ) -> dict | None:
     summary = projection["summary"]
+    since = checkpoint.since if checkpoint else None
+    excluded = checkpoint.excluded if checkpoint else {}
     with store.engine.begin() as conn:
-        if not store.claim_projection_in(conn, session_id, revision):
+        marks = _marks(session) if checkpoint else None
+        if not store.claim_projection_in(conn, session["id"], session["revision"], marks=marks):
             return None
         written = usage_turns_repo().replace_for_session_file_in(
-            conn, session_file, projection["turns"], surface=projection["surface"], user_id=user_id
+            conn,
+            session_file,
+            projection["turns"],
+            surface=projection["surface"],
+            user_id=user_id,
+            since=since,
+            recheck=sorted(excluded),
         )
         elsewhere = set(written["elsewhere"])
-        for row in projection["turns"]:
-            if row["turn_uuid"] in elsewhere:
-                for column in TOKEN_COLUMNS:
-                    summary[column] = (summary.get(column) or 0) - (row.get(column) or 0)
+        if not set(excluded) <= elsewhere:
+            raise Fallback("elsewhere_changed")
+        _subtract(summary, [row for row in projection["turns"] if row["turn_uuid"] in elsewhere])
+        _subtract(summary, excluded.values())
         usage = usage_repo()
-        usage.replace_events_in(conn, session_file, projection["events"], processor_version=USAGE_PROCESSOR_VERSION)
+        usage.replace_events_in(
+            conn,
+            session_file,
+            projection["events"],
+            processor_version=USAGE_PROCESSOR_VERSION,
+            since=since,
+            event_uuids=checkpoint.reopened if checkpoint else (),
+        )
         usage.upsert_summary_in(conn, summary, processor_version=USAGE_PROCESSOR_VERSION)
         record_session_summary(summary, client_name=projection["client"], conn=conn)
-        store.mark_projected_in(conn, session_id, revision)
-    return written
+        if checkpoint is not None:
+            saved = checkpoint.row(session["revision"], projection["turns"], elsewhere)
+            if saved is None:
+                store.drop_projection_checkpoint_in(conn, session["id"])
+            else:
+                store.save_projection_checkpoint_in(conn, session["id"], saved)
+        store.mark_projected_in(conn, session["id"], session["revision"], clean=checkpoint is not None)
+    return {**written, "events": len(projection["events"])}
+
+
+def _inputs(session_file: str, username: str | None, user_id: str | None, lookup: Any) -> dict[str, Any]:
+    return {
+        "session_file": session_file,
+        "owner_user_id": user_id,
+        "username": username,
+        "processor_version": USAGE_PROCESSOR_VERSION,
+        "lookup_fingerprint": lookup.fingerprint,
+    }
+
+
+def _stale_reason(
+    session: Mapping[str, Any], checkpoint: Mapping[str, Any] | None, inputs: Mapping[str, Any]
+) -> str | None:
+    dirty_from, full = _marks(session)
+    if session.get("has_file"):
+        return "merged_upload"
+    if checkpoint is None:
+        return "no_checkpoint"
+    if checkpoint["revision"] != session.get("projected_revision"):
+        return "stale_checkpoint"
+    if (checkpoint["state"] or {}).get("version") != STATE_VERSION:
+        return "state_version"
+    if full:
+        return "flagged"
+    if dirty_from is None:
+        return "unmarked"
+    for key, value in inputs.items():
+        if checkpoint[key] != value:
+            return f"changed_{key}"
+    if dirty_from < checkpoint["checkpoint_at"]:
+        return "late"
+    return None
+
+
+def _cut(rows: Sequence[Mapping[str, Any]]) -> datetime:
+    return min(rows[-1]["occurred_at"], max(row["received_at"] for row in rows)) - CHECKPOINT_MARGIN
+
+
+def _project_checkpointed(
+    store: Any, session: Mapping[str, Any], *, session_file: str, username: str | None, user_id: str | None
+) -> tuple[dict | None, str | None]:
+    lookup = MarketplaceItemLookup()
+    inputs = _inputs(session_file, username, user_id, lookup)
+    stored = store.projection_checkpoint(session["id"])
+    reason = _stale_reason(session, stored, inputs)
+    if reason is None and stored is not None:
+        since = stored["checkpoint_at"]
+        prior = stored["state"]
+        try:
+            rows = store.events(session["id"], since=since)
+            cut = max(since, _cut(rows)) if rows else since
+            projection, projected = _build(
+                session,
+                rows,
+                session_file=session_file,
+                username=username,
+                user_id=user_id,
+                lookup=lookup,
+                prior=prior,
+                cut=cut,
+            )
+            if store.has_events_before(session["id"], session["part"], projected.probe_keys, since):
+                raise Fallback("crosses_checkpoint")
+            checkpoint = _Checkpoint(
+                projected.state,
+                cut,
+                inputs,
+                excluded=prior.get("excluded") or {},
+                since=since,
+                reopened=projected.reopened,
+            )
+            return _write(store, session, session_file, projection, user_id, checkpoint), None
+        except Fallback as exc:
+            reason = exc.reason
+        except ValueError:
+            reason = "fold_order"
+    rows = store.events(session["id"])
+    cut = _cut(rows) if rows and not session.get("has_file") else None
+    projection, projected = _build(
+        session, rows, session_file=session_file, username=username, user_id=user_id, lookup=lookup, cut=cut
+    )
+    return _write(store, session, session_file, projection, user_id, _Checkpoint(projected.state, cut, inputs)), reason
 
 
 def project_session(session_id: str) -> dict[str, Any]:
+    from app.switches import switch_value
+
     store = client_sessions_repo()
     first = store.get(session_id)
     if first is not None and first["legacy_key"] is None:
@@ -136,20 +317,28 @@ def project_session(session_id: str) -> dict[str, Any]:
         if session_file is None:
             return {"skipped": "session_gone"}
         username, user_id = _owner(session)
-        projection = build_projection(
-            session,
-            store.events(session_id),
-            session_file=session_file,
-            username=username,
-            user_id=user_id,
-            lookup=MarketplaceItemLookup(),
-        )
-        written = _write(store, session_id, session["revision"], session_file, projection, user_id)
+        path: dict[str, Any] = {}
+        if switch_value("session_projection_incremental"):
+            written, reason = _project_checkpointed(
+                store, session, session_file=session_file, username=username, user_id=user_id
+            )
+            path = {"projection": "full" if reason else "incremental", "fallback": reason}
+        else:
+            projection = build_projection(
+                session,
+                store.events(session_id),
+                session_file=session_file,
+                username=username,
+                user_id=user_id,
+                lookup=MarketplaceItemLookup(),
+            )
+            written = _write(store, session, session_file, projection, user_id)
         if written is not None:
             return {
                 "session_file": session_file,
                 "turns": written["inserted"],
-                "events": len(projection["events"]),
+                "events": written["events"],
                 "skipped": None,
+                **path,
             }
     return {"skipped": "revision_moved"}

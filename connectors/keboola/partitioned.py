@@ -309,7 +309,18 @@ def extract_partitioned(
     client = KeboolaClient(token=keboola_token, url=keboola_url)
 
     try:
-        pyarrow_schema = client.get_pyarrow_schema(table_id)
+        decimal_columns = client.exact_decimal_columns(table_id)
+    except Exception:
+        decimal_columns = []
+    if decimal_columns:
+        logger.warning(
+            "Keboola table %s is partitioned: numeric column(s) %s keep floating-point storage (issue 5723)",
+            table_id,
+            decimal_columns,
+        )
+
+    try:
+        pyarrow_schema = client.get_pyarrow_schema(table_id, exact=False)
     except Exception as e:
         logger.warning("Schema unavailable for %s: %s", table_id, e)
         pyarrow_schema = None
