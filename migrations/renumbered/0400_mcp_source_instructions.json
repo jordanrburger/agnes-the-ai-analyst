@@ -2,7 +2,8 @@
   "apply": [
     "0400_issue_external_key_history",
     "0401_open_counts_for_every_item",
-    "0402_marketplace_manifest_dir"
+    "0402_marketplace_manifest_dir",
+    "0403_agent_workflows"
   ],
-  "stamp": "0403_mcp_source_instructions"
+  "stamp": "0404_mcp_source_instructions"
 }

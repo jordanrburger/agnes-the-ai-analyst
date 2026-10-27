@@ -1,7 +1,7 @@
 """MCP Source instructions received at connection and approved by an admin
 
-Revision ID: 0403_mcp_source_instructions
-Revises: 0402_marketplace_manifest_dir
+Revision ID: 0404_mcp_source_instructions
+Revises: 0403_agent_workflows
 Create Date: 2026-10-26
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0403_mcp_source_instructions"
-down_revision: str | Sequence[str] | None = "0402_marketplace_manifest_dir"
+revision: str = "0404_mcp_source_instructions"
+down_revision: str | Sequence[str] | None = "0403_agent_workflows"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
