@@ -1,0 +1,222 @@
+import type {
+  WorkflowConsent,
+  WorkflowDeputies,
+  WorkflowListItem,
+  WorkflowReadiness,
+  WorkflowShow,
+} from '../types'
+
+export const OWNER_ID = 'u-owner'
+export const LENDER_ID = 'u-lender'
+export const WF_ID = 'wf-1'
+
+export const DEFINITION_V2 = {
+  workflow: 'support-watch',
+  goal: 'Every real problem raised in the Support Desk reaches #support-alerts',
+  description: 'Checks the desk every three hours.',
+  trigger: { schedule: 'every 3h' },
+  bindings: {
+    reviewer: { agent: 'support-reviewer' },
+    channel: { slack_channel: '#support-alerts' },
+    lender: { person: 'lender@example.com' },
+  },
+  consents: [
+    { person: '$bindings.lender', connection: 'Slack', operations: ['slack.post_message'] },
+  ],
+  do: [
+    {
+      read: {
+        agent: '$bindings.reviewer',
+        task: 'Read the new comments and mark the real problems',
+        tools: ['linear.read_comments'],
+      },
+    },
+    {
+      decide: {
+        switch: [
+          { when: '$read.output.problem == true', do: [{ ask: { human: '$bindings.lender' } }] },
+          { default: 'end' },
+        ],
+      },
+    },
+    {
+      notify: {
+        call: 'slack.post_message',
+        input: { channel: '$bindings.channel' },
+        approval: 'person',
+      },
+    },
+  ],
+}
+
+const YAML_V1 = 'workflow: support-watch\ngoal: Old goal\ndo:\n  - read: {agent: a}\n'
+const YAML_V2 = 'workflow: support-watch\ngoal: New goal\ndo:\n  - read: {agent: a}\n'
+
+export const SHOW: WorkflowShow = {
+  artifact_id: WF_ID,
+  title: 'Support watch',
+  artifact_status: 'live',
+  owner_user_id: OWNER_ID,
+  owner_name: 'Olga Owner',
+  owner_email: 'owner@example.com',
+  authority_epoch: 1,
+  paused: null,
+  active_version: 1,
+  versions: [
+    {
+      version_number: 2,
+      digest: 'sha256:2',
+      created_by: OWNER_ID,
+      created_at: '2026-10-20T09:00:00Z',
+      contract_drift: [],
+    },
+    {
+      version_number: 1,
+      digest: 'sha256:1',
+      created_by: OWNER_ID,
+      created_at: '2026-10-10T09:00:00Z',
+      contract_drift: [],
+    },
+  ],
+  versions_next_before: null,
+  version: {
+    version_number: 2,
+    digest: 'sha256:2',
+    created_by: OWNER_ID,
+    created_at: '2026-10-20T09:00:00Z',
+    contract_drift: [],
+    definition: DEFINITION_V2,
+    yaml: YAML_V2,
+  },
+}
+
+export const VERSION_1: WorkflowShow = {
+  ...SHOW,
+  version: {
+    version_number: 1,
+    digest: 'sha256:1',
+    created_by: OWNER_ID,
+    created_at: '2026-10-10T09:00:00Z',
+    contract_drift: [],
+    definition: {},
+    yaml: YAML_V1,
+  },
+}
+
+export const LIST: WorkflowListItem[] = [
+  {
+    artifact_id: WF_ID,
+    title: 'Support watch',
+    owner_user_id: OWNER_ID,
+    owner_name: 'Olga Owner',
+    owner_email: 'owner@example.com',
+    latest_version: 2,
+    active_version: 1,
+    paused_reason: null,
+    updated_at: '2026-10-20T09:00:00Z',
+  },
+  {
+    artifact_id: 'wf-2',
+    title: 'Weekly digest',
+    owner_user_id: 'u-other',
+    owner_name: 'Omar Other',
+    owner_email: 'other@example.com',
+    latest_version: 1,
+    active_version: null,
+    paused_reason: null,
+    updated_at: '2026-10-15T09:00:00Z',
+  },
+  {
+    artifact_id: 'wf-3',
+    title: 'Nightly sync',
+    owner_user_id: OWNER_ID,
+    owner_name: 'Olga Owner',
+    owner_email: 'owner@example.com',
+    latest_version: 3,
+    active_version: 3,
+    paused_reason: 'failure_threshold',
+    updated_at: '2026-10-12T09:00:00Z',
+  },
+]
+
+export const READINESS_RED: WorkflowReadiness = {
+  artifact_id: WF_ID,
+  version_number: 2,
+  digest: 'sha256:2',
+  ready: false,
+  authority_epoch: 1,
+  checks: [
+    {
+      code: 'owner_active',
+      status: 'ok',
+      kind: 'local',
+      message: 'the owner account is active',
+      path: '',
+      subject: null,
+    },
+    {
+      code: 'disclosure_unacknowledged',
+      status: 'red',
+      kind: 'local',
+      message: 'the owner has to acknowledge that Support Desk comments reach #support-alerts',
+      path: '',
+      subject: 'pair-1',
+    },
+  ],
+  disclosure: {
+    acknowledgements_required: [
+      { pair_id: 'pair-1', text: 'Support Desk comments reach #support-alerts' },
+    ],
+    blocked: [],
+  },
+  duration_ms: 12,
+  probed_connections: 0,
+}
+
+export const READINESS_PROBED: WorkflowReadiness = {
+  ...READINESS_RED,
+  probed_connections: 1,
+  checks: [
+    ...READINESS_RED.checks,
+    {
+      code: 'connection_unreachable',
+      status: 'red',
+      kind: 'probe',
+      message: 'Slack did not answer',
+      path: '',
+      subject: 'Slack',
+    },
+  ],
+}
+
+export const CONSENT: WorkflowConsent = {
+  id: 'c-1',
+  artifact_id: WF_ID,
+  person_user_id: LENDER_ID,
+  person_name: 'Lena Lender',
+  person_email: 'lender@example.com',
+  connection_ref: 'gmail',
+  scope: { operations: ['gmail.send'] },
+  succession_allowed: false,
+  expires_at: '2026-12-31T00:00:00Z',
+  granted_at: '2026-10-01T00:00:00Z',
+  revoked_at: null,
+  revoked_by: null,
+  live: true,
+  reactivation_required: false,
+}
+
+export const DEPUTIES: WorkflowDeputies = {
+  deputies: [
+    {
+      artifact_id: WF_ID,
+      deputy_user_id: 'u-dep',
+      deputy_name: 'Dana Deputy',
+      deputy_email: 'dana@example.com',
+      granted_by: OWNER_ID,
+      granted_at: '2026-10-01T00:00:00Z',
+      ends_at: '2026-11-03T00:00:00Z',
+    },
+  ],
+  events: [],
+}

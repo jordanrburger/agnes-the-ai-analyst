@@ -91,10 +91,12 @@ def test_write_validate_save_list_and_read_a_workflow(state_backend, seeded_app_
     listed = c.get("/api/workflows", headers=tok).json()["data"]
     assert [row["artifact_id"] for row in listed] == [wf["artifact_id"]]
     assert listed[0]["active_version"] is None and listed[0]["latest_version"] == 1
+    assert listed[0]["owner_email"]
 
     shown = c.get(f"/api/workflows/{wf['artifact_id']}", headers=tok).json()
     assert shown["version"]["digest"] == wf["digest"] and "linear-watch" in shown["version"]["yaml"]
     assert shown["paused"] is None and shown["authority_epoch"] == 0
+    assert shown["owner_email"] == listed[0]["owner_email"]
 
     newer = c.post(
         f"/api/workflows/{wf['artifact_id']}/versions",

@@ -68796,6 +68796,10 @@ export interface components {
             id: string;
             /** Live */
             live?: boolean | null;
+            /** Person Email */
+            person_email?: string | null;
+            /** Person Name */
+            person_name?: string | null;
             /** Person User Id */
             person_user_id: string;
             /** Reactivation Required */
@@ -68889,6 +68893,10 @@ export interface components {
         WorkflowDeputyOut: {
             /** Artifact Id */
             artifact_id: string;
+            /** Deputy Email */
+            deputy_email?: string | null;
+            /** Deputy Name */
+            deputy_name?: string | null;
             /** Deputy User Id */
             deputy_user_id: string;
             /**
@@ -68937,6 +68945,10 @@ export interface components {
             artifact_id: string;
             /** Latest Version */
             latest_version?: number | null;
+            /** Owner Email */
+            owner_email?: string | null;
+            /** Owner Name */
+            owner_name?: string | null;
             /** Owner User Id */
             owner_user_id?: string | null;
             /** Paused Reason */
@@ -69009,6 +69021,10 @@ export interface components {
             artifact_status?: string | null;
             /** Authority Epoch */
             authority_epoch: number;
+            /** Owner Email */
+            owner_email?: string | null;
+            /** Owner Name */
+            owner_name?: string | null;
             /** Owner User Id */
             owner_user_id?: string | null;
             paused?: components["schemas"]["PausedOut"] | null;

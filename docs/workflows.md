@@ -222,6 +222,10 @@ Deactivating, pausing and withdrawing a consent only reduce authority and keep w
 
 **Handover.** In one transaction: ownership moves, the workflow is paused, the epoch moves, pending approvals are cancelled, consents that do not allow succession lapse and deputies are removed. Root-run locks are taken after the workflow lock and before the workflow row is updated, so a concurrent claim cannot deadlock with it.
 
+## The web pages
+
+`/workflows` lists the workflows the signed-in person can open (name, owner, state, saved version) and `/workflows/{id}` is one workflow, in tabs. Diagram draws the saved definition in four lanes (people, agents, checks, actions) from the definition alone and lists each step in words. Readiness shows the readiness check with a reason for every item and a button that asks the connections. Definition shows a version's YAML, the version list and a line comparison of two versions. Settings holds the owner's activation controls, the consents (the person a workflow asks lends it there), deputies with a required end date and the handover. The pages only call the `/api/workflows` routes above; the left-menu entry and both pages exist only while `agent_workflows` is on (the pages answer `404` otherwise).
+
 ## Not built yet
 
-Runs and test runs, the engine, approvals and their surfaces, the workflow watcher, the web pages and the designer agent's skill. They land one release at a time behind the same switch.
+Runs and test runs, the engine, approvals and their surfaces, the workflow watcher, the Runs and Approvals tabs of the web pages and the designer agent's skill. They land one release at a time behind the same switch.

@@ -127,6 +127,7 @@ Shared page building blocks (index, detail and form pages, dialogs, facet filter
 
 - Used by:
   - ← `spaWallet` Wallet pages — Page patterns [in-process]
+  - ← `spaWorkflows` Workflow pages — Page patterns [in-process]
   - ← `spaAdminData` Admin pages for data, sources, agents and tokens — Page patterns [in-process]
   - ← `spaAdminStore` Admin pages for the store and marketplaces — Page patterns [in-process]
   - ← `spaImprovement` Improvement page — Page patterns [in-process]
@@ -215,6 +216,17 @@ The /admin/improvement route family where admins and memory curators work the Im
 - Uses:
   - → `apiKnowledgeApi` Corporate memory and knowledge API — Proposals, decisions, retargeting, checks, items, item usage, memory domains and open knowledge questions [HTTPS]
   - → `apiSemanticApi` Semantic layer API — Semantic annotations [HTTPS]
+  - → `spaPatterns` Page patterns — Page patterns [in-process]
+
+##### Workflow pages — `spaWorkflows`
+
+*Component · React*
+
+The /workflows list and the /workflows/{id} page: the saved definition drawn in lanes with a plain description of each step, the readiness check, the definition with its versions and a line comparison, and the settings where the owner activates, pauses and resumes, a person lends or withdraws a consent, and the owner names deputies and hands the workflow over. Behind the agent_workflows switch.
+
+- Uses:
+  - → `apiWorkflows` Workflows API — Workflows, their versions, readiness, activation, consents, deputies and handover [HTTPS]
+  - → `apiArtifacts` Artifacts API — Searches people to name as deputy or new owner [HTTPS]
   - → `spaPatterns` Page patterns — Page patterns [in-process]
 
 ##### Personal pages — `spaPersonal`
@@ -1161,6 +1173,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
   - ← `gwArtifactChat` Ask Agnes in artifacts — Checks the reader's role on the artifact [in-process]
   - ← `cliPublish` Publishing commands — Artifacts, design systems and content systems [HTTPS]
   - ← `cliAdminContent` Admin commands for content and observability — Artifacts administration [HTTPS]
+  - ← `spaWorkflows` Workflow pages — Searches people to name as deputy or new owner [HTTPS]
   - ← `spaArtifacts` Artifacts pages — Artifacts, design systems and content systems [HTTPS]
   - ← `spaPersonal` Personal pages — Personal artifact agent status, settings, digests and missed-change reports [HTTPS]
 
@@ -1178,6 +1191,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
   - → `apiMcpSources` MCP sources — Reads whether a connection is enabled, granted and connected, and probes it before activation [in-process]
 - Used by:
   - ← `apiArtifactsService` Artifacts service — Pauses a trashed workflow and refuses to delete or purge what an activation pins [in-process]
+  - ← `spaWorkflows` Workflow pages — Workflows, their versions, readiness, activation, consents, deputies and handover [HTTPS]
 
 ##### Artifacts reader host — `apiArtifactsReader`
 

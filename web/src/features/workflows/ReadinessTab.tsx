@@ -1,0 +1,118 @@
+import { Button } from '@keboola/design'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMemo, useState } from 'react'
+import type { ApiClient } from '../../api/client'
+import { IndexBody, Note, StateView, StatusMark, type Column } from '../../patterns'
+import { SectionCard } from '../../patterns/SectionCard'
+import { workflowsApi } from './api'
+import { isForbidden, workflowError } from './errors'
+import { READINESS_KEY } from './keys'
+import { checkStats, checkStatus, checkTitle, plural } from './present'
+import type { WorkflowCheck, WorkflowShow } from './types'
+
+const COLUMNS: Column<WorkflowCheck>[] = [
+  { id: 'check', header: 'Check', cell: (check) => checkTitle(check) },
+  {
+    id: 'status',
+    header: 'Result',
+    cell: (check) => <StatusMark {...checkStatus(check)} />,
+  },
+  { id: 'detail', header: 'Why', cell: (check) => check.message },
+  {
+    id: 'kind',
+    header: 'How',
+    cell: (check) => (check.kind === 'probe' ? 'Live' : 'In Agnes'),
+  },
+]
+
+export function ReadinessTab({ api, show }: { api: ApiClient; show: WorkflowShow }) {
+  const client = useMemo(() => workflowsApi(api), [api])
+  const queryClient = useQueryClient()
+  const id = show.artifact_id
+  const [live, setLive] = useState(false)
+  const local = useQuery({
+    queryKey: READINESS_KEY(id, false),
+    queryFn: () => client.readiness(id, false),
+    retry: false,
+  })
+  const probed = useQuery({
+    queryKey: READINESS_KEY(id, true),
+    queryFn: () => client.readiness(id, true),
+    enabled: live,
+    retry: false,
+  })
+  const report = live && probed.data ? probed.data : local.data
+  const pending = local.isPending || (live && probed.isFetching)
+  const error =
+    (live && probed.isError ? probed.error : null) ?? (local.isError ? local.error : null)
+
+  if (local.isError && isForbidden(local.error)) {
+    return (
+      <StateView
+        state="blocked"
+        message="Only the owner and the owner’s deputies can see whether this workflow is ready."
+      />
+    )
+  }
+
+  const checks = report?.checks ?? []
+  const stats = checkStats(checks)
+  const ready = report?.ready === true
+
+  const recheck = () => {
+    void queryClient.invalidateQueries({ queryKey: READINESS_KEY(id, false) })
+    if (live) void queryClient.invalidateQueries({ queryKey: READINESS_KEY(id, true) })
+  }
+
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-4">
+      {report && !pending && (
+        <Note
+          tone={ready ? 'neutral' : 'danger'}
+          heading={ready ? 'Ready to activate' : 'Not ready yet'}
+        >
+          {ready
+            ? `Every check passed for version ${report.version_number}. Nothing here called a model.`
+            : `${plural(stats.problems + stats.unknown, 'check')} did not pass for version ${report.version_number ?? 'the latest'}. Activating is blocked until they do.`}
+        </Note>
+      )}
+      <SectionCard
+        id="workflow-readiness"
+        title={report?.version_number ? `Version ${report.version_number}` : 'Readiness'}
+        meta={
+          report
+            ? `${plural(stats.ok, 'check')} passed${live && probed.data ? ', connections asked just now' : ''}`
+            : undefined
+        }
+        actions={
+          <>
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              disabled={probed.isFetching}
+              onClick={() => (live ? void probed.refetch() : setLive(true))}
+            >
+              {probed.isFetching ? 'Asking the connections…' : 'Check connections'}
+            </Button>
+            <Button type="button" variant="invisible" size="small" onClick={recheck}>
+              Check again
+            </Button>
+          </>
+        }
+      >
+        <IndexBody
+          columns={COLUMNS}
+          rows={report ? checks : undefined}
+          rowKey={(check) => `${check.code}:${check.subject ?? ''}:${check.path}`}
+          state={pending ? 'loading' : error ? 'failed' : checks.length === 0 ? 'empty' : 'ready'}
+          messages={{
+            loading: 'Checking…',
+            empty: 'This workflow has no saved version to check yet.',
+            failed: error ? workflowError(error) : undefined,
+          }}
+        />
+      </SectionCard>
+    </div>
+  )
+}

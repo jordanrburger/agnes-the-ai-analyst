@@ -99,6 +99,7 @@ from app.web.router import (
     _voice_enabled,
     _voice_page_state,
     _web_journey_metrics_enabled,
+    _workflows_available,
     access_view_target,
     instance_initialized,
     templates,
@@ -240,6 +241,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "data_apps": _data_apps_nav_enabled,
     "sharepoint": _sharepoint_available,
     "chat_channels": _chat_channels_available,
+    "agent_workflows": _workflows_available,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "chat": _chat_page_available,
@@ -254,6 +256,7 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "password_login",
         "email_login",
         "data_apps",
+        "agent_workflows",
         "password_provider",
         "password_change",
     }
@@ -775,6 +778,16 @@ def _data_app_denied(slug: str, user: dict[str, Any]) -> str | None:
     return f"not_shared:data app:{slug}"
 
 
+def _workflow_readable(artifact_id: str, user: dict[str, Any]) -> bool:
+    from app.artifacts.access import effective_level
+    from src.repositories import artifacts_repo, workflows_repo
+
+    artifact = artifacts_repo().get(artifact_id)
+    if artifact is None or effective_level(user, artifact) is None:
+        return False
+    return workflows_repo().get(artifact_id) is not None
+
+
 def _chat_channel_member(channel_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import RequiresPostgresBackend, chat_channel_repo
 
@@ -989,6 +1002,7 @@ ENTITIES: dict[str, EntityLookup] = {
     ),
     "decision_request": EntityLookup(exists=_decision_request_readable, not_found="request_not_found"),
     "schedule_proposal": EntityLookup(exists=_schedule_proposal_owned, not_found="proposal_not_found"),
+    "workflow": EntityLookup(exists=_workflow_readable, not_found="workflow_not_found"),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found", denied=_data_app_denied),
     "chat_channel": EntityLookup(exists=_chat_channel_member, not_found="channel_not_found"),
     "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),

@@ -1,0 +1,117 @@
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { LENDER_ID, WF_ID } from '../../features/workflows/testing/fixtures'
+import {
+  bodyOf,
+  json,
+  OWNER,
+  renderAt,
+  requestsTo,
+  stubFetch,
+} from '../../features/workflows/testing/harness'
+
+vi.mock('../../patterns/ProseBlocks', () => ({
+  DiagramFigure: ({ source }: { source: string }) => <pre data-testid="diagram">{source}</pre>,
+}))
+
+stubFetch()
+
+const PAGE = `/workflows/${WF_ID}`
+const FORBIDDEN = () => json({ detail: { error: 'insufficient_level', message: 'no' } }, 403)
+
+describe('Workflow detail', () => {
+  it('draws the lanes and describes the steps in words', async () => {
+    renderAt(PAGE)
+    expect(await screen.findByRole('heading', { name: 'Support watch' })).toBeInTheDocument()
+    expect(screen.getByText('Version 1 is active')).toBeInTheDocument()
+    const source = (await screen.findByTestId('diagram')).textContent ?? ''
+    expect(source).toContain('subgraph agents["Agents"]')
+    expect(screen.getByText('Runs every 3 hours')).toBeInTheDocument()
+    expect(screen.getByText('Calls slack.post_message, approved by person')).toBeInTheDocument()
+  })
+
+  it('lists readiness problems and asks the connections only on request', async () => {
+    renderAt(`${PAGE}?tab=readiness`)
+    expect(await screen.findByText('Not ready yet')).toBeInTheDocument()
+    expect(screen.getByText(/has to acknowledge that Support Desk comments/)).toBeInTheDocument()
+    expect(
+      requestsTo('GET', `/api/workflows/${WF_ID}/readiness`).every((r) =>
+        r.url.includes('probe=false'),
+      ),
+    ).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Check connections' }))
+    expect(await screen.findByText('Slack did not answer')).toBeInTheDocument()
+    expect(screen.getByText('Live')).toBeInTheDocument()
+  })
+
+  it('activates the latest version only after every disclosure is acknowledged', async () => {
+    renderAt(PAGE, {
+      [`POST /api/workflows/${WF_ID}/activate`]: () =>
+        json({
+          id: 'a-1',
+          artifact_id: WF_ID,
+          version_number: 2,
+          definition_digest: 'sha256:2',
+          owner_user_id: OWNER.id,
+          activated_by: OWNER.id,
+          authority_epoch: 2,
+          state: 'active',
+          acknowledgements: [],
+          activated_at: '2026-10-27T10:00:00Z',
+        }),
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Activate version 2' }))
+    const dialog = await screen.findByRole('dialog')
+    const confirm = within(dialog).getByRole('button', { name: 'Activate version 2' })
+    await within(dialog).findByText('Support Desk comments reach #support-alerts')
+    expect(confirm).toBeDisabled()
+    fireEvent.click(within(dialog).getByRole('checkbox'))
+    await waitFor(() => expect(confirm).toBeEnabled())
+    fireEvent.click(confirm)
+    await waitFor(() =>
+      expect(requestsTo('POST', `/api/workflows/${WF_ID}/activate`)).toHaveLength(1),
+    )
+    expect(await bodyOf('POST', `/api/workflows/${WF_ID}/activate`)).toEqual({
+      version: 2,
+      acknowledged: ['pair-1'],
+    })
+  })
+
+  it('gives a reader no controls and says why readiness is hidden', async () => {
+    renderAt(
+      `${PAGE}?tab=readiness`,
+      {
+        [`GET /api/workflows/${WF_ID}/readiness`]: FORBIDDEN,
+        [`GET /api/workflows/${WF_ID}/deputies`]: FORBIDDEN,
+        [`GET /api/workflows/${WF_ID}/consents`]: FORBIDDEN,
+      },
+      { id: 'u-reader', email: 'reader@example.com' },
+    )
+    expect(await screen.findByText(/Only the owner and the owner’s deputies/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Activate version/ })).toBeNull()
+  })
+
+  it('lets the person a workflow asks lend their connection, even when they cannot see the rest', async () => {
+    renderAt(
+      `${PAGE}?tab=settings`,
+      {
+        [`GET /api/workflows/${WF_ID}/deputies`]: FORBIDDEN,
+        [`GET /api/workflows/${WF_ID}/consents`]: FORBIDDEN,
+        [`POST /api/workflows/${WF_ID}/consents`]: () => json({ id: 'c-2' }, 201),
+      },
+      { id: LENDER_ID, email: 'lender@example.com' },
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Lend it…' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Lend connection' }))
+    await waitFor(() =>
+      expect(requestsTo('POST', `/api/workflows/${WF_ID}/consents`)).toHaveLength(1),
+    )
+    expect(await bodyOf('POST', `/api/workflows/${WF_ID}/consents`)).toEqual({
+      connection: 'Slack',
+      operations: ['slack.post_message'],
+      succession_allowed: false,
+    })
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Lend it…' })).toBeNull())
+  })
+})

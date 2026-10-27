@@ -75,6 +75,8 @@ class WorkflowListItem(BaseModel):
     artifact_id: str
     title: str | None = None
     owner_user_id: str | None = None
+    owner_name: str | None = None
+    owner_email: str | None = None
     latest_version: int | None = None
     active_version: int | None = None
     paused_reason: str | None = None
@@ -112,6 +114,8 @@ class WorkflowShow(BaseModel):
     title: str | None = None
     artifact_status: str | None = None
     owner_user_id: str | None = None
+    owner_name: str | None = None
+    owner_email: str | None = None
     authority_epoch: int
     paused: PausedOut | None = None
     active_version: int | None = None
@@ -124,6 +128,15 @@ class DslOut(BaseModel):
     dsl_version: int
     json_schema: dict[str, Any]
     contracts: list[dict[str, Any]]
+
+
+def people_info(user_ids: list[str | None]) -> dict[str, dict[str, Any]]:
+    from src.repositories import users_repo
+
+    ids = sorted({str(u) for u in user_ids if u})
+    if not ids:
+        return {}
+    return users_repo().get_info_by_ids(ids)
 
 
 def _invalid(result: ValidationResult) -> HTTPException:
@@ -166,7 +179,18 @@ def validate_workflow(body: DefinitionBody, user: Any = Depends(get_current_user
 @router.get("", response_model=WorkflowListResponse)
 def list_workflows(limit: int = Query(default=100, ge=1, le=200), user: Any = Depends(get_current_user)) -> dict:
     """The workflows you can open, newest change first."""
-    return {"data": workflows.list_workflows(user, limit)}
+    rows = workflows.list_workflows(user, limit)
+    people = people_info([row["owner_user_id"] for row in rows])
+    return {
+        "data": [
+            {
+                **row,
+                "owner_name": (people.get(row["owner_user_id"]) or {}).get("name"),
+                "owner_email": (people.get(row["owner_user_id"]) or {}).get("email"),
+            }
+            for row in rows
+        ]
+    }
 
 
 @router.post("", status_code=201, response_model=WorkflowSaved)
@@ -205,11 +229,13 @@ def show_workflow(
     """A workflow with its versions (50 per page, see versions_next_before) and one version's definition."""
     _user, pub, _level = ctx
     try:
-        return workflows.show_workflow(pub, version, versions_before)
+        shown = workflows.show_workflow(pub, version, versions_before)
     except workflows.NotAWorkflow as exc:
         raise _not_a_workflow() from exc
     except workflows.VersionNotFound as exc:
         raise HTTPException(status_code=404, detail={"error": "version_not_found"}) from exc
+    owner = people_info([shown["owner_user_id"]]).get(shown["owner_user_id"]) or {}
+    return {**shown, "owner_name": owner.get("name"), "owner_email": owner.get("email")}
 
 
 @router.post("/{artifact_id}/versions", status_code=201, response_model=WorkflowSaved)
