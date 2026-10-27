@@ -1494,9 +1494,10 @@ def test_an_action_step_finished_through_the_receipt_emits_one_step_span(monkeyp
         return {"id": "rcpt_1"}
 
     walk = object.__new__(Walk)
-    walk.run = {"mode": "test"}
-    walk.repo = repo
-    walk.co = SimpleNamespace(dispatcher=SimpleNamespace(record_result=record_result), fence=None, last_output={})
+    walk.info = SimpleNamespace(run={"mode": "test", "root_run_id": "wfr_1"})
+    walk.co = SimpleNamespace(
+        engine=repo, dispatcher=SimpleNamespace(record_result=record_result), fence=None, last_output={}
+    )
     monkeypatch.setattr(Walk, "repo_finish_in", lambda *_a, **_k: True)
     contract = SimpleNamespace(effect="write", name="x.y")
     result = walk.record(
