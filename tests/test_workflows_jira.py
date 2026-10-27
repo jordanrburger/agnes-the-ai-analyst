@@ -1,0 +1,199 @@
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from src.workflows import contracts
+from src.workflows.canonical import parse_definition_text
+from src.workflows.dsl import BINDING_KINDS
+from src.workflows.validator import SUPPORTED_DISCLOSURE_PAIRS, supported_disclosure_pairs, validate_definition
+
+FIXTURE = Path(__file__).parent / "fixtures" / "workflows" / "linear_watch.yaml"
+SITE = "11111111-2222-3333-4444-555555555555"
+PROJECT = f"{SITE}/SUP/Task"
+
+
+@pytest.fixture
+def jira_on(monkeypatch):
+    monkeypatch.setattr("app.instance_config.get_workflow_jira_actions_enabled", lambda: True)
+
+
+def _definition(project: str = PROJECT) -> dict:
+    raw = parse_definition_text(FIXTURE.read_text(encoding="utf-8"))
+    raw["bindings"]["jira"] = {"connection": "jira"}
+    raw["bindings"]["ticket"] = {"jira_project": project}
+    raw["do"][3]["route"]["switch"][0]["do"].append(
+        {
+            "file": {
+                "action": "jira.create_issue",
+                "input": {"project": "$bindings.ticket", "summary": "$assess.output.quotes"},
+                "approval": "none",
+            }
+        }
+    )
+    return raw
+
+
+def test_the_jira_contract_does_not_exist_while_the_switch_is_off(monkeypatch):
+    monkeypatch.setattr("app.instance_config.get_workflow_jira_actions_enabled", lambda: False)
+    assert contracts.get_contract("jira.create_issue") is None
+    assert "jira.create_issue" not in [c.name for c in contracts.list_contracts()]
+    assert "jira_project" in BINDING_KINDS
+    assert not validate_definition(_definition()).valid
+    drift = contracts.detect_drift({"jira.create_issue": "sha256:" + "0" * 64})
+    assert [d.code for d in drift] == ["removed"]
+
+
+def test_the_jira_contract_is_a_once_write_to_a_bound_project(jira_on):
+    contract = contracts.get_contract("jira.create_issue")
+    assert contract is not None
+    assert (contract.effect, contract.retry, contract.provider) == ("write", "once", "jira")
+    assert contract.mcp_tool == "createJiraIssue"
+    assert contract.audience_kind == "jira_project"
+    destination = contract.destinations[0]
+    assert destination.binding_kinds == ("jira_project",) and destination.allow_literal is False
+    assert ("linear_project", "jira_project") in supported_disclosure_pairs()
+
+
+def test_a_definition_files_an_issue_only_into_a_fixed_project(jira_on):
+    result = validate_definition(_definition())
+    assert result.valid, [i.public() for i in result.errors]
+    assert "jira.create_issue" in result.contracts
+    pairs = [(p["source"]["kind"], p["destination"]["kind"]) for p in result.disclosure["acknowledgements_required"]]
+    assert ("linear_project", "jira_project") in pairs
+
+    for bad in ("SUP", f"{SITE}/SUP", f"{SITE}/SUP/", f"{SITE}/sup/Task", f"{SITE}/SUP/Task/extra", "$run.id"):
+        assert any(i.code == "invalid_binding" for i in validate_definition(_definition(bad)).errors), bad
+
+    literal = _definition()
+    literal["do"][3]["route"]["switch"][0]["do"][-1]["file"]["input"]["project"] = PROJECT
+    assert any(i.code == "destination_not_bound" for i in validate_definition(literal).errors)
+
+
+def test_a_disclosure_pair_into_jira_is_unsupported_while_the_switch_is_off(monkeypatch):
+    monkeypatch.setattr("app.instance_config.get_workflow_jira_actions_enabled", lambda: False)
+    assert supported_disclosure_pairs() == SUPPORTED_DISCLOSURE_PAIRS
+    assert ("linear_project", "jira_project") not in SUPPORTED_DISCLOSURE_PAIRS
+
+
+def test_the_project_binding_splits_into_site_project_and_issue_type():
+    from src.workflows.actions import jira
+
+    assert jira.parse_project(PROJECT) == (SITE, "SUP", "Task")
+    assert jira.parse_project("a/B/Sub-task") == ("a", "B", "Sub-task")
+    for bad in ("x", "a/b", "a/B/", "/B/T", "a/B/T/x"):
+        with pytest.raises(ValueError):
+            jira.parse_project(bad)
+
+
+def test_an_issue_type_with_more_required_fields_is_refused():
+    from src.workflows.actions import jira
+
+    plain = {
+        "fields": [
+            {"fieldId": "summary", "required": True},
+            {"fieldId": "description", "required": False},
+            {"fieldId": "project", "required": True},
+            {"fieldId": "issuetype", "required": True},
+            {"fieldId": "reporter", "required": True},
+            {"fieldId": "labels", "required": False},
+        ]
+    }
+    assert jira.extra_required_fields(plain) == []
+    demanding = {
+        "fields": [
+            {"fieldId": "summary", "required": True},
+            {"fieldId": "customfield_10042", "name": "Customer", "required": True},
+            {"fieldId": "priority", "name": "Priority", "required": True, "hasDefaultValue": True},
+            {"fieldId": "components", "name": "Components", "required": True},
+        ]
+    }
+    assert jira.extra_required_fields(demanding) == ["Customer", "Components"]
+    assert jira.extra_required_fields({"values": plain["fields"]}) == []
+    assert jira.extra_required_fields(None) is None
+    assert jira.extra_required_fields({"unrelated": 1}) is None
+
+
+def test_a_reply_is_accepted_only_with_an_issue_key():
+    from src.workflows.actions import jira
+
+    assert jira.jira_envelope({"key": "SUP-12", "id": "10001"}) == ("accepted", "SUP-12", None)
+    assert jira.jira_envelope({"issue": {"key": "SUP-13"}})[1] == "SUP-13"
+    assert jira.jira_envelope({"errors": {"summary": "required"}})[0] == "rejected"
+    assert jira.jira_envelope({"errorMessages": ["No permission"]})[0] == "rejected"
+    for data in (None, "created", {"id": "10001"}, {"key": "not a key"}, {"key": ""}, []):
+        assert jira.jira_envelope(data)[0] == "unknown", data
+
+
+def _plan(project: str = PROJECT):
+    from src.workflows.engine.executors import EffectPlan
+
+    return EffectPlan(
+        contract_name="jira.create_issue",
+        effect="write",
+        retry="once",
+        payload={
+            "contract": "jira.create_issue",
+            "input": {"project": project, "summary": "Broken login", "description": "Steps"},
+        },
+        destination={"project": project, "connection": "jira", "tool": "createJiraIssue"},
+    )
+
+
+def _send(monkeypatch, behaviour, plan=None):
+    from src.workflows.actions import connected, jira
+    from src.workflows.engine.executors import AttemptRef
+
+    seen: dict = {}
+
+    def call(source, tool, arguments, *, subject_user_id):
+        seen.update(tool=tool, arguments=arguments, subject=subject_user_id)
+        if isinstance(behaviour, BaseException):
+            raise behaviour
+        return behaviour
+
+    monkeypatch.setattr(connected._Base, "_prepare", lambda self, c, p: ({"id": "jira"}, "subject"))
+    monkeypatch.setattr(jira, "call_connected_tool", call)
+    result = jira.JiraCreateIssue().send(SimpleNamespace(), plan or _plan(), AttemptRef("inv", "att", 1, False))
+    return result, seen
+
+
+def _reply(data):
+    return SimpleNamespace(data=data, text="", is_error=False, error_text=None, digest="sha256:x")
+
+
+def test_a_created_issue_is_a_receipt_with_its_key_and_the_pinned_arguments(monkeypatch):
+    result, seen = _send(monkeypatch, _reply({"key": "SUP-7"}))
+    assert result.outcome == "accepted" and result.provider_ref == "SUP-7" and result.output["ref"] == "SUP-7"
+    assert seen["tool"] == "createJiraIssue" and seen["subject"] == "subject"
+    assert seen["arguments"] == {
+        "cloudId": SITE,
+        "projectKey": "SUP",
+        "issueTypeName": "Task",
+        "summary": "Broken login",
+        "description": "Steps",
+    }
+
+
+def test_a_lost_reply_is_never_accepted_and_a_missing_credential_is_not_sent(monkeypatch):
+    from src.workflows.actions.mcp import NotSent
+
+    with pytest.raises(TimeoutError):
+        _send(monkeypatch, TimeoutError("no reply"))
+    assert _send(monkeypatch, NotSent("no usable credential"))[0].outcome == "rejected"
+    assert _send(monkeypatch, _reply({"note": "created"}))[0].outcome == "unknown"
+    assert _send(monkeypatch, _reply({"errors": {"issuetype": "bad"}}))[0].outcome == "rejected"
+
+
+def test_an_unparseable_project_is_rejected_before_any_call(monkeypatch):
+    result, seen = _send(monkeypatch, _reply({"key": "SUP-1"}), plan=_plan("garbage"))
+    assert result.outcome == "rejected" and not seen
+
+
+def test_a_test_run_simulates_without_calling_jira():
+    from src.workflows.actions import jira
+
+    out = jira.JiraCreateIssue().simulate(SimpleNamespace(), _plan())
+    assert out["ref"].startswith("simulated:")
