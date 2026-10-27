@@ -9229,7 +9229,7 @@ memory proposal for an admin). A retired item's detail carries `retirement`,
 `{retired_by_name, note, proposal_id}`: who retired it, the retire note or the
 retire proposal's reason, and the proposal whose approval retired it when the
 reader may open it. `GET /api/memory/reach` (`scope`, default `all`, and
-repeated `domain_id`; admins and domain curators) answers
+repeated `domain_id`; admins, or a curator of every domain asked about) answers
 `{shared_with, reaches_almost_no_one}` for a scope and domains before they are
 approved, the same `shared_with` proposals and items carry;
 `reaches_almost_no_one` is true when the scope's group cannot read the domains.

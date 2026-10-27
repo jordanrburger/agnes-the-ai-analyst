@@ -258,6 +258,7 @@ function ReviewRoute() {
           domains={domains.data ?? []}
           audiences={audiences.data ?? []}
           busy={decisions.busy}
+          reach={client.reach}
           onCancel={cancelDialog}
           onApprove={(body) => void decide([dialog.proposal], body, true)}
         />

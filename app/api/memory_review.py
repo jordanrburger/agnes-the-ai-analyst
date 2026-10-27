@@ -1788,12 +1788,14 @@ def preview_memory_reach(
 ) -> MemoryReachPreviewOut:
     """Who an item with this scope and these domains would reach, as `shared_with` says it on proposals and items.
 
-    Admins, or a domain curator. Used by the Approve dialog before a decision while memory decision effects are on;
+    Admins, or a curator of every domain asked about (`403 not_a_curator` otherwise). Used by the Approve dialog before a decision while memory decision effects are on;
     `404` while they are off. `reaches_almost_no_one` is true when the scope names a group that cannot read the
     domains.
     """
     if not decision_effects_on():
         raise HTTPException(status_code=404, detail={"error": "memory_decision_effects_disabled"})
+    if reviewer.curated is not None and not set(domain_id or []) <= reviewer.curated:
+        raise _forbidden()
     shared = DomainSharing.load().describe(scope, domain_id or [])
     return MemoryReachPreviewOut(
         shared_with=MemorySharedWithOut.model_validate(shared.as_dict()),

@@ -56539,6 +56539,64 @@
         "title": "MemoryCreateRequest",
         "type": "object"
       },
+      "MemoryDecisionEffectsOut": {
+        "properties": {
+          "moved_to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The memory proposal it was moved to, when the reader may open it (admins).",
+            "title": "Moved To"
+          },
+          "moved_to_memory": {
+            "default": false,
+            "description": "A semantic-layer finding an admin moved to corporate memory, closed by that move.",
+            "title": "Moved To Memory",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a retire proposal was made.",
+            "title": "Reason"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryDecisionResultOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For an applied memory proposal: the item and revision it produced."
+          },
+          "retires": {
+            "description": "The items approving retires: a retire proposal's item, or the items a conflict resolution replaces.",
+            "items": {
+              "$ref": "#/components/schemas/MemoryRetiredItemOut"
+            },
+            "title": "Retires",
+            "type": "array"
+          }
+        },
+        "required": [
+          "retires"
+        ],
+        "title": "MemoryDecisionEffectsOut",
+        "type": "object"
+      },
       "MemoryDecisionOut": {
         "properties": {
           "annotation": {
@@ -56570,6 +56628,32 @@
           "item"
         ],
         "title": "MemoryDecisionOut",
+        "type": "object"
+      },
+      "MemoryDecisionResultOut": {
+        "properties": {
+          "item_id": {
+            "title": "Item Id",
+            "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The revision the approval wrote; null for a retirement.",
+            "title": "Revision"
+          }
+        },
+        "required": [
+          "item_id",
+          "revision"
+        ],
+        "title": "MemoryDecisionResultOut",
         "type": "object"
       },
       "MemoryDomainDetailResponse": {
@@ -57190,6 +57274,17 @@
               }
             ],
             "title": "Retired At"
+          },
+          "retirement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryRetirementOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who retired the item, why and through which proposal, while memory decision effects are on and the item is retired."
           },
           "revision": {
             "title": "Revision",
@@ -58179,6 +58274,17 @@
             "title": "Domain Ids",
             "type": "array"
           },
+          "effects": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryDecisionEffectsOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What deciding it does and what it did, while memory decision effects are on; null otherwise."
+          },
           "evaluation": {
             "anyOf": [
               {
@@ -58586,6 +58692,17 @@
             "title": "Domain Ids",
             "type": "array"
           },
+          "effects": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryDecisionEffectsOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What deciding it does and what it did, while memory decision effects are on; null otherwise."
+          },
           "evaluation": {
             "anyOf": [
               {
@@ -58908,6 +59025,24 @@
         "title": "MemoryProposalTopicOut",
         "type": "object"
       },
+      "MemoryReachPreviewOut": {
+        "properties": {
+          "reaches_almost_no_one": {
+            "description": "The chosen group cannot read the chosen domains, so the item would reach almost no one.",
+            "title": "Reaches Almost No One",
+            "type": "boolean"
+          },
+          "shared_with": {
+            "$ref": "#/components/schemas/MemorySharedWithOut"
+          }
+        },
+        "required": [
+          "shared_with",
+          "reaches_almost_no_one"
+        ],
+        "title": "MemoryReachPreviewOut",
+        "type": "object"
+      },
       "MemoryRetargetIn": {
         "additionalProperties": false,
         "properties": {
@@ -58957,10 +59092,98 @@
                 "type": "null"
               }
             ],
+            "description": "Why the item is retired; kept on the item.",
             "title": "Note"
           }
         },
         "title": "MemoryRetireIn",
+        "type": "object"
+      },
+      "MemoryRetiredItemOut": {
+        "properties": {
+          "active": {
+            "description": "Whether the item is still active, so approving would retire it now.",
+            "title": "Active",
+            "type": "boolean"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The item's id; null when it sits in a domain the reader cannot see.",
+            "title": "Id"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The item's title; null when it sits in a domain the reader cannot see.",
+            "title": "Title"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "active"
+        ],
+        "title": "MemoryRetiredItemOut",
+        "type": "object"
+      },
+      "MemoryRetirementOut": {
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it was retired, from the retire note or the retire proposal.",
+            "title": "Note"
+          },
+          "proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The proposal whose approval retired it, when the reader may open that proposal.",
+            "title": "Proposal Id"
+          },
+          "retired_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who retired it; null when no person is recorded.",
+            "title": "Retired By Name"
+          }
+        },
+        "required": [
+          "retired_by_name",
+          "note",
+          "proposal_id"
+        ],
+        "title": "MemoryRetirementOut",
         "type": "object"
       },
       "MemoryRevisionOut": {
@@ -105717,7 +105940,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.3.0"
+    "version": "1.6.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -177905,6 +178128,93 @@
           }
         },
         "summary": "Edit Memory Proposal Statement",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/reach": {
+      "get": {
+        "description": "Who an item with this scope and these domains would reach, as `shared_with` says it on proposals and items.\n\nAdmins, or a domain curator. Used by the Approve dialog before a decision while memory decision effects are on;\n`404` while they are off. `reaches_almost_no_one` is true when the scope names a group that cannot read the\ndomains.",
+        "operationId": "preview_memory_reach_api_memory_reach_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "maxLength": 200,
+              "title": "Scope",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "domain_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 50,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Domain Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryReachPreviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Memory Reach",
         "tags": [
           "memory"
         ]

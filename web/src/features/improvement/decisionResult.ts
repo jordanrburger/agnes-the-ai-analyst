@@ -5,6 +5,7 @@ import {
   succeeded,
   type DecisionOutcome,
 } from './decide'
+import { approvedText } from './effects'
 import type { DecisionBody } from './types'
 
 export type Verdict = DecisionBody['decision']
@@ -43,9 +44,12 @@ export interface DecisionMessage {
   text: string
 }
 
-function singleMessage(verdict: Verdict, outcome: DecisionOutcome): DecisionMessage {
+function singleMessage(body: DecisionBody, outcome: DecisionOutcome): DecisionMessage {
   if (outcome.error === null)
-    return { tone: 'success', text: verdict === 'approve' ? 'Approved and applied.' : 'Rejected.' }
+    return {
+      tone: 'success',
+      text: body.decision === 'approve' ? approvedText(outcome.proposal, body) : 'Rejected.',
+    }
   if (outcome.error === PROPOSAL_NOT_OPEN)
     return {
       tone: 'error',
@@ -65,11 +69,12 @@ function singleMessage(verdict: Verdict, outcome: DecisionOutcome): DecisionMess
 }
 
 export function decisionMessage(
-  verdict: Verdict,
+  body: DecisionBody,
   outcomes: readonly DecisionOutcome[],
 ): DecisionMessage {
+  const verdict = body.decision
   const [only] = outcomes
-  if (outcomes.length === 1 && only) return singleMessage(verdict, only)
+  if (outcomes.length === 1 && only) return singleMessage(body, only)
   const total = outcomes.length
   const done = succeeded(outcomes).length
   if (done === total)
