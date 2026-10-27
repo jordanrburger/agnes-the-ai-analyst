@@ -94,13 +94,26 @@ def child_sources(definition: Mapping[str, Any]) -> list[dict[str, Any]]:
     return found
 
 
+_SEND_REF = re.compile(r"^\$([a-z][a-z0-9_]*)\.output$")
+
+
+def _reply_input(step_bodies: Mapping[str, Any], body: Mapping[str, Any]) -> dict[str, Any] | None:
+    ref = (body.get("input") or {}).get("send")
+    match = _SEND_REF.match(ref) if isinstance(ref, str) else None
+    sent = step_bodies.get(match.group(1)) if match else None
+    if not isinstance(sent, Mapping) or (sent.get("call") or sent.get("action")) != "email.send":
+        return None
+    given = sent.get("input") or {}
+    return {"from": [*(given.get("to") or []), *(given.get("cc") or [])]}
+
+
 def read_sources_of(definition: Mapping[str, Any]) -> list[dict[str, Any]]:
     raw_bindings = definition.get("bindings")
     bindings: Mapping[str, Any] = raw_bindings if isinstance(raw_bindings, Mapping) else {}
+    steps = [(n, b) for n, b in iter_steps(list(definition.get("do") or [])) if isinstance(b, dict)]
+    step_bodies = dict(steps)
     out: list[dict[str, Any]] = []
-    for _name, body in iter_steps(list(definition.get("do") or [])):
-        if not isinstance(body, dict):
-            continue
+    for _name, body in steps:
         names = [body.get("call") or body.get("action")] if ("call" in body or "action" in body) else []
         names += list(body.get("tools") or []) if isinstance(body.get("tools"), list) else []
         for tool in names:
@@ -111,7 +124,8 @@ def read_sources_of(definition: Mapping[str, Any]) -> list[dict[str, Any]]:
             if contract.effect != "read" or contract.source_label is None:
                 continue
             field = contract.destinations[0] if contract.destinations else None
-            values = _values_at(body.get("input") or {}, field.path) if field is not None else None
+            given = _reply_input(step_bodies, body) if contract.derived_sources else body.get("input") or {}
+            values = _values_at(given, field.path) if field is not None and given is not None else None
             if not values:
                 out.append({"kind": contract.source_label, "value": None})
                 continue

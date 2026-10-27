@@ -400,13 +400,41 @@ Switch `workflow_email_send` (rollout, default off; also needs `agent_workflows`
   is not the owner; activation pins it (`pins.sender_identity`), `authorize_operation` and `claim_check` re-derive
   the requirement from the pinned definition and refuse on any difference, a revoked or expired consent or an
   inactive sender. No migration: the existing consent table already stores a free scope.
-- `email.find_replies`: read, `owner_connection` on the `gmail` connection binding. It searches the bound
-  recipients after the send time, fetches each thread, and keeps only messages from those recipients whose
-  `In-Reply-To` or `References` carries the persisted Message-ID. Source label `email_reply`; the authority
-  decision refuses a credential subject other than the sender. Readiness is red unless the Gmail connection is the
-  sender's own account (probed through `get_profile`).
-- Gmail MCP tool names (`search_threads`, `get_thread`, `get_profile`) are constants in
-  `src/workflows/actions/email.py`; verify them against the live server before relying on replies.
+- `email.find_replies`: read, `owner_service`, takes `send: $<send_step>.output` only. The validator accepts a
+  direct reference to an earlier `email.send` step and nothing else. At run time the engine's own records of the
+  same run (and branch and iteration) are consulted: the step must have succeeded, the rendered object must equal
+  its recorded output, and a copied, edited or other run's object is refused. A send whose outcome is unknown is
+  not readable until a person reconciles it to accepted. In a test run a simulated send returns an empty,
+  complete result and never opens a connection.
+- Reply routing (`src/workflows/reply_mailbox.py`): `Reply-To` lists the sender and a per-email reply address from
+  `workflows.email_reply_address_template` (must contain `{token}`; no token-less fallback). The token is 20 base32
+  characters derived with an HMAC of the server signing secret from the root run and invocation key, so planning
+  again, a restart or a recheck gives the same token and a new invocation a new one; it is part of the approved
+  payload. The email carries a footer saying replies are also received by Agnes, and the sender consent covers the
+  reply domain.
+- Reading: the vault secret `workflows/reply_mailbox` (host, port, username, password, folder; set with
+  `PUT /api/admin/workflows/reply-mailbox`) is used over TLS with certificate verification. The folder is opened
+  read-only (`EXAMINE`), the search is `OR (OR TO CC) HEADER Delivered-To` for the reply address since one day
+  before the send, and messages are fetched with `BODY.PEEK` only: flags are never set and nothing is deleted. The
+  mailbox identity (username and host) at read time must equal the one recorded when the email was sent.
+- Acceptance: a message is a reply only if it is addressed to the reply address (To, Cc, Delivered-To or
+  X-Original-To), arrived no earlier than five minutes before the send, names our Message-ID in `In-Reply-To` or
+  `References`, comes from exactly one address that was a recipient, is not automatic (`Auto-Submitted` other than
+  `no`, `Precedence` bulk, auto_reply or junk, mailer-daemon or postmaster, `multipart/report`) and the topmost
+  `Authentication-Results` whose authserv-id equals `workflows.email_trusted_authserv_id` reports `dmarc=pass`.
+  With that setting empty no reply is accepted. Everything else is counted by reason in `excluded`.
+- Output: `replies` (`from`, `received_at`, `subject`, `text`, `truncated`, `html_only`, `uid`), `excluded`,
+  `complete`, `has_more`. At most 200 newest candidates are scanned, 10 replies and 64 KB of text are returned, at
+  most 8 KB per reply, and a 25 second deadline applies; hitting any cap sets `has_more` and `complete: false`, so
+  an empty result is only authoritative when `complete` is true. "No replies yet" is a successful empty result;
+  there is no wait primitive in this slice, so compose a wait with a person step or a schedule.
+- Readiness for a workflow with `email.find_replies`: the template is set and contains `{token}`, the trusted
+  authserv-id is set, the vault secret is set, and (when probing) the login and a read-only open of the folder
+  succeed. Plus-address delivery to the mailbox cannot be probed and is a manual check.
+- Limits to state plainly: `Reply-To` with two addresses is best effort (a client may drop either one); a
+  forwarded email exposes the token, so the token is not proof of who answered; DMARC authenticates the sender's
+  domain, not the person. Agnes never deletes from the mailbox; retention is the operator's, and reply text in run
+  outputs follows run output retention.
 
 ## Not built yet
 

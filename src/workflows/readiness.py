@@ -257,7 +257,7 @@ def _evaluate(
     connection_sources = _connection_checks(run, definition, owner)
     consent_pins = _consent_checks(run, report, definition, owner, connection_sources)
     report.pins["consents"] = consent_pins
-    _email_checks(run, report, definition, owner, validated, consent_pins, probe)
+    _email_checks(run, report, definition, owner, validated, probe)
     report.pins["connections"] = {
         rights.norm_connection(name): source["id"] for (_who, name), source in connection_sources.items()
     }
@@ -590,14 +590,12 @@ def _email_checks(
     definition: dict[str, Any],
     owner: str,
     validated: Any,
-    consent_pins: list[dict[str, Any]],
     probe: bool,
 ) -> None:
     from app.auth._common import smtp_configured
     from app.switches import switch_value
     from src.repositories import workflow_authority_repo
     from src.workflows import sender_identity as si
-    from src.workflows.actions.email import gmail_account_address
 
     used = view.used_contracts(definition) & {si.SEND_CONTRACT, si.REPLIES_CONTRACT}
     if not used:
@@ -638,31 +636,39 @@ def _email_checks(
             run.ok("sender_consent_given", f"{email} agreed to send to {recipients}", subject=email)
             report.pins["sender_identity"] = si.pin_for(req, row)
     if si.REPLIES_CONTRACT in used:
-        if user["id"] != owner and not any(
-            p["person_user_id"] == user["id"] and rights.norm_connection(p["connection"]) == "gmail"
-            for p in consent_pins
-        ):
-            run.red(
-                "replies_need_sender_gmail",
-                f"{email} has to lend their own Gmail connection for email.find_replies",
-                subject=email,
-            )
-            return
-        source = rights.find_connection(view.connection_ref(definition, "gmail"))
-        if source is None:
-            run.red("replies_gmail_missing", "reading replies needs a Gmail connection", subject=email)
-        elif not probe:
-            run.unknown("replies_account_unverified", "the Gmail account is checked when the workflow is activated")
-        else:
-            account = gmail_account_address(source, user["id"])
-            if account is not None and account == str(user["email"]).strip().lower():
-                run.ok("replies_account_matches", "the Gmail connection is the sender's own account", subject=email)
-            else:
-                run.red(
-                    "replies_account_unverified",
-                    "the Gmail connection could not be shown to be the sender's own account",
-                    subject=email,
-                )
+        _reply_mailbox_checks(run, probe)
+
+
+def _reply_mailbox_checks(run: _Run, probe: bool) -> None:
+    from src.workflows import reply_mailbox as rm
+
+    if rm.reply_address("a" * rm.TOKEN_CHARS) is None:
+        run.red(
+            "replies_template_invalid",
+            "workflows.email_reply_address_template must be set and contain {token}",
+        )
+    else:
+        run.ok("replies_template_set", "replies are received at the configured reply address")
+    if not rm.trusted_authserv_id():
+        run.red(
+            "replies_authserv_missing",
+            "workflows.email_trusted_authserv_id is not set, so no reply can be accepted",
+        )
+    else:
+        run.ok("replies_authserv_set", "replies are accepted only with a DMARC pass from the trusted server")
+    secret = rm.load_secret()
+    if secret is None:
+        run.red("replies_mailbox_missing", "the reply mailbox credentials are not set")
+        return
+    if not probe:
+        run.ok("replies_mailbox_configured", "the reply mailbox credentials are set")
+        return
+    try:
+        rm.open_mailbox(secret).close()
+    except rm.MailboxError as exc:
+        run.red("replies_mailbox_unreachable", str(exc))
+    else:
+        run.ok("replies_mailbox_reachable", "the reply mailbox accepts the login and opens read-only")
 
 
 def _mutation_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:

@@ -289,15 +289,10 @@ def _check_sender(
     if problem is not None:
         gate.refuse(*problem)
         return
-    if contract.name == sender_identity.REPLIES_CONTRACT:
-        req = sender_identity.requirement_from_head(definition, owner, activation["artifact_id"])
-        sender = req.sender_user_id if req else None
-        if sender is None or subject != sender:
-            gate.refuse("replies_subject_mismatch", "replies are read only through the sender's own mailbox")
 
 
 def _check_destinations(gate: _Gate, definition: dict[str, Any], contract: Any, op: Operation) -> None:
-    if not contract.destinations or contract.via == "agent_step":
+    if not contract.destinations or contract.via == "agent_step" or contract.derived_sources:
         return
     if not op.resources or op.step is None:
         gate.refuse("destination_missing", "the destination of this operation was not stated")

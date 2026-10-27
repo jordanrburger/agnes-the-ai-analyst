@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import imaplib
-from typing import ClassVar
 from datetime import UTC, date, datetime, timedelta
 from email.message import EmailMessage
+from typing import ClassVar
 
 import pytest
 

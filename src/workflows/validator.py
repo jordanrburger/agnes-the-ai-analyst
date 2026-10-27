@@ -48,6 +48,7 @@ _AGENT_SLUG = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
 _APPROVAL = re.compile(r"^(none|agent|person)(?:\((\$bindings\.[a-z][a-z0-9_]*)\))?$")
 _SCHEDULE_INTERVAL = re.compile(r"^every (\d+)([mh])$")
 _SCHEDULE_CRON = re.compile(r"^cron ((?:\S+\s+){4}\S+)$")
+_SEND_REF = re.compile(r"^\$([a-z][a-z0-9_]*)\.output$")
 _BINDING_REF = re.compile(r"^\$bindings\.([a-z][a-z0-9_]*)$")
 
 _ALLOWED_KEYS: dict[str, frozenset[str]] = {
@@ -174,6 +175,7 @@ class _Walk:
         self.untyped_agents: set[str] = set()
         self.loop_vars: set[str] = set()
         self.read_sources: list[tuple[str, dict[str, Any]]] = []
+        self.step_calls: dict[str, tuple[str, dict[str, Any]]] = {}
         self.nested_sources: list[dict[str, Any]] = []
 
     def error(self, code: str, path: str, message: str) -> None:
@@ -498,7 +500,11 @@ class _Walk:
         out["input"] = copy.deepcopy(input_value)
         self.check_references(input_value, scope, f"{path}.input")
         self.check_input_shape(contract, input_value, path)
-        self.check_destinations(contract, input_value, path)
+        if contract.derived_sources:
+            self.check_send_reference(input_value, path)
+        else:
+            self.check_destinations(contract, input_value, path)
+        self.step_calls[name] = (tool, out["input"])
         if contract.effect == "write":
             for ref in references_in(input_value):
                 if ref.root in self.untyped_agents:
@@ -531,7 +537,7 @@ class _Walk:
             self.write_calls.append((tool, out["input"]))
         else:
             self.read_contracts.add(tool)
-            self.read_sources.append((tool, out["input"]))
+            self.read_sources.append((tool, self.source_input(contract, out["input"])))
         self.common(body, out, path, scope)
         return out
 
@@ -553,6 +559,31 @@ class _Walk:
                     f"{path}.input.{field_.name}",
                     f"{contract.name} takes {field_.name!r} as {field_.schema}",
                 )
+
+    def send_step_name(self, input_value: dict[str, Any]) -> str | None:
+        ref = input_value.get("send")
+        match = _SEND_REF.match(ref) if isinstance(ref, str) else None
+        if match is None:
+            return None
+        called = self.step_calls.get(match.group(1))
+        return match.group(1) if called is not None and called[0] == "email.send" else None
+
+    def check_send_reference(self, input_value: dict[str, Any], path: str) -> None:
+        if self.send_step_name(input_value) is None:
+            self.error(
+                "send_reference_invalid",
+                f"{path}.input.send",
+                "email.find_replies takes send: $<step>.output of an earlier email.send step, nothing else",
+            )
+
+    def source_input(self, contract, input_value: dict[str, Any]) -> dict[str, Any]:
+        if not contract.derived_sources:
+            return input_value
+        name = self.send_step_name(input_value)
+        if name is None:
+            return {"from": []}
+        sent = self.step_calls[name][1]
+        return {"from": [*(sent.get("to") or []), *(sent.get("cc") or [])]}
 
     def check_destinations(self, contract, input_value: dict[str, Any], path: str) -> None:
         for destination in contract.destinations:

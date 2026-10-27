@@ -50,6 +50,7 @@ class ActionContract:
     sender_binding: str | None = None
     requires_person_approval: bool = False
     switch: str | None = None
+    derived_sources: bool = False
 
     def definition(self) -> dict[str, Any]:
         body = self._base_definition()
@@ -59,6 +60,8 @@ class ActionContract:
             body["requires_person_approval"] = True
         if self.switch is not None:
             body["switch"] = self.switch
+        if self.derived_sources:
+            body["derived_sources"] = True
         return body
 
     def _base_definition(self) -> dict[str, Any]:
@@ -246,15 +249,21 @@ _EMAIL_REPLIES = {
                 "type": "object",
                 "properties": {
                     "from": {"type": "string"},
-                    "at": {"type": "string"},
+                    "received_at": {"type": "string"},
+                    "subject": {"type": "string"},
                     "text": {"type": "string"},
-                    "source": {"type": "string"},
+                    "truncated": {"type": "boolean"},
+                    "html_only": {"type": "boolean"},
+                    "uid": {"type": "integer"},
                 },
                 "required": ["from", "text"],
             },
-        }
+        },
+        "excluded": {"type": "object"},
+        "complete": {"type": "boolean"},
+        "has_more": {"type": "boolean"},
     },
-    "required": ["replies"],
+    "required": ["replies", "complete", "has_more"],
 }
 
 EMAIL_SWITCH = "workflow_email_send"
@@ -291,20 +300,16 @@ _SWITCHED_CONTRACTS: tuple[ActionContract, ...] = (
     ActionContract(
         name="email.find_replies",
         title="Email: read the direct replies to a sent message",
-        provider="gmail",
+        provider="agnes",
         effect="read",
-        credential_source="owner_connection",
+        credential_source="owner_service",
         retry="safe",
         destinations=(DestinationField("from[]", ("email",)),),
-        inputs=(
-            InputField("from", destination=True, schema="string_list"),
-            InputField("message_id"),
-            InputField("since"),
-        ),
+        inputs=(InputField("send", schema="object"),),
         output_schema=_EMAIL_REPLIES,
         source_label="email_reply",
-        sender_binding=EMAIL_SENDER_BINDING,
         switch=EMAIL_SWITCH,
+        derived_sources=True,
     ),
 )
 

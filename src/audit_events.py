@@ -3831,6 +3831,21 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin tested the artifact object store, writing, reading back and deleting one probe object.",
     ),
+    "workflow.reply_mailbox.set": AuditEvent(
+        "workflow.reply_mailbox.set",
+        "mutation",
+        "The IMAP credentials of the mailbox that receives replies to workflow emails were set or rotated in the vault.",
+    ),
+    "workflow.reply_mailbox.clear": AuditEvent(
+        "workflow.reply_mailbox.clear",
+        "mutation",
+        "The IMAP credentials of the workflow reply mailbox were cleared from the vault.",
+    ),
+    "workflow.reply_mailbox.read": AuditEvent(
+        "workflow.reply_mailbox.read",
+        "read",
+        "The presence of the workflow reply mailbox credentials was read (never a value).",
+    ),
     "artifact.usage_telemetry.test": AuditEvent(
         "artifact.usage_telemetry.test",
         "mutation",

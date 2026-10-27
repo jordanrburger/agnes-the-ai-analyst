@@ -2351,8 +2351,8 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Workflow email: a workflow sends an email from the instance's own mail relay in a named "
             "person's name (shown as '<Person> via <instance>', replies go to that person), after that "
-            "person approves the exact text, and can read the direct replies through that person's own "
-            "read-only Gmail connection. Needs agent_workflows and a configured mail relay. Off by "
+            "person approves the exact text, and can read the direct replies from the instance's technical "
+            "reply mailbox. Needs agent_workflows and a configured mail relay. Off by "
             "default. Off: the email.send and email.find_replies actions do not exist, a workflow using "
             "them does not validate and a run never sends. Read on every call."
         ),

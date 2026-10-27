@@ -52,6 +52,7 @@ def send_ready(monkeypatch):
         lambda self, plan, ctx: SimpleNamespace(allowed=True, credential_subject_user_id="u"),
     )
     monkeypatch.setattr(email, "reauthorize", lambda plan, ctx, decision: "u")
+    monkeypatch.setattr(rm, "load_secret", lambda: None)
     return sender
 
 

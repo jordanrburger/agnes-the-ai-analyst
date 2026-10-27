@@ -8,7 +8,7 @@ from typing import Any
 
 from src.workflows import contracts as contract_registry
 from src.workflows import definition_view as view
-from src.workflows import rights
+from src.workflows import reply_mailbox, rights
 from src.workflows.errors import WorkflowError
 from src.workflows.validator import iter_steps
 
@@ -26,6 +26,7 @@ class SenderRequirement:
     contract_fingerprint: str
     disclosure_digest: str
     uses_replies: bool
+    reply_domain: str = ""
 
 
 def _digest(value: Any) -> str:
@@ -87,6 +88,7 @@ def requirement(definition: dict[str, Any], disclosure: dict[str, Any]) -> Sende
         contract_fingerprint=contract.fingerprint(),
         disclosure_digest=disclosure_digest(definition, disclosure),
         uses_replies=uses_replies(definition),
+        reply_domain=reply_mailbox.reply_domain(),
     )
 
 
@@ -97,6 +99,7 @@ def scope_for(req: SenderRequirement) -> dict[str, Any]:
         "recipients": list(req.recipients),
         "contract_fingerprint": req.contract_fingerprint,
         "disclosure_digest": req.disclosure_digest,
+        "reply_domain": req.reply_domain,
     }
 
 
@@ -110,6 +113,8 @@ def scope_matches(scope: dict[str, Any] | None, req: SenderRequirement) -> str |
         return "the email action changed since the sender agreed"
     if held.get("disclosure_digest") != req.disclosure_digest:
         return "the data that can reach the email changed since the sender agreed"
+    if held.get("reply_domain", "") != req.reply_domain:
+        return "the domain that receives replies changed since the sender agreed"
     return None
 
 

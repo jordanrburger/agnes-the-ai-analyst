@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from datetime import UTC, datetime
 from dataclasses import replace
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
 from src.workflows import contracts as contract_registry
 from src.workflows import mail_send
+from src.workflows import reply_mailbox as rm
 from src.workflows.actions import disclosure
 from src.workflows.actions.common import (
     BINDING_REF,
@@ -17,13 +18,11 @@ from src.workflows.actions.common import (
     build_plan,
     contract_for,
     digest_of,
-    find_connection,
     reauthorize,
     rendered_input,
     require_switch,
 )
 from src.workflows.actions.errors import ActionBlocked, ActionRefused
-from src.workflows.actions.mcp import NotSent, as_list, call_connected_tool, first_value
 from src.workflows.engine.executors import AttemptRef, EffectPlan, SendResult, StepContext
 
 MAX_SUBJECT_CHARS = 200
@@ -32,17 +31,11 @@ SIMULATED_DOMAIN = "simulated.invalid"
 SIMULATED_MARK = "sim-"
 MAX_TO = 5
 MAX_CC = 5
-MAX_REPLIES = 10
-MAX_REPLY_BYTES = 64 * 1024
-MAX_THREADS = 10
-GMAIL_SEARCH_TOOL = "search_threads"
-GMAIL_GET_THREAD_TOOL = "get_thread"
-GMAIL_PROFILE_TOOL = "get_profile"
 
 _SUBJECT_FORBIDDEN = re.compile(r"[\x00-\x1f\x7f]")
 _BODY_FORBIDDEN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
-_ADDRESS_SAFE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+$")
-_MESSAGE_ID = re.compile(r"^<wf-(?:sim-)?[0-9a-f]{32}@[A-Za-z0-9.\-]+>$")
+_SEND_REF = re.compile(r"^\$([a-z][a-z0-9_]*)\.output$")
+FOOTER = "Sent by {instance} on behalf of {name}. Replies are also received by {instance}."
 
 
 def require_email_switch() -> None:
@@ -115,17 +108,6 @@ def instance_label() -> str:
         return ""
 
 
-def gmail_account_address(source: dict[str, Any], user_id: str) -> str | None:
-    try:
-        reply = call_connected_tool(source, GMAIL_PROFILE_TOOL, {}, subject_user_id=user_id)
-    except (NotSent, TimeoutError, RuntimeError):
-        return None
-    if reply.is_error or not isinstance(reply.data, Mapping):
-        return None
-    found = first_value(reply.data, "emailAddress", "email", "email_address")
-    return found.strip().lower() if isinstance(found, str) else None
-
-
 class EmailSend:
     def plan(self, ctx: StepContext) -> EffectPlan:
         from app.auth._common import smtp_configured, smtp_from_address
@@ -156,6 +138,13 @@ class EmailSend:
         if len(body) > MAX_BODY_CHARS or _BODY_FORBIDDEN.search(body):
             raise ActionRefused("the body is too long or holds control characters", code="invalid_input")
         sender = sender_of(ctx)
+        reply_address = rm.reply_address(rm.reply_token(ctx.root_run_id, ctx.invocation_key))
+        if rm.reply_address_template() and reply_address is None:
+            raise ActionBlocked(
+                "workflows.email_reply_address_template must contain {token} and form a valid address",
+                code="reply_template_invalid",
+            )
+        instance = instance_label()
         from_address = smtp_from_address()
         if not mail_send.valid_address(from_address):
             raise ActionBlocked("the instance's sender address is not valid", code="mail_not_configured")
@@ -167,14 +156,27 @@ class EmailSend:
             "subject": subject.strip(),
             "body": body,
             "sender": sender["email"],
-            "reply_to": sender["email"],
-            "from_display": mail_send.display_name(sender["name"] or sender["email"], instance_label()),
+            "reply_to": [sender["email"], *([reply_address] if reply_address else [])],
+            "reply_address": reply_address or "",
+            "footer": FOOTER.format(instance=instance or "Agnes", name=sender["name"] or sender["email"])
+            if reply_address
+            else "",
+            "from_display": mail_send.display_name(sender["name"] or sender["email"], instance),
             "from_address": from_address,
             "message_id": mail_send.message_id_for(ctx.root_run_id, ctx.invocation_key, from_address),
         }
         planned = build_plan(ctx, contract, content=content, destination={"to": to_set, "cc": cc_set})
         known = content["message_id"]
-        return replace(planned, recovery_output={"ref": known, "message_id": known})
+        recipients = [*to_set, *cc_set]
+        return replace(
+            planned,
+            recovery_output={
+                "ref": known,
+                "message_id": known,
+                "reply_address": reply_address or "",
+                "recipients": recipients,
+            },
+        )
 
     def authorize(self, plan: EffectPlan, ctx: StepContext) -> Any:
         from src.workflows.actions.common import authorize_resources
@@ -183,7 +185,7 @@ class EmailSend:
         return authorize_resources(plan, ctx, connection=None, resources=recipients)
 
     def simulate(self, ctx: StepContext, plan: EffectPlan) -> Mapping[str, Any]:
-        reference = f"<wf-{SIMULATED_MARK}{digest_of(plan.payload)[7:39]}@{SIMULATED_DOMAIN}>"
+        reference = f"<wf-sim-{digest_of(plan.payload)[7:39]}@simulated.invalid>"
         return {"ref": reference, "message_id": reference}
 
     def recheck(self, ctx: StepContext, plan: EffectPlan) -> None:
@@ -212,6 +214,7 @@ class EmailSend:
                 cc=content["cc"],
                 subject=content["subject"],
                 body=content["body"],
+                footer=content.get("footer", ""),
                 message_id=message_id,
                 workflow_id=ctx.artifact_id,
             )
@@ -225,7 +228,15 @@ class EmailSend:
                 return exc.message or "authority changed"
             return None
 
-        known = {"ref": message_id, "message_id": message_id}
+        secret = rm.load_secret()
+        known = {
+            "ref": message_id,
+            "message_id": message_id,
+            "reply_address": content.get("reply_address", ""),
+            "mailbox": secret.identity if secret else "",
+            "recipients": [*content["to"], *content["cc"]],
+            "send_started_at": datetime.now(UTC).isoformat(),
+        }
         try:
             outcome = mail_send.deliver(
                 message,
@@ -255,60 +266,44 @@ class EmailSend:
         return SendResult("rejected", error=outcome.detail, response_digest=digest)
 
 
-def _headers(message: Mapping[str, Any]) -> dict[str, str]:
-    raw = message.get("headers")
-    found: dict[str, str] = {}
-    if isinstance(raw, list):
-        for item in raw:
-            if isinstance(item, Mapping) and isinstance(item.get("name"), str):
-                found[item["name"].lower()] = str(item.get("value") or "")
-    elif isinstance(raw, Mapping):
-        found = {str(k).lower(): str(v) for k, v in raw.items()}
-    for key in ("from", "in_reply_to", "references", "date"):
-        if isinstance(message.get(key), str):
-            found.setdefault(key.replace("_", "-"), message[key])
-    return found
+def resolve_send(
+    rows: list[dict[str, Any]],
+    *,
+    run_id: str,
+    branch: str,
+    iteration: int,
+    step_name: str,
+    rendered: Any,
+    mode: str,
+) -> rm.SendRecord:
+    matches = [
+        r
+        for r in rows
+        if r["run_id"] == run_id
+        and str(r["step_path"]).rsplit(".", 1)[-1] == step_name
+        and (r.get("branch") or "") == branch
+        and int(r.get("iteration") or 0) == iteration
+    ]
+    if len(matches) != 1:
+        raise ActionRefused("the send step has not run in this workflow run", code="send_not_found")
+    row = matches[0]
+    if row["state"] != "succeeded" or not isinstance(row.get("output"), Mapping):
+        raise ActionRefused("only a send the relay accepted can have its replies read", code="send_not_accepted")
+    if digest_of(rendered) != digest_of(dict(row["output"])):
+        raise ActionRefused("send is not the recorded output of that send step", code="send_mismatch")
+    try:
+        record = rm.SendRecord.from_output(dict(row["output"]))
+    except ValueError as exc:
+        raise ActionRefused(str(exc), code="send_unreadable") from exc
+    if record.simulated and mode != "test":
+        raise ActionRefused("a simulated send has no replies to read", code="send_simulated")
+    return record
 
 
-def _address_of(value: str) -> str:
-    match = re.search(r"<([^<>]+)>", value)
-    return (match.group(1) if match else value).strip().lower()
+def load_step_rows(ctx: StepContext) -> list[dict[str, Any]]:
+    from src.repositories import workflow_engine_repo
 
-
-def pick_replies(
-    threads: list[Any], message_id: str, allowed: set[str], *, max_messages: int, max_bytes: int
-) -> list[dict[str, str]]:
-    replies: list[dict[str, str]] = []
-    used = 0
-    for thread in threads:
-        for message in as_list(thread, "messages"):
-            if not isinstance(message, Mapping):
-                continue
-            headers = _headers(message)
-            linked = f"{headers.get('in-reply-to', '')} {headers.get('references', '')}"
-            if message_id not in linked.split():
-                continue
-            sender = _address_of(headers.get("from", ""))
-            if sender not in allowed:
-                continue
-            text = first_value(message, "text", "body", "plain_text", "snippet")
-            body = str(text) if text is not None else ""
-            size = len(body.encode("utf-8"))
-            if used + size > max_bytes:
-                body = body.encode("utf-8")[: max(0, max_bytes - used)].decode("utf-8", "ignore")
-                size = len(body.encode("utf-8"))
-            used += size
-            replies.append(
-                {
-                    "from": sender,
-                    "at": headers.get("date", ""),
-                    "text": body,
-                    "source": f"email_reply:{sender}",
-                }
-            )
-            if len(replies) >= max_messages or used >= max_bytes:
-                return replies
-    return replies
+    return workflow_engine_repo().steps_for_root(ctx.root_run_id)
 
 
 class EmailFindReplies:
@@ -317,87 +312,71 @@ class EmailFindReplies:
         require_email_switch()
         contract = contract_for(ctx)
         rendered = rendered_input(ctx)
-        unknown = sorted(set(rendered) - {"from", "message_id", "since"})
+        unknown = sorted(set(rendered) - {"send"})
         if unknown:
             raise ActionRefused(f"email.find_replies takes no input {unknown[0]!r}", code="invalid_input")
-        senders = verified_list(ctx, "from", rendered.get("from"), minimum=1, maximum=MAX_TO)
-        message_id = rendered.get("message_id")
-        since = rendered.get("since")
-        if not isinstance(message_id, str) or not _MESSAGE_ID.match(message_id):
-            raise ActionRefused("message_id is not the id of a message this workflow sent", code="invalid_input")
-        if not isinstance(since, str):
-            raise ActionRefused("since must be a timestamp", code="invalid_input")
-        try:
-            moment = datetime.fromisoformat(since)
-        except ValueError as exc:
-            raise ActionRefused("since must be an ISO timestamp", code="invalid_input") from exc
-        moment = moment if moment.tzinfo else moment.replace(tzinfo=UTC)
-        addresses = canonical([d.value for d in senders])
-        if not all(_ADDRESS_SAFE.match(a) for a in addresses):
-            raise ActionRefused("an address holds characters a mailbox search cannot take", code="recipient_invalid")
-        source = find_connection(ctx, "gmail")
-        content = {"from": addresses, "message_id": message_id, "since": str(int(moment.timestamp()))}
-        destination = {"from": addresses, "connection": str(source["id"]), "tool": GMAIL_SEARCH_TOOL}
-        return build_plan(ctx, contract, content=content, destination=destination)
+        declared = ctx.body.get("input")
+        raw = declared.get("send") if isinstance(declared, Mapping) else None
+        match = _SEND_REF.match(raw) if isinstance(raw, str) else None
+        if match is None:
+            raise ActionRefused("send must be $<step>.output of an email.send step", code="send_reference_invalid")
+        record = resolve_send(
+            load_step_rows(ctx),
+            run_id=ctx.run_id,
+            branch=ctx.branch,
+            iteration=ctx.iteration,
+            step_name=match.group(1),
+            rendered=rendered.get("send"),
+            mode=ctx.mode,
+        )
+        destination = {"reply_address": record.reply_address, "mailbox": record.mailbox}
+        return build_plan(ctx, contract, content={"send": dict(rendered["send"])}, destination=destination)
 
     def authorize(self, plan: EffectPlan, ctx: StepContext) -> Any:
         from src.workflows.actions.common import authorize_resources
 
-        return authorize_resources(
-            plan,
-            ctx,
-            connection=str(plan.destination.get("connection")),
-            resources=tuple(plan.destination["from"]),
-        )
+        return authorize_resources(plan, ctx, connection=None, resources=())
 
     def simulate(self, ctx: StepContext, plan: EffectPlan) -> Mapping[str, Any]:
-        return {"replies": []}
+        return {"replies": [], "excluded": {}, "complete": True, "has_more": False}
 
     def send(self, ctx: StepContext, plan: EffectPlan, attempt: AttemptRef) -> SendResult:
+        import imaplib
+
         try:
             fresh = self.plan(ctx)
             if digest_of(fresh.payload) != digest_of(plan.payload) or digest_of(fresh.destination) != digest_of(
                 plan.destination
             ):
                 raise ActionBlocked("the action changed between planning and sending", code="plan_changed")
-            subject = reauthorize(plan, ctx, self.authorize(plan, ctx))
-            source = find_connection(ctx, "gmail")
+            reauthorize(plan, ctx, self.authorize(plan, ctx))
         except ActionBlocked:
             raise
         except ActionRefused as exc:
             return SendResult("rejected", error=exc.message)
-        content = plan.payload["input"]
-        if ctx.mode == "test" and content["message_id"].startswith(f"<wf-{SIMULATED_MARK}"):
-            return SendResult("accepted", output={"replies": []}, response_digest=digest_of([]))
-        allowed = set(content["from"])
-        query = f"from:({' OR '.join(content['from'])}) after:{content['since']}"
         try:
-            listing = call_connected_tool(
-                source, GMAIL_SEARCH_TOOL, {"query": query, "page_size": MAX_THREADS}, subject_user_id=subject
-            )
-            if listing.is_error:
-                return SendResult("rejected", error=(listing.error_text or "the mailbox search failed")[:300])
-            threads: list[Any] = []
-            for item in as_list(listing.data, "threads")[:MAX_THREADS]:
-                thread_id = first_value(item, "id", "thread_id", "threadId")
-                if thread_id is None:
-                    continue
-                reply = call_connected_tool(
-                    source, GMAIL_GET_THREAD_TOOL, {"thread_id": str(thread_id)}, subject_user_id=subject
-                )
-                if reply.is_error:
-                    return SendResult("rejected", error=(reply.error_text or "the thread could not be read")[:300])
-                threads.append(reply.data)
-        except NotSent as exc:
+            record = rm.SendRecord.from_output(dict(plan.payload["input"]["send"]))
+        except ValueError as exc:
             return SendResult("rejected", error=str(exc))
-        replies = pick_replies(
-            threads, content["message_id"], allowed, max_messages=MAX_REPLIES, max_bytes=MAX_REPLY_BYTES
-        )
-        return SendResult(
-            "accepted",
-            output={"replies": replies},
-            response_digest=digest_of(replies),
-        )
+        if record.simulated and ctx.mode == "test":
+            empty = {"replies": [], "excluded": {}, "complete": True, "has_more": False}
+            return SendResult("accepted", output=empty, response_digest=digest_of(empty))
+        secret = rm.load_secret()
+        if secret is None:
+            return SendResult("rejected", error="the reply mailbox credentials are not set")
+        try:
+            rm.require_same_mailbox(record, secret)
+        except rm.MailboxChanged as exc:
+            return SendResult("rejected", error=f"mailbox changed: {exc}")
+        try:
+            box = rm.open_mailbox(secret)
+            try:
+                found = rm.collect_replies(box, record, trusted_authserv_id=rm.trusted_authserv_id())
+            finally:
+                box.close()
+        except (rm.MailboxError, imaplib.IMAP4.error, OSError) as exc:
+            return SendResult("rejected", error=f"the reply mailbox could not be read: {type(exc).__name__}")
+        return SendResult("accepted", output=found, response_digest=digest_of(found))
 
 
 def executors() -> dict[str, Any]:

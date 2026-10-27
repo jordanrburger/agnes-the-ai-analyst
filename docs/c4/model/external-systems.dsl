@@ -126,6 +126,10 @@ smtpRelay = softwareSystem "SMTP relay" "Magic links, invites and mention, expir
     tags "Vendor" "Messaging"
 }
 
+replyMailbox = softwareSystem "Reply mailbox" "The instance's technical IMAP mailbox that receives replies to workflow emails; Agnes reads it read-only." {
+    tags "Vendor" "Messaging"
+}
+
 webhookReceivers = softwareSystem "Webhook receivers" "Owner-registered agent and artifact webhooks, operator chat webhooks and the conversation-export endpoint." {
     tags "Vendor"
 }

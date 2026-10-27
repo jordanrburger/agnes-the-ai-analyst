@@ -56,18 +56,19 @@ def build_message(
     *,
     from_name: str,
     from_address: str,
-    reply_to: str,
+    reply_to: str | list[str],
     to: list[str],
     cc: list[str],
     subject: str,
     body: str,
     message_id: str,
+    footer: str = "",
     workflow_id: str,
     sent_at: datetime | None = None,
 ) -> EmailMessage:
     message = EmailMessage(policy=policy.SMTP)
     message["From"] = Address(display_name=from_name, addr_spec=from_address)
-    message["Reply-To"] = Address(addr_spec=reply_to)
+    message["Reply-To"] = [Address(addr_spec=a) for a in ([reply_to] if isinstance(reply_to, str) else reply_to)]
     message["To"] = [Address(addr_spec=a) for a in to]
     if cc:
         message["Cc"] = [Address(addr_spec=a) for a in cc]
@@ -75,7 +76,7 @@ def build_message(
     message["Date"] = format_datetime(sent_at or datetime.now(UTC))
     message["Message-ID"] = message_id
     message["X-Agnes-Workflow"] = workflow_id
-    message.set_content(body, charset="utf-8", cte="quoted-printable")
+    message.set_content(f"{body}\n\n-- \n{footer}\n" if footer else body, charset="utf-8", cte="quoted-printable")
     return message
 
 
