@@ -33,13 +33,16 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
   )
 })
 
+const INFO_TIP_HIT_AREA = { margin: -5 }
+
 export function InfoTip({ label, children }: { label: string; children: ReactNode }) {
   return (
     <TooltipProvider>
       <Tooltip tooltip={children} placement="top" triggerAsChild>
         <button
           type="button"
-          className="tw:-m-[5px] tw:inline-flex tw:size-6 tw:items-center tw:justify-center tw:align-middle"
+          className="tw:inline-flex tw:size-6 tw:items-center tw:justify-center tw:align-middle"
+          style={INFO_TIP_HIT_AREA}
           aria-label={label}
         >
           <InfoIcon aria-hidden size={14} />
