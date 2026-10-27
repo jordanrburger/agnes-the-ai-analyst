@@ -273,7 +273,8 @@ def test_the_repeat_cleans_up_the_whole_previous_round(svc):
     _, activation = _save(svc, FORKED)
     root = _root(activation)
     scripted = Recording(
-        steps={"think": [StepWaiting("agent_run", agent_run_id="r1"), StepWaiting("agent_run", agent_run_id="r1")]}
+        steps={"think": [StepWaiting("agent_run", agent_run_id="r1"), StepWaiting("agent_run", agent_run_id="r1")]},
+        outputs={"think": {"ok": True}},
     )
     gate = A.WorkflowApprovalGate()
     _tick(root, scripted, gate=gate)
@@ -309,7 +310,7 @@ def test_the_repeat_cleans_up_the_whole_previous_round(svc):
 def test_an_unsettled_send_of_the_previous_round_holds_the_repeat_back(svc):
     _, activation = _save(svc, FORKED)
     root = _root(activation)
-    scripted = Recording()
+    scripted = Recording(outputs={"think": {"ok": True}})
     gate = A.WorkflowApprovalGate()
     _tick(root, scripted, gate=gate)
     invocations = {i["invocation_key"].split("#")[0]: i for i in _invocations(root)}
