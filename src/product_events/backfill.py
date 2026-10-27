@@ -176,17 +176,38 @@ def _chat_messages(conn: Connection, start: datetime, end: datetime) -> Iterator
         }
 
 
-def chat_answers(conn: Connection, start: datetime, end: datetime) -> Iterator[Event]:
+_TURNS_IN_HISTORY = """
+    SELECT DISTINCT session_id, turn_id FROM chat_messages
+    WHERE turn_id IS NOT NULL AND created_at >= :start AND created_at < :end
+"""
+
+_TURNS_WITHOUT_ANSWER_EVENT = """
+    SELECT DISTINCT e.object_id AS session_id, e.attrs->>'turn_id' AS turn_id
+    FROM product_events e
+    WHERE e.event = 'chat.message_sent' AND e.attrs->>'turn_id' IS NOT NULL
+      AND e.occurred_at >= :start AND e.occurred_at < :end
+      AND NOT EXISTS (
+          SELECT 1 FROM product_events a
+          WHERE a.event = 'chat.answer_ended' AND a.occurred_at >= :start
+            AND a.object_id = e.object_id AND a.attrs->>'turn_id' = e.attrs->>'turn_id')
+"""
+
+_ANSWERED_IN_WINDOW = "AND coalesce(t.answered_at, t.asked_at) >= :start AND coalesce(t.answered_at, t.asked_at) < :end"
+
+
+def chat_answers(conn: Connection, start: datetime, end: datetime, *, only_unrecorded: bool = False) -> Iterator[Event]:
     rows = _rows(
         conn,
         f"""
         WITH touched AS (
-            SELECT DISTINCT session_id, turn_id FROM chat_messages
-            WHERE turn_id IS NOT NULL AND created_at >= :start AND created_at < :end
+            {_TURNS_WITHOUT_ANSWER_EVENT if only_unrecorded else _TURNS_IN_HISTORY}
         ), turn AS (
             SELECT t.session_id, t.turn_id,
                    min(m.created_at) FILTER (WHERE m.role = 'user') AS asked_at,
-                   max(m.created_at) FILTER (WHERE m.role = 'assistant') AS answered_at,
+                   max(m.created_at) FILTER (
+                       WHERE m.role = 'assistant'
+                         AND NOT coalesce(m.tool_calls @> '[{{"interrupted": true}}]'::jsonb, false)
+                   ) AS answered_at,
                    (array_agg(nullif(m.sender_email, '') ORDER BY m.created_at, m.id)
                        FILTER (WHERE m.role = 'user'))[1] AS sender_email
             FROM touched t
@@ -210,7 +231,7 @@ def chat_answers(conn: Connection, start: datetime, end: datetime) -> Iterator[E
         ) f ON TRUE
         LEFT JOIN {_USERS_BY_EMAIL} u ON u.email_lc = lower(coalesce(t.sender_email, s.user_email))
         WHERE t.asked_at IS NOT NULL
-          AND coalesce(t.answered_at, t.asked_at) >= :start AND coalesce(t.answered_at, t.asked_at) < :end
+          {"" if only_unrecorded else _ANSWERED_IN_WINDOW}
         ORDER BY coalesce(t.answered_at, t.asked_at), t.turn_id
         """,
         start=start,

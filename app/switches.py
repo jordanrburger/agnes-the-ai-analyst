@@ -2496,6 +2496,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="product_events_unfinished_turns",
+        purpose="rollout",
+        issue=5764,
+        introduced="2026-10-27",
+        config_keys=("features", "product_events_unfinished_turns"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Product events record a chat answer that never finished: a chat turn asked more than 30 minutes "
+            "ago whose question was recorded but whose answer was not gets chat.answer_ended with outcome "
+            "not_answered (or error), and one whose answer was saved but never recorded gets completed. Needs "
+            "the product_events switch. Off: only an answer that reaches its end is recorded, as before."
+        ),
+    ),
+    Switch(
         name="ops_export",
         purpose="config",
         config_keys=("ops_export", "enabled"),

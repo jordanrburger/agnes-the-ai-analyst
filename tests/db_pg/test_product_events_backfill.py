@@ -225,7 +225,9 @@ def test_backfill_refuses_past_live_since(seeded):
     assert early.value.code == "not_live_yet"
 
 
-def _ask(engine, session_id, turn_id, at, *, answered_after=None):
+def _ask(engine, session_id, turn_id, at, *, answered_after=None, interrupted=False):
+    from src.product_events.emit import record
+
     with engine.begin() as conn:
         conn.execute(
             sa.text("INSERT INTO chat_sessions (id, user_email, surface, started_at) VALUES (:id, :email, 'web', :at)"),
@@ -241,11 +243,25 @@ def _ask(engine, session_id, turn_id, at, *, answered_after=None):
         if answered_after is not None:
             conn.execute(
                 sa.text(
-                    "INSERT INTO chat_messages (id, session_id, role, content, turn_id, created_at) "
-                    "VALUES (:id, :sid, 'assistant', 'an answer', :turn, :at)"
+                    "INSERT INTO chat_messages (id, session_id, role, content, turn_id, tool_calls, created_at) "
+                    "VALUES (:id, :sid, 'assistant', 'an answer', :turn, CAST(:calls AS jsonb), :at)"
                 ),
-                {"id": f"{session_id}-assistant", "sid": session_id, "turn": turn_id, "at": at + answered_after},
+                {
+                    "id": f"{session_id}-assistant",
+                    "sid": session_id,
+                    "turn": turn_id,
+                    "calls": json.dumps([{"interrupted": True, "reason": "idle_ttl"}] if interrupted else []),
+                    "at": at + answered_after,
+                },
             )
+    record(
+        "chat.message_sent",
+        actor=HUMAN,
+        object_id=session_id,
+        occurred_at=at,
+        source_ref=("chat_message", f"{session_id}-user"),
+        attrs={"turn_id": turn_id},
+    )
 
 
 def _answer_ended(turn_id):
@@ -255,19 +271,43 @@ def _answer_ended(turn_id):
     return [r for r in rows if r["event"] == "chat.answer_ended" and r["attrs"].get("turn_id") == turn_id]
 
 
-def test_unfinished_turns_are_recorded_once_and_a_late_answer_replaces_them(seeded):
+def test_unfinished_turns_are_recorded_once_and_a_late_answer_replaces_them(seeded, monkeypatch):
+    from app import switches
     from app.chat.manager import ChatManager
+    from src.product_events.emit import record
 
-    with seeded.begin() as conn:
-        conn.execute(sa.text("UPDATE product_events_state SET live_since = :at"), {"at": NOW - timedelta(days=2)})
-    _ask(seeded, "s3", "t3", NOW - timedelta(minutes=40))
-    _ask(seeded, "s4", "t4", NOW - timedelta(minutes=10))
-    _ask(seeded, "s5", "t5", NOW - timedelta(minutes=45), answered_after=timedelta(seconds=30))
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name, *a, **k: True if name == "product_events_unfinished_turns" else real(name, *a, **k),
+    )
+    minutes = lambda n: NOW - timedelta(minutes=n)
+    _ask(seeded, "s3", "t3", minutes(40))
+    _ask(seeded, "s4", "t4", minutes(10))
+    _ask(seeded, "s5", "t5", minutes(45), answered_after=timedelta(seconds=30))
+    _ask(seeded, "s6", "t6", minutes(50), answered_after=timedelta(seconds=30), interrupted=True)
+    _ask(seeded, "s7", "t7", minutes(50), answered_after=timedelta(seconds=30))
+    record(
+        "chat.answer_ended",
+        actor=HUMAN,
+        object_id="s7",
+        occurred_at=minutes(49),
+        source_ref=("chat_turn", "t7"),
+        attrs={"outcome": "completed", "turn_id": "t7"},
+    )
 
-    assert unfinished_turns.run(now=NOW) == {"written": 1}
+    assert unfinished_turns.run(now=NOW) == {"written": 3}
+    outcomes = {t: [r["attrs"]["outcome"] for r in _answer_ended(t)] for t in ("t3", "t4", "t5", "t6", "t7")}
+    assert outcomes == {
+        "t3": ["not_answered"],
+        "t4": [],
+        "t5": ["completed"],
+        "t6": ["not_answered"],
+        "t7": ["completed"],
+    }
     (row,) = _answer_ended("t3")
-    assert row["ok"] is False and row["error_type"] == "not_answered" and row["attrs"]["outcome"] == "not_answered"
-    assert _answer_ended("t4") == [] and _answer_ended("t5") == []
+    assert row["ok"] is False and row["error_type"] == "not_answered"
     assert unfinished_turns.run(now=NOW) == {"written": 0}
 
     manager = ChatManager.__new__(ChatManager)

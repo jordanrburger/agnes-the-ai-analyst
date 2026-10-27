@@ -7,24 +7,19 @@ from src.product_events import emit
 from src.product_events.backfill import chat_answers
 
 UNFINISHED_AFTER = timedelta(minutes=30)
-LOOKBACK = timedelta(hours=24)
+LOOKBACK = timedelta(days=7)
 
 
 def run(now: datetime | None = None) -> dict[str, Any]:
+    from app.switches import switch_value
     from src.repositories import product_events_repo
 
-    if not emit.enabled():
+    if not (emit.enabled() and switch_value("product_events_unfinished_turns")):
         return {"skipped": "disabled"}
-    repo = product_events_repo()
-    live_since = repo.state().get("live_since")
-    if live_since is None:
-        return {"skipped": "not_live_yet"}
     moment = now or datetime.now(UTC)
-    end = moment - UNFINISHED_AFTER
-    start = max(moment - LOOKBACK, live_since)
     written = 0
-    with repo.engine.connect() as conn:
-        for event in chat_answers(conn, start, end):
-            if event["attrs"]["outcome"] != "completed" and emit.record(**event) is not None:
+    with product_events_repo().engine.connect() as conn:
+        for event in chat_answers(conn, moment - LOOKBACK, moment - UNFINISHED_AFTER, only_unrecorded=True):
+            if emit.record(**event) is not None:
                 written += 1
     return {"written": written}
