@@ -482,15 +482,20 @@ def facts_prune_excluded(
     ``exclude_paths`` (set with ``facts-config --exclude-path``), then
     removes the nodes and edges left with no evidence. Works in bounded
     requests and repeats until nothing is left, so it can be stopped and
-    run again. ``--dry-run`` reports the counts only.
+    run again. ``--dry-run`` reports the counts only. Collections another
+    connection also routes into are left alone.
 
     Needs the ``facts_exclude_paths`` switch (``404`` while it is off) and at
-    least one exclude path (``409 facts_exclude_paths_empty``).
+    least one exclude path (``409 facts_exclude_paths_empty``). Refuses while
+    a facts-extraction pass runs or a submitted batch is still being
+    collected for the connection.
     """
-    path = f"/api/admin/sharepoint/connections/{connection_id}/facts/prune-excluded"
     totals = {"files_pruned": 0, "claims_deleted": 0, "edges_swept": 0, "nodes_swept": 0}
     while True:
-        resp = api_post(path, json={"dry_run": dry_run, "max_files": batch, "sweep_limit": sweep_limit})
+        resp = api_post(
+            f"/api/admin/sharepoint/connections/{connection_id}/facts/prune-excluded",
+            json={"dry_run": dry_run, "max_files": batch, "sweep_limit": sweep_limit},
+        )
         if resp.status_code != 200:
             _fail(resp)
         body = resp.json()
@@ -500,7 +505,8 @@ def facts_prune_excluded(
                 return
             typer.echo(
                 f"[dry run] patterns={body.get('patterns')} files_excluded={body.get('files_excluded')} "
-                f"files_with_claims={body.get('files_with_claims')} claims={body.get('claims')}"
+                f"files_with_claims={body.get('files_with_claims')} claims={body.get('claims')} "
+                f"shared_collections_skipped={body.get('shared_collections_skipped')}"
             )
             return
         for key in totals:
@@ -510,7 +516,7 @@ def facts_prune_excluded(
         else:
             typer.echo(
                 f"pruned_files={body.get('files_pruned')} claims_deleted={body.get('claims_deleted')} "
-                f"files_left={body.get('files_with_claims_remaining')} "
+                f"more_files={body.get('more_files')} "
                 f"edges_swept={body.get('edges_swept')} nodes_swept={body.get('nodes_swept')}"
             )
         if once or body.get("done"):
@@ -2064,8 +2070,9 @@ def facts_config(
     exclude_path: List[str] = typer.Option(
         [],
         "--exclude-path",
-        help="A glob, matched case-insensitively against each document's whole stored path ('*' crosses "
-        "folders), whose documents never reach fact extraction — e.g. '*/data room/*'. Repeatable; the "
+        help="A glob, matched case-insensitively against each document's whole stored path ('*' is any "
+        "run of characters, '/' included; '?' is one character), whose documents never reach fact "
+        "extraction — e.g. '*/data room/*'. Repeatable; the "
         "given list REPLACES the stored one. Needs the facts_exclude_paths switch. Left untouched when not "
         "given.",
     ),

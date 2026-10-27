@@ -2529,7 +2529,7 @@ def patch_extraction_facts_config(
         if body.exclude_paths is not None:
             try:
                 exclude_paths_value = normalize_exclude_paths(body.exclude_paths)
-            except ValueError as exc:
+            except (TypeError, ValueError) as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     from src.repositories import source_connections_repo
@@ -2656,18 +2656,22 @@ class FactsPruneExcludedRequest(BaseModel):
 
 
 class FactsPruneExcludedResult(BaseModel):
-    """What one ``POST …/facts/prune-excluded`` call found and did. The
-    counts after ``claims`` are absent on a dry run."""
+    """What one ``POST …/facts/prune-excluded`` call found and did. A dry
+    run reports ``files_excluded``, ``files_with_claims`` and ``claims``; a
+    real call reports what it deleted and swept and whether it is ``done``.
+    ``shared_collections_skipped`` counts collections another connection
+    also routes into, which a prune leaves alone."""
 
     connection_id: Optional[str] = None
     dry_run: bool
     patterns: int
-    files_excluded: int
-    files_with_claims: int
-    claims: int
+    shared_collections_skipped: int = 0
+    files_excluded: Optional[int] = None
+    files_with_claims: Optional[int] = None
+    claims: Optional[int] = None
     files_pruned: Optional[int] = None
     claims_deleted: Optional[int] = None
-    files_with_claims_remaining: Optional[int] = None
+    more_files: Optional[bool] = None
     edges_swept: Optional[int] = None
     nodes_swept: Optional[int] = None
     sweep_skipped: Optional[bool] = None
@@ -2695,13 +2699,18 @@ def prune_excluded_facts(
     repeatedly until ``done`` is true; ``agnes admin sharepoint
     facts-prune-excluded`` does that loop. ``dry_run`` returns the counts
     (``files_excluded``, ``files_with_claims``, ``claims``) and writes
-    nothing.
+    nothing. A collection another SharePoint connection also routes into is
+    left alone, because its claims may come from that connection's passes.
 
     ``404`` when the ``facts_exclude_paths`` switch is off or the connection
     is unknown; ``409 facts_exclude_paths_empty`` when the connection has no
-    ``exclude_paths``.
+    ``exclude_paths``; ``409 facts_extraction_running`` while a
+    facts-extraction pass runs for it and ``409 facts_batch_in_flight`` while
+    any of its documents sit in a submitted batch, so no extraction result
+    can land after the prune.
     """
     from connectors.sharepoint.facts_exclusions import (
+        PruneRefused,
         exclude_paths_enabled,
         prune_excluded_evidence,
         resolve_exclude_paths,
@@ -2719,9 +2728,12 @@ def prune_excluded_facts(
             },
         )
     options = body or FactsPruneExcludedRequest()
-    result = prune_excluded_evidence(
-        connection, dry_run=options.dry_run, max_files=options.max_files, sweep_limit=options.sweep_limit
-    )
+    try:
+        result = prune_excluded_evidence(
+            connection, dry_run=options.dry_run, max_files=options.max_files, sweep_limit=options.sweep_limit
+        )
+    except PruneRefused as exc:
+        raise HTTPException(status_code=409, detail={"error": exc.error, "message": exc.message}) from exc
     log_safe(
         user_id=user.get("id"),
         action="sharepoint_connection.facts_prune_excluded",
@@ -2731,6 +2743,7 @@ def prune_excluded_facts(
             for key in (
                 "dry_run",
                 "patterns",
+                "shared_collections_skipped",
                 "files_excluded",
                 "files_with_claims",
                 "claims",

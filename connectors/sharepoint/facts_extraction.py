@@ -3897,7 +3897,8 @@ def _plan_documents(
     pass nothing to skip.
     """
     for collection_id in collection_ids_for(connection):
-        for file_row in included_files(files_repo.list_for_corpus(collection_id), connection, report, partition):
+        rows = files_repo.list_for_corpus(collection_id)
+        for file_row in included_files(rows, connection, report, partition, docs_state):
             file_id = str(file_row["id"])
             if partition is not None and partition[1] > 1 and _partition_of(file_id, partition[1]) != partition[0]:
                 continue
@@ -6069,7 +6070,9 @@ def run_standalone_facts_extraction(
 #: a fresh ``sha256`` this state does not retain (see
 #: :func:`count_pending_documents`'s docstring for the resulting, narrow,
 #: pre-existing approximation this set accepts).
-_TERMINAL_SKIP_STATUSES = frozenset({"skipped-no-text", "skipped-garbled-text", "skipped-too-large-tabular", "failed"})
+_TERMINAL_SKIP_STATUSES = frozenset(
+    {"skipped-no-text", "skipped-garbled-text", "skipped-too-large-tabular", "skipped-excluded", "failed"}
+)
 
 #: Consecutive auto-continuations one connection's ``sharepoint-facts-
 #: extraction`` chain may run before :func:`maybe_continue_pass` stops

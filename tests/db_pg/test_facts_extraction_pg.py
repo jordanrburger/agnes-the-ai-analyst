@@ -2603,6 +2603,10 @@ def test_an_excluded_path_is_skipped_only_while_the_switch_is_on(pg_env, monkeyp
     assert report["docs_skipped_excluded"] == 1
     assert all("Contoso" not in message for message in on.seen)
 
+    from connectors.sharepoint.facts_extraction import count_pending_documents
+
+    assert count_pending_documents(CONNECTION_ID) == 0
+
 
 def test_prune_removes_excluded_evidence_and_sweeps_what_it_orphaned(pg_env, monkeypatch):
     _seed_two_documents_one_in_a_data_room()
@@ -2633,3 +2637,34 @@ def test_prune_removes_excluded_evidence_and_sweeps_what_it_orphaned(pg_env, mon
         aliases = conn.execute(sa.text("SELECT natural_key FROM node_aliases ORDER BY 1")).scalars().all()
     assert remaining == ["cf_own"]
     assert not any("contoso" in key for key in aliases)
+
+
+def test_exclude_globs_treat_brackets_as_literal_text():
+    from connectors.sharepoint.facts_exclusions import glob_to_like, path_is_excluded
+
+    assert path_is_excluded("Acme/Data Room/a.md", ["*/data room/*"])
+    assert path_is_excluded("Acme/VDR/a.md", ["*/v?r/*"])
+    assert path_is_excluded("Acme/[Orbit] Data Room/a.md", ["*/[orbit] data room/*"])
+    assert not path_is_excluded("Acme/Notes/a.md", ["*/data room/*"])
+    assert glob_to_like("*/50%_off/*") == "%/50\\%\\_off/%"
+
+
+def test_prune_leaves_a_collection_another_connection_shares(pg_env, monkeypatch):
+    _seed_two_documents_one_in_a_data_room()
+    monkeypatch.setattr("connectors.sharepoint.facts_exclusions.exclude_paths_enabled", lambda: True)
+    _set_exclude_paths(["*/data room/*"])
+    from src.repositories import source_connections_repo
+
+    source_connections_repo().create(
+        id="conn-facts-2",
+        name="SharePoint 2",
+        source_type="sharepoint",
+        config={"scopes": [{"source_scope_id": "site:2", "collection_id": CORPUS_A, "anonymize": False}]},
+    )
+
+    from connectors.sharepoint.facts_exclusions import prune_excluded_evidence
+
+    connection = source_connections_repo().get(CONNECTION_ID)
+    dry = prune_excluded_evidence(connection, dry_run=True, max_files=10, sweep_limit=100)
+    assert dry["shared_collections_skipped"] == 1
+    assert dry["files_excluded"] == 0

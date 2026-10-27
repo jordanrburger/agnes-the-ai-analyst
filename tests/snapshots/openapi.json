@@ -42150,11 +42150,18 @@
         "type": "object"
       },
       "FactsPruneExcludedResult": {
-        "description": "What one ``POST \u2026/facts/prune-excluded`` call found and did. The\ncounts after ``claims`` are absent on a dry run.",
+        "description": "What one ``POST \u2026/facts/prune-excluded`` call found and did. A dry\nrun reports ``files_excluded``, ``files_with_claims`` and ``claims``; a\nreal call reports what it deleted and swept and whether it is ``done``.\n``shared_collections_skipped`` counts collections another connection\nalso routes into, which a prune leaves alone.",
         "properties": {
           "claims": {
-            "title": "Claims",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claims"
           },
           "claims_deleted": {
             "anyOf": [
@@ -42205,8 +42212,15 @@
             "title": "Edges Swept"
           },
           "files_excluded": {
-            "title": "Files Excluded",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files Excluded"
           },
           "files_pruned": {
             "anyOf": [
@@ -42220,10 +42234,6 @@
             "title": "Files Pruned"
           },
           "files_with_claims": {
-            "title": "Files With Claims",
-            "type": "integer"
-          },
-          "files_with_claims_remaining": {
             "anyOf": [
               {
                 "type": "integer"
@@ -42232,7 +42242,18 @@
                 "type": "null"
               }
             ],
-            "title": "Files With Claims Remaining"
+            "title": "Files With Claims"
+          },
+          "more_files": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "More Files"
           },
           "nodes_swept": {
             "anyOf": [
@@ -42249,6 +42270,11 @@
             "title": "Patterns",
             "type": "integer"
           },
+          "shared_collections_skipped": {
+            "default": 0,
+            "title": "Shared Collections Skipped",
+            "type": "integer"
+          },
           "sweep_skipped": {
             "anyOf": [
               {
@@ -42263,10 +42289,7 @@
         },
         "required": [
           "dry_run",
-          "patterns",
-          "files_excluded",
-          "files_with_claims",
-          "claims"
+          "patterns"
         ],
         "title": "FactsPruneExcludedResult",
         "type": "object"
@@ -138043,7 +138066,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/facts/prune-excluded": {
       "post": {
-        "description": "Remove the fact-graph evidence of documents this connection's\n``exclude_paths`` now keeps out of fact extraction, in bounded chunks.\n\nEach call deletes the claims of up to ``max_files`` excluded files that\nstill carry claims. Once none are left, each call instead removes up to\n``sweep_limit`` edges and nodes left with no evidence, using the same\nrule and 15-minute grace period as the end-of-pass orphan sweep. Call it\nrepeatedly until ``done`` is true; ``agnes admin sharepoint\nfacts-prune-excluded`` does that loop. ``dry_run`` returns the counts\n(``files_excluded``, ``files_with_claims``, ``claims``) and writes\nnothing.\n\n``404`` when the ``facts_exclude_paths`` switch is off or the connection\nis unknown; ``409 facts_exclude_paths_empty`` when the connection has no\n``exclude_paths``.",
+        "description": "Remove the fact-graph evidence of documents this connection's\n``exclude_paths`` now keeps out of fact extraction, in bounded chunks.\n\nEach call deletes the claims of up to ``max_files`` excluded files that\nstill carry claims. Once none are left, each call instead removes up to\n``sweep_limit`` edges and nodes left with no evidence, using the same\nrule and 15-minute grace period as the end-of-pass orphan sweep. Call it\nrepeatedly until ``done`` is true; ``agnes admin sharepoint\nfacts-prune-excluded`` does that loop. ``dry_run`` returns the counts\n(``files_excluded``, ``files_with_claims``, ``claims``) and writes\nnothing. A collection another SharePoint connection also routes into is\nleft alone, because its claims may come from that connection's passes.\n\n``404`` when the ``facts_exclude_paths`` switch is off or the connection\nis unknown; ``409 facts_exclude_paths_empty`` when the connection has no\n``exclude_paths``; ``409 facts_extraction_running`` while a\nfacts-extraction pass runs for it and ``409 facts_batch_in_flight`` while\nany of its documents sit in a submitted batch, so no extraction result\ncan land after the prune.",
         "operationId": "prune_excluded_facts_api_admin_sharepoint_connections__connection_id__facts_prune_excluded_post",
         "parameters": [
           {

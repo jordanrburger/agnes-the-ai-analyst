@@ -9856,11 +9856,15 @@ export interface paths {
          *     repeatedly until ``done`` is true; ``agnes admin sharepoint
          *     facts-prune-excluded`` does that loop. ``dry_run`` returns the counts
          *     (``files_excluded``, ``files_with_claims``, ``claims``) and writes
-         *     nothing.
+         *     nothing. A collection another SharePoint connection also routes into is
+         *     left alone, because its claims may come from that connection's passes.
          *
          *     ``404`` when the ``facts_exclude_paths`` switch is off or the connection
          *     is unknown; ``409 facts_exclude_paths_empty`` when the connection has no
-         *     ``exclude_paths``.
+         *     ``exclude_paths``; ``409 facts_extraction_running`` while a
+         *     facts-extraction pass runs for it and ``409 facts_batch_in_flight`` while
+         *     any of its documents sit in a submitted batch, so no extraction result
+         *     can land after the prune.
          */
         post: operations["prune_excluded_facts_api_admin_sharepoint_connections__connection_id__facts_prune_excluded_post"];
         delete?: never;
@@ -48510,12 +48514,15 @@ export interface components {
         };
         /**
          * FactsPruneExcludedResult
-         * @description What one ``POST …/facts/prune-excluded`` call found and did. The
-         *     counts after ``claims`` are absent on a dry run.
+         * @description What one ``POST …/facts/prune-excluded`` call found and did. A dry
+         *     run reports ``files_excluded``, ``files_with_claims`` and ``claims``; a
+         *     real call reports what it deleted and swept and whether it is ``done``.
+         *     ``shared_collections_skipped`` counts collections another connection
+         *     also routes into, which a prune leaves alone.
          */
         FactsPruneExcludedResult: {
             /** Claims */
-            claims: number;
+            claims?: number | null;
             /** Claims Deleted */
             claims_deleted?: number | null;
             /** Connection Id */
@@ -48527,17 +48534,22 @@ export interface components {
             /** Edges Swept */
             edges_swept?: number | null;
             /** Files Excluded */
-            files_excluded: number;
+            files_excluded?: number | null;
             /** Files Pruned */
             files_pruned?: number | null;
             /** Files With Claims */
-            files_with_claims: number;
-            /** Files With Claims Remaining */
-            files_with_claims_remaining?: number | null;
+            files_with_claims?: number | null;
+            /** More Files */
+            more_files?: boolean | null;
             /** Nodes Swept */
             nodes_swept?: number | null;
             /** Patterns */
             patterns: number;
+            /**
+             * Shared Collections Skipped
+             * @default 0
+             */
+            shared_collections_skipped: number;
             /** Sweep Skipped */
             sweep_skipped?: boolean | null;
         };

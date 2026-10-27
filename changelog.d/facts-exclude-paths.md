@@ -8,7 +8,8 @@
   `agnes admin sharepoint facts-prune-excluded <id> [--dry-run]`
   (`POST /api/admin/sharepoint/connections/{id}/facts/prune-excluded`) deletes
   the claims those documents already produced, in resumable batches, then
-  removes the nodes and edges left without evidence. Meant for folders such as
+  removes the nodes and edges left without evidence; collections another
+  connection also routes into are left alone. Meant for folders such as
   diligence data rooms, whose third-party customer lists and contracts
   otherwise become clients, people and tools in the graph. See
   `docs/sharepoint-extraction.md`.
