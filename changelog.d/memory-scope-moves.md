@@ -7,4 +7,4 @@
   Knowledge Repository is never shared or written outside the person's own scope (`422 repository_derived_note`).
   A note whose source is private never leaves its owner (`422 private_source_note`). `write_memory` applies the
   same refusals, and a replacement keeps the provenance of the note it replaces. Migration
-  `0415_memory_item_source`. See `docs/corporate-memory-v2.md`.
+  `0416_memory_item_source`. See `docs/corporate-memory-v2.md`.
