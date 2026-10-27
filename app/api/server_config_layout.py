@@ -2934,6 +2934,15 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 28,
     },
+    "features.facts_exclude_paths": {
+        "label": "Exclude paths from fact extraction",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Each SharePoint connection can list folders whose documents never reach fact extraction, "
+        "such as data rooms, and an admin can remove the facts those folders already produced. Off by default.",
+        "control": "toggle",
+    },
     "features.memory_curator_tools": {
         "label": "Curator review tools",
         "area": "knowledge",

@@ -3999,6 +3999,11 @@ _EXEMPT: dict[str, str] = {
         "state and can trigger a re-extraction spend on the next pass, an "
         "operator decision no analyst query needs"
     ),
+    "/api/admin/sharepoint/connections/{connection_id}/facts/prune-excluded": (
+        "admin/ops cleanup that deletes fact-graph evidence of excluded paths — CLI-reachable "
+        "(agnes admin sharepoint facts-prune-excluded) but deliberately not MCP-exposed: a bulk, "
+        "destructive operator decision no analyst query needs"
+    ),
     # The config drawer's "Preview redaction" panel: paste a sample, see what
     # the anonymizer would do to it before a crawl runs over thousands of
     # documents. Same exemption class as the drawer it lives in — an admin

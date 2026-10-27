@@ -7128,6 +7128,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "agnes update."
             ),
         },
+        "facts_exclude_paths": {
+            "kind": "bool",
+            "default": _flag_default("features", "facts_exclude_paths", False),
+            "hint": (
+                "Let admins keep SharePoint paths (globs per connection) out of fact extraction and prune "
+                "the claims those paths already contributed. OFF by default."
+            ),
+        },
         "memory_curator_tools": {
             "kind": "bool",
             "default": _flag_default("features", "memory_curator_tools", False),
