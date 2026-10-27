@@ -78,8 +78,12 @@ def resolve_exclude_paths(connection: dict[str, Any] | None) -> list[str]:
     return stored_exclude_paths(connection)
 
 
+def _same_char(pattern_char: str, text_char: str) -> bool:
+    return pattern_char in ("?", text_char) or pattern_char.lower() == text_char.lower()
+
+
 def _segment_at(text: str, segment: str, pos: int) -> bool:
-    return all(ch == "?" or ch == text[pos + i] for i, ch in enumerate(segment))
+    return all(_same_char(ch, text[pos + i]) for i, ch in enumerate(segment))
 
 
 def _find_segment(text: str, segment: str, start: int, stop: int) -> int:
@@ -90,7 +94,7 @@ def _find_segment(text: str, segment: str, start: int, stop: int) -> int:
 
 
 def glob_match(text: str, pattern: str) -> bool:
-    text, parts = text.lower(), pattern.lower().split("*")
+    parts = pattern.split("*")
     head, tail = parts[0], parts[-1]
     if len(parts) == 1:
         return len(text) == len(head) and _segment_at(text, head, 0)
@@ -181,18 +185,9 @@ def _count_excluded(conn: Any, params: dict[str, Any]) -> dict[str, int]:
     return {"files_excluded": int(row[0]), "files_with_claims": int(row[1]), "claims": int(row[2])}
 
 
-def currently_excluded_file_ids(connection: dict[str, Any]) -> set[str]:
-    from src.db_pg import get_engine
-
+def excluded_path_filter(connection: dict[str, Any]) -> dict[str, Any]:
     patterns = resolve_exclude_paths(connection)
-    if not patterns:
-        return set()
-    with get_engine().connect() as conn:
-        rows = conn.execute(
-            sa.text(f"SELECT f.id FROM corpus_files f WHERE {_EXCLUDED_WHERE}"),
-            _excluded_params(collection_ids_for(connection), patterns),
-        ).all()
-    return {str(r[0]) for r in rows}
+    return {"excluded_path_likes": [glob_to_like(p) for p in patterns]} if patterns else {}
 
 
 def _next_files_with_claims(conn: Any, params: dict[str, Any], limit: int) -> list[str]:

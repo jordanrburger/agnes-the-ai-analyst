@@ -134,7 +134,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from connectors.sharepoint.facts_exclusions import collection_ids_for, currently_excluded_file_ids, included_files
+from connectors.sharepoint.facts_exclusions import collection_ids_for, excluded_path_filter, included_files
 
 logger = logging.getLogger(__name__)
 
@@ -6302,11 +6302,11 @@ def count_pending_documents(connection_id: str) -> int:
     sources_repo = corpus_file_sources_repo()
 
     pending = 0
-    excluded_now = currently_excluded_file_ids(connection)
-    for row in sources_repo.pending_extraction_candidates(collection_ids_for(connection)):
+    corpus_ids = collection_ids_for(connection)
+    for row in sources_repo.pending_extraction_candidates(corpus_ids, **excluded_path_filter(connection)):
         file_id = str(row["file_id"])
         entry = docs_state.get(file_id)
-        if file_id in excluded_now or (isinstance(entry, dict) and entry.get("status") in _TERMINAL_SKIP_STATUSES):
+        if isinstance(entry, dict) and entry.get("status") in _TERMINAL_SKIP_STATUSES:
             continue
         sha256 = str(row.get("sha256") or "")
         if is_up_to_date(entry, sha256=sha256, model=model, fingerprint=fingerprint):

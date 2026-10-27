@@ -2649,6 +2649,7 @@ def test_exclude_globs_treat_brackets_as_literal_text():
     assert path_is_excluded("Acme/[Orbit] Data Room/a.md", ["*/[orbit] data room/*"])
     assert not path_is_excluded("Acme/Notes/a.md", ["*/data room/*"])
     assert glob_to_like("*/50%_off/*") == "%/50\\%\\_off/%"
+    assert path_is_excluded("Acme/İ/a.md", ["acme/?/a.md"])
 
 
 def test_an_excluded_document_in_a_submitted_batch_keeps_its_ledger_entry(monkeypatch):
