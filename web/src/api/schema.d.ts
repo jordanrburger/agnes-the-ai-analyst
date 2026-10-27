@@ -23846,8 +23846,10 @@ export interface paths {
          *     (one per domain, a later co-sign for the same domain replaces the earlier one) and the admin still approves
          *     or rejects. Needs curator review tools on (`404 not_found`). `403 not_a_curator` for a domain the caller
          *     does not curate or the proposal does not name, `409 proposal_not_open` once it is decided, and
-         *     `409 curator_decides` when the caller may decide it themselves; an admin decides instead of co-signing
-         *     (`409 admin_decides`).
+         *     `409 curator_decides` when the caller may decide it themselves, and `409 proposal_changed` when its statement or
+         *     domains changed meanwhile; an admin decides instead of co-signing (`409 admin_decides`). A co-sign is tied to
+         *     the statement it approved: once the statement is edited or merged, or the domain is dropped, it is no longer
+         *     listed.
          */
         put: operations["cosign_memory_proposal_api_memory_proposals__proposal_id__cosign_put"];
         post?: never;
@@ -54268,7 +54270,7 @@ export interface components {
             conflict_item_ids: string[];
             /**
              * Cosigns
-             * @description Curators who co-signed this proposal for one of its domains ("Looks right for Sales"), one per domain, while curator review tools are on. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.
+             * @description Curators who co-signed this proposal for one of its domains ("Looks right for Sales"), one per domain, while curator review tools are on. Only co-signs of the current statement and domains are listed. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.
              */
             cosigns?: components["schemas"]["MemoryCosignOut"][];
             /** Created At */
@@ -54418,7 +54420,7 @@ export interface components {
             conflict_item_ids: string[];
             /**
              * Cosigns
-             * @description Curators who co-signed this proposal for one of its domains ("Looks right for Sales"), one per domain, while curator review tools are on. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.
+             * @description Curators who co-signed this proposal for one of its domains ("Looks right for Sales"), one per domain, while curator review tools are on. Only co-signs of the current statement and domains are listed. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.
              */
             cosigns?: components["schemas"]["MemoryCosignOut"][];
             /** Created At */
