@@ -917,3 +917,57 @@ do:
     assert reviewer_reds() == []
     monkeypatch.setattr("src.workflows.readiness.rework_enabled", lambda: True)
     assert [c.code for c in reviewer_reds()] == ["agent_not_ready"]
+
+
+HUMAN_FORK = (
+    HEAD
+    + """
+do:
+  - round:
+      rework:
+        max_repeats: 2
+        do:
+          - gather:
+              fork:
+                ask:
+                  human: $bindings.boss
+                  task: "Is the plan fine?"
+                  output_schema: {verdict: [agree, disagree]}
+                post_a:
+                  call: slack.post_message
+                  input: {channel: $bindings.channel, text: "a"}
+                  approval: person($bindings.boss)
+"""
+)
+
+
+def test_a_pending_human_task_of_a_retired_round_is_cancelled_and_leaves_the_inbox(svc):
+    from src.repositories import workflow_human_tasks_repo
+    from src.workflows import human_tasks
+    from src.workflows.engine.coordinator import Coordinator
+    from src.workflows.engine.deterministic import scripted_registry
+
+    _, activation = _save(svc, HUMAN_FORK)
+    root = _root(activation)
+    scripted = Recording()
+    gate = A.WorkflowApprovalGate()
+
+    def tick():
+        registry = scripted_registry(scripted, gate)
+        registry.register_step("human", human_tasks.HumanStepExecutor())
+        return Coordinator(fence=engine_tests._fence(), executors=registry, switch=lambda: True).tick(root)
+
+    tick()
+    tasks = workflow_human_tasks_repo()
+    now = datetime.now(UTC)
+    (first,) = tasks.pending_for_user(OTHER, now)
+    assert first["state"] == "open"
+    _decide(_pending(root)[0], False, "wrong people")
+
+    tick()
+
+    assert tasks.get(first["id"])["state"] == "cancelled"
+    (second,) = tasks.pending_for_user(OTHER, now)
+    assert second["id"] != first["id"] and second["state"] == "open"
+    old_round = _step_rows(root, "ask")[0]
+    assert (old_round["iteration"], old_round["state"]) == (0, "failed")

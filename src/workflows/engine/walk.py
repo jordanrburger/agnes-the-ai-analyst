@@ -1145,7 +1145,7 @@ class Walk:
             return stopped
         prefix = rework_rules.iteration_branch(ctx.branch, name, iteration)
         found = self.repo.retire_iteration(self.root_id, self.run["id"], prefix, fence=self.co.fence)
-        agents = [step for step in found["open_steps"] if "agent" in self.co_body(step)]
+        agents = [step for step in found["open_steps"] if {"agent", "human"} & set(self.co_body(step))]
         for step in agents:
             self.co.cancel_open_step(step)
         if [step for step in agents if not self.co.open_step_stopped(step)]:

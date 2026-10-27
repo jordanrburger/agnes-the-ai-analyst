@@ -1,7 +1,7 @@
 """workflow approvals: keep the rejection reason, a typed decision code and the escalation link
 
-Revision ID: 0409_workflow_approval_decisions
-Revises: 0408_session_events_ref_idx
+Revision ID: 0414_workflow_approval_decisions
+Revises: 0413_workflow_human_tasks
 Create Date: 2026-10-27
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0409_workflow_approval_decisions"
-down_revision: str | Sequence[str] | None = "0408_session_events_ref_idx"
+revision: str = "0414_workflow_approval_decisions"
+down_revision: str | Sequence[str] | None = "0413_workflow_human_tasks"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
