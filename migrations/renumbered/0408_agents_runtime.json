@@ -1,7 +1,8 @@
 {
   "apply": [
     "0408_session_events_ref_idx",
-    "0409_usage_turn_days_model"
+    "0409_usage_turn_days_model",
+    "0410_otlp_outcome_ledger"
   ],
-  "stamp": "0410_agents_runtime"
+  "stamp": "0411_agents_runtime"
 }
