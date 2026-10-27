@@ -281,7 +281,10 @@ def proposals_cosign(
     proposal_id: str = typer.Argument(..., help="A waiting proposal that names a domain you curate and one you don't"),
     domain_id: str = typer.Argument(..., help="The domain you curate that it looks right for"),
 ):
-    """Co-sign a waiting memory proposal for one domain you curate; an admin still decides it."""
+    """Co-sign a waiting proposal for a domain you curate.
+
+    An admin still decides the proposal; the co-sign shows on it as a note.
+    """
     resp = api_put(f"/api/memory/proposals/{proposal_id}/cosign", json={"domain_id": domain_id})
     if resp.status_code != 200:
         _fail(resp, "co-sign memory proposal")

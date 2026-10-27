@@ -65,7 +65,7 @@ function QuestionsRoute() {
   const navigate = Route.useNavigate()
   const queryClient = useQueryClient()
   const search = Route.useSearch()
-  const view = search.view ?? 'open'
+  const view = bootstrap.user.is_admin ? (search.view ?? 'open') : 'open'
   const update = useCallback(
     (patch: ListSearch) =>
       void navigate({
@@ -254,7 +254,7 @@ function QuestionsRoute() {
         messages: {
           loading: 'Loading open questions',
           empty: readOnly
-            ? 'No open question in the domains you curate.'
+            ? 'No open question in the domains you curate. Questions appear here when conversations run into something undecided in these domains.'
             : view === 'open'
               ? 'No open question right now.'
               : 'None yet.',
