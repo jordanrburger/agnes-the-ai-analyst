@@ -1234,3 +1234,37 @@ def test_updates_on_a_run_that_no_longer_exists_return_their_empty_result(svc):
     activation = _activate(_save(svc))
     with pytest.raises(E.ActivationInactive):
         runs.create_child_run(parent_run_id="wfr_gone", parent_invocation_key="k", activation_id=activation["id"])
+
+
+def test_the_approval_list_filters_on_the_workflow_that_owns_the_action_not_the_root(svc):
+    from src.repositories import workflow_approvals_repo, workflow_runs_repo
+
+    runs, approvals = workflow_runs_repo(), workflow_approvals_repo()
+    parent_saved, child_saved = _save(svc), _save(svc)
+    parent = _running_run(_activate(parent_saved))
+    child, _ = runs.create_child_run(
+        parent_run_id=parent["id"], parent_invocation_key="k", activation_id=_activate(child_saved)["id"]
+    )
+    assert runs.transition(child["id"], ("queued",), "running")
+    invocation, _ = _plan(runs.get(child["id"]), approvals=1)
+    approval, _ = approvals.request(
+        root_run_id=parent["id"],
+        invocation_id=invocation["id"],
+        policy="person",
+        stage=1,
+        payload_hash="h1",
+        evidence_digest="e",
+        policy_digest="p",
+        authority_epoch=parent["authority_epoch"],
+        assignee_user_id=OTHER,
+        owner_routed=False,
+        approver_agent_id=None,
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+    )
+    now = datetime.now(UTC)
+
+    def ids(artifact):
+        return [a["id"] for a in approvals.pending_for_user(OTHER, now, artifact_id=artifact)]
+
+    assert ids(child_saved["artifact_id"]) == [approval["id"]]
+    assert ids(parent_saved["artifact_id"]) == []

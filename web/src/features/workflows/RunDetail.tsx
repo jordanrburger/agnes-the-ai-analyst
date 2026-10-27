@@ -175,6 +175,7 @@ export function RunDetail({
   isOwner,
   onBack,
   onOpen,
+  onForeign,
 }: {
   api: ApiClient
   show: WorkflowShow
@@ -182,6 +183,7 @@ export function RunDetail({
   isOwner: boolean
   onBack: () => void
   onOpen: (id: string) => void
+  onForeign: () => void
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
@@ -199,6 +201,12 @@ export function RunDetail({
     },
   })
   const seenState = query.data?.run.state
+  const owningWorkflow = query.data?.run.artifact_id
+  const foreign = owningWorkflow !== undefined && owningWorkflow !== id
+
+  useEffect(() => {
+    if (foreign) onForeign()
+  }, [foreign, onForeign])
 
   useEffect(() => {
     if (seenState) void queryClient.invalidateQueries({ queryKey: RUNS_KEY(id) })
@@ -256,6 +264,7 @@ export function RunDetail({
     )
   }
 
+  if (foreign) return <StateView state="loading" message="Opening the list…" />
   const detail = query.data
   const run = detail.run
   const steps = detail.steps as unknown as RunStep[]

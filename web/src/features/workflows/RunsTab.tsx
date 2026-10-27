@@ -1,18 +1,19 @@
 import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter, useRouterState } from '@tanstack/react-router'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { ActivityList, dateTime, StateView, type ActivityItem } from '../../patterns'
+import { ActivityList, dateTime, Note, StateView, type ActivityItem } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
 import { isForbidden, workflowError } from './errors'
 import { RUNS_KEY } from './keys'
 import { RunDetail } from './RunDetail'
-import { modeLabel, runMark, triggerLabel } from './runs'
+import { isOpen, modeLabel, runMark, triggerLabel } from './runs'
 import type { WorkflowRun, WorkflowShow } from './types'
 
+const POLL_MS = 10000
 const COLUMNS = ['Run', 'Result', 'Started'] as const
 
 export function RunsTab({
@@ -48,7 +49,13 @@ export function RunsTab({
     queryKey: RUNS_KEY(id),
     queryFn: () => client.runs(id),
     retry: false,
+    refetchInterval: (state) => {
+      if (state.state.status === 'error') return false
+      const data = state.state.data as WorkflowRun[] | undefined
+      return data?.some(isOpen) ? POLL_MS : false
+    },
   })
+  const [foreign, setForeign] = useState(false)
   const start = useMutation({
     mutationFn: () => client.startTestRun(id),
     onSuccess: async (run) => {
@@ -70,7 +77,14 @@ export function RunsTab({
           void queryClient.invalidateQueries({ queryKey: RUNS_KEY(id) })
           setSelected(null)
         }}
-        onOpen={setSelected}
+        onOpen={(runId) => {
+          setForeign(false)
+          setSelected(runId)
+        }}
+        onForeign={() => {
+          setForeign(true)
+          setSelected(null)
+        }}
       />
     )
   }
@@ -114,6 +128,11 @@ export function RunsTab({
         ) : undefined
       }
     >
+      {foreign && (
+        <Note tone="warn" heading="That run belongs to another workflow">
+          Open it from that workflow.
+        </Note>
+      )}
       {items.length === 0 ? (
         <StateView
           state="empty"

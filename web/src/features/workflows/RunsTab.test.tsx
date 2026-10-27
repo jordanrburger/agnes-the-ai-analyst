@@ -1,6 +1,6 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
-import { RUN_TEST, WF_ID } from './testing/fixtures'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { RUN_LIVE, RUN_TEST, RUN_TEST_DETAIL, WF_ID } from './testing/fixtures'
 import { bodyOf, json, renderAt, requestsTo, stubFetch } from './testing/harness'
 
 vi.mock('../../patterns/ProseBlocks', () => ({
@@ -113,5 +113,45 @@ describe('Workflow runs', () => {
       EDITOR,
     )
     expect(await screen.findByText(/Only an Editor of this workflow/)).toBeInTheDocument()
+  })
+
+  it('does not open a run of another workflow under this workflow', async () => {
+    renderAt(`${RUNS}&run=run-foreign`, {
+      'GET /api/workflow-runs/run-foreign': () =>
+        json({
+          ...RUN_TEST_DETAIL,
+          run: { ...RUN_TEST, id: 'run-foreign', artifact_id: 'wf-other', state: 'running' },
+        }),
+    })
+    expect(await screen.findByText('That run belongs to another workflow')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Cancel run' })).toBeNull()
+    expect(await screen.findByText('Live run')).toBeInTheDocument()
+  })
+
+  describe('while a run is open', () => {
+    afterEach(() => vi.useRealTimers())
+
+    it('refreshes the list until every run has finished', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      let open = true
+      renderAt(RUNS, {
+        [`GET /api/workflows/${WF_ID}/runs`]: () =>
+          json({ data: [open ? RUN_LIVE : { ...RUN_LIVE, state: 'succeeded' }] }),
+      })
+      expect(await screen.findByText('Running')).toBeInTheDocument()
+      const asked = () => requestsTo('GET', `/api/workflows/${WF_ID}/runs`).length
+      const first = asked()
+      open = false
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_500)
+      })
+      await waitFor(() => expect(asked()).toBeGreaterThan(first))
+      expect(await screen.findByText('Finished')).toBeInTheDocument()
+      const settled = asked()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000)
+      })
+      expect(asked()).toBe(settled)
+    })
   })
 })
