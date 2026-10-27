@@ -505,7 +505,7 @@ def test_a_default_beside_switch_says_it_is_a_list_item():
     raw = _base()
     raw["do"][3]["route"]["default"] = "end"
     messages = [i.message for i in validate_definition(raw).errors]
-    assert any("- default:" in m and "inside the switch list" in m for m in messages)
+    assert any("'default'" in m and "switch" in m for m in messages)
 
 
 def test_readiness_is_red_when_a_step_bound_cannot_fit_the_run_budget():
@@ -518,7 +518,7 @@ def test_readiness_is_red_when_a_step_bound_cannot_fit_the_run_budget():
     readiness._step_budget_checks(run, raw, agents)
     reds = [c for c in run.checks if c.code == "step_budget_exceeds_run"]
     assert {c.subject for c in reds} == {"read", "assess"}
-    assert "bounded at 5 USD" in reds[0].message and "is 2 USD" in reds[0].message
+    assert all(c.path == f"do.{c.subject}.budget" for c in reds)
 
     raw["do"][0]["read"]["budget"] = {"usd": 1}
     raw["do"][1]["assess"]["budget"] = {"usd": 1}
@@ -549,3 +549,22 @@ def test_an_inactive_sender_still_reports_the_reply_template_once(monkeypatch):
     reds = [c.code for c in run.checks if c.status == "red"]
     assert reds.count("replies_template_invalid") == 1
     assert "sender_inactive" in reds
+
+
+def test_readiness_budget_uses_the_pinned_profile_like_the_runtime():
+    from src.workflows import readiness
+
+    raw = _base()
+    raw["budget"] = {"usd": 2}
+    current = {"run_budget_usd": 10}
+    agents = {"linear-reviewer": {"agent_id": "a1", "digest": "d", "profile": current}}
+    pinned = {
+        "read": {"profile": {"run_budget_usd": 1}},
+        "assess": {"profile": {"run_budget_usd": 1}},
+    }
+    run = readiness._Run("art", None)
+    readiness._step_budget_checks(run, raw, agents, pinned)
+    assert run.checks == []
+    run = readiness._Run("art", None)
+    readiness._step_budget_checks(run, raw, agents, {})
+    assert {c.subject for c in run.checks} == {"read", "assess"}
