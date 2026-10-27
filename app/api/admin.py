@@ -4693,6 +4693,26 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 500,
             "hint": "Most concrete data items (tables and collections) one channel scope may hold. Read on every call.",
         },
+        "max_contributions": {
+            "kind": "int",
+            "default": 100,
+            "hint": "Most live contributions one contributed channel may hold. Read on every call.",
+        },
+        "contribution_text_max_chars": {
+            "kind": "int",
+            "default": 20000,
+            "hint": "Longest instructions text a member can contribute to a channel. Read on every call.",
+        },
+        "contribution_kinds": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Kinds of contributions any contributed channel may accept (mcp_connection, skill, plugin, "
+                "data_package, table, collection, file, memory_note, instructions). Empty means every kind. "
+                "Read on every use."
+            ),
+        },
     },
     "standing_instructions": {
         "max_count": {

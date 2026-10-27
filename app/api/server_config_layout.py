@@ -4200,6 +4200,27 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Most tables and collections one channel scope may hold.",
     },
+    "chat_channels.max_contributions": {
+        "label": "Contributions per channel",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Most live contributions one contributed channel may hold.",
+    },
+    "chat_channels.contribution_text_max_chars": {
+        "label": "Longest contributed instructions",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Most characters of instructions a member can contribute to a channel.",
+    },
+    "chat_channels.contribution_kinds": {
+        "label": "Kinds members may contribute",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Which kinds of things members may contribute to contributed channels. Empty means every kind.",
+    },
     "features.autonomous_agent_enabled": {
         "label": "Let agents work on their own",
         "area": "server",

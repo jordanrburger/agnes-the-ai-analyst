@@ -43,20 +43,47 @@ from typing import Any, Dict, List
 #      remain in scope.
 _SKIP_EXTENSIONS = {
     # Binary
-    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".svg",
-    ".mp3", ".mp4", ".mov", ".webm",
-    ".zip", ".tar", ".gz", ".7z",
-    ".pdf", ".woff", ".woff2", ".ttf", ".otf",
-    ".pyc", ".pyo", ".so", ".dylib", ".dll",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".ico",
+    ".svg",
+    ".mp3",
+    ".mp4",
+    ".mov",
+    ".webm",
+    ".zip",
+    ".tar",
+    ".gz",
+    ".7z",
+    ".pdf",
+    ".woff",
+    ".woff2",
+    ".ttf",
+    ".otf",
+    ".pyc",
+    ".pyo",
+    ".so",
+    ".dylib",
+    ".dll",
     # Documentation / config (#6 honesty fix). Prose that mentions
     # `eval` / `exec` is not a security signal; flagging it taught
     # uploaders to ignore the static-security panel.
-    ".md", ".txt", ".rst", ".html",
-    ".json", ".yaml", ".yml", ".toml",
+    ".md",
+    ".txt",
+    ".rst",
+    ".html",
+    ".json",
+    ".yaml",
+    ".yml",
+    ".toml",
 }
 
 # Cap per file so a 50 MB README full of `eval(` doesn't OOM the worker.
 _MAX_FILE_BYTES = 256 * 1024
+
 
 def _strip_template_placeholders(line: str) -> str:
     """``line`` with every ``{{...}}`` Jinja-style placeholder removed.
@@ -117,75 +144,56 @@ def _strip_template_placeholders(line: str) -> str:
             pos = i + 1
     return "".join(out)
 
+
 # Each rule: (severity, category, regex, human-readable reason).
 # Severities: "high" — always a blocker; "medium" — currently treated as
 # a blocker too (we ramp severity tiers in once we have real-world false
 # positive data), recorded distinctly so the admin UI can filter.
 _RULES: List[tuple[str, str, re.Pattern[str], str]] = [
     # Code execution
-    ("high", "code_exec", re.compile(r"\beval\s*\("),
-     "use of eval()"),
-    ("high", "code_exec", re.compile(r"\bexec\s*\("),
-     "use of exec()"),
+    ("high", "code_exec", re.compile(r"\beval\s*\("), "use of eval()"),
+    ("high", "code_exec", re.compile(r"\bexec\s*\("), "use of exec()"),
     # Bash-style eval — separate rule because shell `eval $X` has no parens.
-    ("high", "code_exec", re.compile(r"(?:^|[;|&\s])eval\s+[\"'$]"),
-     "shell eval expanding a variable"),
-    ("high", "code_exec", re.compile(r"\bos\.system\s*\("),
-     "os.system() call"),
-    ("high", "code_exec", re.compile(r"subprocess\.\w+\([^)]*shell\s*=\s*True"),
-     "subprocess with shell=True"),
-    ("high", "deserialization", re.compile(r"\bpickle\.loads?\s*\("),
-     "pickle deserialization (RCE risk)"),
-    ("medium", "code_exec",
-     re.compile(r"base64\.b64decode\s*\([^)]*\)[^\n]{0,40}\b(eval|exec)\b"),
-     "base64-decoded payload passed to eval/exec"),
-
+    ("high", "code_exec", re.compile(r"(?:^|[;|&\s])eval\s+[\"'$]"), "shell eval expanding a variable"),
+    ("high", "code_exec", re.compile(r"\bos\.system\s*\("), "os.system() call"),
+    ("high", "code_exec", re.compile(r"subprocess\.\w+\([^)]*shell\s*=\s*True"), "subprocess with shell=True"),
+    ("high", "deserialization", re.compile(r"\bpickle\.loads?\s*\("), "pickle deserialization (RCE risk)"),
+    (
+        "medium",
+        "code_exec",
+        re.compile(r"base64\.b64decode\s*\([^)]*\)[^\n]{0,40}\b(eval|exec)\b"),
+        "base64-decoded payload passed to eval/exec",
+    ),
     # Hardcoded secrets / credentials. Patterns aimed at high-confidence
     # provider tokens — false positives in skills should be near zero.
-    ("high", "secret_leak",
-     re.compile(r"\bsk-[a-zA-Z0-9_\-]{32,}"),
-     "Anthropic / OpenAI-style API key literal"),
-    ("high", "secret_leak",
-     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
-     "AWS access key ID literal"),
-    ("high", "secret_leak",
-     re.compile(r"\bghp_[A-Za-z0-9]{36}\b"),
-     "GitHub personal access token literal"),
-    ("high", "secret_leak",
-     re.compile(r"\bxox[baprs]-[A-Za-z0-9\-]{10,}"),
-     "Slack token literal"),
-    ("medium", "secret_leak",
-     re.compile(r"-----BEGIN (RSA |EC |OPENSSH |)PRIVATE KEY-----"),
-     "embedded private key"),
-
+    ("high", "secret_leak", re.compile(r"\bsk-[a-zA-Z0-9_\-]{32,}"), "Anthropic / OpenAI-style API key literal"),
+    ("high", "secret_leak", re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "AWS access key ID literal"),
+    ("high", "secret_leak", re.compile(r"\bghp_[A-Za-z0-9]{36}\b"), "GitHub personal access token literal"),
+    ("high", "secret_leak", re.compile(r"\bxox[baprs]-[A-Za-z0-9\-]{10,}"), "Slack token literal"),
+    ("medium", "secret_leak", re.compile(r"-----BEGIN (RSA |EC |OPENSSH |)PRIVATE KEY-----"), "embedded private key"),
     # Destructive filesystem ops on user data
-    ("high", "destructive_fs",
-     re.compile(r"rm\s+-[rRf]+\s+(?:\$HOME|~|/)\b"),
-     "rm -rf on $HOME or root"),
-    ("medium", "destructive_fs",
-     re.compile(r"shutil\.rmtree\s*\([^)]*(?:\$HOME|~|'/')"),
-     "shutil.rmtree on $HOME or root"),
-
+    ("high", "destructive_fs", re.compile(r"rm\s+-[rRf]+\s+(?:\$HOME|~|/)\b"), "rm -rf on $HOME or root"),
+    (
+        "medium",
+        "destructive_fs",
+        re.compile(r"shutil\.rmtree\s*\([^)]*(?:\$HOME|~|'/')"),
+        "shutil.rmtree on $HOME or root",
+    ),
     # Path traversal in scripts (relative segments aimed outside plugin dir)
-    ("medium", "path_traversal",
-     re.compile(r"(?:'|\")(?:\.\./){3,}"),
-     "deep parent-directory traversal"),
-
+    ("medium", "path_traversal", re.compile(r"(?:'|\")(?:\.\./){3,}"), "deep parent-directory traversal"),
     # Reverse shells / suspicious network callouts. Hardcoded raw IPs +
     # netcat / bash /dev/tcp idioms.
-    ("high", "reverse_shell",
-     re.compile(r"bash\s+-i\s+>&\s*/dev/tcp/"),
-     "bash reverse-shell idiom"),
-    ("high", "reverse_shell",
-     re.compile(r"\bnc\s+-[lne]+\s"),
-     "netcat with listen flags (reverse shell)"),
-    ("medium", "suspicious_url",
-     re.compile(r"https?://\d{1,3}(\.\d{1,3}){3}"),
-     "hardcoded raw IP URL"),
-    ("medium", "suspicious_url",
-     re.compile(r"\.onion\b"),
-     "onion URL"),
+    ("high", "reverse_shell", re.compile(r"bash\s+-i\s+>&\s*/dev/tcp/"), "bash reverse-shell idiom"),
+    ("high", "reverse_shell", re.compile(r"\bnc\s+-[lne]+\s"), "netcat with listen flags (reverse shell)"),
+    ("medium", "suspicious_url", re.compile(r"https?://\d{1,3}(\.\d{1,3}){3}"), "hardcoded raw IP URL"),
+    ("medium", "suspicious_url", re.compile(r"\.onion\b"), "onion URL"),
 ]
+
+
+def secret_findings(text: str) -> List[str]:
+    return sorted(
+        {reason for _severity, category, regex, reason in _RULES if category == "secret_leak" and regex.search(text)}
+    )
 
 
 def scan_dir(plugin_dir: Path) -> Dict[str, Any]:
@@ -195,10 +203,19 @@ def scan_dir(plugin_dir: Path) -> Dict[str, Any]:
     a dict ``{file, line, category, severity, reason, snippet}``.
     """
     if not plugin_dir.is_dir():
-        return {"status": "fail", "findings": [
-            {"file": str(plugin_dir), "line": 0, "category": "config",
-             "severity": "high", "reason": "plugin_dir_missing", "snippet": ""}
-        ]}
+        return {
+            "status": "fail",
+            "findings": [
+                {
+                    "file": str(plugin_dir),
+                    "line": 0,
+                    "category": "config",
+                    "severity": "high",
+                    "reason": "plugin_dir_missing",
+                    "snippet": "",
+                }
+            ],
+        }
 
     findings: List[Dict[str, Any]] = []
 
@@ -227,14 +244,16 @@ def scan_dir(plugin_dir: Path) -> Dict[str, Any]:
             stripped = _strip_template_placeholders(raw_line)  # template-aware
             for severity, category, regex, reason in _RULES:
                 if regex.search(stripped):
-                    findings.append({
-                        "file": rel,
-                        "line": lineno,
-                        "category": category,
-                        "severity": severity,
-                        "reason": reason,
-                        "snippet": raw_line.strip()[:200],
-                    })
+                    findings.append(
+                        {
+                            "file": rel,
+                            "line": lineno,
+                            "category": category,
+                            "severity": severity,
+                            "reason": reason,
+                            "snippet": raw_line.strip()[:200],
+                        }
+                    )
 
     return {
         "status": "pass" if not findings else "fail",

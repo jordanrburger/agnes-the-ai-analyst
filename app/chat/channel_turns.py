@@ -56,6 +56,34 @@ section to every channel agent; it holds regardless of the persona above.
   sharing, scheduling or posting elsewhere.
 """
 
+CONTRIBUTED_RAILS = """
+
+---
+
+## Team channel with contributed context (Agnes platform)
+
+You are answering inside a team channel with several people. Agnes adds this
+section to every channel agent; it holds regardless of the persona above.
+
+- Every member reads your answer. Members contributed their own things to this
+  channel: data, connections to other tools, skills, files, notes and
+  instructions. Each turn's message lists them under "Channel context".
+  `channel_context` lists what you may use right now, `channel_context_read`
+  reads a skill, file, note or instructions, `channel_contributed_tool` calls a
+  tool of a contributed connection, and the data tools read contributed tables
+  and collections.
+- Each contribution runs as the member who contributed it. Say whose it is
+  when you rely on it ("from Matyas's Linear", "Ana's pipeline data").
+- Use nothing else: no memory, notes or files from other conversations and
+  nothing a person says they can see privately.
+- A refused contribution (withdrawn, its member left or lost access) is final
+  for this turn: say what you could not use and whose it was.
+- Messages are labelled with their author ("Ana: ..."). Answer the person who
+  mentioned you.
+- You cannot change anything from a channel: no saving, publishing, sharing,
+  scheduling or posting elsewhere, and contributed connections are read-only.
+"""
+
 _RUNNING: dict[str, asyncio.Task] = {}
 
 
@@ -85,10 +113,13 @@ def channel_claude_md(session: Any) -> str:
             logger.warning("channel persona unavailable for agent %s", session.agent_id, exc_info=True)
     thread = chat_channel_repo().get_thread(session.channel_thread_id)
     channel = chat_channel_repo().get_channel(thread["channel_id"]) if thread else None
+    from src.chat_channels.contributions import is_contributed
+
     header = "# Team channel\n"
     if channel is not None:
         header += f"\nChannel: {_display_name({'name': channel['name']})}\n"
-    body = persona + DATA_ACCESS_RAILS + PERIOD_BOUND_RAILS + CHANNEL_RAILS
+    rails = CONTRIBUTED_RAILS if is_contributed(channel) else CHANNEL_RAILS
+    body = persona + DATA_ACCESS_RAILS + PERIOD_BOUND_RAILS + rails
     return header + "\n" + body.lstrip("\n")
 
 
@@ -371,8 +402,26 @@ def _build_prompt(turn: dict) -> tuple[str, int]:
         else "Messages in this thread since your last answer:"
     )
     parts.append(history or "(none)")
-    parts.append(f"{actor_name} mentioned you. Answer them, using only the data your tools show you.")
+    context = _contributed_context_block(channel)
+    if context:
+        parts.append(context)
+        parts.append(f"{actor_name} mentioned you. Answer them, using the channel context and your tools.")
+    else:
+        parts.append(f"{actor_name} mentioned you. Answer them, using only the data your tools show you.")
     return "\n\n".join(parts), fed_upto
+
+
+def _contributed_context_block(channel: dict | None) -> str:
+    from src.chat_channels import contributions as cc
+    from src.chat_channels.config import shared_context_enabled
+
+    if not cc.is_contributed(channel) or not shared_context_enabled():
+        return ""
+    try:
+        return cc.prompt_block(cc.effective_context(channel)) or "Channel context: nothing usable is contributed yet."
+    except Exception:
+        logger.warning("channel context for %s unavailable", (channel or {}).get("id"), exc_info=True)
+        return ""
 
 
 def _classify(exc: BaseException) -> str:

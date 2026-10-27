@@ -202,13 +202,14 @@ class ChatChannelsPgRepository:
         agent_id: str,
         created_by_user_id: str,
         scope_items: Iterable[dict],
+        context_mode: str = "floor",
     ) -> dict:
         channel_id = _new_id("ch")
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "INSERT INTO chat_channels (id, name, description, agent_id, created_by_user_id) "
-                    "VALUES (:id, :name, :description, :agent_id, :creator)"
+                    "INSERT INTO chat_channels (id, name, description, agent_id, created_by_user_id, context_mode) "
+                    "VALUES (:id, :name, :description, :agent_id, :creator, :mode)"
                 ),
                 {
                     "id": channel_id,
@@ -216,6 +217,7 @@ class ChatChannelsPgRepository:
                     "description": description,
                     "agent_id": agent_id,
                     "creator": created_by_user_id,
+                    "mode": context_mode,
                 },
             )
             conn.execute(

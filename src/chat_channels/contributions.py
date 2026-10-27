@@ -1,0 +1,948 @@
+from __future__ import annotations
+
+import logging
+import re
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from app.resource_types import ResourceType
+from src.request_memo import memoized
+
+logger = logging.getLogger(__name__)
+
+KIND_MCP = "mcp_connection"
+KIND_SKILL = "skill"
+KIND_PLUGIN = "plugin"
+KIND_PACKAGE = "data_package"
+KIND_TABLE = "table"
+KIND_COLLECTION = "collection"
+KIND_FILE = "file"
+KIND_NOTE = "memory_note"
+KIND_INSTRUCTIONS = "instructions"
+KINDS = (
+    KIND_MCP,
+    KIND_SKILL,
+    KIND_PLUGIN,
+    KIND_PACKAGE,
+    KIND_TABLE,
+    KIND_COLLECTION,
+    KIND_FILE,
+    KIND_NOTE,
+    KIND_INSTRUCTIONS,
+)
+DATA_KINDS = frozenset({KIND_PACKAGE, KIND_TABLE, KIND_COLLECTION})
+READABLE_KINDS = frozenset({KIND_SKILL, KIND_PLUGIN, KIND_FILE, KIND_NOTE, KIND_INSTRUCTIONS})
+KIND_WORDS = {
+    KIND_MCP: "connection",
+    KIND_SKILL: "skill",
+    KIND_PLUGIN: "plugin",
+    KIND_PACKAGE: "data package",
+    KIND_TABLE: "table",
+    KIND_COLLECTION: "collection",
+    KIND_FILE: "file",
+    KIND_NOTE: "note",
+    KIND_INSTRUCTIONS: "instructions",
+}
+
+CONSENT_TEXT = (
+    "Everyone who is or later becomes a member of this channel can make the channel's agent use this as you. "
+    "What the agent reads or gets through it can appear in the channel, where every member, including people "
+    "who join later, can read it. You can withdraw it at any time; what was already said stays in the channel."
+)
+
+TITLE_MAX_CHARS = 200
+TOOLS_MAX = 50
+READ_MAX_CHARS = 200_000
+PLUGIN_SKILLS_MAX = 20
+PROMPT_CONTEXT_MAX_CHARS = 30_000
+NAME_MAX_CHARS = 60
+
+REASON_PENDING = "pending_approval"
+REASON_MODE_OFF = "channel_shared_context_disabled"
+REASON_LEFT = "contributor_left"
+REASON_INACTIVE = "contributor_inactive"
+REASON_CHAT_LOST = "contributor_lost_chat"
+REASON_LOST_ACCESS = "contributor_lost_access"
+REASON_SIGNED_OUT = "contributor_signed_out"
+REASON_MISSING = "item_missing"
+REASON_PERSONAL = "item_became_personal"
+REASON_KIND_CHANNEL = "kind_not_allowed"
+REASON_KIND_INSTANCE = "kind_not_allowed_by_instance"
+REASON_BLOCKED = "blocked_by_policy"
+
+_READ_NAME = re.compile(
+    r"(^|_)(get|list|search|read|query|fetch|describe|find|lookup|show|view|count|retrieve|browse|summarize|"
+    r"history|status|info|whoami|me)(_|$)"
+)
+_WRITE_NAME = re.compile(
+    r"(^|_)(create|update|delete|remove|send|post|write|set|add|edit|move|archive|trash|upload|merge|close|"
+    r"assign|approve|reject|cancel|run|execute|trigger|deploy|publish|invite|share|label|mark|reply|forward|"
+    r"respond|schedule|save|patch|put|insert|drop|purge|restore|transfer|enqueue)(_|$)"
+)
+
+
+class ContributionError(Exception):
+    def __init__(self, status: int, code: str, **detail: Any) -> None:
+        super().__init__(code)
+        self.status = status
+        self.code = code
+        self.detail = detail
+
+
+@dataclass
+class Resolved:
+    contribution: dict
+    reason: str | None
+    contributor_name: str
+    tables: frozenset[str] = frozenset()
+    collections: frozenset[str] = frozenset()
+    tools: list[dict] = field(default_factory=list)
+    source: dict | None = None
+    asset: dict = field(default_factory=dict)
+
+    @property
+    def usable(self) -> bool:
+        return self.reason is None
+
+    @property
+    def id(self) -> str:
+        return str(self.contribution["id"])
+
+    @property
+    def kind(self) -> str:
+        return str(self.contribution["kind"])
+
+
+def is_contributed(channel: dict | None) -> bool:
+    from src.repositories.chat_channel_contributions_pg import MODE_CONTRIBUTED
+
+    return bool(channel) and channel.get("context_mode") == MODE_CONTRIBUTED
+
+
+def display_name(user: dict | None) -> str:
+    if not user:
+        return "Someone"
+    raw = str(user.get("name") or "").strip() or str(user.get("email") or "").split("@", 1)[0] or "Someone"
+    cleaned = "".join(ch if ch.isprintable() else " " for ch in raw)
+    return " ".join(cleaned.split())[:NAME_MAX_CHARS] or "Someone"
+
+
+def _user(user_id: str) -> dict | None:
+    from src.repositories import users_repo
+
+    return memoized(("contrib_user", user_id), lambda: users_repo().get_by_id(user_id))
+
+
+def _repo() -> Any:
+    from src.repositories import chat_channel_contributions_repo
+
+    return chat_channel_contributions_repo()
+
+
+def _reach() -> Callable[[str, str], frozenset[str]]:
+    from src.agent_scope_intersection import reach_resolver
+
+    return memoized(("contrib_reach_resolver",), reach_resolver)
+
+
+def _data_states(keys: Iterable[tuple[str, str]]) -> dict[tuple[str, str], str]:
+    from src.repositories import chat_channel_repo
+
+    wanted = frozenset(keys)
+    if not wanted:
+        return {}
+    return memoized(("contrib_policy_states", wanted), lambda: chat_channel_repo().item_policy_states(wanted))
+
+
+def _table_is_per_person(table_id: str) -> bool:
+    from src.repositories import table_registry_repo
+    from src.source_access.modes import effective_enforcement_mode, is_bigquery_row
+
+    row = memoized(("contrib_table_row", table_id), lambda: table_registry_repo().get(table_id))
+    if row is None or not is_bigquery_row(row):
+        return False
+    try:
+        return effective_enforcement_mode(row) == "passthrough"
+    except Exception:
+        logger.warning(
+            "contributed table %s: enforcement mode unreadable; treating it as per-person", table_id, exc_info=True
+        )
+        return True
+
+
+def _open_tables(table_ids: Iterable[str]) -> tuple[list[str], bool]:
+    from src.repositories.chat_channels_pg import POLICY_MISSING, POLICY_OPEN
+
+    ids = list(dict.fromkeys(table_ids))
+    states = _data_states((ResourceType.TABLE.value, t) for t in ids)
+    present = [t for t in ids if states.get((ResourceType.TABLE.value, t), POLICY_MISSING) != POLICY_MISSING]
+    usable = [
+        t for t in present if states.get((ResourceType.TABLE.value, t)) == POLICY_OPEN and not _table_is_per_person(t)
+    ]
+    return usable, bool(present)
+
+
+def tool_is_read_only(tool: dict) -> bool:
+    if bool(tool.get("mutating")):
+        return False
+    hint = tool.get("read_only_hint")
+    if hint is True:
+        return True
+    if hint is False:
+        return False
+    name = str(tool.get("original_name") or tool.get("exposed_name") or "").lower()
+    return bool(_READ_NAME.search(name)) and not _WRITE_NAME.search(name)
+
+
+def _source_signed_in(source: dict, user_id: str) -> bool:
+    from app.api.mcp_policy import PerUserCredentialMissing, enforce_per_user_credential
+
+    try:
+        enforce_per_user_credential(source, user_id, agent_id=None)
+    except PerUserCredentialMissing:
+        return False
+    except Exception:
+        logger.warning("contributed connection %s: sign-in state unreadable", source.get("id"), exc_info=True)
+        return False
+    return True
+
+
+def _tool_usable_by(tool: dict, source_id: str, user_id: str) -> bool:
+    from app.api.mcp_policy import user_may_use_tool
+    from src.repositories.tool_registry import PASSTHROUGH
+
+    if tool.get("source_id") != source_id or tool.get("mode") != PASSTHROUGH or not tool.get("enabled", True):
+        return False
+    if not tool_is_read_only(tool):
+        return False
+    return user_may_use_tool(tool, user_id)
+
+
+def _entity_visible(entity: dict, user: dict) -> bool:
+    if entity.get("archived_at") is not None or entity.get("visibility_status") == "archived":
+        return False
+    if entity.get("owner_user_id") == user.get("id"):
+        return True
+    if entity.get("visibility_status") == "approved":
+        return True
+    from app.api.store import _is_granted, granted_entity_readable
+
+    try:
+        return _is_granted(str(entity.get("id") or ""), user, None) and granted_entity_readable(entity)
+    except Exception:
+        logger.warning("contributed skill %s: visibility unreadable", entity.get("id"), exc_info=True)
+        return False
+
+
+def _upload_path(row: dict, email: str) -> Path | None:
+    from app.chat.workdir import contained_upload_path
+
+    path = contained_upload_path(email, row)
+    if path is None or not path.is_file():
+        return None
+    return path
+
+
+def check_item(kind: str, ref_id: str | None, options: dict, contributor: dict) -> tuple[str | None, dict]:
+    uid = str(contributor["id"])
+    reach = _reach()
+    if kind == KIND_INSTRUCTIONS:
+        return None, {}
+    if not ref_id:
+        return REASON_MISSING, {}
+    if kind == KIND_TABLE:
+        usable, present = _open_tables([ref_id])
+        if not present:
+            return REASON_MISSING, {}
+        if not usable:
+            return REASON_PERSONAL, {}
+        if ref_id not in reach(uid, ResourceType.TABLE.value):
+            return REASON_LOST_ACCESS, {}
+        return None, {"tables": frozenset({ref_id})}
+    if kind == KIND_PACKAGE:
+        from src.repositories import data_packages_repo
+
+        package = memoized(("contrib_package", ref_id), lambda: data_packages_repo().get(ref_id))
+        if package is None:
+            return REASON_MISSING, {}
+        ids = [
+            t["id"] for t in memoized(("contrib_pkg_tables", ref_id), lambda: data_packages_repo().list_tables(ref_id))
+        ]
+        usable, _present = _open_tables(ids)
+        if ids and not usable:
+            return REASON_PERSONAL, {"package": package}
+        readable = frozenset(t for t in usable if t in reach(uid, ResourceType.TABLE.value))
+        if not readable:
+            return REASON_LOST_ACCESS, {"package": package}
+        return None, {"tables": readable, "package": package}
+    if kind == KIND_COLLECTION:
+        from src.repositories.chat_channels_pg import POLICY_MISSING, POLICY_OPEN
+
+        state = _data_states([(ResourceType.COLLECTION.value, ref_id)]).get(
+            (ResourceType.COLLECTION.value, ref_id), POLICY_MISSING
+        )
+        if state == POLICY_MISSING:
+            return REASON_MISSING, {}
+        if state != POLICY_OPEN:
+            return REASON_PERSONAL, {}
+        if ref_id not in reach(uid, ResourceType.COLLECTION.value):
+            return REASON_LOST_ACCESS, {}
+        return None, {"collections": frozenset({ref_id})}
+    if kind == KIND_MCP:
+        from app.api.mcp_policy import mcp_source_is_visible_to
+        from src.repositories import mcp_sources_repo, tool_registry_repo
+
+        source = memoized(("contrib_source", ref_id), lambda: mcp_sources_repo().get(ref_id))
+        if source is None or not source.get("enabled", True):
+            return REASON_MISSING, {}
+        if not mcp_source_is_visible_to(uid, ref_id):
+            return REASON_LOST_ACCESS, {"source": source}
+        if not _source_signed_in(source, uid):
+            return REASON_SIGNED_OUT, {"source": source}
+        tools = []
+        for tool_id in options.get("tools") or []:
+            tool = memoized(("contrib_tool", tool_id), lambda tid=tool_id: tool_registry_repo().get(tid))
+            if tool is not None and _tool_usable_by(tool, ref_id, uid):
+                tools.append(tool)
+        if not tools:
+            return REASON_LOST_ACCESS, {"source": source}
+        return None, {"source": source, "tools": tools}
+    if kind in (KIND_SKILL, KIND_PLUGIN):
+        from src.repositories import store_entities_repo
+
+        entity = memoized(("contrib_entity", ref_id), lambda: store_entities_repo().get(ref_id))
+        if entity is None or entity.get("type") != kind:
+            return REASON_MISSING, {}
+        if not _entity_visible(entity, contributor):
+            return REASON_LOST_ACCESS, {"entity": entity}
+        return None, {"entity": entity}
+    if kind == KIND_FILE:
+        from src.repositories import chat_uploads_repo
+
+        row = memoized(("contrib_upload", ref_id), lambda: chat_uploads_repo().get(ref_id))
+        email = str(contributor.get("email") or "")
+        if row is None:
+            return REASON_MISSING, {}
+        if str(row.get("owner_email") or "").lower() != email.lower():
+            return REASON_LOST_ACCESS, {}
+        path = _upload_path(row, str(row.get("owner_email") or email))
+        if path is None:
+            return REASON_MISSING, {}
+        return None, {"upload": row, "path": path}
+    if kind == KIND_NOTE:
+        from src.corporate_memory.scope import KIND_AGENT_USER, KIND_USER
+
+        note = memoized(("contrib_note", ref_id), lambda: _repo().get_memory_note(ref_id))
+        if note is None or note.get("status") != "active":
+            return REASON_MISSING, {}
+        if note.get("scope_user_id") != uid or note.get("scope_kind") not in (KIND_USER, KIND_AGENT_USER):
+            return REASON_LOST_ACCESS, {}
+        return None, {"note": note}
+    return REASON_MISSING, {}
+
+
+@dataclass
+class ChannelContext:
+    channel: dict
+    policy: dict
+    blocks: frozenset[tuple[str, str]]
+    member_ids: frozenset[str]
+    items: list[Resolved]
+
+    def usable(self) -> list[Resolved]:
+        return [r for r in self.items if r.usable]
+
+    def find(self, contribution_id: str) -> Resolved | None:
+        return next((r for r in self.items if r.id == contribution_id), None)
+
+    def data_reach(self) -> dict[str, frozenset[str]]:
+        tables: set[str] = set()
+        collections: set[str] = set()
+        for r in self.usable():
+            tables |= r.tables
+            collections |= r.collections
+        out: dict[str, frozenset[str]] = {}
+        if tables:
+            out[ResourceType.TABLE.value] = frozenset(tables)
+        if collections:
+            out[ResourceType.COLLECTION.value] = frozenset(collections)
+        return out
+
+    def data_provenance(self) -> dict[tuple[str, str], list[str]]:
+        out: dict[tuple[str, str], list[str]] = {}
+        for r in self.usable():
+            for t in sorted(r.tables):
+                out.setdefault((ResourceType.TABLE.value, t), []).append(r.contributor_name)
+            for c in sorted(r.collections):
+                out.setdefault((ResourceType.COLLECTION.value, c), []).append(r.contributor_name)
+        return out
+
+
+def kind_allowed(kind: str, policy: dict) -> str | None:
+    from src.chat_channels.config import instance_contribution_kinds
+
+    instance = instance_contribution_kinds()
+    if instance is not None and kind not in instance:
+        return REASON_KIND_INSTANCE
+    allowed = policy.get("allowed_kinds")
+    if allowed and kind not in allowed:
+        return REASON_KIND_CHANNEL
+    return None
+
+
+def resolve_one(
+    contribution: dict, *, policy: dict, blocks: frozenset[tuple[str, str]], member_ids: frozenset[str]
+) -> Resolved:
+    from src.chat_channels.config import shared_context_enabled
+    from src.chat_channels.rules import _chat_allowed, user_is_active
+    from src.repositories.chat_channel_contributions_pg import STATUS_ACTIVE, STATUS_PENDING
+
+    uid = str(contribution["contributed_by_user_id"])
+    person = _user(uid)
+    name = display_name(person)
+    status = contribution["status"]
+
+    def ended(reason: str) -> Resolved:
+        return Resolved(contribution=contribution, reason=reason, contributor_name=name)
+
+    if status == STATUS_PENDING:
+        return ended(REASON_PENDING)
+    if status != STATUS_ACTIVE:
+        return ended(contribution.get("status_reason") or status)
+    if not shared_context_enabled():
+        return ended(REASON_MODE_OFF)
+    if uid not in member_ids:
+        return ended(REASON_LEFT)
+    if person is None or not user_is_active(uid):
+        return ended(REASON_INACTIVE)
+    if not _chat_allowed(uid):
+        return ended(REASON_CHAT_LOST)
+    kind_reason = kind_allowed(contribution["kind"], policy)
+    if kind_reason is not None:
+        return ended(kind_reason)
+    if contribution.get("ref_id") and (contribution["kind"], contribution["ref_id"]) in blocks:
+        return ended(REASON_BLOCKED)
+    try:
+        reason, asset = check_item(contribution["kind"], contribution.get("ref_id"), contribution["options"], person)
+    except Exception:
+        logger.warning("contribution %s could not be checked", contribution["id"], exc_info=True)
+        reason, asset = REASON_MISSING, {}
+    return Resolved(
+        contribution=contribution,
+        reason=reason,
+        contributor_name=name,
+        tables=asset.get("tables", frozenset()) if reason is None else frozenset(),
+        collections=asset.get("collections", frozenset()) if reason is None else frozenset(),
+        tools=asset.get("tools", []) if reason is None else [],
+        source=asset.get("source"),
+        asset=asset,
+    )
+
+
+def effective_context(channel: dict, *, include_ended: bool = False) -> ChannelContext:
+    from src.repositories import chat_channel_repo
+
+    repo = _repo()
+    policy = repo.get_policy(channel["id"])
+    blocks = frozenset((b["kind"], b["ref_id"]) for b in repo.list_blocks(channel["id"]))
+    member_ids = frozenset(m["user_id"] for m in chat_channel_repo().list_members(channel["id"]))
+    items = [
+        resolve_one(c, policy=policy, blocks=blocks, member_ids=member_ids)
+        for c in repo.list_for_channel(channel["id"], include_ended=include_ended)
+    ]
+    return ChannelContext(channel=channel, policy=policy, blocks=blocks, member_ids=member_ids, items=items)
+
+
+def contributed_reach(channel: dict) -> dict[str, frozenset[str]]:
+    return effective_context(channel).data_reach()
+
+
+def _clean(text: str) -> str:
+    return "".join(ch if ch.isprintable() or ch in "\n\t" else " " for ch in text).strip()
+
+
+def _secret_check(text: str) -> None:
+    from src.store_guardrails.static_scan import secret_findings
+
+    findings = secret_findings(text)
+    if findings:
+        raise ContributionError(422, "contribution_contains_secret", findings=findings)
+
+
+def _text_limit_check(text: str) -> None:
+    from src.chat_channels.config import contribution_text_max_chars
+
+    limit = contribution_text_max_chars()
+    if len(text) > limit:
+        raise ContributionError(422, "contribution_text_too_long", limit=limit)
+
+
+def _require_usable(reason: str | None, kind: str, ref_id: str | None) -> None:
+    if reason is None:
+        return
+    code = {
+        REASON_MISSING: "contribution_item_not_found",
+        REASON_PERSONAL: "contribution_personal_data",
+        REASON_SIGNED_OUT: "contributor_not_signed_in",
+    }.get(reason, "contributor_lacks_item")
+    raise ContributionError(404 if code == "contribution_item_not_found" else 422, code, kind=kind, id=ref_id)
+
+
+def _pick_tools(source_id: str, requested: list[str] | None, user_id: str) -> list[dict]:
+    from src.repositories import tool_registry_repo
+
+    available = tool_registry_repo().list_for_source(source_id)
+    by_key: dict[str, dict] = {}
+    for tool in available:
+        for key in (tool.get("tool_id"), tool.get("exposed_name"), tool.get("original_name")):
+            if key:
+                by_key.setdefault(str(key), tool)
+    if not requested:
+        picked = [t for t in available if _tool_usable_by(t, source_id, user_id)]
+        if not picked:
+            raise ContributionError(422, "contributor_lacks_item", kind=KIND_MCP, id=source_id, reason="no_read_tools")
+        return picked[:TOOLS_MAX]
+    if len(requested) > TOOLS_MAX:
+        raise ContributionError(422, "contribution_too_many_tools", limit=TOOLS_MAX)
+    picked = []
+    for name in dict.fromkeys(requested):
+        tool = by_key.get(name)
+        if tool is None:
+            raise ContributionError(404, "contribution_item_not_found", kind="tool", id=name)
+        if not tool_is_read_only(tool):
+            raise ContributionError(422, "contribution_tool_mutating", tool=name)
+        if not _tool_usable_by(tool, source_id, user_id):
+            raise ContributionError(422, "contributor_lacks_item", kind="tool", id=name)
+        picked.append(tool)
+    return picked
+
+
+def prepare(
+    *,
+    kind: str,
+    ref_id: str | None,
+    title: str | None,
+    body: str | None,
+    tools: list[str] | None,
+    contributor: dict,
+) -> dict:
+    if kind not in KINDS:
+        raise ContributionError(422, "contribution_kind_invalid", kind=kind)
+    uid = str(contributor["id"])
+    ref = (ref_id or "").strip() or None
+    text = _clean(body) if body else None
+    if kind == KIND_INSTRUCTIONS:
+        if not text:
+            raise ContributionError(422, "contribution_text_required")
+        _text_limit_check(text)
+        _secret_check(text)
+        name = _clean(title or "") or text.splitlines()[0]
+        return {"kind": kind, "ref_id": None, "title": name[:TITLE_MAX_CHARS], "body": text, "options": {}}
+    if not ref:
+        raise ContributionError(422, "contribution_ref_required", kind=kind)
+    if text:
+        raise ContributionError(422, "contribution_body_not_used", kind=kind)
+    options: dict = {}
+    if kind == KIND_MCP:
+        from src.repositories import mcp_sources_repo
+
+        source = mcp_sources_repo().get(ref)
+        if source is None or not source.get("enabled", True):
+            raise ContributionError(404, "contribution_item_not_found", kind=kind, id=ref)
+        picked = _pick_tools(ref, tools, uid)
+        options = {"tools": [t["tool_id"] for t in picked]}
+    elif tools:
+        raise ContributionError(422, "contribution_tools_not_used", kind=kind)
+    reason, asset = check_item(kind, ref, options, contributor)
+    _require_usable(reason, kind, ref)
+    default_title = _default_title(kind, ref, asset)
+    if kind == KIND_FILE:
+        content = _read_file(asset["path"], limit=READ_MAX_CHARS)
+        if content is None:
+            raise ContributionError(422, "contribution_file_not_text", id=ref)
+        _secret_check(content)
+    if kind == KIND_NOTE:
+        _secret_check(str(asset["note"].get("statement") or ""))
+    name = _clean(title or "") or default_title
+    return {"kind": kind, "ref_id": ref, "title": name[:TITLE_MAX_CHARS], "body": None, "options": options}
+
+
+def _default_title(kind: str, ref: str, asset: dict) -> str:
+    if kind == KIND_TABLE:
+        from src.repositories import table_registry_repo
+
+        row = table_registry_repo().get(ref) or {}
+        return str(row.get("name") or ref)
+    if kind == KIND_PACKAGE:
+        return str((asset.get("package") or {}).get("name") or ref)
+    if kind == KIND_COLLECTION:
+        from src.repositories import file_corpora_repo
+
+        row = file_corpora_repo().get(ref) or {}
+        return str(row.get("name") or ref)
+    if kind == KIND_MCP:
+        return str((asset.get("source") or {}).get("name") or ref)
+    if kind in (KIND_SKILL, KIND_PLUGIN):
+        return str((asset.get("entity") or {}).get("name") or ref)
+    if kind == KIND_FILE:
+        return str((asset.get("upload") or {}).get("filename") or ref)
+    if kind == KIND_NOTE:
+        return str((asset.get("note") or {}).get("title") or ref)
+    return ref
+
+
+def _read_file(path: Path, *, limit: int) -> str | None:
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(limit * 4 + 1)
+    except OSError:
+        return None
+    if b"\x00" in raw[:8192]:
+        return None
+    text = raw.decode("utf-8", errors="replace")
+    return text[:limit]
+
+
+def _skill_texts(entity: dict, *, limit: int) -> list[tuple[str, str]]:
+    from app.api.store import _iter_bundle_files, _plugin_dir
+
+    root = _plugin_dir(str(entity["id"]))
+    if not root.is_dir():
+        return []
+    out: list[tuple[str, str]] = []
+    used = 0
+    for path in _iter_bundle_files(root, "SKILL.md"):
+        if len(out) >= PLUGIN_SKILLS_MAX or used >= limit:
+            break
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        text = text[: max(limit - used, 0)]
+        used += len(text)
+        out.append((path.parent.name, text))
+        if entity.get("type") == KIND_SKILL:
+            break
+    return out
+
+
+def provenance_line(r: Resolved) -> str:
+    return f"Contributed by {r.contributor_name} ({KIND_WORDS.get(r.kind, r.kind)} «{r.contribution['title']}»)"
+
+
+def read_content(r: Resolved) -> str:
+    kind = r.kind
+    head = provenance_line(r)
+    if kind == KIND_INSTRUCTIONS:
+        return f"{head}\n\n{r.contribution.get('body') or ''}"
+    if kind == KIND_NOTE:
+        note = r.asset["note"]
+        return f"{head}\n\n# {note.get('title') or ''}\n\n{note.get('statement') or ''}"
+    if kind == KIND_FILE:
+        text = _read_file(r.asset["path"], limit=READ_MAX_CHARS)
+        if text is None:
+            raise ContributionError(409, "contribution_unusable", reason=REASON_MISSING)
+        return f"{head}\n\n{text}"
+    if kind in (KIND_SKILL, KIND_PLUGIN):
+        parts = _skill_texts(r.asset["entity"], limit=READ_MAX_CHARS)
+        if not parts:
+            raise ContributionError(409, "contribution_unusable", reason=REASON_MISSING)
+        body = "\n\n".join(f"## Skill {name}\n\n{text}" for name, text in parts)
+        return f"{head}\n\n{body}"
+    if kind in DATA_KINDS:
+        lines = [head, "", "Read it with the data tools (catalog, schema, sample, query, collections_*):"]
+        lines += [f"- table {t}" for t in sorted(r.tables)]
+        lines += [f"- collection {c}" for c in sorted(r.collections)]
+        return "\n".join(lines)
+    if kind == KIND_MCP:
+        lines = [head, "", "Call these with channel_contributed_tool (contribution_id, tool, arguments):"]
+        for tool in r.tools:
+            lines.append(f"- {tool.get('exposed_name') or tool.get('original_name')}: {tool.get('description') or ''}")
+            if tool.get("input_schema"):
+                lines.append(f"  input schema: {tool['input_schema']}")
+        return "\n".join(lines)
+    raise ContributionError(409, "contribution_unusable", reason=REASON_MISSING)
+
+
+def describe(r: Resolved) -> dict:
+    out = {
+        "id": r.id,
+        "kind": r.kind,
+        "title": r.contribution["title"],
+        "contributed_by": r.contributor_name,
+        "provenance": provenance_line(r),
+    }
+    if r.kind == KIND_MCP:
+        out["tools"] = [
+            {"name": t.get("exposed_name") or t.get("original_name"), "description": t.get("description") or ""}
+            for t in r.tools
+        ]
+    elif r.kind in DATA_KINDS:
+        out["tables"] = sorted(r.tables)
+        out["collections"] = sorted(r.collections)
+    else:
+        out["read_with"] = "channel_context_read"
+    return out
+
+
+def prompt_block(ctx: ChannelContext) -> str:
+    usable = ctx.usable()
+    if not usable:
+        return ""
+    lines = ["Channel context contributed by members (use it, and say whose it is when you rely on it):"]
+    for r in usable:
+        if r.kind == KIND_INSTRUCTIONS:
+            continue
+        lines.append(
+            f"- {KIND_WORDS.get(r.kind, r.kind)} «{_clean(r.contribution['title'])}» — from {r.contributor_name} (id {r.id})"
+        )
+    instructions = [r for r in usable if r.kind == KIND_INSTRUCTIONS]
+    for r in instructions:
+        lines.append("")
+        lines.append(f"Instructions from {r.contributor_name} («{_clean(r.contribution['title'])}»):")
+        lines.append(_clean(r.contribution.get("body") or ""))
+    text = "\n".join(lines)
+    if len(text) > PROMPT_CONTEXT_MAX_CHARS:
+        text = text[:PROMPT_CONTEXT_MAX_CHARS] + "\n[channel context truncated; call channel_context for the rest]"
+    return text
+
+
+def record_use(r: Resolved, *, turn_id: str | None, actor_user_id: str | None, channel_id: str, how: str) -> None:
+    from src.audit_helpers import log_safe
+
+    if turn_id:
+        try:
+            _repo().record_use(r.id, turn_id=turn_id, actor_user_id=actor_user_id)
+        except Exception:
+            logger.warning("contribution use of %s not recorded", r.id, exc_info=True)
+    log_safe(
+        user_id=actor_user_id,
+        action="chat_channel.contribution_use",
+        resource=f"chat_channel:{channel_id}",
+        params={
+            "contribution_id": r.id,
+            "kind": r.kind,
+            "ref_id": r.contribution.get("ref_id"),
+            "contributor_user_id": r.contribution["contributed_by_user_id"],
+            "turn_id": turn_id,
+            "how": how,
+        },
+    )
+
+
+async def call_contributed_tool(r: Resolved, tool_name: str, arguments: dict, *, channel_id: str) -> tuple[bool, str]:
+    import asyncio
+
+    from app.api.mcp_policy import (
+        CallerAuthority,
+        enforce_passthrough_access,
+        enforce_per_user_credential,
+        enforce_personal_sign_in,
+        enforce_source_url_runtime_policy,
+        redact_response,
+    )
+    from connectors.mcp.client import call_tool_async
+    from src.agent_vault import scrub_desk_result
+    from src.audit_helpers import log_safe
+
+    tool = next(
+        (t for t in r.tools if tool_name in (t.get("exposed_name"), t.get("original_name"), t.get("tool_id"))),
+        None,
+    )
+    if tool is None:
+        raise ContributionError(403, "contribution_tool_not_shared", tool=tool_name)
+    if not tool_is_read_only(tool):
+        raise ContributionError(403, "contribution_tool_mutating", tool=tool_name)
+    source = r.source or {}
+    contributor_id = str(r.contribution["contributed_by_user_id"])
+    authority = CallerAuthority(user_id=contributor_id, is_admin=False, restricted=True)
+    try:
+        await asyncio.to_thread(enforce_passthrough_access, tool, authority)
+        enforce_source_url_runtime_policy(source)
+        sign_in_user = await asyncio.to_thread(enforce_personal_sign_in, tool, source, authority)
+        if sign_in_user != contributor_id:
+            raise ContributionError(403, "contribution_unusable", reason=REASON_SIGNED_OUT)
+        await asyncio.to_thread(enforce_per_user_credential, source, contributor_id, None)
+    except ContributionError:
+        raise
+    except Exception as exc:
+        log_safe(
+            user_id=contributor_id,
+            action="mcp.passthrough_denied",
+            resource=f"mcp_tool:{tool.get('tool_id')}",
+            result="denied",
+            params={"reason": type(exc).__name__, "channel": channel_id, "contribution_id": r.id},
+        )
+        raise ContributionError(403, "contribution_tool_refused", tool=tool_name, detail=str(exc)[:500]) from exc
+    try:
+        result = await call_tool_async(
+            source, tool["original_name"], arguments=arguments, caller_user_id=contributor_id
+        )
+    except Exception as exc:
+        logger.warning("contributed tool %s failed", tool.get("tool_id"), exc_info=True)
+        raise ContributionError(502, "contribution_tool_failed", tool=tool_name, detail=type(exc).__name__) from exc
+    result = await asyncio.to_thread(scrub_desk_result, source, result)
+    text, _data = redact_response(
+        text=result.text,
+        data=result.data,
+        pii_fields=tool.get("pii_fields") if isinstance(tool.get("pii_fields"), list) else None,
+    )
+    log_safe(
+        user_id=contributor_id,
+        action="mcp.passthrough_call",
+        resource=f"mcp_source:{tool['source_id']}",
+        params={
+            "tool_id": tool.get("tool_id"),
+            "is_error": result.is_error,
+            "signed_in_as": contributor_id,
+            "channel": channel_id,
+            "contribution_id": r.id,
+        },
+    )
+    head = f"Result from {source.get('name') or source.get('id')} as {r.contributor_name} (contributed connection)"
+    return bool(result.is_error), f"{head}\n\n{text}"
+
+
+def options_for(kind: str, user: dict) -> list[dict]:
+    from src.repositories.chat_channels_pg import POLICY_OPEN
+
+    uid = str(user["id"])
+    reach = _reach()
+    if kind == KIND_TABLE:
+        from src.repositories import table_registry_repo
+
+        ids = sorted(reach(uid, ResourceType.TABLE.value))
+        usable, _ = _open_tables(ids)
+        names = dict(table_registry_repo().list_name_index())
+        return [
+            {"id": t, "title": names.get(t) or t} for t in sorted(usable, key=lambda t: str(names.get(t) or t).lower())
+        ]
+    if kind == KIND_PACKAGE:
+        from src.repositories import data_packages_repo
+
+        readable = reach(uid, ResourceType.TABLE.value)
+        members = data_packages_repo().list_member_ids_bulk()
+        out = []
+        for package in data_packages_repo().list(limit=2**31 - 1):
+            ids = members.get(package["id"]) or []
+            usable, _ = _open_tables(ids)
+            mine = [t for t in usable if t in readable]
+            if mine:
+                out.append({"id": package["id"], "title": package["name"], "tables": len(mine)})
+        return out
+    if kind == KIND_COLLECTION:
+        from src.repositories import file_corpora_repo
+
+        ids = reach(uid, ResourceType.COLLECTION.value)
+        states = _data_states((ResourceType.COLLECTION.value, c) for c in ids)
+        return [
+            {"id": c["id"], "title": c["name"]}
+            for c in file_corpora_repo().list_all()
+            if c["id"] in ids and states.get((ResourceType.COLLECTION.value, c["id"])) == POLICY_OPEN
+        ]
+    if kind == KIND_MCP:
+        from app.api.mcp_policy import visible_mcp_source_ids
+        from src.repositories import mcp_sources_repo, tool_registry_repo
+
+        sources = [s for s in mcp_sources_repo().list_all(enabled_only=True)]
+        visible = set(visible_mcp_source_ids(uid, [s["id"] for s in sources]))
+        out = []
+        for source in sources:
+            if source["id"] not in visible:
+                continue
+            tools = [
+                t for t in tool_registry_repo().list_for_source(source["id"]) if _tool_usable_by(t, source["id"], uid)
+            ]
+            if not tools:
+                continue
+            out.append(
+                {
+                    "id": source["id"],
+                    "title": source.get("name") or source["id"],
+                    "signed_in": _source_signed_in(source, uid),
+                    "tools": [
+                        {
+                            "id": t["tool_id"],
+                            "name": t.get("exposed_name") or t.get("original_name"),
+                            "description": t.get("description") or "",
+                        }
+                        for t in tools
+                    ],
+                }
+            )
+        return out
+    if kind in (KIND_SKILL, KIND_PLUGIN):
+        rows = _repo().list_store_entities(uid, kind)
+        return [
+            {
+                "id": r["id"],
+                "title": r["name"],
+                "description": r.get("description") or "",
+                "own": r["owner_user_id"] == uid,
+            }
+            for r in rows
+        ]
+    if kind == KIND_NOTE:
+        return [{"id": r["id"], "title": r["title"]} for r in _repo().list_personal_notes(uid)]
+    if kind == KIND_FILE:
+        return [
+            {"id": r["id"], "title": r["filename"], "created_at": r["created_at"]}
+            for r in _repo().list_uploads(str(user.get("email") or ""))
+        ]
+    if kind == KIND_INSTRUCTIONS:
+        return []
+    raise ContributionError(422, "contribution_kind_invalid", kind=kind)
+
+
+DATA_TOOL_TABLE_ARGS = {"schema": "table", "sample": "table"}
+DATA_TOOL_COLLECTION_ARGS = {
+    "collection_get": "collection_id",
+    "collection_files": "collection_id",
+    "collection_file_preview": "collection_id",
+    "collections_search": "collection_id",
+}
+
+
+def _table_name(table_id: str) -> str:
+    from src.repositories import table_registry_repo
+
+    row = memoized(("contrib_table_row", table_id), lambda: table_registry_repo().get(table_id)) or {}
+    return str(row.get("name") or table_id)
+
+
+def data_uses(ctx: ChannelContext, tool_name: str, arguments: dict) -> list[Resolved]:
+    if not isinstance(arguments, dict):
+        return []
+    used: list[Resolved] = []
+    for r in ctx.usable():
+        if r.kind not in DATA_KINDS:
+            continue
+        if tool_name in DATA_TOOL_TABLE_ARGS:
+            wanted = str(arguments.get(DATA_TOOL_TABLE_ARGS[tool_name]) or "").lower()
+            if wanted and any(wanted in (t.lower(), _table_name(t).lower()) for t in r.tables):
+                used.append(r)
+        elif tool_name == "query":
+            sql = str(arguments.get("sql") or "").lower()
+            for t in r.tables:
+                names = {t.lower(), _table_name(t).lower()}
+                if any(re.search(rf"(?<![\w.]){re.escape(n)}(?![\w])", sql) for n in names if n):
+                    used.append(r)
+                    break
+        elif tool_name in DATA_TOOL_COLLECTION_ARGS:
+            wanted = str(arguments.get(DATA_TOOL_COLLECTION_ARGS[tool_name]) or "")
+            if wanted and wanted in r.collections:
+                used.append(r)
+    return used
+
+
+def data_provenance_note(ctx: ChannelContext) -> str:
+    provenance = ctx.data_provenance()
+    if not provenance:
+        return ""
+    lines = ["Contributed by (data item -> member):"]
+    for (kind, ident), names in sorted(provenance.items()):
+        label = _table_name(ident) if kind == ResourceType.TABLE.value else ident
+        lines.append(f"- {kind} {label}: {', '.join(dict.fromkeys(names))}")
+    return "\n".join(lines)

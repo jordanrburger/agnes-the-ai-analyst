@@ -285,11 +285,72 @@ CHANNEL_TOOLS: tuple[ChannelTool, ...] = (
     ),
 )
 
+
+def _build_context(arguments: dict[str, Any]) -> ChannelRequest:
+    _reject_unknown(arguments, set())
+    return ChannelRequest("GET", "/api/v1/channel-seat/context")
+
+
+def _build_context_read(arguments: dict[str, Any]) -> ChannelRequest:
+    _reject_unknown(arguments, {"contribution_id"})
+    return ChannelRequest("GET", f"/api/v1/channel-seat/context/{_segment(arguments, 'contribution_id')}")
+
+
+def _build_contributed_tool(arguments: dict[str, Any]) -> ChannelRequest:
+    _reject_unknown(arguments, {"contribution_id", "tool", "arguments"})
+    contribution = _segment(arguments, "contribution_id")
+    tool = _string(arguments, "tool", required=True, limit=IDENTIFIER_MAX_CHARS)
+    inner = arguments.get("arguments")
+    if inner is None:
+        inner = {}
+    if not isinstance(inner, dict):
+        raise ToolArgumentError("arguments must be an object")
+    return ChannelRequest(
+        "POST", f"/api/v1/channel-seat/context/{contribution}/call", {"tool": tool, "arguments": inner}
+    )
+
+
+CONTRIBUTED_TOOLS: tuple[ChannelTool, ...] = (
+    ChannelTool(
+        "channel_context",
+        "List what the channel's members contributed and you may use now (data, connections, skills, files, notes, "
+        "instructions), each with who contributed it, plus contributions that stopped working and why.",
+        _schema({}),
+        _build_context,
+    ),
+    ChannelTool(
+        "channel_context_read",
+        "Read one contribution by id: instructions, a note, a skill, a file's text, or how to use a contributed "
+        "data item or connection. The text starts with who contributed it.",
+        _schema({"contribution_id": _TEXT}, ["contribution_id"]),
+        _build_context_read,
+    ),
+    ChannelTool(
+        "channel_contributed_tool",
+        "Call one tool of a contributed connection (see channel_context). It runs as the member who contributed "
+        "the connection, and only read-only tools they picked are available.",
+        _schema(
+            {"contribution_id": _TEXT, "tool": _TEXT, "arguments": {"type": "object"}},
+            ["contribution_id", "tool"],
+        ),
+        _build_contributed_tool,
+    ),
+)
+
 _BY_NAME = {tool.name: tool for tool in CHANNEL_TOOLS}
+_CONTRIBUTED_BY_NAME = {tool.name: tool for tool in CONTRIBUTED_TOOLS}
 
 
-def channel_tool(name: Any) -> ChannelTool | None:
-    return _BY_NAME.get(name) if isinstance(name, str) else None
+def channel_tool(name: Any, *, contributed: bool = False) -> ChannelTool | None:
+    if not isinstance(name, str):
+        return None
+    if contributed and name in _CONTRIBUTED_BY_NAME:
+        return _CONTRIBUTED_BY_NAME[name]
+    return _BY_NAME.get(name)
+
+
+def channel_tools(*, contributed: bool = False) -> tuple[ChannelTool, ...]:
+    return CHANNEL_TOOLS + CONTRIBUTED_TOOLS if contributed else CHANNEL_TOOLS
 
 
 def build_request(tool: ChannelTool, arguments: Any) -> ChannelRequest:

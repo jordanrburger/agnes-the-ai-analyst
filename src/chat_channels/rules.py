@@ -5,6 +5,8 @@ from typing import Any
 
 from app.resource_types import ResourceType
 from src.agent_runnable import granted_agent_ids, runnable_agent_ids
+from src.chat_channels.config import shared_context_enabled
+from src.chat_channels.contributions import is_contributed
 from src.request_memo import memoized
 
 DECLARABLE_TYPES = (
@@ -214,9 +216,9 @@ def evaluate_channel(
     problems = member_problems([m["user_id"] for m in members], items, reach)
     if agent_code is not None:
         return ChannelState(status=STATUS_AGENT_UNAVAILABLE, problems=problems, agent_code=agent_code)
-    if problems:
+    if problems and not is_contributed(channel):
         return ChannelState(status=STATUS_BLOCKED, problems=problems)
-    return ChannelState(status=STATUS_OPEN)
+    return ChannelState(status=STATUS_OPEN, problems=problems)
 
 
 def agent_gap_keys(agent_id: str, items: list[dict]) -> list[str]:
@@ -259,6 +261,9 @@ def turn_conditions(
 
     if not channels_enabled() or not conversations_enabled():
         return "chat_channels_disabled", {}
+    contributed = is_contributed(channel)
+    if contributed and not shared_context_enabled():
+        return "channel_shared_context_disabled", {}
     if channel.get("archived_at") is not None:
         return "channel_archived", {}
     sealed = sealed_item_keys(items)
@@ -270,7 +275,7 @@ def turn_conditions(
     member_ids = [m["user_id"] for m in members]
     if actor_user_id not in member_ids:
         return "not_a_member", {}
-    if not user_may_run_agent(actor_user_id, channel["agent_id"]):
+    if not contributed and not user_may_run_agent(actor_user_id, channel["agent_id"]):
         return "mention_requires_agent_access", {}
     if problems is None:
         problems = member_problems(member_ids, items)
@@ -279,7 +284,7 @@ def turn_conditions(
         if reason == REASON_CHAT_LOST:
             return "chat_access_denied", {}
         return "channel_scope_not_shared", {}
-    if problems:
+    if problems and not contributed:
         return "channel_scope_not_shared", {"members": sorted(problems)}
     return None
 
@@ -333,7 +338,12 @@ def build_channel_principal(session_id: str, turn_id: str, attempt: int) -> tupl
     if refusal is not None:
         return None, refusal[0]
     member_ids = [m["user_id"] for m in members]
-    intersection = merge_intersection(resolve_agent_authority(channel["agent_id"]), items, member_ids)
+    if is_contributed(channel):
+        from src.chat_channels.contributions import contributed_reach
+
+        intersection = contributed_reach(channel)
+    else:
+        intersection = merge_intersection(resolve_agent_authority(channel["agent_id"]), items, member_ids)
     principal = ChannelPrincipal(
         session_id=session_id,
         channel_id=channel["id"],

@@ -64,3 +64,37 @@ def normalize_name(raw: str) -> str:
 
 def normalize_title(raw: str) -> str:
     return " ".join(str(raw).split())[:THREAD_TITLE_MAX_CHARS]
+
+
+DEFAULT_MAX_CONTRIBUTIONS = 100
+DEFAULT_CONTRIBUTION_TEXT_MAX_CHARS = 20_000
+
+
+def shared_context_enabled() -> bool:
+    from app.switches import switch_value
+    from src.repositories import use_pg
+
+    try:
+        if not bool(switch_value("channel_shared_context")):
+            return False
+    except Exception:
+        return False
+    return channels_enabled() and use_pg()
+
+
+def max_contributions() -> int:
+    return _setting("max_contributions", DEFAULT_MAX_CONTRIBUTIONS)
+
+
+def contribution_text_max_chars() -> int:
+    return _setting("contribution_text_max_chars", DEFAULT_CONTRIBUTION_TEXT_MAX_CHARS)
+
+
+def instance_contribution_kinds() -> frozenset[str] | None:
+    from app.instance_config import get_value
+
+    raw = get_value("chat_channels", "contribution_kinds", default=None)
+    if not isinstance(raw, list):
+        return None
+    kinds = frozenset(str(k).strip() for k in raw if isinstance(k, str) and k.strip())
+    return kinds or None

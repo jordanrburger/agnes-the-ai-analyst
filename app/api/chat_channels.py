@@ -118,6 +118,7 @@ class ChatChannelCreateBody(BaseModel):
     description: str = Field(default="", max_length=channel_config.DESCRIPTION_MAX_CHARS)
     agent: str = Field(min_length=1, max_length=200)
     scope: list[ChatChannelScopeItemIn] = Field(default_factory=list, max_length=200)
+    context_mode: Literal["floor", "contributed"] = "floor"
 
     @field_validator("name")
     @classmethod
@@ -214,6 +215,7 @@ class ChatChannelOut(BaseModel):
     viewer_user_id: str | None = None
     can_ask_agent: bool | None = None
     ask_agent_refusal: str | None = None
+    context_mode: str = "floor"
 
 
 class ChatChannelListOut(BaseModel):
@@ -279,6 +281,15 @@ class ChatChannelThreadListOut(BaseModel):
     data: list[ChatChannelThreadOut]
 
 
+class ChatChannelUsedContributionOut(BaseModel):
+    id: str
+    kind: str
+    title: str
+    contributed_by_user_id: str
+    contributed_by_name: str | None = None
+    status: str
+
+
 class ChatChannelMessageOut(BaseModel):
     id: str
     thread_id: str
@@ -290,6 +301,7 @@ class ChatChannelMessageOut(BaseModel):
     mentions_agent: bool
     turn_id: str | None = None
     created_at: datetime
+    contributions_used: list[ChatChannelUsedContributionOut] | None = None
 
 
 class ChatChannelMessageListOut(BaseModel):
@@ -446,6 +458,7 @@ def _channel_view(channel: dict, *, role: str | None = None, **extra: Any) -> di
         "created_at": channel["created_at"],
         "archived_at": channel["archived_at"],
         "role": role,
+        "context_mode": channel.get("context_mode") or "floor",
         **_agent_summary(channel["agent_id"]),
         **extra,
     }
@@ -659,6 +672,11 @@ def create_channel(body: ChatChannelCreateBody, user: dict = Depends(_person)) -
     """Create a channel with one shared agent and a fixed data scope. The caller becomes its owner. The agent must be runnable by the caller and its owner must allow channels (`403 agent_not_allowed_in_channels`). The scope (data packages, tables, collections) is expanded once into concrete items; every item must be reachable by the caller and the agent, and none may carry a row-level policy or per-document access (`422 scope_item_restricted`). An empty scope is allowed: the agent then uses no table or collection in the channel."""
     from src.agent_scope_intersection import resolve_agent_authority
 
+    if body.context_mode == "contributed":
+        if not channel_config.shared_context_enabled():
+            raise _error(404, "channel_shared_context_disabled")
+        if body.scope:
+            raise _error(422, "scope_not_used_in_contributed_mode")
     agent = agents_repo().get_runnable_by_slug(user["id"], body.agent)
     if agent is None or agent.get("deleted_at") is not None:
         raise _error(404, "agent_not_found")
@@ -684,12 +702,13 @@ def create_channel(body: ChatChannelCreateBody, user: dict = Depends(_person)) -
         agent_id=agent["id"],
         created_by_user_id=user["id"],
         scope_items=items,
+        context_mode=body.context_mode,
     )
     _audit(
         user,
         "chat_channel.create",
         f"chat_channel:{channel['id']}",
-        {"agent_id": agent["id"], "scope_items": len(items)},
+        {"agent_id": agent["id"], "scope_items": len(items), "context_mode": body.context_mode},
     )
     return _channel_view(channel, role=pg.ROLE_OWNER)
 
@@ -884,13 +903,68 @@ def remove_member(channel_id: str, member_user_id: str, user: dict = Depends(_pe
     except pg.LastOwner as exc:
         raise _error(409, "last_owner") from exc
     channel_turns.schedule_revocation(cancelled)
+    ended = _end_contributions_of(_channel, member_user_id, user)
     _audit(
         user,
         "chat_channel.member_remove",
         f"chat_channel:{channel_id}",
-        {"member_user_id": member_user_id, "left": leaving, "cancelled_turns": len(cancelled)},
+        {
+            "member_user_id": member_user_id,
+            "left": leaving,
+            "cancelled_turns": len(cancelled),
+            "withdrawn_contributions": ended,
+        },
     )
     return Response(status_code=204)
+
+
+def _end_contributions_of(channel: dict, member_user_id: str, user: dict) -> int:
+    from src.chat_channels.contributions import REASON_LEFT, is_contributed
+    from src.repositories import chat_channel_contributions_repo
+
+    if not is_contributed(channel):
+        return 0
+    ended = chat_channel_contributions_repo().end_for_contributor(
+        channel["id"], member_user_id, reason=REASON_LEFT, by_user_id=user["id"]
+    )
+    for row in ended:
+        _audit(
+            user,
+            "chat_channel.contribution_withdraw",
+            f"chat_channel:{channel['id']}",
+            {"contribution_id": row["id"], "kind": row["kind"], "reason": REASON_LEFT},
+        )
+    return len(ended)
+
+
+def _used_contributions(channel: dict, page: list[dict]) -> dict[str, list[dict]]:
+    from src.chat_channels.contributions import is_contributed
+    from src.repositories import chat_channel_contributions_repo
+
+    if not is_contributed(channel):
+        return {}
+    turn_ids = [m["turn_id"] for m in page if m.get("author_kind") == "agent" and m.get("turn_id")]
+    if not turn_ids:
+        return {}
+    repo = chat_channel_contributions_repo()
+    uses = repo.uses_for_turns(turn_ids)
+    rows = {c["id"]: c for c in repo.list_for_channel(channel["id"], include_ended=True)}
+    names = _names({c["contributed_by_user_id"] for c in rows.values()})
+    out: dict[str, list[dict]] = {}
+    for turn_id, ids in uses.items():
+        out[turn_id] = [
+            {
+                "id": cid,
+                "kind": rows[cid]["kind"],
+                "title": rows[cid]["title"],
+                "contributed_by_user_id": rows[cid]["contributed_by_user_id"],
+                "contributed_by_name": names.get(rows[cid]["contributed_by_user_id"]),
+                "status": rows[cid]["status"],
+            }
+            for cid in ids
+            if cid in rows
+        ]
+    return out
 
 
 @router.get("/chat-channels/{channel_id}/scope", response_model=ChatChannelScopeOut)
@@ -1010,9 +1084,14 @@ def list_messages(thread_id: str, after_seq: int = 0, limit: int = 100, user: di
     page = rows[:limit]
     names = _names({m["author_user_id"] for m in page if m["author_user_id"]})
     last_seq = max(int(thread["message_seq"]), int(page[-1]["seq"]) if page else 0)
+    used = _used_contributions(channel, page)
+    views = [_message_view(m, names) for m in page]
+    for view in views:
+        if view["author_kind"] == "agent" and view["turn_id"] in used:
+            view["contributions_used"] = used[view["turn_id"]]
     return {
         "source": "server",
-        "data": [_message_view(m, names) for m in page],
+        "data": views,
         "has_more": more,
         "next_after_seq": int(page[-1]["seq"]) if more and page else None,
         "last_seq": last_seq,

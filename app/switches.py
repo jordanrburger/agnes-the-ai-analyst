@@ -2239,6 +2239,31 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="channel_shared_context",
+        purpose="rollout",
+        issue=5151,
+        introduced="2026-10-27",
+        config_keys=("features", "channel_shared_context_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Contributed channels: a chat channel created with `context_mode: contributed` where every member can "
+            "bring their own things for the channel's agent: tables, data packages, collections, read-only tools of "
+            "an MCP connection they are signed in to, Store skills and plugins, their uploads, their memory notes "
+            "and written instructions (`POST /api/v1/chat-channels/{id}/contributions`). Each contribution runs as "
+            "the member who contributed it, the agent sees whose it is, and every use is checked again: a member "
+            "who leaves or loses the item takes it with them. Owners and managers set which kinds the channel "
+            "accepts, who may contribute and whether approval is needed, and block items. Limits in "
+            "`chat_channels.max_contributions`, `contribution_text_max_chars` and `contribution_kinds`. Needs "
+            "`chat_channels`. Off: the routes answer `404 channel_shared_context_disabled`, contributed channels "
+            "refuse new turns and no contribution is used; Team channels are unaffected. Postgres only."
+        ),
+    ),
+    Switch(
         name="agent_panel",
         purpose="rollout",
         introduced="2026-10-19",
