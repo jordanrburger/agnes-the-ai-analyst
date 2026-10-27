@@ -1359,6 +1359,14 @@ _Avoid_: To-do, assignment, ticket. The web app calls it a question: "Questions 
 Permission a person gives one Workflow to use their own connection for named operations and outputs. It is visible on the Workflow, expires and can be revoked by the person who gave it, and it ends at a handover unless succession was allowed.
 _Avoid_: Delegation, grant, impersonation
 
+**Sender Consent**:
+Permission a person gives one Workflow to send email in their name, tied to the exact recipients, the version of the email action and the data that can reach the email. It ends if any of them changes, and the person still approves each email's exact text.
+_Avoid_: Impersonation, delegation
+
+**Reply Mailbox**:
+The technical mailbox of an instance where replies to workflow emails arrive. A workflow reads it, read-only, for the direct replies to one email it sent; a reply proves the sender's domain passed a check, not who the person is.
+_Avoid_: Inbox, shared mailbox
+
 **Workflow Deputy**:
 A person the owner names, optionally until a date, to look after the Workflow's runs while the owner is away. A deputy never activates, never changes consents and never runs it under their own accounts; each thing a deputy does is recorded under their name and the owner is told.
 _Avoid_: Delegate, substitute, backup owner

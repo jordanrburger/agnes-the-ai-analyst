@@ -727,6 +727,7 @@ from app.api.artifacts_access_requests import router as artifacts_access_request
 from app.api.artifacts_admin import router as artifacts_admin_router
 from app.api.artifacts_gc import router as artifacts_gc_router
 from app.api.artifacts_store_credentials_admin import router as artifacts_store_credentials_admin_router
+from app.api.admin_workflow_reply_mailbox import router as admin_workflow_reply_mailbox_router
 from app.api.artifacts_usage_telemetry_admin import router as artifacts_usage_telemetry_admin_router
 from app.api.attachments import router as attachments_router
 from app.api.authoring_suggestions import (
@@ -4053,6 +4054,7 @@ def create_app() -> FastAPI:
     app.include_router(content_system_examples_router)
     app.include_router(artifacts_admin_router)
     app.include_router(artifacts_usage_telemetry_admin_router)
+    app.include_router(admin_workflow_reply_mailbox_router)
     app.include_router(admin_ops_export_router)
     app.include_router(admin_product_events_router)
     app.include_router(me_product_events_router)

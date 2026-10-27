@@ -2357,6 +2357,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="workflow_email_send",
+        purpose="rollout",
+        issue=5670,
+        introduced="2026-10-27",
+        config_keys=("features", "workflow_email_send"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Workflow email: a workflow sends an email from the instance's own mail relay in a named "
+            "person's name (shown as '<Person> via <instance>', replies go to that person), after that "
+            "person approves the exact text, and can read the direct replies from the instance's technical "
+            "reply mailbox. Needs agent_workflows and a configured mail relay. Off by "
+            "default. Off: the email.send and email.find_replies actions do not exist, a workflow using "
+            "them does not validate and a run never sends. Read on every call."
+        ),
+    ),
+    Switch(
         name="workflow_data_reads",
         purpose="rollout",
         issue=5670,
@@ -2859,7 +2880,7 @@ SWITCHES: tuple[Switch, ...] = (
             "Improvement shows five tabs: Review, Corporate memory, Open questions, Source gaps and Health & impact. "
             "Conflicts becomes a view of Review (filtered on the Resolve conflict action, with the items involved "
             "named on each conflict row), and Loop health and Impact become one Health & impact page with an "
-            "\"Is it running\" and an \"Is it helping\" section under one 7, 14 or 30 day window (14 by default). "
+            '"Is it running" and an "Is it helping" section under one 7, 14 or 30 day window (14 by default). '
             "`/admin/improvement/conflicts` and `/admin/improvement/impact` redirect there. Off: the seven tabs, "
             "as before. Read on every page load."
         ),

@@ -288,6 +288,8 @@ apiWorkflows -> apiAccess "Artifact level checks: Reader to show, Editor to save
 apiWorkflows -> apiNotify "Tells owners, deputies and new owners about consents, deputy actions and handovers" "in-process"
 apiWorkflows -> apiMcpSources "Reads whether a connection is enabled, granted and connected, and probes it before activation" "in-process"
 apiArtifactsService -> apiWorkflows "Pauses a trashed workflow and refuses to delete or purge what an activation pins" "in-process"
+apiWorkflows -> smtpRelay "Sends the email of an approved email.send step in the named sender's name" "SMTP"
+apiWorkflows -> replyMailbox "Reads the direct replies to a sent workflow email, read-only (EXAMINE, BODY.PEEK)" "IMAP"
 apiWorkflows -> apiMcpConnector "Sends workflow call actions (Linear, Slack) through the connected MCP source with the credential subject the authority check names" "in-process"
 apiWorkflows -> apiQuery "Runs a workflow's fixed agnes.query statement as the workflow owner through the same catalog query path as POST /api/query, after comparing the tables it reads with the identities pinned at activation" "in-process"
 apiWorkflows -> apiKnowledgeSearch "Searches one pinned collection as the workflow owner for agnes.search_collection, under the owner's read scope" "in-process"
