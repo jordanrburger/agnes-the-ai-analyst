@@ -71,7 +71,7 @@ EXCLUDED_FROM_SWEEP = {
     "usage_visible_to_everyone": "decides whether agnes_sessions_everyone exists, which the RBAC tests assert",
     "admin_pause_covers_reads": "changes which rows a paused admin reads, which the RBAC tests assert",
     "access_policy_remote_surfaces": "its surfaces need a policied live BigQuery or Databricks table, and the shared instance has none",
-    "keboola_exact_decimals": "changes the stored type of Keboola numeric columns on the next extraction, which the data tests read",
+    "workflow_jira_actions": "adds no route and needs a connected Atlassian source; its effects are covered by the workflow unit tests",
     "inprocess_llm_runtime": "changes the client every server-side LLM call runs through while the other tests make them",
 }
 
@@ -332,6 +332,10 @@ SWEEP: dict[str, SweptFlag] = {
             StatusProbe("admin", "/api/admin/telemetry/quiet", (404,), (200,)),
         ),
     ),
+    "telemetry_health": SweptFlag(
+        ("features", "telemetry_health"),
+        (StatusProbe("admin", "/api/admin/telemetry/health", (404,), (200,)),),
+    ),
     "report_actions": SweptFlag(("features", "report_actions_enabled")),
     "session_analysis_failure_issues": SweptFlag(
         ("session_analysis", "failure_issues", "enabled"), inert_while_off=("session_analysis",)
@@ -339,6 +343,7 @@ SWEEP: dict[str, SweptFlag] = {
     "session_analysis_topic_findings": SweptFlag(
         ("session_analysis", "findings", "enabled"), inert_while_off=("session_analysis",)
     ),
+    "session_projection_incremental": SweptFlag(("features", "session_projection_incremental")),
     "session_analysis_hierarchy": SweptFlag(
         ("session_analysis", "hierarchy", "enabled"),
         (

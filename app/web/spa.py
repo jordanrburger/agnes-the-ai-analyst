@@ -218,6 +218,12 @@ def _sso_forced(email: str) -> bool:
     return sso_forced_for_email(email)
 
 
+def _telemetry_health_enabled() -> bool:
+    from src.session_telemetry.health import enabled
+
+    return enabled()
+
+
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
@@ -243,6 +249,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "sharepoint": _sharepoint_available,
     "chat_channels": _chat_channels_available,
     "agent_workflows": _workflows_available,
+    "telemetry_health": _telemetry_health_enabled,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "chat": _chat_page_available,
@@ -258,6 +265,7 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "email_login",
         "data_apps",
         "agent_workflows",
+        "telemetry_health",
         "password_provider",
         "password_change",
     }
@@ -1589,6 +1597,8 @@ def build_bootstrap(
         bootstrap["graph"] = True
     if _quiet_telemetry_enabled():
         bootstrap["quiet_telemetry"] = True
+    if _telemetry_health_enabled():
+        bootstrap["telemetry_health"] = True
     if route.path.startswith("/admin/improvement") and uid is not None:
         bootstrap["memory_review"] = _memory_review_roles(user)
     if route.guard == "password_change" and uid is not None:

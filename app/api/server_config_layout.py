@@ -2063,15 +2063,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Pages that explain what Agnes can do and what is new, reached from the Help menu. Off by default.",
         "control": "toggle",
     },
-    "features.keboola_exact_decimals": {
-        "label": "Exact Keboola decimals",
-        "area": "data",
-        "group": "Keboola",
-        "tier": "advanced",
-        "help": "Stores Keboola NUMBER, NUMERIC and DECIMAL columns that declare a precision and scale as exact "
-        "decimals, so long numeric keys keep every digit. Re-extracts each Keboola table once when changed. "
-        "Off by default.",
-    },
     "features.agent_workflows": {
         "label": "Agentic workflows",
         "area": "server",
@@ -2079,6 +2070,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets people write, validate and list workflows: processes in a declarative language stored as "
         "Artifacts. Needs Artifacts. Off by default.",
+    },
+    "features.workflow_jira_actions": {
+        "label": "Workflow Jira action",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets workflows create Jira issues through the Atlassian connection, in a project and issue type "
+        "fixed by the workflow. Needs agentic workflows. Off by default.",
     },
     "features.desktop_app_download": {
         "label": "macOS app download",
@@ -2444,6 +2443,24 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lists people who uploaded sessions but sent no session telemetry within the quiet window on "
         "the Telemetry page, and shows each person when their telemetry last arrived.",
+        "control": "toggle",
+    },
+    "features.telemetry_health": {
+        "label": "Show session telemetry health",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Adds the Telemetry health page: whether the receiver refused requests, how close it is to "
+        "its limit, how far the reports are behind and who is covered. The receiver counts either way.",
+        "control": "toggle",
+    },
+    "features.session_projection_incremental": {
+        "label": "Project long telemetry sessions incrementally",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Builds the usage rows of a live Claude Code or Codex session from its last few minutes instead "
+        "of the whole session on every batch, with the same result. Each projection job names the path it took.",
         "control": "toggle",
     },
     "features.directory": {

@@ -2357,11 +2357,11 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="keboola_exact_decimals",
+        name="workflow_jira_actions",
         purpose="rollout",
-        issue=5723,
+        issue=5670,
         introduced="2026-10-27",
-        config_keys=("features", "keboola_exact_decimals"),
+        config_keys=("features", "workflow_jira_actions"),
         env_var="",
         kind="bool",
         default=False,
@@ -2369,12 +2369,11 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Exact Keboola decimals: a Keboola NUMBER, NUMERIC or DECIMAL column whose Storage metadata "
-            "declares a precision and scale is stored as an exact decimal instead of a floating-point "
-            "number, so 19-digit keys keep every digit. Applies to tables that are fully re-extracted on "
-            "each sync; incremental and partitioned tables keep the floating-point behavior. Off by "
-            "default. Off: every table is stored exactly as before. Turning it on or off re-extracts "
-            "each Keboola table on its next scheduled sync. Read on every extraction."
+            "Workflow Jira action: the `jira.create_issue` action creates an issue in a Jira project "
+            "through the Atlassian connection, with the site, project and issue type fixed by a "
+            "`jira_project` binding. Needs `agent_workflows`. Off by default. Off: the action does "
+            "not exist, a definition that uses it does not validate, and an activated workflow that "
+            "uses it fails readiness. Read on every call."
         ),
     ),
     Switch(
@@ -2686,6 +2685,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="telemetry_health",
+        purpose="rollout",
+        issue=5705,
+        introduced="2026-10-27",
+        config_keys=("features", "telemetry_health"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Session telemetry health: the Telemetry health admin page, `GET /api/admin/telemetry/health`, "
+            "`agnes admin telemetry health` and the MCP tool `admin_telemetry_health` show whether the OTLP "
+            "receiver refused requests in a period, how close its slots are to the limit, how far the usage "
+            "reports are behind what was received, and who is covered (required people, new senders, sessions "
+            "without an account, tokens the server refuses). The receiver counts every answer whatever this "
+            "switch says, so the history exists when it is turned on. Off: the route answers 404 and the page, "
+            "the command and the tool are hidden. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
         name="agent_instruction_history",
         purpose="rollout",
         issue=4330,
@@ -2819,6 +2840,29 @@ SWITCHES: tuple[Switch, ...] = (
             "Vertex and OpenAI-compatible clients run these calls and `google` and `openai` are refused. Chat "
             "and sandboxed agent runs are unaffected. Read on every call. Turn on only once every API "
             "process and worker runs this release."
+        ),
+    ),
+    Switch(
+        name="session_projection_incremental",
+        purpose="rollout",
+        issue=5359,
+        introduced="2026-10-26",
+        config_keys=("features", "session_projection_incremental"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Incremental session projection: the worker job that turns a Claude Code or Codex telemetry session "
+            "into its usage rows (`usage_turns`, `usage_events`, `usage_session_summary`) re-reads only the events "
+            "from 15 minutes before the newest one it already projected, carrying what came before in "
+            "`client_session_projections`, instead of the whole session on every batch. The rows are the same as "
+            "a full projection; a run falls back to the full projection whenever it cannot prove that, and every "
+            "job result says which path it took and why (`projection`, `fallback`). Sessions with an uploaded "
+            "transcript merged in always project in full. Off: every run projects the whole session, as before. "
+            "Postgres only. Read on every job."
         ),
     ),
     Switch(
