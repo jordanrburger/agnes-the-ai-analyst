@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from app.chat.kai_engine_provider import TURN_PAUSED_MESSAGE
-from tests.test_chat_no_answer_stop_copy import CHAT_JS, _copy, _copy_with_action, _tone
+from tests.test_chat_no_answer_stop_copy import _copy, _copy_with_action, _tone
 
 
 def test_text_only_surfaces_are_told_what_happened_and_how_to_resume():
@@ -30,18 +30,3 @@ def test_beside_the_continue_button_the_sentence_does_not_ask_them_to_type():
 
 def test_a_paused_turn_is_a_wait_not_a_fault():
     assert _tone([["turn_paused", TURN_PAUSED_MESSAGE]]) == ["info"]
-
-
-def test_a_reloaded_paused_turn_keeps_its_own_notice_under_the_answer():
-    js = CHAT_JS.read_text()
-    start = js.index('if (m.role === "assistant" && _isInterruptedRow(m)) {')
-    body = js[start : js.index("nodes.push(_historyNoteNode(text));", start)]
-    assert '_interruptedReason(m) === "turn_paused"' in body
-    assert 'chatErrorCopy("", "turn_paused")' in body
-
-
-def test_a_reloaded_timeout_with_no_parts_does_not_repeat_its_notice_but_a_paused_answer_keeps_its_text():
-    js = CHAT_JS.read_text()
-    branch = js[js.index("  } else if (!parts) {") :]
-    first_line = branch.splitlines()[1]
-    assert first_line.strip() == 'pushTextBubble(_interruptedReason(m) === "human_input_timeout" ? "" : m.content);'

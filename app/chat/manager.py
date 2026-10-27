@@ -7310,6 +7310,7 @@ class ChatManager:
                 self._open_tool_span(live, frame)
             elif ftype == "tool_result":
                 self._close_tool_span(live, frame)
+                await self._note_step_runner_refusal(live, frame)
                 self._audit_tool_call_finished(live, frame, arrived)
             if ftype in _STATUS_FRAME_TYPES:
                 # One publish point for the whole frame taxonomy, AFTER every
@@ -7356,6 +7357,18 @@ class ChatManager:
             )
             return
         live.pending_tool_audits[tool_use_id] = (arrived, _producer_stamp(frame), details)
+
+    async def _note_step_runner_refusal(self, live: LiveSession, frame: dict) -> None:
+        from src.agent_action_policy import is_workflow_step_session
+        from src.workflows.agent_claims import note_step_refusal
+
+        if not frame.get("is_error") or not is_workflow_step_session(live):
+            return
+        pending = live.pending_tool_audits.get(str(frame.get("tool_use_id") or ""))
+        tool = str(pending[2].get("tool") or "") if pending else ""
+        if tool.startswith("mcp__agnes__"):
+            return
+        await asyncio.to_thread(note_step_refusal, live.chat_id, "runner_confinement", tool or None)
 
     def _audit_tool_call_finished(self, live: LiveSession, frame: dict, arrived: float) -> None:
         """Write the paired ``chat.tool_call`` row for a ``tool_result``,

@@ -54,6 +54,7 @@ function UsageReport({ usage }: { usage: DataAppUsage }) {
       <KpiTiles label="Usage summary" tiles={tiles} columns={3} />
       <ChartTile
         title="Opens per day"
+        label={`Opens per day in the last ${usage.days} days`}
         kind="bar"
         data={usage.daily}
         xKey="day"

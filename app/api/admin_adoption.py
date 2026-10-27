@@ -17,16 +17,15 @@ dashboard doesn't flood audit_log).
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timedelta, timezone
-from typing import Literal, Optional
+from datetime import UTC, date, datetime, timedelta
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from app.auth.access import require_admin
 from app.api.activity import _should_audit
+from app.auth.access import require_admin
 from app.services import usage_stats
-
 from src import connector_activity
 from src.repositories import (
     audit_repo,
@@ -37,13 +36,7 @@ from src.repositories import (
 router = APIRouter(prefix="/api/admin/adoption", tags=["admin-adoption"])
 logger = logging.getLogger(__name__)
 
-# Window pill values → lookback delta. Unknown values clamp to 7d so the
-# endpoint never 400s on a stale/garbled query string.
-_WINDOW_DELTAS = {
-    "24h": timedelta(hours=24),
-    "7d": timedelta(days=7),
-    "30d": timedelta(days=30),
-}
+_WINDOW_DAYS = {"24h": 1, "7d": 7, "30d": 30}
 _TREND_DAYS = 30
 
 AdoptionWindow = Literal["24h", "7d", "30d"]
@@ -184,22 +177,20 @@ class AdoptionUserTopToolsResponse(BaseModel):
     rows: list[AdoptionUserToolRow]
 
 
-
 def _cutoff(window: str) -> datetime:
-    delta = _WINDOW_DELTAS.get(window) or _WINDOW_DELTAS["7d"]
-    return datetime.now(timezone.utc) - delta
+    return usage_stats.period_start(_WINDOW_DAYS.get(window) or _WINDOW_DAYS["7d"])
 
 
 def _norm_window(window: str) -> str:
-    return window if window in _WINDOW_DELTAS else "7d"
+    return window if window in _WINDOW_DAYS else "7d"
 
 
-def _since_days(window: str) -> int:
-    """The KPI window expressed in whole days, which is the unit the shared
-    usage read model windows on. Every pill value is a whole number of days
-    (24h == 1), so this is exact rather than a rounding."""
-    delta = _WINDOW_DELTAS.get(window) or _WINDOW_DELTAS["7d"]
-    return max(1, int(delta.total_seconds() // 86400))
+def _usage(user_ids: list[str] | None, since: datetime) -> dict[str, dict] | None:
+    try:
+        return usage_stats.usage_by_user(user_ids, since)
+    except Exception:
+        logger.exception("token and cost read failed; adoption falls back to session-start tokens, no cost")
+        return None
 
 
 def _connector_calls(since: datetime) -> list[dict]:
@@ -339,7 +330,7 @@ def _audit(user: dict, action: str, params: dict) -> None:
 def _trend_start() -> date:
     """First day of the 30-day trend window (inclusive), so the response
     carries exactly _TREND_DAYS entries ending today (UTC)."""
-    return datetime.now(timezone.utc).date() - timedelta(days=_TREND_DAYS - 1)
+    return datetime.now(UTC).date() - timedelta(days=_TREND_DAYS - 1)
 
 
 def _build_series(
@@ -389,9 +380,7 @@ def adoption_kpis(
 
     ``cost_usd`` prices the window's tokens through the shared read model
     (``app.services.usage_stats``), so the figure here is the same one
-    /me/activity shows its owner. It is ``null`` — not zero — when it cannot be
-    computed: an instance-wide per-model split needs the Postgres-only
-    ``usage_turns`` table, and a DuckDB-backed instance has no equivalent.
+    /me/activity shows its owner.
     """
     window = _norm_window(window)
     cutoff = _cutoff(window)
@@ -401,10 +390,12 @@ def adoption_kpis(
     session_rows = _enrich_with_users(usage_repo().adoption_top_users(cutoff, limit=_ALL_ROWS))
     consumed = _attribute_connector_calls(session_rows, by_user)
     connector_only = [uid for uid in by_user if uid not in consumed]
+    usage = _usage(None, cutoff)
+    unattributed_tokens = sum(r["tokens"] for r in session_rows if not r.get("user_id"))
     _audit(user, "adoption.kpis", {"window": window})
     return {
         "window": window,
-        "cost_usd": usage_stats.cost_usd_for_user(None, _since_days(window)),
+        "cost_usd": None if usage is None else usage_stats.summed_cost(usage.values()),
         "active_users": k["active_users"] + len(connector_only),
         "connector_calls": sum(by_user.values()),
         "connector_users": len(by_user),
@@ -416,7 +407,7 @@ def adoption_kpis(
         "prompts": k["prompts"],
         "skill_invocations": k["skill_invocations"],
         "distinct_skills": k["distinct_skills"],
-        "tokens": k["tokens"],
+        "tokens": k["tokens"] if usage is None else sum(u["total"] for u in usage.values()) + unattributed_tokens,
         "tool_calls": k["tool_calls"],
         "tool_errors": k["tool_errors"],
     }
@@ -431,7 +422,7 @@ def adoption_series(_user: dict = Depends(require_admin)):
         repo.adoption_sessions_series(start),
         repo.adoption_events_series(start),
         start,
-        _connector_by_day(_connector_calls(datetime.combine(start, datetime.min.time(), timezone.utc))),
+        _connector_by_day(_connector_calls(datetime.combine(start, datetime.min.time(), UTC))),
     )
     return {"start_date": start.isoformat(), "days": days}
 
@@ -439,7 +430,7 @@ def adoption_series(_user: dict = Depends(require_admin)):
 @router.get("/top-users", response_model=AdoptionTopUsersResponse)
 def adoption_top_users(
     window: str = Query("7d"),
-    q: Optional[str] = None,
+    q: str | None = None,
     limit: int = Query(10, ge=1, le=100),
     _user: dict = Depends(require_admin),
 ):
@@ -449,24 +440,7 @@ def adoption_top_users(
     cards use, rather than a second pricing
     path that could disagree with the card above the table. It is `None` when
     the cost cannot be computed — which the UI must render as "unknown", never
-    as zero.
-
-    The whole page is priced in ONE read per grain
-    (`usage_stats.costs_for_users`). It used to call `cost_usd_for_user` per
-    row, and each of those did three reads — one a Python fold over that
-    user's entire session list — so a `limit=100` page issued hundreds of
-    sequential queries.
-
-    The bulk path keeps the drill-down's GRAIN as well as its arithmetic: a
-    user whose `usage_turns` rows account for exactly the tokens the
-    summaries report is priced from the finer turn split, and only a user
-    whose ledger does not reconcile falls back to the summaries' single
-    `primary_model` per session. Without that the two surfaces would disagree
-    for any session spanning two models, which is what the cross-check test
-    beside this endpoint exists to catch. The reconciliation is the
-    drill-down's, warts and all — it compares aggregates windowed on
-    different columns — because making this side stricter on its own is what
-    would put the two figures back out of step."""
+    as zero."""
     window = _norm_window(window)
     cutoff = _cutoff(window)
     connector_rows = _connector_calls(cutoff)
@@ -498,20 +472,14 @@ def adoption_top_users(
         ]
     rows.sort(key=lambda r: (r["active_seconds"], r["connector_calls"]), reverse=True)
     rows = rows[:limit]
-    # ONE priced read for the whole page. Per-row pricing meant three reads per
-    # row — one of them a fold over that user's entire session list — so a
-    # `limit=100` page issued hundreds of sequential queries (Devin Review on
-    # #2375). The same cutoff the rows came from, so the two cannot disagree
-    # about the window.
-    costs = usage_stats.costs_for_users([r["user_id"] for r in rows if r.get("user_id")], cutoff)
+    usage = _usage([r["user_id"] for r in rows if r.get("user_id")], cutoff)
     for r in rows:
         r["active_hours"] = _hours(r["active_seconds"])
-        # Keyed on `users.id`, like the drill-down. A row matched only by an
-        # email local-part has no user_id and therefore no attributable cost:
-        # `None` renders as an em dash, which is deliberately NOT `$0` — the
-        # spend is unknown, not zero. The drill-down reports the same gap as a
-        # session count (`cost_unpriced_sessions`).
-        r["cost_usd"] = costs.get(r["user_id"]) if r.get("user_id") else None
+        if usage is not None and r.get("user_id"):
+            r["tokens"] = usage[r["user_id"]]["total"]
+            r["cost_usd"] = usage_stats.summed_cost([usage[r["user_id"]]])
+        else:
+            r["cost_usd"] = None
     return {"window": window, "rows": rows}
 
 
@@ -580,6 +548,7 @@ def adoption_user_kpis(
     # so the card would warn identically about $0.001 and $40 (Devin Review on
     # #2375). The token magnitude comes from the same pair of reads.
     unpriced_tokens = max(0, int(k.get("tokens") or 0) - int(id_only.get("tokens") or 0))
+    usage = _usage([user_id], cutoff)
     _audit(user, "adoption.user_kpis", {"window": window, "target": user_id})
     return {
         "window": window,
@@ -588,11 +557,12 @@ def adoption_user_kpis(
         "email": target.get("email"),
         "active_hours": _hours(k["active_seconds"]),
         "wall_hours": _hours(k["wall_seconds"]),
-        "cost_usd": usage_stats.cost_usd_for_user(user_id, _since_days(window)),
         "connector_calls": connector_calls,
         "cost_unpriced_sessions": unpriced,
         "cost_unpriced_tokens": unpriced_tokens,
         **k,
+        "tokens": k["tokens"] if usage is None else usage[user_id]["total"] + unpriced_tokens,
+        "cost_usd": None if usage is None else usage_stats.summed_cost([usage[user_id]]),
     }
 
 
@@ -610,7 +580,7 @@ def adoption_user_series(
         repo.adoption_user_events_series(start, user_id, username),
         start,
         _connector_by_day(
-            _connector_calls(datetime.combine(start, datetime.min.time(), timezone.utc)),
+            _connector_calls(datetime.combine(start, datetime.min.time(), UTC)),
             user_id,
         ),
         per_user=True,

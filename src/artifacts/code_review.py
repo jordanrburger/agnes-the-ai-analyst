@@ -708,7 +708,7 @@ _PROVIDER_NAMES = {
 
 def _provider_of(extractor: Any) -> str:
     kind = type(extractor).__name__
-    return _PROVIDER_NAMES.get(kind, kind)
+    return getattr(extractor, "provider_name", None) or _PROVIDER_NAMES.get(kind, kind)
 
 
 def _not_configured_detail(exc: ValueError) -> str:
@@ -851,7 +851,7 @@ def available_models() -> dict:
     live = _live_models(extractor, provider)
     # Claude ids mean nothing to an OpenAI-compatible server: offer none
     # there (Default and Other… remain) rather than misleading suggestions.
-    fallback = [] if provider == "openai_compat" else _curated_models()
+    fallback = _curated_models() if provider in ("anthropic", "vertex") else []
     return {
         "provider": provider,
         "default_model": getattr(extractor, "_model", None),

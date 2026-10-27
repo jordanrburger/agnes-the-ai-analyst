@@ -199,7 +199,8 @@ export function nextStep(
     | 'retargeted_from'
     | 'target_kind'
     | 'check_wait'
-  >,
+  > &
+    Partial<Pick<ProposalSummary, 'effects' | 'action'>>,
   domains: readonly Domain[],
   canOpenAccess = true,
 ): NextStep | null {
@@ -241,6 +242,13 @@ export function nextStep(
     }
   if (proposal.target_kind !== 'memory')
     return { label: 'Read the edit and decide', detail: 'Semantic-layer edits are not checked.' }
+  if (proposal.effects && proposal.action === 'retire')
+    return {
+      label: 'Decide: retire or keep',
+      detail:
+        'Retire proposals are not checked. Read why it was proposed, then retire it or keep it.',
+      action: { kind: 'approve', label: 'Retire' },
+    }
   const check = checkState(proposal)
   if (check.failed)
     return {

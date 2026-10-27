@@ -82,6 +82,7 @@ export const BootstrapSchema = z.object({
     })
     .optional(),
   agent_conversations: z.boolean().optional(),
+  framed: z.boolean().optional(),
   standing_instructions: z.boolean().optional(),
   news: z.boolean().optional(),
   graph: z.boolean().optional(),

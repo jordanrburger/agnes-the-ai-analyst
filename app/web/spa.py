@@ -795,6 +795,21 @@ def _workflow_readable(artifact_id: str, user: dict[str, Any]) -> bool:
     return workflow_authority_repo().is_active_deputy(artifact_id, str(user["id"]), datetime.now(UTC))
 
 
+def _workflow_run_settleable(run_id: str, user: dict[str, Any]) -> bool:
+    from src.workflows.engine import runs as engine_runs
+
+    try:
+        run = engine_runs.run_for(run_id)
+    except engine_runs.RunRefused:
+        return False
+    person = str(user["id"])
+    try:
+        engine_runs.authorize_run(user, run, person)
+        return True
+    except engine_runs.RunRefused:
+        return engine_runs.can_settle_any(user, person, run)
+
+
 def _chat_channel_member(channel_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import RequiresPostgresBackend, chat_channel_repo
 
@@ -1010,6 +1025,7 @@ ENTITIES: dict[str, EntityLookup] = {
     "decision_request": EntityLookup(exists=_decision_request_readable, not_found="request_not_found"),
     "schedule_proposal": EntityLookup(exists=_schedule_proposal_owned, not_found="proposal_not_found"),
     "workflow": EntityLookup(exists=_workflow_readable, not_found="workflow_not_found"),
+    "workflow_run": EntityLookup(exists=_workflow_run_settleable, not_found="workflow_run_not_found"),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found", denied=_data_app_denied),
     "chat_channel": EntityLookup(exists=_chat_channel_member, not_found="channel_not_found"),
     "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),
@@ -1577,7 +1593,15 @@ def build_bootstrap(
         bootstrap["memory_review"] = _memory_review_roles(user)
     if route.guard == "password_change" and uid is not None:
         bootstrap["password"] = {"has_password": has_password(str(uid))}
+    if request is not None and _framed(request):
+        bootstrap["framed"] = True
     return bootstrap
+
+
+def _framed(request: Request) -> bool:
+    from app.middleware.frame_embedding import embedded_page
+
+    return embedded_page(request.scope) is not None
 
 
 def _home_features() -> dict[str, bool]:

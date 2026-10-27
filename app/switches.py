@@ -241,6 +241,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="admin_queue_skips_linked_reports",
+        purpose="rollout",
+        issue=5736,
+        introduced="2026-10-27",
+        config_keys=("features", "admin_queue_skips_linked_reports"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An issue report that reached the support tracker no longer waits in the admins' Needs you: it gets "
+            "no admin item, an item already open for it is marked handled with 'Sent to the support tracker', "
+            "and the /admin count leaves it out. Clearing its tracker link while it is open brings it back as "
+            "new, which is also how a report with a stale link returns. It stays listed on /admin/issues. Off: "
+            "every report that is not resolved waits for the admins, as before."
+        ),
+    ),
+    Switch(
         name="issue_reply_follow_up",
         purpose="rollout",
         issue=5629,
@@ -258,6 +278,28 @@ SWITCHES: tuple[Switch, ...] = (
             "report (op rebind) before delivering it, and the earlier key shows as 'follows <key>'. "
             "Needs a support intake that answers op rebind. Off: such a report refuses replies with "
             "409 replies_closed, as before."
+        ),
+    ),
+    Switch(
+        name="memory_decision_effects",
+        purpose="rollout",
+        issue=5708,
+        introduced="2026-10-27",
+        config_keys=("features", "memory_decision_effects"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Memory decisions state their effect and leave a record: the Approve dialog previews who the "
+            "knowledge will reach (GET /api/memory/reach) and names the items an approval retires, an edited "
+            "statement is approved as 'Approve without checks', retire proposals show their reason, decided "
+            "proposals link to the item they produced, a semantic finding moved to memory reads 'Moved to "
+            "memory', and a retired item says who retired it, through which proposal and why. Off: proposals "
+            "and items carry no effects or retirement record in the API and the review pages look as before. "
+            "Who retired an item is recorded either way."
         ),
     ),
     Switch(
@@ -2337,6 +2379,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="keboola_exact_decimals",
+        purpose="rollout",
+        issue=5723,
+        introduced="2026-10-27",
+        config_keys=("features", "keboola_exact_decimals"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Exact Keboola decimals: a Keboola NUMBER, NUMERIC or DECIMAL column whose Storage metadata "
+            "declares a precision and scale is stored as an exact decimal instead of a floating-point "
+            "number, so 19-digit keys keep every digit. Applies to tables that are fully re-extracted on "
+            "each sync; incremental and partitioned tables keep the floating-point behavior. Off by "
+            "default. Off: every table is stored exactly as before. Turning it on or off re-extracts "
+            "each Keboola table on its next scheduled sync. Read on every extraction."
+        ),
+    ),
+    Switch(
         name="desktop_app_download",
         purpose="rollout",
         introduced="2026-10-18",
@@ -2755,6 +2818,29 @@ SWITCHES: tuple[Switch, ...] = (
             '"Is it running" and an "Is it helping" section under one 7, 14 or 30 day window (14 by default). '
             "`/admin/improvement/conflicts` and `/admin/improvement/impact` redirect there. Off: the seven tabs, "
             "as before. Read on every page load."
+        ),
+    ),
+    Switch(
+        name="inprocess_llm_runtime",
+        purpose="rollout",
+        issue=5658,
+        introduced="2026-10-26",
+        config_keys=("features", "inprocess_llm_runtime_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "In-process LLM runtime: the server's own LLM calls (the structured calls configured under `ai:` "
+            "and the personal artifact agent's wakes) run through one provider-neutral runtime inside the Agnes "
+            "process. On, `ai.provider` also accepts `google` (Gemini API) and `openai` (OpenAI API), both "
+            "with the AI key, `vertex` serves Gemini models as well as Claude, and `personal_agent.model` may "
+            "name a model that is not Claude, served by the `ai:` provider. Off: the existing Anthropic, "
+            "Vertex and OpenAI-compatible clients run these calls and `google` and `openai` are refused. Chat "
+            "and sandboxed agent runs are unaffected. Read on every call. Turn on only once every API "
+            "process and worker runs this release."
         ),
     ),
 )
