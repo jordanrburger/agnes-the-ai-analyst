@@ -6,6 +6,7 @@ import sqlalchemy as sa
 from app.api.tokens import CreateTokenRequest, mint_pat
 from app.auth.pat_resolver import TELEMETRY_SCOPE
 from src.session_telemetry import ledger
+from tests._wait import wait_until
 from tests.db_pg._parity_sweep_util import build_seeded_client
 from tests.session_telemetry_fixtures import batches
 
@@ -135,7 +136,6 @@ def test_a_failed_flush_keeps_the_counts_and_never_reaches_the_request(env, tele
 
 def test_backends_waiting_on_a_lock_are_sampled_by_the_flush(env, monkeypatch):
     import threading
-    import time
 
     from app import switches
     from src.session_telemetry.health import build_report
@@ -150,14 +150,14 @@ def test_backends_waiting_on_a_lock_are_sampled_by_the_flush(env, monkeypatch):
         with engine.connect() as conn:
             conn.execute(sa.text("select pg_advisory_lock(4242)"))
 
+    def sampled():
+        ledger.sample_lock_waits()
+        return ledger.pending()["locks"]
+
     waiter = threading.Thread(target=wait_for_it)
     waiter.start()
     try:
-        for _ in range(50):
-            ledger.sample_lock_waits()
-            if ledger.pending()["locks"]:
-                break
-            time.sleep(0.1)
+        wait_until(sampled, timeout=5.0, interval=0.1)
     finally:
         holder.execute(sa.text("select pg_advisory_unlock(4242)"))
         holder.close()
