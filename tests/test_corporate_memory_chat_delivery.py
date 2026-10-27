@@ -568,6 +568,9 @@ def test_a_passthrough_agent_is_left_on_the_shared_workspace_set(workdir, seeded
 
     assert (sdir / ".claude").is_symlink(), "an unnarrowed session keeps the shared workspace link"
     assert (sdir / ".claude" / "rules" / "km_ki_a.md").exists()
+    from app.chat.memory_rules import links_user_rules
+
+    assert links_user_rules(session), "a passthrough session of the agent's owner links the user's workspace rules"
 
 
 def test_a_failed_narrowing_withholds_the_callers_rules(workdir, seeded_app, monkeypatch):
