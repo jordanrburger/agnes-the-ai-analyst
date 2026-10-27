@@ -1509,6 +1509,7 @@ def test_approval_activity_reports_the_decision_and_not_the_later_state(svc):
         "started_at": None,
         "finished_at": None,
     }
-    events, truncated = _activity([], [step], [], [approval], [])
+    refused = {**approval, "state": "denied", "decided_at": at + timedelta(minutes=2)}
+    events, truncated = _activity([], [step], [], [approval, refused], [])
     decided = [e for e in events if e["kind"] == "approval_decided"]
-    assert [e["state"] for e in decided] == ["approved"] and truncated is False
+    assert [e["state"] for e in decided] == ["approved", "rejected"] and truncated is False

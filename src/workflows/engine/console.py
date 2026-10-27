@@ -141,7 +141,7 @@ def _activity(
         if approval["state"] == "escalated":
             add(approval["decided_at"], "approval_escalated", approval["run_id"], approval["step_run_id"])
         else:
-            verdict = "rejected" if approval["state"] == "rejected" else "approved"
+            verdict = "rejected" if approval["state"] in ("denied", "rejected") else "approved"
             add(approval["decided_at"], "approval_decided", approval["run_id"], approval["step_run_id"], state=verdict)
     for task in tasks:
         add(task["created_at"], "task_opened", task["run_id"], task["step_run_id"])

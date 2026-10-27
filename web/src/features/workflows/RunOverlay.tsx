@@ -29,7 +29,6 @@ const FlowDiagram = lazy(() =>
 )
 
 const POLL_MS = 4000
-const CANDIDATES = 5
 
 export function overlayStatuses(
   model: DiagramModel,
@@ -102,12 +101,12 @@ export function RunOverlayDiagram({
   const selectId = useId()
   const now = useNow()
   const [chosen, setChosen] = useState<string | null>(null)
-  const [candidate, setCandidate] = useState(0)
+  const [forbidden, setForbidden] = useState<ReadonlySet<string>>(() => new Set())
   const [opened, setOpened] = useState<string | null>(null)
   const runs = useRuns(client, id, show.can_manage === true)
   const loaded = runs.data?.rows
   const rows = useMemo(() => (runs.isError ? [] : (loaded ?? [])), [runs.isError, loaded])
-  const runId = chosen ?? rows[candidate]?.id ?? null
+  const runId = chosen ?? rows.find((row) => !forbidden.has(row.id))?.id ?? null
   const detail = useQuery({
     queryKey: runId ? RUN_KEY(id, runId) : ['workflows', id, 'run', 'none'],
     queryFn: () => client.run(runId as string),
@@ -120,15 +119,9 @@ export function RunOverlayDiagram({
     },
   })
   useEffect(() => {
-    if (
-      chosen === null &&
-      detail.isError &&
-      isForbidden(detail.error) &&
-      candidate < CANDIDATES - 1 &&
-      rows[candidate + 1]
-    )
-      setCandidate(candidate + 1)
-  }, [chosen, detail.isError, detail.error, candidate, rows])
+    if (chosen === null && runId !== null && detail.isError && isForbidden(detail.error))
+      setForbidden((seen) => (seen.has(runId) ? seen : new Set(seen).add(runId)))
+  }, [chosen, runId, detail.isError, detail.error])
   const pinned =
     !detail.isError && detail.data && !detail.data.reduced ? detail.data.console : undefined
   const definition = pinned?.definition as Definition | null | undefined
