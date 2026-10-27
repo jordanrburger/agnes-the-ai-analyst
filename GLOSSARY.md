@@ -1344,7 +1344,7 @@ The state of an outside action whose result Agnes cannot tell: the request may o
 _Avoid_: Timeout, failed (these state something known)
 
 **Designer Agent**:
-The agent that writes a Workflow from a conversation, a template or another process description, for a person to review. It never activates what it writes. _(not built yet)_
+The agent that writes a Workflow from a conversation, a template or another process description, for a person to review. It never activates what it writes.
 _Avoid_: Builder agent, workflow generator
 
 ## Usage

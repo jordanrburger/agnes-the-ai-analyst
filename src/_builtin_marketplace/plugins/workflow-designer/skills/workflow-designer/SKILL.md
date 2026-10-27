@@ -81,6 +81,8 @@ A complete worked example, with placeholders for the bindings, is in
 `examples/linear-watch.yaml` in this skill folder: a Linear project watched
 every 3 hours, duplicates dropped before the agent judges, one Slack message
 per real problem. Start from it when the process is a watch of that shape.
+`by` dedupes each item of the list it is given; it keys on the whole item, so
+it drops comments that are unchanged and treats an edited comment as new.
 
 ## Validate until clean
 
@@ -112,18 +114,18 @@ as an Artifact and returns `artifact_id` and `version_number`. To change a saved
 one use `workflow_update` with the `base_version` you read from `workflow_show`;
 a `409` means someone saved a newer version, so read it and merge.
 
-Saving never runs anything. You do not activate a workflow and you cannot: turning
-a version on is the owner's own decision in the Agnes web UI, where they confirm
-what it may do. Say this plainly when you hand it over.
+Saving never runs anything. You do not activate a workflow and you do not call
+the activation endpoint: turning a version on (`agnes workflow activate`, or the
+web UI) is the owner's own decision, made after the readiness check, where they
+confirm what it may do. Say this plainly when you hand it over.
 
 ## What readiness means
 
 Before a workflow can run, the owner must have the access it needs: the agents
 exist and are active, the connections (Linear, Slack) belong to the owner, and
 the actions it uses still match their reviewed contracts. `workflow_show` reports
-a saved version whose contract has since changed or disappeared as drift. In this
-release the check you can run is validation; activation and the full readiness
-check come with later releases. Tell the user what they will need to have in place
+a saved version whose contract has since changed or disappeared as drift. The
+readiness check is part of activation, which only the owner starts. Tell the user what they will need to have in place
 (the named agent, access to the project, a Slack connection) from the bindings you
 wrote.
 

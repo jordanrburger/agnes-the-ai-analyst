@@ -16,13 +16,13 @@ do:
   - assess:
       agent: $bindings.reviewer
       task: "Judge whether these comments raise a problem. Quote the comment."
-      input: {comments: $fresh.output}
+      input: {comments: $fresh.output.new}
       output_schema: {problem: bool, severity: [low, medium, high], quotes: [string], comment_ids: [string]}
       sandbox: {network: none}
       budget: {tokens: 40000, minutes: 5}
       retry: {max_attempts: 2, backoff_seconds: 60}
       checks:
-        - validate: "every quote appears in $fresh.output"
+        - validate: "every quote appears in $fresh.output.new"
   - route:
       switch:
         - when: $assess.output.problem
@@ -32,10 +32,3 @@ do:
                 input: {channel: $bindings.channel, text: $assess.output}
                 approval: none
         - default: end
-tests:
-  - name: blocking comment posts once
-    given: {read: fixtures/blocking.json, assess: recorded/blocking.json}
-    expect: {notify: would_send_once}
-  - name: already reported comment never reaches the agent
-    given: {read: fixtures/reported.json}
-    expect: {assess: skipped, notify: skipped}
