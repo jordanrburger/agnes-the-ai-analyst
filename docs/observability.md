@@ -1322,7 +1322,9 @@ zero-length span at its finish time):
   `failed` and `rejected`, with no description.
 - `duration_ms` is elapsed wall time, so a wait for an approval or a person
   counts. A nested workflow's run is its own span; `.parent_run_id` and
-  `.root_run_id` join them.
+  `.root_run_id` join them. A step that only holds other steps (`do`,
+  `fork`, `switch`, a nested workflow) records no start of its own, so its
+  span is zero-length at its finish; the steps inside it carry the timing.
 - A step that ran an agent carries a link (not a parent) to the agent
   session's first model-call span, read from `llm_calls`, not to the turn
   span (the turn's ids are not stored); without a recorded span there is no

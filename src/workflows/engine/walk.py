@@ -344,7 +344,6 @@ class Walk:
         return S.DONE
 
     def do_nested(self, name: str, body: dict[str, Any], sr: dict[str, Any], scope: Scope) -> Status:
-        self.enter(sr)
         return self.co.nested_step(self, name, body, sr, scope)
 
     def do_executor(
@@ -1023,13 +1022,8 @@ class Walk:
             output,
         )
 
-    def enter(self, sr: dict[str, Any]) -> None:
-        if sr["started_at"] is None and sr["finished_at"] is None:
-            self.repo.enter_step(self.root_id, sr["id"], fence=self.co.fence)
-
     def control_do(self, name: str, body: dict[str, Any], ctx: Ctx, scope: Scope) -> Status:
         sr = self.ensure(name, ctx)
-        self.enter(sr)
         result = self.steps(body["do"], ctx, scope)
         return self.close_control(name, sr, result, scope, {})
 
@@ -1076,7 +1070,6 @@ class Walk:
 
     def control_fork(self, name: str, body: dict[str, Any], ctx: Ctx, scope: Scope) -> Status:
         sr = self.ensure(name, ctx)
-        self.enter(sr)
         aggregate = S.DONE
         ended = False
         for branch_name, branch in body["fork"].items():
