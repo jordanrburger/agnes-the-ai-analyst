@@ -20,7 +20,7 @@ from src.workflows.engine.executors import (
     StepWaiting,
     registry,
 )
-from src.workflows.errors import InvalidAnswer
+from src.workflows.errors import InvalidAnswer, NotEligible
 from src.workflows.shorthand import ShorthandError, compile_shorthand
 
 logger = logging.getLogger(__name__)
@@ -140,7 +140,10 @@ class HumanStepExecutor:
         if state == "answered":
             return StepDone(output=dict(task["answer"]))
         if state == "open" and task["expires_at"] <= _now():
-            repo.expire_one(task["id"], _now())
+            if not repo.expire_one(task["id"], _now()):
+                current = repo.get(task["id"])
+                if current is not None and current["state"] != "open":
+                    return self._outcome(repo, current, ctx)
             state = "expired"
         if state == "open":
             notify_assignee(ctx, task)
@@ -163,7 +166,7 @@ def notify_assignee(ctx: StepContext, task: Mapping[str, Any]) -> None:
             kind=TASK_KIND,
             title=f"A workflow step waits for your answer{label}",
             body=f"Step {task['step_name']}",
-            url=f"/workflows/{ctx.artifact_id}?tab=approvals",
+            url=f"/workflow-tasks/{task['id']}",
             event_key=f"workflow-task:{task['id']}:open",
             target_type=TASK_TARGET,
             target_id=str(task["id"]),
@@ -178,10 +181,12 @@ def install_human_executor() -> None:
         current.register_step("human", HumanStepExecutor())
 
 
-def item_view(row: Mapping[str, Any]) -> dict[str, Any]:
+def item_view(row: Mapping[str, Any], workflow_title: str | None = None) -> dict[str, Any]:
     return {
         "id": row["id"],
         "artifact_id": row.get("artifact_id"),
+        "workflow_title": workflow_title,
+        "state": row["state"],
         "run_id": row["run_id"],
         "step": row["step_name"],
         "task": row["task"],
@@ -197,6 +202,18 @@ def list_pending(user_id: str, limit: int = 100, artifact_id: str | None = None)
 
     rows = workflow_human_tasks_repo().pending_for_user(user_id, _now(), limit, artifact_id)
     return [item_view(r) for r in rows]
+
+
+def view_task(task_id: str, user_id: str) -> dict[str, Any]:
+    from src.repositories import artifacts_repo, workflow_human_tasks_repo
+
+    repo = workflow_human_tasks_repo()
+    row = repo.get(task_id)
+    if row is None or row["assignee_user_id"] != user_id:
+        raise NotEligible("no such task")
+    context = repo.context_for(task_id) or {}
+    artifact = artifacts_repo().get(context["artifact_id"]) if context.get("artifact_id") else None
+    return item_view({**row, **context}, (artifact or {}).get("title"))
 
 
 def answer_problems(task: Mapping[str, Any], answer: Any) -> list[str]:

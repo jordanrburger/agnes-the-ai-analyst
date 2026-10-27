@@ -36,10 +36,10 @@ describe('Workflow tasks', () => {
   it('builds an answer from the declared fields and refuses a missing required one', () => {
     const fields = taskFields(SCHEMA)
     expect(buildAnswer(fields, { verdict: '', note: '', count: '' })).toEqual({
-      problem: 'verdict needs an answer.',
+      problem: 'Verdict needs an answer.',
     })
     expect(buildAnswer(fields, { verdict: 'yes', note: '', count: '2.5' })).toEqual({
-      problem: 'count must be a whole number.',
+      problem: 'Count must be a whole number.',
     })
     expect(buildAnswer(fields, { verdict: 'yes', note: '', count: '3' })).toEqual({
       answer: { verdict: 'yes', count: 3 },
@@ -64,7 +64,7 @@ describe('Workflow tasks', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send answer' }))
     expect(await screen.findByText('The answer was not sent')).toBeInTheDocument()
     expect(requestsTo('POST', '/api/workflow-tasks/wht-1/answer')).toHaveLength(0)
-    fireEvent.change(screen.getByLabelText('answer'), { target: { value: 'Yes, it agrees' } })
+    fireEvent.change(screen.getByLabelText('Answer'), { target: { value: 'Yes, it agrees' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send answer' }))
     await waitFor(() =>
       expect(requestsTo('POST', '/api/workflow-tasks/wht-1/answer')).toHaveLength(1),

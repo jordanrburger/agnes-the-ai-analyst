@@ -1,6 +1,6 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
-import { APPROVALS_CAP, RUNS_PAGE } from './keys'
+import { APPROVALS_CAP, RUNS_PAGE, TASKS_CAP } from './keys'
 import type {
   WorkflowActivation,
   WorkflowConsent,
@@ -187,10 +187,12 @@ export function workflowsApi(api: ApiClient) {
       (
         await unwrap(
           api.GET('/api/workflow-tasks', {
-            params: { query: { limit: APPROVALS_CAP, artifact_id: id } },
+            params: { query: { limit: TASKS_CAP, artifact_id: id } },
           }),
         )
       ).data,
+    task: (taskId: string): Promise<WorkflowTask> =>
+      unwrap(api.GET('/api/workflow-tasks/{task_id}', { params: { path: { task_id: taskId } } })),
     answerTask: (taskId: string, answer: Record<string, unknown>): Promise<WorkflowTaskAnswered> =>
       unwrap(
         api.POST('/api/workflow-tasks/{task_id}/answer', {

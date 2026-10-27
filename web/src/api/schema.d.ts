@@ -31795,6 +31795,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflow-tasks/{task_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show Task
+         * @description One workflow task, for the person it was given to. It needs no access to the workflow itself.
+         */
+        get: operations["show_task_api_workflow_tasks__task_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflow-tasks/{task_id}/answer": {
         parameters: {
             query?: never;
@@ -69497,6 +69517,8 @@ export interface components {
             id: string;
             /** Run Id */
             run_id: string;
+            /** State */
+            state: string;
             /** Step */
             step: string;
             /**
@@ -69506,6 +69528,8 @@ export interface components {
             task: string;
             /** Test Run */
             test_run: boolean;
+            /** Workflow Title */
+            workflow_title?: string | null;
         };
         /** WorkflowTaskList */
         WorkflowTaskList: {
@@ -137321,6 +137345,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkflowTaskList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    show_task_api_workflow_tasks__task_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowTaskItem"];
                 };
             };
             /** @description Not authenticated */

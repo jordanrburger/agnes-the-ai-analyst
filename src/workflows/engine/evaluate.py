@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -66,6 +67,20 @@ def stringify(value: Any) -> str:
     if isinstance(value, str):
         return value
     return json.dumps(value, sort_keys=True, ensure_ascii=False, default=str)
+
+
+def resolve_template(text: str, scope: Scope) -> tuple[str, list[str]]:
+    values: list[str] = []
+
+    def place(match: re.Match[str]) -> str:
+        reference = parse_reference(match.group(0))
+        found = stringify(scope.lookup(reference))
+        if reference.root == "bindings":
+            return found
+        values.append(found)
+        return f"[value {len(values)}]"
+
+    return REFERENCE_PATTERN.sub(place, text), values
 
 
 def resolve(value: Any, scope: Scope) -> Any:

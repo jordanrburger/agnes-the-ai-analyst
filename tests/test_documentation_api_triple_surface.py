@@ -1381,6 +1381,10 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/workflow-tasks/{task_id}": (
+        "the page a person opens from their Inbox to answer one task; it shows only what `agnes workflow tasks` "
+        "and `workflow_tasks` already list for that person, so there is no separate CLI command or MCP tool"
+    ),
     "/api/workflow-tasks/{task_id}/answer": (
         "answering a workflow task is done only by the named person in an interactive web session; a token, "
         "an agent or a command line is refused by design, so there is no CLI command or MCP tool "

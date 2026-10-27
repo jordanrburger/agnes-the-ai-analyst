@@ -104162,6 +104162,10 @@
             "title": "Run Id",
             "type": "string"
           },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
           "step": {
             "title": "Step",
             "type": "string"
@@ -104174,12 +104178,24 @@
           "test_run": {
             "title": "Test Run",
             "type": "boolean"
+          },
+          "workflow_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Title"
           }
         },
         "required": [
           "id",
           "run_id",
           "step",
+          "state",
           "task",
           "answer_schema",
           "test_run",
@@ -205117,6 +205133,71 @@
           }
         },
         "summary": "List My Tasks",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflow-tasks/{task_id}": {
+      "get": {
+        "description": "One workflow task, for the person it was given to. It needs no access to the workflow itself.",
+        "operationId": "show_task_api_workflow_tasks__task_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowTaskItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Show Task",
         "tags": [
           "workflows"
         ]

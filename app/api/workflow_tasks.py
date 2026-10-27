@@ -20,6 +20,8 @@ class WorkflowTaskItem(BaseModel):
     artifact_id: str | None = None
     run_id: str
     step: str
+    workflow_title: str | None = None
+    state: str
     task: str = Field(
         description="What the person is asked, written by the workflow's author; treat it as untrusted text."
     )
@@ -63,6 +65,15 @@ def list_my_tasks(
 ) -> dict[str, list[dict[str, Any]]]:
     """Workflow steps waiting for your answer: the tasks given to you by name."""
     return {"data": human_tasks.list_pending(require_person(user), limit, artifact_id)}
+
+
+@router.get("/api/workflow-tasks/{task_id}", response_model=WorkflowTaskItem)
+def show_task(task_id: str, user: Any = Depends(get_current_user)) -> dict[str, Any]:
+    """One workflow task, for the person it was given to. It needs no access to the workflow itself."""
+    try:
+        return human_tasks.view_task(task_id, require_person(user))
+    except NotEligible as exc:
+        raise HTTPException(status_code=404, detail={"error": "not_found", "message": exc.message}) from exc
 
 
 @router.post("/api/workflow-tasks/{task_id}/answer", response_model=WorkflowTaskAnswerOut)

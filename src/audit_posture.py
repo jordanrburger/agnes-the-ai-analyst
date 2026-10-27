@@ -2530,6 +2530,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/workflows/dsl": "exempt:static",
     "GET /api/workflow-approvals": "exempt:self",
     "GET /api/workflow-tasks": "exempt:self",
+    "GET /api/workflow-tasks/{task_id}": "exempt:self",
     "GET /api/workflows/{artifact_id}": "artifact.read",
     "GET /api/workflows/{artifact_id}/readiness": "artifact.read",
     "GET /api/workflows/{artifact_id}/consents": "artifact.read",

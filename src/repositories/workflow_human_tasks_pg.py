@@ -226,6 +226,18 @@ class WorkflowHumanTasksPgRepository:
                 .first()
             )
 
+    def answerers(self, root_run_id: str, step_names: list[str]) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT answered_by_user_id FROM workflow_human_tasks WHERE root_run_id = :root "
+                    "AND state = 'answered' AND answered_by_user_id IS NOT NULL "
+                    "AND step_name = ANY(CAST(:names AS VARCHAR[]))"
+                ),
+                {"root": root_run_id, "names": list(step_names)},
+            ).scalars()
+            return [str(r) for r in rows]
+
     def closed_with_open_notice(self, limit: int = 200) -> dict[str, list[str]]:
         with self._engine.connect() as conn:
             rows = conn.execute(

@@ -2,6 +2,8 @@ export type TaskFieldKind = 'text' | 'choice' | 'number' | 'integer' | 'boolean'
 
 export interface TaskField {
   name: string
+  label: string
+  hint: string | undefined
   kind: TaskFieldKind
   required: boolean
   choices: string[]
@@ -10,10 +12,20 @@ export interface TaskField {
 export type TaskValue = string | boolean
 
 type JsonSchema = {
+  title?: string
+  description?: string
   type?: string
   enum?: unknown[]
   properties?: Record<string, JsonSchema>
   required?: string[]
+}
+
+export function humanise(name: string): string {
+  const words = name
+    .replace(/[_-]+/g, ' ')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .trim()
+  return words ? words.charAt(0).toUpperCase() + words.slice(1).toLowerCase() : name
 }
 
 export function taskFields(schema: Record<string, unknown>): TaskField[] {
@@ -27,7 +39,17 @@ export function taskFields(schema: Record<string, unknown>): TaskField[] {
     else if (field.type === 'number') kind = 'number'
     else if (field.type === 'integer') kind = 'integer'
     else if (field.type === 'boolean') kind = 'boolean'
-    return { name, kind, required: required.has(name), choices }
+    const hint =
+      field.description ??
+      (kind === 'json' ? 'Enter this as JSON, for example {"a": 1} or ["x", "y"].' : undefined)
+    return {
+      name,
+      label: field.title ?? humanise(name),
+      hint,
+      kind,
+      required: required.has(name),
+      choices,
+    }
   })
 }
 
@@ -47,7 +69,7 @@ export function buildAnswer(fields: TaskField[], values: Record<string, TaskValu
     }
     const text = typeof raw === 'string' ? raw.trim() : ''
     if (text === '') {
-      if (field.required) return { problem: `${field.name} needs an answer.` }
+      if (field.required) return { problem: `${field.label} needs an answer.` }
       continue
     }
     if (field.kind === 'text' || field.kind === 'choice') {
@@ -56,7 +78,7 @@ export function buildAnswer(fields: TaskField[], values: Record<string, TaskValu
       const parsed = Number(text)
       if (!Number.isFinite(parsed) || (field.kind === 'integer' && !Number.isInteger(parsed))) {
         return {
-          problem: `${field.name} must be ${field.kind === 'integer' ? 'a whole number' : 'a number'}.`,
+          problem: `${field.label} must be ${field.kind === 'integer' ? 'a whole number' : 'a number'}.`,
         }
       }
       answer[field.name] = parsed
@@ -64,7 +86,7 @@ export function buildAnswer(fields: TaskField[], values: Record<string, TaskValu
       try {
         answer[field.name] = JSON.parse(text)
       } catch {
-        return { problem: `${field.name} must be valid JSON.` }
+        return { problem: `Enter ${field.label} as JSON. ${field.hint ?? ''}`.trim() }
       }
     }
   }
