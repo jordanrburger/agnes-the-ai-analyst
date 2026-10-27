@@ -150,6 +150,10 @@ MEMORY_SCOPES = ("personal", "organization")
 MAX_MEMORY_REASON_CHARS = 200
 ORGANIZATION_SCOPE = "organization"
 QUEUED_FOR_REVIEW = "queued_for_review"
+ORGANIZATION_CORRECTION_HINT = (
+    "A fact for everyone never replaces a note. To correct an organization Memory Item, suggest the corrected "
+    "fact for everyone again without replaces, in the user's own words; reviewers weigh it against the item."
+)
 
 
 def enqueue_direct_improvement() -> bool:
@@ -346,8 +350,10 @@ def write_memory(
                 "organization_scope_unavailable",
                 hint="suggesting a fact for everyone is not turned on on this instance",
             )
-        if origin not in (None, "stated") or (replaces or "").strip():
+        if origin not in (None, "stated"):
             raise refuse(400, "invalid_organization_note")
+        if (replaces or "").strip():
+            raise refuse(400, "invalid_organization_note", hint=ORGANIZATION_CORRECTION_HINT)
         if not confirm_line:
             return _capture_unconfirmed(
                 user_id=user_id, agent=agent, session_id=audit_session_id, content=content, cfg=cfg, refuse=refuse
