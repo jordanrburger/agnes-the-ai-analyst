@@ -77,10 +77,12 @@ export const BootstrapSchema = z.object({
       curator: z.boolean(),
       metric_owner: z.boolean(),
       topic_findings: z.boolean().optional(),
+      five_tabs: z.boolean().optional(),
       review_status: z.boolean().optional(),
     })
     .optional(),
   agent_conversations: z.boolean().optional(),
+  framed: z.boolean().optional(),
   standing_instructions: z.boolean().optional(),
   news: z.boolean().optional(),
   graph: z.boolean().optional(),

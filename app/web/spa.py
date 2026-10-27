@@ -1588,7 +1588,15 @@ def build_bootstrap(
         bootstrap["memory_review"] = _memory_review_roles(user)
     if route.guard == "password_change" and uid is not None:
         bootstrap["password"] = {"has_password": has_password(str(uid))}
+    if request is not None and _framed(request):
+        bootstrap["framed"] = True
     return bootstrap
+
+
+def _framed(request: Request) -> bool:
+    from app.middleware.frame_embedding import embedded_page
+
+    return embedded_page(request.scope) is not None
 
 
 def _home_features() -> dict[str, bool]:
@@ -1606,6 +1614,8 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, bool]:
     from src.corporate_memory.curation import memory_reviewer_visible, metric_owner_scope
 
     roles = {"curator": memory_reviewer_visible(user), "metric_owner": bool(metric_owner_scope(user))}
+    if switch_value("improvement_five_tabs"):
+        roles["five_tabs"] = True
     if switch_value("review_status_column"):
         roles["review_status"] = True
     return {**roles, "topic_findings": True} if _topic_findings_available() else roles

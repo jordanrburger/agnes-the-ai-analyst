@@ -6,7 +6,20 @@ import {
   linkable,
   previewErrorMessage,
 } from './dataApp'
-import type { MessagePart } from './model'
+import type { MessagePart, ToolPart } from './model'
+
+export const hasDataAppNote = (
+  part: MessagePart,
+  paneErrored: ReadonlySet<string>,
+): part is ToolPart => {
+  if (part.type !== 'tool' || !isPreviewTool(part.tool) || part.state === 'input-available') {
+    return false
+  }
+  if (part.result === undefined) return false
+  const directive = directiveOf(part.result)
+  if (directive?.render === 'data_app_credentials') return true
+  return !directive && (isCredentialsTool(part.tool) || !paneErrored.has(part.tool_use_id))
+}
 
 export const DataAppNotes = ({
   parts,
@@ -17,11 +30,8 @@ export const DataAppNotes = ({
 }) => {
   const origin = window.location.origin
   const notes = parts.flatMap((part) => {
-    if (part.type !== 'tool' || !isPreviewTool(part.tool) || part.state === 'input-available') {
-      return []
-    }
+    if (!hasDataAppNote(part, paneErrored)) return []
     const result = part.result
-    if (result === undefined) return []
     const directive = directiveOf(result)
     if (directive?.render === 'data_app_credentials') {
       const href = linkable(directive.url, origin)
@@ -47,7 +57,6 @@ export const DataAppNotes = ({
         </div>,
       ]
     }
-    if (directive || (!isCredentialsTool(part.tool) && paneErrored.has(part.tool_use_id))) return []
     return [
       <p key={part.tool_use_id} role="alert" className="tw:m-0 tw:text-sm tw:text-destructive">
         {previewErrorMessage(result)}

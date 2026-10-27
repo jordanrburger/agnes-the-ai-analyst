@@ -1,4 +1,4 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, redirect } from '@tanstack/react-router'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
 import { IndexPage, SectionTabs, ViewTabs } from '../../../patterns'
@@ -10,7 +10,9 @@ import {
   type ConflictView,
 } from '../../../features/improvement/conflict-columns'
 import {
+  CONFLICT_FILTER,
   CONFLICTS_PATH,
+  fiveTabsOn,
   improvementTabs,
   REVIEW_GUIDE_MENU,
   proposalPath,
@@ -38,6 +40,18 @@ function viewSearch(raw: Record<string, unknown>): { view?: ConflictView } {
 
 export const Route = createFileRoute('/admin/improvement/conflicts')({
   validateSearch,
+  beforeLoad: ({ context, search }) => {
+    if (!fiveTabsOn(context.bootstrap)) return
+    throw redirect({
+      to: '/admin/improvement',
+      search: {
+        ...(search.view === 'settled' ? { view: 'applied' as const } : {}),
+        ...(search.q ? { q: search.q } : {}),
+        f: { ...search.f, ...CONFLICT_FILTER },
+      },
+      replace: true,
+    })
+  },
   component: ConflictsRoute,
 })
 

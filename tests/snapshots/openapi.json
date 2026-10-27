@@ -26601,6 +26601,31 @@
         "title": "ConfirmScopeBody",
         "type": "object"
       },
+      "ConflictItemOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "ConflictItemOut",
+        "type": "object"
+      },
       "ConnectionAccessStatus": {
         "properties": {
           "connection_id": {
@@ -58147,6 +58172,14 @@
             "title": "Conflict Item Ids",
             "type": "array"
           },
+          "conflict_items": {
+            "description": "For a `resolve_conflict` proposal, the items involved: its target first, then the items it retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other action, and while the `improvement_five_tabs` switch is off.",
+            "items": {
+              "$ref": "#/components/schemas/ConflictItemOut"
+            },
+            "title": "Conflict Items",
+            "type": "array"
+          },
           "created_at": {
             "anyOf": [
               {
@@ -58552,6 +58585,14 @@
               "type": "string"
             },
             "title": "Conflict Item Ids",
+            "type": "array"
+          },
+          "conflict_items": {
+            "description": "For a `resolve_conflict` proposal, the items involved: its target first, then the items it retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other action, and while the `improvement_five_tabs` switch is off.",
+            "items": {
+              "$ref": "#/components/schemas/ConflictItemOut"
+            },
+            "title": "Conflict Items",
             "type": "array"
           },
           "created_at": {
