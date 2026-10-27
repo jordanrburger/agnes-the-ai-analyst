@@ -13,6 +13,7 @@ from app.api.health_probes import drain_budget_s
 from app.worker.kinds_client_session_projection import enqueue_projections
 from src.repositories import otlp_inbox_repo, use_pg
 from src.session_telemetry import inbox
+from src.session_telemetry.ledger import record_outcome
 from src.session_telemetry.otlp import UndecodableBatch
 
 logger = logging.getLogger(__name__)
@@ -61,6 +62,7 @@ def _drain_row(repo: Any, row: Any) -> None:
     version = app_version()
     if row.attempts > MAX_ATTEMPTS:
         repo.fail(row, reason="abandoned", error="claimed repeatedly without being finished", version=version)
+        record_outcome(row.signal, "failed")
         return
     if not repo.renew(row, LEASE_SECONDS):
         return
@@ -73,10 +75,12 @@ def _drain_row(repo: Any, row: Any) -> None:
     except inbox.UnknownOwner:
         logger.warning("otlp inbox: row %s belongs to an account that no longer exists; dropped", row.id)
         repo.discard(row)
+        record_outcome(row.signal, "failed")
         return
     except UndecodableBatch as exc:
         logger.warning("otlp inbox: row %s cannot be decoded (%s); kept as failed", row.id, exc)
         repo.fail(row, reason="undecodable", error=str(exc), version=version)
+        record_outcome(row.signal, "undecodable")
         return
     except Exception as exc:  # noqa: BLE001
         transient = inbox.is_transient(exc)
@@ -84,10 +88,12 @@ def _drain_row(repo: Any, row: Any) -> None:
         if row.attempts >= MAX_ATTEMPTS:
             logger.warning("otlp inbox: row %s failed after %d attempts: %s", row.id, row.attempts, message)
             repo.fail(row, reason="unavailable" if transient else "error", error=message, version=version)
+            record_outcome(row.signal, "failed")
         else:
             logger.warning("otlp inbox: row %s attempt %d failed, retrying: %s", row.id, row.attempts, message)
             repo.release(row, error=message, retry_in_seconds=backoff_seconds(row.attempts))
         return
+    record_outcome(row.signal, "processed")
     if result.conflicts:
         logger.warning(
             "otlp inbox: token %s sent %d session(s) owned by another account; their events were skipped",
