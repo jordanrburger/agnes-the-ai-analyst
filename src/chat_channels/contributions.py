@@ -71,6 +71,7 @@ REASON_PERSONAL = "item_became_personal"
 REASON_KIND_CHANNEL = "kind_not_allowed"
 REASON_KIND_INSTANCE = "kind_not_allowed_by_instance"
 REASON_BLOCKED = "blocked_by_policy"
+REASON_SECRET = "contains_secret"
 
 _READ_NAME = re.compile(
     r"(^|_)(get|list|search|read|query|fetch|describe|find|lookup|show|view|count|retrieve|browse|summarize|"
@@ -79,7 +80,10 @@ _READ_NAME = re.compile(
 _WRITE_NAME = re.compile(
     r"(^|_)(create|update|delete|remove|send|post|write|set|add|edit|move|archive|trash|upload|merge|close|"
     r"assign|approve|reject|cancel|run|execute|trigger|deploy|publish|invite|share|label|mark|reply|forward|"
-    r"respond|schedule|save|patch|put|insert|drop|purge|restore|transfer|enqueue)(_|$)"
+    r"respond|schedule|save|patch|put|insert|drop|purge|restore|transfer|enqueue|toggle|reset|submit|grant|"
+    r"revoke|enable|disable|sync|refresh|resolve|complete|replace|import|clear|kill|stop|start|pause|resume|"
+    r"book|order|buy|pay|charge|refund|call|dial|notify|subscribe|unsubscribe|accept|decline|join|leave|"
+    r"block|unblock|ban|follow|unfollow|like|react|pin|unpin|star|rename|copy|duplicate|fork|commit|push)(_|$)"
 )
 
 
@@ -227,13 +231,20 @@ def _entity_visible(entity: dict, user: dict) -> bool:
         return True
     if entity.get("visibility_status") == "approved":
         return True
-    from app.api.store import _is_granted, granted_entity_readable
+    from app.api.store import granted_entity_readable
+    from app.auth.access import _user_group_ids
+    from src.repositories import resource_grants_repo
 
+    entity_id = str(entity.get("id") or "")
     try:
-        return _is_granted(str(entity.get("id") or ""), user, None) and granted_entity_readable(entity)
+        grants = resource_grants_repo().list_for_groups(
+            sorted(_user_group_ids(str(user.get("id") or ""))), resource_type=ResourceType.STORE_ENTITY.value
+        )
     except Exception:
-        logger.warning("contributed skill %s: visibility unreadable", entity.get("id"), exc_info=True)
+        logger.warning("contributed skill %s: visibility unreadable", entity_id, exc_info=True)
         return False
+    granted = any(str(g.get("resource_id")) == entity_id for g in grants)
+    return granted and granted_entity_readable(entity)
 
 
 def _upload_path(row: dict, email: str) -> Path | None:
@@ -393,7 +404,12 @@ def kind_allowed(kind: str, policy: dict) -> str | None:
 
 
 def resolve_one(
-    contribution: dict, *, policy: dict, blocks: frozenset[tuple[str, str]], member_ids: frozenset[str]
+    contribution: dict,
+    *,
+    policy: dict,
+    blocks: frozenset[tuple[str, str]],
+    member_ids: frozenset[str],
+    joined_at: dict[str, Any] | None = None,
 ) -> Resolved:
     from src.chat_channels.config import shared_context_enabled
     from src.chat_channels.rules import _chat_allowed, user_is_active
@@ -415,6 +431,9 @@ def resolve_one(
         return ended(REASON_MODE_OFF)
     if uid not in member_ids:
         return ended(REASON_LEFT)
+    joined = (joined_at or {}).get(uid)
+    if joined is not None and contribution.get("created_at") is not None and contribution["created_at"] < joined:
+        return ended(REASON_LEFT)
     if person is None or not user_is_active(uid):
         return ended(REASON_INACTIVE)
     if not _chat_allowed(uid):
@@ -429,6 +448,16 @@ def resolve_one(
     except Exception:
         logger.warning("contribution %s could not be checked", contribution["id"], exc_info=True)
         reason, asset = REASON_MISSING, {}
+    if reason is None and (asset.get("tables") or asset.get("collections")):
+        blocked_tables = frozenset(ref for kind, ref in blocks if kind == KIND_TABLE)
+        blocked_collections = frozenset(ref for kind, ref in blocks if kind == KIND_COLLECTION)
+        asset = {
+            **asset,
+            "tables": frozenset(asset.get("tables") or frozenset()) - blocked_tables,
+            "collections": frozenset(asset.get("collections") or frozenset()) - blocked_collections,
+        }
+        if not asset["tables"] and not asset["collections"]:
+            reason = REASON_BLOCKED
     return Resolved(
         contribution=contribution,
         reason=reason,
@@ -447,9 +476,11 @@ def effective_context(channel: dict, *, include_ended: bool = False) -> ChannelC
     repo = _repo()
     policy = repo.get_policy(channel["id"])
     blocks = frozenset((b["kind"], b["ref_id"]) for b in repo.list_blocks(channel["id"]))
-    member_ids = frozenset(m["user_id"] for m in chat_channel_repo().list_members(channel["id"]))
+    members = chat_channel_repo().list_members(channel["id"])
+    member_ids = frozenset(m["user_id"] for m in members)
+    joined_at = {m["user_id"]: m.get("joined_at") for m in members}
     items = [
-        resolve_one(c, policy=policy, blocks=blocks, member_ids=member_ids)
+        resolve_one(c, policy=policy, blocks=blocks, member_ids=member_ids, joined_at=joined_at)
         for c in repo.list_for_channel(channel["id"], include_ended=include_ended)
     ]
     return ChannelContext(channel=channel, policy=policy, blocks=blocks, member_ids=member_ids, items=items)
@@ -628,6 +659,13 @@ def _skill_texts(entity: dict, *, limit: int) -> list[tuple[str, str]]:
     return out
 
 
+def _refuse_secret_at_use(text: str) -> None:
+    from src.store_guardrails.static_scan import secret_findings
+
+    if secret_findings(text):
+        raise ContributionError(409, "contribution_unusable", reason=REASON_SECRET)
+
+
 def provenance_line(r: Resolved) -> str:
     return f"Contributed by {r.contributor_name} ({KIND_WORDS.get(r.kind, r.kind)} «{r.contribution['title']}»)"
 
@@ -639,11 +677,14 @@ def read_content(r: Resolved) -> str:
         return f"{head}\n\n{r.contribution.get('body') or ''}"
     if kind == KIND_NOTE:
         note = r.asset["note"]
-        return f"{head}\n\n# {note.get('title') or ''}\n\n{note.get('statement') or ''}"
+        text = f"# {note.get('title') or ''}\n\n{note.get('statement') or ''}"
+        _refuse_secret_at_use(text)
+        return f"{head}\n\n{text}"
     if kind == KIND_FILE:
         text = _read_file(r.asset["path"], limit=READ_MAX_CHARS)
         if text is None:
             raise ContributionError(409, "contribution_unusable", reason=REASON_MISSING)
+        _refuse_secret_at_use(text)
         return f"{head}\n\n{text}"
     if kind in (KIND_SKILL, KIND_PLUGIN):
         parts = _skill_texts(r.asset["entity"], limit=READ_MAX_CHARS)
@@ -737,6 +778,7 @@ async def call_contributed_tool(r: Resolved, tool_name: str, arguments: dict, *,
 
     from app.api.mcp_policy import (
         CallerAuthority,
+        enforce_agent_tool_arguments,
         enforce_passthrough_access,
         enforce_per_user_credential,
         enforce_personal_sign_in,
@@ -765,6 +807,7 @@ async def call_contributed_tool(r: Resolved, tool_name: str, arguments: dict, *,
         if sign_in_user != contributor_id:
             raise ContributionError(403, "contribution_unusable", reason=REASON_SIGNED_OUT)
         await asyncio.to_thread(enforce_per_user_credential, source, contributor_id, None)
+        enforce_agent_tool_arguments(tool, authority, arguments)
     except ContributionError:
         raise
     except Exception as exc:

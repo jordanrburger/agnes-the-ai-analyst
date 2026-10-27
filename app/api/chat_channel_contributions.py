@@ -305,8 +305,14 @@ def _resolved(channel: dict, row: dict) -> cc.Resolved:
 
     repo = chat_channel_contributions_repo()
     blocks = frozenset((b["kind"], b["ref_id"]) for b in repo.list_blocks(channel["id"]))
-    member_ids = frozenset(m["user_id"] for m in chat_channel_repo().list_members(channel["id"]))
-    return cc.resolve_one(row, policy=repo.get_policy(channel["id"]), blocks=blocks, member_ids=member_ids)
+    members = chat_channel_repo().list_members(channel["id"])
+    return cc.resolve_one(
+        row,
+        policy=repo.get_policy(channel["id"]),
+        blocks=blocks,
+        member_ids=frozenset(m["user_id"] for m in members),
+        joined_at={m["user_id"]: m.get("joined_at") for m in members},
+    )
 
 
 @router.get("/chat-channels/{channel_id}/context", response_model=ChannelContextOut)
@@ -434,8 +440,9 @@ def update_contribution(
         )
     except cc.ContributionError as exc:
         raise _from(exc) from exc
+    repo = chat_channel_contributions_repo()
     try:
-        updated = chat_channel_contributions_repo().update_options(
+        updated = repo.update_options(
             contribution_id,
             title=prepared["title"],
             body=prepared["body"],
@@ -443,6 +450,25 @@ def update_contribution(
         )
     except cpg.ContributionNotLive as exc:
         raise _error(409, "contribution_not_live", status=exc.status) from exc
+    content_changed = (prepared["body"] or None) != (row.get("body") or None) or (
+        row["kind"] == cc.KIND_MCP and prepared["options"] != row["options"]
+    )
+    if (
+        content_changed
+        and updated["status"] == cpg.STATUS_ACTIVE
+        and repo.get_policy(channel_id).get("approval_required")
+        and member["role"] not in MANAGER_ROLES
+    ):
+        try:
+            updated = repo.set_status(
+                contribution_id,
+                status=cpg.STATUS_PENDING,
+                reason="changed_after_approval",
+                by_user_id=user["id"],
+                only_from=(cpg.STATUS_ACTIVE,),
+            )
+        except cpg.ContributionNotLive as exc:
+            raise _error(409, "contribution_not_live", status=exc.status) from exc
     _audit(
         user["id"],
         "chat_channel.contribution_update",
@@ -628,7 +654,7 @@ def seat_context(seat: tuple[Any, dict] = Depends(_seat)) -> dict:
                 "reason": r.reason,
             }
             for r in ctx.items
-            if not r.usable
+            if not r.usable and r.contribution["status"] != cpg.STATUS_PENDING
         ],
     }
 
