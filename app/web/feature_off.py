@@ -71,6 +71,11 @@ FEATURES: dict[str, OffFeature] = {
     "store_moderation": OffFeature(
         "Store moderation", "Review what people submit before it reaches everyone.", "store_moderation"
     ),
+    "telemetry_health": OffFeature(
+        "Telemetry health",
+        "Whether session telemetry is being refused, kept up with and complete.",
+        "telemetry_health",
+    ),
     "wallet": OffFeature(
         "Wallet", "Budgets and purchases of paid data and tools, in one place.", "wallet", lambda: _wallet_available()
     ),

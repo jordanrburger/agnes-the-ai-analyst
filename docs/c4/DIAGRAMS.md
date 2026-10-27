@@ -31,6 +31,8 @@ flowchart TB
   e_oidcIdp["OIDC identity provider<br/>[Software System]"]
   e_anthropic["Anthropic API<br/>[Software System]"]
   e_vertex["Google Vertex AI<br/>[Software System]"]
+  e_geminiApi["Google Gemini API<br/>[Software System]"]
+  e_openaiApi["OpenAI API<br/>[Software System]"]
   e_openaiCompat["OpenAI-compatible endpoint<br/>[Software System]"]
   e_llmDispatcher["LLM dispatcher<br/>[Software System]"]
   e_geminiLive["Gemini Live API<br/>[Software System]"]
@@ -88,6 +90,8 @@ flowchart TB
   e_agnes -->|"Sends prompts through the broker and server-side components"| e_anthropic
   e_agnes -->|"Sends prompts, keyless"| e_vertex
   e_agnes -->|"Sends prompts to a configured base URL"| e_openaiCompat
+  e_agnes -->|"Sends prompts with the AI key"| e_geminiApi
+  e_agnes -->|"Sends prompts with the AI key"| e_openaiApi
   e_agnes -->|"Optionally forwards model calls"| e_llmDispatcher
   e_agnes -->|"Realtime voice sessions"| e_geminiLive
   e_agnes -->|"Downloads model weights not baked into the image"| e_huggingFaceHub
@@ -119,7 +123,7 @@ flowchart TB
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef person fill:#08427b,stroke:#052e56,color:#ffffff
   classDef system fill:#1168bd,stroke:#0b4884,color:#ffffff
-  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_openaiCompat,e_llmDispatcher,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_cdnjs,e_gravatar,e_huggingFaceHub,e_packageIndex,e_externalMcpServers,e_slack,e_telegram,e_twilio,e_apns,e_smtpRelay,e_replyMailbox,e_webhookReceivers,e_supportTracker,e_otlpCollector,e_usageReceiver,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
+  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat,e_llmDispatcher,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_cdnjs,e_gravatar,e_huggingFaceHub,e_packageIndex,e_externalMcpServers,e_slack,e_telegram,e_twilio,e_apns,e_smtpRelay,e_replyMailbox,e_webhookReceivers,e_supportTracker,e_otlpCollector,e_usageReceiver,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
   class e_analyst,e_businessUser,e_administrator person
   class e_agnes,e_workstation system
 ```

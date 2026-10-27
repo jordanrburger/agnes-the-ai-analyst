@@ -207,6 +207,27 @@ _CONTRACTS: tuple[ActionContract, ...] = (
         mcp_tool="slack_send_message",
     ),
     ActionContract(
+        name="jira.create_issue",
+        title="Jira: create an issue",
+        provider="jira",
+        effect="write",
+        credential_source="owner_connection",
+        retry="once",
+        destinations=(DestinationField("project", ("jira_project",), allow_literal=False),),
+        inputs=(
+            InputField("project", destination=True),
+            InputField("summary"),
+            InputField("description", required=False),
+        ),
+        output_schema={
+            "type": "object",
+            "properties": {"ref": {"type": "string"}, "key": {"type": "string"}},
+            "required": ["ref", "key"],
+        },
+        audience_kind="jira_project",
+        mcp_tool="createJiraIssue",
+    ),
+    ActionContract(
         name="artifact.update",
         title="Artifact: publish a new version",
         provider="agnes",
@@ -323,22 +344,32 @@ def switch_on(contract: ActionContract) -> bool:
 
     return bool(switch_value(contract.switch))
 
+_GATED_BY_JIRA = frozenset({"jira.create_issue"})
+
+
+def _available(name: str) -> bool:
+    if name in _GATED_BY_JIRA:
+        from app.instance_config import get_workflow_jira_actions_enabled
+
+        return get_workflow_jira_actions_enabled()
+    return True
+
 
 def get_contract(name: str) -> ActionContract | None:
-    return REGISTRY.get(name)
+    return REGISTRY.get(name) if _available(name) else None
 
 
 def available_contract(name: str) -> ActionContract | None:
-    contract = REGISTRY.get(name)
+    contract = get_contract(name)
     return contract if contract is not None and switch_on(contract) else None
 
 
 def list_contracts() -> list[ActionContract]:
-    return [c for c in (*_CONTRACTS, *_SWITCHED_CONTRACTS) if switch_on(c)]
+    return [c for c in (*_CONTRACTS, *_SWITCHED_CONTRACTS) if _available(c.name) and switch_on(c)]
 
 
 def fingerprints_for(names: set[str] | list[str]) -> dict[str, str]:
-    return {name: REGISTRY[name].fingerprint() for name in sorted(set(names)) if name in REGISTRY}
+    return {name: REGISTRY[name].fingerprint() for name in sorted(set(names)) if name in REGISTRY and _available(name)}
 
 
 @dataclass(frozen=True)
@@ -355,7 +386,7 @@ class Drift:
 def detect_drift(pinned: dict[str, str]) -> list[Drift]:
     out: list[Drift] = []
     for name in sorted(pinned):
-        contract = REGISTRY.get(name)
+        contract = get_contract(name)
         if contract is None:
             out.append(Drift(name, "removed", pinned[name], None))
             continue

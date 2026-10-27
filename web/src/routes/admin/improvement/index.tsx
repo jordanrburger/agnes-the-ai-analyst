@@ -48,6 +48,7 @@ import {
 } from '../../../features/improvement/reviewQueue'
 import type { DecisionBody, ProposalSummary } from '../../../features/improvement/types'
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
+import { curatorEmptyText } from '../../../features/improvement/curatorEmpty'
 
 type Dialog =
   | { kind: 'approve-one'; proposal: ProposalSummary }
@@ -231,7 +232,10 @@ function ReviewRoute() {
           : undefined,
         messages: {
           loading: 'Loading proposals',
-          empty: view === 'waiting' ? 'Nothing is waiting for review.' : 'No proposals here yet.',
+          empty:
+            view === 'waiting'
+              ? (curatorEmptyText(roles, domains.data ?? []) ?? 'Nothing is waiting for review.')
+              : 'No proposals here yet.',
           failed: proposals.error ? 'Failed to load: ' + proposals.error.message : undefined,
         },
         footer:

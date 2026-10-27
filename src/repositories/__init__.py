@@ -269,6 +269,7 @@ __all__ = [
     "web_journeys_repo",
     # Admin-triggered process restarts (spec 2026-09-29) — Postgres-only
     "process_restart_requests_repo",
+    "telemetry_health_repo",
     # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — Postgres-only
     "export_watermarks_repo",
     # Per-user Google Workspace group sync clock — Postgres-only
@@ -320,6 +321,7 @@ __all__ = [
     "workflow_runs_repo",
     "workflow_dispatch_repo",
     "workflow_approvals_repo",
+    "workflow_human_tasks_repo",
     "workflow_budget_repo",
     "workflow_events_repo",
     "workflow_engine_repo",
@@ -961,6 +963,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "process_restart_requests": {
         PG: ("src.repositories.process_restart_requests_pg", "ProcessRestartRequestsPgRepository"),
     },
+    "telemetry_health": {
+        PG: ("src.repositories.telemetry_health_pg", "TelemetryHealthPgRepository"),
+    },
     # Corporate-memory detection run logs (issue #1971 Part 3) — POSTGRES-ONLY,
     # A3 ratchet: no DuckDB backend. Resolving this key on a DuckDB-backed
     # instance raises RequiresPostgresBackend (translated to a typed 501 by
@@ -1208,6 +1213,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "workflow_approvals": {
         PG: ("src.repositories.workflow_approvals_pg", "WorkflowApprovalsPgRepository"),
+    },
+    "workflow_human_tasks": {
+        PG: ("src.repositories.workflow_human_tasks_pg", "WorkflowHumanTasksPgRepository"),
     },
     "workflow_budget": {
         PG: ("src.repositories.workflow_budget_pg", "WorkflowBudgetPgRepository"),
@@ -2107,6 +2115,10 @@ def process_restart_requests_repo() -> Any:
     return _build("process_restart_requests")
 
 
+def telemetry_health_repo() -> Any:
+    return _build("telemetry_health")
+
+
 # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — POSTGRES-ONLY,
 # same posture as llm_calls_repo above. The ``conversation-export`` worker
 # job never reaches this factory on a DuckDB-backed instance: it resolves
@@ -2343,6 +2355,10 @@ def workflow_dispatch_repo() -> Any:
 
 def workflow_approvals_repo() -> Any:
     return _build("workflow_approvals")
+
+
+def workflow_human_tasks_repo() -> Any:
+    return _build("workflow_human_tasks")
 
 
 def workflow_budget_repo() -> Any:
