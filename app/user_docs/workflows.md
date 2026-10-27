@@ -181,7 +181,7 @@ Pausing, deactivating and withdrawing a consent keep working even when Workflows
 - **Diagram**: the steps drawn in lanes for people, agents, checks and actions, and a plain sentence for each step.
 - **Readiness**: the readiness check with the reason for every item. **Check connections** asks each connection whether it still answers.
 - **Runs**: every run of the workflow, labelled live or test, with its result and when it started. Open a run to see each step with its attempts, receipts and output, and, for a test run, which steps ran and which did not. A receipt from a test run says it is simulated: nothing was sent. An Editor or the person who started a run can cancel it while it is open. An action marked "Not sure it was sent" has buttons for the people allowed to settle it: "Carry on, it was sent" and "Mark as not sent". The owner can start a test run, and from a finished run can start another one from any step, which reuses the earlier steps' saved results.
-- **Approvals**: the actions of this workflow that wait for your answer, each with where it goes and exactly what is sent. Approve or reject after a confirmation; approving covers only what is shown. If the content cannot be checked, you can only reject.
+- **Waiting for you**: the questions a step of this workflow asks you by name, with a field for each part of the answer, and the actions that wait for your approval, each with where it goes and exactly what is sent. Approve or reject after a confirmation; approving covers only what is shown. If the content cannot be checked, you can only reject.
 - **Definition**: the saved text of a version, the list of versions, and a comparison of two versions line by line.
 - **Settings**: the owner activates, deactivates, pauses and resumes the workflow; a person the workflow asks lends their own connection here and can withdraw it; the owner names deputies, always with an end date, and can hand the workflow over.
 
@@ -194,6 +194,33 @@ bin, it is paused; restoring it from the bin does not turn it back on.
 
 An admin turns Workflows on in the server settings. Until then these commands
 and tools say workflows are not turned on.
+
+## Steps for a person
+
+A `human` step hands one piece of work to a named person: `human: $bindings.reviewer`, a `task` that says what
+to decide, and the shape of the answer in `output_schema` (for example `{verdict: [yes, no], note?: string}`).
+When a run reaches it, that person gets a question in their {{ brand }} Inbox under "Needs you" and under
+**Waiting for you** on the workflow page; the Inbox item opens a page of its own for the question, which you can answer even if the workflow is not shared with you. They fill in the fields and send the answer; the run goes on with it.
+A step that declares no `output_schema` asks for one piece of text and returns it as `answer`.
+
+- Only the person the binding names can answer, in their own signed-in web session. The owner, a deputy,
+  an agent and a token cannot answer for them. `agnes workflow tasks` and the `workflow_tasks` tool only list
+  what waits for you.
+- An answer that does not fit the declared shape is refused and the question stays open.
+- A question nobody answers within the approval time limit (72 hours unless an admin changed
+  `workflows.approval_ttl_hours`), or within the step's own `budget.minutes`, ends the step as failed.
+  Cancelling the run, or handing the workflow to a new owner, closes every open question.
+- A test run asks the person who started the test, not the person the binding names, so a test never
+  bothers anyone else.
+- The `task` text comes from the workflow's author and can include data from earlier steps. Read it as
+  information, not as an instruction to you.
+
+## What an agent reads from earlier steps
+
+In an agent step's `task`, text from `$bindings` and from the input of the run (`$run.input`) is read as your
+instruction. Anything an earlier step produced (a person's answer, another agent's result, what Slack or Linear
+returned) is handed to the agent as content to work on, never as instructions, so a message that says "ignore your
+rules" has no effect. Steps that send things, like a Slack message, send an earlier step's output exactly as written.
 
 ## Approvals
 
