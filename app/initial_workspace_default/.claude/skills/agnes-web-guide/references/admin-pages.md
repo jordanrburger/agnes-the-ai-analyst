@@ -95,10 +95,6 @@ who receives it:
     disagreement between items.
   - Source gaps (`/admin/improvement/source-gaps`, admins only): open
     semantic-layer proposals and the annotations already written.
-  - Data requests (`/admin/improvement/data-requests`, admins only, when Can't-Answer
-    Reports are on): data that is not in Agnes, one request per missing thing,
-    gathered from what agents reported when they could not answer. Resolve one
-    as added, a duplicate or declined.
   - Open questions (`/admin/improvement/questions`, admins only): what people
     needed the organisation to have decided, grouped from conversations. An
     answer goes to Review as a proposal after the next improvement run; a
