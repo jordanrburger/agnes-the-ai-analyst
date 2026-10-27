@@ -2149,9 +2149,15 @@ SWITCHES: tuple[Switch, ...] = (
             "agent, upgraded in place, so artifact updates still reach it. The `personal_agent` settings "
             "`include_groups` and `exclude_groups` decide who gets one. It cannot be deleted, people land on it "
             "after sign-in unless the operator set a home route, and it answers `agnes ask`, `agnes chat` and "
-            "`agnes agent ask` without an agent name and the MCP tool `agent_ask` without a slug. Off (the "
-            "default): nobody gets one and its routes answer `404 chief_of_staff_disabled`. Postgres only. Read "
-            "on every request."
+            "`agnes agent ask` without an agent name and the MCP tool `agent_ask` without a slug. It offers to "
+            "set itself up in its first conversation. It also turns on, for every agent in its owner's live "
+            "chat: changing its own setup with undo (`my_settings_get`, `my_settings_update`, "
+            "`my_settings_undo`, `/api/v1/own-settings`), keeping its own routines (`my_schedules_list`, "
+            "`my_schedule_set`, `my_schedule_delete`, `/api/v1/own-schedules`), starting a goal as its own "
+            "unattended work (`my_task_start`) and pausing its task until a later time (`task_wait`); the last "
+            "two also need `autonomous_agent`. Built-in templates with presets connect their sources when an "
+            "agent is made from them. Off (the default): nobody gets one, its routes answer "
+            "`404 chief_of_staff_disabled` and those tools are not offered. Postgres only. Read on every request."
         ),
     ),
     Switch(

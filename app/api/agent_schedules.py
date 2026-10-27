@@ -804,7 +804,7 @@ def _own_serialize(row: dict[str, Any], zone_name: str, zone: Any, now: datetime
 
 
 @own_router.get("")
-async def list_own_schedules(principal: tuple[str, str, str] = Depends(require_posting_session)):
+def list_own_schedules(principal: tuple[str, str, str] = Depends(require_posting_session)):
     """The schedules of the agent the calling session belongs to, for the agent itself: each row carries the stored UTC cadence and `schedule_local` in the owner's time zone (`timezone`). Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`)."""
     agent, owner_id = _own_agent(principal)
     zone_name, zone = _own_zone(owner_id, None)
@@ -814,7 +814,7 @@ async def list_own_schedules(principal: tuple[str, str, str] = Depends(require_p
 
 
 @own_router.put("/{name}")
-async def set_own_schedule(
+def set_own_schedule(
     name: str, payload: OwnScheduleBody, principal: tuple[str, str, str] = Depends(require_posting_session)
 ):
     """Create or replace one schedule of the agent the calling session belongs to, by name. Clock times in `schedule` (`daily HH:MM`, a numeric cron hour) are read in the owner's time zone, or in `timezone`, and stored in UTC; `every Nm` / `every Nh` need no conversion. `400 invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`)."""
@@ -868,7 +868,7 @@ async def set_own_schedule(
 
 
 @own_router.delete("/{name}", status_code=204)
-async def delete_own_schedule(name: str, principal: tuple[str, str, str] = Depends(require_posting_session)):
+def delete_own_schedule(name: str, principal: tuple[str, str, str] = Depends(require_posting_session)):
     """Delete one schedule of the agent the calling session belongs to, by name; `404 schedule_not_found` when there is none. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`)."""
     agent, owner_id = _own_agent(principal)
     repo = agent_schedules_repo()
@@ -951,7 +951,7 @@ def _own_run_routine(agent: dict[str, Any], name: str, goal: str) -> tuple[str, 
 
 
 @own_router.post("/{name}/runs", status_code=202, dependencies=[Depends(_require_autonomous_agent)])
-async def run_own_schedule(
+def run_own_schedule(
     name: str, payload: OwnRunBody, principal: tuple[str, str, str] = Depends(require_posting_session)
 ):
     """Start unattended work of the agent the calling session belongs to, now. With `goal`, the routine `name` is created paused (or a paused one gets the goal as its prompt) and runs once at once, like Run now and as the owner; without `goal`, an existing routine of that name runs as it is. The run then works on its own: it holds a task (`task_continue`), waits (`task_wait`) and delivers to the owner's conversation. Only from a live chat of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`, `409 own_run_inside_unattended_run`). `409 own_run_name_taken` when `goal` names a routine that runs on its own cadence, `409 run_in_progress` while that routine's last run is still going, `404 schedule_not_found`, `400 invalid_name|invalid_prompt|schedule_limit`, `404 autonomous_agent_disabled` while the switch is off."""

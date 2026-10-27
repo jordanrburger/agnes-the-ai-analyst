@@ -257,14 +257,14 @@ def _apply(
 
 
 @router.get("")
-async def get_own_settings(principal: tuple[str, str, str] = Depends(require_posting_session)):
+def get_own_settings(principal: tuple[str, str, str] = Depends(require_posting_session)):
     """The setup of the agent the calling session belongs to, for the agent itself: instructions, tone, priorities, schedules (stored UTC cadence plus `schedule_local` in the owner's time zone), connections with the account each runs with (`mode`), the owner's standing instructions and whether a `previous_version` exists for undo. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`); `404 agent_self_setup_disabled` while the switch is off."""
     agent, owner_id = _own_agent(principal)
     return settings_view(agent, owner_id)
 
 
 @router.patch("")
-async def patch_own_settings(
+def patch_own_settings(
     payload: OwnSettingsPatch, principal: tuple[str, str, str] = Depends(require_posting_session)
 ):
     """Change the setup of the agent the calling session belongs to, in one call: any of `instructions`, `tone`, `priorities` (a free text block the agent follows) and `schedules`, a full list of `{name, schedule_local, prompt, enabled}` that replaces the agent's schedules, clock times read in the owner's time zone (or `timezone`) and stored in UTC. Fields left out stay as they are; `instructions`, `tone` or `priorities` sent as JSON `null` is cleared to empty (an empty tone reads as the default tone), and the clear is kept in the settings versions like any other change. The previous version is kept for `POST /api/v1/own-settings/undo`. `400 invalid_instructions|invalid_tone|invalid_priorities|invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`, `400 nothing_to_change` for an empty patch. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`)."""
@@ -305,7 +305,7 @@ async def patch_own_settings(
 
 
 @router.post("/undo")
-async def undo_own_settings(principal: tuple[str, str, str] = Depends(require_posting_session)):
+def undo_own_settings(principal: tuple[str, str, str] = Depends(require_posting_session)):
     """Take the last change to the agent's setup back: instructions, tone, priorities and schedules return to the kept previous version, and the state before the undo becomes the new previous version. `404 own_settings_no_previous_version` when nothing was changed yet. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`)."""
     agent, owner_id = _own_agent(principal)
     repo = agent_settings_versions_repo()
