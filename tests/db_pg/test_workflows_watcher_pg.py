@@ -485,10 +485,9 @@ def test_a_crash_before_marking_handled_does_not_duplicate_the_delivered_batch(s
     assert len(_inbox(pg_engine, OWNER)) == 1
     _run(activation)
     _age_items(pg_engine)
-    assert watcher.run_watch_job({"owner_user_id": OWNER})["items"] == 2
-    assert len(_inbox(pg_engine, OWNER)) == 1
-    assert watcher.run_watch_job({"owner_user_id": OWNER})["items"] == 1
+    assert watcher.run_watch_job({"owner_user_id": OWNER}) == {"items": 3, "notified": 2}
     assert len(_inbox(pg_engine, OWNER)) == 2
+    assert watcher.run_watch_job({"owner_user_id": OWNER}) == {"items": 0}
 
 
 def test_no_item_is_lost_to_the_inbox_body_limit(svc, pg_engine, model, monkeypatch):
