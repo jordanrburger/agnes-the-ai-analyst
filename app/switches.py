@@ -2694,6 +2694,27 @@ SWITCHES: tuple[Switch, ...] = (
             "Databricks) and the estimate ignores `from_query`, as before. Live, read on every request."
         ),
     ),
+    Switch(
+        name="improvement_five_tabs",
+        purpose="rollout",
+        issue=956,
+        introduced="2026-10-27",
+        config_keys=("features", "improvement_five_tabs"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Improvement shows five tabs: Review, Corporate memory, Open questions, Source gaps and Health & impact. "
+            "Conflicts becomes a view of Review (filtered on the Resolve conflict action, with the items involved "
+            "named on each conflict row), and Loop health and Impact become one Health & impact page with an "
+            "\"Is it running\" and an \"Is it helping\" section under one 7, 14 or 30 day window (14 by default). "
+            "`/admin/improvement/conflicts` and `/admin/improvement/impact` redirect there. Off: the seven tabs, "
+            "as before. Read on every page load."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

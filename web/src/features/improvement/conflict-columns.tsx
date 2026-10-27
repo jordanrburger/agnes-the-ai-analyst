@@ -15,6 +15,25 @@ export function inConflictView(row: ProposalSummary, view: ConflictView): boolea
   return WAITING_STATUSES.includes(row.status) === (view === 'open')
 }
 
+export function itemsInvolved(row: ProposalSummary): string {
+  const items = row.conflict_items ?? []
+  const named = items.flatMap((item) => (item.title ? [item.title] : []))
+  const hidden = items.length - named.length
+  const outside = hidden === 1 ? '1 item outside your domains' : `${hidden} items outside your domains`
+  return [...named, ...(hidden > 0 ? [outside] : [])].join(' · ')
+}
+
+export const ITEMS_INVOLVED_COLUMN: Column<ProposalSummary> = {
+  id: 'items',
+  header: 'Items involved',
+  cell: itemsInvolved,
+}
+
+export function withItemsInvolved(columns: Column<ProposalSummary>[]): Column<ProposalSummary>[] {
+  const at = columns.findIndex((column) => column.id === 'title') + 1
+  return [...columns.slice(0, at), ITEMS_INVOLVED_COLUMN, ...columns.slice(at)]
+}
+
 export function conflictColumns(titles: ReadonlyMap<string, string>): Column<ProposalSummary>[] {
   const named = (id: string) => titles.get(id) ?? id
   return [

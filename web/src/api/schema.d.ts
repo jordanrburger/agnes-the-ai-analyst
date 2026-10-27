@@ -42905,6 +42905,13 @@ export interface components {
             /** Source Scope Id */
             source_scope_id: string;
         };
+        /** ConflictItemOut */
+        ConflictItemOut: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string | null;
+        };
         /** ConnectionAccessStatus */
         ConnectionAccessStatus: {
             /** Connection Id */
@@ -54192,6 +54199,11 @@ export interface components {
             check_wait?: components["schemas"]["MemoryCheckWaitOut"] | null;
             /** Conflict Item Ids */
             conflict_item_ids: string[];
+            /**
+             * Conflict Items
+             * @description For a `resolve_conflict` proposal, the items involved: its target first, then the items it retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other action.
+             */
+            conflict_items?: components["schemas"]["ConflictItemOut"][];
             /** Created At */
             created_at: string | null;
             /** Decided At */
@@ -54337,6 +54349,11 @@ export interface components {
             check_wait?: components["schemas"]["MemoryCheckWaitOut"] | null;
             /** Conflict Item Ids */
             conflict_item_ids: string[];
+            /**
+             * Conflict Items
+             * @description For a `resolve_conflict` proposal, the items involved: its target first, then the items it retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other action.
+             */
+            conflict_items?: components["schemas"]["ConflictItemOut"][];
             /** Created At */
             created_at: string | null;
             /** Decided At */

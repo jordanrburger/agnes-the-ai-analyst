@@ -5,6 +5,7 @@ import { BulkBar, IndexPage, LoadMore, SectionTabs, ViewTabs } from '../../../pa
 import { improvementApi } from '../../../features/improvement/api'
 import { BulkApproveDialog } from '../../../features/improvement/BulkApproveDialog'
 import { hasSemanticTarget } from '../../../features/improvement/bulk'
+import { withItemsInvolved } from '../../../features/improvement/conflict-columns'
 import { DecisionDialog } from '../../../features/improvement/DecisionDialog'
 import { DecisionResultDialog } from '../../../features/improvement/DecisionResultDialog'
 import { failed, PROPOSAL_NOT_OPEN } from '../../../features/improvement/decide'
@@ -21,6 +22,7 @@ import { ProposalQuickActions } from '../../../features/improvement/ProposalQuic
 import {
   IMPROVEMENT_PATH,
   improvementTabs,
+  isConflictFilter,
   REVIEW_GUIDE_MENU,
   topicFindingsOn,
   reviewRoles,
@@ -112,6 +114,8 @@ function ReviewRoute() {
   const linkFor = (row: ProposalSummary) => queuedProposalHref(row.id, search)
   const open = (row: ProposalSummary) => void navigate({ href: linkFor(row) })
   const waiting = view === 'waiting'
+  const columns = proposalColumns(isAdmin, domains.data ?? [], linkFor, topicFindingsOn(bootstrap))
+  const conflictView = isConflictFilter(search.f)
   const chosen = useMemo(() => rows?.filter((row) => selected.has(row.id)) ?? [], [rows, selected])
 
   const cancelDialog = () => {
@@ -185,7 +189,7 @@ function ReviewRoute() {
         error: proposals.error,
       }}
       body={{
-        columns: proposalColumns(isAdmin, domains.data ?? [], linkFor, topicFindingsOn(bootstrap)),
+        columns: conflictView ? withItemsInvolved(columns) : columns,
         rowKey: (row) => row.id,
         onRowActivate: open,
         ...(waiting
