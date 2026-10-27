@@ -60,6 +60,7 @@ COUNTERPART = {
     "graph": {"graph_search", "graph_neighbors", "graph_claims"},
     "wallet": {"wallet_my_purchases", "wallet_status", "wallet_paid_fetch"},
     "memory": {"remember"},
+    "workflow": {"workflow_dsl", "workflow_list", "workflow_show", "workflow_validate", "workflow_create"},
 }
 
 

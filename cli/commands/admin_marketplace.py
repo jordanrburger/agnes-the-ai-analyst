@@ -79,6 +79,8 @@ def list_marketplaces(
             f"{r.get('id', ''):<{slug_w}}  {(r.get('name') or ''):<{name_w}}  "
             f"{r.get('plugin_count', 0):>7}  {synced:<20}  {sha:<8} {_token_summary(r)}"
         )
+        if r.get("manifest_dir"):
+            typer.echo(f"{'':<{slug_w}}  manifest dir: {r['manifest_dir']}")
         if r.get("last_error"):
             typer.echo(f"{'':<{slug_w}}  last error: {r['last_error']}")
         warning = _token_warning_line(r)
@@ -167,6 +169,36 @@ def set_token(
     warning = _token_warning_line(result)
     if warning:
         typer.echo(f"token: {warning}")
+
+
+@admin_marketplace_app.command("set-manifest-dir")
+def set_manifest_dir(
+    slug: str = typer.Argument(..., help="Marketplace slug (see `agnes admin marketplace list`)"),
+    manifest_dir: str | None = typer.Argument(
+        None,
+        help="Folder of the repository whose .claude-plugin/marketplace.json Agnes reads, e.g. agnes.",
+    ),
+    clear: bool = typer.Option(False, "--clear", help="Read the manifest at the repository root again."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Read a marketplace's manifest from a folder of its repository.
+
+    Plugin sources in that manifest resolve from that folder, as Claude Code
+    resolves them. Takes effect at the next sync (`agnes admin marketplace sync`).
+    Needs the `marketplace_manifest_dir` switch.
+    """
+    if clear == bool(manifest_dir):
+        typer.echo("Error: give either a folder or --clear.", err=True)
+        raise typer.Exit(1)
+    resp = api_patch(f"/api/marketplaces/{quote(slug, safe='')}", json={"manifest_dir": "" if clear else manifest_dir})
+    if resp.status_code != 200:
+        _fail(resp)
+    result = resp.json()
+    if as_json:
+        typer.echo(json.dumps(result, indent=2))
+        return
+    where = result.get("manifest_dir") or "the repository root"
+    typer.echo(f"{slug} reads its manifest from {where} at the next sync")
 
 
 @admin_marketplace_app.command("sync")

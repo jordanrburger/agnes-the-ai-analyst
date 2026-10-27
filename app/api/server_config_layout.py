@@ -2063,6 +2063,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Pages that explain what Agnes can do and what is new, reached from the Help menu. Off by default.",
         "control": "toggle",
     },
+    "features.agent_workflows": {
+        "label": "Agentic workflows",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets people write, validate and list workflows: processes in a declarative language stored as "
+        "Artifacts. Needs Artifacts. Off by default.",
+    },
     "features.desktop_app_download": {
         "label": "macOS app download",
         "area": "look",
@@ -2070,6 +2078,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets signed-in people download the Agnes app for macOS that ships with this server, from How it works "
         "and with agnes desktop download. Off by default.",
+        "control": "toggle",
+    },
+    "features.marketplace_manifest_dir": {
+        "label": "Marketplace manifest folder",
+        "area": "knowledge",
+        "group": "Marketplace & Store",
+        "tier": "advanced",
+        "help": "Lets a registered marketplace read its manifest from a folder of its repository instead of "
+        "the root, set with agnes admin marketplace set-manifest-dir. Off by default.",
         "control": "toggle",
     },
     "features.knowledge_digests_enabled": {
@@ -2151,6 +2168,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows Report a problem in the menus, along with the My reports "
         "and admin issues pages. Off by default. Also needs a support "
         "channel set up.",
+    },
+    "features.data_app_discuss_chat_enabled": {
+        "label": "Show Discuss in Agnes on data apps",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Shows the Discuss in Agnes menu item on a data app's detail page, "
+        "opening a chat seeded with that app. Off by default.",
     },
     "features.issue_reply_follow_up": {
         "label": "Open a follow-up ticket on a reply to a closed report",
@@ -3029,6 +3054,33 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Which engine runs chat conversations: the built-in agent or Docker. Needs a "
         "restart. Only shows if already set.",
+    },
+    "access_policies.native_preview_enabled": {
+        "label": "Preview policies on BigQuery",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "Previews of a policy on a BigQuery table that stays in the warehouse run on "
+        "BigQuery itself, within the two limits below, instead of reading the table through "
+        "the server.",
+        "control": "toggle",
+    },
+    "access_policies.native_preview_max_personas": {
+        "label": "Personas per native preview",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "Most personas one preview on BigQuery may run, one count query each. Default 10.",
+    },
+    "access_policies.native_preview_max_bytes": {
+        "label": "Native preview size cap",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "unit": "GiB",
+        "display_scale": 1073741824,
+        "help": "Most data one preview on BigQuery may process, estimated before it runs. "
+        "Default 10 GiB; 0 removes the cap.",
     },
     "features.access_policy_remote_surfaces": {
         "label": "Apply policies to previews and snapshots of live tables",
@@ -4262,6 +4314,22 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "seconds",
         "help": "How long a stop may spend closing the run's sandbox before it is retried later.",
+    },
+    "workflows.approval_ttl_hours": {
+        "label": "Workflow approvals stay open for",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "How long a workflow approval waits for an answer before it expires. An expired approval never approves.",
+    },
+    "workflows.approver_budget_usd": {
+        "label": "Most one approver check may cost",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "unit": "US dollars",
+        "help": "The ceiling for one approver-agent check of a workflow action. A longer action is denied unchecked.",
     },
     "agent_runtime.file_link_ttl_s": {
         "label": "Agent file links work for",

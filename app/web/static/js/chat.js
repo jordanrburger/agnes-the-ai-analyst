@@ -690,8 +690,8 @@ function _isDefaultAgentSlug(agentSlug) {
   return !!fallback && fallback.slug === agentSlug;
 }
 
-function _memoryOffForNewChat(agentSlug, artifactId) {
-  if (!_pendingMemoryOff || !_userMemoryOn || artifactId) return false;
+function _memoryOffForNewChat(agentSlug, artifactId, dataAppSlug) {
+  if (!_pendingMemoryOff || !_userMemoryOn || artifactId || dataAppSlug) return false;
   return _isDefaultAgentSlug(agentSlug);
 }
 
@@ -2000,15 +2000,6 @@ const SUBJECT_TITLE_MAX = 120;
 
 const ARTIFACT_BOUND_AGENT_LABEL = "About this artifact";
 
-/** The "Discussing: <title> (vN)" line above a conversation that is ABOUT
- *  something — today an `artifact-discuss` session opened from an artifact
- *  reader's "Discuss in Agnes". `subject` is the `{kind, title, version, url}`
- *  object `POST`/`GET /api/chat/sessions` carry (null for every other
- *  session, which hides the line). Without it such a session looked exactly
- *  like the empty chat home and readers thought nothing had happened.
- *
- *  The title is untrusted author text: textContent only, never innerHTML.
- *  The link takes only an http(s) URL, set via `href`. */
 function _syncSubjectLine(subject) {
   _syncArtifactDock(subject);
   _syncAgentSelect();
@@ -2020,7 +2011,9 @@ function _syncSubjectLine(subject) {
   // The fold-request note rides on this line and is pinned per session.
   _syncFoldCommentNote();
   if (typeof _syncActionNote === "function") _syncActionNote();
-  if (!subject || subject.kind !== "artifact" || typeof subject.title !== "string") {
+  const isArtifact = subject && subject.kind === "artifact";
+  const isDataApp = subject && subject.kind === "data_app";
+  if (!subject || (!isArtifact && !isDataApp) || typeof subject.title !== "string") {
     line.hidden = true;
     // No subject, no starter chips (issue #2983): every reset path — a
     // failed create, an inaccessible restore, an archive — comes through
@@ -2029,13 +2022,16 @@ function _syncSubjectLine(subject) {
     _syncArtifactStarterChips(null);
     return;
   }
-  let title = subject.title.trim() || "Untitled artifact";
+  let title = subject.title.trim() || (isArtifact ? "Untitled artifact" : "Untitled app");
   if (title.length > SUBJECT_TITLE_MAX) title = title.slice(0, SUBJECT_TITLE_MAX - 1) + "\u2026";
   link.textContent = title;
-  const url = typeof subject.url === "string" && /^https?:\/\//.test(subject.url) ? subject.url : "";
+  const url =
+    typeof subject.url === "string" && (/^https?:\/\//.test(subject.url) || /^\/(?!\/)/.test(subject.url))
+      ? subject.url
+      : "";
   if (url) link.href = url;
   else link.removeAttribute("href");
-  const shownVersion = _dockedSubject(subject).version;
+  const shownVersion = isArtifact ? _dockedSubject(subject).version : null;
   version.textContent = Number.isInteger(shownVersion) ? `\u00b7 v${shownVersion}` : "";
   line.hidden = false;
 }
@@ -6786,6 +6782,19 @@ function _takeArtifactIdFromUrl() {
   }
 }
 
+function _takeDataAppSlugFromUrl() {
+  try {
+    const url = new URL(window.location.href);
+    const slug = url.searchParams.get("data_app");
+    if (!slug) return null;
+    url.searchParams.delete("data_app");
+    window.history.replaceState({}, "", url.toString());
+    return slug;
+  } catch (_) {
+    return null;
+  }
+}
+
 const HOME_ASK_KEY = "agnes.home.ask";
 const HOME_ASK_MAX_AGE_MS = 60_000;
 
@@ -8769,6 +8778,16 @@ function _artifactStartMessage(err) {
   return "Could not open a conversation about this artifact — you may not have access to it.";
 }
 
+function _dataAppStartMessage(err) {
+  const code = String((err && err.code) || "");
+  const msg = String((err && err.message) || "");
+  if (code === "concurrency_cap") return SAY.conversationCap;
+  if (code || msg.includes("429")) {
+    return chatErrorCopy(msg, code);
+  }
+  return "Could not open a conversation about this data app — you may not have access to build it.";
+}
+
 /** What the LANDING says when a send could not start a conversation, and what
  *  to list under it.
  *
@@ -10442,17 +10461,27 @@ if (document.documentElement.dataset.embedded === "pane" && window.parent !== wi
 async function newChat(agentSlug, artifactId, options = {}) {
   _flushUserNoteDismissals();
   await _releaseEmptyCurrentSession();
-  const { ask = false, dockVersion = null, attachUploadIds = [], onAttached = null, actionPreview = null } = options;
+  const {
+    ask = false,
+    dockVersion = null,
+    attachUploadIds = [],
+    onAttached = null,
+    actionPreview = null,
+    dataAppSlug = null,
+  } = options;
   const following = _chipsThatFollowANewChat();
   const body = { surface: "web" };
   if (agentSlug) body.agent_slug = agentSlug;
-  if (!actionPreview && _memoryOffForNewChat(agentSlug, artifactId)) body.memory_off = true;
+  if (!actionPreview && _memoryOffForNewChat(agentSlug, artifactId, dataAppSlug)) body.memory_off = true;
   if (actionPreview) body.action_preview = actionPreview;
   if (artifactId) {
     // Seeds a normal, full-tool session that knows which artifact it is
     // about — see `_takeArtifactIdFromUrl` and `app/chat/profile_context.py`.
     body.profile = "artifact-discuss";
     body.profile_context = ask ? { artifact_id: artifactId, ask: true } : { artifact_id: artifactId };
+  } else if (dataAppSlug) {
+    body.profile = "data-app-discuss";
+    body.profile_context = { data_app_slug: dataAppSlug };
   }
   const followerIds = await _followersStillUploaded(following.map((item) => item.uploadId));
   let wantedIds = [...new Set([...attachUploadIds, ...followerIds])];
@@ -16296,6 +16325,7 @@ function _settleIslandStep(stub, frame) {
     elapsedMs: Number.isFinite(startedAt) ? performance.now() - startedAt : undefined,
     ..._islandStepOutcome(tool, stub._toolArgs || {}, result, isError),
   });
+  if (!isError) _notePinCandidate(tool, stub._toolArgs, result);
   const artifact = isError ? null : _artifactResultOf(tool, stub._toolArgs, result);
   if (artifact) {
     _endToolGroup("answered");
@@ -17440,7 +17470,7 @@ function _asToolResultObject(result) {
   if (typeof result === "string") {
     try {
       const parsed = JSON.parse(result);
-      if (parsed && typeof parsed === "object") return parsed;
+      if (parsed && typeof parsed === "object") return _unwrapMcpEnvelope(parsed);
     } catch (_e) {
       /* not JSON */
     }
@@ -23871,6 +23901,7 @@ if (_recoveredDraftAttachments.length) {
   const _foldCommentId = _takeFoldCommentIdFromUrl();
   const _artifactAsk = _takeArtifactAskFromUrl();
   const _artifactVersion = _artifactId ? _takeArtifactVersionFromUrl() : null;
+  const _dataAppSlug = _takeDataAppSlugFromUrl();
   if (!(currentChatId || _hadInitialSession || _artifactId || _agentSlug || _embeddedAgentOpen || _actionBoot)) _publishAgentConversation(null);
   if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession) {
     if (_artifactId && _artifactAsk) {
@@ -23920,6 +23951,16 @@ if (_recoveredDraftAttachments.length) {
           if (refused && !currentChatId) _setAgentRefusal(true);
         });
     }
+  } else if (_dataAppSlug && !currentChatId && !_hadInitialSession) {
+    hideCapabilities();
+    newChat(null, null, { dataAppSlug: _dataAppSlug }).catch((err) => {
+      console.error("chat: could not start a session for this deep link", err);
+      if (!handleExpiredSession(err) && window.appToast) {
+        window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg: _dataAppStartMessage(err) });
+      }
+      showCapabilities();
+      _syncAgentIdentity();
+    });
   }
   // Chat-driven onboarding — render the journey panel and prime the greeting/
   // gap-resolver hooks. Best-effort: a failure here never blocks the chat.

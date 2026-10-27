@@ -72,6 +72,7 @@ function AdminTelemetryRoute() {
   const quiet = useQuery({
     queryKey: ['admin-telemetry', 'quiet'],
     queryFn: () => telemetryApi(api).quiet(),
+    enabled: bootstrap.quiet_telemetry === true,
     retry: false,
   })
 

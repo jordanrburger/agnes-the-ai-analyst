@@ -283,6 +283,31 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="access_policy_native_preview",
+        purpose="rollout",
+        issue=5288,
+        introduced="2026-10-26",
+        config_keys=("access_policies", "native_preview_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Access-policy previews (POST /api/admin/registry/{id}/policy/preview, "
+            "preview-groups and preview-matrix; agnes admin table-policy preview) of a "
+            "query_mode='remote' BigQuery table run on BigQuery itself: the policy body as "
+            "a live read transpiles it, the persona's identity bound as query parameters, "
+            "row counts over the whole table, the before/after sample over one block-sampled "
+            "window, every job labelled like /api/query. Each call is dry-run first and "
+            "refused past access_policies.native_preview_max_bytes or "
+            "access_policies.native_preview_max_personas. Off: previews of such a table run on "
+            "the server's local DuckDB connection, which reads the table through the BigQuery "
+            "extension."
+        ),
+    ),
+    Switch(
         name="mcp_passthrough_cap",
         purpose="rollout",
         issue=4458,
@@ -1028,6 +1053,24 @@ SWITCHES: tuple[Switch, ...] = (
             "backend is absent. Enable the profile and set AGNES_DATA_APPS_ENABLED together."
         ),
         description="Hosted user web apps (data apps). New feature — off by default.",
+    ),
+    Switch(
+        name="data_app_discuss_chat",
+        purpose="rollout",
+        issue=5669,
+        introduced="2026-10-26",
+        config_keys=("features", "data_app_discuss_chat_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            '"Discuss in Agnes" on a data app\'s detail page (the header menu item and '
+            "the matching data-app-discuss chat profile). Off by default: new agent "
+            "behavior on an existing managed surface, staged before every instance gets it."
+        ),
     ),
     Switch(
         name="data_apps_allow_same_origin",
@@ -2232,6 +2275,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_workflows",
+        purpose="rollout",
+        issue=5670,
+        introduced="2026-10-27",
+        config_keys=("features", "agent_workflows"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agentic workflows: processes written in a declarative language, stored as a workflow "
+            "Artifact, validated before they can run, with their API (/api/workflows*), `agnes workflow` "
+            "and the workflow_* MCP tools. Needs Artifacts and the Postgres app-state backend. Off by "
+            "default. Off: every workflow surface answers 404 and the MCP tools are hidden. "
+            "Read on every request."
+        ),
+    ),
+    Switch(
         name="desktop_app_download",
         purpose="rollout",
         introduced="2026-10-18",
@@ -2248,6 +2311,27 @@ SWITCHES: tuple[Switch, ...] = (
             "/api/desktop/macos/latest. Off by default. Off: the section is hidden and the API and "
             "the download answer 404. An image built without the app reports it unavailable. "
             "Read on every request."
+        ),
+    ),
+    Switch(
+        name="marketplace_manifest_dir",
+        purpose="rollout",
+        issue=5117,
+        introduced="2026-10-21",
+        config_keys=("features", "marketplace_manifest_dir"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Marketplace manifest folder: an admin-registered marketplace can name `manifest_dir`, a folder of "
+            "its repository whose `.claude-plugin/marketplace.json` Agnes reads instead of the one at the root. "
+            "Plugin sources in that manifest resolve from that folder, as Claude Code resolves them. "
+            "Off: the API refuses to set `manifest_dir`, a marketplace with a stored value serves none of its "
+            "plugins, and every sync reads the root manifest, which serves them again. Postgres only. "
+            "Read at every sync and every marketplace request."
         ),
     ),
     Switch(
