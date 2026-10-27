@@ -11,7 +11,7 @@ from src.workflows import service as workflows
 from src.workflows.actions import connected
 from src.workflows.canonical import parse_definition_text
 from src.workflows.engine.executors import ExecutorRegistry, use_registry
-from tests.db_pg.test_workflows_authority_pg import (  # noqa: F401, F811
+from tests.db_pg.test_workflows_authority_pg import (  # noqa: F401
     LENDER,
     OWNER,
     Prober,
@@ -20,10 +20,16 @@ from tests.db_pg.test_workflows_authority_pg import (  # noqa: F401, F811
     _run,
     _sql,
     switch,
-    world,
 )
+from tests.db_pg.test_workflows_authority_pg import world as authority_world  # noqa: F401
 
 pytestmark = pytest.mark.pg_only
+
+
+@pytest.fixture
+def world(authority_world):  # noqa: F811
+    return authority_world
+
 
 SLACK_ONLY = """
 workflow: slack-only
@@ -146,7 +152,9 @@ def _calls(monkeypatch) -> list[tuple]:
 
     def transport(source, tool, arguments, **kwargs):
         calls.append((tool, dict(arguments)))
-        return SimpleNamespace(data={"ok": True, "ts": "1.2"}, text="", is_error=False, error_text=None, digest="sha256:x")
+        return SimpleNamespace(
+            data={"ok": True, "ts": "1.2"}, text="", is_error=False, error_text=None, digest="sha256:x"
+        )
 
     monkeypatch.setattr(connected, "call_connected_tool", transport)
     return calls
