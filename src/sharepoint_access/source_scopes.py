@@ -32,7 +32,7 @@ def _probe(scope: dict[str, Any]) -> Probe | None:
     if feeding.drive_id is None or feeding.root_path is None:
         return None
     root = feeding.root_path.strip("/")
-    return feeding.drive_id, len(root.split("/")) if root else 0, root.lower()
+    return feeding.drive_id, len(root.split("/")) if root else 0, root.casefold()
 
 
 def _readable_probes(reader: ReadScope, collection_id: str, probes: list[Probe]) -> frozenset[Probe] | None:
@@ -47,7 +47,7 @@ def _readable_probes(reader: ReadScope, collection_id: str, probes: list[Probe])
             reader.tune_search_connection(conn)
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {PROBE_TIMEOUT_MS}"))
             rows = conn.execute(sa.text(scope_probe_sql(files.text)), {**files.params, **params})
-            return frozenset((row[0], row[1], row[2]) for row in rows)
+            return frozenset((row[0], row[1], row[2].casefold()) for row in rows)
     except sa.exc.DBAPIError:
         logger.warning("source scopes of %s hidden, readable-scope probe failed", collection_id, exc_info=True)
         return None

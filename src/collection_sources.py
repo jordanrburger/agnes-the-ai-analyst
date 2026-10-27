@@ -299,7 +299,11 @@ def _hidden_scope_ids(
         return frozenset()
     from src.sharepoint_access.source_scopes import hidden_scope_ids
 
-    return hidden_scope_ids(reader, collection_id, members)
+    try:
+        return hidden_scope_ids(reader, collection_id, members)
+    except Exception:
+        logger.warning("source scopes of %s hidden, the reader check failed", collection_id, exc_info=True)
+        return frozenset(str(scope.get("source_scope_id") or "") for _connection, scope in members)
 
 
 def collection_sources(reader: ReadScope | None) -> dict[str, dict[str, Any]]:

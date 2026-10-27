@@ -391,6 +391,26 @@ def test_source_path_probe_is_literal_and_ignores_collections_the_reader_cannot_
     assert collection_sources(reader)["col_a"]["paths"] == ["Finance/QX1"]
 
 
+def test_source_paths_are_hidden_when_the_reader_check_fails(store, monkeypatch):
+    import sqlalchemy as sa
+
+    from src.collection_sources import collection_sources
+    from src.sharepoint_access import source_scopes
+
+    _connect_scopes([_folder_scope("Public")])
+    reader = _reader("u_direct", "document", monkeypatch)
+
+    def pool_exhausted(*_args, **_kwargs):
+        raise sa.exc.TimeoutError("pool exhausted")
+
+    monkeypatch.setattr(source_scopes, "_readable_probes", pool_exhausted)
+
+    source = collection_sources(reader)["col_a"]
+
+    assert source["paths"] == []
+    assert source["connection_name"] == "Corp"
+
+
 def test_folder_gate_and_shared_job_counts_follow_each_readers_acl_sets(store):
     from app.auth.human_caller import HumanCaller
     from connectors.sharepoint import crawler

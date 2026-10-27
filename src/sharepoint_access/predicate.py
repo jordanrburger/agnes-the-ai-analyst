@@ -186,7 +186,7 @@ _SCOPE_PROBE = """
 SELECT DISTINCT
     b.drive_id,
     d.depth,
-    lower(array_to_string((string_to_array(COALESCE(f.path, ''), '/'))[1:d.depth], '/')) AS prefix
+    array_to_string((string_to_array(COALESCE(f.path, ''), '/'))[1:d.depth], '/') AS prefix
 FROM {files} JOIN sp_file_bindings b ON b.corpus_file_id = f.id
 CROSS JOIN unnest(CAST(:depths AS int[])) AS d(depth)
 WHERE f.corpus_id = :cid
