@@ -133,7 +133,7 @@ def step_destinations(definition: dict[str, Any], step: str, contract_name: str)
         for value in _values_at(call_input, field_.path) or []:
             resolved = resolve_value(definition, value)
             if isinstance(resolved, str):
-                found.add(resolved)
+                found.add(resolved.strip().lower() if field_.binding_kinds == ("email",) else resolved)
     return found
 
 

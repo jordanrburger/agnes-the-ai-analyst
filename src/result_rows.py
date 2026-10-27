@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import itertools
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
@@ -20,7 +22,25 @@ _FIXED_CELL_BYTES: tuple[tuple[type, int], ...] = (
 )
 
 
+_budget: contextvars.ContextVar[int | None] = contextvars.ContextVar("result_bytes_budget", default=None)
+
+
+@contextlib.contextmanager
+def result_bytes_budget(limit: int) -> Iterator[None]:
+    token = _budget.set(limit)
+    try:
+        yield
+    finally:
+        _budget.reset(token)
+
+
 def max_result_bytes() -> int:
+    configured = _configured_max_result_bytes()
+    narrowed = _budget.get()
+    return configured if narrowed is None else min(configured, narrowed)
+
+
+def _configured_max_result_bytes() -> int:
     from app.instance_config import get_value
 
     raw = get_value("query", "max_result_bytes", default=DEFAULT_MAX_RESULT_BYTES)

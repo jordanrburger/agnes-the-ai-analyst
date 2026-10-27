@@ -2890,6 +2890,7 @@ async def agents_page(
     # The builder's Triggers section warns when the public fire route is off:
     # no API reports the flag (the management routes work either way), and
     # without the warning an owner would hand a sender a URL that 404s.
+    from app.chat.tool_runtime import tools_runtime_available
     from app.instance_config import get_agent_inbound_triggers_enabled
     from app.services.agent_activity import attention_by_agent
 
@@ -2901,6 +2902,7 @@ async def agents_page(
         can_chat_here=can_chat_here,
         active_tab="agents",
         inbound_triggers_enabled=get_agent_inbound_triggers_enabled(),
+        tools_runtime=tools_runtime_available(),
         # Which cards to mark "N schedules need you" — the rail badge's number,
         # split by agent (decision D2 of the scheduled-agents UX plan: the
         # badge lands here, so this page has to show where the problem is).
@@ -9213,6 +9215,8 @@ def _chat_agent_reach(
             except Exception:
                 logger.debug("chat empty state: connection states unavailable", exc_info=True)
                 _viewer_connections["by_id"] = {}
+        from urllib.parse import quote
+
         from app.services.per_user_connections import connection_fix_href
 
         issues = []
@@ -9224,7 +9228,11 @@ def _chat_agent_reach(
                 {
                     "name": found.get("name") or source_id,
                     "state": "expired" if found.get("stored") else "not_connected",
-                    "href": connection_fix_href(source_id),
+                    "href": (
+                        f"/api/mcp/sources/{quote(source_id, safe='')}/oauth/authorize"
+                        if found.get("auth_kind") == "oauth" and not found.get("stored")
+                        else connection_fix_href(source_id)
+                    ),
                 }
             )
         return issues

@@ -389,7 +389,7 @@
    themselves around. `inbound_triggers_enabled` is exposed by no API — the
    management routes work either way, only the public fire URL is gated — so
    the page is the one place an owner learns their fire URL will 404. #}
-<script type="application/json" id="ag-autonomy-config">{{ {'inbound_triggers_enabled': (inbound_triggers_enabled if inbound_triggers_enabled is defined else none)} | tojson }}</script>
+<script type="application/json" id="ag-autonomy-config">{{ {'inbound_triggers_enabled': (inbound_triggers_enabled if inbound_triggers_enabled is defined else none), 'tools_runtime': (tools_runtime if tools_runtime is defined else false)} | tojson }}</script>
 {# The viewer's daily spend cap and their spend against it — the limit that
    actually stops a builder turn, which no API reports (Boundaries section,
    js/components/agent_boundaries.js). #}
@@ -5650,15 +5650,29 @@
     var box = builderView.querySelector('[data-ag-comp="create"]');
     if (box) box.focus();
   }
+  var IMAGE_UPLOAD_TIMEOUT_MS = 20000;
   function uploadImage(file) {
-    return builderEngine.connect().then(function () {
+    var timer;
+    var gaveUp = false;
+    var abort = typeof AbortController === 'function' ? new AbortController() : null;
+    var timeout = new Promise(function (_, reject) {
+      timer = setTimeout(function () {
+        gaveUp = true;
+        if (abort) abort.abort();
+        reject(new Error('Couldn\u2019t attach the image. Try again.'));
+      }, IMAGE_UPLOAD_TIMEOUT_MS);
+    });
+    var upload = builderEngine.connect().then(function () {
+      if (gaveUp) throw new Error('Couldn\u2019t attach the image. Try again.');
       var session = builderEngine.state.session;
       if (!session || !session.id) throw new Error('The conversation could not be opened for the image.');
       var fd = new FormData();
       fd.append('file', file.image, file.name);
       fd.append('kind', 'image');
       fd.append('chat_id', session.id);
-      return fetch('/api/chat/uploads', { method: 'POST', body: fd, credentials: 'same-origin' });
+      return fetch('/api/chat/uploads', {
+        method: 'POST', body: fd, credentials: 'same-origin', signal: abort ? abort.signal : undefined
+      });
     }).then(function (r) {
       if (r.ok) return r.json();
       return r.json().catch(function () { return {}; }).then(function (b) {
@@ -5666,6 +5680,8 @@
         throw new Error(typeof d === 'string' ? d : (r.status === 413 ? 'The image is too large to attach.' : 'The image could not be uploaded (HTTP ' + r.status + ').'));
       });
     });
+    return Promise.race([upload, timeout]).then(function (v) { clearTimeout(timer); return v; },
+      function (e) { clearTimeout(timer); throw e; });
   }
   function imageBlock(path) {
     return '\n\n[Attached image: ' + path + ' \u2014 open it with the Read tool before answering.]' +
