@@ -263,7 +263,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="memory_decision_effects",
         purpose="rollout",
-        issue=954,
+        issue=5708,
         introduced="2026-10-27",
         config_keys=("features", "memory_decision_effects"),
         env_var="",
