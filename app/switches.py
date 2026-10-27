@@ -2997,6 +2997,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="library_xlsm_and_visio",
+        purpose="rollout",
+        issue=5791,
+        introduced="2026-10-27",
+        config_keys=("features", "library_xlsm_and_visio"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Library accepts macro-enabled Excel workbooks (.xlsm) and Visio diagrams (.vsdx). An .xlsm "
+            "becomes a queryable table per sheet like an .xlsx (its macros are never run); a .vsdx is indexed "
+            "as the text on each page's shapes plus the connections between them, so it can be searched and "
+            "cited. Off: both are refused at upload as before. Live, read on every upload."
+        ),
+    ),
+    Switch(
         name="facts_exclude_paths",
         purpose="rollout",
         issue=5803,
