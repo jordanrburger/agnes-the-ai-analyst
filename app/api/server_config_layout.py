@@ -2841,6 +2841,15 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 28,
     },
+    "features.improvement_review_counts": {
+        "label": "Review filters and counts cover every proposal",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The Review page filters and counts every proposal on the server, not only the loaded page, and "
+        "the Review tab, Overview, Inbox and Improvement badge show the same waiting number.",
+        "control": "toggle",
+    },
     "memory.rules_budget_tokens": {
         "label": "Memory budget per conversation",
         "area": "knowledge",

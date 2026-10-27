@@ -5,6 +5,7 @@ from src.corporate_memory.scope import MemoryReader
 import logging
 from functools import cached_property
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
@@ -85,6 +86,8 @@ from src.repositories.improvement_proposals_pg import (
     OPEN_STATUSES,
     STATUS_EVALUATING,
     TARGET_KIND_MEMORY,
+    ProposalFacetCounts,
+    ProposalFacets,
     STATUS_UNVERIFIED,
     STATUS_VERIFIED,
     TARGET_KIND_SOURCE_GAP,
@@ -111,6 +114,9 @@ LATEST_COMPARED_RUNS = 4
 COMPARED_ROLES = (ROLE_PROPOSAL, ROLE_RECHECK)
 TargetKind = Literal["memory", "semantic_model", "source_gap"]
 ProposalAction = Literal["create", "update", "retire", "resolve_conflict"]
+ProposalCheck = Literal[
+    "queued", "checking", "verified", "no_gain", "failed", "could_not_check", "decided_without", "not_checked"
+]
 ITEM_EVIDENCE_SHOWN = 50
 
 
@@ -366,8 +372,22 @@ class MemoryProposalListResponse(BaseModel):
     next_cursor: str | None = Field(None, description="Pass as `cursor` to get the next page; null on the last page.")
     status_counts: dict[str, int] = Field(
         default_factory=dict,
-        description="How many proposals the reviewer can list in each status, for the same target kind and action; "
-        "unaffected by `status`, `limit` and `cursor`.",
+        description="How many proposals the reviewer can list in each status, for the same target kind, `q`, "
+        "`action`, `domain_id` and `check`; unaffected by `status`, `limit` and `cursor`.",
+    )
+    total: int = Field(0, description="How many proposals match every filter and `status`; unaffected by `limit` and `cursor`.")
+    action_counts: dict[str, int] = Field(
+        default_factory=dict,
+        description="How many proposals have each action for the same status, `q`, `domain_id` and `check`.",
+    )
+    domain_counts: dict[str, int] = Field(
+        default_factory=dict,
+        description="How many proposals carry each domain id for the same status, `q`, `action` and `check`; "
+        "`none` counts the proposals with no domain, and a proposal in two domains counts in both.",
+    )
+    check_counts: dict[str, int] = Field(
+        default_factory=dict,
+        description="How many proposals are in each check state for the same status, `q`, `action` and `domain_id`.",
     )
 
 
@@ -1255,19 +1275,43 @@ def _in_status(row_status: str, status: str | None) -> bool:
     return row_status in OPEN_STATUSES if status == "open" else row_status == status
 
 
+@dataclass(frozen=True)
+class _ProposalPage:
+    rows: list[dict[str, Any]]
+    status_counts: dict[str, int]
+    total: int
+    facet_counts: ProposalFacetCounts
+    next_cursor: str | None
+
+
+def _status_total(counts: dict[str, int], status: str | None) -> int:
+    return sum(n for name, n in counts.items() if _in_status(name, status))
+
+
+def _tally(values: list[str]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for value in values:
+        counts[value] = counts.get(value, 0) + 1
+    return counts
+
+
 def _owner_page(
     reviewer: _Reviewer, scope: dict[str, Any], status: str | None, limit: int, cursor: str | None
-) -> tuple[list[dict[str, Any]], dict[str, int], str | None]:
+) -> _ProposalPage:
     models: dict[str, Any] = {}
     rows = improvement_proposals_repo().list(limit=None, **scope)
     visible = [r for r in rows if owner_may_see(reviewer.owned, r, models)]
-    counts: dict[str, int] = {}
-    for row in visible:
-        counts[row["status"]] = counts.get(row["status"], 0) + 1
+    counts = _tally([row["status"] for row in visible])
+    in_status = [r for r in visible if _in_status(r["status"], status)]
     marker = _decode_cursor(cursor)
-    wanted = [r for r in visible if _in_status(r["status"], status) and _after(r, marker)]
+    wanted = [r for r in in_status if _after(r, marker)]
     page = wanted[:limit]
-    return page, counts, _encode_cursor(page[-1]) if len(wanted) > limit else None
+    facets = ProposalFacetCounts(
+        action=_tally([r["action"] for r in in_status]),
+        domain={"none": len(in_status)} if in_status else {},
+        check={"not_checked": len(in_status)} if in_status else {},
+    )
+    return _ProposalPage(page, counts, len(in_status), facets, _encode_cursor(page[-1]) if len(wanted) > limit else None)
 
 
 def _proposal_page(
@@ -1277,13 +1321,21 @@ def _proposal_page(
     status: str | None,
     limit: int,
     cursor: str | None,
-) -> tuple[list[dict[str, Any]], dict[str, int], str | None]:
+) -> _ProposalPage:
     if owner_list:
         return _owner_page(reviewer, scope, status, limit, cursor)
     repo = improvement_proposals_repo()
     rows = repo.list(status=status, limit=limit + 1, after=_decode_cursor(cursor), **scope)
     page = rows[:limit]
-    return page, repo.count_by_status(**scope), _encode_cursor(page[-1]) if len(rows) > limit else None
+    counts = repo.count_by_status(**scope)
+    facet_scope = {key: value for key, value in scope.items() if key != "action"}
+    return _ProposalPage(
+        page,
+        counts,
+        _status_total(counts, status),
+        repo.facet_counts(status=status, **facet_scope),
+        _encode_cursor(page[-1]) if len(rows) > limit else None,
+    )
 
 
 @router.get("/proposals", response_model=MemoryProposalListResponse)
@@ -1294,7 +1346,9 @@ def list_memory_proposals(
     q: str | None = Query(None, max_length=200),
     reviewer: _Reviewer = Depends(_proposal_reviewer),
     target_kind: TargetKind = Query("memory"),
-    action: ProposalAction | None = Query(None),
+    action: list[ProposalAction] | None = Query(None),
+    domain_id: list[str] | None = Query(None, max_length=100),
+    check: list[ProposalCheck] | None = Query(None),
 ) -> MemoryProposalListResponse:
     """Proposals waiting for or past review, newest first, each with its latest check evaluation.
 
@@ -1302,11 +1356,15 @@ def list_memory_proposals(
     the semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings
     instead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;
     both are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics
-    they own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`. `status=open` lists every
+    they own. `action` narrows the list to proposal actions, e.g. `resolve_conflict`, `domain_id` to proposals in
+    any of the given domains (`none`: proposals with no domain) and `check` to check states (`queued`, `checking`,
+    `verified`, `no_gain`, `failed`, `could_not_check`, `decided_without`, `not_checked`); each may repeat and
+    keeps the proposals matching any of its values. `status=open` lists every
     proposal still waiting for review (queued, checking, or checked), however many were decided since. `cursor` (the
     `next_cursor` of the previous page) pages through the list newest first, `q` narrows it to proposals whose
     title, statement or subject contains the text, and `status_counts` gives the true total per status for the
-    same filters. Each row's
+    same filters. `total` counts every match, and `action_counts`, `domain_counts` and `check_counts` count the
+    proposals each value of that filter would show with the other filters kept. Each row's
     `can_decide` says whether the signed-in reviewer may reject it.
     """
     owner_list = target_kind == SEMANTIC_TARGET_KIND and reviewer.curated is not None and bool(reviewer.owned)
@@ -1316,13 +1374,17 @@ def list_memory_proposals(
         "target_kind": target_kind,
         "domain_ids": None if reviewer.curated is None or owner_list else sorted(reviewer.curated),
         "include_unassigned": reviewer.curated is None,
-        "action": action,
+        "action": None,
         "include_admin_only": reviewer.curated is None,
         "metric_ids": sorted(reviewer.owned) if owner_list else None,
         "reader": MemoryReader.organisation(),
         "query": q.strip() if q and q.strip() else None,
+        "facets": ProposalFacets(
+            actions=tuple(action or ()), domain_ids=tuple(domain_id or ()), check_kinds=tuple(check or ())
+        ),
     }
-    rows, status_counts, next_cursor = _proposal_page(reviewer, owner_list, scope, status, limit, cursor)
+    listed = _proposal_page(reviewer, owner_list, scope, status, limit, cursor)
+    rows, status_counts, next_cursor = listed.rows, listed.status_counts, listed.next_cursor
     ids = [r["id"] for r in rows]
     evaluations = memory_checks_repo().latest_evaluations(ids, reader=MemoryReader.organisation())
     evidence = improvement_proposals_repo().evidence_summary(ids, reader=MemoryReader.organisation())
@@ -1337,6 +1399,10 @@ def list_memory_proposals(
     curator_sets = _curator_sets(rows)
     return MemoryProposalListResponse(
         status_counts=status_counts,
+        total=listed.total,
+        action_counts=listed.facet_counts.action,
+        domain_counts=listed.facet_counts.domain,
+        check_counts=listed.facet_counts.check,
         next_cursor=next_cursor,
         proposals=[
             MemoryProposalSummaryOut.model_validate(
