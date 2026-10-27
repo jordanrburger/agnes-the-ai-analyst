@@ -4647,33 +4647,29 @@ def resolve_table_dependencies(sql: str, *, catalog=None, require_resolved: bool
             if m.group(1).strip('"') not in _PATH_PREFIXES:
                 raise UnresolvedTableDependency(m.group(0))
         if require_resolved:
-            _require_bigquery_relations_resolved(text, ids, rows, repo)
+            _require_bigquery_relations_resolved(text, ids, repo)
     return ids
 
 
-def _require_bigquery_relations_resolved(text: str, ids: list[str], rows: list[dict], repo) -> None:
+def _require_bigquery_relations_resolved(text: str, ids: list[str], repo) -> None:
     import sqlglot
     from sqlglot import exp
 
+    rule = "For BigQuery tables in a workflow, write full dataset paths; use UNNEST for arrays; CTEs are not supported"
     try:
         statements = [t for t in sqlglot.parse(text, read="bigquery") if t is not None]
     except sqlglot.errors.SqlglotError:
-        raise UnresolvedTableDependency("query cannot be verified") from None
-    if len(statements) != 1:
-        raise UnresolvedTableDependency("query cannot be verified")
-    tree = statements[0]
-    ctes = {str(cte.alias).lower() for cte in tree.find_all(exp.CTE) if cte.alias}
-    known = {i.lower() for i in ids}
-    known |= {str(r.get("name") or "").lower() for r in rows if str(r.get("id") or "") in ids}
-    for table in tree.find_all(exp.Table):
-        name = table.name
-        if not name:
-            raise UnresolvedTableDependency("query cannot be verified")
-        if table.db or table.catalog:
-            if repo.find_by_bq_path(table.db or table.catalog, name) is None:
-                raise UnresolvedTableDependency(".".join(p for p in (table.catalog, table.db, name) if p))
-        elif name.lower() not in ctes and name.lower() not in known:
-            raise UnresolvedTableDependency(name)
+        raise UnresolvedTableDependency(f"query cannot be verified. {rule}") from None
+    if len(statements) != 1 or statements[0].find(exp.CTE) is not None:
+        raise UnresolvedTableDependency(f"query cannot be verified. {rule}")
+    for table in statements[0].find_all(exp.Table):
+        if not table.name or not (table.db or table.catalog):
+            raise UnresolvedTableDependency(f"{table.name or 'a table'} is not a full dataset path. {rule}")
+        row = repo.find_by_bq_path(table.db or table.catalog, table.name)
+        if row is None:
+            raise UnresolvedTableDependency(f"{table.sql(dialect='bigquery')} is not a registered table. {rule}")
+        if str(row.get("id")) not in ids:
+            ids.append(str(row.get("id")))
 
 
 class _PolicyResolutionFailed(Exception):

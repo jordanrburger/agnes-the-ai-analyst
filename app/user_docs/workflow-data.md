@@ -37,6 +37,10 @@ it over as the agent step's `input`. Two actions do the reading.
   cut.
 - A test run runs the query for real, since it only reads.
 
+For BigQuery tables, write full dataset paths, such as `` `project.dataset.table` ``, and use `UNNEST` to open
+an array column. A bare table name, a `WITH` clause or an array join without `UNNEST` is refused when you check the
+workflow.
+
 ## Search a collection
 
 `agnes.search_collection` searches one collection. The collection is a

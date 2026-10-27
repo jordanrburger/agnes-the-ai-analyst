@@ -184,6 +184,12 @@ again under the same id, or a name that now means another table, is a different 
 tables resolve again on the same catalog snapshot the query then runs on, and any difference refuses the step
 (`tables_changed`) until the workflow is activated again. Retry class `safe`; a test run runs it live.
 
+**BigQuery SQL.** A query the local engine cannot parse (a backtick BigQuery path) is accepted only when every table
+reference is a full dataset path (`` `project.dataset.table` `` or `` `dataset.table` ``) that resolves to a registered
+table; each resolved table is pinned. A bare table name, any CTE (`WITH`), and a correlated array join without
+`UNNEST` are refused with "For BigQuery tables in a workflow, write full dataset paths; use UNNEST for arrays; CTEs
+are not supported".
+
 **`agnes.search_collection`.** `collection` is a `collection` binding (never a literal and never taken from a step);
 `query` is text and may come from an earlier step's output; `top_k` is 1 to 20 (default 5). The search runs as the
 owner over that one collection: a collection the owner cannot read answers nothing, and a tiered collection whose text

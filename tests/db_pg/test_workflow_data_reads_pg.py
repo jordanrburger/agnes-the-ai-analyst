@@ -392,19 +392,62 @@ def test_a_registered_bigquery_backtick_path_is_ready_and_pinned(world):
     assert report.pins["tables"]["orders_q"][0].startswith("bq_orders@")
 
 
-def test_a_backtick_query_that_also_reads_a_missing_table_is_red(world):
+def _register_bigquery(table_id: str, bucket: str, table: str) -> None:
     from src.repositories import table_registry_repo
 
     table_registry_repo().register(
-        id="bq_orders",
-        name="bq_orders",
-        source_type="bigquery",
-        bucket="sales",
-        source_table="orders",
-        query_mode="remote",
+        id=table_id, name=table_id, source_type="bigquery", bucket=bucket, source_table=table, query_mode="remote"
     )
+
+
+def _report_for(world, sql: str):
     raw = _definition(world.collection)
-    raw["do"][0]["orders_q"]["input"]["sql"] = (
-        "select count(*) from `my-project.sales.orders` as o cross join definitely_missing_table as m"
+    raw["do"][0]["orders_q"]["input"]["sql"] = sql
+    return readiness(_save(world, raw), 1, probe=False)
+
+
+def _messages(report) -> str:
+    return " ".join(c.message for c in report.checks if c.status == "red")
+
+
+def test_a_backtick_query_that_also_reads_a_missing_table_is_red(world):
+    _register_bigquery("bq_orders", "sales", "orders")
+    report = _report_for(
+        world, "select count(*) from `my-project.sales.orders` as o cross join definitely_missing_table as m"
     )
-    assert "data_tables_unresolved" in _red(readiness(_save(world, raw), 1, probe=False))
+    assert "data_tables_unresolved" in _red(report)
+    assert "full dataset paths" in _messages(report)
+
+
+def test_a_bigquery_array_join_needs_an_explicit_unnest(world):
+    _register_bigquery("bq_orders", "sales", "orders")
+    bare = _report_for(world, "select o.id from `my-project.sales.orders` as o left join o.items on true")
+    assert "data_tables_unresolved" in _red(bare)
+    assert "UNNEST" in _messages(bare)
+    unnest = _report_for(
+        world, "select o.id from `my-project.sales.orders` as o left join unnest(o.items) as i on true"
+    )
+    assert unnest.ready, _red(unnest)
+
+
+def test_a_cte_in_a_bigquery_query_is_refused_even_when_it_hides_a_missing_table(world):
+    _register_bigquery("bq_orders", "sales", "orders")
+    report = _report_for(
+        world,
+        "select * from `my-project.sales.orders` as o where o.id in "
+        "(with x as (select 1 as id from missing) select id from x)",
+    )
+    assert "data_tables_unresolved" in _red(report)
+    assert "CTEs are not supported" in _messages(report)
+
+
+def test_two_part_and_three_part_bigquery_paths_both_pin_their_tables(world):
+    _register_bigquery("bq_orders", "sales", "orders")
+    _register_bigquery("bq_users", "crm", "users")
+    report = _report_for(
+        world,
+        "select * from `my-project.sales.orders` as o join `crm.users` as u on o.user = u.id",
+    )
+    assert report.ready, _red(report)
+    pinned = {item.partition("@")[0] for item in report.pins["tables"]["orders_q"]}
+    assert pinned == {"bq_orders", "bq_users"}
