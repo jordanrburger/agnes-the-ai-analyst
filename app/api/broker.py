@@ -568,12 +568,24 @@ def require_broker_ticket(request: Request) -> Dict[str, Any]:
     refusal = channel_turns.gate_broker_ticket(row)
     if refusal is not None:
         raise HTTPException(status_code=401, detail=refusal)
-    from app.auth.run_identity import AGENT_PAUSED, TASK_YIELDED, session_agent_is_paused, session_run_is_yielded
+    from app.auth.run_identity import AGENT_PAUSED, TASK_YIELDED, agent_is_paused, session_run_is_yielded
+    from src.workflows.agent_claims import ticket_refusal, ticket_session
 
-    if session_agent_is_paused(row.get("session_id")):
+    session = ticket_session(row)
+    if session is not None and agent_is_paused(getattr(session, "agent_id", None)):
         raise HTTPException(status_code=403, detail=AGENT_PAUSED)
     if session_run_is_yielded(row.get("session_id")):
         raise HTTPException(status_code=403, detail=TASK_YIELDED)
+    step_refusal = ticket_refusal(row)
+    if step_refusal is not None:
+        log_safe(
+            user_id=_replay_actor_user_id(row.get("session_id")),
+            action="broker_workflow_step_rejected",
+            params={"reason": step_refusal, "scope": row.get("scope"), "session_id": row.get("session_id")},
+            result="denied",
+            client_kind="broker",
+        )
+        raise HTTPException(status_code=403, detail=step_refusal)
     return row
 
 
@@ -757,7 +769,10 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
     # (``target.path`` is exactly ``request.url.path`` at replay time).
     match_path = target.path
 
-    session_row = await asyncio.to_thread(lambda: chat_session_repo().get_session(row["session_id"]))
+    if "_session" in row:
+        session_row = row["_session"]
+    else:
+        session_row = await asyncio.to_thread(lambda: chat_session_repo().get_session(row["session_id"]))
     if is_action_mode_session(session_row) and not (
         row.get("scope") == "mcp" and method in ("GET", "POST") and _ACTION_MODE_PATH.match(match_path)
     ):
@@ -807,13 +822,35 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
 
     jwt_token = _mint_identity_jwt(row["session_id"], admin_gate_closed=not is_admin_route)
     transport = httpx.ASGITransport(app=_BrokerReplayApp(request.app, row["session_id"]))
+    import contextlib
+
+    from src.workflows.agent_claims import refresh_ticket_refusal, request_state
+
+    if "_step_refusal" in row:
+        fresh = await asyncio.to_thread(refresh_ticket_refusal, row)
+        if fresh is not None:
+            log_safe(
+                user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id"), session_row),
+                action="broker_workflow_step_rejected",
+                params={"reason": fresh, "scope": row.get("scope"), "session_id": row.get("session_id")},
+                result="denied",
+                client_kind="broker",
+            )
+            raise HTTPException(status_code=403, detail=fresh)
+    shared = {"refusal": row["_step_refusal"]} if "_step_refusal" in row else {}
+    scope = (
+        request_state(row.get("session_id"), row["_session"], **shared)
+        if "_session" in row
+        else contextlib.nullcontext()
+    )
     async with httpx.AsyncClient(transport=transport, base_url="http://broker-replay") as client:
-        resp = await client.request(
-            method,
-            target,
-            headers={"Authorization": f"Bearer {jwt_token}"},
-            json=body.get("body"),
-        )
+        with scope:
+            resp = await client.request(
+                method,
+                target,
+                headers={"Authorization": f"Bearer {jwt_token}"},
+                json=body.get("body"),
+            )
     if is_admin_route:
         log_safe(
             user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id"), session_row),
@@ -1793,7 +1830,9 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
         # calls and costs no CPU, which is exactly the shape of the
         # concurrency-ramp latency that made sandbox egress calls miss their
         # caller's deadline. Same rule the `llm`-scope read above states.
-        agent_row, caller_user_id = await asyncio.to_thread(_agent_and_caller_for_ticket, row, llm_scope_session)
+        agent_row, caller_user_id = await asyncio.to_thread(
+            _agent_and_caller_for_ticket, row, llm_scope_session or row.get("_session")
+        )
     if agent_row is not None:
         utility_models = getattr(chat_cfg, "agent_api_utility_models", []) or []
         budget_ttl_s = getattr(chat_cfg, "agent_api_budget_cache_ttl_s", 60)
@@ -1834,7 +1873,9 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
         # it is allowed, the next one is not. Same no-Retry-After rule as the
         # monthly budget above: an SDK must not auto-retry an exhaustion.
         # Off the event loop (1-2 repo reads); `None` on the DuckDB backend.
-        run_state = await asyncio.to_thread(run_budget_state, agent_row["id"], row.get("session_id"))
+        run_state = await asyncio.to_thread(
+            run_budget_state, agent_row["id"], row.get("session_id"), llm_scope_session or row.get("_session")
+        )
         run_err = check_run_budget(run_state)
         if run_err:
             budget_limit, spent = run_state  # type: ignore[misc]

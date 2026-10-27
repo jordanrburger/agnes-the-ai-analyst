@@ -44,6 +44,8 @@ class ActionContract:
     source_label: str | None = None
     audience_kind: str | None = None
     mcp_tool: str | None = None
+    mcp_destination_args: tuple[tuple[str, str], ...] = ()
+    mcp_forbidden_args: tuple[str, ...] = ()
 
     def definition(self) -> dict[str, Any]:
         return {
@@ -132,6 +134,7 @@ _CONTRACTS: tuple[ActionContract, ...] = (
         output_schema=_LINEAR_ISSUES,
         source_label="linear_project",
         mcp_tool="list_issues",
+        mcp_destination_args=(("project", "project"),),
     ),
     ActionContract(
         name="linear.read_comments",
@@ -145,6 +148,15 @@ _CONTRACTS: tuple[ActionContract, ...] = (
         output_schema=_LINEAR_COMMENTS,
         source_label="linear_project",
         mcp_tool="list_comments",
+        mcp_destination_args=(("project", "projectId"),),
+        mcp_forbidden_args=(
+            "issueId",
+            "documentId",
+            "milestoneId",
+            "initiativeId",
+            "statusUpdateId",
+            "statusUpdateType",
+        ),
     ),
     ActionContract(
         name="linear.create_comment",

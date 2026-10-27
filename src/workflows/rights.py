@@ -148,6 +148,18 @@ def agent_rights(owner_user_id: str, slug: str) -> tuple[RightsResult, dict[str,
     return _OK, agent
 
 
+def _instruction_source(agent: dict[str, Any]) -> dict[str, Any] | None:
+    from src.voice.instructions import InstructionsUnavailable, bound_artifact_id, resolve_agent_instructions
+
+    if bound_artifact_id(agent) is None:
+        return None
+    try:
+        resolved = resolve_agent_instructions(agent)
+    except InstructionsUnavailable as exc:
+        return {"unavailable": exc.code}
+    return {"artifact_id": resolved.artifact_id, "version": resolved.version, "sha256": resolved.sha256}
+
+
 def agent_digest(agent: dict[str, Any]) -> str:
     keys = (
         "system_prompt",
@@ -161,5 +173,8 @@ def agent_digest(agent: dict[str, Any]) -> str:
         "connections_mode",
     )
     fields = {k: agent.get(k) for k in keys}
+    source = _instruction_source(agent)
+    if source is not None:
+        fields["instructions"] = source
     payload = json.dumps(fields, sort_keys=True, separators=(",", ":"), default=str)
     return "sha256:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
