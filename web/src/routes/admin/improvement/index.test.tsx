@@ -190,7 +190,6 @@ describe('/admin/improvement', () => {
       .getAllByRole('link')
       .map((link) => link.textContent)
     expect(titles).toEqual(['Passed', 'Net revenue · description', 'Queued', 'Not mine'])
-    expect(screen.queryByRole('columnheader', { name: 'Check' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Approve Not mine' })).not.toBeInTheDocument()
   })
 

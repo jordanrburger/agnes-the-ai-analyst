@@ -248,7 +248,7 @@ function semanticSection(proposal: Proposal, readable: boolean): DetailSection |
     return {
       id: 'semantic',
       title: 'Semantic layer edit',
-      body: <SemanticEditChange edit={edit} />,
+      body: <SemanticEditChange action={proposal.action} edit={edit} />,
     }
   return {
     id: 'semantic',

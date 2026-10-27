@@ -42,22 +42,54 @@ const Marked = ({ parts, side }: { parts: DiffLine[]; side: 'added' | 'removed' 
 
 const plain = (text: string) => <span className="tw:whitespace-pre-wrap">{text || '–'}</span>
 
-export const SemanticEditChange = ({ edit }: { edit: SemanticEdit }) => {
+const RETIRED_TEXT =
+  'This edit is removed. Readers see the source text, or the other edits on it, again.'
+
+const exactFacts = (edit: SemanticEdit) => {
   const after = textAfterApproval(edit)
   const parts = edit.current_text ? wordDiff(edit.current_text, after) : null
+  return [
+    { label: 'Change', value: semanticOpText(edit.op) },
+    {
+      label: 'Now',
+      value: parts ? <Marked parts={parts} side="removed" /> : plain(edit.current_text),
+    },
+    {
+      label: 'After approval',
+      value: parts ? <Marked parts={parts} side="added" /> : plain(after),
+    },
+  ]
+}
+
+const changeFacts = (action: string, edit: SemanticEdit) => {
+  if (action === 'retire')
+    return [
+      { label: 'Change', value: 'Remove this edit' },
+      { label: 'Now', value: plain(edit.current_text) },
+      { label: 'After approval', value: RETIRED_TEXT },
+    ]
+  if (edit.op === 'append_caveat' && action !== 'create')
+    return [
+      { label: 'Change', value: 'Replace a caveat' },
+      { label: 'Now', value: plain(edit.current_text) },
+      {
+        label: 'New caveat',
+        value: (
+          <ins style={ADDED_STYLE} className="tw:whitespace-pre-wrap">
+            {edit.new_text}
+          </ins>
+        ),
+      },
+    ]
+  return exactFacts(edit)
+}
+
+export const SemanticEditChange = ({ action, edit }: { action: string; edit: SemanticEdit }) => {
   const probe = semanticProbeText(edit.probe_verdict, edit.probe_reason)
   return (
     <FactList
       facts={[
-        { label: 'Change', value: semanticOpText(edit.op) },
-        {
-          label: 'Now',
-          value: parts ? <Marked parts={parts} side="removed" /> : plain(edit.current_text),
-        },
-        {
-          label: 'After approval',
-          value: parts ? <Marked parts={parts} side="added" /> : plain(after),
-        },
+        ...changeFacts(action, edit),
         ...(edit.base_text && edit.base_text !== edit.current_text
           ? [{ label: 'Source text', value: plain(edit.base_text) }]
           : []),

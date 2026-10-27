@@ -187,16 +187,20 @@ export function waitingColumns(
     { id: 'why', header: 'Why', compact: 'hide', cell: (row) => whyText(row) },
     {
       id: 'reaches',
-      header: 'Reaches · Domain',
+      header: 'Reaches',
       cell: (row) => (
         <span className="tw:inline-flex tw:flex-col tw:gap-1">
           <ReachCell shared={row.shared_with} domains={domains} showReason={false} />
-          <DomainCell
-            domainIds={row.domain_ids}
-            unsharedIds={row.shared_with.unshared_domains}
-            domains={domains}
-            emptyText=""
-          />
+          {row.domain_ids.length > 0 && (
+            <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-1">
+              <span className="tw:text-xs tw:text-muted-foreground">Domain</span>
+              <DomainCell
+                domainIds={row.domain_ids}
+                unsharedIds={row.shared_with.unshared_domains}
+                domains={domains}
+              />
+            </span>
+          )}
         </span>
       ),
     },
