@@ -538,7 +538,8 @@ def test_a_rework_approval_by_a_lent_agent_or_the_owner_runs_under_the_borrower(
     assert row["state"] == "denied" and "shorten" in str(row.get("decision_reason"))
     escalated, escalated_invocation = decide("rw3", A.Verdict(False, "not sure", escalate=True))
     assert escalated.status == "pending"
-    assert [r["policy"] for r in workflow_approvals_repo().for_invocation(escalated_invocation["id"])][-1] == "person"
+    escalated_rows = workflow_approvals_repo().for_invocation(escalated_invocation["id"])
+    assert {r["policy"] for r in escalated_rows} == {"agent", "person"}
 
     runs = agent_runs_repo()
     assert runs.list_for_agent("wfa-chief") == []

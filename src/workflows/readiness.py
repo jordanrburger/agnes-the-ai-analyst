@@ -587,9 +587,11 @@ def _approver_checks(
     run: _Run,
     definition: dict[str, Any],
     owner: str,
-    loans: dict[str, dict[str, Any]],
-    loaned_agents: dict[str, dict[str, Any]],
+    loans: dict[str, dict[str, Any]] | None = None,
+    loaned_agents: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, dict[str, Any]]:
+    loans = loans or {}
+    loaned_agents = loaned_agents or {}
     from connectors.llm.factory import _load_ai_config_or_none
     from src.workflows.approval_policy import parse_policy
     from src.workflows.approvals import approver_agent_problem
