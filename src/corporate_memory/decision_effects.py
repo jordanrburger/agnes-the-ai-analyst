@@ -57,8 +57,17 @@ def _retired(
         "id": item_id if visible else None,
         "title": str(item["title"]) if visible and item is not None else None,
         "active": item is not None and item.get("status") == "active",
-        "retired_by_this": item is not None and item.get("retired_by_proposal_id") == proposal_id,
+        "retired_by_this": item is not None and _retired_by(item, proposal_id),
     }
+
+
+def _retired_by(item: Mapping[str, Any], proposal_id: str) -> bool:
+    if item.get("status") == "active":
+        return False
+    recorded = item.get("retired_by_proposal_id")
+    if recorded is None and item.get("retired_by") is None:
+        return True
+    return recorded == proposal_id
 
 
 def decision_effects(

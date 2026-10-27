@@ -59160,7 +59160,7 @@
             "title": "Id"
           },
           "retired_by_this": {
-            "description": "Whether this proposal's approval is what retired the item.",
+            "description": "Whether this proposal's approval is what retired the item; true for an item retired before retirements were recorded, which names no proposal.",
             "title": "Retired By This",
             "type": "boolean"
           },

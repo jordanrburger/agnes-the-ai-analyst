@@ -206,7 +206,10 @@ class MemoryRetiredItemOut(BaseModel):
     id: str | None = Field(description="The item's id; null when it sits in a domain the reader cannot see.")
     title: str | None = Field(description="The item's title; null when it sits in a domain the reader cannot see.")
     active: bool = Field(description="Whether the item is still active, so approving would retire it now.")
-    retired_by_this: bool = Field(description="Whether this proposal's approval is what retired the item.")
+    retired_by_this: bool = Field(
+        description="Whether this proposal's approval is what retired the item; true for an item retired before "
+        "retirements were recorded, which names no proposal."
+    )
 
 
 class MemoryDecisionResultOut(BaseModel):

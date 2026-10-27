@@ -54619,7 +54619,7 @@ export interface components {
             id: string | null;
             /**
              * Retired By This
-             * @description Whether this proposal's approval is what retired the item.
+             * @description Whether this proposal's approval is what retired the item; true for an item retired before retirements were recorded, which names no proposal.
              */
             retired_by_this: boolean;
             /**
