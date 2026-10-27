@@ -196,10 +196,14 @@ def test_a_test_run_simulates_without_calling_jira():
     from src.workflows.actions import jira
 
     out = jira.JiraCreateIssue().simulate(SimpleNamespace(), _plan())
-    assert out["ref"].startswith("simulated:")
+    assert out["ref"] == out["key"] and out["key"].startswith("SIM-")
+    assert out == jira.JiraCreateIssue().simulate(SimpleNamespace(), _plan())
 
 
-def _readiness_run(monkeypatch, outcome):
+fetch_subjects: list = []
+
+
+def _readiness_run(monkeypatch, outcome, definition=None):
     from datetime import UTC, datetime
 
     from src.workflows import readiness, rights
@@ -207,19 +211,58 @@ def _readiness_run(monkeypatch, outcome):
 
     monkeypatch.setattr(rights, "find_connection", lambda name: {"id": "jira", "name": "jira"})
 
+    fetch_subjects.clear()
+
     def fetch(source, subject, site, project, issue_type):
+        fetch_subjects.append(subject)
         if isinstance(outcome, BaseException):
             raise outcome
         return outcome
 
     monkeypatch.setattr(jira, "fetch_required_fields", fetch)
     run = readiness._Run("wf", datetime.now(UTC))
-    readiness._jira_checks(run, _definition(), "owner", True)
+    readiness._jira_checks(run, definition or _definition(), "owner", True)
     return [(c.code, c.status) for c in run.checks]
 
 
 def test_readiness_refuses_an_issue_type_with_extra_required_fields(jira_on, monkeypatch):
-    assert _readiness_run(monkeypatch, ["Customer"]) == [("jira_required_fields", "red")]
-    assert _readiness_run(monkeypatch, []) == [("jira_issue_type_simple", "ok")]
+    assert _readiness_run(monkeypatch, (["Customer"], False)) == [("jira_required_fields", "red")]
+    assert _readiness_run(monkeypatch, ([], False)) == [("jira_issue_type_simple", "ok")]
     assert _readiness_run(monkeypatch, None) == [("jira_issue_type_unchecked", "unknown")]
     assert _readiness_run(monkeypatch, LookupError("no such type")) == [("jira_issue_type_unchecked", "unknown")]
+
+
+def test_readiness_requires_the_step_to_give_a_description_when_the_issue_type_needs_one(jira_on, monkeypatch):
+    assert _readiness_run(monkeypatch, ([], True)) == [("jira_description_required", "red")]
+    given = _definition()
+    given["do"][3]["route"]["switch"][0]["do"][-1]["file"]["input"]["description"] = "$assess.output.quotes"
+    assert _readiness_run(monkeypatch, ([], True), given) == [("jira_issue_type_simple", "ok")]
+    blank = _definition()
+    blank["do"][3]["route"]["switch"][0]["do"][-1]["file"]["input"]["description"] = " "
+    assert _readiness_run(monkeypatch, ([], True), blank) == [("jira_description_required", "red")]
+
+
+def test_readiness_asks_jira_as_the_lender_when_the_connection_is_lent(jira_on, monkeypatch):
+    from src.workflows import consents
+
+    lent = SimpleNamespace(connection="jira", person_user_id="lender", operations=("jira.create_issue",))
+    monkeypatch.setattr(consents, "required_consents", lambda definition: [lent])
+    assert _readiness_run(monkeypatch, ([], False)) == [("jira_issue_type_simple", "ok")]
+    assert fetch_subjects == ["lender"]
+    monkeypatch.setattr(consents, "required_consents", lambda definition: [])
+    _readiness_run(monkeypatch, ([], False))
+    assert fetch_subjects == ["owner"]
+
+
+def test_dispatch_rejects_a_missing_description_when_the_issue_type_requires_one(monkeypatch):
+    from src.workflows.actions import jira
+
+    plan = _plan()
+    del plan.payload["input"]["description"]
+    monkeypatch.setattr(jira, "fetch_required_fields", lambda *a: ([], True))
+    result, seen_call = _send(monkeypatch, _reply({"key": "SUP-1"}), plan=plan)
+    assert result.outcome == "rejected" and not seen_call
+    monkeypatch.setattr(jira, "fetch_required_fields", lambda *a: ([], False))
+    assert _send(monkeypatch, _reply({"key": "SUP-1"}), plan=plan)[0].outcome == "accepted"
+    monkeypatch.setattr(jira, "fetch_required_fields", lambda *a: None)
+    assert _send(monkeypatch, _reply({"key": "SUP-1"}), plan=plan)[0].outcome == "rejected"
