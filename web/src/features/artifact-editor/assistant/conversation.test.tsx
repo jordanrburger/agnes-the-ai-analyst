@@ -776,6 +776,42 @@ describe('the saved conversation', () => {
     })
   })
 
+  it('retries a free-text rewrite as a fresh request against the selection even while a summary is open', async () => {
+    const editor = open(DOCUMENT)
+    const assistSummary = vi.fn(async () => ({
+      turn_id: 's1',
+      reply: 'Added a summary.',
+      summary: 'A short summary.',
+      base_revision: 1,
+      charged: 'settled' as const,
+      saved: true,
+    }))
+    const h = harness(editor, {
+      ...chatApi(3, [{ ...STORED, asked: 'make it friendlier' }]),
+      assistSummary,
+    })
+    await loaded(h)
+    h.store.sendSummary(h.ctx)
+    await vi.waitFor(() => expect(h.store.get().phase).toBe('summary'))
+    const message = vi.fn(async () => ({
+      ...turnOf(1, { markdown: 'swift fox leaps' }),
+      kind: 'rewrite' as const,
+      insertion: null,
+      figure_html: null,
+      summary: null,
+      routing_turn_id: null,
+    }))
+    h.ctx.api.assistMessage = message as unknown as typeof h.ctx.api.assistMessage
+    select(editor, 'quick brown fox jumps')
+    expect(h.store.askFromHistory(h.ctx, 0)).toBe('sent')
+    await vi.waitFor(() => expect(message).toHaveBeenCalledTimes(1))
+    const body = (message.mock.calls[0] as unknown[])[1] as Record<string, unknown>
+    expect(body).toMatchObject({ message: 'make it friendlier', conversation_generation: 3 })
+    expect(body.selection).toMatchObject({ markdown: expect.stringContaining('quick brown fox') })
+    expect(body.summary_history).toBeUndefined()
+    expect(h.outcome).toHaveBeenCalledWith('wc', 's1', 'rejected', 3)
+  })
+
   it('waits for a reload in progress before sending and keeps an answer that could not be saved', async () => {
     const editor = open(DOCUMENT)
     const api = chatApi()

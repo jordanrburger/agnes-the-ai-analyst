@@ -1759,7 +1759,14 @@ function create(): AssistantStore {
         if (!readSelection(ctx.editor).ok) return 'needs-selection'
         const action = QUICK_ACTIONS.find((item) => item.value === entry.instruction)?.value
         if (action) self.send(ctx, { action })
-        else self.sendRouted(ctx, { message: entry.instruction })
+        else {
+          if (hasOpenProposal()) {
+            report(ctx, state.turnId, 'rejected')
+            clearAll(ctx.editor)
+            set(IDLE)
+          }
+          self.sendRouted(ctx, { message: entry.instruction })
+        }
         return 'sent'
       }
       self.sendRouted(ctx, { message: entry.instruction })
