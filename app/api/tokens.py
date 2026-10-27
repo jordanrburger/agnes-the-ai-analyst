@@ -8,13 +8,19 @@ from collections.abc import Callable
 from typing import Optional, List
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator
 
 from app.auth.access import require_admin
-from app.auth.dependencies import require_session_token, require_person_credential, get_current_user, _get_db
+from app.auth.dependencies import (
+    require_session_token,
+    require_person_credential,
+    get_current_user,
+    revocable_credential_id,
+    _get_db,
+)
 from app.auth.jwt import create_access_token
-from app.auth.pat_resolver import TELEMETRY_SCOPE
+from app.auth.pat_resolver import PARENT_TOKEN_ID_CLAIM, TELEMETRY_SCOPE
 from app.auth.super_admin import guard_protected_account
 from app.cursor import MAX_OFFSET
 
@@ -136,6 +142,7 @@ def mint_pat(
     payload: CreateTokenRequest,
     *,
     store: Callable[..., None] | None = None,
+    parent_token_id: str | None = None,
 ) -> CreateTokenResponse:
     """The one PAT-creation pipeline (validation → JWT mint → DB row).
 
@@ -196,7 +203,9 @@ def mint_pat(
         typ="pat",
         expires_delta=expires_delta,
         omit_exp=never_expires,
-        extra_claims={"scope": payload.scope},
+        extra_claims={"scope": payload.scope, PARENT_TOKEN_ID_CLAIM: parent_token_id}
+        if parent_token_id
+        else {"scope": payload.scope},
     )
     # Prefix: first 8 chars of the jti (UUID) — uniquely identifies the token in UI
     # without exposing JWT headers (which all start with "eyJhbGci…" and are useless
@@ -253,6 +262,7 @@ def _require_session_store(user: dict = Depends(get_current_user)) -> None:
 )
 def create_telemetry_token(
     payload: CreateTelemetryTokenRequest,
+    request: Request,
     user: dict = Depends(require_person_credential),
 ):
     name = f"{TELEMETRY_NAME_PREFIX}{payload.device}"
@@ -273,6 +283,7 @@ def create_telemetry_token(
         user["email"],
         CreateTokenRequest(name=name, scope=TELEMETRY_SCOPE, expires_in_days=None),
         store=_store_replacing_device_token,
+        parent_token_id=revocable_credential_id(request),
     )
     log_safe(
         user_id=user["id"],

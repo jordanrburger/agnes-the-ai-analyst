@@ -14,8 +14,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
-from app.auth.dependencies import _get_db, require_person_credential, require_session_token
+from app.auth.dependencies import _get_db, require_person_credential, require_session_token, revocable_credential_id
 from app.auth.jwt import create_access_token
+from app.auth.pat_resolver import PARENT_TOKEN_ID_CLAIM
 from app.coordination.factory import coordination, resolve_backend_name
 from app.instance_config import get_public_url
 from src.audit_helpers import log_safe
@@ -345,6 +346,7 @@ class RescopeSurfaceResponse(BaseModel):
     dependencies=[Depends(require_person_credential)],
 )
 async def rescope_surface(
+    request: Request,
     user=Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -370,7 +372,8 @@ async def rescope_surface(
     still using it; both tokens are the same user, listed side by side in
     /auth/tokens with their surface).
     """
-    if user.get("token_type") != "pat":
+    parent_token_id = revocable_credential_id(request)
+    if user.get("token_type") != "pat" or not parent_token_id:
         raise HTTPException(status_code=403, detail="rescope requires a PAT credential (run `agnes init` first)")
 
     token_id = str(uuid.uuid4())
@@ -381,7 +384,7 @@ async def rescope_surface(
         token_id=token_id,
         typ="pat",
         expires_delta=expires_delta,
-        extra_claims={"scope": "cli-login"},
+        extra_claims={"scope": "cli-login", PARENT_TOKEN_ID_CLAIM: parent_token_id},
     )
     expires_at = datetime.now(UTC) + expires_delta
     access_token_repo().create(

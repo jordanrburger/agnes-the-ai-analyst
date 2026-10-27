@@ -7371,7 +7371,9 @@ connector tokens, Cowork PATs, the scheduler token, the
 `X-StorageApi-Token` header and PATs of service accounts. The CLI treats
 the `403` as "skip the `.env`", and the connector-gws skill falls back to
 its interactive setup. `POST /cli/auth/rescope-surface` applies the same
-rule.
+rule. The `surface=all` token it mints (`agnes init --as-admin`) stops working
+when the personal access token that asked for it is revoked, deleted or
+expires.
 
 ### `POST /cli/auth/start` and `POST /cli/auth/exchange` — browser sign-in
 
@@ -7405,7 +7407,10 @@ request that would add a 21st for a new device answers `409` and mints nothing
 personal access token may call it: a telemetry token, a service account or any
 other credential gets `401`/`403`. Audited as `token.create` with
 `{name, scope: "telemetry", replaced}`. CLI: `agnes telemetry enable`; no MCP
-tool by design, since minting a credential is never MCP-exposed.
+tool by design, since minting a credential is never MCP-exposed. A token
+minted with a personal access token stops working when that token is revoked
+or deleted, but not when it expires; one minted with a browser session is not
+bound to it.
 
 ### `/api/data-apps` — Hosted data apps control plane
 

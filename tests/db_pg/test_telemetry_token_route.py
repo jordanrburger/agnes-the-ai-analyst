@@ -215,3 +215,45 @@ def test_parallel_mints_for_new_devices_respect_the_cap(seeded_app):
     assert codes.count(201) == 2, codes
     assert codes.count(409) == 6, codes
     assert len(_active_telemetry("analyst1")) == 20
+
+
+def test_a_telemetry_token_ends_with_a_revoked_or_deleted_pat_but_not_an_expired_one(seeded_app):
+    from datetime import UTC, datetime, timedelta
+
+    client = seeded_app["client"]
+    tokens = {}
+    for how in ("revoke", "delete", "expire", "keep"):
+        parent = mint_pat("analyst1", "analyst@test.com", CreateTokenRequest(name=f"p-{how}", expires_in_days=30))
+        r = client.post("/auth/tokens/telemetry", json={"device": how}, headers=_bearer(parent.token))
+        assert r.status_code == 201, r.text
+        tokens[how] = (parent.id, r.json()["token"])
+    repo = access_token_repo()
+    repo.revoke(tokens["revoke"][0])
+    repo.delete(tokens["delete"][0])
+    row = repo.get_by_id(tokens["expire"][0])
+    repo.delete(row["id"])
+    repo.create(
+        id=row["id"],
+        user_id=row["user_id"],
+        name=row["name"],
+        token_hash=row["token_hash"],
+        prefix=row["prefix"],
+        expires_at=datetime.now(UTC) - timedelta(minutes=1),
+        scopes=row["scopes"],
+    )
+    session = client.post(
+        "/auth/tokens/telemetry", json={"device": "browser"}, headers=_bearer(seeded_app["analyst_token"])
+    )
+
+    def otlp(token):
+        return client.post(
+            "/api/otlp/v1/logs",
+            content=b"",
+            headers={**_bearer(token), "Content-Type": "application/x-protobuf"},
+        ).status_code
+
+    assert otlp(tokens["revoke"][1]) == 401
+    assert otlp(tokens["delete"][1]) == 401
+    assert otlp(tokens["expire"][1]) == 200
+    assert otlp(tokens["keep"][1]) == 200
+    assert otlp(session.json()["token"]) == 200

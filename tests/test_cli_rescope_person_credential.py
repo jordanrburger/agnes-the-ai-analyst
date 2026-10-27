@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -66,3 +67,41 @@ def test_rescope_still_serves_the_cli_login_pat(admin_client):
 
     assert resp.status_code == 200, resp.text
     assert resp.json()["surface"] == "all"
+
+
+def _end(token_id: str, how: str) -> None:
+    from src.repositories import access_token_repo
+
+    repo = access_token_repo()
+    if how == "revoke":
+        repo.revoke(token_id)
+        return
+    row = repo.get_by_id(token_id)
+    repo.delete(token_id)
+    if how == "expire":
+        repo.create(
+            id=token_id,
+            user_id=row["user_id"],
+            name=row["name"],
+            token_hash=row["token_hash"],
+            prefix=row["prefix"],
+            expires_at=datetime.now(UTC) - timedelta(minutes=1),
+            surface=row["surface"],
+        )
+
+
+@pytest.mark.parametrize("how", ["revoke", "delete", "expire"])
+def test_the_rescoped_token_ends_with_the_pat_that_asked_for_it(admin_client, how):
+    from app.auth.jwt import verify_token
+
+    client, admin = admin_client
+    client.cookies.clear()
+    parent = _mint_pat(admin, "cli-login")
+    resp = client.post("/cli/auth/rescope-surface", json={}, headers={"Authorization": f"Bearer {parent}"})
+    assert resp.status_code == 200, resp.text
+    child = {"Authorization": f"Bearer {resp.json()['token']}"}
+    assert client.get("/api/me", headers=child).status_code == 200
+
+    _end(verify_token(parent)["jti"], how)
+
+    assert client.get("/api/me", headers=child).status_code == 401

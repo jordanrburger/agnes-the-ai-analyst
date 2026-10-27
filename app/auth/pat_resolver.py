@@ -211,12 +211,14 @@ def revocable_lineage(payload: Mapping[str, Any]) -> tuple[str, ...]:
     return (payload["jti"], parent_id) if parent_id else (payload["jti"],)
 
 
-def lineage_refusal(tokens_repo: Any, token_ids: Iterable[str]) -> ResolutionReason | None:
+def lineage_refusal(
+    tokens_repo: Any, token_ids: Iterable[str], *, check_expiry: bool = True
+) -> ResolutionReason | None:
     for token_id in token_ids:
         row = tokens_repo.get_by_id(token_id)
         if not row or row.get("revoked_at") is not None:
             return "pat_parent_revoked"
-        if pat_is_expired(row):
+        if check_expiry and pat_is_expired(row):
             return "pat_parent_expired"
     return None
 
@@ -794,7 +796,9 @@ def resolve_token_to_user(
     # A parent row that has vanished outright counts as revoked (fail closed):
     # the alternative is a successor that outlives a hard-deleted PAT.
     parent_id = payload.get(PARENT_TOKEN_ID_CLAIM)
-    parent_refusal = lineage_refusal(tokens_repo, (parent_id,)) if parent_id else None
+    parent_refusal = (
+        lineage_refusal(tokens_repo, (parent_id,), check_expiry=scope != TELEMETRY_SCOPE) if parent_id else None
+    )
     if parent_refusal:
         return None, parent_refusal
     anchor_refusal = credential_anchor_refusal(user, payload)
