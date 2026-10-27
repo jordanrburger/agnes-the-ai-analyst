@@ -3844,6 +3844,14 @@ _EXEMPT: dict[str, str] = {
         "a reviewer rewrites a waiting memory proposal's statement and checks it again; CLI only "
         "(agnes admin memory proposals edit), never MCP: an agent never curates (spec §7)"
     ),
+    "/api/memory/proposals/{proposal_id}/cosign": (
+        "a curator co-signs a multi-domain memory proposal for one domain; CLI only "
+        "(agnes admin memory proposals cosign), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/curated-questions": (
+        "a curator reads the open knowledge questions in their domains; CLI only "
+        "(agnes admin memory questions curated), never MCP: an agent never curates (spec §7)"
+    ),
     "/api/memory/proposals/{proposal_id}/merge": (
         "a reviewer merges two waiting memory proposals of one domain into one; CLI only "
         "(agnes admin memory proposals merge), never MCP: an agent never curates (spec §7)"

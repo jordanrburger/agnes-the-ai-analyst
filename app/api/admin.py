@@ -7065,6 +7065,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "agnes update."
             ),
         },
+        "memory_curator_tools": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_curator_tools", False),
+            "hint": (
+                "Give domain curators the review tools admins have: an Inbox item per curated domain, "
+                "Improvement in the main navigation, their domains' open questions and co-signing "
+                "proposals that name two domains. OFF by default."
+            ),
+        },
         "improvement_five_tabs": {
             "kind": "bool",
             "default": _flag_default("features", "improvement_five_tabs", False),
