@@ -63,6 +63,27 @@ def _seed_world() -> None:
     agents_repo().create(id="wfa-agent", owner_user_id=OWNER, name="Reviewer", slug="linear-reviewer", status="ready")
     for source_id, name in (("src-linear", "Linear"), ("src-slack", "Slack")):
         mcp_sources_repo().upsert(id=source_id, name=name, transport="http", url=f"https://{source_id}.example.com/mcp")
+    from src.repositories import workflows_repo
+
+    with workflows_repo().engine.begin() as conn:
+        for tool_id, source_id, tool_name in (
+            ("t-slack", "src-slack", "slack_send_message"),
+            ("t-comment", "src-linear", "save_comment"),
+        ):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO tool_registry (tool_id, source_id, original_name, exposed_name, mode, mutating) "
+                    "VALUES (:t, :s, :n, :n, 'passthrough', TRUE)"
+                ),
+                {"t": tool_id, "s": source_id, "n": tool_name},
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO tool_grants (tool_id, group_id, allow_mutating) "
+                    "SELECT :t, id, TRUE FROM user_groups WHERE name = :n"
+                ),
+                {"t": tool_id, "n": SYSTEM_EVERYONE_GROUP},
+            )
 
 
 @pytest.fixture
@@ -75,12 +96,13 @@ def world(state_backend, pg_engine, switch):
 
 
 class Prober:
-    def __init__(self, hook=None, delay: float = 0.0):
+    def __init__(self, hook=None, delay: float = 0.0, yields: bool = False):
         self.calls: list[tuple[str, str]] = []
         self.running = 0
         self.peak = 0
         self.hook = hook
         self.delay = delay
+        self.yields = yields
 
     async def __call__(self, source, user_id):
         self.calls.append((source["name"], user_id))
@@ -89,8 +111,8 @@ class Prober:
         try:
             if self.hook:
                 self.hook()
-            if self.delay:
-                await asyncio.sleep(self.delay)
+            if self.yields:
+                await asyncio.sleep(0)
             return ProbeResult("ok")
         finally:
             self.running -= 1
@@ -244,7 +266,7 @@ def test_step_profiles_that_cannot_be_enforced_are_rejected(monkeypatch):
 
 def test_probes_are_bounded_and_an_unknown_answer_blocks_activation(world, monkeypatch):
     aid = _save(world)
-    slow = Prober(delay=0.05)
+    slow = Prober(delay=0.0, yields=True)
     monkeypatch.setattr(readiness_mod, "PROBE_CONCURRENCY", 1)
     readiness(aid, 1, prober=slow)
     assert slow.peak == 1 and len(slow.calls) == 2
@@ -257,7 +279,7 @@ def test_probes_are_bounded_and_an_unknown_answer_blocks_activation(world, monke
     assert [name for name, _ in fresh.calls] == ["Slack"]
 
     async def hangs(source, user_id):
-        await asyncio.sleep(30)
+        await asyncio.Event().wait()
 
     monkeypatch.setattr(readiness_mod, "PROBE_TIMEOUT_S", 0.1)
     report = readiness(aid, 1, acknowledged=_acks(aid, fresh), prober=hangs)
@@ -930,15 +952,12 @@ def test_a_deputy_request_that_waits_behind_a_handover_does_not_recreate_the_gra
 
 
 def test_a_deputy_whose_grant_ends_while_their_pause_waits_cannot_pause(world):
-    import time
-
     from src.repositories import workflows_repo
 
     aid = _save(world)
     operators.set_deputy(
         owner_user_id=OWNER, artifact_id=aid, deputy_user_id=DEPUTY, ends_at=datetime.now(UTC) + timedelta(days=1)
     )
-    _sql(world, "UPDATE workflow_deputies SET ends_at = CURRENT_TIMESTAMP + interval '2 seconds'")
     outcome: list[BaseException] = []
 
     def pause():
@@ -952,7 +971,7 @@ def test_a_deputy_whose_grant_ends_while_their_pause_waits_cannot_pause(world):
         lock_workflow(holder, aid)
         worker.start()
         _wait_until_waiting_on(world.engine, WORKFLOW_LOCK_CLASS, aid)
-        time.sleep(2.3)
+        holder.execute(sa.text("UPDATE workflow_deputies SET ends_at = clock_timestamp() - interval '1 second'"))
     worker.join(15)
     assert len(outcome) == 1 and isinstance(outcome[0], E.NotEligible)
     assert workflows_repo().get(aid)["paused_at"] is None
@@ -1259,30 +1278,26 @@ def test_a_deputy_who_cannot_open_the_workflow_sees_only_the_verdict(api, switch
 
 
 def test_a_write_needs_the_mutating_tool_grant_in_readiness_authorize_and_claim(world):
-    from src.repositories import user_group_members_repo, user_groups_repo, workflow_dispatch_repo
+    from src.repositories import workflow_dispatch_repo
 
-    _sql(
-        world,
-        "INSERT INTO tool_registry (tool_id, source_id, original_name, exposed_name, mode, mutating) "
-        "VALUES ('t-post', 'src-slack', 'post_message', 'slack_post_message', 'passthrough', TRUE)",
-    )
+    _sql(world, "UPDATE tool_grants SET allow_mutating = FALSE WHERE tool_id = 't-slack'")
     aid = _save(world)
     prober = Prober()
     report = readiness(aid, 1, acknowledged=_acks(aid, prober), prober=prober)
     assert "mutating_tool_not_granted" in {c.code for c in report.checks if c.status == "red"}
 
-    group = user_groups_repo().create("posters")
-    user_group_members_repo().add_member(OWNER, group["id"], source="system_seed")
-    _sql(
-        world, "INSERT INTO tool_grants (tool_id, group_id, allow_mutating) VALUES ('t-post', :g, TRUE)", g=group["id"]
-    )
+    _sql(world, "UPDATE tool_grants SET allow_mutating = TRUE WHERE tool_id = 't-slack'")
     run = _run(_activate(aid))
     op = Operation(run["id"], **SLACK_OP)
     assert authorize_operation(op).allowed
     invocation = _plan_slack(run, "post", credential_subject_user_id=OWNER)
-    _sql(world, "UPDATE tool_grants SET allow_mutating = FALSE")
+    _sql(world, "UPDATE tool_grants SET allow_mutating = FALSE WHERE tool_id = 't-slack'")
     assert authorize_operation(op).code == "mutating_tool_not_granted"
     with pytest.raises(E.AuthorityRevoked):
         workflow_dispatch_repo().claim_attempt(invocation["id"], worker="w1")
-    _sql(world, "UPDATE tool_grants SET allow_mutating = TRUE")
+    _sql(world, "UPDATE tool_grants SET allow_mutating = TRUE WHERE tool_id = 't-slack'")
     assert workflow_dispatch_repo().claim_attempt(invocation["id"], worker="w1")
+
+    _sql(world, "DELETE FROM tool_grants WHERE tool_id = 't-slack'")
+    _sql(world, "DELETE FROM tool_registry WHERE tool_id = 't-slack'")
+    assert authorize_operation(op).code == "mutating_tool_not_granted"

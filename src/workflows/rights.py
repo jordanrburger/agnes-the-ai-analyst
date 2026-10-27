@@ -83,35 +83,32 @@ def source_rights(user_id: str, source_id: str, label: str | None = None) -> Rig
     return RightsResult(True, "ok", "", source["id"])
 
 
-def contract_tool_names(contract_name: str) -> list[str]:
-    suffix = contract_name.split(".", 1)[-1]
-    names = {contract_name, contract_name.replace(".", "_"), suffix, suffix.replace("_", "-")}
-    return sorted(n.casefold() for n in names)
-
-
 def mutating_tool_gap(conn: Any, source_id: str, user_id: str, contract: Any) -> str | None:
     import sqlalchemy as sa
 
-    if contract.effect != "write":
+    if contract.effect != "write" or contract.credential_source == "owner_service":
         return None
-    names = contract_tool_names(contract.name)
-    tools = conn.execute(
+    if not contract.mcp_tool:
+        return f"{contract.name} names no passthrough tool, so its mutating grant cannot be checked"
+    name = contract.mcp_tool.casefold()
+    tool_id = conn.execute(
         sa.text(
-            "SELECT tool_id FROM tool_registry WHERE source_id = :s AND mutating "
-            "AND (lower(original_name) IN :names OR lower(exposed_name) IN :names)"
-        ).bindparams(sa.bindparam("names", expanding=True)),
-        {"s": source_id, "names": names},
-    ).scalars()
-    for tool_id in tools:
-        granted = conn.execute(
-            sa.text(
-                "SELECT 1 FROM tool_grants g JOIN user_group_members m ON m.group_id = g.group_id "
-                "WHERE g.tool_id = :t AND m.user_id = :u AND COALESCE(g.allow_mutating, FALSE)"
-            ),
-            {"t": tool_id, "u": user_id},
-        ).first()
-        if granted is None:
-            return f"tool {tool_id} changes things outside and needs a mutating grant for this person"
+            "SELECT tool_id FROM tool_registry WHERE source_id = :s "
+            "AND (lower(original_name) = :n OR lower(exposed_name) = :n) ORDER BY tool_id LIMIT 1"
+        ),
+        {"s": source_id, "n": name},
+    ).scalar()
+    if tool_id is None:
+        return f"tool {contract.mcp_tool} is not registered on that connection"
+    granted = conn.execute(
+        sa.text(
+            "SELECT 1 FROM tool_grants g JOIN user_group_members m ON m.group_id = g.group_id "
+            "WHERE g.tool_id = :t AND m.user_id = :u AND COALESCE(g.allow_mutating, FALSE)"
+        ),
+        {"t": tool_id, "u": user_id},
+    ).first()
+    if granted is None:
+        return f"tool {contract.mcp_tool} changes things outside and needs a mutating grant for this person"
     return None
 
 
