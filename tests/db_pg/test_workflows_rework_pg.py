@@ -129,11 +129,13 @@ ESCALATING = SIMPLE.replace(
 class Recording(Scripted):
     tasks: list[tuple[str, int, Any]] = field(default_factory=list)
     feedback: list[Any] = field(default_factory=list)
+    inputs: list[Any] = field(default_factory=list)
     stopped: dict[str, bool] = field(default_factory=dict)
 
     def run(self, ctx):
         self.tasks.append((ctx.step_name, ctx.iteration, ctx.resolved.get("task")))
         self.feedback.append(ctx.resolved.get("untrusted_feedback"))
+        self.inputs.append((ctx.step_name, ctx.iteration, ctx.resolved.get("input")))
         return super().run(ctx)
 
     def confirm_stopped(self, ctx):
@@ -741,3 +743,177 @@ def test_readiness_pins_the_approver_agents_digest_and_refuses_one_that_is_not_r
     assert pins["reviewer"]["agent_id"] == "ag-reviewer"
     assert pins["reviewer"]["digest"] == agent_digest(agents_repo().get_by_id("ag-reviewer"))
     assert not [c for c in ready.checks if c.status == "red"]
+
+
+STRUCTURED = (
+    HEAD
+    + """
+do:
+  - round:
+      rework:
+        max_repeats: 2
+        do:
+          - draft:
+              agent: $bindings.writer
+              task: "Revise this text: $rework.feedback.payload.text"
+              input:
+                previous_text: $rework.feedback.payload.text
+                rejected_step: $rework.feedback.step
+              output_schema: {text: string}
+          - post:
+              call: slack.post_message
+              input: {channel: $bindings.channel, text: $draft.output.text}
+              approval: person($bindings.boss)
+"""
+)
+
+SWITCHED = (
+    HEAD
+    + """
+do:
+  - round:
+      rework:
+        max_repeats: 2
+        do:
+          - draft:
+              agent: $bindings.writer
+              task: "write"
+              output_schema: {text: string}
+          - route:
+              switch:
+                - when: $rework.feedback.reason == "fix"
+                  do:
+                    - fixed: {agent: $bindings.writer, task: "fix", output_schema: {ok: bool}}
+                - default:
+                    - plain: {agent: $bindings.writer, task: "plain", output_schema: {ok: bool}}
+          - post:
+              call: slack.post_message
+              input: {channel: $bindings.channel, text: $draft.output.text}
+              approval: person($bindings.boss)
+  - after:
+      agent: $bindings.writer
+      task: "close"
+      output_schema: {ok: bool}
+"""
+)
+
+
+def test_feedback_references_keep_their_shape_in_input_and_go_to_a_placeholder_in_the_task(svc):
+    from src.workflows.rework import PLACEHOLDER
+
+    _, activation = _save(svc, STRUCTURED)
+    root = _root(activation)
+    scripted = Recording(outputs={"draft": {"text": "note one"}})
+    gate = A.WorkflowApprovalGate()
+    _tick(root, scripted, gate=gate)
+    _decide(_pending(root)[0], False, "shorter")
+    _tick(root, scripted, gate=gate)
+    round_two = next(i for i in scripted.inputs if i[1] == 1)
+    assert round_two[2] == {"previous_text": "note one", "rejected_step": "post"}
+    task = next(t for t in scripted.tasks if t[1] == 1)[2]
+    assert task == f"Revise this text: {PLACEHOLDER}"
+    assert "note one" in scripted.feedback[1] and "shorter" in scripted.feedback[1]
+    first_input = next(i for i in scripted.inputs if i[1] == 0)
+    assert first_input[2] == {"previous_text": None, "rejected_step": None}
+
+
+def test_a_seeded_test_run_after_a_block_restores_the_saved_feedback_and_switch_choices(svc):
+    from src.workflows.engine import runs as engine_runs
+
+    saved, activation = _save(svc, SWITCHED)
+    live = _root(activation)
+    outputs = {"draft": {"text": "note"}, "plain": {"ok": True}, "fixed": {"ok": True}, "after": {"ok": True}}
+    scripted = Recording(outputs=outputs)
+    gate = A.WorkflowApprovalGate()
+    _tick(live, scripted, gate=gate)
+    _decide(_pending(live)[0], False, "fix")
+    _tick(live, scripted, gate=gate)
+    _decide(_pending(live)[0], True)
+    assert _tick(live, scripted, gate=gate).state == "succeeded"
+    assert [r["iteration"] for r in _step_rows(live, "fixed")] == [1]
+
+    started = engine_runs.start_test_run(
+        user={"id": OWNER},
+        caller_user_id=OWNER,
+        artifact_id=saved["artifact_id"],
+        from_step="after",
+        seed_run_id=live,
+    )
+    result = _drive(started["id"], Recording(outputs=outputs), gate=ScriptedGate())
+    assert result.state == "succeeded"
+    assert [(r["iteration"], r["state"]) for r in _step_rows(started["id"], "fixed")] == [(1, "succeeded")]
+    assert _step_rows(started["id"], "plain") == []
+
+
+def test_a_switch_turned_off_inside_the_claim_transaction_stops_the_send(svc, monkeypatch):
+    from src.repositories.workflow_dispatch_pg import WorkflowDispatchPgRepository
+
+    _, activation = _save(svc, SIMPLE)
+    root = _root(activation)
+    scripted = Recording(outputs={"draft": {"text": "note"}})
+    gate = A.WorkflowApprovalGate()
+    _tick(root, scripted, gate=gate)
+    _decide(_pending(root)[0], True)
+    original = WorkflowDispatchPgRepository.claim_attempt
+
+    def flip_then_claim(self, *args, **kwargs):
+        monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: False)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(WorkflowDispatchPgRepository, "claim_attempt", flip_then_claim)
+    result = _tick(root, scripted, gate=gate)
+    assert result.state == "blocked" and scripted.delivered == []
+    assert [i["state"] for i in _invocations(root)] == ["planned"]
+    monkeypatch.setattr(WorkflowDispatchPgRepository, "claim_attempt", original)
+    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
+    assert _tick(root, scripted, gate=gate).state == "succeeded"
+
+
+def test_a_switch_turned_off_inside_the_advance_does_not_start_the_next_round(svc, monkeypatch):
+    from src.repositories.workflow_engine_pg import WorkflowEnginePgRepository
+
+    _, activation = _save(svc, SIMPLE)
+    root = _root(activation)
+    scripted = Recording(outputs={"draft": {"text": "note"}})
+    gate = A.WorkflowApprovalGate()
+    _tick(root, scripted, gate=gate)
+    _decide(_pending(root)[0], False, "no")
+    original = WorkflowEnginePgRepository.advance_iteration
+
+    def flip_then_advance(self, *args, **kwargs):
+        monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: False)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(WorkflowEnginePgRepository, "advance_iteration", flip_then_advance)
+    result = _tick(root, scripted, gate=gate)
+    assert result.state == "blocked"
+    assert [t[1] for t in scripted.tasks if t[0] == "draft"] == [0]
+    assert _step_rows(root, "round")[0]["decision"]["iteration"] == 0
+
+
+def test_readiness_ignores_the_approver_agents_state_while_the_switch_is_off(svc, monkeypatch):
+    from src.repositories import agents_repo
+    from src.workflows import readiness as readiness_module
+
+    agents_repo().create(id="ag-writer", owner_user_id=OWNER, name="Writer", slug="writer")
+    agents_repo().create(id="ag-reviewer", owner_user_id=OWNER, name="Reviewer", slug="reviewer")
+    plain = (
+        HEAD
+        + """
+do:
+  - post:
+      call: slack.post_message
+      input: {channel: $bindings.channel, text: "x"}
+      approval: agent($bindings.reviewer)
+"""
+    )
+    saved, _ = _save(svc, plain)
+
+    def reviewer_reds():
+        report = readiness_module.readiness(saved["artifact_id"], probe=False)
+        return [c for c in report.checks if c.status == "red" and c.subject == "reviewer"]
+
+    monkeypatch.setattr("src.workflows.readiness.rework_enabled", lambda: False)
+    assert reviewer_reds() == []
+    monkeypatch.setattr("src.workflows.readiness.rework_enabled", lambda: True)
+    assert [c.code for c in reviewer_reds()] == ["agent_not_ready"]

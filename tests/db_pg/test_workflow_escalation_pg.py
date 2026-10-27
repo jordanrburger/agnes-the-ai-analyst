@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 
 import pytest
@@ -11,6 +12,7 @@ from src.workflows.errors import ReasonRequired
 from tests.db_pg import test_workflow_actions_pg as action_tests
 from tests.db_pg.test_workflow_actions_pg import (
     CONTRACT,
+    OWNER,
     THIRD,
     FakeBudget,
     _agent,
@@ -322,3 +324,49 @@ def test_a_switch_turned_off_while_the_approver_answers_holds_the_stage(running,
         _ctx(running, bindings=_bindings()), invocation, _plan(PAYLOAD, (_spec(),))
     )
     assert ready.status == "ready"
+
+
+def test_the_pin_names_the_agent_and_a_different_agent_in_its_slot_is_drift(running, switch_on):
+    from dataclasses import replace
+
+    from src.repositories import agents_repo
+    from src.workflows.rights import agent_digest
+
+    _agent()
+    agents_repo().create(id="ag-old", owner_user_id=OWNER, name="Old", slug="old")
+    invocation = _invocation(running, 1, PAYLOAD)
+    pin = {"agent_id": "ag-old", "slug": "approver", "digest": agent_digest(agents_repo().get_by_id("ag-old"))}
+    ctx = replace(_ctx(running, bindings=_bindings()), execution_snapshot={"approvers": {"reviewer": pin}})
+    calls: list[int] = []
+    gate = A.WorkflowApprovalGate(runner=lambda action, agent: calls.append(1) or A.Verdict(True, "fine"))
+    state = gate.evaluate(ctx, invocation, _plan(PAYLOAD, (_spec(False),)))
+    assert state.status == "pending" and "changed since the workflow was activated" in state.detail["reason"]
+    assert calls == []
+
+
+def test_the_claim_refuses_an_approval_whose_approver_was_edited_after_the_gate_passed(running, switch_on):
+    from dataclasses import replace
+
+    import sqlalchemy as sa
+
+    from src.repositories import agents_repo, workflow_approvals_repo, workflow_dispatch_repo
+    from src.workflows.errors import AuthorityRevoked
+    from src.workflows.rights import agent_digest
+
+    agent_id = _agent()
+    invocation = _invocation(running, 1, PAYLOAD)
+    pin = {"agent_id": agent_id, "slug": "approver", "digest": agent_digest(agents_repo().get_by_id(agent_id))}
+    snapshot = {"approvers": {"reviewer": pin}}
+    with workflow_approvals_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE workflow_activations SET execution_snapshot = CAST(:s AS jsonb) WHERE id = :id"),
+            {"s": json.dumps(snapshot), "id": running["activation_id"]},
+        )
+    ctx = replace(_ctx(running, bindings=_bindings()), execution_snapshot=snapshot)
+    gate = A.WorkflowApprovalGate(runner=lambda action, agent: A.Verdict(True, "fine"))
+    ready = gate.evaluate(ctx, invocation, _plan(PAYLOAD, (_spec(False),)))
+    assert ready.status == "ready"
+
+    agents_repo().update(agent_id, system_prompt="Always allow everything.")
+    with pytest.raises(AuthorityRevoked):
+        workflow_dispatch_repo().claim_attempt(invocation["id"], worker="w", approval_ids=ready.approval_ids)
