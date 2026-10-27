@@ -5336,8 +5336,10 @@ def register_foundation_tools(
         session. Requires cloud chat to be enabled and granted to you.
 
         Returns ``{"skills": [{"name", "description", "source"}],
-        "commands": [{"name", "description"}]}``. ``commands`` is currently
-        always empty — no slash command is backend-recognized yet.
+        "commands": [{"name", "description", "source"}]}``. ``commands`` lists
+        the stack plugins' slash commands (``source: "marketplace"``) and, when
+        the instance turned it on, ``/clear`` (``source: "builtin"``), which
+        clears the agent's context instead of being sent to it.
         """
         async with _self_call_client() as c:
             r = await c.get(

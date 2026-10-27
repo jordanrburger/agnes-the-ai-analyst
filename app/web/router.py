@@ -8154,6 +8154,7 @@ def _chat_page_finish(request: Request, user: dict, ctx: dict):
     from app.switches import switch_value
 
     ctx["chat_stream_block_sealing"] = bool(switch_value("chat_stream_block_sealing"))
+    ctx["chat_clear_command"] = bool(switch_value("chat_clear_command"))
 
     from app.chat.user_memory import composer_state
     from src.source_access.principal import is_view_as

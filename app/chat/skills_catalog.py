@@ -320,9 +320,8 @@ def merged_commands(
     Only marketplace-plugin commands today: the bundled chat workspace template
     ships no ``.claude/commands/*.md`` (checked, not assumed — contrast the
     LOCAL analyst workspace, which gets them from ``cli/templates/commands/``
-    via ``agnes init``, a different code path), and the runner still performs no
-    slash-command parsing of its own — every ``user_msg`` is forwarded verbatim
-    and resolved by the sandboxed CLI.
+    via ``agnes init``, a different code path). The one command Agnes handles
+    itself, ``/clear``, is not listed here: ``app.chat.context_clear`` adds it.
 
     A failure to list degrades to an empty list with a warning, matching
     ``merged_skills``: a broken marketplace must not empty the whole menu.

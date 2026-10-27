@@ -10620,8 +10620,11 @@ Event vocabulary on this stream:
 | `QUESTION_REQUEST` | `request_id`, `questions[]`, `timeout_seconds` | no |
 | `QUESTION_RESOLVED` | `request_id`, `decision` (`answered`\|`dismissed`\|`timeout`\|`cancelled`\|`unattended`), `answers?`, `reason?` | no |
 | `CONFIRMATION_REQUIRED` | `reason` (`tool_call_budget`), `budget` (int) | no — the run's own `RUN_FINISHED` follows |
+| `CONTEXT_CLEARED` | `message_id` (the stored divider) | no — `RUN_FINISHED` follows |
 | `RUN_FINISHED` | — | yes |
 | `RUN_ERROR` | `message`, `code?`, `retry_after_seconds?` | yes |
+
+With the `chat_clear_command` switch on, an `input` of exactly `/clear` is not sent to the agent: the session's sandbox restarts, a `role: "system"` message with `parts: [{"type": "context_cleared"}]` is stored, and the stream answers `CONTEXT_CLEARED` then `RUN_FINISHED`. From then on the agent is given only the messages after the last such divider. While a turn is running the request answers `409 {"code": "turn_running", "message"}`, and nothing is stored.
 
 `APPROVAL_RESOLVED`/`QUESTION_RESOLVED` say the card is retired and carry the decision that was SUBMITTED for it — never that the runtime applied it. The embedded engine emits the resolution as soon as it claims the decision, ahead of the hand-over to the engine, so a tool line can never complete under a card that still has live buttons; if that hand-over then fails, a `RUN_ERROR` follows carrying the same `request_id` with `card_state: "delivery_failed"`. The card stays retired either way — do not re-answer it.
 

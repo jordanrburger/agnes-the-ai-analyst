@@ -41608,9 +41608,9 @@ export interface components {
             name: string;
             /**
              * Source
-             * @constant
+             * @enum {string}
              */
-            source: "marketplace";
+            source: "marketplace" | "builtin";
         };
         /**
          * ChatCost
@@ -41815,7 +41815,7 @@ export interface components {
             /** Id */
             id: string;
             /** Parts */
-            parts?: (components["schemas"]["MessageTextPart"] | components["schemas"]["MessageToolPart"])[] | null;
+            parts?: (components["schemas"]["MessageTextPart"] | components["schemas"]["MessageToolPart"] | components["schemas"]["MessageContextClearedPart"])[] | null;
             /** Role */
             role: string;
             /** Sender Email */
@@ -42036,7 +42036,7 @@ export interface components {
         };
         /**
          * ChatSkillsCatalog
-         * @description The composer's slash menu: invokable skills and the stack plugins' slash commands.
+         * @description The composer's slash menu: invokable skills, the stack plugins' slash commands and ``/clear`` when on.
          */
         ChatSkillsCatalog: {
             /** Commands */
@@ -54899,6 +54899,25 @@ export interface components {
         MergeRequest: {
             /** Into Id */
             into_id: string;
+        };
+        /**
+         * MessageContextClearedPart
+         * @description The mark `/clear` leaves at its position: what the agent sees starts after it.
+         */
+        MessageContextClearedPart: {
+            /** Created At */
+            created_at?: string | null;
+            /** Message Id */
+            message_id?: string | null;
+            /** Sender Email */
+            sender_email?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "context_cleared";
+        } & {
+            [key: string]: unknown;
         };
         /** MessageFile */
         MessageFile: {

@@ -48,7 +48,7 @@ export interface ErrorCopyOptions {
 }
 
 const TRANSIENT =
-  /(^|\D)(429|529)(\D|$)|overloaded|turn_paused|rate.?limit|resource_exhausted|quota|concurrency_cap|job_session_busy|budget|server_restarting|restarting|timeout|timed out|max_session_tokens|cannot reach|econnrefused|connection refused|operation was aborted|enotfound|getaddrinfo|network is unreachable|socket hang up|delivery_failed/i
+  /(^|\D)(429|529)(\D|$)|overloaded|turn_paused|rate.?limit|resource_exhausted|quota|concurrency_cap|job_session_busy|context_clear_refused|budget|server_restarting|restarting|timeout|timed out|max_session_tokens|cannot reach|econnrefused|connection refused|operation was aborted|enotfound|getaddrinfo|network is unreachable|socket hang up|delivery_failed/i
 const ACTIONABLE =
   /(^|\D)(40[0-9]|41[0-9]|42[0-9])(\D|$)|too large|too big|not allowed|unsupported|access_denied|forbidden|csrf|validation_failed|invalid|no header|\blimit\b|\bmaximum\b|\bup to\b|\baccepted\b|not_configured|no_provider|provider_unavailable|not configured|unknown command/i
 const FAULT = /(^|\D)5\d\d(\D|$)|subprocess_crashed|signal \d|crashed|internal/i
@@ -121,6 +121,7 @@ export const chatErrorCopy = (
   if (/^artifact/i.test(k) && msg) return msg
   if (/^agent_(paused|owner_deactivated)$/i.test(k) && msg) return msg
   if (/^job_session_busy$/i.test(k) && msg) return msg
+  if (/^context_clear_refused$/i.test(k) && msg) return msg
   if (/^rate_limited$/i.test(k))
     return rateLimitedCopy(opts.retryAfterSeconds, msg, words.rateLimited)
   if (/^run_budget_exhausted$/i.test(k)) return words.runBudget

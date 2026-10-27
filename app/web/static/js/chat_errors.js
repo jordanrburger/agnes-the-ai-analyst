@@ -238,7 +238,7 @@ export function refusalCopy(refusal, fallback) {
 // widening this one to any 5xx would repaint those red-for-a-reason
 // messages too, not just a failed connection ATTEMPT.
 const _TRANSIENT_RE =
-  /(^|\D)(429|529)(\D|$)|overloaded|turn_paused|rate.?limit|resource_exhausted|quota|concurrency_cap|job_session_busy|budget|server_restarting|restarting|timeout|timed out|max_session_tokens|cannot reach|econnrefused|connection refused|operation was aborted|enotfound|getaddrinfo|network is unreachable|socket hang up|delivery_failed/i;
+  /(^|\D)(429|529)(\D|$)|overloaded|turn_paused|rate.?limit|resource_exhausted|quota|concurrency_cap|job_session_busy|context_clear_refused|budget|server_restarting|restarting|timeout|timed out|max_session_tokens|cannot reach|econnrefused|connection refused|operation was aborted|enotfound|getaddrinfo|network is unreachable|socket hang up|delivery_failed/i;
 // The reader's own next step, or somebody's: a smaller file, a different
 // type, fewer attachments, a grant to ask for, a setting an admin has not
 // filled in yet. A caution, not a fault — `not_configured` in particular is
@@ -358,6 +358,9 @@ export function chatErrorCopy(raw, kind, opts) {
     return msg;
   }
   if (/^job_session_busy$/i.test(k) && msg) {
+    return msg;
+  }
+  if (/^context_clear_refused$/i.test(k) && msg) {
     return msg;
   }
   if (/^rate_limited$/i.test(k)) {

@@ -4207,6 +4207,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "An agent's owner can pause an agent, an unattended run's message to its owner also sends one Slack direct message with a link, an agent can keep a task per subject across runs, and it can ask one of its contacts a question and wait for the answer. Needs agent conversations, agent topics and durable agent runs. Off by default.",
     },
+    "features.chat_clear_command_enabled": {
+        "label": "Let people clear an agent's context with /clear",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "A chat message that is exactly /clear starts the conversation's sandbox afresh and leaves a divider; the agent then sees only the messages after it, and web chat hides the earlier messages behind Show earlier messages without deleting them. Off by default.",
+    },
     "features.agent_topics_enabled": {
         "label": "Let people keep several topics with an agent",
         "area": "server",

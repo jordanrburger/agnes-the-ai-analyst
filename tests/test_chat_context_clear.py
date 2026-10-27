@@ -1,0 +1,147 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from app.api.agent_sse import frame_to_agui
+from app.chat.config import ChatConfig
+from app.chat.context_clear import ContextClearRefused, since_last_clear
+from app.chat.manager import ChatManager
+from app.chat.persistence import ChatRepository
+from app.chat.types import Surface
+from app.chat.workdir import WorkdirManager
+from app.coordination.factory import reset_coordination_for_tests
+from tests._system_db import migrated_system_db
+from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
+
+
+@pytest.fixture(autouse=True)
+def _reset_coordination():
+    reset_coordination_for_tests()
+    yield
+    reset_coordination_for_tests()
+
+
+@pytest.fixture
+def manager(tmp_path: Path) -> ChatManager:
+    repo = ChatRepository(migrated_system_db())
+    bundled = tmp_path / "bundled"
+    bundled.mkdir()
+    (bundled / "CLAUDE.md").write_text("d")
+    workdir_mgr = WorkdirManager(
+        data_dir=tmp_path / "data",
+        repo=repo,
+        bundled_template_dir=bundled,
+        server_url="https://example",
+        agnes_version="0.55.0",
+        get_marketplace_sha=lambda: "sha-1",
+        get_template_status=lambda: None,
+    )
+    provider = MagicMock()
+    provider.spawn = AsyncMock(side_effect=lambda *a, **k: FakeHandle())
+    return ChatManager(
+        provider=provider,
+        workdir_mgr=workdir_mgr,
+        repo=repo,
+        config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
+    )
+
+
+def _switch(on: bool):
+    return patch("app.chat.context_clear.clear_command_enabled", return_value=on)
+
+
+def _stdin_texts(handle: FakeHandle) -> list[str]:
+    return [json.loads(raw).get("text") for raw in handle._stdin_buf if b'"user_msg"' in raw]
+
+
+def test_clear_restarts_the_runtime_and_hides_earlier_messages(manager: ChatManager):
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        manager._repo.append_message(session_id=s.id, role="user", content="the secret word is PINEAPPLE")
+        manager._repo.append_message(session_id=s.id, role="assistant", content="Noted.")
+        ws = FakeWS()
+        attach = asyncio.create_task(manager.attach(s.id, ws))
+        await _wait_until(lambda: s.id in manager._live and any(e.sink is ws for e in manager._live[s.id].sinks))
+        first = manager._live[s.id].handle
+
+        with _switch(True):
+            message_id = await manager.send_user_message(s.id, " /clear ", sender_email="u@x")
+
+        live = manager._live[s.id]
+        assert first.killed and live.handle is not first
+        assert any(e.sink is ws for e in live.sinks)
+        assert _stdin_texts(live.handle) == []
+        rows = manager._repo.list_messages(s.id)
+        assert [(r.role, r.id == message_id) for r in rows][-1] == ("system", True)
+        types = [f["type"] for f in ws.sent]
+        assert types.index("context_cleared") < len(types) - 1 and types[-1] == "done"
+        assert manager._build_restore_context(manager._repo.get_session(s.id)) is None
+
+        manager._repo.append_message(session_id=s.id, role="user", content="what was the word?")
+        restored = manager._build_restore_context(manager._repo.get_session(s.id))
+        assert restored is not None and "what was the word?" in restored and "PINEAPPLE" not in restored
+        attach.cancel()
+
+    asyncio.run(_run())
+
+
+def test_clear_is_ordinary_text_while_the_switch_is_off(manager: ChatManager):
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach = asyncio.create_task(manager.attach(s.id, ws))
+        await _wait_until(lambda: s.id in manager._live and any(e.sink is ws for e in manager._live[s.id].sinks))
+        with _switch(False):
+            await manager.send_user_message(s.id, "/clear", sender_email="u@x")
+        assert _stdin_texts(manager._live[s.id].handle) == ["/clear"]
+        assert [r.role for r in manager._repo.list_messages(s.id)] == ["user"]
+        attach.cancel()
+
+    asyncio.run(_run())
+
+
+def test_clear_is_refused_while_a_turn_runs(manager: ChatManager):
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach = asyncio.create_task(manager.attach(s.id, ws))
+        await _wait_until(lambda: s.id in manager._live and any(e.sink is ws for e in manager._live[s.id].sinks))
+        manager._live[s.id].turn_in_flight = True
+        with _switch(True), pytest.raises(ContextClearRefused) as refused:
+            await manager.send_user_message(s.id, "/clear", sender_email="u@x")
+        assert refused.value.code == "turn_running"
+        assert manager._repo.list_messages(s.id) == []
+        attach.cancel()
+
+    asyncio.run(_run())
+
+
+def test_only_messages_after_the_last_divider_survive():
+    def row(role: str, parts=None):
+        return MagicMock(role=role, parts=parts)
+
+    divider = [{"type": "context_cleared"}]
+    rows = [row("user"), row("system", divider), row("user"), row("system", divider), row("assistant")]
+    assert since_last_clear(rows) == rows[-1:]
+    assert since_last_clear(rows[:1]) == rows[:1]
+    assert frame_to_agui({"type": "context_cleared", "message_id": "msg_1"}) == {
+        "type": "CONTEXT_CLEARED",
+        "message_id": "msg_1",
+    }
+
+
+def test_a_fresh_engine_period_gets_a_new_key_and_no_seed(tmp_path, monkeypatch):
+    from app.chat import runtime_handoff
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    chat_id = "0b8a1c9e-7d2f-4e5a-9c3b-1f2e3d4c5b6a"
+    runtime_handoff.start_fresh_engine_period(chat_id)
+    first = runtime_handoff.engine_chat_key(chat_id)
+    runtime_handoff.start_fresh_engine_period(chat_id)
+    assert runtime_handoff.engine_chat_key(chat_id) not in (chat_id, first)
+    assert not runtime_handoff.engine_seed_pending(chat_id)

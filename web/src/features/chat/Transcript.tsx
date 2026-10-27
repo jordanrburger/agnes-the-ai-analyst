@@ -1,5 +1,5 @@
 import { JumpToLatest, ThinkingIndicator } from '@keboola/design'
-import { Fragment, useLayoutEffect, useMemo, useRef } from 'react'
+import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { activityLabel } from './activityLabel'
 import type { SendFeedback } from './AnswerFooter'
 import {
@@ -9,6 +9,7 @@ import {
   type Suggest,
 } from './AssistantMessage'
 import type { Citations } from './citation'
+import { ContextClearedDivider } from './ContextClearedDivider'
 import type { DecisionHandlers } from './DecisionView'
 import type { FileChipsContext } from './FileChips'
 import type { ChatNotice, TranscriptItem, TranscriptState } from './model'
@@ -74,7 +75,20 @@ const lastIndexOf = (items: readonly TranscriptItem[], role: 'user' | 'assistant
 }
 
 const itemKey = (item: TranscriptItem | undefined) =>
-  item ? (item.kind === 'notice' ? item.notice.id : item.message.id) : ''
+  item
+    ? item.kind === 'notice'
+      ? item.notice.id
+      : item.kind === 'cleared'
+        ? `cleared-${item.cleared.id}`
+        : item.message.id
+    : ''
+
+const lastClearedIndex = (items: readonly TranscriptItem[]) => {
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    if (items[i]?.kind === 'cleared') return i
+  }
+  return -1
+}
 
 export const Transcript = ({
   chatKey,
@@ -119,10 +133,26 @@ export const Transcript = ({
   const sent = state.items.filter((i) => i.kind === 'message' && i.message.role === 'user').length
   const { ref, atBottom, onScroll, jump } = useStickToBottom(state, sent)
   const { hidden, flush } = useProgressive(state.items.length, chatKey)
+  const clearedAt = lastClearedIndex(state.items)
+  const lastCleared = state.items[clearedAt]
+  const clearedId = lastCleared?.kind === 'cleared' ? lastCleared.cleared.id : null
+  const [expandedFor, setExpandedFor] = useState<string | null>(null)
+  const expanded = clearedId !== null && expandedFor === clearedId
+  const hideAbove = clearedId !== null && !expanded
+  const from = hideAbove ? Math.max(hidden, clearedAt) : hidden
+  const hasEarlier = clearedAt > 0 || hasOlder
+  const toggleEarlier =
+    clearedId !== null && hasEarlier
+      ? () => setExpandedFor(expanded ? null : clearedId)
+      : null
   const cardsAt = (slot: number | typeof END) =>
     [...placedRuns]
       .filter(([at]) =>
-        slot === END || at === END ? at === slot : slot === hidden ? at <= hidden : at === slot,
+        slot === END || at === END
+          ? at === slot
+          : slot === from
+            ? at <= from && (!hideAbove || at > clearedAt)
+            : at === slot,
       )
       .flatMap(([, entries]) => entries)
       .flatMap((entry) => {
@@ -130,7 +160,7 @@ export const Transcript = ({
         return view ? [<RunCardSlot key={`run-${entry.key}`} view={view} />] : []
       })
   const thinking = state.turnInFlight && !isAnswering(state) && waitingOn(state) === null
-  const shown = state.items.slice(hidden)
+  const shown = state.items.slice(from)
   const lastUser = lastIndexOf(state.items, 'user')
   const lastAnswer = lastIndexOf(state.items, 'assistant')
   const anchor = useRef({ first: '', height: 0 })
@@ -153,10 +183,19 @@ export const Transcript = ({
   }
 
   useLayoutEffect(() => {
-    if (hidden === 0 && hasOlder && nearTop()) onOlder()
+    if (hidden === 0 && hasOlder && !hideAbove && nearTop()) onOlder()
   })
 
   const renderItem = (item: TranscriptItem, index: number) => {
+    if (item.kind === 'cleared') {
+      return (
+        <ContextClearedDivider
+          key={itemKey(item)}
+          expanded={expanded}
+          onToggle={index === clearedAt ? toggleEarlier : null}
+        />
+      )
+    }
     if (item.kind === 'notice') {
       return (
         <NoticeRow
@@ -215,8 +254,8 @@ export const Transcript = ({
         onScroll={() => {
           onScroll()
           if (!nearTop()) return
-          if (hidden > 0) flush()
-          else if (hasOlder) onOlder()
+          if (hidden > (hideAbove ? clearedAt : 0)) flush()
+          else if (hasOlder && !hideAbove) onOlder()
         }}
         className={`tw:relative tw:flex-1 tw:overflow-y-auto tw:px-4 tw:py-6 tw:transition-opacity ${revalidating ? 'tw:opacity-70' : ''}`}
         role="log"
@@ -229,8 +268,8 @@ export const Transcript = ({
           {topNotice && <NoticeRow notice={topNotice} onContinue={null} onRetry={null} />}
           {shown.map((item, offset) => (
             <Fragment key={itemKey(item)}>
-              {cardsAt(offset + hidden)}
-              {renderItem(item, offset + hidden)}
+              {cardsAt(offset + from)}
+              {renderItem(item, offset + from)}
             </Fragment>
           ))}
           {cardsAt(END)}

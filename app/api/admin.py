@@ -6812,6 +6812,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "once every gateway, API process and worker runs a release that carries it."
             ),
         },
+        "chat_clear_command_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_clear_command_enabled", False),
+            "hint": (
+                "Clear context in chat: a message that is exactly /clear starts the conversation's sandbox "
+                "afresh and the agent sees only the messages after the divider it leaves; web chat hides the earlier "
+                "messages behind Show earlier messages; nothing is deleted. OFF sends /clear to the agent as "
+                "ordinary text."
+            ),
+        },
         "autonomous_agent_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "autonomous_agent_enabled", False),

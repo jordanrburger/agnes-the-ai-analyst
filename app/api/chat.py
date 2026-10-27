@@ -63,6 +63,7 @@ from app.chat.artifact_sources import (
     read_uses,
 )
 from app.chat.audit import write_audit
+from app.chat.context_clear import ContextClearRefused, builtin_commands
 from app.chat.conversation_link import conversation_url
 from app.chat.document_links import attach_document_urls
 from app.chat.durable_turns import ChatOwnedElsewhere, ChatTurnQuiescing, TurnSnapshot, turn_snapshot
@@ -2841,7 +2842,7 @@ async def list_skills(
     delivery = marketplace_delivery(_chat_config_for_delivery(request))
     return {
         "skills": merged_skills(BUNDLED_TEMPLATE_DIR, conn, user, delivery=delivery),
-        "commands": merged_commands(conn, user, delivery=delivery),
+        "commands": builtin_commands() + merged_commands(conn, user, delivery=delivery),
     }
 
 
@@ -4495,6 +4496,24 @@ async def _deliver_user_msg(
                     ws,
                     chat_id,
                     {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "job_session_busy"},
+                )
+            return
+        except ContextClearRefused as refused:
+            clear_error: dict[str, Any] = {
+                "type": "error",
+                "kind": "context_clear_refused",
+                "reason": refused.code,
+                "persisted": False,
+                "message": str(refused),
+            }
+            if client_msg_id:
+                clear_error["client_msg_id"] = client_msg_id
+            await _send_answer_frame(ws, chat_id, clear_error)
+            if client_msg_id:
+                await _send_answer_frame(
+                    ws,
+                    chat_id,
+                    {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "context_clear_refused"},
                 )
             return
         except ConcurrencyCapHit:

@@ -80,6 +80,7 @@ from app.chat.config import (
     foundation_mcp_enabled,
     sandbox_rails_url,
 )
+from app.chat.context_clear import is_clear_command
 from app.chat.document_links import attach_document_urls
 from app.chat.durable_turns import ChatTurnQuiescing, DurableTurns, TurnAlreadySettled
 from app.chat.frame_seq import stamp_frame
@@ -3367,35 +3368,8 @@ class ChatManager:
             if not tokens_due and not time_due and not tools_due:
                 return False
             sinks = list(live.sinks) if live is not None else []
-            if live is not None:
-                await self._kill_locked(chat_id, reason="segment_renewal")
-            elif session.sandbox_id is not None:
-                owner = await asyncio.to_thread(routing.owner_of, chat_id)
-                if owner is not None and owner != routing.this_gateway_id():
-                    await self._kill_locked(chat_id, reason="segment_renewal")
-                else:
-                    try:
-                        await self._provider.destroy(sandbox_id=session.sandbox_id)
-                    except Exception:
-                        logger.warning(
-                            "segment renewal: destroying sandbox %s failed", session.sandbox_id, exc_info=True
-                        )
-                        return False
-                    await asyncio.to_thread(self._repo.clear_sandbox_ref, chat_id)
-            retire = getattr(self._provider, "retire_sandbox", None)
-            if retire is not None:
-                try:
-                    await retire(chat_id=chat_id)
-                    self._engine_retire_failures.pop(chat_id, None)
-                    self._remember_engine_tools(chat_id, _current_tool_fingerprint())
-                except Exception:
-                    failures = self._engine_retire_failures.get(chat_id, 0) + 1
-                    logger.warning("segment renewal: retiring the engine sandbox of %s failed", chat_id, exc_info=True)
-                    if failures >= _ENGINE_RETIRE_MAX_FAILURES:
-                        logger.warning("segment renewal: giving up retiring the engine sandbox of %s", chat_id)
-                        self._engine_retire_failures.pop(chat_id, None)
-                    else:
-                        self._engine_retire_failures[chat_id] = failures
+            if not await self._restart_runtime_locked(chat_id, session, reason="segment_renewal"):
+                return False
             await asyncio.to_thread(agent_conversation_repo().start_segment, chat_id, total)
             write_audit(
                 user_email=session.user_email,
@@ -3405,13 +3379,104 @@ class ChatManager:
                     "reason": "tokens" if tokens_due else "active_time" if time_due else "tool_set",
                 },
             )
-            if sinks:
-                fresh = await asyncio.to_thread(self._repo.get_session, chat_id)
-                if fresh is not None and self._live.get(chat_id) is None:
-                    renewed = await self._spawn_live(fresh)
-                    for index, entry in enumerate(sinks):
-                        await self._seat_sink(renewed, entry.sink, is_primary=index == 0)
+            await self._reseat_sinks_locked(chat_id, sinks)
             return True
+
+    async def _restart_runtime_locked(self, chat_id: str, session: ChatSession, *, reason: str) -> bool:
+        if self._live.get(chat_id) is not None:
+            await self._kill_locked(chat_id, reason=reason)
+        elif session.sandbox_id is not None:
+            owner = await asyncio.to_thread(routing.owner_of, chat_id)
+            if owner is not None and owner != routing.this_gateway_id():
+                await self._kill_locked(chat_id, reason=reason)
+            else:
+                try:
+                    await self._provider.destroy(sandbox_id=session.sandbox_id)
+                except Exception:
+                    logger.warning("%s: destroying sandbox %s failed", reason, session.sandbox_id, exc_info=True)
+                    return False
+                await asyncio.to_thread(self._repo.clear_sandbox_ref, chat_id)
+        retire = getattr(self._provider, "retire_sandbox", None)
+        if retire is not None:
+            try:
+                await retire(chat_id=chat_id)
+                self._engine_retire_failures.pop(chat_id, None)
+                self._remember_engine_tools(chat_id, _current_tool_fingerprint())
+            except Exception:
+                failures = self._engine_retire_failures.get(chat_id, 0) + 1
+                logger.warning("%s: retiring the engine sandbox of %s failed", reason, chat_id, exc_info=True)
+                if failures >= _ENGINE_RETIRE_MAX_FAILURES:
+                    logger.warning("%s: giving up retiring the engine sandbox of %s", reason, chat_id)
+                    self._engine_retire_failures.pop(chat_id, None)
+                else:
+                    self._engine_retire_failures[chat_id] = failures
+        return True
+
+    async def _reseat_sinks_locked(self, chat_id: str, sinks: list) -> LiveSession | None:
+        if not sinks:
+            return None
+        fresh = await asyncio.to_thread(self._repo.get_session, chat_id)
+        if fresh is None or self._live.get(chat_id) is not None:
+            return None
+        renewed = await self._spawn_live(fresh)
+        for index, entry in enumerate(sinks):
+            await self._seat_sink(renewed, entry.sink, is_primary=index == 0)
+        return renewed
+
+    async def clear_context(
+        self, chat_id: str, *, sender_email: str | None = None, client_msg_id: str | None = None
+    ) -> str | None:
+        from app.chat.agent_conversations import is_agent_thread
+        from app.chat.context_clear import (
+            CLEAR_COMMAND,
+            OWNED_ELSEWHERE_MESSAGE,
+            RESTART_FAILED_MESSAGE,
+            TURN_RUNNING_MESSAGE,
+            ContextClearRefused,
+            cleared_frame,
+            marker_parts,
+        )
+        from src.repositories import agent_conversation_repo
+
+        async with self._get_session_lock(chat_id):
+            session = await asyncio.to_thread(self._repo.get_session, chat_id)
+            if session is None:
+                raise SessionNotFound(chat_id)
+            live = self._live.get(chat_id)
+            if live is not None and live.turn_in_flight:
+                raise ContextClearRefused("turn_running", TURN_RUNNING_MESSAGE)
+            if live is None:
+                owner = await asyncio.to_thread(routing.owner_of, chat_id)
+                if owner is not None and owner != routing.this_gateway_id():
+                    raise ContextClearRefused("owned_elsewhere", OWNED_ELSEWHERE_MESSAGE)
+            sinks = list(live.sinks) if live is not None else []
+            if not await self._restart_runtime_locked(chat_id, session, reason="context_cleared"):
+                raise ContextClearRefused("restart_failed", RESTART_FAILED_MESSAGE)
+            if self._current_runtime() == "kai-agent":
+                await asyncio.to_thread(runtime_handoff.start_fresh_engine_period, chat_id)
+            sender = sender_email or session.user_email
+            try:
+                marker = await asyncio.to_thread(
+                    self._repo.append_message,
+                    session_id=chat_id,
+                    role="system",
+                    content=CLEAR_COMMAND,
+                    parts=marker_parts(),
+                    sender_email=sender,
+                    client_msg_id=client_msg_id,
+                )
+            except DuplicateClientMessage:
+                return None
+            self._note_accepted(chat_id, client_msg_id)
+            if is_agent_thread(session):
+                total = await asyncio.to_thread(self._repo.session_total_tokens, chat_id)
+                await asyncio.to_thread(agent_conversation_repo().start_segment, chat_id, total)
+            write_audit(user_email=sender, action="chat.context_cleared", details={"session_id": chat_id})
+            renewed = await self._reseat_sinks_locked(chat_id, sinks)
+            if renewed is not None:
+                await self._broadcast(renewed, cleared_frame(marker))
+                await self._broadcast(renewed, {"type": "done"})
+            return getattr(marker, "id", None)
 
     async def create_action_session(self, *, user_email: str, agent_id: str, title: str | None = None) -> ChatSession:
         from src.agent_action_policy import ACTION_MODE_PROFILE
@@ -10111,6 +10176,8 @@ class ChatManager:
         await self._refuse_if_job_session_busy(chat_id, turn_id)
         await self._refuse_revoked_main_conversation(chat_id)
         channel_seat = await self._guard_channel_delivery(chat_id, turn_id, sender_email)
+        if turn_id is None and not channel_seat and is_clear_command(text):
+            return await self.clear_context(chat_id, sender_email=sender_email, client_msg_id=client_msg_id)
         await self.renew_conversation_segment(chat_id)
         live = self._live.get(chat_id)
         if live is not None:

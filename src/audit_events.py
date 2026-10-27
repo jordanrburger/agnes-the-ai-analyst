@@ -370,6 +370,11 @@ CATALOG: dict[str, AuditEvent] = {
         "ai.key.update", "mutation", "The AI key saved from the admin page was set or removed."
     ),
     "ai.key.read": AuditEvent("ai.key.read", "read", "Whether an AI key is saved from the admin page was read."),
+    "chat.context_cleared": AuditEvent(
+        "chat.context_cleared",
+        "mutation",
+        "A person cleared a conversation's context with /clear: its sandbox started afresh without the earlier messages.",
+    ),
     "chat.session_killed": AuditEvent("chat.session_killed", "mutation", "A chat session was force-killed."),
     "chat.session_segment_renewed": AuditEvent(
         "chat.session_segment_renewed",

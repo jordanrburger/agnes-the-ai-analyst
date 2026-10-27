@@ -10860,6 +10860,7 @@ function _readsNewestFirst(chatId) {
 
 function _afterHistoryRendered(chatId) {
   _startIdlePrefetch();
+  _syncEarlierMessages(chatId);
   _armOlderHistory(chatId);
   _syncTopicChrome(chatId);
   if (_historyPaging.has(chatId) || _readsNewestFirst(chatId)) _markMainConversationRead(chatId);
@@ -10890,7 +10891,7 @@ async function _loadOlderHistory(chatId) {
   const el = $("chat-messages");
   const paging = _historyPaging.get(chatId);
   if (_olderHistoryLoading || !el || !paging || !paging.hasMore || !paging.nextCursor) return;
-  if (chatId !== currentChatId || _olderHistoryFailedFor === chatId) return;
+  if (chatId !== currentChatId || _olderHistoryFailedFor === chatId || _earlierHidden(el)) return;
   _olderHistoryLoading = true;
   const gen = _openGeneration;
   try {
@@ -12173,6 +12174,14 @@ function handleFrame(frame) {
     case "user_message_nack":
       _handleUserMessageNack(frame);
       break;
+    case "context_cleared":
+      _earlierShownFor = null;
+      _retireNoteAction();
+      _resetStreamingState();
+      _clearNextActions();
+      renderMessage({ id: frame.message_id, role: "system", parts: [{ type: "context_cleared" }], created_at: frame.created_at });
+      maybeScrollToBottom();
+      break;
     case "token":
       _noteIncomingActivity();
       appendToken(frame.text);
@@ -12320,6 +12329,10 @@ function handleFrame(frame) {
       _collapseFinishedToolCalls();
       break;
     case "error": {
+      if (frame.kind === "context_clear_refused") {
+        renderSystemNote(chatErrorCopy(frame.message, frame.kind), chatErrorTone(frame.message, frame.kind));
+        break;
+      }
       if (_isSessionReadOnlyKind(frame.kind)) _markSessionReadOnly(currentChatId, frame.message, frame.kind);
       _journeyCancel("chat_first_token", ws, { unlessMarked: true });
       _flushStreamingTail();
@@ -12963,6 +12976,53 @@ function _attrValue(v) {
   return String(v).replace(/["\\]/g, "\\$&");
 }
 
+function _isContextClearedRow(m) {
+  return !!m && m.role === "system" && Array.isArray(m.parts) && m.parts.some((p) => p && p.type === "context_cleared");
+}
+
+let _earlierShownFor = null;
+
+function _earlierHidden(el = $("chat-messages")) {
+  return !!el && !el.classList.contains("shows-earlier") && !!el.querySelector(".cloud-chat-context-cleared");
+}
+
+function _syncEarlierMessages(chatId = currentChatId) {
+  const el = $("chat-messages");
+  if (!el) return;
+  const shown = !!chatId && _earlierShownFor === chatId;
+  el.classList.toggle("shows-earlier", shown);
+  for (const btn of el.querySelectorAll(".cloud-chat-context-cleared-toggle")) {
+    btn.textContent = shown ? "Hide earlier messages" : "Show earlier messages";
+    btn.setAttribute("aria-expanded", shown ? "true" : "false");
+  }
+}
+
+function _toggleEarlierMessages(row) {
+  const chatId = currentChatId;
+  _earlierShownFor = _earlierShownFor === chatId ? null : chatId;
+  _syncEarlierMessages(chatId);
+  row.scrollIntoView({ block: "start" });
+  if (_earlierShownFor === chatId) _loadOlderHistory(chatId);
+}
+
+function _contextClearedDivider(m) {
+  const row = document.createElement("div");
+  row.className = "cloud-chat-context-cleared";
+  if (m.id) row.dataset.messageId = String(m.id);
+  const label = document.createElement("div");
+  label.className = "cloud-chat-context-cleared-label";
+  label.setAttribute("role", "separator");
+  label.textContent = "Context cleared";
+  const hint = document.createElement("span");
+  hint.textContent = "The agent no longer sees the earlier messages. They are kept in the conversation.";
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "btn btn-link btn-sm cloud-chat-context-cleared-toggle";
+  toggle.addEventListener("click", () => _toggleEarlierMessages(row));
+  row.append(label, hint, toggle);
+  return row;
+}
+
 function renderMessage(m) {
   // One persisted row, one bubble. The transcript is drawn from two sources
   // that can overlap — the REST history reload and whatever the socket
@@ -12974,6 +13034,12 @@ function renderMessage(m) {
   // optimistic echo of a submit, a streaming answer) cannot be recognised
   // here and still must not be drawn twice in the first place.
   if (m.id && $("chat-messages").querySelector(`[data-message-id="${_attrValue(m.id)}"]`)) return;
+  if (_isContextClearedRow(m)) {
+    _endToolGroup();
+    $("chat-messages").appendChild(_contextClearedDivider(m));
+    _syncEarlierMessages();
+    return;
+  }
   // Someone said something, so any "pick up from this point" offer standing
   // above is about a tail that no longer exists. Placed AFTER the duplicate
   // guard above — a row drawn twice must not count as a second message.
@@ -19590,12 +19656,48 @@ $("new-chat")?.addEventListener("click", (e) => {
   startNewChatFromGesture();
 });
 
+function _isClearCommand(text) {
+  return document.body.dataset.clearCommand === "1" && text === "/clear";
+}
+
+async function clearConversationContext() {
+  const ta = $("chat-input");
+  const chatId = currentChatId;
+  if (!chatId || !_sessionHasTurns) {
+    _setComposerText(ta, "");
+    autosizeComposer();
+    showToast("Nothing to clear yet.", "info");
+    return;
+  }
+  try {
+    await ensureWsReady();
+  } catch (err) {
+    console.warn("chat: could not clear the context", err);
+    const readOnly = _sessionReadOnlyNotice(chatId);
+    if (readOnly) showToast(readOnly, "warn", { durationMs: 6000 });
+    else if (!handleExpiredSession(err)) showToast("Couldn't clear the context. Check your connection and try again.", "warn");
+    return;
+  }
+  if (currentChatId !== chatId) return;
+  if (!ws || ws.readyState !== 1) {
+    showToast("Couldn't clear the context. Check your connection and try again.", "warn");
+    return;
+  }
+  ws.send(JSON.stringify({ type: "user_msg", text: "/clear", client_msg_id: _newSubmitId() }));
+  _setComposerText(ta, "");
+  autosizeComposer();
+}
+
 $("chat-form").onsubmit = async (e) => {
   e.preventDefault();
   // The text on screen is already on its way — see `_holdComposer`.
   if (_composerHeld) return;
   if (_agentPaused(_selectedAgent())) return;
   const text = $("chat-input").value.trim();
+  if (_isClearCommand(text)) {
+    await clearConversationContext();
+    return;
+  }
   await submitUserMessage(text);
 };
 
@@ -19799,7 +19901,7 @@ function _renderSlashMenuResults(items, needle) {
     if (it.source) {
       const src = document.createElement("span");
       src.className = "cloud-chat-slash-menu-source";
-      src.textContent = it.source;
+      src.textContent = it.source === "builtin" ? "command" : it.source;
       li.appendChild(src);
     }
 
