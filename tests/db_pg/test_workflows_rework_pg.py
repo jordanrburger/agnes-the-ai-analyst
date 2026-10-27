@@ -744,6 +744,11 @@ def test_readiness_pins_the_approver_agents_digest_and_refuses_one_that_is_not_r
     assert pins["reviewer"]["digest"] == agent_digest(agents_repo().get_by_id("ag-reviewer"))
     assert not [c for c in ready.checks if c.status == "red"]
 
+    agents_repo().update("ag-reviewer", system_prompt="x" * 5000)
+    long_prompt = readiness_module._Run("art", datetime.now(UTC))
+    assert readiness_module._approver_checks(long_prompt, definition, OWNER) == {}
+    assert [c.code for c in long_prompt.checks if c.status == "red"] == ["approver_unusable"]
+
 
 STRUCTURED = (
     HEAD

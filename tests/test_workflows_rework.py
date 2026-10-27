@@ -73,21 +73,18 @@ def test_the_switch_off_refuses_a_rework_block_and_an_or_person_approval():
     assert codes.count("rework_disabled") == 2
 
 
-@pytest.mark.parametrize("repeats", [0, 6, -1, "2", True, None])
-def test_the_number_of_repeats_is_bounded_from_one_to_five(switch_on, repeats):
-    raw = _raw()
-    if repeats is None:
-        del _block(raw)["max_repeats"]
-    else:
+def test_the_number_of_repeats_is_bounded_from_one_to_five(switch_on):
+    for repeats in (0, 6, -1, "2", True, None):
+        raw = _raw()
+        if repeats is None:
+            del _block(raw)["max_repeats"]
+        else:
+            _block(raw)["max_repeats"] = repeats
+        assert {"rework_unbounded", "schema"} & set(_codes(raw)), repeats
+    for repeats in (1, 5):
+        raw = _raw()
         _block(raw)["max_repeats"] = repeats
-    assert {"rework_unbounded", "schema"} & set(_codes(raw))
-
-
-@pytest.mark.parametrize("repeats", [1, 5])
-def test_the_edges_of_the_bound_are_allowed(switch_on, repeats):
-    raw = _raw()
-    _block(raw)["max_repeats"] = repeats
-    assert validate_definition(raw).valid
+        assert validate_definition(raw).valid, repeats
 
 
 def test_a_block_cannot_hold_a_loop_another_block_a_nested_workflow_or_a_dedupe_step(switch_on):

@@ -455,7 +455,9 @@ def _agent_checks(
 
 
 def _approver_checks(run: _Run, definition: dict[str, Any], owner: str) -> dict[str, dict[str, Any]]:
+    from connectors.llm.factory import _load_ai_config_or_none
     from src.workflows.approval_policy import parse_policy
+    from src.workflows.approvals import approver_agent_problem
     from src.workflows.validator import iter_steps
 
     bindings = definition.get("bindings") or {}
@@ -472,6 +474,10 @@ def _approver_checks(run: _Run, definition: dict[str, Any], owner: str) -> dict[
             result, agent = rights.agent_rights(owner, slug)
             if not result.ok or agent is None:
                 run.red(result.code, result.message, path=path, subject=slug)
+                continue
+            problem = approver_agent_problem(agent, _load_ai_config_or_none())
+            if problem:
+                run.red("approver_unusable", problem, path=path, subject=slug)
                 continue
             run.ok("approver_ready", f"approver agent {slug} is ready", path=path, subject=slug)
             pins[binding] = {"agent_id": agent["id"], "slug": slug, "digest": rights.agent_digest(agent)}
