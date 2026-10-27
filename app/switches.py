@@ -2959,7 +2959,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="library_xlsm_and_visio",
         purpose="rollout",
-        issue=0,
+        issue=5791,
         introduced="2026-10-27",
         config_keys=("features", "library_xlsm_and_visio"),
         env_var="",
