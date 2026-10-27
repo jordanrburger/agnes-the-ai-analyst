@@ -9180,6 +9180,8 @@ def _chat_agent_reach(
             except Exception:
                 logger.debug("chat empty state: connection states unavailable", exc_info=True)
                 _viewer_connections["by_id"] = {}
+        from urllib.parse import quote
+
         from app.services.per_user_connections import connection_fix_href
 
         issues = []
@@ -9191,7 +9193,11 @@ def _chat_agent_reach(
                 {
                     "name": found.get("name") or source_id,
                     "state": "expired" if found.get("stored") else "not_connected",
-                    "href": connection_fix_href(source_id),
+                    "href": (
+                        f"/api/mcp/sources/{quote(source_id, safe='')}/oauth/authorize"
+                        if found.get("auth_kind") == "oauth"
+                        else connection_fix_href(source_id)
+                    ),
                 }
             )
         return issues

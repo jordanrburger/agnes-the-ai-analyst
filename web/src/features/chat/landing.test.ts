@@ -130,6 +130,16 @@ describe('reachLine', () => {
   })
 })
 
+describe('connectionIssuesLine sign-in wording', () => {
+  it('asks the reader to sign in when the org already has the connection', () => {
+    expect(connectionIssuesLine([{ name: 'Slack', state: 'not_connected', href: '/a' }])).toEqual({
+      kind: 'note',
+      text: 'Slack needs your sign-in',
+      link: { href: '/a', label: 'Sign in' },
+    })
+  })
+})
+
 describe('starterRow', () => {
   it('offers the product questions when the reader can reach nothing', () => {
     const row = starterRow(

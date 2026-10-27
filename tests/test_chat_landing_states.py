@@ -1304,6 +1304,20 @@ class TestAConnectionSignInIsNamed:
             {"name": "Notion", "state": "expired", "href": href}
         ]
 
+    def test_an_oauth_source_links_straight_to_its_sign_in(self, reach, statuses):
+        statuses(
+            [{"id": "slack", "name": "Slack", "has_secret": False, "stored": False, "auth_kind": "oauth"}]
+        )
+        out = reach(
+            [_agent(connections_mode="selected")],
+            [PKG],
+            status={"p1": "ready"},
+            scope={"a1": [{"item_type": "connection", "item_id": "slack"}]},
+        )
+        assert out["revenue"]["connection_issues"] == [
+            {"name": "Slack", "state": "not_connected", "href": "/api/mcp/sources/slack/oauth/authorize"}
+        ]
+
     def test_a_working_connection_raises_nothing(self, reach, statuses):
         statuses([{"id": "notion", "name": "Notion", "has_secret": True, "stored": True}])
         out = reach(

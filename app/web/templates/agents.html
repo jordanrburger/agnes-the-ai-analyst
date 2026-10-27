@@ -5650,8 +5650,15 @@
     var box = builderView.querySelector('[data-ag-comp="create"]');
     if (box) box.focus();
   }
+  var IMAGE_UPLOAD_TIMEOUT_MS = 20000;
   function uploadImage(file) {
-    return builderEngine.connect().then(function () {
+    var timer;
+    var timeout = new Promise(function (_, reject) {
+      timer = setTimeout(function () {
+        reject(new Error('Couldn\u2019t attach the image. Try again.'));
+      }, IMAGE_UPLOAD_TIMEOUT_MS);
+    });
+    var upload = builderEngine.connect().then(function () {
       var session = builderEngine.state.session;
       if (!session || !session.id) throw new Error('The conversation could not be opened for the image.');
       var fd = new FormData();
@@ -5666,6 +5673,8 @@
         throw new Error(typeof d === 'string' ? d : (r.status === 413 ? 'The image is too large to attach.' : 'The image could not be uploaded (HTTP ' + r.status + ').'));
       });
     });
+    return Promise.race([upload, timeout]).then(function (v) { clearTimeout(timer); return v; },
+      function (e) { clearTimeout(timer); throw e; });
   }
   function imageBlock(path) {
     return '\n\n[Attached image: ' + path + ' \u2014 open it with the Read tool before answering.]' +
