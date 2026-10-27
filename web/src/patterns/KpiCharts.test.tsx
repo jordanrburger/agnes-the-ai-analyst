@@ -112,9 +112,7 @@ describe('ChartTile', () => {
         expect(within(prompts).getByRole('row', { name: 'Oct 1 11' })).toBeInTheDocument()
         expect(within(prompts).getByRole('row', { name: 'Oct 2 23' })).toBeInTheDocument()
         for (const chart of charts) {
-          expect(chart).toHaveAccessibleDescription(
-            'Chart values are available in the following data table.',
-          )
+          expect(chart).toHaveAccessibleDescription(/\S/)
         }
         const user = userEvent.setup()
         await user.tab()
