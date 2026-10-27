@@ -1431,15 +1431,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "remember",
     "collaborative_sessions_list",
     "collaborative_session_get",
-    "collaborative_session_promote",
-    "collaborative_session_invite",
-    "collaborative_session_accept",
-    "collaborative_session_decline",
-    "collaborative_session_invitation_cancel",
     "collaborative_session_guard_rails_get",
-    "collaborative_session_guard_rails_set",
     "collaborative_session_questions",
-    "collaborative_session_answer",
 )
 
 
@@ -4763,7 +4756,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def collaborative_sessions_list(conversation_id: str = "") -> dict:
-        """The Collaborative Sessions of the person you work for (the ones they are a member of, newest first, each with its id, title, goal, owner, their role, member count, pending invitations, their main session and member session thread ids and the unread count) and the invitations waiting for them, each with its id, session id, who invited them, the note, the guard rails drafted for them and the `consent_text` to show them before they accept. Use it to answer "what sessions am I in", "who invited me", and to find the `session_id` and `invitation_id` the other `collaborative_session_*` tools take; `conversation_id` narrows the sessions to the ones promoted from that conversation. Answers `collaborative_sessions_disabled` where Collaborative Sessions are off, and `agent_pat_not_allowed` when called with an agent's own token (these tools act for a person). Free and read-only.
+        """The Collaborative Sessions of the person you work for (the ones they are a member of, newest first, each with its id, title, goal, owner, their role, member count, pending invitations, their main session and member session thread ids and the unread count) and the invitations waiting for them, each with its id, session id, who invited them, the note, the guard rails drafted for them and the `consent_text` to show them before they accept. Use it to answer "what sessions am I in", "who invited me", and to find the `session_id` the other `collaborative_session_*` tools take; the person accepts or declines an invitation themselves, on the Sessions page or with `agnes collab accept|decline`. `conversation_id` narrows the sessions to the ones promoted from that conversation. Answers `collaborative_sessions_disabled` where Collaborative Sessions are off, and `agent_pat_not_allowed` when called with an agent's own token (these tools act for a person). Free and read-only.
 
         Args:
             conversation_id: Only the sessions promoted from this conversation; empty for all.
@@ -4776,7 +4769,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def collaborative_session_get(session_id: str) -> dict:
-        """One Collaborative Session the person you work for is a member of: its agent, main session thread, shared artifact, every member with their role, member session thread, guard rails and what their lent harness holds right now (`usable`, `unusable_reason`, connections, tables, collections, skills, memory notes, instructions, Job Description), the pending invitations and the `consent_text`. Use it before you invite people, answer a guard-rail question or say whose access an answer relied on. Read and post in a session's threads with the channel tools, not here. `collaborative_session_not_found` for a session they are not a member of (an invitation not yet accepted included). Free and read-only.
+        """One Collaborative Session the person you work for is a member of: its agent, main session thread, shared artifact, every member with their role, member session thread, guard rails and what their lent harness holds right now (`usable`, `unusable_reason`, connections, tables, collections, skills, memory notes, instructions, Job Description), the pending invitations and the `consent_text`. Use it to tell the person who is in the session and what each lent harness holds, and to say whose access an answer relied on. Promoting, inviting, accepting and answering guard-rail questions are the person's own acts, on the Sessions page or with `agnes collab …`. Read and post in a session's threads with the channel tools, not here. `collaborative_session_not_found` for a session they are not a member of (an invitation not yet accepted included). Free and read-only.
 
         Args:
             session_id: The session's id, as `collaborative_sessions_list` gives it.
@@ -4786,119 +4779,9 @@ def register_foundation_tools(
         status, data = await _wallet_call("GET", _collab_path(session_id))
         return _collab_answer(status, data)
 
-    @tool(read_only=False, idempotent=False)
-    async def collaborative_session_promote(
-        title: str,
-        guard_rails: str,
-        consent: bool,
-        conversation_id: str = "",
-        goal: str = "",
-        invitees: list[str] | None = None,
-        message: str = "",
-        artifact_id: str = "",
-    ) -> dict:
-        """Promote one of the conversations of the person you work for into a Collaborative Session (or, with no `conversation_id`, start one with an empty main session) and invite people by email or user id, at most 20; each invitee is told in their inbox, and by Slack or Telegram where linked. The person becomes the owner and lends their whole harness (connections, data, Store skills, memory notes, standing instructions, Job Description) to the session; every use runs as them and is checked against `guard_rails`, a Markdown document in their own words that must contain no password, token or key. `consent` means they agreed to that: pass true only after they read the consent text (the "What you agree to" section of the Collaborative Sessions user guide) and said yes in this conversation; never decide it for them. The conversation stays as it is. Refusals come back as `reason`: `contribution_consent_required`, `guard_rails_required`, `guard_rails_too_long`, `guard_rails_contains_secret`, `invitee_not_found`, `invitee_lacks_chat`, `invitee_is_you`, `too_many_invitees` (each naming the `invitee`), `conversation_not_found`, `conversation_not_promotable`, `conversation_already_promoted` (with the existing `collaborative_session_id`), `collaborative_session_agent_unavailable`, `artifact_not_in_conversation`. A Claude Code or Codex session is promoted with `agnes collab promote --session` on the person's computer, not here. Runs without a prompt.
-
-        Args:
-            title: The session's title.
-            guard_rails: The person's own guard rails, Markdown, at most 10 000 characters, no secrets.
-            consent: True only when the person agreed to lend their harness under these guard rails.
-            conversation_id: The conversation to promote; empty starts the main session empty.
-            goal: What the session is for; empty uses the title. Every use is checked against it.
-            invitees: Emails or user ids of the people to invite.
-            message: A note for the people invited.
-            artifact_id: An artifact the conversation wrote, to work on together.
-
-        Mirrors ``POST /api/v1/collaborative-sessions``.
-        """
-        payload: dict[str, Any] = {
-            "title": title,
-            "guard_rails": guard_rails,
-            "consent": consent,
-            "invitees": invitees or [],
-        }
-        if conversation_id.strip():
-            payload["conversation_id"] = conversation_id.strip()
-        if goal.strip():
-            payload["goal"] = goal
-        if message.strip():
-            payload["message"] = message
-        if artifact_id.strip():
-            payload["artifact_id"] = artifact_id.strip()
-        status, data = await _wallet_call("POST", "/api/v1/collaborative-sessions", json_body=payload)
-        return _collab_answer(status, data)
-
-    @tool(read_only=False, idempotent=False)
-    async def collaborative_session_invite(session_id: str, invitees: list[str], message: str = "") -> dict:
-        """Invite more people to a Collaborative Session of the person you work for, by email or user id, at most 20 at a time; only its owner and managers may. Each invitee is told in their inbox, and by Slack or Telegram where linked, and gets guard rails drafted for them that they can change before they accept. Refusals come back as `reason`: `channel_role_required`, `channel_archived`, `already_member`, `already_invited`, `invitee_not_found`, `invitee_lacks_chat`, `invitee_is_you`, `too_many_invitees` (each naming the `invitee`). Runs without a prompt.
-
-        Args:
-            session_id: The session's id.
-            invitees: Emails or user ids of the people to invite.
-            message: A note for them, such as what you ask of them.
-
-        Mirrors ``POST /api/v1/collaborative-sessions/{session_id}/invitations``.
-        """
-        payload: dict[str, Any] = {"invitees": invitees}
-        if message.strip():
-            payload["message"] = message
-        status, data = await _wallet_call("POST", _collab_path(session_id, "invitations"), json_body=payload)
-        return _collab_answer(status, data)
-
-    @tool(read_only=False, idempotent=False)
-    async def collaborative_session_accept(
-        session_id: str, invitation_id: str, consent: bool, guard_rails: str = ""
-    ) -> dict:
-        """Accept an invitation of the person you work for to a Collaborative Session: they join as a member, get their own member session, and lend their whole harness (connections, data, Store skills, memory notes, standing instructions, Job Description) to the session; every use runs as them and is checked against their guard rails. Leave `guard_rails` empty to keep the text drafted for them (the invitation's `drafted_guard_rails`), or pass their own Markdown, with no password, token or key. `consent` means they agreed to the invitation's `consent_text`: pass true only after they read it and said yes in this conversation; never decide it for them. Refusals come back as `reason`: `contribution_consent_required`, `invitation_not_found`, `invitation_not_pending` (with its `status`), `guard_rails_too_long`, `guard_rails_contains_secret`, `member_lacks_chat`, `member_limit_reached`, `channel_archived`. Runs without a prompt.
-
-        Args:
-            session_id: The session's id, as the invitation in `collaborative_sessions_list` gives it.
-            invitation_id: The invitation's id.
-            consent: True only when the person agreed to the consent text.
-            guard_rails: Their own guard rails as Markdown; empty keeps the drafted text.
-
-        Mirrors ``POST /api/v1/collaborative-sessions/{session_id}/invitations/{invitation_id}/accept``.
-        """
-        payload: dict[str, Any] = {"consent": consent}
-        if guard_rails.strip():
-            payload["guard_rails"] = guard_rails
-        path = _collab_path(session_id, "invitations", _path_segment(invitation_id), "accept")
-        status, data = await _wallet_call("POST", path, json_body=payload)
-        return _collab_answer(status, data)
-
-    @tool(read_only=False, idempotent=True)
-    async def collaborative_session_decline(session_id: str, invitation_id: str) -> dict:
-        """Decline an invitation of the person you work for to a Collaborative Session; whoever invited them sees it declined. Refusals come back as `reason`: `invitation_not_found`, `invitation_not_pending` (with its `status`). Runs without a prompt.
-
-        Args:
-            session_id: The session's id, as the invitation in `collaborative_sessions_list` gives it.
-            invitation_id: The invitation's id.
-
-        Mirrors ``POST /api/v1/collaborative-sessions/{session_id}/invitations/{invitation_id}/decline``.
-        """
-        path = _collab_path(session_id, "invitations", _path_segment(invitation_id), "decline")
-        status, data = await _wallet_call("POST", path, json_body={})
-        return _collab_answer(status, data)
-
-    @tool(read_only=False, idempotent=True)
-    async def collaborative_session_invitation_cancel(session_id: str, invitation_id: str) -> dict:
-        """Cancel a pending invitation to a Collaborative Session: the person who sent it, the session's owner and its managers may. Use it when someone was invited by mistake; invite them again later if needed. Refusals come back as `reason`: `invitation_not_found`, `invitation_not_pending` (with its `status`). Runs without a prompt.
-
-        Args:
-            session_id: The session's id.
-            invitation_id: The invitation's id, as `collaborative_session_get` lists it.
-
-        Mirrors ``DELETE /api/v1/collaborative-sessions/{session_id}/invitations/{invitation_id}``.
-        """
-        path = _collab_path(session_id, "invitations", _path_segment(invitation_id))
-        status, data = await _wallet_call("DELETE", path)
-        if status == 204:
-            return {"status": "cancelled", "invitation_id": invitation_id}
-        return _collab_answer(status, data)
-
     @tool(read_only=True)
     async def collaborative_session_guard_rails_get(session_id: str) -> dict:
-        """The guard rails of the person you work for in one Collaborative Session, as Markdown with when they last changed: the rules every use of their lent harness is checked against. Read them before you change them with `collaborative_session_guard_rails_set`, and when they ask what they allowed. `guard_rails_not_found` when they have none in that session. Free and read-only.
+        """The guard rails of the person you work for in one Collaborative Session, as Markdown with when they last changed: the rules every use of their lent harness is checked against. Read them when they ask what they allowed; they change them themselves, on the Sessions page or with `agnes collab guard-rails <session id> --file <rails.md>`. `guard_rails_not_found` when they have none in that session. Free and read-only.
 
         Args:
             session_id: The session's id.
@@ -4908,23 +4791,9 @@ def register_foundation_tools(
         status, data = await _wallet_call("GET", _collab_path(session_id, "guard-rails", "me"))
         return _collab_answer(status, data)
 
-    @tool(read_only=False, idempotent=True)
-    async def collaborative_session_guard_rails_set(session_id: str, markdown: str) -> dict:
-        """Replace the guard rails of the person you work for in one Collaborative Session with `markdown`, the whole new document in their own words; it applies from the next use of their harness. Change them only as the person asked, and show them the new text first. Refusals come back as `reason`: `guard_rails_required`, `guard_rails_too_long`, `guard_rails_contains_secret` (never put a password, token or key in them). Runs without a prompt.
-
-        Args:
-            session_id: The session's id.
-            markdown: The whole new guard rails document, Markdown, at most 10 000 characters.
-
-        Mirrors ``PUT /api/v1/collaborative-sessions/{session_id}/guard-rails/me``.
-        """
-        path = _collab_path(session_id, "guard-rails", "me")
-        status, data = await _wallet_call("PUT", path, json_body={"markdown": markdown})
-        return _collab_answer(status, data)
-
     @tool(read_only=True)
     async def collaborative_session_questions(session_id: str, status: str = "", mine: bool = True) -> dict:
-        """The questions the guard-rail check asked about uses of a lent harness in one Collaborative Session: by default the ones asked of the person you work for as a lender (`mine=false` lists every member's), newest first. Each carries its id, who asked for the use, the tool and its arguments, whether it changes something, why it was asked, the `proposal` (the answer the check expects the lender to give) and its status. Use it to show the person what waits for their answer before `collaborative_session_answer`. `status` narrows to `open`, `allowed`, `refused` or `cancelled`. Free and read-only.
+        """The questions the guard-rail check asked about uses of a lent harness in one Collaborative Session: by default the ones asked of the person you work for as a lender (`mine=false` lists every member's), newest first. Each carries its id, who asked for the use, the tool and its arguments, whether it changes something, why it was asked, the `proposal` (the answer the check expects the lender to give) and its status. Use it to show the person what waits for their answer; they answer it themselves, on the Sessions page or with `agnes collab answer`. `status` narrows to `open`, `allowed`, `refused` or `cancelled`. Free and read-only.
 
         Args:
             session_id: The session's id.
@@ -4938,27 +4807,6 @@ def register_foundation_tools(
             params["status"] = status.strip()
         answer_status, data = await _wallet_call("GET", _collab_path(session_id, "guard-rail-questions"), params=params)
         return _collab_answer(answer_status, data)
-
-    @tool(read_only=False, idempotent=False)
-    async def collaborative_session_answer(
-        session_id: str, question_id: str, decision: Literal["allow", "refuse"], note: str = ""
-    ) -> dict:
-        """Answer, as the lender, an open guard-rail question about a use of the harness of the person you work for: `allow` or `refuse`, with an optional `note`. Pass the decision the person gave you in this conversation, never one you chose for them; the `proposal` is only the check's guess. The answer is kept as a precedent for later uses of their harness, it goes into the main session as a message from their member session, and when it allows the use the session's agent retries it in a new turn (`retry_turn`; `retry_refusal` names why no turn started, such as `channel_thread_busy`). Refusals come back as `reason`: `question_not_found` (not asked of this person), `question_not_open`. Runs without a prompt.
-
-        Args:
-            session_id: The session's id.
-            question_id: The question's id, as `collaborative_session_questions` gives it.
-            decision: `allow` or `refuse`.
-            note: Why, or a condition, in the person's words.
-
-        Mirrors ``POST /api/v1/collaborative-sessions/{session_id}/guard-rail-questions/{question_id}/answer``.
-        """
-        payload: dict[str, Any] = {"decision": decision}
-        if note.strip():
-            payload["note"] = note
-        path = _collab_path(session_id, "guard-rail-questions", _path_segment(question_id), "answer")
-        status, data = await _wallet_call("POST", path, json_body=payload)
-        return _collab_answer(status, data)
 
     @tool(read_only=True)
     async def graph_type_map() -> dict:

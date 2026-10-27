@@ -15,7 +15,9 @@
   everyone reads and only they write in; their agent carries what they agree on into the main
   session, sessions' agents message each other, and the main session can address requests to a
   member. Leaving stops the harness at once. `agnes collab …` and `agnes channel collab …` on the
-  CLI, the `collaborative_session*` tools on the main MCP server, the user guide page
+  CLI, read tools (`collaborative_sessions_list`, `collaborative_session_get`,
+  `collaborative_session_guard_rails_get`, `collaborative_session_questions`) on the main MCP
+  server, the user guide page
   *Collaborative Sessions*, migrations `0396_collaborative_sessions`, `0398_member_sessions` and
   `0399_collab_artifact_grants` (one live session per promoted conversation; leaving restores the
   artifact access a member had before), settings `chat_channels.guard_rail_classifier`,

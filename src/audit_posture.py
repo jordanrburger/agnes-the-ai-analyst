@@ -3537,15 +3537,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "remember": "agent.memory.write",
     "collaborative_sessions_list": "exempt:self",
     "collaborative_session_get": "collaborative_session.read",
-    "collaborative_session_promote": "collaborative_session.create",
-    "collaborative_session_invite": "collaborative_session.invite",
-    "collaborative_session_accept": "collaborative_session.accept",
-    "collaborative_session_decline": "collaborative_session.decline",
-    "collaborative_session_invitation_cancel": "collaborative_session.invitation_cancel",
     "collaborative_session_guard_rails_get": "exempt:self",
-    "collaborative_session_guard_rails_set": "collaborative_session.guard_rails_update",
     "collaborative_session_questions": "collaborative_session.questions_read",
-    "collaborative_session_answer": "collaborative_session.guard_rail_answer",
 }
 
 # Slack (`/agnes`, `/agnes-new`, `/agnes-status`) and Telegram (`/start`,
