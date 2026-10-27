@@ -821,3 +821,84 @@ def test_a_call_key_inside_an_agent_input_is_not_taken_for_a_call_step(svc, pg_e
     ]
     watcher.run_watch_job({"owner_user_id": OWNER})
     assert len(workflows_repo().list_versions(saved["artifact_id"])) == 2
+
+
+MOVABLE = """
+workflow: move-demo
+goal: "Every problem reaches the channel once"
+trigger: {manual: true}
+bindings:
+  reviewer: {agent: reviewer}
+  channel: {slack_channel: "#alerts"}
+do:
+  - assess:
+      agent: $bindings.reviewer
+      task: "judge"
+      input: {context: {call: "Monday"}}
+      output_schema: {problem: bool}
+  - route:
+      switch:
+        - when: $assess.output.problem
+          do:
+            - notify:
+                call: slack.post_message
+                input: {channel: $bindings.channel, text: "a problem"}
+                approval: none
+        - default: end
+"""
+
+
+def _offer(svc, pg_engine, model, text, edit):
+    from src.repositories import workflows_repo
+
+    saved, _ = _call_workflow(svc, text)
+    _age_items(pg_engine)
+    head = workflows_repo().latest_version(saved["artifact_id"])["definition"]
+    draft = json.loads(json.dumps(head))
+    edit(draft)
+    assert draft != head
+    model.replies = [
+        _reply({"explanations": {}, "draft": {"artifact_id": saved["artifact_id"], "note": "n", "definition": draft}})
+    ]
+    watcher.run_watch_job({"owner_user_id": OWNER})
+    return len(workflows_repo().list_versions(saved["artifact_id"]))
+
+
+def _first_call(draft):
+    return draft["do"][1]["route"]["switch"][0]["do"][0]["notify"]
+
+
+def test_a_draft_is_kept_only_when_nothing_but_free_text_changed(svc, pg_engine, model):
+    def move(draft):
+        step = draft["do"][1]["route"]["switch"][0]["do"].pop(0)
+        draft["do"].append(step)
+
+    def channel(draft):
+        _first_call(draft)["input"]["channel"] = "#elsewhere"
+
+    def reword(draft):
+        draft["do"][0]["assess"]["input"]["context"]["call"] = "x"
+
+    def describe(draft):
+        draft["goal"] = draft["goal"]
+        draft["do"][0]["assess"]["description"] = "a note"
+
+    assert _offer(svc, pg_engine, model, MOVABLE, move) == 1
+    assert _offer(svc, pg_engine, model, MOVABLE, channel) == 1
+    assert _offer(svc, pg_engine, model, MOVABLE, reword) == 2
+    assert _offer(svc, pg_engine, model, MOVABLE, describe) == 2
+
+
+def test_a_switch_off_block_does_not_deliver_an_older_alert(svc, pg_engine, model):
+    from src.repositories import workflow_engine_repo
+    from src.workflows.errors import SWITCH_OFF_ERROR
+
+    _, activation = _workflow(svc)
+    root = _root(activation, trigger_key=uuid.uuid4().hex)
+    engine = workflow_engine_repo()
+    open_states = ("queued", "running", "blocked")
+    engine.set_run_state(root, root, open_states, "blocked", error="authority is missing", fence=None)
+    engine.set_run_state(root, root, open_states, "blocked", error=SWITCH_OFF_ERROR, fence=None)
+    _age_items(pg_engine)
+    assert watcher.run_watch_job({"owner_user_id": OWNER}) == {"items": 1, "notified": 0}
+    assert _inbox(pg_engine, OWNER) == []

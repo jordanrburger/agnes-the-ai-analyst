@@ -23,7 +23,6 @@ EXPLANATION_CHARS = 400
 NOTE_CHARS = 300
 DEFINITION_CHARS = 8000
 DRAFT_OUTPUT_TOKENS = 3000
-GUARDED_KEYS = ("bindings", "consents", "trigger", "budget", "watch")
 OUTCOME_WORDS = {
     "failed": "failed",
     "blocked": "is blocked and waiting",
@@ -130,7 +129,11 @@ def _recipients(artifact_id: str, owner: str, now: datetime) -> list[str]:
 
 
 def _actionable(item: dict[str, Any]) -> bool:
+    from src.workflows.errors import SWITCH_OFF_ERROR
+
     if item["run_state"] != item["outcome"]:
+        return False
+    if item["outcome"] == "blocked" and item["error"] == SWITCH_OFF_ERROR:
         return False
     return not (item["outcome"] == "blocked" and item["paused_reason"] is not None)
 
@@ -302,17 +305,20 @@ def _parse(response: Any) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
-def _call_steps(definition: Any) -> list[str]:
-    from src.workflows.validator import iter_steps
+FREE_TEXT_AGENT_KEYS = ("task", "input")
 
-    steps = definition.get("do") if isinstance(definition, dict) else None
-    if not isinstance(steps, list):
-        return []
-    return sorted(
-        json.dumps(body, sort_keys=True, default=str)
-        for _name, body in iter_steps(steps)
-        if isinstance(body, dict) and isinstance(body.get("call"), str)
-    )
+
+def _without_free_text(node: Any) -> Any:
+    if isinstance(node, dict):
+        agent_step = "agent" in node and "task" in node
+        return {
+            key: _without_free_text(value)
+            for key, value in node.items()
+            if key != "description" and not (agent_step and key in FREE_TEXT_AGENT_KEYS)
+        }
+    if isinstance(node, list):
+        return [_without_free_text(value) for value in node]
+    return node
 
 
 def propose_draft(owner: str, item: dict[str, Any], head: dict[str, Any], draft: dict[str, Any]) -> str | None:
@@ -330,11 +336,7 @@ def propose_draft(owner: str, item: dict[str, Any], head: dict[str, Any], draft:
         if not checked.valid or checked.normalized is None or checked.digest == head["digest"]:
             return None
         current = head["definition"]
-        if any(checked.normalized.get(key) != current.get(key) for key in GUARDED_KEYS):
-            return None
-        if not set(checked.contracts or {}) <= set(head.get("contract_fingerprints") or {}):
-            return None
-        if _call_steps(checked.normalized) != _call_steps(current):
+        if _without_free_text(checked.normalized) != _without_free_text(current):
             return None
         note = f"Proposed by your workflow watcher after run {item['run_id']}: {_clip(draft.get('note'), NOTE_CHARS)}"
         saved = workflows.add_version(
