@@ -301,26 +301,28 @@ def _budget_check(run: _Run, definition: dict[str, Any]) -> None:
         run.ok("budget_cap", f"the run is capped at {cap} USD", path="budget")
 
 
-def _borrowed_connections(definition: dict[str, Any]) -> set[str]:
+def _borrowed_connections(definition: dict[str, Any]) -> set[tuple[str, str]]:
     from src.workflows.consents import required_consents
 
-    out: set[str] = set()
+    out: set[tuple[str, str]] = set()
     for req in required_consents(definition):
-        out.add(req.connection)
         source = rights.find_connection(req.connection_ref or req.connection)
-        if source is not None:
-            out.add(str(source["id"]))
+        out.add((req.connection, str(source["id"]) if source is not None else ""))
     return out
 
 
-def _is_borrowed(ref: str, borrowed: set[str]) -> bool:
-    if rights.norm_connection(ref) in borrowed:
-        return True
+def _is_borrowed(name: str, ref: str, borrowed: set[tuple[str, str]]) -> bool:
+    wanted = rights.norm_connection(name)
     source = rights.find_connection(ref)
-    return source is not None and str(source["id"]) in borrowed
+    sid = str(source["id"]) if source is not None else None
+    if any(p == wanted and (s == "" or s == sid) for p, s in borrowed):
+        return True
+    if wanted in rights.PROVIDER_CONNECTIONS:
+        return False
+    return any(p == rights.norm_connection(ref) for p, _s in borrowed)
 
 
-def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed: set[str]) -> None:
+def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed: set[tuple[str, str]]) -> None:
     for name, entry in (definition.get("bindings") or {}).items():
         kind = next((k for k in entry if k != "owner"), None)
         value = str(entry.get(kind)) if kind else ""
@@ -337,7 +339,7 @@ def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed:
                 run.ok("binding_artifact", "the owner can change the artifact", path=path)
             else:
                 run.red("binding_artifact", result.message, path=path)
-        elif kind == "connection" and _is_borrowed(value, borrowed):
+        elif kind == "connection" and _is_borrowed(name, value, borrowed):
             run.ok("binding_connection", f"connection {value} is lent by a consenter", path=path)
         elif kind == "connection":
             result = rights.connection_rights(owner, value)
@@ -457,7 +459,7 @@ def _connection_checks(run: _Run, definition: dict[str, Any], owner: str) -> dic
     borrowed = _borrowed_connections(definition)
     sources: dict[tuple[str, str], dict[str, Any]] = {}
     for key, ref in sorted(view.owner_connections(definition).items()):
-        if _is_borrowed(ref, borrowed) or rights.norm_connection(key) in borrowed:
+        if _is_borrowed(key, ref, borrowed):
             run.ok("connection_borrowed", f"connection {key} is lent by a consenter", subject=key)
             continue
         result = rights.connection_rights(owner, ref)
