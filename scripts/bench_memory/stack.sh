@@ -139,6 +139,7 @@ engine() {
     echo "LLM_MODEL_NAME=$ENGINE_MODEL"
     echo "TITLE_MODEL_NAME=$SIDE_MODEL"
     echo "SUGGESTIONS_MODEL_NAME=$SIDE_MODEL"
+    echo "RATE_LIMIT_ENABLED=false"
     echo "SANDBOX_KEBOOLA_API_KEY=$(cat "$STATE/gateway.key")"
     echo "HOST_JWT_SECRET=$(cat "$STATE/kai_host_jwt.secret")"
     sed -n 's/^ANTHROPIC_API_KEY=/ANTHROPIC_UPSTREAM_API_KEY=/p' "$KEY_FROM"
