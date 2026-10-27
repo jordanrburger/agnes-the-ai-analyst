@@ -81,7 +81,8 @@ enable it. Graph tools are not offered to connected AI tools while it is off.
 
 CLI login tokens last 90 days. When one expires, or the CLI says your token
 was revoked, your session was revoked, your credential is invalid or expired,
-or the server does not recognize or refused your credential:
+the server does not recognize your token, or the server refused your
+credential:
 
 ```bash
 agnes auth login        # sign in again in your browser
