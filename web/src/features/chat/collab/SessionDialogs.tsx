@@ -3,7 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { ApiClient } from '../../../api/client'
 import type { PersonOption } from '../../../patterns/PersonPicker'
-import { DialogShell, StateView, toast } from '../../../patterns'
+import { DialogShell, StateView } from '../../../patterns'
+import { toast } from '../../../patterns/toast'
 import {
   EMPTY_SCOPE,
   collabKeys,

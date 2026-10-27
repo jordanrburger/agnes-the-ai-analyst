@@ -65,7 +65,7 @@ export const ScopePicker = ({
         </Note>
       ) : (
         <>
-          {options.data.connections.map((connection) => (
+          {(options.data.connections ?? []).map((connection) => (
             <Tick
               key={connection.id}
               id={`lend-${connection.id}`}

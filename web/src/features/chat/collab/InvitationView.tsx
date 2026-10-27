@@ -2,7 +2,8 @@ import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
-import { FactList, Note, SectionCard, StateView } from '../../../patterns'
+import { FactList, Note, StateView } from '../../../patterns'
+import { SectionCard } from '../../../patterns/SectionCard'
 import { channelKeys } from '../channel/channelApi'
 import {
   EMPTY_SCOPE,
