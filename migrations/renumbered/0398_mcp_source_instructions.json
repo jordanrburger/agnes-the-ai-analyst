@@ -3,7 +3,8 @@
     "0398_agent_instruction_revisions",
     "0399_client_sessions_folder",
     "0400_issue_external_key_history",
-    "0401_open_counts_for_every_item"
+    "0401_open_counts_for_every_item",
+    "0402_marketplace_manifest_dir"
   ],
-  "stamp": "0402_mcp_source_instructions"
+  "stamp": "0403_mcp_source_instructions"
 }
