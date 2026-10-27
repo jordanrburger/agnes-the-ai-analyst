@@ -360,6 +360,9 @@ def prepare_guard(
     session_id = getattr(authority, "session_id", None)
     if not session_id:
         raise DispatchRefused("action_session_unknown", "This call does not belong to a running action.")
+    from src.workflows.agent_claims import note_step_refusal
+
+    note_step_refusal(session_id, "execution_retired", str(tool.get("tool_id") or "") or None)
     run = _runs().get_by_session(session_id)
     if run is not None:
         retire_legacy_run(run)

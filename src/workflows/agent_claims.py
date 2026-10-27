@@ -174,6 +174,22 @@ def claim_for_session_id(session_id: str | None) -> StepClaim | None:
     return claim_from_session(session_of(session_id))
 
 
+def note_step_refusal(session_id: str | None, code: str, tool: str | None = None) -> None:
+    if not session_id:
+        return
+    try:
+        if not is_workflow_step_session(session_of(session_id)):
+            return
+        from src.repositories import agent_runs_repo
+
+        repo = agent_runs_repo()
+        run_id = repo.open_run_id_for_session(session_id)
+        if run_id:
+            repo.latch_step_refusal(run_id, {"code": code, "tool": tool})
+    except Exception:
+        logger.warning("workflow step: a refused tool call could not be recorded", exc_info=True)
+
+
 def _switch_on() -> bool:
     from app.instance_config import get_agent_workflows_enabled
 

@@ -81,6 +81,7 @@ from src.agent_action_policy import is_action_mode_session
 from src.agent_scope_intersection import agent_is_passthrough
 from src.audit_context import broker_replay
 from src.audit_helpers import log_safe
+from src.workflows.agent_claims import note_step_refusal
 from src.repositories import (
     access_token_repo,
     agents_repo,
@@ -585,6 +586,7 @@ def require_broker_ticket(request: Request) -> Dict[str, Any]:
             result="denied",
             client_kind="broker",
         )
+        note_step_refusal(row.get("session_id"), step_refusal)
         raise HTTPException(status_code=403, detail=step_refusal)
     return row
 
@@ -783,6 +785,7 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
             result="denied",
             client_kind="broker",
         )
+        await asyncio.to_thread(note_step_refusal, row.get("session_id"), "action_mode_path_forbidden")
         raise HTTPException(status_code=403, detail="action_mode_path_forbidden")
 
     # Admin mutations are never brokered — refuse before touching identity,
@@ -836,6 +839,7 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
                 result="denied",
                 client_kind="broker",
             )
+            await asyncio.to_thread(note_step_refusal, row.get("session_id"), fresh)
             raise HTTPException(status_code=403, detail=fresh)
     shared = {"refusal": row["_step_refusal"]} if "_step_refusal" in row else {}
     scope = (
@@ -979,6 +983,7 @@ async def agnes_foundation(request: Request, row: Dict[str, Any] = Depends(requi
     """
     _require_scope(row, "foundation_mcp")
     if is_action_mode_session(await asyncio.to_thread(lambda: chat_session_repo().get_session(row["session_id"]))):
+        await asyncio.to_thread(note_step_refusal, row.get("session_id"), "action_mode_path_forbidden")
         raise HTTPException(status_code=403, detail="action_mode_path_forbidden")
     if not foundation_mcp_enabled():
         raise HTTPException(status_code=404, detail="foundation_mcp_disabled")
