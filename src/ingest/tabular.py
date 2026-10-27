@@ -45,7 +45,7 @@ _NATIVE_READERS = {
     "json": "read_json_auto",
     "jsonl": "read_json_auto",
 }
-_XLSX_EXTS = {"xlsx"}
+_XLSX_EXTS = {"xlsx", "xlsm"}
 _XLSX_MAX_WORKBOOK_BYTES = 1024 * 1024
 _XLSX_MAX_SHEETS = 64
 _SHEET_TAG = re.compile(r"<(?:[\w.-]{1,64}:)?sheet\b[^>]{0,4096}>", re.IGNORECASE)

@@ -3125,6 +3125,15 @@ FIELDS: dict[str, _Field] = {
         "are made. Off by default. It can still be revoked per "
         "collection.",
     },
+    "features.library_xlsm_and_visio": {
+        "label": "Accept .xlsm workbooks and Visio diagrams",
+        "area": "knowledge",
+        "group": "Library",
+        "tier": "advanced",
+        "help": "The Library takes macro-enabled Excel workbooks (.xlsm), loaded as tables with macros never "
+        "run, and Visio diagrams (.vsdx), indexed as their shape text and connections. Off by default.",
+        "control": "toggle",
+    },
     "library.rail_bands": {
         "label": "Show Library sections in sidebar",
         "area": "knowledge",
