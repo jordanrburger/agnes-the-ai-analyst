@@ -1,5 +1,6 @@
 import { FactStrip, IndexSection, type QueryLike } from '../../patterns'
 import {
+  ImpactBasisNote,
   impactFacts,
   levelEmpty,
   levelGroups,
@@ -14,6 +15,7 @@ import type { Impact } from './types'
 export interface HelpingSectionsProps {
   impact: QueryLike<Impact>
   failed?: string
+  fixShown: boolean
   days: number
   term: string
   onTermChange: (term: string) => void
@@ -22,6 +24,7 @@ export interface HelpingSectionsProps {
 export function HelpingSections({
   impact,
   failed,
+  fixShown,
   days,
   term,
   onTermChange,
@@ -35,7 +38,12 @@ export function HelpingSections({
         query={slice(impact, (data) => [data])}
         body={{
           results: ([data]) =>
-            data ? <FactStrip label="Is it helping" facts={impactFacts(data, days)} /> : null,
+            data ? (
+              <>
+                <ImpactBasisNote impact={data} fixShown={fixShown} />
+                <FactStrip label="Is it helping" facts={impactFacts(data, days)} />
+              </>
+            ) : null,
           messages: { loading: 'Loading impact', empty: 'No impact yet.', failed },
         }}
       />

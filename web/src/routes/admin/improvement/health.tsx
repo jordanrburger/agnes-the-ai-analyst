@@ -6,7 +6,6 @@ import { improvementApi } from '../../../features/improvement/api'
 import { CheckBudgetNote } from '../../../features/improvement/check-budget'
 import { healthFacts } from '../../../features/improvement/health-facts'
 import { HelpingSections } from '../../../features/improvement/HelpingSections'
-import { ImpactBasisNote } from '../../../features/improvement/impact-parts'
 import {
   captureCounts,
   COST_COLUMNS,
@@ -108,9 +107,6 @@ function HealthRoute() {
           <>
             <CheckBudgetNote pipeline={data} />
             {data.embeddings.available ? null : <EmbeddingsNote />}
-            {merged && impact.data ? (
-              <ImpactBasisNote impact={impact.data} fixShown={!data.embeddings.available} />
-            ) : null}
           </>
         ) : null
       }
@@ -252,6 +248,7 @@ function HealthRoute() {
             <HelpingSections
               impact={impact}
               failed={impactFailed}
+              fixShown={data ? !data.embeddings.available : false}
               days={days}
               term={search.q ?? ''}
               onTermChange={setTerm}
