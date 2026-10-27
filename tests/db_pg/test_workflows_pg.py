@@ -267,6 +267,7 @@ def test_a_dispatch_claim_refuses_when_authority_changed_before_it(svc, breaker,
             scope={},
             expires_at=None,
             succession_allowed=False,
+            expected_owner=OWNER,
         )
     with pytest.raises(error):
         workflow_dispatch_repo().claim_attempt(invocation["id"], worker="w1")
@@ -586,6 +587,7 @@ def test_a_child_claim_is_fenced_by_its_parents_authority_and_its_own_activation
             scope={},
             expires_at=None,
             succession_allowed=False,
+            expected_owner=OWNER,
         )
         expected = E.ActivationInactive
     else:
@@ -1022,6 +1024,7 @@ def test_workflow_level_writes_queue_on_the_workflow_lock_and_the_root_lock_come
         scope={},
         expires_at=None,
         succession_allowed=False,
+        expected_owner=OWNER,
     )
 
     def grant():
@@ -1032,6 +1035,7 @@ def test_workflow_level_writes_queue_on_the_workflow_lock_and_the_root_lock_come
             scope={},
             expires_at=None,
             succession_allowed=False,
+            expected_owner=OWNER,
         )
 
     def handover():

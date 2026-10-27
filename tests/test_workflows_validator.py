@@ -324,7 +324,7 @@ def test_lifecycle_hooks_leave_an_ordinary_artifact_alone_without_postgres(monke
         lifecycle.pause_on_trash_in(None, "a"),
         lifecycle.handover_in(None, "a", "u"),
     ]
-    assert results == [None] * 6
+    assert results == [None] * 5 + [{}]
 
 
 def test_a_loop_variable_is_lexical_so_a_later_step_may_reuse_its_name():

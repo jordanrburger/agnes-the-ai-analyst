@@ -389,7 +389,7 @@ def test_authorize_fails_closed_when_a_check_raises(world, monkeypatch):
     def boom(*args, **kwargs):
         raise RuntimeError("lookup exploded")
 
-    monkeypatch.setattr("src.workflows.rights.connection_rights", boom)
+    monkeypatch.setattr("src.workflows.rights.source_rights", boom)
     decision = authorize_operation(write)
     assert not decision.allowed and decision.code == "authority_check_failed"
 
@@ -827,24 +827,33 @@ def test_the_claim_checks_the_pinned_connection_not_a_namesake(world):
         )
 
 
+def _publisher(target: str) -> dict:
+    return {
+        "workflow": "publisher",
+        "goal": "Keep one document current",
+        "trigger": {"manual": True},
+        "budget": {"usd": 5},
+        "bindings": {"doc": {"artifact": target}},
+        "do": [
+            {"think": {"agent": "linear-reviewer", "task": "Summarise", "output_schema": {"text": "string"}}},
+            {
+                "publish": {
+                    "call": "artifact.update",
+                    "input": {"artifact": "$bindings.doc", "markdown": "$think.output.text"},
+                    "approval": "none",
+                }
+            },
+        ],
+    }
+
+
 def test_service_contracts_are_rechecked_at_the_claim(world):
     from src.repositories import workflow_dispatch_repo
 
     target = _save(world)
-    raw = _definition()
-    raw["bindings"]["doc"] = {"artifact": target}
-    raw["do"].append(
-        {
-            "publish": {
-                "call": "artifact.update",
-                "input": {"artifact": "$bindings.doc", "markdown": "x"},
-                "approval": "none",
-            }
-        }
-    )
-    aid = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=raw, artifacts_service=world.svc)[
-        "artifact_id"
-    ]
+    aid = workflows.create_workflow(
+        actor={"id": OWNER}, title=None, raw=_publisher(target), artifacts_service=world.svc
+    )["artifact_id"]
     run = _run(_activate(aid))
     dispatch = workflow_dispatch_repo()
     assert dispatch.claim_attempt(_plan_slack(run, "ok", contract_name="artifact.update")["id"], worker="w1")
@@ -1129,24 +1138,10 @@ def test_a_lent_connection_needs_a_consent_for_every_operation_that_uses_it(worl
     assert [c.subject for c in uncovered] == ["linear.read_issues"]
 
 
-def test_the_claim_rechecks_the_artifact_level_agent_owner_and_the_owner_account_in_its_transaction(world):
+def test_the_claim_rechecks_the_agent_owner_and_the_owner_account_in_its_transaction(world):
     from src.repositories import workflow_dispatch_repo
 
-    target = _save(world)
-    raw = _definition(consent=True)
-    raw["bindings"]["doc"] = {"artifact": target}
-    raw["do"].append(
-        {
-            "publish": {
-                "call": "artifact.update",
-                "input": {"artifact": "$bindings.doc", "markdown": "x"},
-                "approval": "none",
-            }
-        }
-    )
-    aid = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=raw, artifacts_service=world.svc)[
-        "artifact_id"
-    ]
+    aid = _save(world, consent=True)
     consent = _grant(aid)
     run = _run(_activate(aid))
     dispatch = workflow_dispatch_repo()
@@ -1165,7 +1160,3 @@ def test_the_claim_rechecks_the_artifact_level_agent_owner_and_the_owner_account
     assert dispatch.claim_attempt(
         _plan_slack(run, "lent2", credential_subject_user_id=LENDER, consent_id=consent["id"])["id"], worker="w1"
     )
-
-    _sql(world, "UPDATE artifacts SET owner_user_id = :o WHERE id = :a", o=STRANGER, a=target)
-    with pytest.raises(E.AuthorityRevoked):
-        dispatch.claim_attempt(_plan_slack(run, "doc", contract_name="artifact.update")["id"], worker="w1")

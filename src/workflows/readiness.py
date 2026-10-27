@@ -529,7 +529,7 @@ def _consent_checks(
         )
     for provider, used in view.used_operations_by_provider(definition).items():
         provider_pins = [p for p in pins if rights.norm_connection(p["connection"]) == provider]
-        if not any(r.connection == provider for r in required_consents(definition)):
+        if not provider_pins:
             continue
         for operation in sorted(used):
             if not any(consent_rules_matches(p["operations"], operation) for p in provider_pins):
