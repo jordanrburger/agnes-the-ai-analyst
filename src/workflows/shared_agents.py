@@ -239,11 +239,12 @@ def agent_fingerprint_in(conn: Any, agent_id: str) -> dict[str, Any]:
         .first()
     )
     mode = conn.execute(
-        text("SELECT source_mode FROM instance_templates WHERE key = :k"), {"k": f"agent:{agent_id}"}
-    ).scalar()
-    artifact_id = conn.execute(
-        text("SELECT artifact_id FROM agent_instruction_artifacts WHERE agent_id = :a"), {"a": agent_id}
-    ).scalar()
+        text("SELECT source_mode, updated_at FROM instance_templates WHERE key = :k"), {"k": f"agent:{agent_id}"}
+    ).first()
+    bound = conn.execute(
+        text("SELECT artifact_id, bound_at FROM agent_instruction_artifacts WHERE agent_id = :a"), {"a": agent_id}
+    ).first()
+    artifact_id = bound[0] if bound is not None else None
     artifact = (
         conn.execute(text("SELECT head_version, status FROM artifacts WHERE id = :a"), {"a": artifact_id})
         .mappings()
@@ -254,8 +255,9 @@ def agent_fingerprint_in(conn: Any, agent_id: str) -> dict[str, Any]:
     head = dict(artifact) if artifact is not None else None
     return {
         "agent": {k: str(v) for k, v in dict(row).items()} if row is not None else None,
-        "mode": mode,
+        "mode": [str(v) for v in mode] if mode is not None else None,
         "artifact_id": artifact_id,
+        "bound_at": str(bound[1]) if bound is not None else None,
         "head_version": head,
     }
 
