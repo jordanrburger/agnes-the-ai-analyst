@@ -1331,3 +1331,66 @@ def test_a_dedupe_step_reports_new_and_unchanged_keys_only(svc):
     assert _drive(second, Scripted(outputs=outputs)).state == "succeeded"
     assert _steps(first)["seen"]["output"] == {"keys": ["c1"], "new": ["c1"], "unchanged": []}
     assert _steps(second)["seen"]["output"] == {"keys": ["c1"], "new": [], "unchanged": ["c1"]}
+
+
+def test_a_retained_output_never_crosses_to_a_later_attempt(svc):
+    from src.repositories import workflow_dispatch_repo, workflow_engine_repo
+
+    doc, _ = _save(svc, BASIC, activate=False)
+    text = f"""
+workflow: keyed-demo
+goal: "g"
+trigger: {{manual: true}}
+bindings:
+  doc: {{artifact: "{doc["artifact_id"]}"}}
+  reviewer: {{agent: reviewer}}
+do:
+  - write: {{call: artifact.update, input: {{artifact: $bindings.doc, markdown: "hello"}}, approval: none}}
+  - after: {{agent: $bindings.reviewer, task: "z", input: {{v: $write.output.v}}, output_schema: {{ok: bool}}}}
+"""
+    _, activation = _save(svc, text)
+    root = _root(activation)
+    seen: list = []
+    first = Scripted(
+        outputs={"after": {"ok": True}}, sends={"write": [SendResult("unknown", output={"v": 1}, error="timeout")]}
+    )
+    run = first.run
+
+    def spy(ctx):
+        if ctx.step_name == "after":
+            seen.append(ctx.resolved["input"])
+        return run(ctx)
+
+    first.run = spy
+    assert _tick(root, first).state == "outcome_unknown"
+
+    def receipts():
+        invocation = next(
+            i for i in workflow_engine_repo().invocations_for_root(root) if i["contract_name"] == "artifact.update"
+        )
+        return invocation["receipts"]
+
+    workflow_dispatch_repo().reconcile(receipts()[0]["id"], "reconciled_not_sent", actor_user_id=OWNER, note="no")
+    crashing = Scripted(outputs={"after": {"ok": True}}, sends={"write": [SimulatedCrash()]})
+    with pytest.raises(SimulatedCrash):
+        _tick(root, crashing)
+    resumed = Scripted(outputs={"after": {"ok": True}})
+    resumed.run = spy
+    assert _tick(root, resumed).state == "outcome_unknown"
+    workflow_dispatch_repo().reconcile(receipts()[1]["id"], "reconciled_accepted", actor_user_id=OWNER, note="yes")
+    assert _tick(root, resumed).state == "succeeded"
+    assert _steps(root)["write"]["output"] == {}
+    assert seen == [{"v": None}]
+
+
+def test_a_former_owner_of_a_scheduled_run_is_not_the_initiator(svc, monkeypatch):
+    from src.repositories import workflow_runs_repo
+    from src.workflows.engine import runs as engine_runs
+
+    _, activation = _save(svc, BASIC)
+    run, _created = workflow_runs_repo().create_root_run(
+        activation_id=activation["id"], initiator_user_id=None, trigger_kind="schedule", trigger_key="slot-1"
+    )
+    monkeypatch.setattr(engine_runs, "_level", lambda user, artifact_id: "read")
+    with pytest.raises(engine_runs.RunRefused):
+        engine_runs.inspect_run(user={"id": OWNER}, caller_user_id=OWNER, run_id=run["id"])

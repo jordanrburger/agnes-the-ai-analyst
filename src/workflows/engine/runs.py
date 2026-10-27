@@ -161,7 +161,7 @@ def authorize_run(user: Any, run: dict[str, Any], caller_user_id: str, *, whole_
     is_person = not isinstance(user, PRINCIPAL_TYPES)
     if not (
         at_least(level, "manage")
-        or (is_person and caller_user_id in (root["initiator_user_id"], root["owner_user_id"]))
+        or (is_person and root["initiator_user_id"] is not None and caller_user_id == root["initiator_user_id"])
     ):
         raise RunRefused("insufficient_level", "only an Editor or the person who started the run may do this", 403)
     if whole_tree:

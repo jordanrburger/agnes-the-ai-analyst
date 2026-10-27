@@ -730,7 +730,10 @@ class Walk:
         provider_ref = None
         if receipt and receipt["receipts"]:
             provider_ref = receipt["receipts"][-1].get("provider_ref")
-        output = dict((sr["decision"] or {}).get("unknown_output") or {})
+        decision = sr["decision"] or {}
+        last_receipt = receipt["receipts"][-1]["id"] if receipt and receipt["receipts"] else None
+        bound = decision.get("receipt_id") is not None and decision.get("receipt_id") == last_receipt
+        output = dict(decision.get("unknown_output") or {}) if bound else {}
         if provider_ref and "ref" not in output:
             output["ref"] = provider_ref
         self.repo.settle_pending(invocation["id"], True, fence=self.co.fence)
