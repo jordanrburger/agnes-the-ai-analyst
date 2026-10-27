@@ -202,9 +202,13 @@ def validate_workflow(body: DefinitionBody, user: Any = Depends(get_current_user
 
 
 @router.get("", response_model=WorkflowListResponse)
-def list_workflows(limit: int = Query(default=100, ge=1, le=200), user: Any = Depends(get_current_user)) -> dict:
+def list_workflows(
+    limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0, description="Skip this many of the workflows you can open."),
+    user: Any = Depends(get_current_user),
+) -> dict:
     """The workflows you can open, newest change first."""
-    rows = workflows.list_workflows(user, limit)
+    rows = workflows.list_workflows(user, limit, offset)
     people = people_info([row["owner_user_id"] for row in rows])
     return {
         "data": [

@@ -92,6 +92,7 @@ def test_write_validate_save_list_and_read_a_workflow(state_backend, seeded_app_
     assert [row["artifact_id"] for row in listed] == [wf["artifact_id"]]
     assert listed[0]["active_version"] is None and listed[0]["latest_version"] == 1
     assert listed[0]["owner_email"]
+    assert c.get("/api/workflows?offset=1", headers=tok).json()["data"] == []
 
     shown = c.get(f"/api/workflows/{wf['artifact_id']}", headers=tok).json()
     assert shown["version"]["digest"] == wf["digest"] and "linear-watch" in shown["version"]["yaml"]

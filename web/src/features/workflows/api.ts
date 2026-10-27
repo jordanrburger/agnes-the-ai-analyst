@@ -13,6 +13,7 @@ import type {
 } from './types'
 
 export const LIST_LIMIT = 200
+const MAX_PAGES = 50
 
 export interface PersonMatch {
   user_id: string
@@ -22,8 +23,21 @@ export interface PersonMatch {
 
 export function workflowsApi(api: ApiClient) {
   return {
-    list: async (): Promise<WorkflowListItem[]> =>
-      (await unwrap(api.GET('/api/workflows', { params: { query: { limit: LIST_LIMIT } } }))).data,
+    list: async (): Promise<WorkflowListItem[]> => {
+      const all: WorkflowListItem[] = []
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const rows = (
+          await unwrap(
+            api.GET('/api/workflows', {
+              params: { query: { limit: LIST_LIMIT, offset: page * LIST_LIMIT } },
+            }),
+          )
+        ).data
+        all.push(...rows)
+        if (rows.length < LIST_LIMIT) break
+      }
+      return all
+    },
     show: (id: string, version?: number | null, before?: number | null): Promise<WorkflowShow> =>
       unwrap(
         api.GET('/api/workflows/{artifact_id}', {

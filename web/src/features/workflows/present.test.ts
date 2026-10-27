@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildFlow,
+  flowGraph,
   canResume,
   consentRequestsFor,
   countSteps,
@@ -9,20 +10,46 @@ import {
 } from './present'
 import { DEFINITION_V2 } from './testing/fixtures'
 
-describe('buildFlow', () => {
-  const flow = buildFlow(DEFINITION_V2)
+function graphOf(definition: Parameters<typeof flowGraph>[0]) {
+  const { nodes, edges } = flowGraph(definition)
+  const byLabel = (label: string) => nodes.find((n) => n.label === label)!
+  const next = (from: string) => edges.filter((e) => e.from === from).map((e) => e.to)
+  const reaches = (from: string, to: string, seen = new Set<string>()): boolean => {
+    if (from === to) return true
+    if (seen.has(from)) return false
+    seen.add(from)
+    return next(from).some((n) => reaches(n, to, seen))
+  }
+  return { nodes, edges, byLabel, next, reaches }
+}
 
+describe('flowGraph', () => {
   it('puts each step in the lane of what does the work', () => {
-    expect(flow).toContain('flowchart LR')
-    expect(flow).toMatch(/subgraph agents\["Agents"\][\s\S]*Read/)
-    expect(flow).toMatch(/subgraph actions\["Actions"\][\s\S]*Notify/)
-    expect(flow).toMatch(/subgraph people\["People"\][\s\S]*Ask/)
-    expect(flow).toMatch(/subgraph checks\["Checks"\][\s\S]*Decide\?/)
+    const g = graphOf(DEFINITION_V2)
+    expect(g.byLabel('Read').lane).toBe('agents')
+    expect(g.byLabel('Notify').lane).toBe('actions')
+    expect(g.byLabel('Ask').lane).toBe('people')
+    expect(g.byLabel('Decide?').lane).toBe('checks')
   })
 
-  it('labels the branches of a decision and lets the unmatched case fall through', () => {
-    expect(flow).toMatch(/-- "'?read\.output\.problem == true'?" -->/i)
-    expect(flow.split('\n').filter((l) => l.includes('-->')).length).toBeGreaterThanOrEqual(4)
+  it('ends the workflow where a switch defaults to end, and where there is no default', () => {
+    const withEnd = graphOf(DEFINITION_V2)
+    const decide = withEnd.byLabel('Decide?').id
+    expect(withEnd.reaches(withEnd.byLabel('Ask').id, withEnd.byLabel('Notify').id)).toBe(true)
+    const end = withEnd.byLabel('End')
+    expect(withEnd.next(decide)).toContain(end.id)
+    expect(withEnd.next(end.id)).toEqual([])
+
+    const noDefault = graphOf({
+      do: [
+        { pick: { switch: [{ when: 'a == 1', do: [{ one: { agent: 'a' } }] }] } },
+        { after: { call: 'slack.post_message' } },
+      ],
+    })
+    const pick = noDefault.byLabel('Pick?').id
+    expect(noDefault.next(pick)).toContain(noDefault.byLabel('End').id)
+    expect(noDefault.next(pick)).not.toContain(noDefault.byLabel('After').id)
+    expect(noDefault.reaches(noDefault.byLabel('One').id, noDefault.byLabel('After').id)).toBe(true)
   })
 
   it('never lets a definition text break out of a label', () => {
@@ -33,17 +60,19 @@ describe('buildFlow', () => {
     expect(hostile.split('\n').every((l) => (l.match(/"/g) ?? []).length % 2 === 0)).toBe(true)
   })
 
-  it('draws a fork as branches that join and a loop as a dashed way back', () => {
-    const drawn = buildFlow({
+  it('joins the branches of a fork and sends a loop back to its start', () => {
+    const g = graphOf({
       do: [
         { fan: { fork: { left: { agent: 'a' }, right: { call: 'slack.post_message' } } } },
         { again: { for: { max_iterations: 3, do: [{ work: { agent: 'b' } }] } } },
         { last: { call: 'linear.create_comment' } },
       ],
     })
-    expect(drawn).toContain('at the same time')
-    expect(drawn).toContain('repeat up to 3 times')
-    expect(drawn).toMatch(/-\.->/)
+    const head = g.nodes.find((n) => n.label.startsWith('Again'))!
+    expect(g.next(g.byLabel('Left').id)).toContain(head.id)
+    expect(g.next(g.byLabel('Right').id)).toContain(head.id)
+    expect(g.edges.some((e) => e.dashed && e.to === head.id)).toBe(true)
+    expect(g.reaches(head.id, g.byLabel('Last').id)).toBe(true)
   })
 })
 

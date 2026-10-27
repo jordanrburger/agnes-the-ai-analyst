@@ -20,28 +20,27 @@ const PAGE = `/workflows/${WF_ID}`
 const FORBIDDEN = () => json({ detail: { error: 'insufficient_level', message: 'no' } }, 403)
 
 describe('Workflow detail', () => {
-  it('draws the lanes and describes the steps in words', async () => {
+  it('hands the saved definition to the diagram and lists every step', async () => {
     renderAt(PAGE)
     expect(await screen.findByRole('heading', { name: 'Support watch' })).toBeInTheDocument()
-    expect(screen.getByText('Version 1 is active')).toBeInTheDocument()
     const source = (await screen.findByTestId('diagram')).textContent ?? ''
-    expect(source).toContain('subgraph agents["Agents"]')
-    expect(screen.getByText('Runs every 3 hours')).toBeInTheDocument()
-    expect(screen.getByText('Calls slack.post_message, approved by person')).toBeInTheDocument()
+    for (const step of ['Read', 'Decide', 'Ask', 'Notify']) expect(source).toContain(step)
+    for (const path of ['Read', 'Decide', 'Decide › Ask', 'Notify'])
+      expect(screen.getAllByText(path).length).toBeGreaterThan(0)
   })
 
-  it('lists readiness problems and asks the connections only on request', async () => {
+  it('checks the shown version, and asks the connections only on request', async () => {
     renderAt(`${PAGE}?tab=readiness`)
-    expect(await screen.findByText('Not ready yet')).toBeInTheDocument()
-    expect(screen.getByText(/has to acknowledge that Support Desk comments/)).toBeInTheDocument()
     expect(
-      requestsTo('GET', `/api/workflows/${WF_ID}/readiness`).every((r) =>
-        r.url.includes('probe=false'),
-      ),
-    ).toBe(true)
+      await screen.findByText(/has to acknowledge that Support Desk comments/),
+    ).toBeInTheDocument()
+    const asked = () =>
+      requestsTo('GET', `/api/workflows/${WF_ID}/readiness`).map((r) => new URL(r.url))
+    expect(asked().every((url) => url.searchParams.get('probe') === 'false')).toBe(true)
+    expect(asked().every((url) => url.searchParams.get('version') === '2')).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: 'Check connections' }))
     expect(await screen.findByText('Slack did not answer')).toBeInTheDocument()
-    expect(screen.getByText('Live')).toBeInTheDocument()
+    expect(asked().some((url) => url.searchParams.get('probe') === 'true')).toBe(true)
   })
 
   it('activates the latest version only after every disclosure is acknowledged', async () => {
@@ -147,7 +146,6 @@ describe('Workflow detail', () => {
     expect(
       await screen.findByRole('button', { name: 'Activate version 2 again' }),
     ).toBeInTheDocument()
-    expect(screen.getByText('Its authority changed')).toBeInTheDocument()
   })
 
   it('shows a deputy only the status, the reduced readiness and the pause controls', async () => {

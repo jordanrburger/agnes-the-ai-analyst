@@ -136603,6 +136603,8 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                /** @description Skip this many of the workflows you can open. */
+                offset?: number;
             };
             header?: {
                 authorization?: string | null;

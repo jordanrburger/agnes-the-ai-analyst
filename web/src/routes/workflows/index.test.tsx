@@ -1,6 +1,7 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { renderAt, stubFetch } from '../../features/workflows/testing/harness'
+import { LIST } from '../../features/workflows/testing/fixtures'
+import { json, renderAt, requestsTo, stubFetch } from '../../features/workflows/testing/harness'
 
 stubFetch()
 
@@ -22,5 +23,19 @@ describe('Workflows list', () => {
     expect(draft.getByText('Omar Other')).toBeInTheDocument()
     expect(draft.getByText('Draft')).toBeInTheDocument()
     expect(rowOf('Nightly sync').getByText('Paused')).toBeInTheDocument()
+  })
+
+  it('keeps asking for pages until every workflow is loaded', async () => {
+    const full = Array.from({ length: 200 }, (_, n) => ({
+      ...LIST[0]!,
+      artifact_id: `bulk-${n}`,
+      title: `Bulk ${n}`,
+    }))
+    renderAt('/workflows', {
+      'GET /api/workflows': (req) =>
+        json({ data: new URL(req.url).searchParams.get('offset') === '200' ? [LIST[1]] : full }),
+    })
+    await screen.findByText('Weekly digest')
+    await waitFor(() => expect(requestsTo('GET', '/api/workflows')).toHaveLength(2))
   })
 })

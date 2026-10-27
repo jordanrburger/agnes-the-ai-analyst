@@ -230,14 +230,14 @@ export function countSteps(summary: readonly StepSummary[]): FlowCounts {
   }
 }
 
-interface FlowNode {
+export interface FlowNode {
   id: string
   lane: Lane
   label: string
   shape: 'box' | 'round' | 'diamond'
 }
 
-interface FlowEdge {
+export interface FlowEdge {
   from: string
   to: string
   label?: string
@@ -261,7 +261,7 @@ function safe(text: string): string {
   )
 }
 
-export function buildFlow(definition: Definition): string {
+export function flowGraph(definition: Definition): { nodes: FlowNode[]; edges: FlowEdge[] } {
   const nodes: FlowNode[] = []
   const edges: FlowEdge[] = []
   let counter = 0
@@ -286,7 +286,7 @@ export function buildFlow(definition: Definition): string {
         const decision = node('checks', `${humanize(name)}?`, 'diamond')
         join(current, decision)
         const exits: Link[] = []
-        let hasDefault = false
+        let endsHere = false
         for (const [index, entry] of list(body.switch).entries()) {
           if (!isObj(entry)) continue
           if (Array.isArray(entry.do)) {
@@ -294,12 +294,16 @@ export function buildFlow(definition: Definition): string {
             exits.push(...walk(items(entry.do), [{ id: decision, label: safe(when) }]))
           }
           if ('default' in entry) {
-            hasDefault = true
             if (Array.isArray(entry.default))
               exits.push(...walk(items(entry.default), [{ id: decision, label: 'otherwise' }]))
+            else endsHere = true
           }
         }
-        if (!hasDefault) exits.push({ id: decision, label: 'otherwise' })
+        const hasDefault = list(body.switch).some((entry) => isObj(entry) && 'default' in entry)
+        if (endsHere || !hasDefault) {
+          const end = node('checks', 'End', 'round')
+          edges.push({ from: decision, to: end, label: 'otherwise' })
+        }
         current = exits
         continue
       }
@@ -332,7 +336,11 @@ export function buildFlow(definition: Definition): string {
 
   const start = node('people', triggerText(definition), 'round')
   walk(items(definition.do), [{ id: start }])
+  return { nodes, edges }
+}
 
+export function buildFlow(definition: Definition): string {
+  const { nodes, edges } = flowGraph(definition)
   const lines = ['flowchart LR']
   for (const lane of LANES) {
     const inLane = nodes.filter((n) => n.lane === lane.id)

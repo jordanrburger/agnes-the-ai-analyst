@@ -310,7 +310,7 @@ def show_workflow(
     }
 
 
-def list_workflows(user: Any, limit: int = 200) -> list[dict[str, Any]]:
+def list_workflows(user: Any, limit: int = 200, skip: int = 0) -> list[dict[str, Any]]:
     from datetime import UTC, datetime
 
     from app.artifacts.access import effective_level, human_id
@@ -320,6 +320,7 @@ def list_workflows(user: Any, limit: int = 200) -> list[dict[str, Any]]:
     person = None if isinstance(user, PRINCIPAL_TYPES) else human_id(user)
     deputy_of = workflow_authority_repo().deputy_artifact_ids(person, datetime.now(UTC)) if person else set()
     out: list[dict[str, Any]] = []
+    seen = 0
     page = 200
     offset = 0
     while len(out) < limit:
@@ -332,6 +333,9 @@ def list_workflows(user: Any, limit: int = 200) -> list[dict[str, Any]]:
                 effective_level(user, artifact) is None
                 and (row["artifact_id"] not in deputy_of or artifact.get("status") == "trashed")
             ):
+                continue
+            seen += 1
+            if seen <= skip:
                 continue
             out.append(
                 {

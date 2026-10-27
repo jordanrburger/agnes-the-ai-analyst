@@ -39,15 +39,16 @@ export function ReadinessTab({
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
   const id = show.artifact_id
+  const version = reduced ? null : (show.version?.version_number ?? null)
   const [live, setLive] = useState(false)
   const local = useQuery({
-    queryKey: READINESS_KEY(id, false),
-    queryFn: () => client.readiness(id, false),
+    queryKey: READINESS_KEY(id, false, version),
+    queryFn: () => client.readiness(id, false, version),
     retry: false,
   })
   const probed = useQuery({
-    queryKey: READINESS_KEY(id, true),
-    queryFn: () => client.readiness(id, true),
+    queryKey: READINESS_KEY(id, true, version),
+    queryFn: () => client.readiness(id, true, version),
     enabled: live,
     retry: false,
   })
@@ -70,8 +71,8 @@ export function ReadinessTab({
   const ready = report?.ready === true
 
   const recheck = () => {
-    void queryClient.invalidateQueries({ queryKey: READINESS_KEY(id, false) })
-    if (live) void queryClient.invalidateQueries({ queryKey: READINESS_KEY(id, true) })
+    void queryClient.invalidateQueries({ queryKey: READINESS_KEY(id, false, version) })
+    if (live) void queryClient.invalidateQueries({ queryKey: READINESS_KEY(id, true, version) })
   }
 
   return (

@@ -1,15 +1,22 @@
-import { Button, Select } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { CodeBlock, IndexBody, StateView, StatusMark, Timestamp, type Column } from '../../patterns'
+import {
+  CodeBlock,
+  DebouncedSearchInput,
+  IndexBody,
+  StateView,
+  StatusMark,
+  Timestamp,
+  type Column,
+} from '../../patterns'
+import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import { SectionCard } from '../../patterns/SectionCard'
 import { workflowsApi } from './api'
 import { workflowError } from './errors'
 import { VERSION_KEY } from './keys'
 import type { WorkflowShow, WorkflowVersion } from './types'
-
-const NONE = 'none'
 
 function versionLabel(version: WorkflowVersion, active: number | null | undefined): string {
   return `Version ${version.version_number}${version.version_number === active ? ' (active)' : ''}`
@@ -46,6 +53,10 @@ export function DefinitionTab({ api, show }: { api: ApiClient; show: WorkflowSho
       setNext(page.versions_next_before ?? null)
     },
   })
+  const [term, setTerm] = useState('')
+  useEffect(() => {
+    if (term !== '' && nextBefore !== null && !more.isPending && !more.isError) more.mutate()
+  }, [term, nextBefore, more])
   const versions = useMemo(() => {
     const seen = new Set<number>()
     return [...show.versions, ...extra].filter((v) => {
@@ -62,10 +73,6 @@ export function DefinitionTab({ api, show }: { api: ApiClient; show: WorkflowSho
     return <StateView state="empty" message="This workflow has no saved version yet." />
   }
 
-  const items = versions.map((v) => ({
-    value: String(v.version_number),
-    label: versionLabel(v, show.active_version),
-  }))
   const columns: Column<WorkflowVersion>[] = [
     { id: 'version', header: 'Version', cell: (v) => versionLabel(v, show.active_version) },
     { id: 'saved', header: 'Saved', cell: (v) => <Timestamp value={v.created_at} /> },
@@ -81,32 +88,34 @@ export function DefinitionTab({ api, show }: { api: ApiClient; show: WorkflowSho
     },
   ]
   const diffing = compare !== null && compare !== shown
+  const older = diffing ? Math.min(compare, shown as number) : null
+  const newer = diffing ? Math.max(compare, shown as number) : null
+  const olderYaml = compare !== null && compare === older ? base.yaml : current.yaml
+  const newerYaml = compare !== null && compare === older ? current.yaml : base.yaml
+  const filtered = versions.filter((v) =>
+    matchesAllTerms(
+      [`version ${v.version_number}`, v.version_number === show.active_version ? 'active' : ''],
+      term,
+    ),
+  )
+  const filterable = versions.length > QUICK_FILTER_THRESHOLD || nextBefore !== null
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
       <SectionCard
         id="workflow-definition"
-        title={diffing ? `Version ${compare} to version ${shown}` : `Version ${shown}`}
+        title={diffing ? `Version ${older} to version ${newer}` : `Version ${shown}`}
         description={
           diffing
             ? 'Lines marked + were added and lines marked - were removed going from the older version to the newer one.'
             : 'The definition as saved, in YAML.'
         }
         actions={
-          <>
-            <Select
-              aria-label="Version to show"
-              items={items}
-              value={shown === null ? undefined : String(shown)}
-              onValueChange={(value) => setPicked(value ? Number(value) : null)}
-            />
-            <Select
-              aria-label="Compare with"
-              items={[{ value: NONE, label: 'No comparison' }, ...items]}
-              value={compare === null ? NONE : String(compare)}
-              onValueChange={(value) => setCompare(!value || value === NONE ? null : Number(value))}
-            />
-          </>
+          diffing ? (
+            <Button type="button" variant="invisible" size="small" onClick={() => setCompare(null)}>
+              Stop comparing
+            </Button>
+          ) : undefined
         }
       >
         {current.pending || (diffing && base.pending) ? (
@@ -115,21 +124,44 @@ export function DefinitionTab({ api, show }: { api: ApiClient; show: WorkflowSho
           <StateView state="failed" message={workflowError(current.error ?? base.error)} />
         ) : (
           <CodeBlock
-            code={current.yaml ?? ''}
+            code={(diffing ? newerYaml : current.yaml) ?? ''}
             label={diffing ? 'Changes between two versions' : `Definition of version ${shown}`}
-            compareTo={diffing ? (base.yaml ?? '') : undefined}
+            compareTo={diffing ? (olderYaml ?? '') : undefined}
           />
         )}
       </SectionCard>
       <SectionCard id="workflow-versions" title="Versions" meta={`${versions.length} saved`}>
+        {filterable && (
+          <DebouncedSearchInput
+            q={term}
+            label="Find a version"
+            placeholder="Find a version"
+            onCommit={setTerm}
+          />
+        )}
         <IndexBody
           columns={columns}
-          rows={versions}
+          rows={filtered}
           rowKey={(v) => String(v.version_number)}
-          state="ready"
+          state={term !== '' && filtered.length === 0 ? 'nothing_found' : 'ready'}
           selectedKey={shown === null ? null : String(shown)}
           onRowActivate={(v) => setPicked(v.version_number)}
-          messages={{ loading: null, empty: 'No versions yet.' }}
+          rowActions={{
+            label: (v) => `Actions for version ${v.version_number}`,
+            menu: (v) => [
+              { label: 'Show this version', onSelect: () => setPicked(v.version_number) },
+              {
+                label: `Compare with version ${shown}`,
+                disabled: v.version_number === shown,
+                onSelect: () => setCompare(v.version_number),
+              },
+            ],
+          }}
+          messages={{
+            loading: null,
+            empty: 'No versions yet.',
+            nothingFound: 'No version matches.',
+          }}
           footer={
             nextBefore !== null ? (
               <Button
