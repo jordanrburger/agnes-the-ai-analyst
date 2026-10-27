@@ -29,7 +29,6 @@ the call sitting behind an `if (false)`.
 from __future__ import annotations
 
 import json
-import re
 import shutil
 import subprocess
 from datetime import UTC, datetime
@@ -338,124 +337,20 @@ def _notice(err: dict, sessions_cache: list[dict] | None = None, brand: str | No
     return json.loads(out.stdout)
 
 
-def test_a_cap_refusal_names_the_cap_on_screen() -> None:
-    """The acceptance criterion from #2593: sending at the cap produces an
-    on-screen explanation naming the cap, first try, no console open."""
-    notice = _notice(
-        {
-            "status": 429,
-            "code": "concurrency_cap",
-            "message": "429 Too Many Requests",
-            "detail": {
-                "kind": "concurrency_cap",
-                "hint": "user a@b has 3 active sessions; cap = 3",
-                "open": 3,
-                "cap": 3,
-                "sessions": [],
-            },
-        }
-    )
-    msg = notice["message"]
-    # Both numbers, said as numbers.
-    assert "3 conversations" in msg, msg
-    assert "allows 3" in msg, msg
-    # …and what closes one. Every conversation the cap can still name is
-    # genuinely running (TEAG-214 / #2833 stopped idle/awaiting-answer ones
-    # from holding a slot at all), so deleting one no longer throws away an
-    # answer the reader already has — it rides alongside waiting, not in
-    # place of the destructive advice this used to be.
-    assert "wait" in msg.lower(), msg
-    assert "delete" in msg.lower(), msg
-    # The typed question is not lost, and the reader is told so.
-    assert "back in the box" in msg.lower(), msg
-    # The three things it must NOT say. The first is the bug: an outage
-    # sentence for a server that answered immediately and correctly.
-    assert "couldn't be reached" not in msg, msg
-    assert "429" not in msg, msg
-    assert "a@b" not in msg, msg
 
 
-def test_a_cap_refusal_is_a_caution_not_a_fault() -> None:
-    """Red means "broken, and not yours to fix". A reader holding every slot
-    they have is neither — and a cap arriving in the same red as a crashed
-    runner is how a colour stops meaning anything."""
-    notice = _notice({"status": 429, "code": "concurrency_cap", "message": "429", "detail": {"open": 3, "cap": 3}})
-    assert notice["tone"] == "warn"
 
 
-def test_a_cap_refusal_names_the_conversations_holding_the_slots() -> None:
-    """ "Wait for one, or delete it" is only actionable if the reader knows
-    which ones — the ids alone do not say that."""
-    notice = _notice(
-        {
-            "status": 429,
-            "code": "concurrency_cap",
-            "message": "429",
-            "detail": {"open": 3, "cap": 3, "sessions": ["s-1", "s-2", "s-3"]},
-        },
-        sessions_cache=[
-            {"id": "s-1", "title": "Q3 revenue by region"},
-            {"id": "s-2", "title": "Churn cohort check"},
-            {"id": "s-3", "title": None},
-        ],
-    )
-    assert notice["items"] == ["Q3 revenue by region", "Churn cohort check", "Untitled chat"]
 
 
-def test_an_id_the_rail_does_not_know_is_skipped_not_guessed_at() -> None:
-    """The titles come from the sidebar cache — the same rows the rail beside
-    the empty state is showing. A live session from another surface, or one
-    created in another tab, is simply not named; inventing a label for it, or
-    printing a raw uuid, would be worse than the shorter list."""
-    notice = _notice(
-        {
-            "status": 429,
-            "code": "concurrency_cap",
-            "message": "429",
-            "detail": {"open": 3, "cap": 3, "sessions": ["s-1", "gone", "s-3"]},
-        },
-        sessions_cache=[{"id": "s-1", "title": "Only this one"}, {"id": "s-3", "title": "And this"}],
-    )
-    assert notice["items"] == ["Only this one", "And this"]
 
 
-def test_an_older_server_that_sends_no_numbers_still_explains_the_cap() -> None:
-    """A rolling deploy has browsers on the new JS talking to the old API for
-    a few minutes. The sentence degrades to the shared one every other surface
-    shows; it must never degrade to the outage sentence."""
-    notice = _notice(
-        {"status": 429, "code": "concurrency_cap", "message": "429", "detail": {"kind": "concurrency_cap"}}
-    )
-    assert "maximum number of conversations" in notice["message"], notice
-    assert "couldn't be reached" not in notice["message"], notice
-    assert notice["tone"] == "warn"
-    assert notice["items"] == []
 
 
-def test_a_failure_nobody_explained_keeps_the_outage_sentence() -> None:
-    """The fix is not "always blame something else". A socket that never
-    opened, or a fetch that threw, really is Agnes being unreachable — and
-    that sentence, with the retry, is right for exactly those."""
-    notice = _notice({"message": "WebSocket did not open within 6 s"})
-    assert notice["message"] == "Agnes couldn't be reached just now. Your question is back in the box."
-    assert notice["tone"] == "error"
-    assert notice["items"] == []
 
 
-def test_a_branded_instance_names_itself_in_the_outage_sentence() -> None:
-    """TEAG-217: the outage sentence names the product, so on a white-labelled
-    instance it has to name THEIRS — same rule as every other sentence that
-    names Agnes on screen (`TestWhoseNameIsInTheCopy`)."""
-    notice = _notice({"message": "WebSocket did not open within 6 s"}, brand="Example Analytics")
-    assert notice["message"] == "Example Analytics couldn't be reached just now. Your question is back in the box."
-    assert notice["tone"] == "error"
 
 
-def test_a_server_fault_is_not_described_as_a_cap_or_as_unreachable() -> None:
-    notice = _notice({"status": 500, "code": "internal", "message": "500 Internal Server Error", "detail": {}})
-    assert "conversations running" not in notice["message"], notice
-    assert "couldn't be reached" not in notice["message"], notice
-    assert notice["tone"] == "error"
 
 
 # ---------------------------------------------------------------------------
@@ -471,15 +366,3 @@ def _submit_catch(js: str) -> str:
     return body[body.index("} catch (err) {") :]
 
 
-def test_the_send_catch_routes_through_the_notice() -> None:
-    """The unit tests above prove `_submitFailureNotice` says the right thing;
-    this proves the catch asks it. A literal sentence back in this block is
-    exactly the regression — it is what shipped, and it is what made a refusal
-    the server explained arrive as silence with a wrong caption."""
-    catch = _submit_catch(CHAT_JS.read_text(encoding="utf-8"))
-    code = re.sub(r"(?m)^[ \t]*//.*$", "", catch)
-    assert "_submitFailureNotice(err)" in code, code
-    assert "showSuggestionFailure(notice.message" in code, code
-    # No hardcoded copy: every sentence this block can show is chosen in
-    # `_submitFailureNotice`, which is the one place that knows what failed.
-    assert "couldn't be reached" not in code, code

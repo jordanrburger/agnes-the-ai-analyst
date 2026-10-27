@@ -5,7 +5,8 @@
     "0404_workflows_updated_at_index",
     "0405_workflow_watcher",
     "0406_workflow_budget_checked_at",
-    "0407_memory_item_retired_by"
+    "0407_memory_item_retired_by",
+    "0408_session_events_ref_idx"
   ],
-  "stamp": "0408_agents_runtime"
+  "stamp": "0409_agents_runtime"
 }
