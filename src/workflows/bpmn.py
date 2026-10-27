@@ -386,6 +386,7 @@ class _Converter:
         self.done: set[str] = set()
         self.cut_back: set[str] = set()
         self.last_stop: str | None = None
+        self.end_count = 0
         self.active: set[str] = set()
         self.lane_of: dict[str, str] = {}
         self.lanes: list[tuple[str, str]] = []
@@ -474,6 +475,9 @@ class _Converter:
                 entry["became"] = None
                 entry["reason"] = "; ".join(filter(None, [why, entry["reason"]]))
                 entry["needs_binding"] = []
+        self.release(names)
+
+    def release(self, names: set[str]) -> None:
         for binding in list(self.binding_info):
             info = self.binding_info[binding]
             info["used_by"] = [u for u in info["used_by"] if u not in names]
@@ -672,6 +676,7 @@ class _Converter:
             self.binding_info[binding]["used_by"].append(pad)
             case["do"] = [{pad: {"agent": f"$bindings.{binding}", "task": "The condition held; confirm and continue."}}]
             cases = [case, {"default": "end"}]
+            self.end_count += 1
             reason = (
                 "the flow leads straight to a point where paths meet; the condition is carried as a choice at the end "
                 "of this path, and when it does not hold the workflow ends so the work after the join does not run. "
@@ -882,7 +887,7 @@ class _Converter:
         name = node.get("name") or ""
         exclusive = tag in _EXCLUSIVE_LIKE or any(f.condition for f in flows) or bool(node.get("default"))
         if tag == "parallelGateway" or not exclusive:
-            return self.build_fork(ctx, tag, ident, name, [f.target for f in flows], stop)
+            return self.build_fork(ctx, tag, ident, name, flows, stop)
         return self.build_switch(ctx, node, tag, ident, name, flows, stop)
 
     def build_fork(
@@ -891,25 +896,44 @@ class _Converter:
         tag: str,
         ident: str,
         name: str,
-        targets: list[str],
+        flows: list[_Flow],
         stop: set[str],
     ) -> tuple[list[dict[str, Any]], str | None]:
-        dropped = targets[MAX_FORK_BRANCHES:]
-        targets = targets[:MAX_FORK_BRANCHES]
+        dropped = flows[MAX_FORK_BRANCHES:]
+        targets = [f.target for f in flows[:MAX_FORK_BRANCHES]]
+        for flow in dropped:
+            self.note_extra(
+                flow.id,
+                "sequenceFlow",
+                flow.name,
+                "not_carried",
+                None,
+                f"a fork holds at most {MAX_FORK_BRANCHES} branches; this branch is not carried over",
+            )
         join = self.find_join(ctx, targets, stop)
         branch_stop = stop | ({join} if join else set())
         fork_name = self.step_name(name, ident, "parallel", use_id=False)
         results = []
         stops: list[str | None] = []
         note = self.join_note(ctx, False, join, len(targets))
+        ends_before = self.end_count
+        ended = False
         for target in targets:
             branch_label = self.unique(f"branch_{_slug(ctx.nodes[target].get('name'))}"[:32].rstrip("_"))
             steps, branch_halt = self.walk(ctx, target, branch_stop)
             results.append((branch_label, steps))
             if branch_halt == "stop":
                 stops.append(self.last_stop)
+            elif branch_halt == "end":
+                ended = True
         if join is None and stops:
             join = stops[0]
+        if join is not None and (ended or self.end_count > ends_before) and self.has_work(ctx, join):
+            raise BpmnImportError(
+                f"a path inside the parallel branches of '{name or ident}' ends the process while the other branches "
+                "join and work follows the join; the language waits for every branch, so that work would run after "
+                "the process was meant to end; restructure the diagram so the ending path is outside the parallel part"
+            )
         branches = {label: {"do": steps} for label, steps in results if steps}
         became = f"parallel branches {fork_name!r}, joined when all finish"
         reasons = []
@@ -949,6 +973,15 @@ class _Converter:
     ) -> tuple[list[dict[str, Any]], str | None]:
         dropped = flows[MAX_SWITCH_CASES:]
         flows = flows[:MAX_SWITCH_CASES]
+        for flow in dropped:
+            self.note_extra(
+                flow.id,
+                "sequenceFlow",
+                flow.name,
+                "not_carried",
+                None,
+                f"a choice holds at most {MAX_SWITCH_CASES} paths; this path is not carried over",
+            )
         join = self.find_join(ctx, [f.target for f in flows], stop)
         branch_stop = stop | ({join} if join else set())
         decide = self.step_name(f"decide {name}" if name else "", ident, "decide", use_id=False)
@@ -1062,11 +1095,17 @@ class _Converter:
         )
         if cases and ends:
             self.end_guard(ctx, name or ident)
+            self.end_count += 1
         items: list[dict[str, Any]] = []
         if not cases:
             if isinstance(default, list):
                 items = default
             became = "no switch: only one path holds steps"
+            self.release({decide})
+            reasons.append(
+                "the choice between the paths is not carried: "
+                + ("only one path holds steps" if isinstance(default, list) else "every path ends the process directly")
+            )
         else:
             decide_body = {
                 "agent": f"$bindings.{agent_binding}",
@@ -1076,7 +1115,7 @@ class _Converter:
             cases_out = cases + ([{"default": default}] if default is not None else [])
             items = [{decide: decide_body}, {switch: {"switch": cases_out}}]
             became = f"agent step {decide!r} that picks the path, then switch {switch!r}"
-        outcome = "mapped" if tag == "exclusiveGateway" else "approximated"
+        outcome = "mapped" if tag == "exclusiveGateway" and cases else "approximated"
         if tag == "inclusiveGateway":
             reasons.insert(0, "an inclusive gateway can take several paths at once; the draft takes exactly one")
         elif tag in ("eventBasedGateway", "complexGateway"):
@@ -1093,9 +1132,9 @@ class _Converter:
                 flow.id,
                 "sequenceFlow",
                 flow.name,
-                "mapped",
+                "mapped" if cases else "approximated",
                 f"path '{label}'" + (" (default)" if flow.id == default_id else ""),
-                None,
+                None if cases else "the choice between the paths is not carried",
                 step=switch if cases else None,
             )
         return items, join

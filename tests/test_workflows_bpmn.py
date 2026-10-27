@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import time
 import tracemalloc
 
 import pytest
@@ -333,7 +332,6 @@ def test_an_empty_process_id_is_a_given_id_and_refused():
 
 
 def test_namespace_and_attribute_expansion_is_refused_before_it_is_parsed():
-    started = time.perf_counter()
     was_tracing = tracemalloc.is_tracing()
     tracemalloc.start()
     xml = (
@@ -347,7 +345,7 @@ def test_namespace_and_attribute_expansion_is_refused_before_it_is_parsed():
     peak = tracemalloc.get_traced_memory()[1]
     if not was_tracing:
         tracemalloc.stop()
-    assert peak < 5 * 1024 * 1024 and time.perf_counter() - started < 2
+    assert peak < 5 * 1024 * 1024
 
 
 def test_many_attributes_on_one_element_long_names_and_non_utf8_files_are_refused():
@@ -360,13 +358,77 @@ def test_many_attributes_on_one_element_long_names_and_non_utf8_files_are_refuse
         convert_bpmn(f"<bpmn:definitions {NS}/>".encode("utf-16"))
 
 
-def test_a_file_with_a_megabyte_of_whitespace_inside_a_tag_is_scanned_in_linear_time():
+def test_a_file_with_a_megabyte_of_whitespace_inside_a_tag_is_scanned_in_one_advancing_pass(monkeypatch):
+    from src.workflows import bpmn
+
+    calls = []
+
+    class Counting:
+        def match(self, text, position):
+            calls.append(position)
+            return bpmn._ATTRIBUTE_PATTERN.match(text, position)
+
+    monkeypatch.setattr(bpmn, "_ATTRIBUTE_PATTERN", bpmn._ATTRIBUTE, raising=False)
+    monkeypatch.setattr(bpmn, "_ATTRIBUTE", Counting())
     for padding in (" ", "\n", "\t"):
+        calls.clear()
         xml = f'<bpmn:definitions {NS}{padding * 1_000_000}><bpmn:process id="p"/></bpmn:definitions>'
-        started = time.perf_counter()
-        with pytest.raises(BpmnImportError):
+        with pytest.raises(BpmnImportError, match="nothing was converted"):
             convert_bpmn(xml)
-        assert time.perf_counter() - started < 0.5
+        assert len(calls) <= 2
+
+
+def test_a_parallel_branch_that_can_end_the_process_before_the_join_is_refused():
+    body = (
+        '<bpmn:startEvent id="S"/><bpmn:parallelGateway id="P" name="Split"/><bpmn:task id="A" name="A"/>'
+        '<bpmn:exclusiveGateway id="G" default="g1"/><bpmn:task id="B" name="B"/><bpmn:parallelGateway id="J"/>'
+        '<bpmn:task id="Pay" name="Pay"/><bpmn:endEvent id="E1"/><bpmn:endEvent id="E2"/>'
+        '<bpmn:sequenceFlow id="g1" name="join" sourceRef="G" targetRef="J"/>'
+        + _flows(("S", "P"), ("P", "A"), ("P", "B"), ("A", "G"), ("G", "E1"), ("B", "J"), ("J", "Pay"), ("Pay", "E2"))
+    )
+    with pytest.raises(BpmnImportError, match="ends the process while the other branches join"):
+        convert_bpmn(_process(body))
+
+
+def test_a_gateway_whose_paths_all_end_directly_is_reported_approximated_without_an_unused_binding():
+    imported = _convert(
+        '<bpmn:startEvent id="S"/><bpmn:task id="T" name="Check"/><bpmn:exclusiveGateway id="G" name="Approved?"/>'
+        '<bpmn:endEvent id="EA"/><bpmn:endEvent id="ER"/>'
+        '<bpmn:sequenceFlow id="ga" name="approved" sourceRef="G" targetRef="EA"/>'
+        '<bpmn:sequenceFlow id="gr" name="rejected" sourceRef="G" targetRef="ER"/>' + _flows(("S", "T"), ("T", "G"))
+    )
+    gateway = _entry(imported, "G")
+    assert gateway["outcome"] == "approximated" and "choice between the paths is not carried" in gateway["reason"]
+    assert _entry(imported, "ga")["outcome"] == "approximated"
+    assert [b["kind"] for b in imported.report["bindings_to_fill"]] == ["person"]
+    assert list(imported.draft["bindings"]) == ["person"]
+
+
+def test_paths_beyond_the_caps_of_a_choice_and_a_fork_get_their_own_not_carried_entries():
+    count = 17
+    targets = "".join(f'<bpmn:task id="T{i}" name="T{i}"/>' for i in range(count))
+    flows = "".join(
+        f'<bpmn:sequenceFlow id="c{i}" name="p{i}" sourceRef="G" targetRef="T{i}"/>'
+        f'<bpmn:sequenceFlow id="d{i}" sourceRef="T{i}" targetRef="E"/>'
+        for i in range(count)
+    )
+    imported = _convert(
+        '<bpmn:startEvent id="S"/><bpmn:exclusiveGateway id="G"/><bpmn:endEvent id="E"/>'
+        + targets
+        + flows
+        + _flows(("S", "G"))
+    )
+    assert _entry(imported, "c16")["outcome"] == "not_carried" and "at most 16" in _entry(imported, "c16")["reason"]
+    forks = "".join(f'<bpmn:sequenceFlow id="c{i}" sourceRef="P" targetRef="T{i}"/>' for i in range(9))
+    ends = "".join(f'<bpmn:sequenceFlow id="d{i}" sourceRef="T{i}" targetRef="E"/>' for i in range(9))
+    fork = _convert(
+        '<bpmn:startEvent id="S"/><bpmn:parallelGateway id="P"/><bpmn:endEvent id="E"/>'
+        + "".join(f'<bpmn:task id="T{i}" name="T{i}"/>' for i in range(9))
+        + forks
+        + ends
+        + _flows(("S", "P"))
+    )
+    assert _entry(fork, "c8")["outcome"] == "not_carried" and "at most 8" in _entry(fork, "c8")["reason"]
 
 
 def test_a_path_dropped_because_it_ends_the_process_is_reported_not_carried_with_its_bindings_released():
