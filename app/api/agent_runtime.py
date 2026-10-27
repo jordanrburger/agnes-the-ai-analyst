@@ -114,7 +114,7 @@ from app.chat.agent_usage import agent_config_hash, usage_for_session
 from app.chat.artifact_delegation_guard import deny_in_artifact_conversation
 from app.chat.conversation_link import ConversationLinks, viewer_email
 from app.chat.headless import run_one_shot
-from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
+from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager, is_blank_message
 from app.chat.session_files import OUTPUTS_PREFIX
 from app.chat.session_files import list_session_files as list_session_files_for_chat
 from app.chat.structured_output import EvaluatorUnavailable, schema_directive, validate_async
@@ -274,7 +274,7 @@ class AgentResponseRequest(BaseModel):
     @field_validator("input")
     @classmethod
     def _non_empty(cls, v: str) -> str:
-        if not v or not v.strip():
+        if not v or is_blank_message(v):
             raise ValueError("input must be non-empty")
         max_chars = chat_message_max_chars()
         if len(v) > max_chars:

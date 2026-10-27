@@ -11910,6 +11910,10 @@ SENDER_LIMIT_FRAME_KINDS = frozenset(
 )
 
 
+def is_blank_message(text: str) -> bool:
+    return not text.replace("﻿", "").strip()
+
+
 class CompanionTurnRefused(RuntimeError):
     """``enforce_profile_access`` refused a companion turn. A ``RuntimeError``
     whose text is ``companion_access_revoked`` (a ``SENDER_LIMIT_REASONS``
@@ -12087,7 +12091,7 @@ async def enforce_sender_limits(
     """
     from app.instance_config import chat_message_max_chars
 
-    if text is not None and not text.replace("\ufeff", "").strip():
+    if text is not None and is_blank_message(text):
         if on_limit is not None:
             await on_limit({"type": "error", "kind": "message_empty", "message": "Type a message to send."})
         raise RuntimeError("message_empty")

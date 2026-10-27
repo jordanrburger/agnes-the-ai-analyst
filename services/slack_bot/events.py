@@ -467,9 +467,10 @@ async def _handle_dm(app, event: dict) -> None:
         params={"surface": "dm"},
         client_kind="slack",
     )
+    from app.chat.manager import is_blank_message
     from app.instance_config import chat_message_max_chars
 
-    if not text.replace("\ufeff", "").strip():
+    if is_blank_message(text):
         await send_thread_reply(channel, thread_ts, _SENDER_LIMIT_MESSAGES["message_empty"])
         return
     if len(text) > chat_message_max_chars():
@@ -691,7 +692,9 @@ async def _handle_mention(app, event: dict) -> None:
             )
             return
 
-    if not _strip_bot_mention(text, bot_user_id):
+    from app.chat.manager import is_blank_message
+
+    if is_blank_message(_strip_bot_mention(text, bot_user_id)):
         await send_ephemeral_to_user(channel, slack_user_id, _SENDER_LIMIT_MESSAGES["message_empty"])
         return
 
