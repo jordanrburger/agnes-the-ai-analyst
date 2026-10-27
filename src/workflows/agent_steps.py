@@ -377,6 +377,13 @@ class AgentStepExecutor:
         spend = final_spend(self._run_row(run_id), Decimal(str(reservation["reserved_usd"]))) if reservation else None
         self._settle(ctx, reservation, spend)
         if status == "done":
+            if result.get("unattended_denials"):
+                tool = result.get("unattended_denied_tool") or "a tool"
+                return StepFailed(
+                    error=f"a tool call was refused or failed ({tool}), so this attempt did not succeed",
+                    retryable=True,
+                    agent_run_id=run_id,
+                )
             parsed = result.get("parsed")
             if not isinstance(parsed, dict):
                 return StepFailed(error="the agent returned no structured output", retryable=True, agent_run_id=run_id)

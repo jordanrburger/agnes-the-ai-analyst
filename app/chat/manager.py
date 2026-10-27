@@ -7245,6 +7245,7 @@ class ChatManager:
                 self._open_tool_span(live, frame)
             elif ftype == "tool_result":
                 self._close_tool_span(live, frame)
+                self._count_step_tool_failure(live, frame)
                 self._audit_tool_call_finished(live, frame, arrived)
             if ftype in _STATUS_FRAME_TYPES:
                 # One publish point for the whole frame taxonomy, AFTER every
@@ -7291,6 +7292,18 @@ class ChatManager:
             )
             return
         live.pending_tool_audits[tool_use_id] = (arrived, _producer_stamp(frame), details)
+
+    @staticmethod
+    def _count_step_tool_failure(live: LiveSession, frame: dict) -> None:
+        from src.agent_action_policy import is_workflow_step_session
+
+        if not frame.get("is_error") or not is_workflow_step_session(live):
+            return
+        live.turn_unattended_denials += 1
+        if live.turn_unattended_denied_tool is None:
+            pending = live.pending_tool_audits.get(str(frame.get("tool_use_id") or ""))
+            tool = pending[2].get("tool") if pending else None
+            live.turn_unattended_denied_tool = str(tool) if tool else "unknown_tool"
 
     def _audit_tool_call_finished(self, live: LiveSession, frame: dict, arrived: float) -> None:
         """Write the paired ``chat.tool_call`` row for a ``tool_result``,
