@@ -1,0 +1,166 @@
+import { Button } from '@keboola/design'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMemo, useState } from 'react'
+import type { ApiClient } from '../../api/client'
+import {
+  CodeBlock,
+  CollapsibleList,
+  ConfirmAction,
+  dateTime,
+  FactList,
+  Note,
+  StateView,
+  type CollapsibleListItem,
+  type Fact,
+} from '../../patterns'
+import { SectionCard } from '../../patterns/SectionCard'
+import { toast } from '../../patterns/toast'
+import { workflowsApi } from './api'
+import { workflowError } from './errors'
+import { APPROVALS_KEY, RUNS_KEY } from './keys'
+import type { WorkflowApproval, WorkflowShow } from './types'
+
+type Choice = { approval: WorkflowApproval; decision: 'approve' | 'reject' }
+
+function asText(value: unknown): string {
+  return typeof value === 'string' ? value : JSON.stringify(value, null, 2)
+}
+
+function ApprovalDetail({
+  approval,
+  onDecide,
+}: {
+  approval: WorkflowApproval
+  onDecide: (choice: Choice) => void
+}) {
+  const content = approval.content
+  const facts: Fact[] = [
+    { label: 'Action', value: approval.contract ?? '—' },
+    { label: 'Waits since', value: dateTime(approval.created_at) },
+    { label: 'Expires', value: dateTime(approval.expires_at) },
+    ...(approval.owner_routed ? [{ label: 'Asked of', value: 'The owner' }] : []),
+    ...(content
+      ? [
+          {
+            label: 'Where it goes',
+            value: <CodeBlock code={asText(content.destination)} label="Where it goes" />,
+          },
+          {
+            label: 'Exactly what is sent',
+            value: <CodeBlock code={asText(content.payload)} label="Exactly what is sent" />,
+          },
+        ]
+      : []),
+  ]
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-3">
+      <FactList facts={facts} layout="properties" label="About this approval" />
+      {!content && (
+        <Note tone="warn" heading="The content cannot be shown">
+          What would be sent could not be checked against this approval, so it cannot be approved
+          here. You can still reject it.
+        </Note>
+      )}
+      <div className="tw:flex tw:gap-2">
+        {content && (
+          <Button
+            type="button"
+            variant="primary"
+            size="small"
+            onClick={() => onDecide({ approval, decision: 'approve' })}
+          >
+            Approve
+          </Button>
+        )}
+        <Button
+          type="button"
+          variant="secondary"
+          size="small"
+          onClick={() => onDecide({ approval, decision: 'reject' })}
+        >
+          Reject
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+export function ApprovalsTab({ api, show }: { api: ApiClient; show: WorkflowShow }) {
+  const client = useMemo(() => workflowsApi(api), [api])
+  const queryClient = useQueryClient()
+  const id = show.artifact_id
+  const [choice, setChoice] = useState<Choice | null>(null)
+  const [problem, setProblem] = useState<string | undefined>()
+  const query = useQuery({
+    queryKey: APPROVALS_KEY,
+    queryFn: () => client.approvals(),
+    retry: false,
+  })
+  const decide = useMutation({
+    mutationFn: (picked: Choice) =>
+      client.decideApproval(picked.approval.id, picked.decision, picked.approval.payload_hash),
+    onSuccess: async (_result, picked) => {
+      setChoice(null)
+      setProblem(undefined)
+      toast.success(picked.decision === 'approve' ? 'Approved' : 'Rejected')
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: APPROVALS_KEY }),
+        queryClient.invalidateQueries({ queryKey: RUNS_KEY(id) }),
+      ])
+    },
+    onError: async (error: unknown) => {
+      setProblem(workflowError(error))
+      await queryClient.invalidateQueries({ queryKey: APPROVALS_KEY })
+    },
+  })
+
+  if (query.isPending) return <StateView state="loading" message="Loading approvals…" />
+  if (query.isError) return <StateView state="failed" message={workflowError(query.error)} />
+
+  const mine = query.data.filter((approval) => approval.artifact_id === id)
+  const items: CollapsibleListItem[] = mine.map((approval) => ({
+    id: approval.id,
+    summary: (
+      <>
+        {approval.step ?? approval.contract ?? 'An action'}
+        {approval.contract && approval.step ? ` · ${approval.contract}` : ''}
+      </>
+    ),
+    detail: <ApprovalDetail approval={approval} onDecide={setChoice} />,
+    defaultOpen: true,
+  }))
+  const approving = choice?.decision === 'approve'
+
+  return (
+    <SectionCard
+      id="workflow-approvals"
+      title="Waiting for you"
+      description="Actions of this workflow that wait for your answer. Approving sends exactly what is shown."
+    >
+      {items.length === 0 ? (
+        <StateView state="empty" message="Nothing of this workflow waits for you." />
+      ) : (
+        <CollapsibleList label="Approvals waiting" items={items} initialCount={50} />
+      )}
+      <ConfirmAction
+        open={choice !== null}
+        title={approving ? 'Approve this action?' : 'Reject this action?'}
+        body={
+          approving
+            ? 'It will be sent exactly as shown. Nothing else is covered by this approval.'
+            : 'It will not be sent and the run stops.'
+        }
+        confirmLabel={approving ? 'Approve' : 'Reject'}
+        busyLabel={approving ? 'Approving…' : 'Rejecting…'}
+        tone={approving ? 'primary' : 'danger'}
+        busy={decide.isPending}
+        error={problem}
+        onCancel={() => {
+          setChoice(null)
+          setProblem(undefined)
+        }}
+        onConfirm={() => choice && decide.mutate(choice)}
+      />
+    </SectionCard>
+  )
+}

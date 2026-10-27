@@ -141,6 +141,7 @@ Pausing, deactivating and withdrawing a consent keep working even when Workflows
 - **Diagram**: the steps drawn in lanes for people, agents, checks and actions, and a plain sentence for each step.
 - **Readiness**: the readiness check with the reason for every item. **Check connections** asks each connection whether it still answers.
 - **Runs**: every run of the workflow, labelled live or test, with its result and when it started. Open a run to see each step with its attempts, receipts and output, and, for a test run, which steps ran and which did not. A receipt from a test run says it is simulated: nothing was sent. An Editor or the person who started a run can cancel it while it is open. The owner can start a test run, and from a finished run can start another one from any step, which reuses the earlier steps' saved results.
+- **Approvals**: the actions of this workflow that wait for your answer, each with where it goes and exactly what is sent. Approve or reject after a confirmation; approving covers only what is shown. If the content cannot be checked, you can only reject.
 - **Definition**: the saved text of a version, the list of versions, and a comparison of two versions line by line.
 - **Settings**: the owner activates, deactivates, pauses and resumes the workflow; a person the workflow asks lends their own connection here and can withdraw it; the owner names deputies, always with an end date, and can hand the workflow over.
 
@@ -153,3 +154,20 @@ bin, it is paused; restoring it from the bin does not turn it back on.
 
 An admin turns Workflows on in the server settings. Until then these commands
 and tools say workflows are not turned on.
+
+## Approvals
+
+A step that writes outside {{ brand }} says how it is approved. `none` asks nobody; the checks on the
+destination and the content still run. `agent($bindings.reviewer)` has the named agent read the exact action
+and answer allow or deny with a reason; the agent has no tools and treats the message text as untrusted. A
+denial stops that action and tells the workflow's owner. `person` waits for a person: the named one, or the
+owner or an active deputy.
+
+```bash
+agnes workflow approvals
+```
+
+lists what is waiting for you. Approving or rejecting is done in the web app, by you in your own signed-in
+session; the command line, your agent and tokens can only list. You approve exactly the content you were shown:
+if it changes, the approval no longer matches and you are asked again. An approval that is not answered in
+72 hours expires and never approves.

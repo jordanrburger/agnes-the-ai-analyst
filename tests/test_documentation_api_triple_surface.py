@@ -58,6 +58,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/certified-queries/{query_id}": ("certified-query show", "certified_query_get"),
     "/api/decisions": ("decision list", "decisions_list"),
     "/api/workflows": ("workflow create", "workflow_create"),
+    "/api/workflow-approvals": ("workflow approvals", "workflow_approvals"),
     "/api/workflows/dsl": ("workflow dsl", "workflow_dsl"),
     "/api/workflows/validate": ("workflow validate", "workflow_validate"),
     "/api/workflows/bpmn-drafts": ("workflow import-bpmn", "workflow_import_bpmn"),
@@ -1379,6 +1380,11 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/workflow-approvals/{approval_id}/decision": (
+        "approving or rejecting a workflow action is done only by a person in an interactive web session; "
+        "a token, an agent or a command line is refused by design, so there is no CLI command or MCP tool "
+        "(`agnes workflow approvals` and `workflow_approvals` list what is waiting)"
+    ),
     "/api/me/knowledge-repository": (
         "a person creates, reads the status of and deletes their own Personal Knowledge Repository with "
         "`agnes knowledge-repo create|status|delete`; no MCP tool, because an agent never creates or deletes "

@@ -6,6 +6,8 @@ import type {
   WorkflowDeputies,
   WorkflowDeputy,
   WorkflowHandover,
+  WorkflowApproval,
+  WorkflowApprovalDecision,
   WorkflowListItem,
   WorkflowPause,
   WorkflowRun,
@@ -153,6 +155,20 @@ export function workflowsApi(api: ApiClient) {
         api.POST('/api/workflows/{artifact_id}/test-runs', {
           params: { path: { artifact_id: id } as never },
           body: from ? { from_step: from.fromStep, seed_run_id: from.seedRunId } : {},
+        }),
+      ),
+    approvals: async (): Promise<WorkflowApproval[]> =>
+      (await unwrap(api.GET('/api/workflow-approvals', { params: { query: { limit: 200 } } })))
+        .data,
+    decideApproval: (
+      approvalId: string,
+      decision: 'approve' | 'reject',
+      payloadHash: string,
+    ): Promise<WorkflowApprovalDecision> =>
+      unwrap(
+        api.POST('/api/workflow-approvals/{approval_id}/decision', {
+          params: { path: { approval_id: approvalId } },
+          body: { decision, payload_hash: payloadHash },
         }),
       ),
     people: async (term: string): Promise<PersonMatch[]> =>

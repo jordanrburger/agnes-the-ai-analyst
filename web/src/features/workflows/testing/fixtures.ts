@@ -332,3 +332,27 @@ export const RUN_LIVE_DETAIL = {
     deduped: [],
   },
 }
+
+export const APPROVAL = {
+  id: 'ap-1',
+  artifact_id: WF_ID,
+  run_id: 'run-live',
+  step: 'notify',
+  contract: 'slack.post_message',
+  stage: 1,
+  policy: 'person',
+  owner_routed: false,
+  payload_hash: 'sha256:payload1',
+  evidence_digest: 'sha256:e',
+  policy_digest: 'sha256:p',
+  expires_at: '2026-10-28T08:00:00Z',
+  created_at: '2026-10-27T08:00:00Z',
+  content: {
+    destination: { channel: '#support-alerts' },
+    payload: { text: 'Two customers cannot log in' },
+    evidence: {},
+  },
+}
+
+export const APPROVAL_OTHER = { ...APPROVAL, id: 'ap-2', artifact_id: 'wf-other' }
+export const APPROVAL_UNVERIFIED = { ...APPROVAL, id: 'ap-3', content: null }

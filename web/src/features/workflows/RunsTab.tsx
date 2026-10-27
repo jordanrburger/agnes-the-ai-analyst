@@ -56,12 +56,7 @@ export function RunsTab({
   }
 
   if (runs.isError && isForbidden(runs.error)) {
-    return (
-      <StateView
-        state="blocked"
-        message="Only an Editor of this workflow can see its runs."
-      />
-    )
+    return <StateView state="blocked" message="Only an Editor of this workflow can see its runs." />
   }
   if (runs.isPending) return <StateView state="loading" message="Loading runs…" />
   if (runs.isError) return <StateView state="failed" message={workflowError(runs.error)} />

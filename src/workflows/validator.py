@@ -170,6 +170,7 @@ class _Walk:
         self.untyped_agents: set[str] = set()
         self.loop_vars: set[str] = set()
         self.read_sources: list[tuple[str, dict[str, Any]]] = []
+        self.nested_sources: list[dict[str, Any]] = []
 
     def error(self, code: str, path: str, message: str) -> None:
         self.errors.append(Issue(code, path, message))
@@ -703,6 +704,9 @@ class _Walk:
                 )
                 return
             self.nested.append({"ref": child_ref, "digest": child_digest, "depth": depth})
+            from src.workflows.actions.disclosure import read_sources_of
+
+            self.nested_sources.extend(read_sources_of(resolved.definition))
             for grand_ref, grand_digest in nested_references(resolved.definition):
                 expand(grand_ref, grand_digest, (*chain, child_ref), depth + 1)
 
@@ -915,6 +919,10 @@ def _disclosure(walk: _Walk) -> dict[str, Any]:
             entry = {"kind": contract.source_label, "binding": None, "value": None}
             if entry not in sources:
                 sources.append(entry)
+    for nested_source in walk.nested_sources:
+        entry = {"kind": nested_source["kind"], "binding": None, "value": nested_source["value"]}
+        if entry not in sources:
+            sources.append(entry)
     destinations: list[dict[str, Any]] = []
     for tool, call_input in walk.write_calls:
         contract = contract_registry.get_contract(tool)

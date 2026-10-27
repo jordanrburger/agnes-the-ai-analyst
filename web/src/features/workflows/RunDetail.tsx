@@ -286,7 +286,10 @@ export function RunDetail({
     <div className="tw:flex tw:flex-col tw:gap-4">
       {back}
       {run.error && (
-        <Note tone="danger" heading={isOpen(run) ? 'This run needs attention' : 'This run did not finish'}>
+        <Note
+          tone="danger"
+          heading={isOpen(run) ? 'This run needs attention' : 'This run did not finish'}
+        >
           {run.error}
         </Note>
       )}

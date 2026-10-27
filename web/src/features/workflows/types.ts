@@ -64,6 +64,10 @@ export interface RunPaths {
   deduped: string[]
 }
 
+export type WorkflowApproval = components['schemas']['ApprovalItem']
+export type WorkflowApprovalDecision =
+  components['schemas']['app__api__workflow_approvals__DecisionOut']
+
 export type Definition = Record<string, unknown>
 
 export interface Disclosure {
