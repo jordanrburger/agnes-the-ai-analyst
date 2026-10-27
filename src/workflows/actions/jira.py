@@ -74,34 +74,71 @@ def description_required(meta: Any) -> bool:
     return False
 
 
+MAX_PAGES = 10
+ISSUE_TYPES_PAGE = 200
+FIELDS_PAGE = 50
+
+
+def _pages(
+    source: dict[str, Any],
+    subject: str,
+    tool: str,
+    arguments: dict[str, Any],
+    page_size: int,
+    items_of: Any,
+    found: Any = None,
+) -> tuple[list[Any], bool]:
+    items: list[Any] = []
+    for page in range(MAX_PAGES):
+        reply = call_connected_tool(
+            source, tool, {**arguments, "startAt": page * page_size, "maxResults": page_size}, subject_user_id=subject
+        )
+        if reply.is_error:
+            raise RuntimeError(_reply_error(reply))
+        batch = items_of(reply.data)
+        if batch is None:
+            return items, False
+        items.extend(batch)
+        if found is not None and found(batch):
+            return items, True
+        if len(batch) < page_size:
+            return items, True
+    return items, False
+
+
 def fetch_required_fields(
     source: dict[str, Any], subject: str, site: str, project: str, issue_type: str
 ) -> tuple[list[str], bool] | None:
-    listing = call_connected_tool(
-        source, JIRA_ISSUE_TYPES, {"cloudId": site, "projectIdOrKey": project}, subject_user_id=subject
-    )
-    if listing.is_error:
-        raise RuntimeError(_reply_error(listing))
-    type_id = next(
-        (
-            first_value(item, "id")
-            for item in as_list(listing.data, "issueTypes")
-            if first_value(item, "name") == issue_type
-        ),
-        None,
-    )
-    if type_id is None:
-        raise LookupError(f"the project has no issue type {issue_type!r}")
-    meta = call_connected_tool(
+    def matches(batch: list[Any]) -> bool:
+        return any(first_value(item, "name") == issue_type for item in batch)
+
+    types, complete = _pages(
         source,
+        subject,
+        JIRA_ISSUE_TYPES,
+        {"cloudId": site, "projectIdOrKey": project},
+        ISSUE_TYPES_PAGE,
+        lambda data: as_list(data, "issueTypes"),
+        matches,
+    )
+    type_id = next((first_value(item, "id") for item in types if first_value(item, "name") == issue_type), None)
+    if type_id is None:
+        if not complete:
+            return None
+        raise LookupError(f"the project has no issue type {issue_type!r}")
+    entries, complete = _pages(
+        source,
+        subject,
         JIRA_ISSUE_TYPE_FIELDS,
         {"cloudId": site, "projectIdOrKey": project, "issueTypeId": str(type_id)},
-        subject_user_id=subject,
+        FIELDS_PAGE,
+        _field_entries,
     )
-    if meta.is_error:
-        raise RuntimeError(_reply_error(meta))
-    extra = extra_required_fields(meta.data)
-    return None if extra is None else (extra, description_required(meta.data))
+    if not complete:
+        return None
+    merged = {"fields": entries}
+    extra = extra_required_fields(merged)
+    return None if extra is None else (extra, description_required(merged))
 
 
 class JiraCreateIssue(_Base):

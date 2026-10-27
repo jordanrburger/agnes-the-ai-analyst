@@ -325,3 +325,49 @@ def test_the_real_field_reply_with_a_required_custom_field_is_red(jira_on, monke
     result, _calls = _fetch(monkeypatch, _fields_reply(custom))
     assert result == (["Customer"], False)
     assert _readiness_run(monkeypatch, result) == [("jira_required_fields", "red")]
+
+
+def _paged(monkeypatch, types_pages, fields_pages):
+    from src.workflows.actions import jira
+
+    calls = []
+
+    def call(source, tool, arguments, *, subject_user_id):
+        calls.append((tool, arguments))
+        pages = types_pages if tool == jira.JIRA_ISSUE_TYPES else fields_pages
+        index = min(arguments["startAt"] // arguments["maxResults"], len(pages) - 1)
+        return _reply(pages[index])
+
+    monkeypatch.setattr(jira, "call_connected_tool", call)
+    return jira.fetch_required_fields({"id": "jira"}, "owner", SITE, "SUP", "Bug"), calls
+
+
+def _types_page(count, names=()):
+    items = [{"id": str(i), "name": f"Type {i}"} for i in range(count - len(names))]
+    items += [{"id": "900", "name": name} for name in names]
+    return {"issueTypes": items}
+
+
+def test_an_issue_type_on_the_second_page_is_found(monkeypatch):
+    result, calls = _paged(monkeypatch, [_types_page(200), _types_page(3, ["Bug"])], [_fields_reply()])
+    assert result == ([], False)
+    assert [c[1]["startAt"] for c in calls if c[0].endswith("Metadata")] == [0, 200]
+    assert calls[-1][1]["issueTypeId"] == "900"
+
+
+def test_a_required_field_on_the_second_page_is_red(jira_on, monkeypatch):
+    full = {"fields": [{"fieldId": f"f{i}", "required": False} for i in range(50)]}
+    custom = {"fields": [{"fieldId": "customfield_1", "name": "Customer", "required": True}]}
+    result, _calls = _paged(monkeypatch, [ISSUE_TYPES_REPLY], [full, custom])
+    assert result == (["Customer"], False)
+
+
+def test_hitting_the_page_bound_is_unknown_never_green(jira_on, monkeypatch):
+    full = {"fields": [{"fieldId": f"f{i}", "required": False} for i in range(50)]}
+    result, calls = _paged(monkeypatch, [ISSUE_TYPES_REPLY], [full])
+    assert result is None
+    assert len(calls) == 1 + 10
+    assert _readiness_run(monkeypatch, result) == [("jira_issue_type_unchecked", "unknown")]
+    endless = _types_page(200)
+    result, calls = _paged(monkeypatch, [endless], [_fields_reply()])
+    assert result is None and len(calls) == 10
