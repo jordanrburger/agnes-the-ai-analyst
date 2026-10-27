@@ -174,12 +174,6 @@ async def _cmd_agnes(app, cmd: dict) -> None:
         )
         return
 
-    if not text:
-        from services.slack_bot.events import _SENDER_LIMIT_MESSAGES
-
-        await send_ephemeral(response_url, _SENDER_LIMIT_MESSAGES["message_empty"])
-        return
-
     im_channel = await open_im(slack_user_id)
     if im_channel is None:
         await send_ephemeral(response_url, ":warning: Couldn't open a DM channel. Try again.")

@@ -422,7 +422,7 @@ async def _handle_dm(app, event: dict) -> None:
     # Mirrors the guard _handle_mention already applies.
     if not slack_user_id:
         return
-    text = event.get("text", "")
+    text = event.get("text") or ""
     channel = event["channel"]
     thread_ts = event.get("thread_ts") or event["ts"]
     repo = app.state.chat_repo
