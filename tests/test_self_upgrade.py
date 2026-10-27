@@ -5,6 +5,7 @@ smoke detection."""
 
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -44,6 +45,9 @@ def _ensure_no_sentinel_leak(monkeypatch, request):
     ``@pytest.mark.no_routing_override``."""
     monkeypatch.delenv("AGNES_SELF_UPGRADE_IN_PROGRESS", raising=False)
     monkeypatch.setattr("cli.commands.self_upgrade._pip_available", lambda: True)
+    from cli.commands.self_upgrade import _read_uv_receipt
+
+    _read_uv_receipt.cache_clear()
     if "no_routing_override" not in request.keywords:
         monkeypatch.setattr(
             "cli.commands.self_upgrade._python_is_uv_tool_install",
@@ -533,6 +537,7 @@ def test_a_uv_tool_env_outside_the_printed_tool_dir_is_upgraded_in_place(monkeyp
         return_value=MagicMock(returncode=0, stdout=f"{tmp_path / 'elsewhere'}\n"),
     ) as mock_run:
         assert su._classify_install_method() == ("uv-tool", {})
+        shutil.rmtree(tool_root / "agnes-the-ai-analyst")
         su._install_local_wheel(tmp_path / "agnes.whl", method="uv", quiet=True, user=False)
 
     install = mock_run.call_args_list[-1]

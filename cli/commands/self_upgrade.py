@@ -3,6 +3,7 @@ roll back on failure."""
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import importlib.util
 import json
@@ -376,7 +377,7 @@ def _python_is_uv_tool_install() -> bool:
     (``No module named pip``). ``sys.prefix`` is the real venv dir and is not a
     symlink to elsewhere, so it stays inside the uv tree.
     """
-    if _uv_receipt() is not None:
+    if _uv_receipt()[0]:
         return True
     if not shutil.which("uv"):
         return False
@@ -416,9 +417,16 @@ def _in_agnes_uv_tool_dir() -> bool:
     return sys.platform == "win32" and path_is_within(sys.prefix, _agnes_uv_dirs()["UV_TOOL_DIR"])
 
 
-def _uv_receipt() -> Path | None:
-    receipt = Path(sys.prefix) / "uv-receipt.toml"
-    return receipt if receipt.is_file() else None
+def _uv_receipt() -> tuple[bool, str | None]:
+    return _read_uv_receipt(sys.prefix)
+
+
+@functools.cache
+def _read_uv_receipt(prefix: str) -> tuple[bool, str | None]:
+    receipt = Path(prefix) / "uv-receipt.toml"
+    if not receipt.is_file():
+        return False, None
+    return True, _receipt_bin_dir(receipt)
 
 
 def _receipt_bin_dir(receipt: Path) -> str | None:
@@ -439,12 +447,12 @@ def _receipt_bin_dir(receipt: Path) -> str | None:
 def _uv_executable() -> str | None:
     if shutil.which("uv"):
         return "uv"
-    receipt = _uv_receipt()
+    _, receipt_bin = _uv_receipt()
     if sys.platform == "win32":
         name, agnes_bin = "uv.exe", _agnes_uv_dirs()["UV_TOOL_BIN_DIR"]
     else:
         name, agnes_bin = "uv", str(Path.home().joinpath(*AGNES_UV_DIRS["UV_TOOL_BIN_DIR"]))
-    for bin_dir in filter(None, (_receipt_bin_dir(receipt) if receipt else None, agnes_bin)):
+    for bin_dir in filter(None, (receipt_bin, agnes_bin)):
         candidate = os.path.join(bin_dir, name)
         if os.path.isfile(candidate):
             return candidate
@@ -459,12 +467,11 @@ def _uv_on_path(uv: str) -> dict[str, str]:
 
 def _uv_env() -> dict[str, str] | None:
     dirs: dict[str, str] = {}
-    receipt = _uv_receipt()
+    has_receipt, bin_dir = _uv_receipt()
     if _in_agnes_uv_tool_dir():
         dirs = _agnes_uv_dirs()
-    elif receipt is not None:
+    elif has_receipt:
         dirs = {"UV_TOOL_DIR": str(Path(sys.prefix).parent)}
-        bin_dir = _receipt_bin_dir(receipt)
         if bin_dir:
             dirs["UV_TOOL_BIN_DIR"] = bin_dir
     uv = _uv_executable()
