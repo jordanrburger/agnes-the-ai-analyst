@@ -327,7 +327,15 @@ missing — a human always queues it.
 
 A same-repository PR targeting `main` by the pinned Keboola Development Runtime
 App is also eligible: actor `348476270` (`BOT_kgDOFMVTbg`), App `5484898`.
-The exception admits no other bot. It requires completed Devin analysis on
+This runtime exception deliberately pins the approval issuer to
+`github-actions[bot]` (actor `41898282`) and is enabled only while the bridge
+uses its Actions-token fallback. Configuring `DEVIN_BRIDGE_TOKEN`, or disabling
+Actions-created approvals, disables this runtime path. The dedicated-credential
+setup remains available for organization-member PRs; enabling it for runtime
+PRs requires a separate reviewed change that observes and pins the dedicated
+issuer in both the workflow and controller, with the same receipt checks.
+Changing credentials never implicitly trusts the new issuer.
+The exception admits no other author bot. It requires completed Devin analysis on
 the current head from the pinned Devin actor, every review thread resolved,
 and the existing clean-verdict or fully-accounted-for findings rule. A skipped
 analysis and a security finding without a fresh clean verdict still block.
@@ -337,9 +345,8 @@ receipt also fingerprints the verdict's ID, exact body, commit, state and actor.
 An earlier approval is reused only while its source, completed attempt and
 emitted receipt remain verifiable for the current head and verdict; invalid
 receipts are replaced after fresh checks, while an unfinished issuing attempt
-is allowed to finish.
-The runtime
-controller must verify that receipt against the trusted default-branch workflow
+is allowed to finish. The runtime controller must verify that receipt against
+the trusted default-branch workflow
 before treating `github-actions[bot]` as an allowed approver; its login or a
 review-body marker alone is insufficient. Resolving a thread is not evidence
 that a fix works: the author must verify the fix or record a reasoned disposition
