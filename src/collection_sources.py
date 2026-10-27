@@ -31,7 +31,7 @@ This module is the ONE interpreter of that pointer. Two readers share it:
         "connection_id": "conn-1",           # the FIRST feeding connection
         "connection_name": "Corp SharePoint",
         "connections": [{"id": "conn-1", "name": "Corp SharePoint"}],
-        "paths": ["Shared Documents/00_Customers"],   # display paths of the scopes the reader can open
+        "paths": ["Shared Documents/00_Customers"],
         "label": "SharePoint · Corp SharePoint · Shared Documents/00_Customers",
     }
 
@@ -307,10 +307,6 @@ def _hidden_scope_ids(
 
 
 def collection_sources(reader: ReadScope | None) -> dict[str, dict[str, Any]]:
-    """Every sourced collection on this instance as ``reader`` may see it, one
-    connections read; ``{}`` when the connections table cannot be read
-    (DISPLAY read — a missing label, never a broken page; see
-    :func:`_read_connections`)."""
     return {
         cid: _describe(cid, members, _hidden_scope_ids(reader, cid, members))
         for cid, members in scope_index(_read_connections(fail_soft=True)).items()
