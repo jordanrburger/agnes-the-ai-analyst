@@ -77,7 +77,7 @@ export const AssistantMessage = ({
       !segment.parts.some((part) => part.state === 'output-error') ||
       segments.slice(index + 1).some((later) => later.kind === 'text'),
   )
-  const shows = answerShows(message, segments, decisions)
+  const shows = answerShows(message, segments, decisions, paneErrored)
   const actions = suggest ? nextActionsOf(messageText(message.parts)) : []
   const chipFiles =
     fileChips && !live ? chipFilesOf(message.files, fileChips.delivered[message.id]) : []

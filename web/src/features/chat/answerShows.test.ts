@@ -12,7 +12,8 @@ const answer = (parts: ChatMessage['parts']): ChatMessage => ({
   parts,
 })
 
-const shows = (message: ChatMessage) => answerShows(message, segmentsOf(message.parts), {})
+const shows = (message: ChatMessage, paneErrored: ReadonlySet<string> = new Set()) =>
+  answerShows(message, segmentsOf(message.parts), {}, paneErrored)
 
 describe('answerShows', () => {
   it('shows an answer whose only part is a data-app credentials result', () => {
@@ -59,5 +60,30 @@ describe('answerShows', () => {
       args: {},
     }
     expect(shows(answer([part]))).toBe(false)
+  })
+
+  it('hides an answer whose only part opened the app preview', () => {
+    const part: ToolPart = {
+      type: 'tool',
+      tool: 'agnes_data_app_preview',
+      tool_use_id: 't5',
+      state: 'output-available',
+      args: {},
+      result: envelope({ render: 'data_app_preview', slug: 'sales', url: '/apps/sales' }),
+    }
+    expect(shows(answer([part]))).toBe(false)
+  })
+
+  it('shows a failed preview unless the pane already shows the error', () => {
+    const part: ToolPart = {
+      type: 'tool',
+      tool: 'agnes_data_app_preview',
+      tool_use_id: 't6',
+      state: 'output-error',
+      args: {},
+      result: 'App not found',
+    }
+    expect(shows(answer([part]))).toBe(true)
+    expect(shows(answer([part]), new Set(['t6']))).toBe(false)
   })
 })
