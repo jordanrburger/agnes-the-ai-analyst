@@ -2481,7 +2481,8 @@ def _within_request_read_scopes(fn):
     return scoped
 
 
-def run_catalog_query_in_scope(
+@_within_request_read_scopes
+def run_catalog_query(
     sql: str,
     *,
     user: dict,
@@ -3125,9 +3126,6 @@ def run_catalog_query_in_scope(
         if _deadline is not None:
             _deadline.cancel()
         analytics.close()
-
-
-run_catalog_query = _within_request_read_scopes(run_catalog_query_in_scope)
 
 
 def query_timeout_s() -> float:

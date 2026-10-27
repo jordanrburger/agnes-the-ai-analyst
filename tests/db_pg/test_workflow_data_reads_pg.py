@@ -142,7 +142,7 @@ def ran(monkeypatch):
         calls.append({"sql": sql, "user": user["id"], "max_rows": max_rows})
         return SimpleNamespace(columns=["id"], rows=[[1], [2]], truncated=False)
 
-    monkeypatch.setattr("app.api.query.run_catalog_query_in_scope", fake)
+    monkeypatch.setattr(data_sources, "in_scope_runner", lambda: fake)
     return calls
 
 
@@ -228,7 +228,7 @@ def test_a_query_the_gate_refuses_after_access_was_revoked_is_rejected_with_its_
     def refused(sql, **kwargs):
         raise HTTPException(status_code=403, detail="table_not_granted")
 
-    monkeypatch.setattr("app.api.query.run_catalog_query_in_scope", refused)
+    monkeypatch.setattr(data_sources, "in_scope_runner", lambda: refused)
     ctx = _query_ctx(run)
     executor = data_reads.AgnesQuery()
     result = executor.send(ctx, executor.plan(ctx), ATTEMPT)
@@ -366,7 +366,7 @@ def test_a_table_replaced_while_the_query_reads_fails_the_step_and_returns_no_ro
         _register("t_orders", "orders")
         return SimpleNamespace(columns=["id"], rows=[[1]], truncated=False)
 
-    monkeypatch.setattr("app.api.query.run_catalog_query_in_scope", replaces_the_table)
+    monkeypatch.setattr(data_sources, "in_scope_runner", lambda: replaces_the_table)
     ctx = _query_ctx(run)
     executor = data_reads.AgnesQuery()
     result = executor.send(ctx, executor.plan(ctx), ATTEMPT)

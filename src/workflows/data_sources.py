@@ -140,6 +140,12 @@ def owner_can_read_collection(user_id: str, collection_id: str) -> bool:
     return bool(read_scope_for_request(user).can_read_corpus(collection_id))
 
 
+def in_scope_runner() -> Any:
+    from app.api import query as catalog
+
+    return catalog.run_catalog_query.__wrapped__
+
+
 def run_pinned_query(sql: str, pinned: list[str], user: dict[str, Any]) -> tuple[Any, list[str]]:
     from app.api import query as catalog
     from src.result_rows import result_bytes_budget
@@ -149,9 +155,7 @@ def run_pinned_query(sql: str, pinned: list[str], user: dict[str, Any]) -> tuple
     with table_registry_read_scope(), inspection_scope(), result_bytes_budget(MAX_RESULT_BYTES):
         found = identities_in_scope(sql)
         require_pinned(found, pinned)
-        result = catalog.run_catalog_query_in_scope(
-            sql, user=user, max_rows=MAX_ROWS, timeout_s=catalog.query_timeout_s()
-        )
+        result = in_scope_runner()(sql, user=user, max_rows=MAX_ROWS, timeout_s=catalog.query_timeout_s())
     try:
         after = table_identities(sql)
     except ActionRefused:
