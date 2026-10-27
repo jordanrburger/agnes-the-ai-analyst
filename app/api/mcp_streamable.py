@@ -164,6 +164,23 @@ def _current_caller_id() -> str | None:
     return str(sub) if sub else None
 
 
+def _current_chat_turn_id() -> str | None:
+    access = get_access_token()
+    if access is None or not access.token:
+        return None
+    try:
+        from app.auth.jwt import verify_token
+        from app.chat.session_status import read_executing_turn
+
+        session_id = (verify_token(access.token) or {}).get("chat_session_id")
+        if not isinstance(session_id, str) or not session_id:
+            return None
+        return read_executing_turn(session_id)
+    except Exception:
+        logger.debug("Streamable MCP: chat turn resolution failed", exc_info=True)
+        return None
+
+
 def _current_caller_agent_id() -> str | None:
     """The agent the current tool call runs for, for the agent credential
     vault — ``None`` for every ordinary MCP client.

@@ -64,7 +64,9 @@ receiver can tell instances apart.
 - An MCP tool is called: the tool's name, how long it took, whether it worked and
   which client made the call. The arguments are never recorded, only a
   fingerprint of them, so repeated calls can be recognized. When an agent
-  makes the call for a person, the person is recorded as a hashed id.
+  makes the call for a person, the person is recorded as a hashed id. A call
+  made while {{ brand }} chat is answering carries the id of that answer, so a
+  tool call can be matched to the answer it was part of.
 
 **Coding-agent sessions**
 

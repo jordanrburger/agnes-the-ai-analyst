@@ -928,6 +928,7 @@ def _record_tool_called(
     user_agent: str | None,
 ) -> None:
     try:
+        from app.api.mcp_streamable import _current_chat_turn_id
         from src.product_events import emit as product_events
 
         ok = result_marker == "success"
@@ -946,6 +947,7 @@ def _record_tool_called(
                 "args_hash": args_hash,
                 "driven_by": hashlib.sha256(str(driven_by).encode("utf-8")).hexdigest()[:16] if driven_by else None,
                 "user_agent": (user_agent or "")[:120] or None,
+                "turn_id": _current_chat_turn_id(),
             },
         )
     except Exception:
