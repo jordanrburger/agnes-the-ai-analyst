@@ -61,7 +61,7 @@ describe('Workflow detail', () => {
     window.matchMedia = vi.fn().mockReturnValue({ matches: false }) as unknown as typeof matchMedia
     renderAt(PAGE)
     fireEvent.click(await screen.findByRole('button', { name: 'Diagram step Ask' }))
-    const row = document.getElementById('workflow-step-decide-ask')!
+    const row = document.getElementById('workflow-step-Decide_20_E2_80_BA_20Ask')!
     expect(row).toHaveFocus()
     expect(scrolled).toHaveBeenCalled()
   })

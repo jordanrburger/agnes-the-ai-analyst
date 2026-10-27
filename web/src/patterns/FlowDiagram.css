@@ -61,7 +61,7 @@
   gap: 11px;
   padding: 10px 12px;
   border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-lg);
+  border-radius: var(--ds-radius-card);
   background: var(--ds-surface);
   box-shadow: var(--ds-shadow-sm);
   color: var(--ds-text-primary);
@@ -74,12 +74,12 @@ button.flow-diagram__node {
 }
 
 button.flow-diagram__node:hover {
-  background: var(--ds-state-hover-solid);
+  background-image: linear-gradient(var(--ds-state-hover), var(--ds-state-hover));
 }
 
 button.flow-diagram__node:focus-visible {
-  outline: 2px solid var(--ds-primary);
-  outline-offset: 2px;
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
 }
 
 .flow-diagram__node[data-selected] {
@@ -206,7 +206,7 @@ button.flow-diagram__node:focus-visible {
   height: 100%;
   box-sizing: border-box;
   border: 1px dashed var(--ds-border-strong);
-  border-radius: var(--ds-radius-lg);
+  border-radius: var(--ds-radius-card);
 }
 
 .flow-diagram__group[data-tone='flow'] {

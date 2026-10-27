@@ -38,6 +38,29 @@ describe('diagramModel', () => {
     expect(labelled.title).toBe('$read.output.problem == true')
   })
 
+  it('keeps a step called root apart from the layout root', () => {
+    const g = graphOf({ do: [{ root: { agent: 'a' } }] })
+    expect(g.byTitle('Root').id).toBe('n:root')
+    expect(g.nodes.every((n) => n.id.startsWith('n:'))).toBe(true)
+  })
+
+  it('says always and never for a plain true or false condition', () => {
+    const g = graphOf({
+      do: [
+        {
+          pick: {
+            switch: [
+              { when: true, do: [{ one: { agent: 'a' } }] },
+              { when: false, do: [{ two: { agent: 'a' } }] },
+            ],
+          },
+        },
+      ],
+    })
+    expect(g.edges.find((e) => e.to === g.byTitle('One').id)?.label).toBe('Always')
+    expect(g.edges.find((e) => e.to === g.byTitle('Two').id)?.label).toBe('Never')
+  })
+
   it('calls a case without a condition an option', () => {
     const g = graphOf({
       do: [{ pick: { switch: [{ do: [{ one: { agent: 'a' } }] }, { default: 'end' }] } }],
@@ -136,7 +159,9 @@ describe('diagramModel', () => {
     const paths = summarizeSteps(DEFINITION_V2).map((s) => s.path)
     const drawn = [...g.info.values()].filter((i) => i.stepKey).map((i) => i.path)
     for (const path of drawn) expect(paths).toContain(path)
-    expect(stepAnchor('Decide › Ask')).toBe('workflow-step-decide-ask')
+    expect(stepAnchor('Decide › Ask')).toBe('workflow-step-Decide_20_E2_80_BA_20Ask')
+    expect(stepAnchor('a_b')).not.toBe(stepAnchor('a__b'))
+    expect(stepAnchor('a b')).not.toBe(stepAnchor('a-b'))
   })
 })
 
@@ -172,6 +197,14 @@ describe('overlayFor', () => {
     const refused = run(['notify', 'rejected'])
     expect(refused[idOf('Person approves')]).toMatchObject({ tone: 'failed' })
     expect(refused[idOf('Notify')]).toBeUndefined()
+  })
+
+  it('reads a refusal from the decision, so the gate shows it and the action stays unmarked', () => {
+    const marks = overlayFor(g, [
+      { step_path: 'notify', state: 'failed', decision: { rejected: true } },
+    ])
+    expect(marks[idOf('Person approves')]).toMatchObject({ tone: 'failed' })
+    expect(marks[idOf('Notify')]).toBeUndefined()
   })
 
   it('takes the worst state when a step ran several times', () => {

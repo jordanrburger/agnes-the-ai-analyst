@@ -1,4 +1,4 @@
-import type { ElkNode, LayoutOptions } from 'elkjs/lib/elk-api'
+import type { ELK as ElkApi, ElkNode, LayoutOptions } from 'elkjs/lib/elk-api'
 import type { StatusTone } from './statusWords'
 
 export type FlowTone = 'trigger' | 'agent' | 'action' | 'person' | 'flow'
@@ -83,7 +83,7 @@ export interface FlowLayout {
 export const NARROW_PX = 640
 export const SHRINK_TO_STACK = 0.72
 export const GROW_BACK_TO_ROW = 0.9
-export const MAX_FLOW_NODES = 200
+export const MAX_FLOW_NODES = 402
 
 const GROUP_PADDING = '[top=38,left=16,bottom=16,right=16]'
 const EMPTY_GROUP = { width: 200, height: 84 }
@@ -256,14 +256,25 @@ export function readElkResult(
   }
 }
 
+let elk: Promise<ElkApi> | undefined
+
+function engine(): Promise<ElkApi> {
+  elk ??= import('elkjs/lib/elk.bundled.js')
+    .then(({ default: Elk }) => new Elk())
+    .catch((error) => {
+      elk = undefined
+      throw error
+    })
+  return elk
+}
+
 export async function layoutFlow(
   nodes: readonly FlowNodeSpec[],
   edges: readonly FlowEdgeSpec[],
   vertical: boolean,
   narrow: boolean,
 ): Promise<FlowLayout> {
-  const { default: Elk } = await import('elkjs/lib/elk.bundled.js')
-  const result = await new Elk().layout(buildElkGraph(nodes, edges, vertical, narrow))
+  const result = await (await engine()).layout(buildElkGraph(nodes, edges, vertical, narrow))
   return readElkResult(result, nodes, edges, vertical, narrow)
 }
 

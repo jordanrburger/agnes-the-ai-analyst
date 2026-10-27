@@ -51,10 +51,12 @@ function serviceOf(call: string): string {
 }
 
 export function stepAnchor(path: string): string {
-  return `workflow-step-${path
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '')}`
+  let out = 'workflow-step-'
+  for (const byte of new TextEncoder().encode(path)) {
+    const char = String.fromCharCode(byte)
+    out += /[A-Za-z0-9-]/.test(char) ? char : `_${byte.toString(16).toUpperCase().padStart(2, '0')}`
+  }
+  return out
 }
 
 export function diagramModel(definition: Definition): DiagramModel {
@@ -64,8 +66,8 @@ export function diagramModel(definition: Definition): DiagramModel {
   const taken = new Set<string>()
 
   const unique = (base: string): string => {
-    let id = base
-    for (let n = 2; taken.has(id); n++) id = `${base}~${n}`
+    let id = `n:${base}`
+    for (let n = 2; taken.has(id); n++) id = `n:${base}~${n}`
     taken.add(id)
     return id
   }
@@ -117,7 +119,9 @@ export function diagramModel(definition: Definition): DiagramModel {
             const said =
               typeof entry.when === 'string'
                 ? describeCondition(entry.when)
-                : { text: `Option ${index + 1}`, exact: '' }
+                : typeof entry.when === 'boolean'
+                  ? { text: entry.when ? 'Always' : 'Never', exact: String(entry.when) }
+                  : { text: `Option ${index + 1}`, exact: '' }
             exits.push(
               ...walk(
                 items(entry.do),
@@ -344,25 +348,33 @@ function worst(states: readonly string[]): FlowStatus | undefined {
   return undefined
 }
 
+export type OverlayStep = Pick<RunStep, 'step_path' | 'state'> & {
+  decision?: RunStep['decision']
+}
+
+const refused = (step: OverlayStep): boolean =>
+  step.state === 'rejected' || step.decision?.rejected === true
+
 export function overlayFor(
   model: DiagramModel,
-  steps: readonly Pick<RunStep, 'step_path' | 'state'>[],
+  steps: readonly OverlayStep[],
 ): Record<string, FlowStatus> {
   const out: Record<string, FlowStatus> = {}
   for (const node of model.nodes) {
     const meta = model.info.get(node.id)
     if (!meta?.stepKey) continue
-    const states = steps.filter((s) => s.step_path === meta.stepKey).map((s) => s.state)
-    if (states.length === 0) continue
+    const mine = steps.filter((s) => s.step_path === meta.stepKey)
+    if (mine.length === 0) continue
     let status: FlowStatus | undefined
     if (meta.gate) {
-      if (states.some((s) => WAITING_FOR_PERSON.has(s)))
+      if (mine.some((s) => WAITING_FOR_PERSON.has(s.state)))
         status = { ...stepMark({ state: 'waiting_for_approval' }) }
-      else if (states.includes('rejected')) status = { ...stepMark({ state: 'rejected' }) }
-      else if (states.some((s) => DECIDED.has(s)))
+      else if (mine.some(refused)) status = { ...stepMark({ state: 'rejected' }) }
+      else if (mine.some((s) => DECIDED.has(s.state)))
         status = { tone: 'stopped', label: FINISHED_WORD, finished: true }
     } else {
-      status = worst(meta.gated ? states.filter((s) => !NOT_SENT.has(s)) : states)
+      const sent = meta.gated ? mine.filter((s) => !NOT_SENT.has(s.state) && !refused(s)) : mine
+      status = worst(sent.map((s) => s.state))
     }
     if (status) out[node.id] = status
   }
