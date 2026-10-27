@@ -45,7 +45,7 @@ from src.corporate_memory.review import auto_apply_if_allowed
 from src.corporate_memory.search import rank_items
 from src.repositories import improvement_proposals_repo, llm_calls_repo, memory_checks_repo, memory_items_repo
 from src.repositories.improvement_proposals_pg import STATUS_EVALUATING
-from src.repositories.memory_checks_pg import REMATERIALISED_MISMATCH
+from src.repositories.memory_checks_pg import REMATERIALISED_MISMATCH, SANDBOX_FULL
 from src.repository_errors import RequiresPostgresBackend
 from src.tool_call_capture import MalformedTranscript, extract_tool_calls, extract_tool_results
 
@@ -60,6 +60,7 @@ STALE_AFTER = timedelta(hours=2)
 COST_SETTLE_WINDOW = timedelta(days=7)
 MAX_EVALUATIONS_PER_PROPOSAL = 2
 BUDGET_WAIT_S = 5.0
+SANDBOX_WAIT_S = 15.0
 CHECK_RUN_LOCK = "corporate-memory-check"
 RUN_IN_PROGRESS = {"status": "skipped", "reason": "another check run is in progress"}
 
@@ -68,6 +69,7 @@ MAX_ERRORS_PER_POSITION = 2
 ARMS = (ARM_BASELINE, ARM_CANDIDATE)
 RESULT_STATUSES = frozenset({"passed", "failed"})
 LEASE_LOST_REASON = "lease_lost"
+_UNCOUNTED_REASONS = frozenset({LEASE_LOST_REASON, SANDBOX_FULL})
 EVALUATION_ABANDONED = "abandoned"
 REASON_DECIDED = "decided"
 FINISHED = "finished"
@@ -79,6 +81,7 @@ REASON_DIRECTIVE = "directive_flagged"
 _LOST = "lost"
 _ERROR = "error"
 _UNRECORDED = "unrecorded"
+_NO_SANDBOX = "no_sandbox"
 _BUDGET = "budget_exhausted"
 _DECIDED = "decided"
 _DEADLINE = "deadline"
@@ -417,7 +420,7 @@ def _ensure_runs(evaluation_id: str, proposal_id: str, plan: Sequence[Step]) -> 
 
 
 def _counts_as_error(attempt: Mapping) -> bool:
-    return attempt["status"] == _ERROR and (attempt.get("detail") or {}).get("reason") != LEASE_LOST_REASON
+    return attempt["status"] == _ERROR and (attempt.get("detail") or {}).get("reason") not in _UNCOUNTED_REASONS
 
 
 def _hold_lease(evaluation: Mapping, owner: str) -> bool:
@@ -483,7 +486,7 @@ def _run_attempt(
     if problem is not None:
         cost = _session_cost(outcome.session_id)
         repo.finish_attempt(outcome.session_id, status=_ERROR, detail={"reason": problem}, cost_usd=cost)
-        return _ERROR
+        return _NO_SANDBOX if problem == SANDBOX_FULL else _ERROR
     try:
         grade = grade_attempt(
             parse_expect(check["expectations"]),
@@ -620,6 +623,8 @@ def _run_position(
             return result
         if result == _UNRECORDED:
             unrecorded += 1
+        if result == _NO_SANDBOX:
+            stop.wait(SANDBOX_WAIT_S)
     return None
 
 
