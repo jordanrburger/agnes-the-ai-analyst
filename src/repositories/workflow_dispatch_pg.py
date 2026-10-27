@@ -43,19 +43,32 @@ _UNKEYED_ATTEMPTS = 1
 
 
 def rework_scoped_in(conn: Any, invocation_id: str, step_run_id: str) -> bool:
+    from src.workflows.approval_policy import uses_escalation
     from src.workflows.rework import in_rework_branch
+    from src.workflows.validator import iter_steps
 
-    branch = conn.execute(sa.text("SELECT branch FROM workflow_step_runs WHERE id = :id"), {"id": step_run_id}).scalar()
-    if in_rework_branch(branch):
-        return True
-    return bool(
+    found = (
         conn.execute(
             sa.text(
-                "SELECT 1 FROM workflow_approvals WHERE invocation_id = :id AND escalated_from IS NOT NULL LIMIT 1"
+                "SELECT s.branch, s.step_path, v.definition FROM workflow_step_runs s "
+                "JOIN workflow_runs r ON r.id = s.run_id "
+                "JOIN workflow_activations a ON a.id = r.activation_id "
+                "JOIN workflow_versions v ON v.artifact_id = a.artifact_id AND v.version_number = a.version_number "
+                "WHERE s.id = :id"
             ),
-            {"id": invocation_id},
-        ).first()
+            {"id": step_run_id},
+        )
+        .mappings()
+        .first()
     )
+    if found is None:
+        return False
+    if in_rework_branch(found["branch"]):
+        return True
+    for name, body in iter_steps((found["definition"] or {}).get("do") or []):
+        if name == found["step_path"] and isinstance(body, dict) and uses_escalation(body.get("approval")):
+            return True
+    return False
 
 
 _RETRYABLE_ATTEMPTS = 3
