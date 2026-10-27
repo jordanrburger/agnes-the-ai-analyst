@@ -77,7 +77,7 @@ def test_moving_the_authority_or_pausing_revokes_the_claim_mid_run(svc, pg_engin
     with pg_engine.begin() as conn:
         conn.execute(
             sa.text(
-                "UPDATE workflows SET authority_epoch = authority_epoch - 1, paused_at = CURRENT_TIMESTAMP "
+                "UPDATE workflows SET authority_epoch = authority_epoch - 1, paused_at = CURRENT_TIMESTAMP, paused_reason = 'owner_request' "
                 "WHERE artifact_id = :a"
             ),
             {"a": activation["artifact_id"]},
