@@ -539,7 +539,10 @@ export function AssistantPanel({
             </div>
           )}
           {historyHint && (
-            <Note tone="neutral">Select the text this was for, then send the request again.</Note>
+            <Note tone="neutral">
+              Edit the request if needed and send it. Select text first if it should apply to a
+              selection.
+            </Note>
           )}
           {state.saveNotice && (
             <Note tone="warn">
@@ -562,8 +565,9 @@ export function AssistantPanel({
               live={index === state.liveEntry}
               editor={context.editor}
               onAskAgain={() => {
-                if (store.askFromHistory(context, index) !== 'needs-selection') return
-                setMessage(entry.instruction)
+                const text = store.askFromHistory(index)
+                if (text === null) return
+                setMessage(text)
                 setHistoryHint(true)
                 focusInput()
               }}

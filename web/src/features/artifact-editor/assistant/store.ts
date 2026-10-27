@@ -259,7 +259,7 @@ export interface AssistantStore {
   loadChat: (ctx: EditorSlotContext) => void
   afterPublish: (ctx: EditorSlotContext) => void
   newConversation: (ctx: EditorSlotContext) => Promise<boolean>
-  askFromHistory: (ctx: EditorSlotContext, index: number) => 'sent' | 'needs-selection' | 'none'
+  askFromHistory: (index: number) => string | null
   rewriteStatus: (editor: Editor) => 'live' | 'edited' | 'deleted' | 'none'
   askRewriteAgain: (ctx: EditorSlotContext) => void
   insertInstead: (ctx: EditorSlotContext) => void
@@ -1744,33 +1744,12 @@ function create(): AssistantStore {
       void startLoad(ctx, true).catch(() => undefined)
       return true
     },
-    askFromHistory: (ctx, index) => {
+    askFromHistory: (index) => {
       const entry = log[index]
-      if (!entry || entry.stored !== true || state.phase === 'pending') return 'none'
-      if (entry.kind === 'slides') {
-        self.sendSlides(ctx)
-        return 'sent'
-      }
-      if (entry.kind === 'summary' && entry.instruction === SUMMARY_LABEL) {
-        self.sendSummary(ctx)
-        return 'sent'
-      }
-      if (entry.kind === 'rewrite') {
-        if (!readSelection(ctx.editor).ok) return 'needs-selection'
-        const action = QUICK_ACTIONS.find((item) => item.value === entry.instruction)?.value
-        if (action) self.send(ctx, { action })
-        else {
-          if (hasOpenProposal()) {
-            report(ctx, state.turnId, 'rejected')
-            clearAll(ctx.editor)
-            set(IDLE)
-          }
-          self.sendRouted(ctx, { message: entry.instruction })
-        }
-        return 'sent'
-      }
-      self.sendRouted(ctx, { message: entry.instruction })
-      return 'sent'
+      if (!entry || entry.stored !== true) return null
+      return (
+        QUICK_ACTIONS.find((item) => item.value === entry.instruction)?.label ?? entry.instruction
+      )
     },
     rewriteStatus,
     askRewriteAgain,

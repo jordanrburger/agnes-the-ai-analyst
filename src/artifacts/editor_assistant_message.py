@@ -283,6 +283,7 @@ def route(
             selection_markdown=selection_markdown,
             context_markdown=nearby_context[-diagram.MAX_CONTEXT_CHARS :],
             conversation=earlier,
+            document=document_markdown,
         )
     stored = str(svc.owned(user_id, working_copy_id, body=True).get("markdown") or "")
     from src.artifacts.builder import slides_mode
@@ -456,6 +457,7 @@ def _fast_diagram(
     selection_markdown: str | None,
     context_markdown: str,
     conversation: list[dict[str, str]] | None = None,
+    document: str = "",
 ) -> dict:
     try:
         child = diagram.generate(
@@ -467,6 +469,7 @@ def _fast_diagram(
             selection_markdown=selection_markdown,
             context_markdown=context_markdown,
             conversation=conversation,
+            document=document,
             routed="fast",
         )
     except ArtifactError as exc:
