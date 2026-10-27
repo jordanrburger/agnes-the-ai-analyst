@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
 
@@ -69,6 +70,7 @@ class WorkflowRunsPgRepository:
         trigger_key: str | None,
         mode: str = "live",
         budget_cap_usd: Decimal | None = None,
+        guard: Callable[[Connection, dict[str, Any]], None] | None = None,
     ) -> tuple[dict[str, Any], bool]:
         return self._create_root_run(
             activation_id=activation_id,
@@ -77,6 +79,7 @@ class WorkflowRunsPgRepository:
             trigger_key=trigger_key,
             mode=mode,
             budget_cap_usd=budget_cap_usd,
+            guard=guard,
         )
 
     def create_seeded_test_run(
@@ -106,11 +109,14 @@ class WorkflowRunsPgRepository:
         budget_cap_usd: Decimal | None,
         seed_run_id: str | None = None,
         grant: SeedGrant | None = None,
+        guard: Callable[[Connection, dict[str, Any]], None] | None = None,
     ) -> tuple[dict[str, Any], bool]:
         run_id = new_id("wfr")
         try:
             with self._engine.begin() as conn:
                 activation = self._runnable_activation(conn, activation_id)
+                if guard is not None:
+                    guard(conn, activation)
                 if seed_run_id is not None and grant is not None:
                     self._check_seed(conn, seed_run_id, activation, grant)
                 conn.execute(

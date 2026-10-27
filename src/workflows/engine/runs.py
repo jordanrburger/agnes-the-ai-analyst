@@ -63,7 +63,7 @@ def start_run(*, caller_user_id: str, artifact_id: str, idempotency_key: str | N
             activation_id=activation["id"],
             initiator_user_id=caller_user_id,
             trigger_kind="manual",
-            trigger_key=idempotency_key,
+            trigger_key=f"live:{idempotency_key}" if idempotency_key else None,
             mode="live",
             budget_cap_usd=_budget_cap(activation),
         )
@@ -215,15 +215,20 @@ def _summary(run: dict[str, Any]) -> dict[str, Any]:
 
 
 def inspect_run(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, Any]:
+    from app.artifacts.access import at_least
     from src.repositories import workflow_engine_repo
 
     run = run_for(run_id)
-    authorize_run(user, run, caller_user_id, whole_tree=True)
+    authorize_run(user, run, caller_user_id)
     root_id = run["root_run_id"]
     engine = workflow_engine_repo()
     tree = engine.tree(root_id)
-    steps = engine.steps_for_root(root_id)
-    invocations = engine.invocations_for_root(root_id)
+    seen = {r["id"] for r in tree}
+    for artifact_id in {r["artifact_id"] for r in tree}:
+        if not at_least(_level(user, artifact_id), "manage"):
+            raise RunRefused("insufficient_level", "this run includes a workflow you may not open as an Editor", 403)
+    steps = [s for s in engine.steps_for_root(root_id) if s["run_id"] in seen]
+    invocations = [i for i in engine.invocations_for_root(root_id) if i["run_id"] in seen]
     definition_row = engine.definition_for(tree[0]["activation_id"])
     definition = (definition_row or {}).get("definition") or {}
     return {

@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from src.repositories.workflow_engine_pg import CancelPending
+from src.repositories.workflow_engine_pg import CancelPending, settle_pending_in
 from src.workflows.dsl import BINDING_KINDS
 from src.workflows.engine import status as S
 from src.workflows.engine.evaluate import Scope, output_problems, resolve
@@ -437,25 +437,45 @@ class Coordinator:
                 )
             else:
                 outcome, why = "rejected", "the worker that held this attempt was lost before it sent anything"
-            self.dispatcher.record_result(attempt["id"], outcome, error=why, fence=self.fence)
+            release = outcome == "rejected"
+            self.dispatcher.record_result(
+                attempt["id"],
+                outcome,
+                error=why,
+                fence=self.fence,
+                in_txn=(lambda conn, receipt, owner=attempt["invocation_id"]: settle_pending_in(conn, owner, False))
+                if release
+                else None,
+            )
 
     def cancel_step(
         self, info: RunInfo, name: str, body: dict[str, Any], kind: str, sr: dict[str, Any], scope: Scope
-    ) -> None:
+    ) -> bool:
         executor = self.registry.step_executor(kind) if kind in ("agent", "human") else None
         if executor is None:
-            return
+            return kind not in ("agent", "human")
         walk = Walk(self, info)
         context = walk.context(name, body, kind, Ctx(sr["branch"], sr["iteration"]), sr, {})
         try:
             executor.cancel(context)
         except Exception:
             logger.warning("workflow step %s: the executor could not cancel it", sr["step_path"], exc_info=True)
+            return False
+        return True
 
     def cleanup(self, root_run_id: str) -> bool:
         confirmed = True
         for step in self.engine.open_step_runs(root_run_id):
-            confirmed = self.cancel_open_step(step) and confirmed
+            stopped = self.cancel_open_step(step)
+            if not stopped:
+                self.engine.update_step(
+                    root_run_id,
+                    step["id"],
+                    fence=self.fence,
+                    decision={**(step["decision"] or {}), "stop_unconfirmed": True},
+                )
+            confirmed = stopped and confirmed
+        confirmed = confirmed and not self.engine.unconfirmed_stops(root_run_id)
         self.approvals.cancel_open_for_root(root_run_id, fence=self.fence)
         self.release_leftovers(root_run_id, confirmed=confirmed)
         return confirmed
@@ -486,6 +506,7 @@ class Coordinator:
                 self.budgets.mark_unknown(reservation, fence=self.fence)
 
     def finalize_cancel(self, root_run_id: str) -> None:
+        self.resolve_orphans(root_run_id)
         self.cleanup(root_run_id)
         self.engine.finalize_cancel(root_run_id, fence=self.fence)
 

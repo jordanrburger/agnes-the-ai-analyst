@@ -6,7 +6,14 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from src.repositories.workflow_engine_pg import AlreadyNotified, claim_events_in, digest_of, unclaim_events_in
+from src.repositories.workflow_engine_pg import (
+    AlreadyNotified,
+    EventsBusy,
+    EventsPartial,
+    claim_events_in,
+    digest_of,
+    settle_pending_in,
+)
 from src.workflows import contracts as contract_registry
 from src.workflows.engine import status as S
 from src.workflows.engine.evaluate import (
@@ -235,8 +242,8 @@ class Walk:
             return self.seed_step(name, sr, scope)
         deadline = self.step_deadline(sr)
         if deadline is not None and self.now() >= deadline:
-            self.co.cancel_step(self.info, name, body, kind, sr, scope)
-            return self.fail_step(sr, "the step ran past its time budget")
+            stopped = self.co.cancel_step(self.info, name, body, kind, sr, scope)
+            return self.fail_step(sr, "the step ran past its time budget", {"stop_unconfirmed": not stopped})
         if kind == "by":
             return self.do_by(name, body, sr, scope)
         if kind == "workflow":
@@ -367,6 +374,9 @@ class Walk:
             if isinstance(granted, Status):
                 return granted
             resolved["limits"] = dict(getattr(granted, "limits", None) or {})
+            stopped = self.guard()
+            if stopped is not None:
+                return stopped
         try:
             outcome = executor.run(sctx)
         except LeaseLost:
@@ -386,6 +396,9 @@ class Walk:
             logger.warning("workflow step %s: executor raised", sr["step_path"], exc_info=True)
             outcome = StepFailed(error=f"{type(exc).__name__}: {exc}", retryable=True)
         self.co.settle_reservations(budget, outcome)
+        late = self.guard()
+        if late is not None:
+            return late
         if isinstance(outcome, StepDone):
             return self.executor_done(name, body, sr, scope, outcome, decision)
         if isinstance(outcome, StepFailed):
@@ -552,7 +565,7 @@ class Walk:
         )
         if contract.effect == "write" and self.run["mode"] == "test":
             return self.simulate(name, sr, scope, executor, sctx, plan)
-        if keys and self.all_notified(keys):
+        if keys and not self.repo.invocation_exists(self.root_id, self.full_key(sr)) and self.all_notified(keys):
             self.finish(sr, "skipped", {"deduped": True, "keys": keys})
             return S.DONE
         return self.dispatch(name, body, sr, scope, executor, sctx, plan, contract, keys)
@@ -663,6 +676,7 @@ class Walk:
                 return S.waiting("an attempt is in flight", self.co.after(S.CLAIM_CONTENTION_SECONDS))
             decision = dict(current["decision"] or {})
             if state == "failed":
+                self.repo.settle_pending(invocation["id"], False, fence=self.co.fence)
                 if int(current["attempts"]) >= int(current["max_attempts"]):
                     return self.fail_step(sr, decision.get("last_error") or "the action was refused")
                 retry_after = parse_time(decision.get("retry_after"))
@@ -703,6 +717,7 @@ class Walk:
         if receipt and receipt["receipts"]:
             provider_ref = receipt["receipts"][-1].get("provider_ref")
         output = {"ref": provider_ref} if provider_ref else {}
+        self.repo.settle_pending(invocation["id"], True, fence=self.co.fence)
         self.finish(sr, "succeeded", {"recovered": True, "invocation_id": invocation["id"]}, output)
         self.record_step(scope, name, "succeeded", output)
         return S.DONE
@@ -720,13 +735,12 @@ class Walk:
         decision: dict[str, Any],
         keys: list[str],
     ) -> Status | None:
-        claimed_keys: list[str] = []
         artifact = self.run["artifact_id"]
         live = self.run["mode"] == "live"
 
         def in_claim(conn: Any, inv: dict[str, Any]) -> None:
             if keys and live:
-                claimed_keys.extend(claim_events_in(conn, artifact, "workflow", keys, self.root_id))
+                claim_events_in(conn, artifact, "workflow", keys, inv["id"])
 
         try:
             claimed = self.co.dispatcher.claim_attempt(
@@ -739,6 +753,10 @@ class Walk:
         except AlreadyNotified:
             self.finish(sr, "skipped", {"deduped": True, "keys": keys})
             return S.DONE
+        except EventsBusy:
+            return S.waiting("another run is notifying the same events", self.co.after(S.CLAIM_CONTENTION_SECONDS))
+        except EventsPartial as exc:
+            return self.fail_step(sr, f"{exc.message}; the rest of this payload was not sent", {"keys": keys})
         except RunCancelled:
             return S.CANCEL
         except WorkflowPaused:
@@ -775,15 +793,14 @@ class Walk:
             raise
         except Exception as exc:
             if is_action_blocked(exc):
-                result = SendResult("rejected", error=str(exc))
-                self.record(body, sr, contract, plan, claimed, result, number, claimed_keys)
+                self.repo.withdraw_attempt(self.root_id, claimed["id"], fence=self.co.fence)
                 return S.blocked(str(exc), self.co.after(S.BLOCKED_RECHECK_SECONDS))
             logger.warning("workflow step %s: send raised", sr["step_path"], exc_info=True)
             result = SendResult(
                 "unknown" if contract.effect == "write" else "rejected",
                 error=f"{type(exc).__name__}: {exc}",
             )
-        return self.record(body, sr, contract, plan, claimed, result, number, claimed_keys)
+        return self.record(body, sr, contract, plan, claimed, result, number)
 
     def record(
         self,
@@ -794,7 +811,6 @@ class Walk:
         claimed: dict[str, Any],
         result: SendResult,
         number: int,
-        claimed_keys: list[str],
     ) -> Status | None:
         outcome = result.outcome
         error = result.error
@@ -810,12 +826,11 @@ class Walk:
                 output = {**output, "ref": result.provider_ref}
         elif outcome not in ("rejected", "unknown"):
             outcome, error = "unknown", f"the executor returned an unknown outcome {result.outcome!r}"
-        artifact = self.run["artifact_id"]
         live = self.run["mode"] == "live"
 
         def hook(conn: Any, receipt: dict[str, Any]) -> None:
-            if outcome == "rejected" and claimed_keys and live:
-                unclaim_events_in(conn, artifact, "workflow", claimed_keys)
+            if live and outcome in ("rejected", "accepted"):
+                settle_pending_in(conn, claimed["invocation_id"], outcome == "accepted")
             if outcome == "accepted":
                 self.repo_finish_in(conn, sr["id"], number, claimed, receipt, output)
 
