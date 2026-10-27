@@ -21,7 +21,7 @@ from tests.db_pg.test_workflows_pg import (  # noqa: F401
     _artifacts_env,
     _running_run,
     _save,
-    svc,  # noqa: F811
+    svc,
 )
 
 pytestmark = pytest.mark.pg_only
@@ -116,7 +116,7 @@ def _plan(payload: dict, specs: tuple[ApprovalSpec, ...]) -> EffectPlan:
 
 
 @pytest.fixture
-def running(svc):
+def running(svc):  # noqa: F811
     saved = _save(svc)
     activation = _activate(saved)
     return _running_run(activation)
