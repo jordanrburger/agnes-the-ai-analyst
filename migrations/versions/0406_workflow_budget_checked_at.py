@@ -1,7 +1,7 @@
 """workflow budget reservations: remember when an unknown agent cost was last looked at
 
-Revision ID: 0404_workflow_budget_checked_at
-Revises: 0403_agent_workflows
+Revision ID: 0406_workflow_budget_checked_at
+Revises: 0405_workflow_watcher
 Create Date: 2026-10-27
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0404_workflow_budget_checked_at"
-down_revision: str | Sequence[str] | None = "0403_agent_workflows"
+revision: str = "0406_workflow_budget_checked_at"
+down_revision: str | Sequence[str] | None = "0405_workflow_watcher"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
