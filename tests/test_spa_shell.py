@@ -803,6 +803,23 @@ def test_build_bootstrap_carries_settings_nav_flags_only_on_settings_pages() -> 
     assert "settings" not in spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
 
 
+def test_build_bootstrap_says_when_the_page_is_embedded_in_a_pane() -> None:
+    from starlette.requests import Request
+
+    chat = spa.SpaRoute(path="/chat", spa=True, title="Chat", guard="chat")
+
+    def request(query: bytes) -> Request:
+        from types import SimpleNamespace
+
+        scope = {"type": "http", "method": "GET", "path": "/chat", "query_string": query, "headers": []}
+        return Request({**scope, "route": SimpleNamespace(path="/chat")})
+
+    embedded = spa.build_bootstrap(PLAIN_USER, "tok", chat, [chat], request=request(b"agent=a1&embedded=1"))
+    assert embedded["framed"] is True
+    plain = spa.build_bootstrap(PLAIN_USER, "tok", chat, [chat], request=request(b"agent=a1"))
+    assert "framed" not in plain
+
+
 def test_build_bootstrap_carries_artifact_settings_only_on_artifact_pages(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
