@@ -25,7 +25,13 @@ export function describeApproval(value: unknown): ApprovalText | null {
     .filter((part) => part && part !== 'none')
   if (parts.length === 0) return null
   const groups = parts.map((part) => part.split(/\s+or\s+/i).map(approver))
-  const who = groups.map((group) => group.join(', or hands it to ')).join(' and ')
+  const who = groups
+    .map((group) =>
+      group.length > 1
+        ? `${group[0]} (or ${group.slice(1).join(' or ')} if it hands it on)`
+        : (group[0] as string),
+    )
+    .join(' and ')
   const escalates = groups.some((group) => group.length > 1)
   const title = escalates
     ? groups
@@ -58,18 +64,32 @@ function words(parts: string[]): string {
   return parts.map((part) => humanize(part).toLowerCase()).join(' ')
 }
 
-function loopNames(value: unknown, into: Set<string>): Set<string> {
-  if (Array.isArray(value)) value.forEach((entry) => loopNames(entry, into))
+function stepNamesIn(value: unknown, into: Set<string>): Set<string> {
+  if (Array.isArray(value)) value.forEach((entry) => stepNamesIn(entry, into))
   else if (isObj(value)) {
-    const loop = value.for
-    if (isObj(loop)) into.add(typeof loop.as === 'string' ? loop.as : 'item')
-    Object.values(value).forEach((entry) => loopNames(entry, into))
+    for (const [key, inner] of Object.entries(value)) {
+      if ((key === 'do' || key === 'default') && Array.isArray(inner))
+        inner.filter(isObj).forEach((entry) => Object.keys(entry).forEach((n) => into.add(n)))
+      else if (key === 'fork' && isObj(inner)) Object.keys(inner).forEach((n) => into.add(n))
+      stepNamesIn(inner, into)
+    }
   }
   return into
 }
 
-export function loopVariables(definition: unknown): Set<string> {
-  return loopNames(definition, new Set(['item']))
+export function stepNames(definition: unknown): Set<string> {
+  return stepNamesIn(definition, new Set())
+}
+
+export function loopScope(
+  outer: ReadonlySet<string>,
+  loop: unknown,
+  steps: ReadonlySet<string>,
+): Set<string> {
+  const inner = new Set(outer)
+  const alias = isObj(loop) && typeof loop.as === 'string' ? loop.as : 'item'
+  if (!steps.has(alias)) inner.add(alias)
+  return inner
 }
 
 function reference(root: string, rest: string, loops: ReadonlySet<string>): string {
@@ -97,9 +117,6 @@ function reference(root: string, rest: string, loops: ReadonlySet<string>): stri
   return field.length > 0 ? `${words(field)} from ${step}` : `the result of ${step}`
 }
 
-export function describeReferences(
-  text: string,
-  loops: ReadonlySet<string> = new Set(['item']),
-): string {
+export function describeReferences(text: string, loops: ReadonlySet<string> = new Set()): string {
   return text.replace(REFERENCE, (_all, root: string, rest: string) => reference(root, rest, loops))
 }

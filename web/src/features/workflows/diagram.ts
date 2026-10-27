@@ -13,7 +13,7 @@ import {
   type Obj,
 } from './present'
 import { describeCondition } from './conditions'
-import { describeApproval, describeReferences, loopVariables } from './plain'
+import { describeApproval, describeReferences, loopScope, stepNames } from './plain'
 import { stepMark } from './runs'
 import type { Definition, RunStep } from './types'
 
@@ -59,7 +59,8 @@ export function diagramModel(definition: Definition): DiagramModel {
   const edges: FlowEdgeSpec[] = []
   const info = new Map<string, DiagramInfo>()
   const taken = new Set<string>()
-  const loops = loopVariables(definition)
+  const steps = stepNames(definition)
+  let loops: ReadonlySet<string> = new Set()
 
   const unique = (base: string): string => {
     let id = `n:${base}`
@@ -184,7 +185,10 @@ export function diagramModel(definition: Definition): DiagramModel {
           { path, stepKey: name },
         )
         join(current, group)
+        const outer = loops
+        loops = loopScope(outer, loop, steps)
         walk(items(loop.do), [], group, path)
+        loops = outer
         current = [{ id: group, label: 'when done' }]
         continue
       }

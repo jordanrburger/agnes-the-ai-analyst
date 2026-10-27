@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { describeApproval, describeReferences } from './plain'
+import { describeApproval, describeReferences, loopScope } from './plain'
 
 const who = (value: unknown) => describeApproval(value)?.who
 
@@ -12,7 +12,7 @@ describe('describeApproval', () => {
 
   it('joins an either-or approval and a two-stage approval', () => {
     expect(who('agent($bindings.reviewer) or person($bindings.owner)')).toBe(
-      'Reviewer agent, or hands it to Owner',
+      'Reviewer agent (or Owner if it hands it on)',
     )
     expect(describeApproval('agent($bindings.reviewer) or person($bindings.owner)')?.title).toBe(
       'Reviewer agent approves, or hands it to Owner',
@@ -58,10 +58,13 @@ describe('describeReferences', () => {
     expect(describeReferences('$rework.max_repeats $rework.round $rework.zzz')).toBe(
       'the repeat limit the round number zzz of the rework',
     )
-    expect(describeReferences('$item.title and $row')).toBe(
+    expect(describeReferences('$item.title and $row', new Set(['item']))).toBe(
       'title of the current item and the result of Row',
     )
-    expect(describeReferences('$row.name', new Set(['row']))).toBe('name of the current row')
+    expect(describeReferences('$item.title')).toBe('title from Item')
+    const scoped = loopScope(new Set(), { as: 'item' }, new Set(['item']))
+    expect(describeReferences('$item.title', scoped)).toBe('title from Item')
+    expect(loopScope(new Set(), {}, new Set()).has('item')).toBe(true)
   })
 
   it('leaves text without references alone', () => {

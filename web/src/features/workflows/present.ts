@@ -1,4 +1,4 @@
-import { describeApproval, describeReferences, loopVariables } from './plain'
+import { describeApproval, describeReferences, loopScope, stepNames } from './plain'
 import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
 import type { Definition, WorkflowCheck, WorkflowConsent, WorkflowStateKind, Viewer } from './types'
 
@@ -123,10 +123,15 @@ export function stepKind(body: Obj): StepKind {
   return 'group'
 }
 
-function describe(definition: Definition, kind: StepKind, body: Obj): string {
+function describe(
+  definition: Definition,
+  kind: StepKind,
+  body: Obj,
+  loops: ReadonlySet<string>,
+): string {
   switch (kind) {
     case 'agent': {
-      const task = clip(describeReferences(str(body.task), loopVariables(definition)), 140)
+      const task = clip(describeReferences(str(body.task), loops), 140)
       const who = resolve(definition, body.agent)
       return task ? `Agent ${who} works on: ${task}` : `Agent ${who} works on this step`
     }
@@ -186,7 +191,8 @@ function children(body: Obj): [string, [string, Obj][]][] {
 
 export function summarizeSteps(definition: Definition): StepSummary[] {
   const out: StepSummary[] = []
-  const visit = (entries: [string, Obj][], prefix: string) => {
+  const steps = stepNames(definition)
+  const visit = (entries: [string, Obj][], prefix: string, loops: ReadonlySet<string>) => {
     for (const [name, body] of entries) {
       const kind = stepKind(body)
       const path = prefix ? `${prefix} › ${humanize(name)}` : humanize(name)
@@ -194,12 +200,13 @@ export function summarizeSteps(definition: Definition): StepSummary[] {
         const exact = [str(body.task), describeApproval(body.approval)?.exact ?? '']
           .filter(Boolean)
           .join(' | ')
-        out.push({ path, kind, text: describe(definition, kind, body), exact })
+        out.push({ path, kind, text: describe(definition, kind, body, loops), exact })
       }
-      for (const [, nested] of children(body)) visit(nested, path)
+      const inner = isObj(body.for) ? loopScope(loops, body.for, steps) : loops
+      for (const [, nested] of children(body)) visit(nested, path, inner)
     }
   }
-  visit(items(definition.do), '')
+  visit(items(definition.do), '', new Set())
   return out
 }
 
