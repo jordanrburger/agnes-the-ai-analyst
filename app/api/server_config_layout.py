@@ -2850,6 +2850,15 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 28,
     },
+    "features.improvement_five_tabs": {
+        "label": "Show Improvement in five tabs",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Conflicts becomes a view of Review, and Loop health and Impact become one Health & impact "
+        "page. Off by default: the seven tabs.",
+        "control": "toggle",
+    },
     "memory.rules_budget_tokens": {
         "label": "Memory budget per conversation",
         "area": "knowledge",
@@ -4383,6 +4392,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Keep one piece of knowledge in one proposal: combine a caveat into the open proposal on the same "
         "task, and let reviewers merge two waiting proposals of one domain.",
+        "control": "toggle",
+    },
+    "features.memory_decision_effects": {
+        "label": "Show what memory decisions do",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The approve dialog shows who an item will reach and what it retires, edited text is approved "
+        "as Approve without checks, and retired items say who retired them and why. Off by default.",
         "control": "toggle",
     },
     "corporate_memory_v2.check_daily_budget_usd": {
