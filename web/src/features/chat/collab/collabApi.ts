@@ -103,9 +103,3 @@ export const collabKeys = {
 
 export const sessionHref = (id: string, threadId?: string | null): string =>
   `/chat?channel=${encodeURIComponent(id)}${threadId ? `&channel_thread=${encodeURIComponent(threadId)}` : ''}`
-
-export const splitPeople = (text: string): string[] =>
-  text
-    .split(/[\s,;]+/)
-    .map((part) => part.trim())
-    .filter(Boolean)

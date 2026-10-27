@@ -1,16 +1,18 @@
 import { Button, Label, Textarea } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
+import type { ApiClient } from '../../../api/client'
+import type { PersonOption } from '../../../patterns/PersonPicker'
 import { DialogShell, StateView, toast } from '../../../patterns'
 import {
   EMPTY_SCOPE,
   collabKeys,
-  splitPeople,
   type CollabClient,
   type GuardRails,
   type HarnessScope,
 } from './collabApi'
 import { collabErrorText } from './collabCopy'
+import { InviteesField } from './InviteesField'
 import { GuardRailsField, ScopePicker } from './LendFields'
 
 const GuardRailsForm = ({
@@ -117,18 +119,20 @@ export const GuardRailsDialog = ({
 }
 
 export const InviteDialog = ({
+  api,
   client,
   sessionId,
   onDone,
 }: {
+  api: ApiClient
   client: CollabClient
   sessionId: string
   onDone: () => void
 }) => {
   const queryClient = useQueryClient()
-  const [people, setPeople] = useState('')
+  const [people, setPeople] = useState<PersonOption[]>([])
   const [message, setMessage] = useState('')
-  const invitees = splitPeople(people)
+  const invitees = people.map((person) => person.email)
   const invite = useMutation({
     mutationFn: () => client.invite(sessionId, invitees, message),
     meta: { errorShownInline: true },
@@ -164,15 +168,13 @@ export const InviteDialog = ({
       }
     >
       <div className="tw:flex tw:flex-col tw:gap-3">
-        <div className="tw:flex tw:flex-col tw:gap-1">
-          <Label htmlFor="collab-invite-people">Emails, separated by commas</Label>
-          <Textarea
-            id="collab-invite-people"
-            value={people}
-            onValueChange={setPeople}
-            disabled={invite.isPending}
-          />
-        </div>
+        <InviteesField
+          api={api}
+          id="collab-invite-people"
+          people={people}
+          disabled={invite.isPending}
+          onChange={setPeople}
+        />
         <div className="tw:flex tw:flex-col tw:gap-1">
           <Label htmlFor="collab-invite-message">What you ask of them (optional)</Label>
           <Textarea

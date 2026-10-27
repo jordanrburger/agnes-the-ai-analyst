@@ -75,6 +75,7 @@ export const SessionsAside = ({
               trailing={
                 unread ? (
                   <span
+                    data-unread-dot
                     aria-hidden
                     className="tw:inline-block tw:size-2 tw:rounded-full tw:bg-primary"
                   />

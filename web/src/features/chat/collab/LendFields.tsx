@@ -19,15 +19,14 @@ const Tick = ({
   onChange: (checked: boolean) => void
   children: string
 }) => (
-  <div className="tw:flex tw:items-center tw:gap-2">
-    <Checkbox
-      id={id}
-      checked={checked}
-      disabled={disabled}
-      onCheckedChange={(next) => onChange(next === true)}
-    />
-    <Label htmlFor={id}>{children}</Label>
-  </div>
+  <Checkbox
+    id={id}
+    checked={checked}
+    disabled={disabled}
+    onCheckedChange={(next) => onChange(next === true)}
+  >
+    {children}
+  </Checkbox>
 )
 
 export const ScopePicker = ({
@@ -74,7 +73,7 @@ export const ScopePicker = ({
               disabled={disabled}
               onChange={(on) => toggle(connection.id, on)}
             >
-              {`${connection.name} (${connection.tools} tools that read)`}
+              {`${connection.name} (${connection.tools} tools, reads only)`}
             </Tick>
           ))}
           <Tick

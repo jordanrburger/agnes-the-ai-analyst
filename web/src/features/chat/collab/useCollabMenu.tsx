@@ -3,25 +3,34 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useMemo, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
-import { DialogShell, ListRow, StateView, type OverflowMenuItem } from '../../../patterns'
+import {
+  DialogShell,
+  GroupHeading,
+  ListRow,
+  StateView,
+  type OverflowMenuItem,
+} from '../../../patterns'
 import {
   EMPTY_SCOPE,
   collabApi,
   collabKeys,
   sessionHref,
-  splitPeople,
   type CollabClient,
   type HarnessScope,
 } from './collabApi'
 import { CONSENT_LABEL, collabErrorText } from './collabCopy'
+import type { PersonOption } from '../../../patterns/PersonPicker'
+import { InviteesField } from './InviteesField'
 import { ConsentTick, GuardRailsField, ScopePicker } from './LendFields'
 
 const PromoteDialog = ({
+  api,
   client,
   chatId,
   title: initialTitle,
   onDone,
 }: {
+  api: ApiClient
   client: CollabClient
   chatId: string
   title: string
@@ -31,7 +40,7 @@ const PromoteDialog = ({
   const queryClient = useQueryClient()
   const [title, setTitle] = useState(initialTitle)
   const [goal, setGoal] = useState('')
-  const [people, setPeople] = useState('')
+  const [people, setPeople] = useState<PersonOption[]>([])
   const [message, setMessage] = useState('')
   const [rails, setRails] = useState('')
   const [scope, setScope] = useState<HarnessScope>(EMPTY_SCOPE)
@@ -42,7 +51,7 @@ const PromoteDialog = ({
         conversationId: chatId,
         title,
         goal,
-        invitees: splitPeople(people),
+        invitees: people.map((person) => person.email),
         message,
         guardRails: rails,
         scope,
@@ -110,17 +119,13 @@ const PromoteDialog = ({
             disabled={busy}
           />
         </div>
-        <div className="tw:flex tw:flex-col tw:gap-1">
-          <Label htmlFor="collab-promote-people">
-            People to invite, emails separated by commas
-          </Label>
-          <Textarea
-            id="collab-promote-people"
-            value={people}
-            onValueChange={setPeople}
-            disabled={busy}
-          />
-        </div>
+        <InviteesField
+          api={api}
+          id="collab-promote-people"
+          people={people}
+          disabled={busy}
+          onChange={setPeople}
+        />
         <div className="tw:flex tw:flex-col tw:gap-1">
           <Label htmlFor="collab-promote-message">What you ask of them (optional)</Label>
           <Textarea
@@ -171,37 +176,54 @@ const SessionsDialog = ({ client, onDone }: { client: CollabClient; onDone: () =
       )
     }
     return (
-      <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0">
-        {invitations.map((invitation) => (
-          <li key={invitation.id}>
-            <ListRow
-              href={sessionHref(invitation.session_id)}
-              title={invitation.title}
-              sub={`${invitation.invited_by?.name || 'Someone'} invited you`}
-              onClick={onDone}
-            />
-          </li>
-        ))}
-        {sessions.map((session) => (
-          <li key={session.id}>
-            <ListRow
-              href={sessionHref(session.id, session.my_member_session_thread_id)}
-              title={session.title}
-              sub={`${session.member_count} people${session.archived ? ' · archived' : ''}`}
-              muted={session.archived}
-              trailing={
-                session.unread > 0 ? (
-                  <span
-                    aria-label={`${session.unread} unread`}
-                    className="tw:inline-block tw:size-2 tw:rounded-full tw:bg-primary"
+      <div className="tw:flex tw:flex-col tw:gap-2">
+        {invitations.length > 0 && (
+          <>
+            <GroupHeading label="Invitations waiting for you" count={invitations.length} />
+            <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0">
+              {invitations.map((invitation) => (
+                <li key={invitation.id}>
+                  <ListRow
+                    href={sessionHref(invitation.session_id)}
+                    title={invitation.title}
+                    sub={`${invitation.invited_by?.name || 'Someone'} invited you`}
+                    strong
+                    onClick={onDone}
                   />
-                ) : undefined
-              }
-              onClick={onDone}
-            />
-          </li>
-        ))}
-      </ul>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {sessions.length > 0 && (
+          <>
+            <GroupHeading label="Your sessions" count={sessions.length} />
+            <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0">
+              {sessions.map((session) => (
+                <li key={session.id}>
+                  <ListRow
+                    href={sessionHref(session.id, session.my_member_session_thread_id)}
+                    title={session.title}
+                    sub={`${session.member_count} people${session.archived ? ', archived' : ''}`}
+                    muted={session.archived}
+                    aria-label={`${session.title}${session.unread > 0 ? ', unread messages' : ''}`}
+                    trailing={
+                      session.unread > 0 ? (
+                        <span
+                          data-unread-dot
+                          aria-hidden
+                          className="tw:inline-block tw:size-2 tw:rounded-full tw:bg-primary"
+                        />
+                      ) : undefined
+                    }
+                    onClick={onDone}
+                  />
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
     )
   }
   return (
@@ -244,7 +266,13 @@ export const useCollabMenu = ({
   ]
   const dialogs =
     open === 'promote' && chatId ? (
-      <PromoteDialog client={client} chatId={chatId} title={title} onDone={() => setOpen(null)} />
+      <PromoteDialog
+        api={api}
+        client={client}
+        chatId={chatId}
+        title={title}
+        onDone={() => setOpen(null)}
+      />
     ) : open === 'list' ? (
       <SessionsDialog client={client} onDone={() => setOpen(null)} />
     ) : null

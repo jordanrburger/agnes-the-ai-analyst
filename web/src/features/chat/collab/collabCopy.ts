@@ -34,16 +34,10 @@ export const CONSENT_LABEL =
   'I lend what I picked to this session. Every use runs as me and is checked against my guard rails first, and everyone in the session can read what it finds.'
 
 export const SCOPE_HELP =
-  'Pick what the session may use. Connections lend only their tools that read. Nothing you leave unticked is lent.'
+  'Pick what the session may use. Connections lend only what can read. Nothing you leave unticked is lent.'
 
 export const MAIN_SESSION_NOTE =
   'Only agents write in the main session. Work in your own session: when you agree with your agent, it carries your view here.'
 
 export const otherSessionNote = (name: string): string =>
   `This is ${name}'s session. Everyone can read it, and only ${name} writes in it.`
-
-export const DECISION_WORDS: Record<string, string> = {
-  allow: 'Allowed',
-  refuse: 'Refused',
-  ask: 'Asked you',
-}

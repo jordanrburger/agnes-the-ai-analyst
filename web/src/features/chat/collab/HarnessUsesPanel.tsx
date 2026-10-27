@@ -1,27 +1,19 @@
 import { useQuery } from '@tanstack/react-query'
-import { ListRow, SidePanel, StateView, Timestamp } from '../../../patterns'
+import { ActivityList, SidePanel, StateView, type FeedStatus } from '../../../patterns'
 import { collabKeys, type CollabClient, type HarnessUse } from './collabApi'
-import { DECISION_WORDS, collabErrorText } from './collabCopy'
+import { collabErrorText } from './collabCopy'
 
-const outcomeOf = (use: HarnessUse): string => {
-  if (use.decision && DECISION_WORDS[use.decision]) return DECISION_WORDS[use.decision]
-  if (use.status === 'blocked') return 'Refused'
-  if (use.status === 'error') return 'Did not run'
-  return 'Allowed'
+const statusOf = (use: HarnessUse): FeedStatus => {
+  if (use.status === 'error') return { tone: 'failed' }
+  if (use.decision === 'ask' || use.status === 'pending') return { tone: 'needs-you' }
+  if (use.decision === 'refuse' || use.status === 'blocked') {
+    return { tone: 'stopped', label: 'Declined' }
+  }
+  return { tone: 'ready', label: 'Allowed' }
 }
 
-const UseRow = ({ use }: { use: HarnessUse }) => (
-  <li>
-    <ListRow
-      interactive={false}
-      title={use.request}
-      clamp={2}
-      sub={`${outcomeOf(use)}${use.asker?.name ? ` · asked by ${use.asker.name}` : ''}${use.reason ? ` · ${use.reason}` : ''}`}
-      meta={<Timestamp value={use.created_at} />}
-      tone={outcomeOf(use) === 'Refused' ? 'danger' : undefined}
-    />
-  </li>
-)
+const subOf = (use: HarnessUse): string =>
+  [use.asker?.name ? `Asked by ${use.asker.name}` : null, use.reason].filter(Boolean).join('. ')
 
 export const HarnessUsesPanel = ({
   client,
@@ -46,23 +38,30 @@ export const HarnessUsesPanel = ({
       open={open}
       onOpenChange={onOpenChange}
       title="Uses of what you lend"
-      subtitle="Every time this session used your connections, data or skills, newest first, with the guard-rail decision."
+      subtitle="Every time this session used your connections, data or skills, with the decision your guard rails gave."
     >
-      {uses.isPending ? (
-        <StateView state="loading" message="Loading the uses" />
-      ) : uses.isError ? (
+      {uses.isError ? (
         <StateView
           state="failed"
           message={collabErrorText(uses.error, 'The uses could not be loaded. Try again.')}
         />
-      ) : uses.data.length === 0 ? (
-        <StateView state="empty" message="Nobody has used what you lend in this session yet." />
       ) : (
-        <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0">
-          {uses.data.map((use) => (
-            <UseRow key={use.id} use={use} />
-          ))}
-        </ul>
+        <ActivityList
+          label="Uses of what you lend"
+          layout="feed"
+          items={uses.data ?? []}
+          loading={uses.isPending}
+          loadingMessage="Loading the uses"
+          emptyMessage="Nobody has used what you lend in this session yet."
+          id={(use) => use.id}
+          moment={(use) => use.created_at}
+          status={statusOf}
+          title={(use) => use.request}
+          sub={subOf}
+          foldKey={(use) => `${use.tool}:${use.decision ?? use.status}`}
+          clamp={2}
+          onActivate={() => undefined}
+        />
       )}
     </SidePanel>
   )

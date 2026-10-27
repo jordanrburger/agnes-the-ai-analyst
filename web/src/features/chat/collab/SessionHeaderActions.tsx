@@ -1,6 +1,7 @@
 import { Button } from '@keboola/design'
 import { useMemo, useState } from 'react'
 import type { ApiClient } from '../../../api/client'
+import { OverflowMenu, type OverflowMenuItem } from '../../../patterns'
 import type { Channel } from '../../channels/api'
 import { isManager } from '../channel/channelCopy'
 import { collabApi } from './collabApi'
@@ -14,26 +15,30 @@ export const SessionHeaderActions = ({ api, channel }: { api: ApiClient; channel
   const [open, setOpen] = useState<Open>(null)
   const [usesOpen, setUsesOpen] = useState(false)
   const archived = channel.status === 'archived'
+  const menu: OverflowMenuItem[] = [
+    { label: 'Uses of what you lend', onSelect: () => setUsesOpen(true) },
+    ...(!archived && isManager(channel)
+      ? [{ label: 'Invite people', onSelect: () => setOpen('invite') }]
+      : []),
+  ]
   return (
-    <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-      <Button variant="secondary" size="small" onClick={() => setUsesOpen(true)}>
-        Uses of what you lend
-      </Button>
+    <div className="tw:flex tw:items-center tw:gap-2">
       {!archived && (
         <Button variant="secondary" size="small" onClick={() => setOpen('rails')}>
           Your guard rails
         </Button>
       )}
-      {!archived && isManager(channel) && (
-        <Button variant="secondary" size="small" onClick={() => setOpen('invite')}>
-          Invite people
-        </Button>
-      )}
+      <OverflowMenu label="More session actions" items={menu} />
       {open === 'rails' && (
         <GuardRailsDialog client={client} sessionId={channel.id} onDone={() => setOpen(null)} />
       )}
       {open === 'invite' && (
-        <InviteDialog client={client} sessionId={channel.id} onDone={() => setOpen(null)} />
+        <InviteDialog
+          api={api}
+          client={client}
+          sessionId={channel.id}
+          onDone={() => setOpen(null)}
+        />
       )}
       <HarnessUsesPanel
         client={client}
