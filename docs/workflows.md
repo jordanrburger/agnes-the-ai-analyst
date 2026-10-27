@@ -355,7 +355,7 @@ Decisions worth knowing:
 
 ## Not built yet
 
-The agent executor and the Runs and Approvals tabs of the web pages. They land one release at a time behind the
+The agent executor and the history of decided approvals on the Approvals tab. The Runs tab lists runs and opens one with its steps, attempts, receipts and paths report; it starts test runs and cancels open runs. They land one release at a time behind the
 same switch.
 
 ## Authority: readiness, activation, consents, deputies, handover
