@@ -64,6 +64,10 @@ The last owner of a session cannot leave it.
 
 The owner, and a manager, can remove a person from the session: open their row in the **People** panel and choose **Remove from session**. Only an owner can remove another owner. As when someone leaves, their harness stops at once, an answer the agent is writing for them ends, and what they already said stays. The main session notes that they were removed.
 
+## Archiving a session
+
+When the work is done, the owner or a manager can archive the session: open it on [Sessions](/agents), choose **⋯** and then **Archive session**. A running answer ends, and nobody can write in the session or use anyone's harness through it again. The session leaves the Sessions list for everyone in it; its members can still read it from the command line (`agnes collab list` marks it archived). You cannot undo archiving.
+
 ## What you agree to
 
 When you promote a conversation or accept an invitation, you confirm this:
@@ -84,6 +88,7 @@ agnes collab decline <session id> <invitation id>
 agnes collab cancel-invitation <session id> <invitation id>
 agnes collab guard-rails <session id>                # print yours
 agnes collab guard-rails <session id> --file rails.md   # replace them
+agnes collab archive <session id>                    # owners and managers; asks first, --yes skips
 ```
 
 Read and write in the main session or a member session with `agnes channel messages <thread id>` and `agnes channel post <thread id> "<text>"`. Leave with `agnes channel member remove <session id> <your user id>`. Every command takes `--json`.

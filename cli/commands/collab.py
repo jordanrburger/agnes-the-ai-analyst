@@ -8,7 +8,7 @@ import typer
 from cli.api_paths import encode_segment
 from cli.commands.channel import _show
 from cli.commands.chat import _mutate, _typed_error
-from cli.v2_client import api_delete, api_get_json, api_post_json, api_put_json
+from cli.v2_client import api_delete, api_get_json, api_patch_json, api_post_json, api_put_json
 
 collab_app = typer.Typer(
     help=(
@@ -377,6 +377,26 @@ def collab_cancel_invitation(
         as_json,
         lambda: api_delete(_invitation_path(session_id, invitation_id)),
         lambda _body: f"Cancelled invitation {invitation_id}.",
+    )
+
+
+@collab_app.command("archive", rich_help_panel=_SECTION_SESSIONS)
+def collab_archive(
+    session_id: str = typer.Argument(..., help="Session id from agnes collab list"),
+    yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Archive a Collaborative Session (owners and managers).
+
+    A running answer ends and nobody can write in the session or use anyone's harness through it again. It leaves the
+    Sessions page; members can still read it here. Archiving cannot be undone.
+    """
+    if not yes and not typer.confirm(f"Archive Collaborative Session {session_id}? This cannot be undone."):
+        raise typer.Exit(1)
+    _mutate(
+        as_json,
+        lambda: api_patch_json(f"/api/v1/chat-channels/{encode_segment(session_id)}", {"archived": True}),
+        lambda body: f'Archived "{body.get("name") or session_id}".',
     )
 
 
