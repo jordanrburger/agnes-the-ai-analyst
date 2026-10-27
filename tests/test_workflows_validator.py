@@ -358,6 +358,19 @@ def test_a_bare_manual_trigger_is_accepted_and_normalized():
     assert result.normalized["trigger"] == {"manual": True}
 
 
+def test_the_published_schema_admits_the_bare_manual_trigger():
+    from jsonschema import Draft202012Validator
+
+    from src.workflows.dsl import workflow_json_schema
+
+    validator = Draft202012Validator(workflow_json_schema())
+    raw = _base()
+    raw["trigger"] = "manual"
+    assert list(validator.iter_errors(raw)) == []
+    raw["trigger"] = "weekly"
+    assert list(validator.iter_errors(raw)) != []
+
+
 def test_a_connection_binding_a_call_step_needs_is_not_reported_unused():
     raw = _base()
     raw["bindings"]["linear"] = {"connection": "x"}

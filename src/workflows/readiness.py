@@ -304,7 +304,20 @@ def _budget_check(run: _Run, definition: dict[str, Any]) -> None:
 def _borrowed_connections(definition: dict[str, Any]) -> set[str]:
     from src.workflows.consents import required_consents
 
-    return {req.connection for req in required_consents(definition)}
+    out: set[str] = set()
+    for req in required_consents(definition):
+        out.add(req.connection)
+        source = rights.find_connection(req.connection_ref or req.connection)
+        if source is not None:
+            out.add(str(source["id"]))
+    return out
+
+
+def _is_borrowed(ref: str, borrowed: set[str]) -> bool:
+    if rights.norm_connection(ref) in borrowed:
+        return True
+    source = rights.find_connection(ref)
+    return source is not None and str(source["id"]) in borrowed
 
 
 def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed: set[str]) -> None:
@@ -324,7 +337,7 @@ def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed:
                 run.ok("binding_artifact", "the owner can change the artifact", path=path)
             else:
                 run.red("binding_artifact", result.message, path=path)
-        elif kind == "connection" and rights.norm_connection(value) in borrowed:
+        elif kind == "connection" and _is_borrowed(value, borrowed):
             run.ok("binding_connection", f"connection {value} is lent by a consenter", path=path)
         elif kind == "connection":
             result = rights.connection_rights(owner, value)
@@ -441,12 +454,10 @@ def _sandbox_checks(run: _Run, definition: dict[str, Any]) -> None:
 
 
 def _connection_checks(run: _Run, definition: dict[str, Any], owner: str) -> dict[tuple[str, str], dict[str, Any]]:
-    from src.workflows.consents import required_consents
-
-    borrowed = {req.connection.lower() for req in required_consents(definition)}
+    borrowed = _borrowed_connections(definition)
     sources: dict[tuple[str, str], dict[str, Any]] = {}
     for key, ref in sorted(view.owner_connections(definition).items()):
-        if rights.norm_connection(key) in borrowed:
+        if _is_borrowed(ref, borrowed) or rights.norm_connection(key) in borrowed:
             run.ok("connection_borrowed", f"connection {key} is lent by a consenter", subject=key)
             continue
         result = rights.connection_rights(owner, ref)

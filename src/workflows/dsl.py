@@ -194,14 +194,19 @@ def workflow_json_schema() -> dict[str, Any]:
             "goal": _string(500),
             "description": _string(2000),
             "trigger": {
-                "type": "object",
-                "minProperties": 1,
-                "maxProperties": 1,
-                "propertyNames": {"enum": ["manual", "schedule"]},
-                "properties": {
-                    "manual": {"type": ["boolean", "object"]},
-                    "schedule": _string(100),
-                },
+                "oneOf": [
+                    {"const": "manual"},
+                    {
+                        "type": "object",
+                        "minProperties": 1,
+                        "maxProperties": 1,
+                        "propertyNames": {"enum": ["manual", "schedule"]},
+                        "properties": {
+                            "manual": {"type": ["boolean", "object"]},
+                            "schedule": _string(100),
+                        },
+                    },
+                ]
             },
             "bindings": {
                 "type": "object",
