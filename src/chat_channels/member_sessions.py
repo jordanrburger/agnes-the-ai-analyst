@@ -28,6 +28,8 @@ REQUEST_DONE = "done"
 NOTIFICATION_KIND = "collaborative_session_message"
 NO_TURN_REPLY = "reply"
 MAIN_SESSION_LABEL = "The main session"
+EVENTS_LIMIT = 50
+EVENTS_WAIT_MAX_SECONDS = 90
 
 
 def _channels() -> Any:
@@ -235,6 +237,43 @@ def render(changes: dict, *, max_chars: int = RENDER_MAX_CHARS) -> str:
             parts.append(f"{s['title']}: {s['dropped']} new message(s) not shown")
     text = "\n\n".join(parts)
     return UNTRUSTED_NOTICE + "\n" + fence_untrusted(text)
+
+
+def _own_answer(message: dict) -> bool:
+    return message["author_kind"] == "agent" and not message.get("from_thread_id")
+
+
+def turn_cursor(thread: dict, turn_id: str | None) -> int:
+    repo = _channels()
+    turn = repo.get_turn(turn_id) if turn_id else None
+    message = repo.get_message(turn["message_id"]) if turn and turn.get("message_id") else None
+    if message is not None and message.get("thread_id") == thread["id"]:
+        return int(message["seq"])
+    return int(thread.get("seat_fed_seq") or 0)
+
+
+def events_since(channel: dict, thread: dict, after_seq: int, *, limit: int = EVENTS_LIMIT) -> dict:
+    rows = _channels().list_messages(thread["id"], after_seq=after_seq, limit=limit)
+    arrived = [m for m in rows if _shown(m) and not _own_answer(m)]
+    _main, members = session_threads(channel)
+    names = _names(set(members) | _author_ids(arrived))
+    labels = _labels(channel, members, names)
+    return {
+        "thread_id": thread["id"],
+        "after_seq": after_seq,
+        "last_seq": int(rows[-1]["seq"]) if rows else after_seq,
+        "more": len(rows) >= limit,
+        "messages": [message_view(m, names, labels) for m in arrived],
+    }
+
+
+def render_events(events: dict) -> str:
+    if not events["messages"]:
+        return f"Nothing new in this session after message {events['after_seq']}."
+    lines = "\n".join(_line(m) for m in events["messages"])
+    more = " More may follow: wait again." if events.get("more") else ""
+    text = f"New in this session after message {events['after_seq']}:\n{lines}"
+    return UNTRUSTED_NOTICE + "\n" + fence_untrusted(text) + more
 
 
 def member_session_read(channel: dict, target_user_id: str, limit: int = READ_LIMIT_DEFAULT) -> dict:

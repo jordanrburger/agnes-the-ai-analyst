@@ -17,6 +17,8 @@ FILE_LIST_LIMIT_MAX = 200
 PREVIEW_CHARS_MAX = 20_000
 SESSION_TEXT_MAX_CHARS = 100_000
 SESSION_READ_LIMIT_MAX = 200
+EVENTS_WAIT_DEFAULT_SECONDS = 60
+EVENTS_WAIT_MAX_SECONDS = 90
 COLLAB_SEAT = "/api/v1/channel-seat/collab"
 
 
@@ -357,6 +359,13 @@ def _build_session_requests(arguments: dict[str, Any]) -> ChannelRequest:
     return ChannelRequest("GET", f"{COLLAB_SEAT}/requests")
 
 
+def _build_session_events_wait(arguments: dict[str, Any]) -> ChannelRequest:
+    _reject_unknown(arguments, {"after_seq", "wait"})
+    after_seq = _offset(arguments, "after_seq")
+    wait = _integer(arguments, "wait", default=EVENTS_WAIT_DEFAULT_SECONDS, maximum=EVENTS_WAIT_MAX_SECONDS)
+    return ChannelRequest("GET", _paged(f"{COLLAB_SEAT}/events", {"after_seq": after_seq, "wait": wait}))
+
+
 def _build_member_session_read(arguments: dict[str, Any]) -> ChannelRequest:
     _reject_unknown(arguments, {"user_id", "limit"})
     path = f"{COLLAB_SEAT}/member-sessions/{_segment(arguments, 'user_id')}"
@@ -405,6 +414,21 @@ COLLABORATIVE_TOOLS: tuple[ChannelTool, ...] = (
         "every open request).",
         _schema({}),
         _build_session_requests,
+    ),
+    ChannelTool(
+        "session_events_wait",
+        "Wait for the next message in this session (from a member, another session or the main session) and "
+        "return what arrived, or nothing after `wait` seconds (default 60, at most 90). Use it after you addressed "
+        "a request to a member, sent a message to another session or a lent harness answered `ask`, instead of "
+        "finishing the turn. `after_seq` is the last message number you have seen (default: the message that "
+        "started this turn); pass the returned `last_seq` next time.",
+        _schema(
+            {
+                "after_seq": {"type": "integer", "minimum": 0},
+                "wait": {"type": "integer", "minimum": 1, "maximum": EVENTS_WAIT_MAX_SECONDS},
+            }
+        ),
+        _build_session_events_wait,
     ),
     ChannelTool(
         "member_session_read",

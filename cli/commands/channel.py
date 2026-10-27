@@ -844,6 +844,34 @@ def collab_requests(as_json: bool = typer.Option(False, "--json")) -> None:
     _show(as_json, lambda: api_get_json(f"{_COLLAB_SEAT}/requests"), render)
 
 
+@collab_app.command("wait")
+def collab_wait(
+    after_seq: int | None = typer.Option(
+        None,
+        "--after-seq",
+        min=0,
+        help="The last message number you have seen; default: the message that started this turn",
+    ),
+    timeout: int = typer.Option(60, "--timeout", min=0, max=90, help="Seconds to wait for the first new message"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """In a turn: wait for the next message in this session, then print what arrived.
+
+    Returns as soon as a member, another session or the main session writes here, or after --timeout seconds
+    with nothing. Use it after you addressed a request to a member, sent a message to another session or a lent
+    harness answered `ask`, instead of finishing the turn. Pass the printed cursor as --after-seq next time."""
+    params: dict[str, Any] = {"wait": timeout}
+    if after_seq is not None:
+        params["after_seq"] = after_seq
+
+    def render(body: dict) -> None:
+        typer.echo(body.get("text") or "")
+        typer.echo(f"cursor: {body.get('last_seq')}  waited: {int(body.get('waited_ms') or 0) // 1000} s")
+        typer.echo("source: server")
+
+    _show(as_json, lambda: api_get_json(f"{_COLLAB_SEAT}/events", timeout=timeout + 15, **params), render)
+
+
 @collab_app.command("read-session")
 def collab_read_session(
     user_id: str = typer.Argument(..., help="The member whose session to read"),

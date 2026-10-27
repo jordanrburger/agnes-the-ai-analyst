@@ -165,6 +165,12 @@ regardless of the persona above.
 """
 
 SINCE_MAX_CHARS = 15_000
+WAIT_GUIDANCE = (
+    "When you address a request to a member, send a message to another session, or a lent harness answers "
+    "`ask`, do not finish: wait for the answer with session_events_wait (`agnes channel collab wait`), which "
+    "returns as soon as a message arrives in this session, and go on with it. Wait at most three times in one "
+    "turn; after that finish and say what you are still waiting for."
+)
 
 _RUNNING: dict[str, asyncio.Task] = {}
 
@@ -519,6 +525,7 @@ def _build_prompt(turn: dict) -> tuple[str, int]:
         else:
             parts.append("This is the main session of the Collaborative Session.")
             parts.append(_open_requests_block(channel))
+        parts.append(WAIT_GUIDANCE)
     sender = (
         _cross_session_label(trigger, labels, names, with_member=False)
         if collaborative and trigger is not None and trigger["author_kind"] == "agent" and trigger.get("from_thread_id")

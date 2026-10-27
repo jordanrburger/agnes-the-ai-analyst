@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import time
 from datetime import datetime
 from typing import Any, Literal
 
@@ -96,6 +98,18 @@ class MemberSessionOut(BaseModel):
     messages: list[SessionMessageOut]
 
 
+class SeatEventsOut(BaseModel):
+    source: Literal["server"] = "server"
+    thread_id: str
+    after_seq: int
+    last_seq: int
+    more: bool
+    waited_ms: int
+    timed_out: bool
+    messages: list[SessionMessageOut]
+    text: str
+
+
 class TurnRefOut(BaseModel):
     id: str
     status: str
@@ -173,6 +187,37 @@ def seat_member_requests(seat: tuple[Any, dict, dict] = Depends(_collab_seat)) -
     _principal, channel, thread = seat
     member = thread.get("member_session_user_id")
     return {"source": "server", "data": ms.list_requests(channel, user_id=str(member) if member else None)}
+
+
+@router.get("/channel-seat/collab/events", response_model=SeatEventsOut)
+async def seat_events_wait(
+    after_seq: int | None = Query(default=None, ge=0),
+    wait: int = Query(default=0, ge=0, le=ms.EVENTS_WAIT_MAX_SECONDS),
+    seat: tuple[Any, dict, dict] = Depends(_collab_seat),
+) -> dict:
+    """For the session's agent inside a turn (a seat token): the messages that arrived in this session's thread after `after_seq`, written by someone other than this agent (a member, another session's agent, the main session, a system note shown to members), oldest first and at most 50. Waits up to `wait` seconds (0 to 90) for the first one and answers as soon as one arrives; `timed_out` says nothing came. Without `after_seq` the cursor is the message that started this turn, so a bare call asks what arrived since the turn began. `last_seq` is the cursor to pass next time; `more` says the thread holds further messages past it. `text` is the same as prose, fenced as untrusted content. `409 channel_not_collaborative`."""
+    principal, channel, thread = seat
+    cursor = after_seq if after_seq is not None else await asyncio.to_thread(ms.turn_cursor, thread, principal.turn_id)
+    asked = cursor
+    started = time.monotonic()
+    deadline = started + wait
+    while True:
+        events = await asyncio.to_thread(ms.events_since, channel, thread, cursor)
+        if events["messages"]:
+            break
+        cursor = events["last_seq"]
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        await asyncio.sleep(min(1.0, remaining))
+    events["after_seq"] = asked
+    return {
+        "source": "server",
+        **events,
+        "waited_ms": int((time.monotonic() - started) * 1000),
+        "timed_out": not events["messages"],
+        "text": ms.render_events(events),
+    }
 
 
 @router.get("/channel-seat/collab/member-sessions/{user_id}", response_model=MemberSessionOut)
