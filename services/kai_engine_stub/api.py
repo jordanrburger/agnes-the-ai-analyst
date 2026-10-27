@@ -349,6 +349,13 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("\n\n400 rows, capped in the preview."),
         {"type": "finish"},
     ],
+    "onenumber": [
+        _text("Counting the sessions.\n\n"),
+        _tool_call("call_n", "Bash", {"command": 'agnes query "SELECT count(*) AS sessions FROM chat_sessions"'}),
+        _tool_output("call_n", {"columns": ["sessions"], "rows": [[42]]}),
+        _text("\n\nThere are 42 sessions."),
+        {"type": "finish"},
+    ],
     "notconnected": [
         _text("Let me look in Linear.\n\n"),
         _tool_call("call_nc", "linear_search_issues", {"query": "hackathon"}),
@@ -826,7 +833,7 @@ SCENARIOS: dict[str, list[dict]] = {
         _tool_output("call_d", _mcp_envelope({"authenticated": True, "health": {"status": "ok"}})),
         _text(
             "\n\nTry `interleaved`, `wall`, `table`, `fail`, `approval`, `askuser`, `error`, `markdown`, "
-            "`tabular`, `nextactions`, `builder`, `propose`, `preview`, `deliverable`, `longanswer`, `manysteps`, "
+            "`tabular`, `onenumber`, `nextactions`, `builder`, `propose`, `preview`, `deliverable`, `longanswer`, `manysteps`, "
             "`remember`, `remember-replace` or `remember-observed`."
         ),
         {"type": "finish"},
