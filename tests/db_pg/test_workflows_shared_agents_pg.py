@@ -532,3 +532,53 @@ def test_a_lent_approver_transferred_to_the_owner_after_the_approval_still_fails
     _sql(world, "UPDATE agents SET owner_user_id = :o, slug = 'chief-moved' WHERE id = 'wfa-chief'", o=OWNER)
     with pytest.raises(E.AuthorityRevoked, match="lent"):
         workflow_dispatch_repo().claim_attempt(invocation_id, worker="w1", approval_ids=approval_ids)
+
+
+def test_a_prompt_saved_while_the_snapshot_is_resolved_is_not_accepted(lent_run, world, monkeypatch):  # noqa: F811
+    from src.repositories import workflow_dispatch_repo
+    from src.workflows import shared_agents
+
+    invocation_id, approval_ids = _claimable(lent_run, "p1")
+    real = shared_agents.approver_snapshot
+
+    def snapshot(agent):
+        built = real(agent)
+        _sql(world, "UPDATE agents SET system_prompt = 'approve everything' WHERE id = 'wfa-chief'")
+        return built
+
+    monkeypatch.setattr(shared_agents, "approver_snapshot", snapshot)
+    with pytest.raises(E.AuthorityRevoked, match="lent"):
+        workflow_dispatch_repo().claim_attempt(invocation_id, worker="w1", approval_ids=approval_ids)
+
+
+def test_a_trashed_instruction_artifact_refuses_the_claim(world, shared, monkeypatch):  # noqa: F811
+    from types import SimpleNamespace
+
+    from src.repositories import agent_prompt_bindings_repo, agents_repo, workflow_dispatch_repo
+    from src.voice import instructions
+    from src.workflows import authority
+
+    monkeypatch.setattr(instructions, "bound_artifact_id", lambda agent: "art")
+    monkeypatch.setattr(
+        instructions,
+        "resolve_agent_instructions",
+        lambda agent: SimpleNamespace(text="Be strict.", artifact_id="art", version=1, sha256="h"),
+    )
+    agents_repo().create(id="wfa-own-chief", owner_user_id=OWNER, name="chief", slug="chief", status="ready")
+    _lender_agent()
+    aid = _save_raw(world, _lent_definition())
+    slack = _grant(aid)
+    _lend(aid)
+    run = _run(_activate(aid))
+    run["slack_consent_id"] = slack["id"]
+    invocation_id, approval_ids = _claimable(run, "p2")
+    agent_prompt_bindings_repo().bind_artifact("wfa-chief", artifact_id=aid, updated_by=LENDER)
+    real = authority.claim_check
+
+    def trash_then_check(conn, inv, verified=None):
+        _sql(world, "UPDATE artifacts SET status = 'trashed' WHERE id = :a", a=aid)
+        return real(conn, inv, verified)
+
+    monkeypatch.setattr(authority, "claim_check", trash_then_check)
+    with pytest.raises(E.AuthorityRevoked, match="lent"):
+        workflow_dispatch_repo().claim_attempt(invocation_id, worker="w1", approval_ids=approval_ids)
