@@ -41,12 +41,22 @@ class Probe(Scripted):
         return StepWaiting("agent_run")
 
 
+def _tick_until_claimed(root, probe):
+    clock = base.Clock()
+    for _ in range(8):
+        result = _tick(root, probe, clock=clock)
+        assert not result.done
+        if probe.claim is not None:
+            return
+        clock.advance_to(result.wake)
+    raise AssertionError("the agent step never started")
+
+
 def _started(svc):
     _, activation = _save(svc, BASIC)
     root = _root(activation)
     probe = Probe(outputs={"read": {"comments": [{"id": "c1", "text": "hello"}]}})
-    assert not _tick(root, probe).done
-    assert probe.claim is not None
+    _tick_until_claimed(root, probe)
     return activation, root, probe.claim
 
 
@@ -144,7 +154,7 @@ do:
     _, activation = _save(svc, parent_text)
     root = _root(activation)
     probe = Probe()
-    assert not _tick(root, probe).done
+    _tick_until_claimed(root, probe)
     claim = probe.claim
     assert claim is not None and claim.run_id != claim.root_run_id
     assert agent_claims.live_refusal(claim) is None
@@ -198,6 +208,7 @@ def test_an_agent_step_run_through_the_job_entry_point_sees_engine_shaped_bindin
         return StepBlocked("captured")
 
     monkeypatch.setattr(agent_steps, "_switch_on", lambda: True)
+    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: True)
     monkeypatch.setattr(agent_steps.AgentStepExecutor, "run", capture)
     monkeypatch.setattr(
         agent_steps.AgentStepExecutor,
@@ -265,7 +276,7 @@ do:
     _, activation = _save(svc, parent_text)
     root = _root(activation)
     probe = Probe()
-    assert not _tick(root, probe).done
+    _tick_until_claimed(root, probe)
     claim = probe.claim
     assert claim is not None and claim.run_id != claim.root_run_id
     with pg_engine.begin() as conn:
