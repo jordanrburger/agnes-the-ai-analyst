@@ -8,6 +8,7 @@ from sqlalchemy.engine import Engine
 from src.workflows.errors import WorkflowError
 
 CURSOR_KINDS = ("text", "number", "timestamp")
+EVENT_LOCK_CLASS = 0x5746454B
 RESERVED_SOURCE_PREFIX = "agnes:"
 ARTIFACT_WRITE_SOURCE = "agnes:artifact.update"
 
@@ -65,9 +66,17 @@ class WorkflowEventsPgRepository:
             return "unchanged"
         return "new" if first else "revised"
 
+    @staticmethod
+    def _lock_event(conn: Any, artifact_id: str, source: str, key: str) -> None:
+        conn.execute(
+            sa.text("SELECT pg_advisory_xact_lock(:class_id, hashtext(CAST(:key AS TEXT)))"),
+            {"class_id": EVENT_LOCK_CLASS, "key": f"{artifact_id}|{source}|{key}"},
+        )
+
     def record_artifact_write_in(
         self, conn: Any, *, workflow_artifact_id: str, invocation_id: str, version_number: int, run_id: str | None
     ) -> None:
+        self._lock_event(conn, workflow_artifact_id, ARTIFACT_WRITE_SOURCE, invocation_id)
         conn.execute(
             sa.text(
                 "INSERT INTO workflow_event_revisions (artifact_id, source, event_key, revision, first_run_id, "

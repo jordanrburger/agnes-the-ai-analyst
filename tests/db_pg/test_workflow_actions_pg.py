@@ -684,9 +684,8 @@ def test_the_dsl_refuses_the_reserved_event_source():
     assert Draft202012Validator.check_schema(schema) is None
 
 
-def test_both_extractors_report_normalized_usage_and_reset_per_call():
+def test_the_anthropic_extractor_reports_usage_and_resets_it_per_call():
     from connectors.llm.anthropic_provider import AnthropicExtractor
-    from connectors.llm.openai_compat import OpenAICompatExtractor
 
     anthropic = AnthropicExtractor.__new__(AnthropicExtractor)
     anthropic._model = "m"
@@ -703,8 +702,65 @@ def test_both_extractors_report_normalized_usage_and_reset_per_call():
         anthropic.extract_json("p", 10, {}, "s", max_attempts=1)
     assert anthropic.last_usage is None
 
-    compat = OpenAICompatExtractor.__new__(OpenAICompatExtractor)
-    compat.last_usage = None
-    compat._add_usage(SimpleNamespace(prompt_tokens=10, completion_tokens=4))
-    compat._add_usage(SimpleNamespace(prompt_tokens=1, completion_tokens=1))
-    assert compat.last_usage == {"input_tokens": 11, "output_tokens": 5}
+
+def test_two_racing_writes_of_one_invocation_leave_one_association(running, pg_engine):
+    from src.repositories import workflow_events_repo
+    from tests.db_pg.test_workflows_pg import _run_blocked
+
+    events = workflow_events_repo()
+    artifact = running["artifact_id"]
+
+    def hold(holder):
+        events.record_artifact_write_in(
+            holder, workflow_artifact_id=artifact, invocation_id="inv-race", version_number=3, run_id=None
+        )
+
+    def second():
+        with pg_engine.begin() as conn:
+            events.record_artifact_write_in(
+                conn, workflow_artifact_id=artifact, invocation_id="inv-race", version_number=4, run_id=None
+            )
+
+    assert _run_blocked(pg_engine, hold, [second]) == []
+    assert events.artifact_write(artifact, "inv-race") == 3
+    with pg_engine.connect() as conn:
+        rows = conn.execute(
+            sa.text("SELECT count(*) FROM workflow_event_revisions WHERE artifact_id = :a AND event_key = 'inv-race'"),
+            {"a": artifact},
+        ).scalar()
+    assert rows == 1
+
+
+def test_unknown_usage_leaves_the_reservation_unknown_never_settled(running, switch_on):
+    _agent()
+    payload = {"contract": CONTRACT, "input": {"channel": "#alerts", "text": "x"}}
+    budget = FakeBudget()
+    invocation = _invocation(running, 1, payload)
+    state = A.WorkflowApprovalGate(runner=lambda action, agent: A.Verdict(True, "ok")).evaluate(
+        _ctx(running, bindings=_bindings(), budget=budget),
+        invocation,
+        _plan(payload, (ApprovalSpec("agent", "reviewer"),)),
+    )
+    assert state.status == "ready"
+    assert ("unknown", "res-1") in budget.events and budget.settled is None
+
+
+def test_an_unpriced_model_leaves_the_reservation_unknown_even_with_usage(running, switch_on, monkeypatch):
+    from src.repositories import agents_repo
+
+    _agent()
+    agents_repo().update("ag-approver", model="gpt-4.1")
+    monkeypatch.setattr(
+        "connectors.llm.factory._load_ai_config_or_none", lambda: {"provider": "openai_compat", "model": "m"}
+    )
+    payload = {"contract": CONTRACT, "input": {"channel": "#alerts", "text": "x"}}
+    budget = FakeBudget()
+    invocation = _invocation(running, 1, payload)
+    usage = {"input_tokens": 10, "output_tokens": 2}
+    state = A.WorkflowApprovalGate(runner=lambda action, agent: A.Verdict(True, "ok", usage)).evaluate(
+        _ctx(running, bindings=_bindings(), budget=budget),
+        invocation,
+        _plan(payload, (ApprovalSpec("agent", "reviewer"),)),
+    )
+    assert state.status == "ready"
+    assert ("unknown", "res-1") in budget.events and budget.settled is None

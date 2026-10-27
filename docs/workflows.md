@@ -223,7 +223,8 @@ Settings (`/admin/server-config`, read on every use): `workflows.approval_ttl_ho
 long an approval stays open; `workflows.approver_budget_usd` (default 0.05) is the most one approver check may
 cost. The cost bound counts one input token per byte of the approver's whole request, plus fixed framing, at the
 approver agent's model price; a longer action is denied without asking. The reservation is settled at the usage
-the model reports, or at the bound when none is reported.
+the model reports; when the provider reports none, or the model has no known price, it stays an uncertain
+charge (still counted) and no estimate is ever written as actual.
 
 Decisions worth knowing:
 

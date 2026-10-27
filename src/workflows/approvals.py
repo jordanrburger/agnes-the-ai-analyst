@@ -163,6 +163,12 @@ def approver_bound_usd(system: str, prompt: str, model: str) -> Decimal:
     return Decimal(str(cost_usd(model=model, input_tokens=tokens, output_tokens=APPROVER_MAX_TOKENS)))
 
 
+def priced_model(model: str) -> bool:
+    from src.llm_pricing import resolve_price_key
+
+    return resolve_price_key(model) is not None
+
+
 def actual_cost_usd(model: str, usage: Mapping[str, int]) -> Decimal:
     from src.llm_pricing import cost_usd
 
@@ -373,9 +379,13 @@ class WorkflowApprovalGate:
                 verdict = Verdict(False, f"the approver could not answer: {type(exc).__name__}")
                 self._close(runs, run_id, "failed", verdict, error_code="approver_error")
             else:
-                cost = actual_cost_usd(model, verdict.usage) if verdict.usage else bound
-                ctx.budget.settle(reservation, cost)
-                self._close(runs, run_id, "succeeded", verdict, cost=float(cost), estimated=not verdict.usage)
+                if verdict.usage and priced_model(model):
+                    cost = actual_cost_usd(model, verdict.usage)
+                    ctx.budget.settle(reservation, cost)
+                    self._close(runs, run_id, "succeeded", verdict, cost=float(cost))
+                else:
+                    ctx.budget.mark_unknown(reservation)
+                    self._close(runs, run_id, "succeeded", verdict, usage_unknown=True)
         return self._decide(ctx, repo, row, verdict, run_id)
 
     def _precheck(
@@ -407,7 +417,7 @@ class WorkflowApprovalGate:
         *,
         error_code: str | None = None,
         cost: float | None = None,
-        estimated: bool = False,
+        usage_unknown: bool = False,
     ) -> None:
         runs.close_run(
             run_id,
@@ -417,7 +427,7 @@ class WorkflowApprovalGate:
             cost_usd=cost,
             outcome={
                 VERDICT_KEY: {"allow": verdict.allow, "reason": verdict.reason},
-                "usage_estimated": estimated,
+                "usage_unknown": usage_unknown,
             },
         )
 
