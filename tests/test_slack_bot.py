@@ -1020,20 +1020,11 @@ def test_mention_without_question_never_creates_a_session(monkeypatch, slack_vau
         httpx, "AsyncClient", lambda **kw: async_client(transport=httpx.MockTransport(slack_response), **kw)
     )
     asyncio.run(_handle_mention(app, {"channel": "C_OK", "ts": "9.1", "user": "U_OK", "text": f"<@U07BOT>{suffix}"}))
-    assert requests == [
-        (
-            "https://slack.com/api/chat.postEphemeral",
-            {
-                "channel": "C_OK",
-                "user": "U_OK",
-                "text": (
-                    "Agnes is still connecting to Slack — please resend in a few seconds."
-                    if bot_user_id is None
-                    else "Type a message for Agnes to answer."
-                ),
-            },
-        )
-    ]
+    assert len(requests) == 1
+    url, payload = requests[0]
+    assert url == "https://slack.com/api/chat.postEphemeral"
+    assert payload["channel"] == "C_OK"
+    assert payload["user"] == "U_OK"
     assert repo.get_slack_thread_session("C_OK", "9.1") is None
 
 

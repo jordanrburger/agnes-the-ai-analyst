@@ -11919,7 +11919,7 @@ SENDER_LIMIT_FRAME_KINDS = frozenset(
 
 
 def is_blank_message(text: str) -> bool:
-    return not text.replace("﻿", "").strip()
+    return not text.replace("\ufeff", "").strip()
 
 
 class CompanionTurnRefused(RuntimeError):

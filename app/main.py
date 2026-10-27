@@ -1300,9 +1300,12 @@ async def _reconcile_slack_bot_identity(app) -> None:
     from services.slack_bot.identity import resolve_bot_user_id
 
     resolved_for: str | None = None
+    resolved_generation: int | None = None
+    pending_identity: tuple[str, int, str] | None = None
     vault_failing = False
     wake: asyncio.Event = app.state.slack_identity_wake
     while True:
+        generation = getattr(app.state, "slack_socket_token_generation", 0)
         try:
             bot_token = await asyncio.to_thread(_read_slack_secret_bounded, "SLACK_BOT_TOKEN", _SLACK_READ_BOUND_S)
             vault_failing = False
@@ -1311,17 +1314,29 @@ async def _reconcile_slack_bot_identity(app) -> None:
                 logger.warning("Slack bot user id not refreshed: the vault could not be read")
             vault_failing = True
             bot_token = None
-        if bot_token is not None and bot_token != resolved_for:
+        if generation != getattr(app.state, "slack_socket_token_generation", 0):
+            continue
+        if pending_identity is not None:
+            token, token_generation, identity = pending_identity
+            pending_identity = None
+            if bot_token == token and generation == token_generation:
+                app.state.slack_bot_user_id = identity
+                resolved_for = token
+                resolved_generation = generation
+        if bot_token is not None and (bot_token != resolved_for or generation != resolved_generation):
+            app.state.slack_bot_user_id = None
+            resolved_for = None
+            resolved_generation = None
             if not bot_token:
-                app.state.slack_bot_user_id = None
                 resolved_for = bot_token
+                resolved_generation = generation
             else:
                 resolved = await resolve_bot_user_id(bot_token)
                 if resolved:
-                    app.state.slack_bot_user_id = resolved
-                    resolved_for = bot_token
+                    pending_identity = (bot_token, generation, resolved)
+                    continue
                 else:
-                    logger.warning("Slack bot user id could not be refreshed; keeping %r", app.state.slack_bot_user_id)
+                    logger.warning("Slack bot user id could not be refreshed; mentions remain unavailable")
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(wake.wait(), _slack_recheck_s())
         wake.clear()
@@ -1343,6 +1358,8 @@ def _follow_slack_secret_changes(app) -> None:
         if changed_name == "SLACK_SIGNING_SECRET":
             return
         app.state.slack_socket_token_generation = getattr(app.state, "slack_socket_token_generation", 0) + 1
+        if changed_name != "SLACK_APP_TOKEN":
+            app.state.slack_bot_user_id = None
         for name in ("slack_socket_wake", "slack_identity_wake"):
             wake = getattr(app.state, name, None)
             if wake is not None:

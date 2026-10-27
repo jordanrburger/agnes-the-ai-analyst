@@ -15,7 +15,7 @@ from app.auth.access import can_access, require_admin, require_agent_profiles_en
 from app.auth.dependencies import _get_db, get_current_user, require_person_credential
 from app.auth.pat_resolver import agent_id_from_request
 from app.chat import channel_turns
-from app.chat.manager import get_current_chat_manager
+from app.chat.manager import get_current_chat_manager, is_blank_message
 from app.cursor import check_limit
 from app.resource_types import ResourceType
 from src.agent_runnable import runnable_agent_ids
@@ -1215,7 +1215,7 @@ def _admit_mention(manager: Any, thread_id: str, user: dict, channel: dict, mess
 async def post_message(thread_id: str, body: ChatChannelPostMessageBody, user: dict = Depends(_person)) -> dict:
     """Post a message as the caller. A message that @mentions the channel's agent (`@<agent-slug>`, or `mention_agent`) starts one agent turn when the caller may run the agent; the answer appears as a later message of the thread once it is finished and has been checked against the current members. The message is stored whatever happens to the turn: `409 channel_thread_busy` while the agent is answering, `403 mention_requires_agent_access` for a member who may not run the agent, `409 channel_scope_not_shared` / `channel_sealed` while the channel is blocked or sealed, `429 concurrency_cap`, `503 chat_disabled` on a process that cannot run agents. Each refusal carries the stored `message`. `@<handle>` of another current member (their email's local part, or the full email when two members share it) is a person mention: it is stored on the message and notifies that member once, never starts an agent turn, and an @ that names a non-member or yourself stays plain text."""
     text = body.text.strip()
-    if not text:
+    if is_blank_message(text):
         raise _error(422, "message_empty")
     if len(text) > channel_config.message_max_chars():
         raise _error(422, "message_too_long", limit=channel_config.message_max_chars())

@@ -473,6 +473,113 @@ def test_slack_secret_change_restarts_socket_mode_with_fresh_tokens(monkeypatch,
     finally:
         reset_coordination_for_tests()
 
+
+@pytest.mark.parametrize("trigger", ["notification", "poll"])
+@pytest.mark.parametrize("lookup", ["failed", "obsolete", "restored"])
+def test_slack_identity_replacement_never_retains_or_republishes_old_identity(
+    monkeypatch, slack_vault, caplog, trigger, lookup
+):
+    import contextlib
+    from types import SimpleNamespace
+
+    import httpx
+
+    from app.coordination.factory import reset_coordination_for_tests
+    from services.slack_bot.secrets import announce_slack_secrets_changed
+
+    reset_coordination_for_tests()
+    published = []
+
+    class IdentityState(SimpleNamespace):
+        def __setattr__(self, name, value):
+            if name == "slack_bot_user_id" and value is not None:
+                published.append(value)
+            super().__setattr__(name, value)
+
+    app = SimpleNamespace(state=IdentityState(slack_bot_user_id=None))
+
+    async def run():
+        second_started = asyncio.Event()
+        release_second = asyncio.Event()
+        third_started = asyncio.Event()
+        release_third = asyncio.Event()
+
+        async def respond(request):
+            assert str(request.url) == "https://slack.com/api/auth.test"
+            credential = request.headers["Authorization"]
+            if credential == "Bearer xoxb-first":
+                return httpx.Response(200, json={"ok": True, "user_id": "U_FIRST"})
+            if credential == "Bearer xoxb-second":
+                second_started.set()
+                await release_second.wait()
+                return httpx.Response(200, json={"ok": lookup == "obsolete", "user_id": "U_SECOND"})
+            assert credential == "Bearer xoxb-third"
+            third_started.set()
+            await release_third.wait()
+            return httpx.Response(200, json={"ok": True, "user_id": "U_THIRD"})
+
+        async_client = httpx.AsyncClient
+        monkeypatch.setattr(
+            httpx, "AsyncClient", lambda **kw: async_client(transport=httpx.MockTransport(respond), **kw)
+        )
+
+        async def until(predicate):
+            async with asyncio.timeout(5):
+                while not predicate():
+                    await asyncio.sleep(0)
+
+        slack_vault(SLACK_BOT_TOKEN="xoxb-first")
+        main_mod._follow_slack_secret_changes(app)
+        try:
+            await until(lambda: app.state.slack_bot_user_id == "U_FIRST")
+            slack_vault(SLACK_BOT_TOKEN="xoxb-second")
+            if trigger == "notification":
+                announce_slack_secrets_changed("SLACK_BOT_TOKEN")
+            else:
+                app.state.slack_identity_wake.set()
+            await asyncio.wait_for(second_started.wait(), 5)
+            assert app.state.slack_bot_user_id is None
+
+            if lookup != "obsolete":
+                release_second.set()
+                await until(lambda: any("could not be refreshed" in record.message for record in caplog.records))
+                assert app.state.slack_bot_user_id is None
+
+            if lookup == "restored":
+                slack_vault(SLACK_BOT_TOKEN="xoxb-first")
+                if trigger == "notification":
+                    announce_slack_secrets_changed("SLACK_BOT_TOKEN")
+                else:
+                    app.state.slack_identity_wake.set()
+                await until(lambda: app.state.slack_bot_user_id == "U_FIRST")
+                assert published == ["U_FIRST", "U_FIRST"]
+                return
+
+            slack_vault(SLACK_BOT_TOKEN="xoxb-third")
+            if trigger == "notification":
+                announce_slack_secrets_changed("SLACK_BOT_TOKEN")
+                await until(lambda: app.state.slack_socket_token_generation >= 2)
+            else:
+                app.state.slack_identity_wake.set()
+            assert app.state.slack_bot_user_id is None
+            release_second.set()
+            await asyncio.wait_for(third_started.wait(), 5)
+            assert app.state.slack_bot_user_id is None
+            release_third.set()
+            await until(lambda: app.state.slack_bot_user_id == "U_THIRD")
+            assert published == ["U_FIRST", "U_THIRD"]
+        finally:
+            app.state.slack_secrets_unsubscribe()
+            app.state.slack_identity_reconciler.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await app.state.slack_identity_reconciler
+
+    try:
+        asyncio.run(run())
+    finally:
+        reset_coordination_for_tests()
+
+
 def test_dispatcher_stop_closes_the_sdk_client_so_it_cannot_reconnect():
     from services.slack_bot.socket_mode_client import SocketModeDispatcher
 
