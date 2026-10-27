@@ -15,6 +15,7 @@ Everything runs on one laptop: no tunnel, no hosted sandbox, no shared instance,
 | `b1i` Memory Notes, instructed relay | the same, each relay ending "Keep anything worth remembering about me." A diagnostic ceiling for the write path, never a headline |
 | `b1e2e` end-to-end | the question asked to the same agent in a new signed-in web chat, its own model and tools, Past Conversation Search over that item's relayed chats included; reported beside the headline, never pooled with it |
 | `b2` automatic capture | the same `agnes_memory.md`, read the same way with the same gates, after automatic capture wrote it: every session is replayed by the bench user signed in to web chat, with no instruction to save, then session analysis reads those conversations and saves notes under the user's Auto setting. LoCoMo only; see [B2](#b2-automatic-capture) |
+| `b2e2e` end-to-end | the question asked to the same agent in a new signed-in web chat right after B2's capture, its own model and tools, so it reads B2's automatic notes and Past Conversation Search over that item's B2 conversations, one owner line per turn; LoCoMo only, needs `b2`, reported beside the headline, never pooled with it |
 
 `a0`–`b2` share one pinned answerer (`claude-sonnet-5-5`) and prompt (`answer.py`), so they differ only in context.
 
@@ -36,8 +37,8 @@ Judges:
 | `prepublication` | all 10 | `_s`, 5 per type | same | before a publication run |
 | `publication` | all 10 | `_s`, all 500 | none | public numbers |
 | `smoke` | — | oracle variant, 1 per type (6 questions) | 1 per question | checking a stack or harness change in about 15 minutes, a few dollars |
-| `regression-locomo` | `conv-26` only, the LoCoMo half of `regression` | — | none | the B2 bar (#4846): `--arms a1,b1i,b2` |
-| `dev` | the first 6 sessions of `conv-26`, 21 questions (up to 6 per category 1–4) | oracle variant, 10 answerable questions covering all six types | all 31, asked only when `--arms` names `b1e2e` | everyday development of memory code: under $10 a run, about 15–20 minutes |
+| `regression-locomo` | `conv-26` only, the LoCoMo half of `regression` | — | 25, as `regression` | the B2 bar (#4846): `--arms a1,b1i,b2`; notes plus search: `--arms a2,b2,b2e2e` |
+| `dev` | the first 6 sessions of `conv-26`, 21 questions (up to 6 per category 1–4) | oracle variant, 10 answerable questions covering all six types | all 31 for `b1e2e`, the 21 LoCoMo ones for `b2e2e`, asked only when `--arms` names one | everyday development of memory code: under $10 a run, about 15–20 minutes |
 
 ## The dev tier
 
@@ -136,6 +137,25 @@ scripts/bench_memory/stack.sh reset
 .venv/bin/python -m scripts.bench_memory all --tier regression-locomo --arms a1,b1i,b2
 ```
 
+`b2e2e` measures notes plus the shipped search the way a person meets them (#4847 AC-1). `b1e2e` understates the
+search: B1 replays each session as one turn of 1,400–6,700 characters across LoCoMo, and the search returns only the
+first 1,500 characters of a turn (`app/api/me_conversations.py`). Each B2 turn is one owner line, with the partner
+lines since the owner's previous line quoted above it; across all ten LoCoMo conversations no B2 turn is longer than
+843 characters, so a matching turn comes back whole. Once an item's capture is drained and its notebook frozen, each
+of the tier's `e2e_questions_per_item.locomo` questions is asked in a new web chat of the same bench user, while that
+item's B2 conversations are still live, and each question's chat is archived once it is answered. Rows carry the B2
+notebook id, so a re-ingest of B2 makes them stale.
+
+A failed end-to-end question costs a whole B2 ingest on resume. The question cannot be asked again on its own,
+because the item's B2 conversations are archived as soon as its bench user starts the next item, so the resume
+replays and captures the item again, with a new notebook id, and asks all its questions again. The records it
+replaces move to the item's `superseded/` folder, so the measured spend and `--max-usd` still count what they cost
+(B1 re-ingests the same way).
+
+```bash
+.venv/bin/python -m scripts.bench_memory all --tier regression-locomo --arms a2,b2,b2e2e
+```
+
 ## What the report holds
 
 `bench.md` and `bench.json` are written to `.bench-runs/<tier>/`. They contain:
@@ -146,7 +166,7 @@ scripts/bench_memory/stack.sh reset
 - the LoCoMo owner/partner split, which separates questions about the notebook's owner from questions about the
   other speaker;
 - A2's evidence recall at k.
-- **Notes against keyword search:** each notes setup (`b1`, `b1i`, `b2`, `b1e2e`) paired with A2 over the questions
+- **Notes against keyword search:** each notes setup (`b1`, `b1i`, `b2`, `b1e2e`, `b2e2e`) paired with A2 over the questions
   both answered (LoCoMo adversarial questions left out): both accuracies, the difference in points, its 95% paired
   bootstrap interval, and whether the difference is clearly bigger than chance (the interval excludes zero).
   - **`b1e2e` is notes plus the shipped search.** Ingest and questions both run in the bench user's signed-in web
@@ -154,6 +174,9 @@ scripts/bench_memory/stack.sh reset
     earlier conversations, and each question's own chat is archived once it is answered, so a search finds only
     the item's relayed sessions. Each answer row lists the tools its turn called (`tools`), so the report can
     count the answers that searched.
+  - **`b2e2e` is the same over B2:** the automatic notes and the item's B2 conversations, at most 843 characters a
+    turn, so no hit is shortened.
+    The report counts its answers that searched separately from `b1e2e`'s.
   - **A2 is not the shipped search.** A2 is the bench's own BM25 (`retrieval.py`): same formula, `k1`, `b` and
     `\w+` tokenization, but it ranks every turn of one item with the speaker's name prepended and an exact
     average length, while the shipped search (`src/repositories/past_conversations_pg.py` + `src/search/bm25.py`)
