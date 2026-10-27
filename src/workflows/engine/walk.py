@@ -344,6 +344,7 @@ class Walk:
         return S.DONE
 
     def do_nested(self, name: str, body: dict[str, Any], sr: dict[str, Any], scope: Scope) -> Status:
+        self.enter(sr)
         return self.co.nested_step(self, name, body, sr, scope)
 
     def do_executor(
@@ -943,12 +944,13 @@ class Walk:
         elif outcome not in ("rejected", "unknown"):
             outcome, error = "unknown", f"the executor returned an unknown outcome {result.outcome!r}"
         live = self.run["mode"] == "live"
+        finished_here: list[bool] = []
 
         def hook(conn: Any, receipt: dict[str, Any]) -> None:
             if live and outcome in ("rejected", "accepted"):
                 settle_pending_in(conn, claimed["invocation_id"], outcome == "accepted")
             if outcome == "accepted":
-                self.repo_finish_in(conn, sr["id"], number, claimed, receipt, output)
+                finished_here.append(self.repo_finish_in(conn, sr["id"], number, claimed, receipt, output))
 
         receipt = self.co.dispatcher.record_result(
             claimed["id"],
@@ -959,6 +961,8 @@ class Walk:
             fence=self.co.fence,
             in_txn=hook,
         )
+        if any(finished_here):
+            self.repo.step_spans([sr["id"]])
         if outcome == "accepted":
             self.co.last_output[sr["id"]] = output
             return None
@@ -1008,10 +1012,10 @@ class Walk:
 
     def repo_finish_in(
         self, conn: Any, step_run_id: str, number: int, claimed: dict[str, Any], receipt: dict[str, Any], output: Any
-    ) -> None:
+    ) -> bool:
         from src.repositories.workflow_engine_pg import finish_step_in
 
-        finish_step_in(
+        return finish_step_in(
             conn,
             step_run_id,
             "succeeded",
@@ -1019,8 +1023,13 @@ class Walk:
             output,
         )
 
+    def enter(self, sr: dict[str, Any]) -> None:
+        if sr["started_at"] is None and sr["finished_at"] is None:
+            self.repo.enter_step(self.root_id, sr["id"], fence=self.co.fence)
+
     def control_do(self, name: str, body: dict[str, Any], ctx: Ctx, scope: Scope) -> Status:
         sr = self.ensure(name, ctx)
+        self.enter(sr)
         result = self.steps(body["do"], ctx, scope)
         return self.close_control(name, sr, result, scope, {})
 
@@ -1067,6 +1076,7 @@ class Walk:
 
     def control_fork(self, name: str, body: dict[str, Any], ctx: Ctx, scope: Scope) -> Status:
         sr = self.ensure(name, ctx)
+        self.enter(sr)
         aggregate = S.DONE
         ended = False
         for branch_name, branch in body["fork"].items():

@@ -35,6 +35,18 @@ _LINK_SQL = (
 )
 
 
+def _enabled() -> bool:
+    try:
+        if not otel.is_enabled():
+            return False
+        from app.instance_config import get_agent_workflows_enabled
+
+        return bool(get_agent_workflows_enabled())
+    except Exception:
+        logger.debug("workflow telemetry: could not tell whether export is on", exc_info=True)
+        return False
+
+
 def epoch_ns(moment: datetime) -> int:
     return int(moment.replace(microsecond=0).timestamp()) * 1_000_000_000 + moment.microsecond * 1000
 
@@ -95,7 +107,7 @@ def _agent_link(conn: Any, agent_run_id: str | None) -> tuple[str, str] | None:
 
 
 def steps_finished(engine: Engine, step_run_ids: Sequence[str]) -> None:
-    if not step_run_ids or not otel.is_enabled():
+    if not step_run_ids or not _enabled():
         return
     try:
         with engine.connect() as conn:
@@ -111,7 +123,7 @@ def steps_finished(engine: Engine, step_run_ids: Sequence[str]) -> None:
 
 
 def runs_finished(engine: Engine, run_ids: Sequence[str]) -> None:
-    if not run_ids or not otel.is_enabled():
+    if not run_ids or not _enabled():
         return
     try:
         with engine.connect() as conn:

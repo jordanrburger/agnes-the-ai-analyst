@@ -1397,7 +1397,12 @@ def _workflow_run_row(**over):
     return row
 
 
-def test_workflow_run_span_carries_only_allowlisted_attributes(otel_exporter):
+@pytest.fixture
+def workflows_on(monkeypatch):
+    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: True)
+
+
+def test_workflow_run_span_carries_only_allowlisted_attributes(otel_exporter, workflows_on):
     from src.workflows.engine import telemetry
 
     telemetry.runs_finished(_RowsEngine([_workflow_run_row()]), ["wfr_1"])
@@ -1420,7 +1425,7 @@ def test_workflow_run_span_carries_only_allowlisted_attributes(otel_exporter):
     assert not any("secret" in str(v) for v in span.attributes.values())
 
 
-def test_workflow_span_is_backdated_to_the_database_times(otel_exporter):
+def test_workflow_span_is_backdated_to_the_database_times(otel_exporter, workflows_on):
     from src.workflows.engine import telemetry
 
     row = _workflow_run_row()
@@ -1431,7 +1436,7 @@ def test_workflow_span_is_backdated_to_the_database_times(otel_exporter):
     assert span.attributes["agnes.workflow.duration_ms"] == 1805530
 
 
-def test_a_run_cancelled_before_it_started_is_a_zero_length_span(otel_exporter):
+def test_a_run_cancelled_before_it_started_is_a_zero_length_span(otel_exporter, workflows_on):
     from src.workflows.engine import telemetry
 
     row = _workflow_run_row(state="cancelled", started_at=None)
@@ -1443,7 +1448,7 @@ def test_a_run_cancelled_before_it_started_is_a_zero_length_span(otel_exporter):
     assert span.status.status_code.name == "OK"
 
 
-def test_a_failing_exporter_never_breaks_the_workflow(otel_exporter, monkeypatch):
+def test_a_failing_exporter_never_breaks_the_workflow(otel_exporter, monkeypatch, workflows_on):
     from src.workflows.engine import telemetry
 
     def boom(*_a, **_k):
@@ -1463,3 +1468,45 @@ def test_nothing_is_emitted_or_queried_while_otlp_is_not_configured():
     telemetry.runs_finished(engine, ["wfr_1"])
     telemetry.steps_finished(engine, ["wfs_1"])
     assert engine.connects == 0
+
+
+def test_nothing_is_emitted_while_the_workflows_switch_is_off(otel_exporter, monkeypatch):
+    from src.workflows.engine import telemetry
+
+    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: False)
+    engine = _RowsEngine([_workflow_run_row(state="cancelled")])
+    telemetry.runs_finished(engine, ["wfr_1"])
+    assert engine.connects == 0
+    assert otel_exporter.get_finished_spans() == ()
+
+
+def test_an_action_step_finished_through_the_receipt_emits_one_step_span(monkeypatch):
+    from types import SimpleNamespace
+
+    from src.workflows.engine.executors import SendResult
+    from src.workflows.engine.walk import Walk
+
+    emitted = []
+    repo = SimpleNamespace(step_spans=emitted.append)
+
+    def record_result(*_a, in_txn, **_k):
+        in_txn(object(), {"id": "rcpt_1"})
+        return {"id": "rcpt_1"}
+
+    walk = object.__new__(Walk)
+    walk.run = {"mode": "test"}
+    walk.repo = repo
+    walk.co = SimpleNamespace(dispatcher=SimpleNamespace(record_result=record_result), fence=None, last_output={})
+    monkeypatch.setattr(Walk, "repo_finish_in", lambda *_a, **_k: True)
+    contract = SimpleNamespace(effect="write", name="x.y")
+    result = walk.record(
+        {},
+        {"id": "wfs_1"},
+        contract,
+        None,
+        {"id": "att_1", "invocation_id": "inv_1"},
+        SendResult(outcome="accepted"),
+        1,
+    )
+    assert result is None
+    assert emitted == [["wfs_1"]]

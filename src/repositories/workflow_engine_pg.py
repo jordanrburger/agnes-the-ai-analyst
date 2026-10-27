@@ -961,6 +961,21 @@ class WorkflowEnginePgRepository:
             telemetry.steps_finished(self._engine, [step_run_id])
         return done
 
+    def enter_step(self, root_run_id: str, step_run_id: str, *, fence: Fence | None) -> None:
+        with self._engine.begin() as conn:
+            lock_root(conn, root_run_id)
+            assert_fence(conn, fence)
+            conn.execute(
+                sa.text(
+                    "UPDATE workflow_step_runs SET started_at = CURRENT_TIMESTAMP "
+                    "WHERE id = :id AND started_at IS NULL AND finished_at IS NULL"
+                ),
+                {"id": step_run_id},
+            )
+
+    def step_spans(self, step_run_ids: list[str]) -> None:
+        telemetry.steps_finished(self._engine, step_run_ids)
+
     def retire_iteration(
         self, root_run_id: str, run_id: str, branch_prefix: str, *, fence: Fence | None
     ) -> dict[str, Any]:
