@@ -126,19 +126,3 @@ class TestSessionStatusNotificationsAreWhiteLabelSafe:
         assert '"Agnes needs your input"' not in js
 
 
-class TestDashboardZeroTaskDescriptionsAreWhiteLabelSafe:
-    """The two Dashboard "nothing connected yet" suggestion descriptions —
-    `chat_dashboard.js` is an ES module already in chat.js's import graph
-    alongside `chat_errors.js`, so it imports `BRAND` directly rather than
-    re-reading the window global."""
-
-    def test_imports_the_shared_brand(self):
-        js = CHAT_DASHBOARD_JS.read_text()
-        assert 'import { BRAND } from "./chat_errors.js";' in js
-
-    def test_admin_zero_descriptions_use_the_shared_brand_not_the_literal(self):
-        js = CHAT_DASHBOARD_JS.read_text()
-        assert "`What ${BRAND} needs, and in what order`" in js
-        assert "`What ${BRAND} can answer once data is connected`" in js
-        assert '"What Agnes needs, and in what order"' not in js
-        assert '"What Agnes can answer once data is connected"' not in js

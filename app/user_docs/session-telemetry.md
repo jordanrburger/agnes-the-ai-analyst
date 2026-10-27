@@ -130,6 +130,9 @@ turned it on, **Download** on a session in the Activity center saves it as a
 JSONL file, the same format an uploaded session has; nobody else can download
 your sessions there.
 
+Activity charts announce their metric and period to screen readers. Their
+category labels and values are also available in an accessible data table.
+
 ## What it is used for
 
 When your administrator has turned on session analysis, a session that has

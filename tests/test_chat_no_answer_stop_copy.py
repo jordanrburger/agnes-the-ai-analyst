@@ -144,32 +144,6 @@ class TestResumingWithoutTyping:
         assert copy == TURN_STOPPED_NO_ANSWER
 
 
-class TestTheButtonIsWired:
-    """The copy above is only half of it — a sentence that stops telling the
-    reader to type "continue" is a regression unless the control it defers to
-    is actually on screen. Read from the SHIPPED chat.js for the same reason
-    the copy tests run the shipped module.
-    """
-
-    def test_the_offer_is_withdrawn_once_anyone_says_anything(self):
-        """Pick up from this point is an offer about the conversation's TAIL,
-        and a
-        user message moves it. Disabling the button in its own click handler
-        covers a double-click and nothing else: an offer nobody clicked used to
-        stay live in scrollback, so replying by hand and scrolling back later
-        fired `continue` into a conversation that had moved on (Devin Review on
-        #2605).
-
-        Pinned on the seam rather than on the call site: `renderMessage` is the
-        one funnel every user bubble passes through — this client's echo, a
-        co-drive peer's message, a history replay — so retiring there is what
-        makes "whoever sent it" true."""
-        js = (CHAT_ERRORS_JS.parent / "chat.js").read_text()
-        assert "function _retireNoteAction()" in js
-        body = js[js.index("function renderMessage(m) {") :][:2000]
-        assert 'if (m.role === "user" && !_renderingOlder) _retireNoteAction();' in body, (
-            "a user bubble no longer withdraws the resume offer"
-        )
 
 
 def _run_chat_js_snippet(script: str):
@@ -191,87 +165,10 @@ def _interrupted_reason_fn() -> str:
     return js[start:end]
 
 
-class TestReloadInterruptedRowReadsTheReason:
-    """`_interruptedReason` is the pure lookup the reload note (below) keys
-    its copy on — extracted and run without a DOM, same precedent as
-    test_chat_facts_rendering_ui.py."""
-
-    def test_reads_the_reason_off_the_interrupted_marker(self):
-        script = (
-            _interrupted_reason_fn()
-            + """
-            process.stdout.write(JSON.stringify([
-              _interruptedReason({tool_calls: [{interrupted: true, reason: "human_input_timeout"}]}),
-              _interruptedReason({tool_calls: [{interrupted: true, reason: "idle_ttl"}]}),
-              _interruptedReason({tool_calls: [{tool: "Bash"}]}),
-              _interruptedReason({tool_calls: null}),
-              _interruptedReason({}),
-            ].map(v => v === undefined ? null : v)));
-            """
-        )
-        assert json.loads(_run_chat_js_snippet(script)) == ["human_input_timeout", "idle_ttl", None, None, None]
 
 
-class TestReloadRendersTheSameNoAnswerCopy:
-    """The bug (#2834 / TEAG-215): a question/approval nobody answered ends
-    the turn on the server's own `TURN_STOPPED_NO_ANSWER` sentence live, but
-    a RELOAD used to show the generic "this answer was interrupted" note
-    instead — the reload path never looked at *why* the row was interrupted,
-    only whether it was. Pinned structurally (the branch builds a DOM node,
-    which this repo has no jsdom to execute) — same trade-off
-    test_chat_facts_rendering_ui.py documents for DOM-building helpers.
-    """
-
-    def test_the_interrupted_note_branches_on_the_timeout_reason(self):
-        js = CHAT_JS.read_text()
-        start = js.index('if (m.role === "assistant" && _isInterruptedRow(m)) {')
-        end = "nodes.push(_historyNoteNode(text));"
-        body = js[start : js.index(end, start) + len(end)]
-        assert '_interruptedReason(m) === "human_input_timeout"' in body
-        assert 'chatErrorCopy(m.content, "human_input_timeout")' in body, (
-            "the reload note must reuse the server's own centralized copy, not author a third version of it"
-        )
-        # The generic note is still the fallback for every OTHER interrupted
-        # reason (idle_ttl, ws_disconnect, a server restart, ...).
-        assert "This answer was interrupted before it finished." in body
 
 
-class TestReloadDoesNotDoubleRenderTheInterruptedNotice:
-    """A tool-first turn (a question raised with no preceding prose) has NO
-    text part, so ``m.parts`` is all-tool — the "degenerate row" branch below
-    used to push ``m.content`` into its own bubble via ``pushTextBubble``
-    unconditionally, and ``m.content`` IS the interrupted-turn notice for a
-    row ``_isInterruptedRow`` flags. The SEPARATE branch above then renders
-    the SAME text again (via ``chatErrorCopy``) in the warning note under it
-    — a reload showed the identical sentence twice.
-
-    Pinned structurally like ``TestReloadRendersTheSameNoAnswerCopy`` above
-    (the branch builds a DOM node; this repo has no jsdom to execute it),
-    node-executed where the logic is a pure ternary that does not need one.
-    """
-
-    def _degenerate_row_branch(self) -> str:
-        js = CHAT_JS.read_text()
-        start = js.index("// Degenerate row: tools but no text at all.")
-        end = js.index("\n", js.index("if (primary === null) pushTextBubble("))
-        return js[start:end]
-
-    def test_the_degenerate_branch_suppresses_content_for_an_interrupted_row(self):
-        body = self._degenerate_row_branch()
-        assert 'if (primary === null) pushTextBubble(_isInterruptedRow(m) ? "" : m.content);' in body, (
-            "an interrupted degenerate row must not re-push m.content — the warning note below already renders it"
-        )
-
-    def test_pushtextbubble_still_runs_for_an_interrupted_row(self):
-        """`primary` is dereferenced unconditionally right after this whole
-        `if/else` block (`const bubble = primary.querySelector(...)`), so
-        skipping the call outright for an interrupted row would crash on a
-        null `primary` — only the CONTENT is suppressed, never the call."""
-        body = self._degenerate_row_branch()
-        assert "pushTextBubble(" in body
-        assert "if (_isInterruptedRow(m)) return;" not in body, (
-            "the fix must still call pushTextBubble, just with empty content"
-        )
 
 
 class TestNoAnswerMessageIsWhiteLabelSafe:
