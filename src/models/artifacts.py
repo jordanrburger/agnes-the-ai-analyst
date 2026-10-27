@@ -1111,6 +1111,7 @@ class ArtifactWorkingCopy(Base):
     base_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     published_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
     published_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    assistant_chat: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )

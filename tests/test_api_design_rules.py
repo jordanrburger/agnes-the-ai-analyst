@@ -232,6 +232,7 @@ _DELETE_200_WITH_BODY_ALLOWLIST = frozenset(
         "/api/notifications",
         "/api/v1/agents/{agent_id}/standing-instructions/{instruction_id}",
         "/api/v1/agents/{agent_id}/avatar",
+        "/api/artifacts/working-copies/{working_copy_id}/assist/chat",
         # Symmetric with the linking POST at the same path: both return the
         # model's current `package_ids` so the CLI/UI can redraw without a
         # follow-up GET. response_model=SemanticModelPackageIds.
