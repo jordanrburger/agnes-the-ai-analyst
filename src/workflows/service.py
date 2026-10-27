@@ -319,6 +319,10 @@ def list_workflows(user: Any, limit: int = WORKFLOW_LIST_CAP) -> list[dict[str, 
     return list_visible_workflows(user, limit)[0]
 
 
+def _newest_first(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(rows, key=lambda row: row["updated_at"], reverse=True)
+
+
 def list_visible_workflows(user: Any, cap: int = WORKFLOW_LIST_CAP) -> tuple[list[dict[str, Any]], bool]:
     from datetime import UTC, datetime
 
@@ -336,7 +340,7 @@ def list_visible_workflows(user: Any, cap: int = WORKFLOW_LIST_CAP) -> tuple[lis
         if not batch:
             break
         scanned += len(batch)
-        after = (batch[-1]["updated_at"], batch[-1]["artifact_id"])
+        after = batch[-1]["artifact_id"]
         artifacts = artifacts_repo().get_many([row["artifact_id"] for row in batch])
         for row in batch:
             artifact = artifacts.get(row["artifact_id"])
@@ -346,7 +350,7 @@ def list_visible_workflows(user: Any, cap: int = WORKFLOW_LIST_CAP) -> tuple[lis
             ):
                 continue
             if len(out) >= cap:
-                return out, True
+                return _newest_first(out), True
             out.append(
                 {
                     "artifact_id": row["artifact_id"],
@@ -360,7 +364,7 @@ def list_visible_workflows(user: Any, cap: int = WORKFLOW_LIST_CAP) -> tuple[lis
             )
         if len(batch) < _ARTIFACT_BATCH:
             break
-    return out, False
+    return _newest_first(out), False
 
 
 def start_seeded_test_run(

@@ -18,7 +18,7 @@ def _rows():
             "latest_version": 1,
             "active_version": None,
             "paused_reason": None,
-            "updated_at": base - timedelta(seconds=n),
+            "updated_at": base + timedelta(seconds=n),
         }
         for n in range(TOTAL)
     ]
@@ -32,7 +32,7 @@ def _install(monkeypatch):
         batches.append(limit)
         start = 0
         if cursor is not None:
-            start = next(i for i, r in enumerate(rows) if (r["updated_at"], r["artifact_id"]) == cursor) + 1
+            start = next(i for i, r in enumerate(rows) if r["artifact_id"] == cursor) + 1
         return rows[start : start + limit]
 
     fake = SimpleNamespace(
@@ -62,5 +62,6 @@ def test_everything_visible_is_returned_in_order_without_truncation(monkeypatch)
     batches = _install(monkeypatch)
     rows, truncated = service.list_visible_workflows({"id": "u"}, 5000)
     assert len(rows) == TOTAL - VISIBLE_FROM and truncated is False
-    assert [r["artifact_id"] for r in rows] == sorted(r["artifact_id"] for r in rows)
+    stamps = [r["updated_at"] for r in rows]
+    assert stamps == sorted(stamps, reverse=True)
     assert len(batches) == TOTAL // 500 + 1

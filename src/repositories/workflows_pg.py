@@ -147,9 +147,7 @@ class WorkflowsPgRepository:
             ).mappings()
             return [dict(r) for r in rows]
 
-    def list_workflows_after(
-        self, limit: int, after: tuple[Any, str] | None = None
-    ) -> list[dict[str, Any]]:
+    def list_workflows_after(self, limit: int, after: str | None = None) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
@@ -159,11 +157,10 @@ class WorkflowsPgRepository:
                     "AS latest_version, "
                     "(SELECT a.version_number FROM workflow_activations a WHERE a.artifact_id = w.artifact_id "
                     "AND a.state = 'active') AS active_version "
-                    "FROM workflows w WHERE (CAST(:ts AS TIMESTAMPTZ) IS NULL OR w.updated_at < :ts "
-                    "OR (w.updated_at = :ts AND w.artifact_id > :aid)) "
-                    "ORDER BY w.updated_at DESC, w.artifact_id LIMIT :limit"
+                    "FROM workflows w WHERE (CAST(:aid AS TEXT) IS NULL OR w.artifact_id > :aid) "
+                    "ORDER BY w.artifact_id LIMIT :limit"
                 ),
-                {"limit": limit, "ts": after[0] if after else None, "aid": after[1] if after else None},
+                {"limit": limit, "aid": after},
             ).mappings()
             return [dict(r) for r in rows]
 
