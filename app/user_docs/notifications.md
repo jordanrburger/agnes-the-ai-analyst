@@ -49,6 +49,7 @@ The Inbox always shows the list beside the selected item. Select a row and it op
 
 - When the page where you act is one of the newer {{ brand }} pages, such as Schedules, My reports, Agent Wallet, or the store, agent sharing, Studio suggestion and issue report queues, that page opens right there in the panel and you work in it as usual.
 - An artifact's page, the store submissions and a submission's detail, and a store entry also open in the panel, in a compact form. Their buttons work as usual; a link that leaves the item opens in the main window.
+- An item about a conversation, such as an agent's question to you or a task that could not be finished, opens that conversation in the panel. You read what happened and reply right there.
 - A **mention** opens the comment thread it is in, right in the panel: who wrote it, when, and the replies so far. Write your answer in the reply box and send it with **Reply**; **Open in document** goes to the original page in a new tab. The notification itself never holds the comment, so the panel reads it live with your own access.
 - A **share** opens with the artifact's name, who shared it with you, your role, when it was last updated and a short preview. **Open** takes you to the artifact in a new tab, and **View details** shows the artifact's page in the panel (**Back** returns).
 - If you can no longer open a mention or a share, for example because your access was removed or the artifact was deleted, the panel says "You can’t open this page any more. You may have lost access, or it was deleted."

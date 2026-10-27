@@ -25,7 +25,7 @@ class EmbeddablePage:
 EMBEDDABLE_PAGES: tuple[EmbeddablePage, ...] = (
     EmbeddablePage("/artifacts/{artifact_id}", section="artifact", review="artifact-page"),
     EmbeddablePage("/marketplace/flea/{entity_id}", section="store", review="store-entry"),
-    EmbeddablePage("/chat", section="agents", review="agent-conversation", inbox=False),
+    EmbeddablePage("/chat", section="agents", review="agent-conversation"),
 )
 
 _BY_ROUTE = {page.route: page for page in EMBEDDABLE_PAGES}
