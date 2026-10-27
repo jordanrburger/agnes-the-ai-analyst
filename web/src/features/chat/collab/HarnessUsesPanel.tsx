@@ -24,6 +24,7 @@ const statusOf = (use: HarnessUse): FeedStatus => {
 const UseDetail = ({ use }: { use: HarnessUse }) => (
   <SidePanelSection title="This use">
     <FactList
+      layout="columns"
       facts={[
         { label: 'Call', value: use.request },
         { label: 'Asked by', value: use.asker?.name || use.asker?.email || 'Unknown' },
