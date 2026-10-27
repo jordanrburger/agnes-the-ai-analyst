@@ -129,20 +129,21 @@ def test_a_token_rescoped_from_a_rescoped_token_ends_with_the_first_pat(admin_cl
 
 
 def test_a_rescope_chain_stops_growing(admin_client):
-    from app.api.cli_auth import _MAX_RESCOPE_ANCESTORS
+    from app.api.cli_auth import max_rescope_ancestors
 
     client, admin = admin_client
     client.cookies.clear()
     token = _mint_pat(admin, "cli-login")
     statuses = []
-    for _ in range(_MAX_RESCOPE_ANCESTORS + 3):
+    limit = max_rescope_ancestors()
+    for _ in range(limit + 3):
         resp = client.post("/cli/auth/rescope-surface", json={}, headers={"Authorization": f"Bearer {token}"})
         statuses.append(resp.status_code)
         if resp.status_code != 200:
             break
         token = resp.json()["token"]
 
-    assert statuses == [200] * (_MAX_RESCOPE_ANCESTORS + 1) + [409]
+    assert statuses == [200] * (limit + 1) + [409]
     assert client.get("/api/me", headers={"Authorization": f"Bearer {token}"}).status_code == 200
 
 

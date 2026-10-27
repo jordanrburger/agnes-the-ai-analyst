@@ -3542,6 +3542,7 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "sidecar_progress_ttl_hours"): "live",
     ("chat", "replay_stream_ttl_hours"): "live",
     ("auth", "sso", "group_sync_enabled"): "live",
+    ("auth", "max_rescope_ancestors"): "live",
 }
 
 #: Rank used to pick the "strongest" effect among a section's baseline and
@@ -8025,6 +8026,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "auth": {
+        "max_rescope_ancestors": {
+            "kind": "int",
+            "default": 8,
+            "hint": (
+                "How many times in a row (0-32) a token minted by `agnes init --as-admin` can itself be "
+                "rescoped before POST /cli/auth/rescope-surface answers 409. Every token in the chain is "
+                "checked on each request the newest one makes. Read on every call."
+            ),
+        },
         "allowed_domain": {
             "kind": "string",
             "hint": (

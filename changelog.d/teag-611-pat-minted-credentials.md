@@ -13,6 +13,6 @@
   minted from a browser session is not bound to it. Tokens minted before this release are not bound:
   after revoking a leaked token, revoke its `agnes init --as-admin` and
   telemetry tokens on the tokens page as well. Rescoping a rescoped token more
-  than eight times in a row is refused (`409`); `agnes auth login`, then
+  than eight times in a row (`auth.max_rescope_ancestors`) is refused (`409`); `agnes auth login`, then
   `agnes init --as-admin`, starts over. Re-running `agnes init --as-admin` no
   longer extends the token's lifetime past the first token's expiry.

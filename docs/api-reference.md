@@ -7384,8 +7384,9 @@ rule. The `surface=all` token it mints (`agnes init --as-admin`) stops working
 when the personal access token that asked for it, or any token that one was
 minted from, is revoked, deleted or expires; its `expires_at` is never later
 than the calling token's. A token that is itself the end of a chain of more
-than eight rescopes gets `409`; `agnes auth login`, then `agnes init
---as-admin`, starts a new chain.
+than `auth.max_rescope_ancestors` rescopes (8 by default, 0-32, read on every
+call) gets `409`; `agnes auth login`, then `agnes init --as-admin`, starts a
+new chain.
 
 ### `POST /cli/auth/start` and `POST /cli/auth/exchange` — browser sign-in
 
