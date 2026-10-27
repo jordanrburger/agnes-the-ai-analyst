@@ -33,6 +33,7 @@ owned_here() {
   docker ps -a --format '{{.Names}}' | grep -qx "$name" || return 0
   source=$(docker inspect "$name" \
     --format "{{range .Mounts}}{{if eq .Destination \"$target\"}}{{.Source}}{{end}}{{end}}")
+  source="${source#/host_mnt}"
   [ "$source" = "$want" ] && return 0
   owner="${source%/.bench-runs/instance/pg.secret}"
   owner="${owner%/.bench-runs/ui-engine}"
