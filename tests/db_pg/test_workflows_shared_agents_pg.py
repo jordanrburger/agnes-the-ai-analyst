@@ -846,8 +846,27 @@ def test_a_webhook_of_the_agents_owner_gets_no_event_of_a_workflow_step(lent_run
     )
     monkeypatch.setattr("app.artifacts.watch_delivery.relay_destination", lambda job, status: None)
     context = _step_session(lent_run, f"{OWNER}@example.com").profile_context
-    step_job = {"id": "j-step", "payload_json": {"agent_id": "wfa-analyst", **context}}
+    step_job = {"id": "j-step", "payload_json": {"agent_id": "wfa-analyst", "workflow_step": context}}
     plain_job = {"id": "j-plain", "payload_json": {"agent_id": "wfa-analyst"}}
     assert agent_jobs.deliveries_for(step_job, "done") == []
     assert agent_jobs.deliveries_for(plain_job, "done") == [{"hook": 1}]
     assert calls == ["j-plain"]
+
+
+def test_the_webhook_delivery_rechecks_workflow_access_when_it_is_sent(lent_run, world, monkeypatch):  # noqa: F811
+    from types import SimpleNamespace
+
+    from app.worker import kinds_agent_job_deliveries as deliveries
+
+    _lender_agent(slug="analyst", agent_id="wfa-analyst")
+    context = _step_session(lent_run, f"{OWNER}@example.com").profile_context
+    step_job = {"id": "j-step", "payload_json": {"agent_id": "wfa-analyst", "workflow_step": context}}
+    sent: list[int] = []
+    monkeypatch.setattr("app.chat.webhook_delivery.deliver", lambda hook, payload: sent.append(1) or True)
+    monkeypatch.setattr(
+        "src.repositories.agent_webhooks_repo",
+        lambda: SimpleNamespace(get=lambda i: {"id": i, "active": True}),
+    )
+    monkeypatch.setattr("src.repositories.jobs_repo", lambda: SimpleNamespace(get=lambda i: step_job))
+    delivery = {"destination_id": "hook", "payload_json": {"job_id": "j-step"}}
+    assert deliveries.deliver_webhook(delivery) == deliveries.PERMANENT and not sent
