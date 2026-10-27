@@ -180,3 +180,24 @@ def collection_has_bound_file_sql(corpus_id_col: str, sets: ReadableSets) -> tup
         f"{corpus_id_col} AND b.acl_set_id = s.id AND b.binding_state = 'verified' LIMIT 1) AS bound LIMIT 1)"
     )
     return text, _sets_param(sets)
+
+
+_SCOPE_PROBE = """
+SELECT w.idx
+FROM unnest(
+    CAST(:idx AS int[]), CAST(:drive AS text[]), CAST(:site AS text[]), CAST(:pattern AS text[])
+) AS w(idx, drive_id, site_id, pattern)
+WHERE EXISTS (
+    SELECT 1
+    FROM {files} JOIN sp_file_bindings b ON b.corpus_file_id = f.id
+    WHERE f.corpus_id = :cid
+      AND f.sp_origin = 'sharepoint'
+      AND (w.drive_id IS NULL OR b.drive_id = w.drive_id)
+      AND (w.site_id IS NULL OR b.site_id = w.site_id)
+      AND f.path ILIKE w.pattern ESCAPE '\\'
+)
+"""
+
+
+def scope_probe_sql(files_sql: str) -> str:
+    return _SCOPE_PROBE.format(files=files_sql)

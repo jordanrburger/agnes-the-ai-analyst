@@ -304,7 +304,9 @@ def test_collections_without_a_readable_document_are_hidden(store, monkeypatch, 
     chunks_rule = scope.readable_chunks("c")
     with get_engine().connect() as conn:
         listed = {r[0] for r in conn.execute(sa.text(f"SELECT f.id FROM {files.text}"), files.params)}
-        chunk_files = {r[0] for r in conn.execute(sa.text(f"SELECT c.file_id FROM {chunks_rule.text}"), chunks_rule.params)}
+        chunk_files = {
+            r[0] for r in conn.execute(sa.text(f"SELECT c.file_id FROM {chunks_rule.text}"), chunks_rule.params)
+        }
     if mode == "document":
         assert listed & set(FILES) == _readable_files(user_id)
     assert chunk_files == listed
@@ -312,6 +314,57 @@ def test_collections_without_a_readable_document_are_hidden(store, monkeypatch, 
 
     by_name = corpus_chunks_repo().search_by_filename(scope, ["f_"], limit=100)
     assert {r["file_id"] for r in by_name} == chunk_files
+
+
+@pytest.mark.parametrize(
+    ("mode", "user_id", "expected"),
+    [
+        ("document", "u_direct", ["Finance/Public"]),
+        ("document", "u_member", ["Finance/Payroll"]),
+        ("document", "u_none", []),
+        ("collection", "u_none", ["Finance/Payroll", "Finance/Public"]),
+    ],
+)
+def test_source_paths_name_only_the_scopes_a_reader_can_open(store, monkeypatch, mode, user_id, expected):
+    import dataclasses
+
+    from src.collection_sources import collection_source, collection_sources
+    from src.repositories import source_connections_repo, users_repo
+    from src.sharepoint_access import read_model
+    from src.sharepoint_access.scope import read_scope_for_user
+
+    _exec("UPDATE corpus_files SET path = 'Finance/Public/direct.docx' WHERE id = 'f_direct'")
+    _exec("UPDATE corpus_files SET path = 'Finance/Payroll/tenant.docx' WHERE id = 'f_tenant'")
+    source_connections_repo().create(
+        id=CONN,
+        name="Corp",
+        source_type="sharepoint",
+        config={
+            "scopes": [
+                {
+                    "source_scope_id": f"item-{folder.lower()}",
+                    "drive_id": "d_ok",
+                    "rel_root": f"Finance/{folder}",
+                    "display_path": f"Finance/{folder}",
+                    "collection_id": "col_a",
+                }
+                for folder in ("Public", "Payroll")
+            ]
+        },
+    )
+    if users_repo().get_by_id(user_id) is None:
+        users_repo().create(id=user_id, email=f"{user_id}@test.com", name=user_id)
+    monkeypatch.setattr(read_model, "current", lambda: mode)
+    reader = dataclasses.replace(
+        read_scope_for_user(users_repo().get_by_id(user_id)),
+        known_readable={"col_a", "col_b", "col_empty", "col_up"},
+    )
+
+    source = collection_sources(reader)["col_a"]
+
+    assert source["paths"] == expected
+    assert collection_source("col_a", reader) == source
+    assert not any(path in source["label"] for path in {"Finance/Public", "Finance/Payroll"} - set(expected))
 
 
 def test_folder_gate_and_shared_job_counts_follow_each_readers_acl_sets(store):

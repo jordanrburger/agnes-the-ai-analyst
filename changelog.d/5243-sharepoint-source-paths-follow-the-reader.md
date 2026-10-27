@@ -1,0 +1,2 @@
+### Fixed
+- With `sharepoint.read_model: document`, a collection's source names only the SharePoint folders that hold a document the reader can open. Before, anyone who could read one document of a collection saw every folder it covers, in the collection list and detail, the Library and the agent's workspace prompt. A folder whose root path is not stored yet, or a probe that fails, hides that folder. The `collection` read model and the admin bypass show every folder as before.

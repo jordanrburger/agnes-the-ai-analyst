@@ -216,7 +216,7 @@ def _auto_slug(name: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _collection_out(row: dict, *, sources: dict[str, dict] | None = None) -> dict:
+def _collection_out(row: dict, *, sources: dict[str, dict] | None = None, reader: ReadScope | None = None) -> dict:
     """The wire shape of one collection.
 
     ``source`` names the connected system this collection MIRRORS —
@@ -233,7 +233,7 @@ def _collection_out(row: dict, *, sources: dict[str, dict] | None = None) -> dic
     leaves it ``None`` and pays one connections read.
     """
     if sources is None:
-        source = collection_source(row["id"])
+        source = collection_source(row["id"], reader)
     else:
         source = sources.get(row["id"])
     return {
@@ -433,9 +433,10 @@ def list_collections(
     user=Depends(get_current_user),
 ):
     """List collections accessible to the caller (fail-closed)."""
-    allowed = read_scope_for_request(user).accessible_collection_ids
+    reader = read_scope_for_request(user)
+    allowed = reader.accessible_collection_ids
     rows = [r for r in file_corpora_repo().list_all() if allowed is None or r["id"] in allowed]
-    sources = collection_sources()
+    sources = collection_sources(reader)
     return {"items": [_collection_out(r, sources=sources) for r in rows]}
 
 
@@ -710,7 +711,7 @@ def collection_detail_payload(collection_id: str, user: dict, conn) -> dict | No
     files = cf_repo.list_for_corpus(collection_id, limit=DEFAULT_FILE_LIST_LIMIT, scope=scope)
     files_total = cf_repo.count_for_corpus(collection_id, scope=scope)
     return {
-        **_collection_out(row),
+        **_collection_out(row, reader=scope),
         "files": _files_out(files, scope),
         "files_total": files_total,
         "files_truncated": files_total > len(files),
@@ -1088,7 +1089,7 @@ async def update_collection(
     # A concurrent delete between the write and this read would make `fresh`
     # None: the patch really did happen, so answer from what we know rather
     # than 500 on a missing row.
-    return _collection_out(fresh or {**row, **fields})
+    return _collection_out(fresh or {**row, **fields}, reader=read_scope_for_request(user))
 
 
 @router.delete("/{collection_id}", status_code=204)
