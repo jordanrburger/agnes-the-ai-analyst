@@ -5,6 +5,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
+import sqlalchemy as sa
 
 from src.workflows import approvals as A
 from src.workflows.actions import connected
@@ -12,7 +13,7 @@ from src.workflows.actions.common import digest_of, verify_destinations
 from src.workflows.actions.errors import ActionRefused
 from src.workflows.engine.executors import ApprovalSpec, AttemptRef, EffectPlan, StepContext
 from src.workflows.errors import PayloadConflict
-from tests.db_pg.test_workflows_pg import (  # noqa: F401, F811
+from tests.db_pg.test_workflows_pg import (  # noqa: F401
     OTHER,
     OWNER,
     THIRD,
@@ -20,7 +21,7 @@ from tests.db_pg.test_workflows_pg import (  # noqa: F401, F811
     _artifacts_env,
     _running_run,
     _save,
-    svc,
+    svc,  # noqa: F811
 )
 
 pytestmark = pytest.mark.pg_only
@@ -608,3 +609,102 @@ def test_the_connectors_scrubbed_diagnosis_is_kept_in_the_error(monkeypatch):
     with pytest.raises(mcp.UpstreamError) as caught:
         mcp.call_connected_tool({"id": "s"}, "tool", {}, subject_user_id="u")
     assert "MCPError, HTTP 401: token rejected" in str(caught.value) and "TEST_SECRET_123" not in str(caught.value)
+
+
+def test_an_oversized_agent_policy_is_refused_never_cut(running, switch_on):
+    from src.repositories import agents_repo
+
+    _agent()
+    long_policy = "Deny everything. " * 400
+    agents_repo().update("ag-approver", system_prompt=long_policy)
+    agent = agents_repo().get_by_id("ag-approver")
+    assert len(long_policy.strip()) > A.MAX_AGENT_POLICY_CHARS
+    assert A.approver_agent_problem(agent)
+    assert long_policy.strip() in A.approver_system(agent)
+
+    payload = {"contract": CONTRACT, "input": {"channel": "#alerts", "text": "x"}}
+    invocation = _invocation(running, 1, payload)
+    called: list[int] = []
+    gate = A.WorkflowApprovalGate(runner=lambda action, agent: called.append(1) or A.Verdict(True, "ok"))
+    state = gate.evaluate(
+        _ctx(running, bindings=_bindings()), invocation, _plan(payload, (ApprovalSpec("agent", "reviewer"),))
+    )
+    assert state.status == "denied" and not called
+
+
+def test_the_approver_model_is_resolved_through_the_configured_provider():
+    gpt = {"model": "gpt-4.1"}
+    assert A.approver_agent_problem(gpt, {"provider": "openai_compat"}) is None
+    assert A.approver_model(gpt, {"provider": "openai_compat"}) == "gpt-4.1"
+    assert A.approver_agent_problem(gpt, {"provider": "anthropic"})
+    assert A.approver_agent_problem({"model": "haiku"}, {"provider": "anthropic"}) is None
+    assert A.approver_agent_problem({"model": "haiku"}, {"provider": "vertex"}) is None
+
+
+def test_the_artifact_write_namespace_is_reserved_and_read_strictly(running, pg_engine):
+    from src.repositories import workflow_events_repo
+    from src.workflows.errors import WorkflowError
+
+    events = workflow_events_repo()
+    with pytest.raises(WorkflowError):
+        events.observe(
+            artifact_id=running["artifact_id"],
+            source="agnes:artifact.update",
+            event_key="k",
+            revision="1",
+            run_id=None,
+        )
+    with pg_engine.begin() as conn:
+        events.record_artifact_write_in(
+            conn, workflow_artifact_id=running["artifact_id"], invocation_id="inv-9", version_number=5, run_id=None
+        )
+        events.record_artifact_write_in(
+            conn, workflow_artifact_id=running["artifact_id"], invocation_id="inv-9", version_number=6, run_id=None
+        )
+    assert events.artifact_write(running["artifact_id"], "inv-9") == 5
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO workflow_event_revisions (artifact_id, source, event_key, revision) "
+                "VALUES (:a, 'agnes:artifact.update', 'inv-bad', '7x')"
+            ),
+            {"a": running["artifact_id"]},
+        )
+    assert events.artifact_write(running["artifact_id"], "inv-bad") is None
+
+
+def test_the_dsl_refuses_the_reserved_event_source():
+    from jsonschema import Draft202012Validator
+
+    from src.workflows.dsl import workflow_json_schema
+
+    schema = workflow_json_schema()
+    text = str(schema)
+    assert "(?!agnes:)" in text
+    assert Draft202012Validator.check_schema(schema) is None
+
+
+def test_both_extractors_report_normalized_usage_and_reset_per_call():
+    from connectors.llm.anthropic_provider import AnthropicExtractor
+    from connectors.llm.openai_compat import OpenAICompatExtractor
+
+    anthropic = AnthropicExtractor.__new__(AnthropicExtractor)
+    anthropic._model = "m"
+    anthropic.last_usage = {"input_tokens": 99, "output_tokens": 99}
+    anthropic._add_usage(SimpleNamespace(input_tokens=10, output_tokens=3))
+    anthropic._add_usage(SimpleNamespace(input_tokens=5, output_tokens=2))
+    assert anthropic.last_usage["input_tokens"] == 114
+
+    def refuse(*args, **kwargs):
+        raise RuntimeError("stop")
+
+    anthropic._attempt_extraction = refuse
+    with pytest.raises(RuntimeError):
+        anthropic.extract_json("p", 10, {}, "s", max_attempts=1)
+    assert anthropic.last_usage is None
+
+    compat = OpenAICompatExtractor.__new__(OpenAICompatExtractor)
+    compat.last_usage = None
+    compat._add_usage(SimpleNamespace(prompt_tokens=10, completion_tokens=4))
+    compat._add_usage(SimpleNamespace(prompt_tokens=1, completion_tokens=1))
+    assert compat.last_usage == {"input_tokens": 11, "output_tokens": 5}

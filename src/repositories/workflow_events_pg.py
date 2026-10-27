@@ -8,6 +8,7 @@ from sqlalchemy.engine import Engine
 from src.workflows.errors import WorkflowError
 
 CURSOR_KINDS = ("text", "number", "timestamp")
+RESERVED_SOURCE_PREFIX = "agnes:"
 ARTIFACT_WRITE_SOURCE = "agnes:artifact.update"
 
 _NEWER = {
@@ -26,6 +27,8 @@ class WorkflowEventsPgRepository:
         return self._engine
 
     def observe(self, *, artifact_id: str, source: str, event_key: str, revision: str, run_id: str | None) -> str:
+        if source.startswith(RESERVED_SOURCE_PREFIX):
+            raise WorkflowError(f"event sources starting with {RESERVED_SOURCE_PREFIX!r} are reserved")
         params = {"a": artifact_id, "s": source, "k": event_key, "rev": revision, "run": run_id}
         with self._engine.begin() as conn:
             inserted = conn.execute(
@@ -68,7 +71,9 @@ class WorkflowEventsPgRepository:
         conn.execute(
             sa.text(
                 "INSERT INTO workflow_event_revisions (artifact_id, source, event_key, revision, first_run_id, "
-                "notified_at) VALUES (:a, :s, :k, :rev, :run, CURRENT_TIMESTAMP) ON CONFLICT DO NOTHING"
+                "notified_at) SELECT :a, :s, :k, :rev, :run, CURRENT_TIMESTAMP WHERE NOT EXISTS (SELECT 1 FROM "
+                "workflow_event_revisions WHERE artifact_id = :a AND source = :s AND event_key = :k) "
+                "ON CONFLICT DO NOTHING"
             ),
             {
                 "a": workflow_artifact_id,
@@ -88,7 +93,7 @@ class WorkflowEventsPgRepository:
                 ),
                 {"a": workflow_artifact_id, "s": ARTIFACT_WRITE_SOURCE, "k": invocation_id},
             ).scalar()
-        return int(value) if value is not None else None
+        return int(value) if isinstance(value, str) and value.isascii() and value.isdigit() else None
 
     def claim_notification(self, *, artifact_id: str, source: str, event_key: str, revision: str) -> bool:
         with self._engine.begin() as conn:

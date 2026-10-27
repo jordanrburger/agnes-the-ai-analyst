@@ -220,6 +220,7 @@ class OpenAICompatExtractor:
             LLMRefusalError: Model refused to respond.
             LLMUnsupportedError: Required feature not supported and no fallback allowed.
         """
+        self.last_usage = None
         strategies = self._get_strategies()
         # Computed once, shared by every strategy fallback below — a
         # whole-CALL budget, not one per strategy attempt.
@@ -257,6 +258,17 @@ class OpenAICompatExtractor:
             f"No supported structured output strategy for {self._safe_url} "
             f"with configured mode '{self._structured_output}'"
         )
+
+    last_usage: dict[str, int] | None = None
+
+    def _add_usage(self, usage: Any) -> None:
+        if usage is None:
+            return
+        previous = self.last_usage or {}
+        self.last_usage = {
+            "input_tokens": previous.get("input_tokens", 0) + int(getattr(usage, "prompt_tokens", 0) or 0),
+            "output_tokens": previous.get("output_tokens", 0) + int(getattr(usage, "completion_tokens", 0) or 0),
+        }
 
     def _get_strategies(self) -> list[str]:
         """Get ordered list of strategies to try based on configuration."""
@@ -426,6 +438,7 @@ class OpenAICompatExtractor:
                     )
                 else:
                     response = client.chat.completions.create(**kwargs)
+                self._add_usage(getattr(response, "usage", None))
                 _trace.set_output_from_openai(response)
                 if response.choices[0].finish_reason == "length":
                     raise LLMTruncatedError(

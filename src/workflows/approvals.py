@@ -115,16 +115,19 @@ def approver_prompt(action: Mapping[str, Any]) -> str:
 def approver_agent_problem(agent: Mapping[str, Any], ai_config: Mapping[str, Any] | None = None) -> str | None:
     from connectors.llm.factory import resolve_model_tier
 
+    if len(str(agent.get("system_prompt") or "").strip()) > MAX_AGENT_POLICY_CHARS:
+        return f"the approver agent's own policy is longer than {MAX_AGENT_POLICY_CHARS} characters"
     model = agent.get("model")
     if not model:
         return None
-    try:
-        resolve_model_tier(str(model))
-    except ValueError:
-        return f"the approver agent's model {model!r} is not one the approver check can use"
     provider = str((ai_config or {}).get("provider") or "anthropic").lower()
-    if provider not in ("anthropic", "vertex"):
-        return f"the approver agent's model cannot run on the {provider!r} provider this server is set to"
+    if provider in ("anthropic", "vertex"):
+        try:
+            resolve_model_tier(str(model))
+        except ValueError:
+            return f"the approver agent's model {model!r} cannot run on the {provider!r} provider this server uses"
+    elif provider != "openai_compat":
+        return f"the approver check cannot run on the {provider!r} provider"
     return None
 
 
@@ -135,12 +138,13 @@ def approver_model(agent: Mapping[str, Any], ai_config: Mapping[str, Any] | None
     if problem:
         raise UnsupportedApprover(problem)
     if agent.get("model"):
-        return resolve_model_tier(str(agent["model"]))
+        provider = str((ai_config or {}).get("provider") or "anthropic").lower()
+        return str(agent["model"]) if provider == "openai_compat" else resolve_model_tier(str(agent["model"]))
     return str((ai_config or {}).get("model") or DEFAULT_MODEL)
 
 
 def approver_system(agent: Mapping[str, Any]) -> str:
-    own = str(agent.get("system_prompt") or "").strip()[:MAX_AGENT_POLICY_CHARS]
+    own = str(agent.get("system_prompt") or "").strip()
     if not own:
         return APPROVER_POLICY_TEXT
     return (
@@ -371,7 +375,7 @@ class WorkflowApprovalGate:
             else:
                 cost = actual_cost_usd(model, verdict.usage) if verdict.usage else bound
                 ctx.budget.settle(reservation, cost)
-                self._close(runs, run_id, "succeeded", verdict, cost=float(cost))
+                self._close(runs, run_id, "succeeded", verdict, cost=float(cost), estimated=not verdict.usage)
         return self._decide(ctx, repo, row, verdict, run_id)
 
     def _precheck(
@@ -403,6 +407,7 @@ class WorkflowApprovalGate:
         *,
         error_code: str | None = None,
         cost: float | None = None,
+        estimated: bool = False,
     ) -> None:
         runs.close_run(
             run_id,
@@ -410,7 +415,10 @@ class WorkflowApprovalGate:
             summary=verdict.reason,
             error_code=error_code,
             cost_usd=cost,
-            outcome={VERDICT_KEY: {"allow": verdict.allow, "reason": verdict.reason}},
+            outcome={
+                VERDICT_KEY: {"allow": verdict.allow, "reason": verdict.reason},
+                "usage_estimated": estimated,
+            },
         )
 
     def _resume(self, ctx: StepContext, repo: Any, runs: Any, row: dict[str, Any], now: datetime) -> dict:
