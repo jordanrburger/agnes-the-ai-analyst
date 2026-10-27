@@ -359,6 +359,7 @@ def test_every_shipped_example_validates_without_warnings(monkeypatch):
     )
     assert examples
     for path in examples:
+        assert "$run.input" not in path.read_text(encoding="utf-8"), path.name
         result = validate_definition(parse_definition_text(path.read_text(encoding="utf-8")))
         assert result.valid, (path.name, [i.public() for i in result.errors])
         assert result.warnings == [], (path.name, [i.public() for i in result.warnings])

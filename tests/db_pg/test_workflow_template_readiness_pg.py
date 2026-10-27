@@ -62,6 +62,9 @@ def _seed(world):  # noqa: F811
     for slug, agent_id in LENT_AGENTS.items():
         agents_repo().create(id=agent_id, owner_user_id=LENDER, name=slug, slug=slug, status="ready")
     table_registry_repo().register(id="t_sales", name="your_sales_table", source_type="keboola", query_mode="local")
+    table_registry_repo().register(
+        id="t_campaigns", name="your_campaigns_table", source_type="keboola", query_mode="local"
+    )
     collection = file_corpora_repo().create(name="Campaigns", slug="campaigns", description=None, created_by=OWNER)
     mcp_sources_repo().upsert(id="src-jira", name="Jira", transport="http", url="https://src-jira.example.com/mcp")
     from src.db import SYSTEM_EVERYONE_GROUP

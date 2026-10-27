@@ -19,8 +19,11 @@ bindings:
   jira: {connection: "your-jira-connection"}
 budget: {usd: 12}
 do:
+  - campaign_ids:
+      call: agnes.query
+      input: {sql: "SELECT campaign_id FROM your_campaigns_table WHERE status = 'ready' ORDER BY campaign_id LIMIT 1"}
   - fresh:
-      by: $run.input.campaign_keys
+      by: $campaign_ids.output.rows
       scope: workflow
   - proceed:
       switch:
@@ -90,7 +93,7 @@ do:
                           call: email.send
                           input: {to: [$bindings.partner], subject: $draft.output.subject, body: $draft.output.body}
                           approval: [agent($bindings.cos), person($bindings.sender_person)]
-                          dedupe_by: $run.input.campaign_keys
+                          dedupe_by: $campaign_ids.output.rows
                       - wait_for_reply:
                           human: $bindings.sender_person
                           task: "Has the partner replied? Check the mailbox, then answer."
