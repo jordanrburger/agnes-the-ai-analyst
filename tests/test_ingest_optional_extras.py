@@ -210,7 +210,7 @@ def test_allowlisted_formats_without_a_reader_are_exactly_the_ones_we_name():
     story: any tier-1 extension that neither the allowlist-independent
     fallbacks nor docling-only set covers would reject with the old generic
     message, i.e. an accepted upload with an unexplained failure."""
-    from src.corpus_allowlist import TIER1_EXTENSIONS
+    from src.corpus_allowlist import SWITCHED_TIER1_EXTENSIONS, TIER1_EXTENSIONS
     from src.ingest.runner import TABULAR_EXTS
     from src.ingest.text_extract import (
         _HTML_EXTS,
@@ -225,9 +225,9 @@ def test_allowlisted_formats_without_a_reader_are_exactly_the_ones_we_name():
         | set(TABULAR_EXTS)
         | set(_OFFICE_EXTS)
         | set(_UNREADABLE_TIER1)
-        | {"pdf", "eml", "epub"}
+        | {"pdf", "eml", "epub", "vsdx"}
     )
-    unexplained = set(TIER1_EXTENSIONS) - covered
+    unexplained = (set(TIER1_EXTENSIONS) | set(SWITCHED_TIER1_EXTENSIONS)) - covered
     assert unexplained == set(), (
         f"tier-1 uploads with no reader and no named reason: {sorted(unexplained)} — either add a "
         "fallback, add them to _OFFICE_EXTS so the shared converter reads them and the rejection "
@@ -457,3 +457,51 @@ def test_retrieval_mode_matches_the_installed_extra():
 
     expected = "hybrid" if embedding_capability() else "lexical_only"
     assert retrieval_mode() == expected
+
+
+def _minimal_vsdx(tmp_path) -> str:
+    ns = "http://schemas.microsoft.com/office/visio/2012/main"
+    rel_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    path = tmp_path / "process.vsdx"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr(
+            "visio/pages/pages.xml",
+            f'<Pages xmlns="{ns}" xmlns:r="{rel_ns}"><Page ID="0" Name="Intake"><Rel r:id="rId1"/></Page></Pages>',
+        )
+        z.writestr(
+            "visio/pages/_rels/pages.xml.rels",
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="page" Target="page1.xml"/></Relationships>',
+        )
+        z.writestr(
+            "visio/pages/page1.xml",
+            f'<PageContents xmlns="{ns}"><Shapes>'
+            '<Shape ID="1"><Text>Deal <cp IX="0"/>received</Text></Shape>'
+            '<Shape ID="2" Type="Group"><Text>Review</Text><Shapes><Shape ID="3"><Text>Score target</Text></Shape>'
+            "</Shapes></Shape>"
+            '<Shape ID="4"><Text>Yes</Text></Shape>'
+            "</Shapes><Connects>"
+            '<Connect FromSheet="4" FromCell="BeginX" ToSheet="1"/><Connect FromSheet="4" FromCell="EndX" ToSheet="3"/>'
+            "</Connects></PageContents>",
+        )
+    return str(path)
+
+
+def test_vsdx_is_read_on_every_build(tmp_path, stdlib_only):
+    text = extract_text(_minimal_vsdx(tmp_path), "vsdx").full_text
+
+    assert "## Intake" in text
+    assert "- Deal received" in text and "- Score target" in text
+    assert "- Deal received → Score target (Yes)" in text
+    assert "- Yes\n" not in text
+
+
+def test_broken_vsdx_rejects_without_blaming_a_missing_extra(tmp_path):
+    path = tmp_path / "a.vsdx"
+    path.write_bytes(b"not a zip at all")
+
+    with pytest.raises(UnsupportedDocument) as exc:
+        extract_text(str(path), "vsdx")
+
+    assert "vsdx" in str(exc.value) and "built without" not in str(exc.value)
