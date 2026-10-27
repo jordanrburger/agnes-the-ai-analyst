@@ -1,6 +1,6 @@
 ---
 name: sharepoint-test-tenant
-description: Stand up an isolated Microsoft 365 trial tenant with SharePoint for testing the Agnes SharePoint connector, create the Graph app registrations Agnes connects with, fill it with the fictional enterprise corpus from keboola/agnes-sharepoint-corpus. Use only when the user explicitly asks to set up, fill or tear down a test SharePoint tenant.
+description: Stand up an isolated Microsoft 365 trial tenant with SharePoint for testing the Agnes SharePoint connector, create the Graph app registrations Agnes connects with, fill it with the fictional enterprise corpus from keboola/agnes-sharepoint-corpus. Use only when the user explicitly asks to set up, fill or tear down a test SharePoint tenant, or to test against, connect an Agnes to or reuse the existing Keboola test tenant.
 disable-model-invocation: true
 allowed-tools: Bash, Read, Write, Edit, Grep, Glob
 ---
@@ -42,7 +42,9 @@ of that is written in the repository.
   `AGNES_CONFIG_DIR` and `AGNES_SERVER` so the other login survives. Do not run
   `agnes self-upgrade` in the repository venv, worktrees share it.
 - **The production customer instance is read-only** from here. Every change in
-  the tenant goes in `TENANT_CHANGES.md` with its undo.
+  the tenant goes in `TENANT_CHANGES.md` with its undo, kept in the git-ignored
+  `.scratch/` of the person doing the work and shared with whoever else uses
+  the tenant.
 
 Run every command from the repository root with
 `S=.claude/skills/sharepoint-test-tenant/scripts` set; the commands below call
