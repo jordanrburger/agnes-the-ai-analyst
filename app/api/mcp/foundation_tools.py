@@ -14235,7 +14235,7 @@ def register_foundation_tools(
         """
         return await _artifact_call("post", f"/api/workflow-runs/{_path_segment(run_id)}/cancel", json={})
 
-    @tool(read_only=False, title="Settle A Workflow Action Of Unknown Outcome")
+    @tool(read_only=False, title="Set A Workflow Action Outcome")
     async def workflow_reconcile(run_id: str, invocation_id: str, outcome: str, note: str | None = None) -> dict:
         """Say whether a workflow action whose outcome is unknown was sent. Only the workflow's owner, an active deputy, or the person whose connection made the send may; check the outside service first.
 
