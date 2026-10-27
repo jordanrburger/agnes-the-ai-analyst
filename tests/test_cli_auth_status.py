@@ -405,7 +405,8 @@ def test_classify_401_a_reauth_fixing_detail_is_credential_expired():
     err = classify_401({"detail": "Token revoked"})
     assert isinstance(err, CredentialExpired)
     assert err.code == "credential_expired"
-    assert str(err) == "Your credential expired. Run: agnes auth login"
+    assert str(err) == "Your token was revoked. Run: agnes auth login"
+    assert str(classify_401({"detail": "Token expired"})) == "Your credential expired. Run: agnes auth login"
 
 
 def test_classify_401_a_structural_detail_is_credential_rejected_and_passthrough():
@@ -738,7 +739,7 @@ def test_main_top_level_net_via_a_real_subprocess_no_traceback():
     body = json.loads(result.stdout)
     assert body == {
         "error": "credential_expired",
-        "message": "Your credential expired. Run: agnes auth login",
+        "message": "Your token was revoked. Run: agnes auth login",
     }
 
 

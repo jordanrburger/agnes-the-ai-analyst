@@ -79,7 +79,7 @@ def test_a_reachable_servers_401_is_the_typed_credential_expired_error(monkeypat
     assert result.exit_code == 1
     assert json.loads(result.stdout) == {
         "error": "credential_expired",
-        "message": "Your credential expired. Run: agnes auth login",
+        "message": "Your credential is invalid or expired. Run: agnes auth login",
     }
 
 

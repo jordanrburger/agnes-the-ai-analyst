@@ -119,7 +119,8 @@ identity payload (name, features, onboarding journey) or want a non-zero
 exit when the stored credential is rejected — `whoami` surfaces that
 rejection as a typed error, one of `{"error": "not_signed_in"}` (no
 credential sent at all), `{"error": "credential_expired"}` (revoked,
-expired, or otherwise fixed by running `agnes auth login` again), or
+expired, or otherwise fixed by running `agnes auth login` again; the
+`message` field says which), or
 `{"error": "credential_rejected"}` (a structural refusal — a wrong-surface
 agent PAT, a deactivated account — where re-running `agnes auth login`
 would fail again identically; the `message` field carries the server's own
