@@ -75,9 +75,7 @@ class _Base:
         return _plan(ctx)[0]
 
     def authorize(self, plan: EffectPlan, ctx: StepContext) -> Any:
-        return authorize_plan(
-            plan, ctx, operation=str(plan.destination.get("tool")), connection=str(plan.destination.get("connection"))
-        )
+        return authorize_plan(plan, ctx, connection=str(plan.destination.get("connection")))
 
     def simulate(self, ctx: StepContext, plan: EffectPlan) -> Mapping[str, Any]:
         return {"ref": "simulated:" + digest_of(plan.payload)[7:19]}

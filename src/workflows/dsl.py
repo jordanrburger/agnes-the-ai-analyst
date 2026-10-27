@@ -39,7 +39,7 @@ BINDING_KINDS = (
     "connection",
 )
 
-RUN_VARIABLES = ("previous_success", "id", "trigger_kind", "started_at")
+RUN_VARIABLES = ("previous_success", "id", "trigger_kind", "started_at", "input")
 
 STEP_KIND_KEYS = ("agent", "call", "action", "human", "workflow", "by")
 CONTROL_KEYS = ("switch", "fork", "for", "do")

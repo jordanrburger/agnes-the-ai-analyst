@@ -56,7 +56,7 @@ def _issues(label: str, issues: list[dict]) -> None:
         typer.echo(f"  {label} {issue['path']}: {issue['message']} [{issue['code']}]")
 
 
-@workflow_app.command("dsl")
+@workflow_app.command("dsl", rich_help_panel="Write")
 def workflow_dsl(as_json: bool = typer.Option(False, "--json")):
     """Show the workflow language and the actions a call step may use."""
     resp = api_get("/api/workflows/dsl")
@@ -75,7 +75,7 @@ def workflow_dsl(as_json: bool = typer.Option(False, "--json")):
     typer.echo("The full JSON Schema: agnes workflow dsl --json")
 
 
-@workflow_app.command("validate")
+@workflow_app.command("validate", rich_help_panel="Write")
 def workflow_validate(file: str = _FILE, as_json: bool = typer.Option(False, "--json")):
     """Check a workflow without saving it."""
     resp = api_post("/api/workflows/validate", json=_body(file))
@@ -95,7 +95,71 @@ def workflow_validate(file: str = _FILE, as_json: bool = typer.Option(False, "--
         raise typer.Exit(1)
 
 
-@workflow_app.command("list")
+@workflow_app.command("import-bpmn", rich_help_panel="Write")
+def workflow_import_bpmn(
+    file: str = typer.Argument(..., metavar="FILE", help="A BPMN 2.0 file (.bpmn or .xml); - reads standard input."),
+    process: str | None = typer.Option(
+        None, "--process", help="The process id to convert when the file holds several."
+    ),
+    draft_out: str | None = typer.Option(None, "--draft-out", help="Write the draft workflow (YAML) to this file."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Turn a BPMN file into a workflow draft; nothing is saved.
+
+    Prints a report of what each element became and which ones were not carried over.
+    """
+    payload: dict[str, Any] = {"xml": _read(file)}
+    if process is not None:
+        payload["process"] = process
+    resp = api_post("/api/workflows/bpmn-drafts", json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if draft_out and body.get("yaml"):
+        Path(draft_out).write_text(body["yaml"], encoding="utf-8")
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    report = body["report"]
+    summary = report["summary"]
+    typer.echo(
+        f"Process {report['process']['id']}: {summary.get('mapped', 0)} mapped, {summary.get('approximated', 0)} "
+        f"approximated, {summary.get('not_carried', 0)} not carried, {summary.get('ignored', 0)} ignored."
+    )
+    for element in report["elements"]:
+        if element["outcome"] == "mapped" and not element["reason"]:
+            continue
+        label = element["name"] or element["id"]
+        typer.echo(f"  {element['outcome']}: {element['type']} {label!r} [{element['id']}]")
+        if element["became"]:
+            typer.echo(f"    became: {element['became']}")
+        if element["reason"]:
+            typer.echo(f"    why: {element['reason']}")
+    if report["bindings_to_fill"]:
+        typer.echo("Bindings to fill before saving:")
+        for binding in report["bindings_to_fill"]:
+            lane = f", lane {binding['lane']}" if binding.get("lane") else ""
+            typer.echo(f"  {binding['name']} ({binding['kind']}{lane}): used by {', '.join(binding['used_by'])}")
+            for hint in binding.get("hints") or []:
+                typer.echo(f"    hint from the file: {hint}")
+    for note in report["notes"]:
+        typer.echo(f"Note: {note}")
+    validation = body["validation"]
+    typer.echo(
+        "The draft is valid." if validation["valid"] else f"The draft has {len(validation['errors'])} problem(s):"
+    )
+    _issues("error", validation["errors"])
+    _issues("warning", validation["warnings"])
+    if body.get("yaml") is None:
+        typer.echo("No YAML was produced because the draft is not valid; use --json to read it.")
+    elif draft_out:
+        typer.echo(f"Draft written to {draft_out}. Fill the bindings, then: agnes workflow create {draft_out}")
+    else:
+        typer.echo("")
+        typer.echo(body["yaml"])
+
+
+@workflow_app.command("list", rich_help_panel="Read")
 def workflow_list(
     limit: int = typer.Option(100, "--limit", min=1, max=200, help="At most this many."),
     as_json: bool = typer.Option(False, "--json"),
@@ -117,7 +181,7 @@ def workflow_list(
         typer.echo(f"[{row['artifact_id']}] {row.get('title')}  latest v{row.get('latest_version')}, {active}{paused}")
 
 
-@workflow_app.command("show")
+@workflow_app.command("show", rich_help_panel="Read")
 def workflow_show(
     artifact_id: str = typer.Argument(
         ..., metavar="WORKFLOW", callback=_resolve, help="The workflow's artifact id, share id, or link."
@@ -152,7 +216,7 @@ def workflow_show(
         typer.echo(chosen["yaml"])
 
 
-@workflow_app.command("create")
+@workflow_app.command("create", rich_help_panel="Write")
 def workflow_create(
     file: str = _FILE,
     title: str | None = typer.Option(None, "--title", help="The artifact's title; the workflow name by default."),
@@ -173,7 +237,7 @@ def workflow_create(
     _issues("warning", body["warnings"])
 
 
-@workflow_app.command("update")
+@workflow_app.command("update", rich_help_panel="Write")
 def workflow_update(
     artifact_id: str = typer.Argument(
         ..., metavar="WORKFLOW", callback=_resolve, help="The workflow's artifact id, share id, or link."

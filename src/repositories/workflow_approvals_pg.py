@@ -8,6 +8,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 from src.workflows.errors import ApprovalClosed, NotEligible, PayloadConflict, new_id
+from src.workflows.fence import Fence, assert_fence
 from src.workflows.locks import lock_root, root_of_invocation
 
 
@@ -296,9 +297,9 @@ class WorkflowApprovalsPgRepository:
             conn.execute(
                 sa.text(
                     "SELECT 1 FROM workflow_deputies d JOIN workflow_runs r ON r.artifact_id = d.artifact_id "
-                    "WHERE r.id = :root AND d.deputy_user_id = :user AND d.ends_at > :now"
+                    "WHERE r.id = :root AND d.deputy_user_id = :user AND d.ends_at > clock_timestamp()"
                 ),
-                {"root": approval["root_run_id"], "user": user_id, "now": now},
+                {"root": approval["root_run_id"], "user": user_id},
             ).first()
         )
 
@@ -329,9 +330,10 @@ class WorkflowApprovalsPgRepository:
                 total += int(result.rowcount or 0)
         return total
 
-    def cancel_open_for_root(self, root_run_id: str) -> int:
+    def cancel_open_for_root(self, root_run_id: str, *, fence: Fence | None = None) -> int:
         with self._engine.begin() as conn:
             lock_root(conn, root_run_id)
+            assert_fence(conn, fence)
             conn.execute(
                 sa.text(
                     "SELECT id FROM workflow_approvals WHERE root_run_id = :root "

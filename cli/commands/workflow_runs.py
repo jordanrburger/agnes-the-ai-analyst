@@ -1,0 +1,105 @@
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import typer
+
+from cli.client import api_get, api_post
+from cli.commands.workflow import _fail, _resolve, workflow_app
+
+_WORKFLOW = typer.Argument(
+    ..., metavar="WORKFLOW", callback=_resolve, help="The workflow's artifact id, share id, or link."
+)
+
+
+def _show(body: dict[str, Any], as_json: bool, line: str) -> None:
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+    else:
+        typer.echo(line)
+
+
+@workflow_app.command("run", rich_help_panel="Run and own")
+def workflow_run(
+    artifact_id: str = _WORKFLOW,
+    key: str | None = typer.Option(None, "--key", help="The same key again returns the same run."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Start a live run of the active version (the owner)."""
+    resp = api_post(f"/api/workflows/{artifact_id}/runs", json={"idempotency_key": key} if key else {})
+    if resp.status_code != 201:
+        _fail(resp)
+    body = resp.json()
+    _show(body, as_json, f"Started run {body['id']} ({body['state']})")
+
+
+@workflow_app.command("test-run", rich_help_panel="Run and own")
+def workflow_test_run(
+    artifact_id: str = _WORKFLOW,
+    from_step: str | None = typer.Option(None, "--from-step", help="Start at this step; needs --seed-run."),
+    seed_run: str | None = typer.Option(None, "--seed-run", help="A saved run whose outputs seed earlier steps."),
+    key: str | None = typer.Option(None, "--key", help="The same key again returns the same run."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Start a test run: reads run live, writes are simulated."""
+    payload = {k: v for k, v in {"from_step": from_step, "seed_run_id": seed_run, "idempotency_key": key}.items() if v}
+    resp = api_post(f"/api/workflows/{artifact_id}/test-runs", json=payload)
+    if resp.status_code != 201:
+        _fail(resp)
+    body = resp.json()
+    _show(body, as_json, f"Started test run {body['id']} ({body['state']})")
+
+
+@workflow_app.command("runs", rich_help_panel="Read")
+def workflow_runs(
+    artifact_id: str = _WORKFLOW,
+    limit: int = typer.Option(50, "--limit", min=1, max=200),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List a workflow's runs, newest first."""
+    resp = api_get(f"/api/workflows/{artifact_id}/runs", params={"limit": limit})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    for run in body["data"]:
+        typer.echo(f"{run['id']}  {run['mode']}  {run['state']}  {run['trigger_kind']}  {run['created_at']}")
+    if not body["data"]:
+        typer.echo("No runs yet.")
+
+
+@workflow_app.command("run-show", rich_help_panel="Read")
+def workflow_run_show(run_id: str = typer.Argument(..., metavar="RUN"), as_json: bool = typer.Option(False, "--json")):
+    """Show a run: steps, attempts, receipts and the paths it exercised."""
+    resp = api_get(f"/api/workflow-runs/{run_id}")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    run = body["run"]
+    typer.echo(f"{run['id']}  {run['mode']}  {run['state']}" + (f"  {run['error']}" if run.get("error") else ""))
+    for step in body["steps"]:
+        typer.echo(f"  {step['step_path']}  {step['state']}  attempts {step['attempts']}")
+    for inv in body["invocations"]:
+        typer.echo(f"  action {inv['contract_name']}  {inv['state']}  attempts {len(inv['attempts'])}")
+    paths = body["paths"]
+    typer.echo(f"Exercised: {', '.join(paths['exercised']) or 'none'}")
+    if paths["not_exercised"]:
+        typer.echo(f"Not exercised: {', '.join(paths['not_exercised'])}")
+    if paths["simulated_writes"]:
+        typer.echo(f"Simulated writes: {', '.join(paths['simulated_writes'])}")
+
+
+@workflow_app.command("cancel", rich_help_panel="Run and own")
+def workflow_cancel(run_id: str = typer.Argument(..., metavar="RUN"), as_json: bool = typer.Option(False, "--json")):
+    """Stop a run and every run nested in it."""
+    resp = api_post(f"/api/workflow-runs/{run_id}/cancel", json={})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    _show(body, as_json, "Already finished." if body["already_finished"] else f"Cancelling run {body['run_id']}")

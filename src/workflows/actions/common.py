@@ -146,7 +146,7 @@ def find_connection(ctx: StepContext, provider: str) -> dict[str, Any]:
     return dict(source)
 
 
-def authorize_plan(plan: EffectPlan, ctx: StepContext, *, operation: str | None, connection: str | None) -> Any:
+def authorize_plan(plan: EffectPlan, ctx: StepContext, *, connection: str | None) -> Any:
     from src.workflows.authority import Operation, authorize_operation
 
     contract = contract_registry.get_contract(plan.contract_name)
@@ -164,7 +164,7 @@ def authorize_plan(plan: EffectPlan, ctx: StepContext, *, operation: str | None,
         Operation(
             run_id=ctx.run_id,
             contract=contract.name,
-            operation=operation,
+            operation=contract.name,
             connection=connection,
             resources=resources,
             outputs=outputs,

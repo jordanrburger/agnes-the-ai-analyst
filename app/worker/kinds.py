@@ -1521,6 +1521,18 @@ def _run_agent_notify_sweep(payload: dict) -> dict:
     return run_sweep_job(payload)
 
 
+def _run_workflow_run(payload: dict, claim: ClaimContext) -> dict:
+    from src.workflows.engine.jobs import run_workflow_job
+
+    return run_workflow_job(payload, claim)
+
+
+def _run_workflow_sweep(payload: dict) -> dict:
+    from src.workflows.engine.jobs import run_sweep_job
+
+    return run_sweep_job(payload)
+
+
 def _run_agent_task_sweep(payload: dict) -> dict:
     from src.agent_tasks.commands import run_sweep_job
 
@@ -2831,6 +2843,25 @@ def register_all_kinds() -> None:
         JobKind(
             name="agent-notify-sweep",
             handler=_run_agent_notify_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="workflow-run",
+            handler=_run_workflow_run,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+            takes_claim=True,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="workflow-sweep",
+            handler=_run_workflow_sweep,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,

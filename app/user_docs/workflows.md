@@ -81,6 +81,51 @@ definition of the latest version, or of the one you ask for with `--version`.
 The same actions are in the `workflow_*` tools of the MCP server and in the
 `/api/workflows` API.
 
+## Running a workflow
+
+`agnes workflow run WORKFLOW` starts a run of the active version with the owner's rights; only the owner can. `agnes workflow test-run WORKFLOW` runs it in test mode: reads happen for real, every write is replaced by a labelled simulated receipt. To rework one step, `agnes workflow test-run WORKFLOW --from-step STEP --seed-run RUN` starts at that step and takes the earlier steps' saved results from RUN (the same version).
+
+`agnes workflow runs WORKFLOW` lists runs, `agnes workflow run-show RUN` shows every step, attempt and receipt and which paths ran, and `agnes workflow cancel RUN` stops a run and everything nested in it. A restart of Agnes in the middle of a run loses and repeats nothing. If the outcome of a send is unknown, the run stops and says so; it never sends again by itself.
+
+## Start from a BPMN diagram
+
+If your process is already drawn in a BPMN 2.0 tool, import the file instead of writing it again:
+
+```bash
+agnes workflow import-bpmn invoice-approval.bpmn --draft-out invoice-approval.yaml
+```
+
+Nothing is saved. You get a draft and a list of what every element of the diagram became. Tasks turn into
+steps for a person or an agent, exclusive gateways into a choice, parallel gateways into steps that run side by
+side, and sub-processes into a group of steps. Some things cannot be carried over: timers, messages, boundary
+events, calls to other processes and loops without a limit. Each one is listed with the reason, and your agent
+asks you what to do about it. Every person or agent the diagram implies is a placeholder called `unassigned` that
+you replace before you save the draft with `agnes workflow create`. The file is checked as untrusted text:
+files with external references or an unusual size are refused.
+
+## Check it, then activate it
+
+```bash
+agnes workflow readiness <workflow>
+agnes workflow activate <workflow> --acknowledge <pair-id>
+```
+
+`readiness` checks, without calling a model, that the agents, people, connections, consents and permissions the workflow depends on exist and may be used, and that its dollar cap is set. Anything that is not green blocks activation; a connection that did not answer in time shows as unknown. Where information from one place would be visible in a wider one (a Linear project posted to a Slack channel) the check lists the pair with an id; you acknowledge it when you activate, and the acknowledgement is tied to those exact places.
+
+Only the owner activates, using their own session or token. Nothing runs without it, and every new version is activated again.
+
+## Consents
+
+When a workflow uses someone else's connection, the definition names that person. They lend it with `agnes workflow consent grant <workflow> --connection slack --operation slack.post_message`, can narrow it, and withdraw it with `agnes workflow consent revoke`. Giving or withdrawing a consent means the owner activates the workflow again; withdrawing pauses it.
+
+## Deputies and handover
+
+The owner names a deputy until an end date with `agnes workflow deputy add <workflow> <user> --until <date>`. A deputy can pause and resume, rerun a failed run, settle an unknown outcome and answer approvals routed to the owner. Each of these is recorded under the deputy's name and the owner is told. A deputy never activates, changes consents or uses their own accounts.
+
+`agnes workflow handover <workflow> --to <user>` gives the workflow to someone else. It is paused, approvals waiting are cancelled, consents that do not allow succession end, and the new owner resumes it, collects the consents it needs and activates it.
+
+Pausing, deactivating and withdrawing a consent keep working even when Workflows are turned off.
+
 ## Who can do what
 
 Anyone signed in can write a workflow and becomes its owner. Sharing follows

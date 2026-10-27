@@ -81,3 +81,7 @@ class NestingTooDeep(WorkflowError):
 
 class SeedNotAllowed(WorkflowError):
     code = "seed_not_allowed"
+
+
+class AuthorityRevoked(WorkflowError):
+    code = "authority_revoked"

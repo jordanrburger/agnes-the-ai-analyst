@@ -36,7 +36,7 @@ class ArtifactUpdate:
         return build_plan(ctx, contract, content=content, destination=destination)
 
     def authorize(self, plan: EffectPlan, ctx: StepContext) -> Any:
-        return authorize_plan(plan, ctx, operation="artifact.update", connection=None)
+        return authorize_plan(plan, ctx, connection=None)
 
     def simulate(self, ctx: StepContext, plan: EffectPlan) -> Mapping[str, Any]:
         return {"version": 0}

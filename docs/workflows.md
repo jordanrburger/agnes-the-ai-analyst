@@ -23,6 +23,7 @@ saving a version never makes it run.
 |---|---|
 | `GET /api/workflows/dsl`, `agnes workflow dsl`, `workflow_dsl` | The JSON Schema and the action contracts |
 | `POST /api/workflows/validate`, `agnes workflow validate`, `workflow_validate` | Every problem of a definition, each with a code and a path; saves nothing |
+| `POST /api/workflows/bpmn-drafts`, `agnes workflow import-bpmn`, `workflow_import_bpmn` | Converts a BPMN 2.0 file into a draft and a report of what each element became; saves nothing |
 | `POST /api/workflows`, `agnes workflow create`, `workflow_create` | Saves a new workflow as an Artifact (a person or their agent) |
 | `POST /api/workflows/{id}/versions`, `agnes workflow update`, `workflow_update` | Saves a new version (an Editor); a stale `base_version` is refused with `409` |
 | `GET /api/workflows`, `agnes workflow list`, `workflow_list` | The workflows you can open |
@@ -84,6 +85,51 @@ Rules the validator enforces beyond the schema:
 the version number and the owner are set by Agnes. Output schemas may use a
 short notation (`{problem: bool, severity: [low, medium, high], quotes: [string]}`)
 that is stored as JSON Schema.
+
+## Importing a BPMN file
+
+`POST /api/workflows/bpmn-drafts` (`agnes workflow import-bpmn FILE`, `workflow_import_bpmn`) reads a BPMN 2.0
+file and answers with a **draft** definition, a **report** of every element and the validator's verdict on the
+draft. It saves nothing; the person reviews the draft and saves it through the normal create path. Any signed-in
+person may use it while the switch is on.
+
+The file is untrusted. `src/workflows/bpmn.py` parses it with `defusedxml` (no DTD, no entities, no external
+references, nothing is fetched), refuses a file over 1 MB, nested over 40 levels, with over 5000 elements, more than 50 attributes on an element, or names and namespaces over 100 characters (checked before the XML is parsed, so namespace expansion cannot exhaust memory), and
+replaces every `$` in imported text so a diagram label can never become a reference.
+
+| BPMN | Becomes |
+|---|---|
+| User, manual and plain task | `human` step; the person binding is proposed per lane |
+| Service, script, send and business-rule task | `agent` step placeholder; the designer picks an agent or replaces it with a `call`. A script body is never copied |
+| Exclusive gateway | An `agent` step that picks a labelled path (the flow conditions are copied into its task text, never evaluated), then a `switch`; the gateway's default flow is the `default` case |
+| Parallel gateway; several unconditioned flows out of one element | `fork`, joined when all finish (at most 8 branches) |
+| Inclusive, event-based and complex gateway | Approximated as an exclusive choice and reported: an inclusive gateway runs one path, not all matching ones |
+| Sub-process | An inline `do` group; an event sub-process is not carried |
+| Standard loop with `loopMaximum`, multi-instance with a numeric cardinality | `for` with `max_iterations` (capped at 20) and `while: true`; the loop condition is not carried |
+| A cycle in the graph, a loop without a maximum | Not carried: the back edge is cut and reported, the steps run once |
+| Timer, message, signal and link events, boundary events, receive task, call activity | Not carried, each with its reason; the flow continues past catch events |
+| Timer start event | Not carried: the draft is `trigger: manual` |
+| Lanes | One `person_<lane>` and `agent_<lane>` binding proposal per lane that holds a carried step |
+| A condition on a single outgoing flow | A deciding `agent` step and a one-case `switch` (no match ends the workflow), reported |
+| A path that ends the process after steps, while other paths go on | Left out of the switch when no default exists (no match ends the workflow) and reported; the steps on it are not carried |
+| Several flows meeting at a node that is not a parallel join after a fork (or a parallel join after an exclusive choice) | Carried as the draft allows and reported as approximated |
+| Assignees (`potentialOwner`, `performer`, modeller `assignee` attributes), extension elements, documentation that is not copied | Listed in the element's reason and, for assignees, as `hints` on the binding proposal; never applied |
+| Annotations, data objects, pools, message flows and definition-level messages, signals and errors | Ignored, each listed with a reason |
+
+Every binding in the draft holds the placeholder `unassigned`; the report lists each one with the steps that use it
+(`bindings_to_fill`). The draft validates as written, so the owner must replace those placeholders before the
+workflow does anything useful.
+
+### Presenting the report (designer agent)
+
+1. Say how many elements were `mapped`, `approximated`, `not_carried` and `ignored` (`report.summary`).
+2. Go through every `approximated` and `not_carried` element in the order of the report. For each, name it as the
+   diagram does (`name`), say what it became (`became`) or why it was left out (`reason`), and ask the person what
+   they want: accept, replace by a step of another kind, add a `for` loop with a limit, or drop it. Do not decide
+   silently and do not skip an element because it looks minor.
+3. Ask who or which agent fills each binding in `bindings_to_fill`. A person binding names a person; an agent binding
+   names one of the owner's agents.
+4. Apply the answers to `draft`, check it with `workflow_validate` and only then save it with `workflow_create`.
 
 ## Action contracts
 
@@ -167,7 +213,13 @@ repositories already enforce.
    again. `workflow_cursors` keeps a monotonic observation cursor per
    `(workflow, source, scope)`.
 9. **Action contracts** as above, fingerprinted per saved version.
-10. **Disclosure.** The validator reports which source and destination
+10. **Reduced view.** A deputy who cannot open the workflow as an Artifact gets only the verdict and the check codes from the readiness check, and no consent list.
+
+**Mutating tools.** For a write contract, readiness, `authorize_operation` and the claim require that the credential subject holds the mutating grant of the passthrough tool the contract maps to (the registry tool whose name matches the contract); a tool not in the registry is not checked.
+
+**Pinned consents.** Activation re-checks, under the workflow lock, that every consent it pins is still live (`clock_timestamp()`). Readiness compares a consent's output restriction with the definition's fixed destination values.
+
+**Disclosure.** The validator reports which source and destination
     pairs a definition connects. The one supported pair is a Linear project to a
     Slack channel, which needs the owner's acknowledgement recorded at
     activation; any other pair is reported as blocked. Provenance labels through
@@ -194,6 +246,32 @@ Two transaction-scoped advisory locks decide every ordering question; row locks 
 2. **Root-run lock**, keyed by the root run id. Every write anywhere in a run tree takes it first: cancel, nested-run creation, step-run writes, run transitions, invocation planning, claim, mark-sent, record-result, reconcile, approval request, decision, expiry and cancellation, and budget reserve, settle, mark-unknown and release.
 
 An operation that needs both takes the workflow lock first and the root-run lock second. After its lock an operation may take row locks freely: a claim shares the workflow rows of its parent chain so a pause or an epoch bump either happens before it or waits for it, and it consumes only the approvals named for the invocation being claimed, in sorted id order. Expiry processes one root per transaction in sorted order. Reads take no locks.
+
+## The engine
+
+A run is one root run (plus nested runs sharing its root) driven by the durable job queue: the job kind `workflow-run` holds the run's coordinator, `workflow-sweep` (every minute, from the scheduler) starts due schedule slots, expires approvals and wakes open runs. Neither uses the legacy scheduler path. A coordinator pass (a tick) walks the saved definition from the top; every finished step is read back from its saved row, every control decision (the chosen switch case, a loop's list, a while check) is saved before its successors are scheduled, so a restarted pass repeats nothing.
+
+| Part | Rule |
+|---|---|
+| Fence | Every write of a tick (steps, run states, invocation planning, child runs, claims, send marks, receipts, event observation, budget reservations and approval cancellation) checks, in the same transaction, after the root-run lock and against the wall clock, that its job's lease is still held. A worker whose lease expired gets `lease_lost` and stops. |
+| Orphans | At the start of a tick, an attempt left `claimed` by a lost worker is closed as rejected (nothing was sent); one left `sent` is closed as unknown for a write (never retried, reconcile it) and as rejected for a read. |
+| Effects | A `call` step goes plan, claim, mark sent, send, receipt through the dispatch API. The claim re-checks cancel, pause, epoch and approvals; the receipt and the step's result are written in one transaction. A send that raises is unknown for a write and rejected for a read. A keyed write may resend after a definite refusal with the same key and never consumes its approval again. |
+| Authority | The executor builds the authority operation (it knows the contract) and answers `authorize(plan, ctx)`; the engine asks right before planning and again before every claim, and before an agent starts. A missing, empty or failing answer blocks the step as `authority_unavailable`; a denial or `ActionBlocked` blocks it with the reason. The credential subject and consent are stored on the invocation. |
+| Retry | `retry` on an agent step or a read call: a failed attempt is an attempt of the same step, with `backoff_seconds` between attempts. Executors must treat `run` and `send` as idempotent for one invocation key and attempt. |
+| Deadlines | A step `budget.minutes` and the run's `budget.minutes` are durable: they are checked on every tick, so a restart does not extend them. |
+| Wake | A waiting run returns a wake time to the queue; the sweep also wakes every open run each minute, so a lost wake delays a run by at most a minute. |
+| Switch off | A running run becomes `blocked` and sends nothing; turning the switch on resumes it. Cancel and inspect keep working. |
+| Cancel | `request_cancel` marks the whole tree. The next tick asks agent executors to stop, cancels open approvals and settles reservations (released only when every executor confirmed it stopped, otherwise kept as unknown and counted), and only then finishes every run, step and planned invocation. A crash in between repeats the cleanup. A cancel that arrives while a step finishes wins: no step or run reaches `succeeded` or `failed` once a cancel is pending. A failed run stops its other open steps the same way. An attempt in flight is unknown. |
+| Resume | A run in `waiting_for_approval`, `blocked` or `outcome_unknown` returns to `running` when ticked again, nested runs included. The sweep wakes an `outcome_unknown` run only after one of its actions was reconciled. |
+| Event dedup | `dedupe_by` claims the notification of every key inside the claim transaction, before the send, so two runs cannot both send; a definite refusal gives the claim back, a lost reply keeps it and the step unknown. |
+
+Step kinds: `switch` takes the first case whose `when` holds, else `default`; `default: end` or no match ends the workflow successfully. `fork` runs its branches and joins only when all succeeded; a failed branch stops further steps in the others. `for` takes a list (more items than `max_iterations` fails the loop) or a `while` check (stops at the limit). A `workflow` step runs the pinned child as a nested run of the same root and returns the child's top-level step outputs; its input is read as `$run.input`. `by` records business-event keys; `dedupe_by` on a call skips it once every key was notified, and the notification is claimed in the same transaction as the receipt. `checks` that are expressions are evaluated; other check text is recorded as unverified.
+
+A test run reads live and never writes: a write step gets a simulated receipt (`label: simulated`, payload and destination digests) saved in the step, and no invocation. `from_step` with `seed_run_id` seeds every step before it from the saved run's outputs (same version only); the start step is kept in the run's trigger key. Seeding is checked again on each tick (the starter must still be an Editor).
+
+The executor protocol lives in `src/workflows/engine/executors.py`: `StepExecutor` (agent, human), `ActionExecutor` (plan, send, simulate for `call`), `ApprovalGate`, and a registry. With nothing installed the engine blocks the step instead of guessing; with no approval gate a step that needs approval waits.
+
+Runs end `succeeded`, `failed`, `rejected` (an approval was refused or expired), `cancelled`, or stop in `blocked`, `waiting_for_approval` or `outcome_unknown` until someone acts.
 
 ## Call actions and approvals
 
@@ -254,6 +332,32 @@ Decisions worth knowing:
 
 ## Not built yet
 
-Activation and the readiness check, consent and deputy management, the workflow watcher, the web
-pages and the designer agent's skill. They land one release at a time behind the
+The agent executor, the workflow watcher, the web pages and the designer agent's skill. They land one release at a time behind the
 same switch.
+
+## Authority: readiness, activation, consents, deputies, handover
+
+| Surface | What it does |
+|---|---|
+| `GET /api/workflows/{id}/readiness`, `agnes workflow readiness`, `workflow_readiness` | The readiness check (owner, deputies; an agent only inside its intersection and without live probes) |
+| `POST .../activation`, `agnes workflow activate`, `workflow_activate` | Activates a version (the owner, as a person with their own session or token; never a chat or agent credential) |
+| `DELETE .../activation`, `POST .../pause`, `POST .../resume` | Retire the activation; pause; resume (owner, or a deputy for pauses the owner or a failure limit set) |
+| `GET`/`POST .../consents`, `DELETE .../consents/{id}` | List, lend your own connection, withdraw |
+| `GET .../deputies`, `PUT`/`DELETE .../deputies/{user}` | Name a deputy until an end date, end the grant, read what deputies did |
+| `POST .../handover` | The owner hands the workflow to another person |
+
+Deactivating, pausing and withdrawing a consent only reduce authority and keep working while the switch is off; everything else answers `404 feature_disabled`.
+
+**Readiness check.** No model is called. Local checks: the definition validates again and still has its digest, no action contract drifted, the owner is active and the workflow not paused, `budget.usd` is set, bindings resolve (people exist, artifacts are changeable, connections available), agents exist and are ready, step profiles can be enforced (a per-step `egress_allow`, an unmapped sandbox template or `network: none` while sandboxes have open internet are red), every consent the definition asks for is given and covers the operations, outputs and destinations, nested workflows are active at their pinned digest and ready, and every disclosure pair is either acknowledged by the owner or, if unsupported, blocked. A connection a consenter lends is not required of the owner. Live checks: one per connection with an 8 second timeout, four at a time, twelve connections and 20 seconds in all; a healthy observation under 15 minutes old of a shared source is reused, a per-user source is always probed. A probe that did not answer is `unknown` and, like `red`, blocks activation. The duration is logged and returned.
+
+**Disclosure.** An acknowledgement id (`pair_id`) hashes the resolved source and destination values (project, channel), so changing either invalidates the owner's earlier acknowledgement.
+
+**Activation.** Owner only. The epoch and the current activation are read before the checks and compared when the activation is written, so a consent granted or withdrawn, a handover or another activation in between fails the call with `409`. The record pins action contract fingerprints, agent ids, consents and nested activations, and a snapshot per agent step (agent configuration digest and composed profile).
+
+**`authorize_operation`** is called right before each claim. It binds one credential subject (the owner, or the consenter when the activation pins a consent for that connection) and intersects that subject's current rights, the consent scope, the activation and the agent limits. The caller cannot choose the operation or connection: they come from the contract, and the step must declare the contract (an agent step only its read tools). `claim_attempt` always runs the same check again inside its transaction, derived from the locked invocation's stored subject, consent and contract: the subject's account, the consent's liveness (`clock_timestamp()`), that a consent pinned for the connection is the one carried, and the subject's current access to the connection (enabled, granted, connected). The permitted subject comes from the activation (the owner, or the consenter pinned for that connection) and the invocation must carry exactly that subject; the connection checked is the one pinned by id at activation, not a lookup by name. An invocation planned without a subject cannot be claimed unless its contract uses the owner's service, and the service contracts re-check their own authority at the claim (the owner's manage level on every artifact an `artifact.update` step can target; every pinned agent still ready, unpaused and unedited). Group-grant visibility and the connection's state are re-read inside the claim transaction; the artifact level check runs just before it opens, so it is not atomic with it. The executor builds the `Operation` with `step` the step name (steps inside `do`, `switch`, `fork` and `for` are found by name), `resources` only the destination values and `outputs` a field to values map.
+
+**Consents.** Granted by the person for their own connection, only for what the definition asks; a narrower scope is accepted. Granting and withdrawing move the authority epoch, so an active workflow has to be activated again; withdrawing pauses it.
+
+**Deputies.** Owner-managed, end date required (at most 366 days). A deputy may view, pause, resume, rerun a failed run, resolve an unknown outcome and answer approvals routed to the owner. Each operation is stored with the deputy's identity in the same transaction as the change and the owner is notified (`owner_notified_at` is set only when delivery worked). The deputy grant and the owner are re-checked under the workflow lock.
+
+**Handover.** In one transaction: ownership moves, the workflow is paused, the epoch moves, pending approvals are cancelled, consents that do not allow succession lapse and deputies are removed. Root-run locks are taken after the workflow lock and before the workflow row is updated, so a concurrent claim cannot deadlock with it.

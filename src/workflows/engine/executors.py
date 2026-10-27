@@ -58,6 +58,7 @@ class StepContext:
     budget: BudgetPort
     agent_run_id: str | None = None
     deadline_at: datetime | None = None
+    credential_subject_user_id: str | None = None
 
     @property
     def dry_run(self) -> bool:
@@ -94,8 +95,23 @@ class StepBlocked:
 StepOutcome = StepDone | StepFailed | StepWaiting | StepBlocked
 
 
+class ActionBlocked(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class AuthorityVerdict:
+    allowed: bool
+    message: str = ""
+    credential_subject_user_id: str | None = None
+    consent_id: str | None = None
+    limits: Mapping[str, Any] = field(default_factory=dict)
+
+
 @runtime_checkable
 class StepExecutor(Protocol):
+    def authorize(self, ctx: StepContext) -> AuthorityVerdict: ...
+
     def run(self, ctx: StepContext) -> StepOutcome: ...
 
     def cancel(self, ctx: StepContext) -> None: ...
@@ -144,7 +160,7 @@ class SendResult:
 class ActionExecutor(Protocol):
     def plan(self, ctx: StepContext) -> EffectPlan: ...
 
-    def authorize(self, plan: EffectPlan, ctx: StepContext) -> Any: ...
+    def authorize(self, plan: EffectPlan, ctx: StepContext) -> AuthorityVerdict: ...
 
     def send(self, ctx: StepContext, plan: EffectPlan, attempt: AttemptRef) -> SendResult: ...
 
@@ -196,18 +212,9 @@ class ExecutorRegistry:
 
 _lock = threading.Lock()
 _registry = ExecutorRegistry()
-_defaults_installed = False
 
 
 def registry() -> ExecutorRegistry:
-    global _defaults_installed
-    if not _defaults_installed:
-        with _lock:
-            if not _defaults_installed:
-                from src.workflows.actions import install
-
-                install(_registry)
-                _defaults_installed = True
     return _registry
 
 
