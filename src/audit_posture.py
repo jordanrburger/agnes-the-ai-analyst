@@ -2347,6 +2347,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/sync": "exempt:ui_support",
     "GET /admin/tables": "exempt:ui_support",
     "GET /admin/telemetry": "exempt:ui_support",
+    "GET /admin/telemetry/health": "exempt:ui_support",
     "GET /admin/tokens": "exempt:ui_support",
     "GET /admin/usage": "exempt:ui_support",
     "GET /admin/users": "exempt:ui_support",
@@ -2690,6 +2691,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/telemetry/identities": "telemetry.identities.read",
     "GET /api/admin/telemetry/required": "telemetry.required.read",
     "GET /api/admin/telemetry/quiet": "telemetry.quiet.read",
+    "GET /api/admin/telemetry/health": "telemetry.health.read",
     "GET /api/me/telemetry": "exempt:self",
     "GET /{full_path:path}": "exempt:ui_support",
 }
@@ -2737,6 +2739,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/admin/sessions/kpis",
         "GET /api/admin/telemetry/required",
         "GET /api/admin/telemetry/quiet",
+        "GET /api/admin/telemetry/health",
         "GET /api/admin/telemetry/summary",
         "GET /api/admin/users/{user_id}/activity",
         "GET /api/admin/knowledge-repositories",

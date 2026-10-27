@@ -5229,6 +5229,22 @@ class TestTelemetryIngestAdminSmoke:
         assert admin.status_code == 200 and admin.json()["members"] == [], admin.text
         assert mine.status_code == 200 and mine.json()["quiet"] is False, mine.text
 
+    def test_telemetry_health_answers_per_backend(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        s = seeded_app_both
+        c = s["client"]
+        assert c.get("/api/admin/telemetry/health", headers=_admin_headers(s)).status_code == 404
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "telemetry_health" or real(name))
+        admin = c.get("/api/admin/telemetry/health?window=1h", headers=_admin_headers(s))
+        if s["backend"] == "duckdb":
+            assert admin.status_code == 501 and admin.json()["error"] == "requires_postgres_backend", admin.text
+            return
+        body = admin.json()
+        assert admin.status_code == 200 and body["verdict"]["loss_measured"] is False, admin.text
+        assert body["requests"]["total"] == 0 and body["period"]["minutes"] == 60
+
 
 class TestUiPreviewsSmoke:
     def test_routes_answer_per_backend(self, seeded_app_both, monkeypatch):

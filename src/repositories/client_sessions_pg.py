@@ -1251,6 +1251,75 @@ class ClientSessionsPgRepository:
             "duplicate_summaries": duplicates,
         }
 
+    def projection_backlog(self) -> dict:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "select count(*) as sessions, min(last_received_at) as oldest_received_at "
+                        "from client_sessions where revision > coalesce(projected_revision, 0)"
+                    )
+                )
+                .mappings()
+                .one()
+            )
+        return {"sessions": row["sessions"], "oldest_received_at": row["oldest_received_at"]}
+
+    def senders(self, since: datetime, until: datetime) -> dict:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "select count(*) filter (where last_sent >= :since and last_sent < :until) as sent, "
+                        "count(*) filter (where first_seen >= :since and first_seen < :until) as new_senders "
+                        "from (select owner_user_id, max(last_telemetry_at) as last_sent, "
+                        "min(first_received_at) filter (where has_telemetry) as first_seen "
+                        "from client_sessions where owner_user_id is not null group by owner_user_id) owners"
+                    ),
+                    {"since": since, "until": until},
+                )
+                .mappings()
+                .one()
+            )
+        return {"sent": row["sent"], "new_senders": row["new_senders"]}
+
+    def sessions_without_account(self, since: datetime, until: datetime, limit: int) -> dict:
+        window = "last_received_at >= :since and last_received_at < :until"
+        with self._engine.connect() as conn:
+            counts = (
+                conn.execute(
+                    sa.text(
+                        f"select count(*) filter (where {window}) as in_period, count(*) as total, "
+                        f"count(*) filter (where {window} and identity_id is null) as in_period_no_identity "
+                        "from client_sessions where owner_user_id is null"
+                    ),
+                    {"since": since, "until": until},
+                )
+                .mappings()
+                .one()
+            )
+            identities = (
+                conn.execute(
+                    sa.text(
+                        "select i.id, i.kind, i.value, i.last_seen_at, count(*) as sessions "
+                        "from client_identities i join client_sessions s on s.identity_id = i.id "
+                        "where i.user_id is null and s.owner_user_id is null "
+                        "and s.last_received_at >= :since and s.last_received_at < :until "
+                        "group by i.id, i.kind, i.value, i.last_seen_at order by sessions desc, i.last_seen_at desc "
+                        "limit :limit"
+                    ),
+                    {"since": since, "until": until, "limit": limit},
+                )
+                .mappings()
+                .all()
+            )
+        return {
+            "sessions_in_period": counts["in_period"],
+            "sessions_total": counts["total"],
+            "sessions_in_period_without_identity": counts["in_period_no_identity"],
+            "identities": [dict(row) for row in identities],
+        }
+
     def list_identities(self, *, unassigned_only: bool, limit: int) -> list[dict]:
         with self._engine.connect() as conn:
             rows = (

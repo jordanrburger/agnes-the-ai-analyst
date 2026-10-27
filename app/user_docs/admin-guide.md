@@ -1052,6 +1052,15 @@ Being listed shows that a session was uploaded while no telemetry arrived, not
 why: telemetry switched off, a broken helper or a blocked network all look the
 same. Use the list to ask, not to conclude.
 
+### Is session telemetry arriving?
+
+With the `telemetry_health` switch on, the menu of the
+[Telemetry](/admin/telemetry) page opens **Telemetry health**: whether the
+receiver refused requests, how close it is to its limit, how far the usage
+reports are behind, and who is covered, for the last hour, 24 hours, 7 or 30
+days. It says what it cannot see and never claims that nothing was lost. See
+[Sending your Claude Code and Codex sessions](/documentation/session-telemetry).
+
 ### From the CLI (technical)
 
 - `agnes admin telemetry ingest-status`: when the last batch arrived,
@@ -1066,9 +1075,11 @@ same. Use the list to ask, not to conclude.
   member with no session in the window (7 days by default) is marked stale.
 - `agnes admin telemetry quiet`: the people whose telemetry went quiet, as
   in the section above (needs the `quiet_telemetry` switch).
+- `agnes admin telemetry health [--window 1h|24h|7d|30d] [--json]`: the same
+  as the Telemetry health page (needs the `telemetry_health` switch).
 
 The same actions are in the admin API under `/api/admin/telemetry/ingest`,
-`/api/admin/telemetry/identities` and `/api/admin/telemetry/quiet`.
+`/api/admin/telemetry/identities`, `/api/admin/telemetry/quiet` and `/api/admin/telemetry/health`.
 
 ## After setup: keep an eye on things
 

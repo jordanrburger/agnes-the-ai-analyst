@@ -6679,6 +6679,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Postgres-backed instance."
             ),
         },
+        "telemetry_health": {
+            "kind": "bool",
+            "default": _flag_default("features", "telemetry_health", False),
+            "hint": (
+                "Session telemetry health: the Telemetry health admin page, CLI command and MCP tool show whether "
+                "the OTLP receiver refused requests, how close its slots are to the limit, how far the reports are "
+                "behind and who is covered. The receiver counts either way. OFF closes the route and hides the "
+                "page, command and tool. Needs a Postgres-backed instance."
+            ),
+        },
         "activity_skills": {
             "kind": "bool",
             "default": _flag_default("features", "activity_skills", False),
