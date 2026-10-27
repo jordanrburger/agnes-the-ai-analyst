@@ -291,3 +291,21 @@ def test_the_smtp_settings_have_one_reader_that_both_mail_paths_use(monkeypatch)
     seen.clear()
     _common.send_smtp_email("a@example.invalid", "s", "b")
     assert seen["host"] == "patched.invalid"
+
+
+def test_a_malformed_port_is_never_parsed_without_a_host(monkeypatch):
+    from app.auth._common import smtp_configured
+
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    monkeypatch.setenv("SMTP_PORT", "not-a-port")
+    assert smtp_configured() is False
+
+
+def test_a_malformed_port_with_a_host_means_not_configured_not_an_exception(relay, monkeypatch):
+    from app.auth._common import smtp_configured
+
+    monkeypatch.setenv("SMTP_PORT", "not-a-port")
+    assert smtp_configured() is False
+    outcome = _deliver()
+    assert outcome.status == "rejected"
+    assert relay.instances == []
