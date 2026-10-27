@@ -977,15 +977,18 @@ def test_a_reason_written_while_the_earlier_one_is_being_delivered_is_not_lost(s
 def test_a_second_draft_for_the_same_workflow_is_announced_too(svc, pg_engine, model, monkeypatch):
     from src.repositories import workflows_repo
 
+    from src.repositories import notifications_inbox_repo, workflow_authority_repo
+
     saved, activation = _workflow(svc)
+    workflow_authority_repo().set_deputy(saved["artifact_id"], OTHER, OWNER, datetime.now(UTC) + timedelta(days=1))
     _run(activation)
     _age_items(pg_engine)
-    cls = type(__import__("src.repositories", fromlist=["notifications_inbox_repo"]).notifications_inbox_repo())
+    cls = type(notifications_inbox_repo())
     original = cls.add
     state = {"fail_once": True}
 
     def flaky(self, *args, **kwargs):
-        if kwargs.get("title") == "A fix was drafted" and state["fail_once"]:
+        if kwargs.get("user_id") == OTHER and state["fail_once"]:
             state["fail_once"] = False
             raise RuntimeError("inbox down")
         return original(self, *args, **kwargs)
