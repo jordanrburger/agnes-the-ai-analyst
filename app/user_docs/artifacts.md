@@ -797,7 +797,8 @@ Actions need an agent the reader may run. Read what a version declares with
 
 Tabs above the list are views of your artifacts: **All I can see**, **My work**
 (what you own), **Sent to me** (what was sent to you or one of your groups),
-**Watching**, and for admins **All on instance**. Each starts from its own,
+**Watching**, and for admins **All on instance** (while super admin mode is on,
+only a super admin can open it). Each starts from its own,
 empty set of filters. **Sent to me** leaves out what everyone on {{ brand }}
 can open; those are in **All I can see**.
 

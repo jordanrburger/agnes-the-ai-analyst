@@ -85,7 +85,12 @@ function WorkflowRoute() {
           },
         ],
         primaryAction: controls.canActivate ? (
-          <IconButton variant="primary" label={controls.activateLabel} onClick={controls.activate}>
+          <IconButton
+            variant="primary"
+            label={controls.activateChecking ? 'Checking readiness…' : controls.activateLabel}
+            disabled={controls.activateChecking || controls.activateBlockedReason !== undefined}
+            onClick={controls.activate}
+          >
             {controls.activateLabel}
           </IconButton>
         ) : undefined,
@@ -111,6 +116,11 @@ function WorkflowRoute() {
                 }
               >
                 {text}
+              </Note>
+            )}
+            {controls.canActivate && controls.activateBlockedReason && (
+              <Note tone="warn" heading="Not ready to activate">
+                {controls.activateBlockedReason}
               </Note>
             )}
             {workflow.needs_reactivation && !text && (

@@ -76,6 +76,7 @@ from app.artifacts import access as pub_access
 from app.artifacts import links_view
 from app.artifacts.access import human_id, require_agent_read_level, require_artifact_level
 from app.auth.dependencies import get_current_user
+from app.auth.super_admin import super_admin_refusal
 from app.cursor import MAX_OFFSET
 from app.instance_config import artifacts_config, get_metric_governance_enabled
 from src.artifacts import covers
@@ -449,9 +450,13 @@ def _list_filters(
     watching: bool,
     made_by_agents: bool,
 ) -> dict:
-    is_admin = pub_access._is_admin(user)
     scope = pub_access.restricted_principal_scope(user)
-    if view == "instance" and not pub_access.admin_sees_every_artifact(user):
+    sees_every_artifact = pub_access.admin_sees_every_artifact(user)
+    if view == "instance" and not sees_every_artifact:
+        if pub_access.admin_level_withheld(user):
+            raise super_admin_refusal(
+                "With super admin mode on, only a super admin sees every artifact on this instance."
+            )
         raise HTTPException(
             status_code=403,
             detail={"error": "admin_required", "message": "the instance-wide view is for admins"},
@@ -469,7 +474,7 @@ def _list_filters(
     out: dict = {
         "group_ids": pub_access._group_ids(uid),
         "view": view,
-        "is_admin": pub_access.admin_sees_every_artifact(user),
+        "is_admin": sees_every_artifact,
         "tag": _normalized_tag_or_400(tag) if tag else None,
         "keyword": _normalized_keyword_or_400(keyword) if keyword else None,
         "watching": watching,
@@ -552,8 +557,9 @@ def list_artifacts(
 
     ``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a
     Commenter/Editor role or instance-wide visibility, not owned), ``all``
-    (both — the default), ``instance`` (every artifact; admins only, ``403``
-    otherwise). ``q`` searches title, owner name/email, the caller's own
+    (both — the default), ``instance`` (every artifact; admins only, or super
+    admins while super admin mode is on: ``403 super_admin_required`` for a
+    Content admin, ``403 admin_required`` for anyone else). ``q`` searches title, owner name/email, the caller's own
     tags, the head version's summary and keywords and the text of the head
     document, ranked by relevance unless ``sort`` says otherwise (each row
     then carries ``search_snippet``); ``tag`` filters to one

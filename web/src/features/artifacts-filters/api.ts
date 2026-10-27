@@ -26,6 +26,7 @@ export const KEYS = {
   contentSystems: ['artifacts-filters', 'content-systems'] as const,
   contentSystem: (ref: string) => ['artifacts-filters', 'content-system', ref] as const,
   designSystemExamples: ['artifacts-filters', 'design-system-examples'] as const,
+  superAdmins: ['artifacts-filters', 'super-admins'] as const,
 }
 
 export function isNoDefaultChannel(error: unknown): boolean {
@@ -80,6 +81,7 @@ export function artifactsFiltersApi(api: ApiClient) {
       return res.codes?.[String(version)] ?? null
     },
     designSystems: () => unwrap(api.GET('/api/design-systems')),
+    superAdmins: () => unwrap(api.GET('/api/me/super-admins')),
     contentSystems: async () => {
       const byRef = new Map<string, components['schemas']['ContentSystemSummary']>()
       for (let offset = 0; ; offset += CONTENT_SYSTEMS_PAGE) {

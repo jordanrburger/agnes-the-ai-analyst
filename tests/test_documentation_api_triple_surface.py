@@ -1414,6 +1414,10 @@ _EXEMPT: dict[str, str] = {
         "authority changes stay interactive: who is a super admin is read and changed with "
         "`agnes admin super-admin list|add`, never by an agent tool"
     ),
+    "/api/me/super-admins": (
+        "who the super admins are is for a person a super admin gate refused, reached with `agnes super-admins`; "
+        "the route refuses agents and chat or MCP credentials, so no agent tool could call it"
+    ),
     "/api/admin/super-admins/{user_id}": (
         "authority changes stay interactive: a super admin is removed with `agnes admin super-admin remove`, "
         "never by an agent tool"
