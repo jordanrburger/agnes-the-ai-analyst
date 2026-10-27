@@ -568,3 +568,29 @@ def test_readiness_budget_uses_the_pinned_profile_like_the_runtime():
     run = readiness._Run("art", None)
     readiness._step_budget_checks(run, raw, agents, {})
     assert {c.subject for c in run.checks} == {"read", "assess"}
+
+
+def test_only_activation_readiness_ignores_the_pinned_profile(monkeypatch):
+    from src.workflows import activation, readiness
+
+    seen = []
+    monkeypatch.setattr(readiness, "_evaluate", lambda *a: seen.append(a[-1]))
+    readiness.readiness("art", 1)
+    readiness.readiness("art", 1, for_activation=True)
+    assert seen == [False, True]
+
+    class Stop(Exception):
+        pass
+
+    flags = []
+
+    def fake_readiness(*args, **kwargs):
+        flags.append(kwargs.get("for_activation"))
+        raise Stop
+
+    monkeypatch.setattr(activation, "readiness", fake_readiness)
+    monkeypatch.setattr(activation, "_require_owner", lambda u, a: None)
+    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: True)
+    with pytest.raises(Stop):
+        activation.activate(user_id="u", artifact_id="art", version_number=1)
+    assert flags == [True]

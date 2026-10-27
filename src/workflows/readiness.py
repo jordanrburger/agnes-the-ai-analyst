@@ -171,6 +171,7 @@ def readiness(
     *,
     acknowledged: Collection[str] = (),
     probe: bool = True,
+    for_activation: bool = False,
     now: datetime | None = None,
     prober: Prober | None = None,
     _depth: int = 0,
@@ -181,7 +182,7 @@ def readiness(
     run = _Run(artifact_id, clock)
     report = ReadinessReport(artifact_id, version_number, None, False, None)
     try:
-        _evaluate(run, report, version_number, set(acknowledged), probe, prober, _depth, _visited)
+        _evaluate(run, report, version_number, set(acknowledged), probe, prober, _depth, _visited, for_activation)
     except Exception as exc:
         logger.exception("workflow readiness failed for %s", artifact_id)
         run.red("readiness_failed", f"the readiness check could not finish ({type(exc).__name__})")
@@ -212,6 +213,7 @@ def _evaluate(
     prober: Prober | None,
     depth: int,
     visited: frozenset[str],
+    for_activation: bool = False,
 ) -> None:
     from src.repositories import workflow_activations_repo, workflows_repo
 
@@ -254,7 +256,7 @@ def _evaluate(
     _binding_checks(run, definition, owner, borrowed)
     _data_read_checks(run, report, definition, owner)
     agents = _agent_checks(run, report, definition, owner)
-    _step_budget_checks(run, definition, agents, _pinned_agent_snapshots(run.artifact_id, report.digest))
+    _step_budget_checks(run, definition, agents, {} if for_activation else _pinned_agent_snapshots(run.artifact_id, report.digest))
     _sandbox_checks(run, definition)
     connection_sources = _connection_checks(run, definition, owner)
     consent_pins = _consent_checks(run, report, definition, owner, connection_sources)

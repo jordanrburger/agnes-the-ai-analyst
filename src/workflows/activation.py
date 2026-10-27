@@ -68,7 +68,7 @@ def activate(
         if latest is None:
             raise WorkflowError("the workflow has no version")
         version_number = int(latest["version_number"])
-    report = readiness(artifact_id, version_number, acknowledged=set(acknowledged), probe=True, prober=prober)
+    report = readiness(artifact_id, version_number, acknowledged=set(acknowledged), probe=True, for_activation=True, prober=prober)
     if not report.ready or report.digest is None or report.authority_epoch is None:
         raise NotReady(report)
     if not get_agent_workflows_enabled():
