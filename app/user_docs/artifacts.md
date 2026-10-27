@@ -628,6 +628,12 @@ ways they can run:
   version shows per-reader data only while the current version's author is
   approved and its check has passed too.
 
+The **Data** section header reflects the saved settings: **No live data**
+when live data is off, **Same for everyone** with the refresh status for
+shared data, or **Each reader sees their own** with data held or released
+for per-reader data. Selecting another mode does not change the saved
+settings until you choose **Save data settings**.
+
 Live data is easiest to set up with an assistant: ask it to add live
 queries to your artifact, or use the `agnes artifact data-settings` command.
 
