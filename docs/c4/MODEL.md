@@ -1114,6 +1114,7 @@ Agnes's MCP servers, SSE with a PAT at /api/mcp and Streamable HTTP with OAuth 2
   - ← `mcpClients` MCP client — MCP tools [Streamable HTTP + OAuth 2.1]
   - ← `apiBroker` Secret broker — Relays the kai engine's MCP requests [HTTP]
   - ← `apiMcpSources` MCP sources — Registers passthrough tools [in-process]
+  - ← `gwToolRuntime` Tools runtime — Calls the agent's Agnes MCP tools with the run session's credential [HTTP]
 
 ##### MCP sources — `apiMcpSources`
 
@@ -2095,6 +2096,7 @@ Runs agents called as an API: one-shot and durable agent jobs with the agent_job
   - → `coordination` Coordination backend — Per-job pub/sub channel [Redis]
   - → `apiWalletPayments` Agent wallet payments — Spend mandates for agent runs [in-process]
   - → `gwArtifacts` Artifact harvest — Harvests a one-shot run's outputs before the sandbox pauses [in-process]
+  - → `gwToolRuntime` Tools runtime — Runs a tools agent's turn without a sandbox [in-process]
   - → `wkDeliveries` Outbound deliveries — Writes webhook and relay deliveries to the outbox when a job ends [job queue]
   - → `apiNotify` Notifications and operator mirrors — Notifies the owner when a run needs attention [in-process]
   - → `wkProfiler` Data profiler — Evaluates untrusted JSON Schemas in the JSON-over-stdin subprocess runner [in-process]
@@ -2137,6 +2139,20 @@ The artifact-companion profile (read-only, bound to one artifact version) and th
 - Used by:
   - ← `gwChatApi` Chat API — Validates artifact bindings and grounds reader selections [in-process]
   - ← `gwChatManager` ChatManager — Enforces artifact bindings and attaches approval previews to artifact writes [in-process]
+
+##### Tools runtime — `gwToolRuntime`
+
+*Component · Python, Pydantic AI*
+
+Runs a turn of an agent whose runtime is tools without a sandbox, behind the inprocess_llm_runtime switch: a Pydantic AI agent in this process with no shell or files, whose only tools are the Agnes MCP tools it reaches over the internal URL with the run session's own credential, so the agent's live authority, action policy and tool-call audit stay the server's. Tools that are not read-only ask the agent's unattended approvals; the sender's chat limits admit the run; most tools load on demand through tool search; a guard on every model request applies cancel, pause, the deadline, max turns, the monthly token budget and the run budget and records llm_calls and llm_usage. Serves agent API, schedule, trigger and delegated runs; chats keep the sandbox.
+
+- Uses:
+  - → `apiMcp` MCP server — Calls the agent's Agnes MCP tools with the run session's credential [HTTP]
+  - → `appState` App state — Run session messages, turn outcomes, usage and the llm_calls ledger [SQL]
+  - → `anthropic` Anthropic API — Sends the agent's model requests [HTTPS]
+  - → `vertex` Google Vertex AI — Sends the agent's model requests when the chat provider is Vertex [HTTPS]
+- Used by:
+  - ← `gwAgentRuns` Agent runs — Runs a tools agent's turn without a sandbox [in-process]
 
 ##### Artifact harvest — `gwArtifacts`
 
@@ -3151,6 +3167,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `gwChatManager` ChatManager — chat_sessions, chat_messages, participants and user_workdirs [SQL]
   - ← `gwWorkspace` Workspace and profile staging — Agent rows for the spawn-time profile and scope [SQL]
   - ← `gwAgentRuns` Agent runs — agent_runs, the agent_job_protocol outbox and execution profiles [SQL]
+  - ← `gwToolRuntime` Tools runtime — Run session messages, turn outcomes, usage and the llm_calls ledger [SQL]
   - ← `gwGrounding` Answer grounding and suggestions — table_registry, usage ranking and document rows [SQL]
   - ← `gwArtifacts` Artifact harvest — agent_artifacts rows [SQL]
   - ← `gwSlackBot` Slack bot — Slack binding codes and audit rows [SQL]
@@ -3644,8 +3661,8 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync at sign-in and from the Entra group source, and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiCollectionsApi`, `apiGroupSync`, `apiIdentityApi`, `wkCrawler`, `wkSpFreshness`, `wkSpPermissions`.
 - **Google Workspace** — `googleWorkspace`: OIDC sign-in, Admin SDK group sync at sign-in and on a 15-minute staleness check, per-user OAuth for BigQuery passthrough. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiSourceAccess`, `apiSourceConnections`.
 - **OIDC identity provider** — `oidcIdp`: Okta or another OIDC provider configured at runtime for sign-in; the Okta Management API for group sync. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiIdentityApi`.
-- **Anthropic API** — `anthropic`: Claude models, reached through the broker or by server-side components. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkPersonalAgent`, `wkWorkflowWatcher`.
-- **Google Vertex AI** — `vertex`: Claude models on Vertex with workload identity, and Gemini models for the in-process LLM runtime. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkPersonalAgent`, `wkWorkflowWatcher`.
+- **Anthropic API** — `anthropic`: Claude models, reached through the broker or by server-side components. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwToolRuntime`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkPersonalAgent`, `wkWorkflowWatcher`.
+- **Google Vertex AI** — `vertex`: Claude models on Vertex with workload identity, and Gemini models for the in-process LLM runtime. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwToolRuntime`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkPersonalAgent`, `wkWorkflowWatcher`.
 - **Google Gemini API** — `geminiApi`: Gemini models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`.
 - **OpenAI API** — `openaiApi`: OpenAI models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`.
 - **OpenAI-compatible endpoint** — `openaiCompat`: LiteLLM, OpenRouter, vLLM or a self-hosted detector: any endpoint the LLM client or anonymization reaches by base URL. Linked to: `agnes`, `wkAnonymize`, `wkLlmClient`.

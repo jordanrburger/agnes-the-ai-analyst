@@ -51,6 +51,14 @@ from app.auth.jwt import create_access_token
 from app.auth.super_admin import admin_reaches_item
 from app.auth_context import AuthContext, build_auth_context
 from app.chat.agent_display import initials as agent_initials
+from app.chat.tool_runtime import (
+    RUNTIME_SANDBOX,
+    RUNTIME_TOOLS,
+    RUNTIMES,
+    effective_runtime,
+    stored_runtime,
+    tools_runtime_available,
+)
 from app.resource_types import ResourceType
 from app.services.agent_activity import RunStates
 from app.services.agent_attention_notify import resolve_schedule_attention
@@ -132,6 +140,7 @@ _ITEM_TYPES = frozenset(
 _SCOPE_MODE_VALUES = frozenset({"all", "selected"})
 _MEMORY_WRITE_MODE_VALUES = frozenset({"off", "propose", "auto"})
 _GRAPH_MODE_VALUES = frozenset({"all", "none"})
+_RUNTIME_VALUES = frozenset(RUNTIMES)
 
 # Mirrors `src.repositories.agents._UPDATABLE` minus `slug` (immutable via
 # this API — see `update_agent`; the draft-slug-follow rule still writes it
@@ -149,6 +158,7 @@ _UPDATABLE_FIELDS = frozenset(
         "memory_mode",
         "memory_write_mode",
         "graph_mode",
+        "runtime",
         # Builder-shape projections (Task C1.1) — the same superset columns
         # the retired `/agents` builder router (`app/api/agents.py`, deleted
         # in Task C1.2) used to write.
@@ -197,6 +207,7 @@ class CreateAgentRequest(BaseModel):
     sign_in_modes: dict[str, str] | None = None
     action_policy: dict[str, dict[str, Any]] | None = None
     graph_mode: str | None = None
+    runtime: str | None = None
 
 
 class UpdateAgentRequest(BaseModel):
@@ -214,6 +225,7 @@ class UpdateAgentRequest(BaseModel):
     memory_mode: str | None = None
     memory_write_mode: str | None = None
     graph_mode: str | None = None
+    runtime: str | None = None
     sign_in_modes: dict[str, str] | None = None
     action_policy: dict[str, dict[str, Any]] | None = None
     # --- Builder-shape projections (Task C1.1), see CreateAgentRequest.
@@ -549,6 +561,8 @@ def _serialize(
             out[key] = str(out[key])
     out["instructions"] = out.get("system_prompt") or ""
     out["graph_mode"] = out.get("graph_mode") or "all"
+    out["runtime"] = stored_runtime(out)
+    out["effective_runtime"] = effective_runtime(out)
     out.pop("memory_auto_notice_at", None)
     if out.get("is_default") and use_pg():
         from app.chat.user_memory import write_mode_of
@@ -760,6 +774,22 @@ def _validate_mode_values(updates: dict[str, Any]) -> None:
             400,
             "invalid_mode",
             f"graph_mode must be one of {sorted(_GRAPH_MODE_VALUES)}, got '{graph_mode}'",
+        )
+
+
+def _validate_runtime(runtime: str | None, current: str | None) -> None:
+    if runtime is None:
+        return
+    if runtime not in _RUNTIME_VALUES:
+        raise _err(400, "invalid_mode", f"runtime must be one of {sorted(_RUNTIME_VALUES)}, got '{runtime}'")
+    if runtime == RUNTIME_TOOLS and current != RUNTIME_TOOLS and not tools_runtime_available():
+        if not use_pg():
+            raise RequiresPostgresBackend("agents.runtime")
+        raise _err(
+            409,
+            "tools_runtime_unavailable",
+            "the tools runtime needs the in-process LLM runtime (switch inprocess_llm_runtime); "
+            "this agent keeps running in a sandbox",
         )
 
 
@@ -1056,6 +1086,8 @@ async def create_agent(
     action_policy = _validated_action_policy(payload.action_policy)
     graph_mode = payload.graph_mode or "all"
     _validate_mode_values({"graph_mode": graph_mode})
+    runtime = RUNTIME_SANDBOX if payload.runtime is None else payload.runtime
+    _validate_runtime(runtime, None)
 
     from app.agent_avatar import new_agent_id
 
@@ -1080,6 +1112,7 @@ async def create_agent(
                 tables_mode="selected",
                 memory_mode="selected",
                 graph_mode=graph_mode,
+                runtime=runtime,
                 status=status,
                 role=_field("role", payload.role, ""),
                 tone=_field("tone", payload.tone, "concise"),
@@ -1346,7 +1379,8 @@ def _agent_rows_in_request(user: dict, runnable: bool, index_only: bool = False)
             [
                 r
                 for r in rows
-                if r.get("owner_user_id") == uid or (caller_is_admin and admin_reaches_item(r.get("owner_user_id"), uid))
+                if r.get("owner_user_id") == uid
+                or (caller_is_admin and admin_reaches_item(r.get("owner_user_id"), uid))
             ],
             scope_by_agent,
         )
@@ -1944,6 +1978,9 @@ async def update_agent(
         raise _err(400, "invalid_field", f"cannot update field(s): {sorted(bad)}")
 
     _validate_mode_values(updates)
+    if "runtime" in updates and updates["runtime"] is None:
+        raise _err(400, "invalid_mode", f"runtime must be one of {sorted(_RUNTIME_VALUES)}, got null")
+    _validate_runtime(updates.get("runtime"), stored_runtime(before))
     if "name" in updates and updates["name"] != before.get("name"):
         updates["name"] = _validated_agent_name(updates["name"])
     if "description" in updates and updates["description"] != before.get("description"):
@@ -2316,6 +2353,7 @@ async def duplicate_agent(
             tone=row.get("tone"),
             greeting=row.get("greeting"),
             graph_mode=row.get("graph_mode"),
+            runtime=effective_runtime(row),
             knowledge=kept_knowledge,
             plugins=kept_plugins,
             connections=kept_connections,
