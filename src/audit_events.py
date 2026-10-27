@@ -1218,6 +1218,36 @@ CATALOG: dict[str, AuditEvent] = {
     "chat_channel.admin_delete": AuditEvent(
         "chat_channel.admin_delete", "mutation", "An admin erased a channel with all of its threads and messages."
     ),
+    "collaborative_session.create": AuditEvent(
+        "collaborative_session.create",
+        "mutation",
+        "A person promoted one of their conversations into a Collaborative Session, lent their harness and invited people.",
+    ),
+    "collaborative_session.invite": AuditEvent(
+        "collaborative_session.invite",
+        "mutation",
+        "An owner or manager of a Collaborative Session invited more people to it.",
+    ),
+    "collaborative_session.accept": AuditEvent(
+        "collaborative_session.accept",
+        "mutation",
+        "A person accepted an invitation, set their guard rails and lent their whole harness to the session.",
+    ),
+    "collaborative_session.decline": AuditEvent(
+        "collaborative_session.decline",
+        "mutation",
+        "A person declined an invitation to a Collaborative Session.",
+    ),
+    "collaborative_session.invitation_cancel": AuditEvent(
+        "collaborative_session.invitation_cancel",
+        "mutation",
+        "The sender, an owner or a manager cancelled a pending invitation to a Collaborative Session.",
+    ),
+    "collaborative_session.guard_rails_update": AuditEvent(
+        "collaborative_session.guard_rails_update",
+        "mutation",
+        "A member replaced the guard rails document their lent harness is used under.",
+    ),
     "agent.allow_in_channels": AuditEvent(
         "agent.allow_in_channels", "mutation", "An agent's owner allowed or stopped allowing it in team channels."
     ),

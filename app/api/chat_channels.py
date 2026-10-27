@@ -227,6 +227,10 @@ class ChatChannelOut(BaseModel):
     ask_agent_refusal: str | None = None
     context_mode: str = "floor"
     copied: dict[str, Any] | None = None
+    kind: str | None = None
+    main_thread_id: str | None = None
+    artifact_id: str | None = None
+    source_conversation_id: str | None = None
 
 
 class ChatChannelListOut(BaseModel):
@@ -285,6 +289,7 @@ class ChatChannelThreadOut(BaseModel):
     turn: ChatChannelTurnOut | None = None
     read_seq: int = 0
     unread: int = 0
+    member_session_user_id: str | None = None
 
 
 class ChatChannelThreadListOut(BaseModel):
@@ -329,6 +334,7 @@ class ChatChannelMessageOut(BaseModel):
     created_at: datetime
     contributions_used: list[ChatChannelUsedContributionOut] | None = None
     tool_calls: list[ChatChannelToolCallOut] | None = None
+    imported_from_conversation_id: str | None = None
 
 
 class ChatChannelMessageListOut(BaseModel):
@@ -380,6 +386,7 @@ class ChatChannelRailChannelOut(BaseModel):
     blocked: bool
     sealed: bool
     mentioned: bool = False
+    kind: str | None = None
 
 
 class ChatChannelRailAgentOut(BaseModel):
@@ -486,6 +493,10 @@ def _channel_view(channel: dict, *, role: str | None = None, **extra: Any) -> di
         "archived_at": channel["archived_at"],
         "role": role,
         "context_mode": channel.get("context_mode") or "floor",
+        "kind": channel.get("kind"),
+        "main_thread_id": channel.get("main_thread_id"),
+        "artifact_id": channel.get("artifact_id"),
+        "source_conversation_id": channel.get("source_conversation_id"),
         **_agent_summary(channel["agent_id"]),
         **extra,
     }
@@ -526,6 +537,7 @@ def _thread_view(thread: dict, turn: dict | None = None, read_seq: int | None = 
         "turn": _turn_view(turn),
         "read_seq": read,
         "unread": last_seq - read,
+        "member_session_user_id": thread.get("member_session_user_id"),
     }
 
 
@@ -545,6 +557,7 @@ def _message_view(message: dict, names: dict[str, str | None]) -> dict:
         "mentions_agent": bool(message["mentions_agent"]),
         "turn_id": message["turn_id"],
         "created_at": message["created_at"],
+        "imported_from_conversation_id": message.get("imported_from_conversation_id"),
     }
 
 
@@ -664,6 +677,7 @@ def channel_rail(user: dict = Depends(_person)) -> dict:
                 "mentioned": readable and mentions_by_channel.get(channel["id"], 0) > 0,
                 "blocked": blocked,
                 "sealed": sealed,
+                "kind": channel.get("kind"),
             }
         )
     data = sorted(groups.values(), key=lambda g: (g["agent_name"].lower(), g["agent_id"]))
@@ -1204,7 +1218,7 @@ def update_thread(thread_id: str, body: ChatChannelUpdateThreadBody, user: dict 
 
 @router.get("/chat-channel-threads/{thread_id}/messages", response_model=ChatChannelMessageListOut)
 def list_messages(thread_id: str, after_seq: int = 0, limit: int = 100, user: dict = Depends(_person)) -> dict:
-    """One page of the thread's messages in order, after `after_seq`. The agent's answers are the messages whose `author_kind` is `agent`; `system` messages are typed notes (`turn_failed:<code>`, `answer_withheld:<code>`) that carry no content. `limit` is 1 to 200."""
+    """One page of the thread's messages in order, after `after_seq`. The agent's answers are the messages whose `author_kind` is `agent`; `system` messages are typed notes (`turn_failed:<code>`, `answer_withheld:<code>`, `member_joined:<user_id>`) that carry no content. A message imported from the conversation a Collaborative Session was promoted from carries `imported_from_conversation_id`. `limit` is 1 to 200."""
     check_limit(limit, channel_config.MAX_PAGE_SIZE)
     if limit < 1 or after_seq < 0:
         raise HTTPException(
@@ -1336,6 +1350,9 @@ def _notify_mentioned(user: dict, channel: dict, thread: dict, stored: dict, rec
 
 def _store_message(thread_id: str, user: dict, text: str, mention_flag: bool) -> tuple[dict, dict, bool]:
     thread, channel, _member, _items = _thread_ctx(thread_id, user)
+    owner_id = thread.get("member_session_user_id")
+    if owner_id and owner_id != user["id"]:
+        raise _error(403, "member_session_not_yours", member_user_id=owner_id)
     agent = agents_repo().get_by_id(channel["agent_id"]) or {}
     mentions = mention_flag or _mentions(text, agent.get("slug"))
 
@@ -1431,7 +1448,7 @@ def _admit_mention(manager: Any, thread_id: str, user: dict, channel: dict, mess
 
 @router.post("/chat-channel-threads/{thread_id}/messages", response_model=ChatChannelPostedMessageOut, status_code=201)
 async def post_message(thread_id: str, body: ChatChannelPostMessageBody, user: dict = Depends(_person)) -> dict:
-    """Post a message as the caller. A message that @mentions the channel's agent (`@<agent-slug>`, or `mention_agent`) starts one agent turn when the caller may run the agent; the answer appears as a later message of the thread once it is finished and has been checked against the current members. The message is stored whatever happens to the turn: `409 channel_thread_busy` while the agent is answering, `403 mention_requires_agent_access` for a member who may not run the agent, `409 channel_scope_not_shared` / `channel_sealed` while the channel is blocked or sealed, `429 concurrency_cap`, `503 chat_disabled` on a process that cannot run agents. Each refusal carries the stored `message`. `@<handle>` of another current member (their email's local part, or the full email when two members share it) is a person mention: it is stored on the message and notifies that member once, never starts an agent turn, and an @ that names a non-member or yourself stays plain text."""
+    """Post a message as the caller. A message that @mentions the channel's agent (`@<agent-slug>`, or `mention_agent`) starts one agent turn when the caller may run the agent; the answer appears as a later message of the thread once it is finished and has been checked against the current members. The message is stored whatever happens to the turn: `409 channel_thread_busy` while the agent is answering, `403 mention_requires_agent_access` for a member who may not run the agent, `409 channel_scope_not_shared` / `channel_sealed` while the channel is blocked or sealed, `429 concurrency_cap`, `503 chat_disabled` on a process that cannot run agents. Each refusal carries the stored `message`. A member session of a Collaborative Session is written only by its member: anyone else gets `403 member_session_not_yours` with `member_user_id`, and nothing is stored. `@<handle>` of another current member (their email's local part, or the full email when two members share it) is a person mention: it is stored on the message and notifies that member once, never starts an agent turn, and an @ that names a non-member or yourself stays plain text."""
     text = body.text.strip()
     if not text:
         raise _error(422, "message_empty")

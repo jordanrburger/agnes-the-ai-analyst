@@ -98,3 +98,34 @@ def instance_contribution_kinds() -> frozenset[str] | None:
         return None
     kinds = frozenset(str(k).strip() for k in raw if isinstance(k, str) and k.strip())
     return kinds or None
+
+
+def collaborative_sessions_enabled() -> bool:
+    from app.switches import switch_value
+
+    try:
+        if not bool(switch_value("collaborative_sessions")):
+            return False
+    except Exception:
+        return False
+    return shared_context_enabled()
+
+
+GUARD_RAIL_CLASSIFIER_ENGINES = ("llm", "jev")
+DEFAULT_GUARD_RAIL_CLASSIFIER_ENGINE = "llm"
+
+
+def guard_rail_classifier_engine() -> str:
+    from app.instance_config import get_value
+
+    raw = get_value("chat_channels", "guard_rail_classifier", default=DEFAULT_GUARD_RAIL_CLASSIFIER_ENGINE)
+    engine = str(raw or "").strip().lower()
+    return engine if engine in GUARD_RAIL_CLASSIFIER_ENGINES else DEFAULT_GUARD_RAIL_CLASSIFIER_ENGINE
+
+
+def guard_rail_classifier_url() -> str | None:
+    from app.instance_config import get_value
+
+    raw = get_value("chat_channels", "guard_rail_classifier_url", default=None)
+    url = raw.strip() if isinstance(raw, str) else ""
+    return url or None

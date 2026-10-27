@@ -1314,6 +1314,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "chat_channel_contributions": {
         PG: ("src.repositories.chat_channel_contributions_pg", "ChatChannelContributionsPgRepository"),
     },
+    "collaborative_sessions": {
+        PG: ("src.repositories.collaborative_sessions_pg", "CollaborativeSessionsPgRepository"),
+    },
     "agent_credentials": {
         PG: ("src.repositories.agent_credentials_pg", "AgentCredentialsPgRepository"),
     },
@@ -2424,6 +2427,10 @@ def agent_action_policy_repo() -> Any:
 
 def chat_channel_contributions_repo() -> Any:
     return _build("chat_channel_contributions")
+
+
+def collaborative_sessions_repo() -> Any:
+    return _build("collaborative_sessions")
 
 
 def agent_credentials_repo() -> Any:

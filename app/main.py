@@ -748,9 +748,11 @@ from app.api.chat_citation import router as chat_citation_router
 from app.api.chat_copresence import router as chat_copresence_router
 from app.api.chat_session_files import router as chat_session_files_router
 from app.api.chat_uploads import router as chat_uploads_router
+from app.api.chief_of_staff import router as chief_of_staff_router
 from app.api.claude_md import router as claude_md_router
 from app.api.cli_artifacts import router as cli_artifacts_router
 from app.api.cli_auth import router as cli_auth_router
+from app.api.collaborative_sessions import router as collaborative_sessions_router
 from app.api.collection_folder_reindex import router as collection_folder_reindex_router
 from app.api.collections import router as collections_router
 from app.api.company_decisions import router as company_decisions_router
@@ -788,6 +790,7 @@ from app.api.desktop_artifacts import router as desktop_artifacts_router
 from app.api.documentation import router as documentation_router
 from app.api.entity_builder import router as entity_builder_router
 from app.api.glossary import router as glossary_router
+from app.api.google_chat import router as google_chat_as_person_router
 from app.api.graph import legacy_router as graph_legacy_router
 from app.api.graph import router as graph_router
 from app.api.health import router as health_router
@@ -3837,6 +3840,7 @@ def create_app() -> FastAPI:
     app.include_router(chat_channels_agent_router)
     app.include_router(chat_channels_admin_router)
     app.include_router(chat_channel_contributions_router)
+    app.include_router(collaborative_sessions_router)
     app.include_router(standing_instructions_router)
     app.include_router(agent_delegation_router)
     app.include_router(agent_webhooks_router)

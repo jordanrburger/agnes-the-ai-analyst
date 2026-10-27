@@ -4713,6 +4713,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Read on every use."
             ),
         },
+        "guard_rail_classifier": {
+            "kind": "select",
+            "default": "llm",
+            "options": ["llm", "jev"],
+            "hint": (
+                "What decides each use of a member's lent harness in a Collaborative Session against their "
+                "guard rails: llm asks the instance's configured model, jev asks a decision model at "
+                "guard_rail_classifier_url. When it cannot answer, the use is refused. Read on every call."
+            ),
+        },
+        "guard_rail_classifier_url": {
+            "kind": "string",
+            "default": None,
+            "hint": (
+                "Base URL of the decision model used when guard_rail_classifier is jev; Agnes posts to "
+                "<url>/v1/systemone. Its API key, if it needs one, is the vault row "
+                "guard_rail_classifier_key. Read on every call."
+            ),
+        },
     },
     "standing_instructions": {
         "max_count": {

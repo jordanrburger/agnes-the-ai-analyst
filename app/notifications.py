@@ -46,6 +46,7 @@ _REASONS: dict[str, str] = {
     "artifact_share": "Someone shared an artifact with you",
     "artifact_mention": "You were mentioned",
     "channel_mention": "You were mentioned in a team channel",
+    "collaborative_session_invitation": "You were invited to a Collaborative Session",
     "artifact_watch": "You watch this artifact",
     "personal_agent_message": "Your artifact agent wrote this",
     "personal_agent_budget": "Your artifact agent ran out of budget",
@@ -156,7 +157,12 @@ def safe_inbox_url(url: Any) -> str | None:
         port = parts.port
     except ValueError:
         return None
-    if parts.scheme not in ("https", "http") or not parts.hostname or parts.username is not None or parts.password is not None:
+    if (
+        parts.scheme not in ("https", "http")
+        or not parts.hostname
+        or parts.username is not None
+        or parts.password is not None
+    ):
         return None
     origin = f"{parts.scheme}://{parts.hostname.lower()}" + (f":{port}" if port else "")
     return url if origin in _agnes_origins() else None

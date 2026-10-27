@@ -1149,7 +1149,16 @@ def test_the_rail_groups_channels_by_agent_and_unread_follows_read_marks(world):
     group = rail["data"][0]
     assert group["agent_id"] == world.agent_id and group["agent_name"] == "Analyst"
     assert group["channels"] == [
-        {"id": channel_id, "name": "Pricing", "unread": 3, "blocked": False, "sealed": False, "mentioned": False}
+        {
+            "id": channel_id,
+            "name": "Pricing",
+            "unread": 3,
+            "blocked": False,
+            "sealed": False,
+            "mentioned": False,
+            "agent_channel": False,
+            "kind": None,
+        }
     ]
     assert _rail_channel(world, channel_id, "alice")["unread"] == 0
 

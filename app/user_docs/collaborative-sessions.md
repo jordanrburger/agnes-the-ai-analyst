@@ -1,0 +1,71 @@
+---
+title: "Collaborative Sessions: one session, several people, each with their own harness"
+summary: Promote a conversation of yours into a session other people join, each lending their whole harness under their own guard rails.
+section: Building with Agnes
+order: 16
+requires: collaborative_sessions
+---
+
+## What a Collaborative Session is
+
+A **Collaborative Session** is one session that several people work in with one agent. You start it by promoting a conversation of yours and inviting people; the conversation itself stays as it is.
+
+Everyone who accepts **lends their whole harness**: the connections they are signed in to, the data they can read, their Store skills, their memory notes, their standing instructions and their Job Description. The session's agent can use all of it for the whole session. Every use runs **as that person**, with their own access, and is checked against **their guard rails** first. For now only tools that read are lent: nothing in a harness can create, send or delete anything.
+
+It is built on [channels where everyone brings their own things](/documentation/channel-contributions): instead of sharing items one by one, each member lends everything at once and sets the rules in one document.
+
+## Promote a conversation
+
+Pick a conversation of yours and give the session:
+
+- a **title**, and a **goal** if the title does not say what the session is for (the goal is what every use is checked against);
+- the **people to invite**, by email, at most 20 at a time;
+- your **own guard rails**, because you lend your harness too;
+- optionally one artifact the conversation wrote, to work on together.
+
+You confirm the consent below. The session's main session starts with the messages of your conversation, and you become its owner.
+
+## When you are invited
+
+The invitation arrives in your inbox, and by Slack or Telegram where you linked one. It shows who invited you, their note, the session's goal, and **guard rails drafted for you**, such as "only for work on this session's goal". Change them as you like, then accept with the consent below. You can also decline.
+
+## Guard rails
+
+Your guard rails are **one Markdown document per person and session**: plain words such as "my Linear only for issues of the platform team" or "no salary data". You can change them at any time; the change applies from the next use of your harness. They bind everyone in the session, the owner included: nobody can make the agent use your harness against them.
+
+Never put a password, token or key in your guard rails; text that looks like one is refused.
+
+## The main session and member sessions
+
+- The **main session** is where everyone talks with the agent. Mention the agent to ask it something.
+- Every member also gets their own **member session** beside the main session. Everyone in the session can read it, and only that member writes in it.
+
+The agent says whose harness it relies on, so you can see which person's access an answer came from.
+
+## Leaving
+
+You can leave at any time. **Your harness stops at once**: the agent can no longer use anything of yours. What was already said in the session stays, including for people who join later. Your harness is what you can use right now: sign out of a connection or lose access to a table, and it drops out of your harness until you have it again.
+
+## What you agree to
+
+When you promote a conversation or accept an invitation, you confirm this:
+
+> Accepting lends your whole Agnes harness to this session: the connections you are signed in to, the data you can read, your Store skills, your memory notes, your standing instructions and your Job Description. Every use runs as you, with your own access, and is checked against your guard rails first. Everyone who is or later becomes a member reads the main session and every member session, so what the session's agent gets through your harness can appear there. You can change your guard rails at any time and leave at any time: your harness stops at once, what was already said stays.
+
+## From the command line
+
+```bash
+agnes collab list                                   # your sessions and the invitations waiting for you
+agnes collab show <session id>                      # members, harnesses, guard rails, invitations
+agnes collab promote --conversation <id> --title "CEO report" \
+  --invite petr@example.com --guard-rails "Only for work on this report." --consent
+agnes collab invite <session id> --invite ana@example.com --message "Please check the finance part"
+agnes collab accept <session id> <invitation id> --consent           # keeps the drafted guard rails
+agnes collab accept <session id> <invitation id> --guard-rails-file rails.md --consent
+agnes collab decline <session id> <invitation id>
+agnes collab cancel-invitation <session id> <invitation id>
+agnes collab guard-rails <session id>                # print yours
+agnes collab guard-rails <session id> --file rails.md   # replace them
+```
+
+Read and write in the main session or a member session with `agnes channel messages <thread id>` and `agnes channel post <thread id> "<text>"`. Leave with `agnes channel member remove <session id> <your user id>`. Every command takes `--json`.

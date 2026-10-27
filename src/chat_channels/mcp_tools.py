@@ -292,8 +292,12 @@ def _build_context(arguments: dict[str, Any]) -> ChannelRequest:
 
 
 def _build_context_read(arguments: dict[str, Any]) -> ChannelRequest:
-    _reject_unknown(arguments, {"contribution_id"})
-    return ChannelRequest("GET", f"/api/v1/channel-seat/context/{_segment(arguments, 'contribution_id')}")
+    _reject_unknown(arguments, {"contribution_id", "item"})
+    path = f"/api/v1/channel-seat/context/{_segment(arguments, 'contribution_id')}"
+    item = _string(arguments, "item", required=False, limit=300)
+    if item:
+        path += "?" + urlencode({"item": item})
+    return ChannelRequest("GET", path)
 
 
 def _build_contributed_tool(arguments: dict[str, Any]) -> ChannelRequest:
@@ -321,8 +325,10 @@ CONTRIBUTED_TOOLS: tuple[ChannelTool, ...] = (
     ChannelTool(
         "channel_context_read",
         "Read one contribution by id: instructions, a note, a skill, a file's text, or how to use a contributed "
-        "data item or connection. The text starts with who contributed it.",
-        _schema({"contribution_id": _TEXT}, ["contribution_id"]),
+        "data item or connection. The text starts with who contributed it. For a lent harness, `item` reads one "
+        "piece of the member's view as the harness listing names it: `note:<id>`, `skill:<id>`, `instructions` "
+        "or `job_description`.",
+        _schema({"contribution_id": _TEXT, "item": _TEXT}, ["contribution_id"]),
         _build_context_read,
     ),
     ChannelTool(

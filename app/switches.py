@@ -2264,6 +2264,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="collaborative_sessions",
+        config_keys=("features", "collaborative_sessions_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Collaborative Sessions: a person promotes one of their conversations into a session several people "
+            "work in together (`POST /api/v1/collaborative-sessions`), invites colleagues, and everyone who accepts "
+            "lends their whole Agnes harness to it under their own guard rails: their signed-in connections, their "
+            "data reach, their Store skills, their memory notes, standing instructions and Job Description. Every "
+            "use runs as the lender and is checked against their guard rails; each member gets their own member "
+            "session beside the main session. Built on contributed channels: needs `channel_shared_context` and "
+            "`chat_channels`. Off: the routes answer `404 collaborative_sessions_disabled` and existing sessions "
+            "refuse new turns. Postgres only."
+        ),
+    ),
+    Switch(
         name="agent_panel",
         purpose="rollout",
         introduced="2026-10-19",

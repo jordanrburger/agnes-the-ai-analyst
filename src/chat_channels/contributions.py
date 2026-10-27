@@ -21,6 +21,7 @@ KIND_COLLECTION = "collection"
 KIND_FILE = "file"
 KIND_NOTE = "memory_note"
 KIND_INSTRUCTIONS = "instructions"
+KIND_HARNESS = "harness"
 KINDS = (
     KIND_MCP,
     KIND_SKILL,
@@ -32,8 +33,14 @@ KINDS = (
     KIND_NOTE,
     KIND_INSTRUCTIONS,
 )
+ALL_KINDS = (*KINDS, KIND_HARNESS)
 DATA_KINDS = frozenset({KIND_PACKAGE, KIND_TABLE, KIND_COLLECTION})
-READABLE_KINDS = frozenset({KIND_SKILL, KIND_PLUGIN, KIND_FILE, KIND_NOTE, KIND_INSTRUCTIONS})
+READABLE_KINDS = frozenset({KIND_SKILL, KIND_PLUGIN, KIND_FILE, KIND_NOTE, KIND_INSTRUCTIONS, KIND_HARNESS})
+HARNESS_ITEM_NOTE = "note"
+HARNESS_ITEM_SKILL = "skill"
+HARNESS_ITEM_INSTRUCTIONS = "instructions"
+HARNESS_ITEM_JOB_DESCRIPTION = "job_description"
+HARNESS_LIST_MAX = 200
 KIND_WORDS = {
     KIND_MCP: "connection",
     KIND_SKILL: "skill",
@@ -44,6 +51,7 @@ KIND_WORDS = {
     KIND_FILE: "file",
     KIND_NOTE: "note",
     KIND_INSTRUCTIONS: "instructions",
+    KIND_HARNESS: "harness",
 }
 
 CONSENT_TEXT = (
@@ -140,6 +148,12 @@ def is_contributed(channel: dict | None) -> bool:
     from src.repositories.chat_channel_contributions_pg import MODE_CONTRIBUTED
 
     return bool(channel) and channel.get("context_mode") == MODE_CONTRIBUTED
+
+
+def is_collaborative(channel: dict | None) -> bool:
+    from src.repositories.collaborative_sessions_pg import KIND_COLLABORATIVE
+
+    return bool(channel) and channel.get("kind") == KIND_COLLABORATIVE and is_contributed(channel)
 
 
 def display_name(user: dict | None) -> str:
@@ -273,11 +287,79 @@ def _upload_path(row: dict, email: str) -> Path | None:
     return path
 
 
+def _standing_instructions(uid: str) -> list[dict]:
+    from src.repositories import agents_repo, standing_instructions_repo
+
+    def compute() -> list[dict]:
+        agent = agents_repo().get_or_create_default(uid)
+        rows = standing_instructions_repo().list_active(agent["id"], uid)
+        return [{"id": str(r.get("id") or ""), "text": str(r.get("text") or "")} for r in rows]
+
+    return memoized(("contrib_standing_instructions", uid), compute)
+
+
+def _job_description(uid: str) -> dict | None:
+    from src.chief_of_staff import job_description
+
+    return memoized(("contrib_job_description", uid), lambda: job_description.mine(uid))
+
+
+def _harness_assets(contributor: dict) -> dict:
+    from app.api.mcp_policy import visible_mcp_source_ids
+    from src.repositories import mcp_sources_repo, tool_registry_repo
+    from src.repositories.chat_channels_pg import POLICY_OPEN
+
+    uid = str(contributor["id"])
+    reach = _reach()
+    tables, _present = _open_tables(sorted(reach(uid, ResourceType.TABLE.value)))
+    collection_ids = reach(uid, ResourceType.COLLECTION.value)
+    states = _data_states((ResourceType.COLLECTION.value, c) for c in collection_ids)
+    collections = frozenset(c for c in collection_ids if states.get((ResourceType.COLLECTION.value, c)) == POLICY_OPEN)
+    enabled = memoized(("contrib_sources_enabled",), lambda: mcp_sources_repo().list_all(enabled_only=True))
+    visible = set(visible_mcp_source_ids(uid, [s["id"] for s in enabled]))
+    sources: dict[str, dict] = {}
+    tools: list[dict] = []
+    for source in enabled:
+        if source["id"] not in visible or not _source_signed_in(source, uid):
+            continue
+        usable = [
+            t
+            for t in memoized(
+                ("contrib_source_tools", source["id"]),
+                lambda sid=source["id"]: tool_registry_repo().list_for_source(sid),
+            )
+            if _tool_usable_by(t, source["id"], uid)
+        ]
+        if not usable:
+            continue
+        sources[source["id"]] = source
+        tools.extend(usable)
+    repo = _repo()
+    skills = [
+        {"id": r["id"], "title": r["name"], "kind": kind}
+        for kind in (KIND_SKILL, KIND_PLUGIN)
+        for r in repo.list_store_entities(uid, kind, limit=HARNESS_LIST_MAX)
+    ]
+    notes = [{"id": r["id"], "title": r["title"]} for r in repo.list_personal_notes(uid, limit=HARNESS_LIST_MAX)]
+    return {
+        "sources": sources,
+        "tools": tools,
+        "tables": frozenset(tables),
+        "collections": collections,
+        "skills": skills,
+        "notes": notes,
+        "instructions": _standing_instructions(uid),
+        "job_description": _job_description(uid),
+    }
+
+
 def check_item(kind: str, ref_id: str | None, options: dict, contributor: dict) -> tuple[str | None, dict]:
     uid = str(contributor["id"])
     reach = _reach()
     if kind == KIND_INSTRUCTIONS:
         return None, {}
+    if kind == KIND_HARNESS:
+        return None, _harness_assets(contributor)
     if not ref_id:
         return REASON_MISSING, {}
     if kind == KIND_TABLE:
@@ -458,9 +540,15 @@ def resolve_one(
         return ended(REASON_INACTIVE)
     if not _chat_allowed(uid):
         return ended(REASON_CHAT_LOST)
-    kind_reason = kind_allowed(contribution["kind"], policy)
-    if kind_reason is not None:
-        return ended(kind_reason)
+    if contribution["kind"] == KIND_HARNESS:
+        from src.chat_channels.config import collaborative_sessions_enabled
+
+        if not collaborative_sessions_enabled():
+            return ended(REASON_MODE_OFF)
+    else:
+        kind_reason = kind_allowed(contribution["kind"], policy)
+        if kind_reason is not None:
+            return ended(kind_reason)
     if contribution.get("ref_id") and (contribution["kind"], contribution["ref_id"]) in blocks:
         return ended(REASON_BLOCKED)
     try:
@@ -476,7 +564,7 @@ def resolve_one(
             "tables": frozenset(asset.get("tables") or frozenset()) - blocked_tables,
             "collections": frozenset(asset.get("collections") or frozenset()) - blocked_collections,
         }
-        if not asset["tables"] and not asset["collections"]:
+        if not asset["tables"] and not asset["collections"] and contribution["kind"] != KIND_HARNESS:
             reason = REASON_BLOCKED
     return Resolved(
         contribution=contribution,
@@ -502,6 +590,7 @@ def effective_context(channel: dict, *, include_ended: bool = False) -> ChannelC
     joined_at = {m["user_id"]: m.get("joined_at") for m in members}
     rows = repo.list_for_channel(channel["id"], include_ended=include_ended)
     rails = repo.guard_rails_for(c["id"] for c in rows)
+    docs = member_rail_docs(channel)
     items = [
         resolve_one(
             c,
@@ -509,11 +598,30 @@ def effective_context(channel: dict, *, include_ended: bool = False) -> ChannelC
             blocks=blocks,
             member_ids=member_ids,
             joined_at=joined_at,
-            guard_rails=rails.get(c["id"], []),
+            guard_rails=rails_with_doc(c, rails.get(c["id"], []), docs),
         )
         for c in rows
     ]
     return ChannelContext(channel=channel, policy=policy, blocks=blocks, member_ids=member_ids, items=items)
+
+
+def member_rail_docs(channel: dict) -> dict[str, str]:
+    if not is_collaborative(channel):
+        return {}
+    from src.repositories import collaborative_sessions_repo
+
+    rows = memoized(
+        ("collab_member_rails", channel["id"]),
+        lambda: collaborative_sessions_repo().guard_rails_for_channel(channel["id"]),
+    )
+    return {uid: str(row.get("markdown") or "") for uid, row in rows.items() if row.get("markdown")}
+
+
+def rails_with_doc(contribution: dict, rails: list[dict], docs: dict[str, str]) -> list[dict]:
+    doc = docs.get(str(contribution["contributed_by_user_id"]))
+    if not doc:
+        return rails
+    return [{"guard_rail_id": None, "text": doc, "enforce": [], "document": True}, *rails]
 
 
 def contributed_reach(channel: dict) -> dict[str, frozenset[str]]:
@@ -697,7 +805,98 @@ def _refuse_secret_at_use(text: str) -> None:
 
 
 def rails_text(r: Resolved) -> str:
-    return "; ".join(_clean(rail["text"]) for rail in r.guard_rails)
+    return "; ".join(" ".join(_clean(rail["text"]).split()) for rail in r.guard_rails)
+
+
+def harness_summary(r: Resolved) -> str:
+    a = r.asset
+    parts: list[str] = []
+    sources = a.get("sources") or {}
+    if sources:
+        names = ", ".join(_clean(str(s.get("name") or sid)) for sid, s in list(sources.items())[:10])
+        parts.append(f"{len(sources)} connection(s) with {len(r.tools)} tool(s): {names}")
+    if r.tables or r.collections:
+        parts.append(f"{len(r.tables)} table(s), {len(r.collections)} collection(s)")
+    if a.get("skills"):
+        parts.append(f"{len(a['skills'])} skill(s)")
+    if a.get("notes"):
+        parts.append(f"{len(a['notes'])} memory note(s)")
+    if a.get("instructions"):
+        parts.append(f"{len(a['instructions'])} standing instruction(s)")
+    if a.get("job_description"):
+        parts.append("a Job Description")
+    return "; ".join(parts) or "nothing usable right now"
+
+
+def harness_item(r: Resolved, item: str) -> str:
+    a = r.asset
+    kind, _sep, ref = item.partition(":")
+    if kind == HARNESS_ITEM_INSTRUCTIONS:
+        rows = a.get("instructions") or []
+        if not rows:
+            raise ContributionError(404, "harness_item_not_found", item=item)
+        return "\n".join(f"- {_clean(row['text'])}" for row in rows)
+    if kind == HARNESS_ITEM_JOB_DESCRIPTION:
+        jd = a.get("job_description")
+        if not jd or not jd.get("text"):
+            raise ContributionError(404, "harness_item_not_found", item=item)
+        text = _clean(str(jd["text"]))[:READ_MAX_CHARS]
+        _refuse_secret_at_use(text)
+        return text
+    if kind == HARNESS_ITEM_NOTE and ref:
+        if not any(n["id"] == ref for n in a.get("notes") or []):
+            raise ContributionError(404, "harness_item_not_found", item=item)
+        note = _repo().get_memory_note(ref)
+        if note is None:
+            raise ContributionError(404, "harness_item_not_found", item=item)
+        text = f"# {note.get('title') or ''}\n\n{note.get('statement') or ''}"
+        _refuse_secret_at_use(text)
+        return text
+    if kind == HARNESS_ITEM_SKILL and ref:
+        from src.repositories import store_entities_repo
+
+        if not any(sk["id"] == ref for sk in a.get("skills") or []):
+            raise ContributionError(404, "harness_item_not_found", item=item)
+        entity = store_entities_repo().get(ref)
+        parts = _skill_texts(entity, limit=READ_MAX_CHARS) if entity else []
+        if not parts:
+            raise ContributionError(404, "harness_item_not_found", item=item)
+        return "\n\n".join(f"## Skill {name}\n\n{text}" for name, text in parts)
+    raise ContributionError(422, "harness_item_invalid", item=item)
+
+
+def harness_index(r: Resolved) -> str:
+    a = r.asset
+    lines = ["Connections, call a tool with channel_contributed_tool (contribution_id, tool, arguments):"]
+    sources = a.get("sources") or {}
+    for sid, source in sources.items():
+        lines.append(f"- connection «{_clean(str(source.get('name') or sid))}»")
+        for tool in r.tools:
+            if tool.get("source_id") != sid:
+                continue
+            lines.append(
+                f"  - {tool.get('exposed_name') or tool.get('original_name')}: {tool.get('description') or ''}"
+            )
+            if tool.get("input_schema"):
+                lines.append(f"    input schema: {tool['input_schema']}")
+    if not sources:
+        lines.append("- none signed in")
+    lines.append("")
+    lines.append(
+        f"Data: {len(r.tables)} table(s) and {len(r.collections)} collection(s), read with the data tools "
+        "(catalog, schema, sample, query, collections_*); the catalog names this member on each."
+    )
+    lines.append("")
+    lines.append("Read one of these with channel_context_read and item=<value>:")
+    for sk in a.get("skills") or []:
+        lines.append(f"- skill:{sk['id']}: {KIND_WORDS.get(sk['kind'], sk['kind'])} «{_clean(str(sk['title']))}»")
+    for note in a.get("notes") or []:
+        lines.append(f"- note:{note['id']}: memory note «{_clean(str(note['title'] or ''))}»")
+    if a.get("instructions"):
+        lines.append(f"- instructions: {len(a['instructions'])} standing instruction(s) of this member")
+    if a.get("job_description"):
+        lines.append("- job_description: this member's Job Description")
+    return "\n".join(lines)
 
 
 def provenance_line(r: Resolved) -> str:
@@ -706,9 +905,14 @@ def provenance_line(r: Resolved) -> str:
     return f"{head} · guard rails, follow them for every member: {rails}" if rails else head
 
 
-def read_content(r: Resolved) -> str:
+def read_content(r: Resolved, *, item: str | None = None) -> str:
     kind = r.kind
     head = provenance_line(r)
+    if kind == KIND_HARNESS:
+        body = harness_item(r, item) if item else harness_index(r)
+        return f"{head}\n\n{body}"
+    if item:
+        raise ContributionError(422, "harness_item_invalid", item=item, kind=kind)
     if kind == KIND_INSTRUCTIONS:
         return f"{head}\n\n{r.contribution.get('body') or ''}"
     if kind == KIND_NOTE:
@@ -757,6 +961,13 @@ def describe(r: Resolved) -> dict:
             {"name": t.get("exposed_name") or t.get("original_name"), "description": t.get("description") or ""}
             for t in r.tools
         ]
+    elif r.kind == KIND_HARNESS:
+        out["summary"] = harness_summary(r)
+        out["tools"] = [
+            {"name": t.get("exposed_name") or t.get("original_name"), "description": t.get("description") or ""}
+            for t in r.tools
+        ]
+        out["read_with"] = "channel_context_read (item: note:<id>, skill:<id>, instructions, job_description)"
     elif r.kind in DATA_KINDS:
         out["tables"] = sorted(r.tables)
         out["collections"] = sorted(r.collections)
@@ -774,6 +985,8 @@ def prompt_block(ctx: ChannelContext) -> str:
         if r.kind == KIND_INSTRUCTIONS:
             continue
         line = f"- {KIND_WORDS.get(r.kind, r.kind)} «{_clean(r.contribution['title'])}» — from {r.contributor_name} (id {r.id})"
+        if r.kind == KIND_HARNESS:
+            line += f": {harness_summary(r)}"
         rails = rails_text(r)
         lines.append(f"{line} · guard rails: {rails}" if rails else line)
     instructions = [r for r in usable if r.kind == KIND_INSTRUCTIONS]
@@ -847,7 +1060,7 @@ async def call_contributed_tool(r: Resolved, tool_name: str, arguments: dict, *,
         raise ContributionError(403, "contribution_guard_rail", tool=tool_name, guard_rail=read_only_rail["text"])
     if not tool_is_read_only(tool):
         raise ContributionError(403, "contribution_tool_mutating", tool=tool_name)
-    source = r.source or {}
+    source = (r.asset.get("sources") or {}).get(tool.get("source_id")) or r.source or {}
     contributor_id = str(r.contribution["contributed_by_user_id"])
     authority = CallerAuthority(user_id=contributor_id, is_admin=False, restricted=True)
     try:
@@ -894,7 +1107,8 @@ async def call_contributed_tool(r: Resolved, tool_name: str, arguments: dict, *,
             "contribution_id": r.id,
         },
     )
-    head = f"Result from {source.get('name') or source.get('id')} as {r.contributor_name} (contributed connection)"
+    what = "lent harness" if r.kind == KIND_HARNESS else "contributed connection"
+    head = f"Result from {source.get('name') or source.get('id')} as {r.contributor_name} ({what})"
     rails = rails_text(r)
     if rails:
         head += f"\nGuard rails from {r.contributor_name}, follow them in what you say: {rails}"

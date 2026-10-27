@@ -29,6 +29,7 @@ thread_app = typer.Typer(help="Manage the threads of a channel.")
 admin_channel_app = typer.Typer(help="Every channel on the instance (admin)")
 context_app = typer.Typer(
     help=(
+        "Bring your own things into a contributed channel and see what others brought.\n\n"
         "Contributed context of a channel in `contributed` mode: what members brought (data, read-only tools of "
         "their connections, skills, files, notes, instructions), each used as the member who brought it. "
         "`list`, `read` and `call` are for the channel's agent inside a channel turn; `show`, `add` and "
@@ -598,7 +599,9 @@ def admin_channel_delete(
 
 @context_app.command("list")
 def context_list(as_json: bool = typer.Option(False, "--json")) -> None:
-    """In a channel turn: what the members contributed and the agent may use now, with who brought each, and what stopped working and why."""
+    """In a channel turn: list what members contributed and the agent may use now.
+
+    Each entry says who brought it; what stopped working says why."""
 
     def render(body: dict) -> None:
         for row in body.get("data") or []:
@@ -621,12 +624,24 @@ def context_list(as_json: bool = typer.Option(False, "--json")) -> None:
 @context_app.command("read")
 def context_read(
     contribution_id: str = typer.Argument(..., help="Contribution id from `agnes channel context list`"),
+    item: str | None = typer.Option(
+        None,
+        "--item",
+        help=(
+            "For a lent harness: `note:<id>`, `skill:<id>`, `instructions` or `job_description`, "
+            "as `agnes channel context list` shows"
+        ),
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """In a channel turn: read one contribution (instructions, a note, a skill, a file's text, or how to use a data item or a connection), headed by who brought it."""
+    """In a channel turn: read one contribution, headed by who brought it.
+
+    A contribution reads as its instructions, a note, a skill, a file's text, or how to use a data item or a
+    connection. A harness a member lends reads as the index of what it holds; read one entry of it with --item."""
+    params = {"item": item} if item else {}
     _show(
         as_json,
-        lambda: api_get_json(f"/api/v1/channel-seat/context/{encode_segment(contribution_id)}"),
+        lambda: api_get_json(f"/api/v1/channel-seat/context/{encode_segment(contribution_id)}", **params),
         lambda body: typer.echo(body.get("text") or ""),
     )
 
@@ -638,7 +653,9 @@ def context_call(
     args: str = typer.Option("{}", "--args", help="Tool arguments as a JSON object"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """In a channel turn: call one read-only tool of a contributed connection, as the member who brought it."""
+    """In a channel turn: call one read-only tool of a contributed connection.
+
+    The call runs as the member who brought the connection."""
     try:
         arguments = json.loads(args)
     except ValueError as exc:
@@ -660,7 +677,9 @@ def context_show(
     channel_id: str = typer.Argument(..., help="Channel id"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """A member's view of the channel's contributed context: every contribution with who brought it, whether it works now, and the policy."""
+    """Show a channel's contributions, who brought each and whether it works now.
+
+    This is a member's view of the channel's contributed context, with the channel's policy."""
 
     def render(body: dict) -> None:
         policy = body.get("policy") or {}
@@ -701,7 +720,10 @@ def context_add(
     consent: bool = typer.Option(False, "--consent", help="Agree that any member can make the agent use this as you"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Bring one of your own items into a contributed channel. It runs as you whenever any member makes the agent use it; `--consent` is required. Guard rails are your conditions for using it; new texts are saved to your library (`agnes channel context guard-rails`)."""
+    """Bring one of your own items into a contributed channel.
+
+    It runs as you whenever any member makes the agent use it; `--consent` is required. Guard rails are your
+    conditions for using it; new texts are saved to your library (`agnes channel context guard-rails`)."""
     rails = [{"id": rid} for rid in guard_rail_id or []] + [{"text": text} for text in guard_rail or []]
     payload: dict[str, Any] = {
         "kind": kind,
@@ -726,7 +748,9 @@ def context_withdraw(
     contribution_id: str = typer.Argument(..., help="Contribution id"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Withdraw your contribution, or remove someone's as an owner or manager. It stops at the agent's next use."""
+    """Withdraw your contribution, or remove someone's as an owner or manager.
+
+    It stops at the agent's next use."""
     _mutate(
         as_json,
         lambda: api_delete(
@@ -738,7 +762,9 @@ def context_withdraw(
 
 @context_app.command("guard-rails")
 def context_guard_rails(as_json: bool = typer.Option(False, "--json")) -> None:
-    """Your guard rail library: the conditions you attach to what you share, and whether Agnes enforces each."""
+    """List your guard rail library: the conditions you attach to what you share.
+
+    Each says whether Agnes enforces it."""
 
     def render(body: dict) -> None:
         for row in body.get("data") or []:

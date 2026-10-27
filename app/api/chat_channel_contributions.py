@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from app.api.chat_channels import _channel_ctx, _person, require_channels_enabled
@@ -227,6 +227,7 @@ class SeatContextItemOut(BaseModel):
     title: str
     contributed_by: str
     provenance: str
+    summary: str | None = None
     tools: list[dict[str, Any]] | None = None
     tables: list[str] | None = None
     collections: list[str] | None = None
@@ -383,7 +384,9 @@ def _resolved(channel: dict, row: dict) -> cc.Resolved:
         blocks=blocks,
         member_ids=frozenset(m["user_id"] for m in members),
         joined_at={m["user_id"]: m.get("joined_at") for m in members},
-        guard_rails=repo.guard_rails_for([row["id"]]).get(row["id"], []),
+        guard_rails=cc.rails_with_doc(
+            row, repo.guard_rails_for([row["id"]]).get(row["id"], []), cc.member_rail_docs(channel)
+        ),
     )
 
 
@@ -756,20 +759,25 @@ def seat_context(seat: tuple[Any, dict] = Depends(_seat)) -> dict:
 
 
 @router.get("/channel-seat/context/{contribution_id}", response_model=SeatReadOut)
-def seat_read(contribution_id: str, seat: tuple[Any, dict] = Depends(_seat)) -> dict:
-    """For the channel's agent only: read one contribution (instructions, a note, a skill or plugin's skills, a file's text, or how to use a data item or a connection), headed by its contributor. `409 contribution_unusable` with the reason when it stopped working."""
+def seat_read(
+    contribution_id: str,
+    item: str | None = Query(default=None, max_length=300),
+    seat: tuple[Any, dict] = Depends(_seat),
+) -> dict:
+    """For the channel's agent only: read one contribution (instructions, a note, a skill or plugin's skills, a file's text, or how to use a data item or a connection), headed by its contributor. For a lent harness, without `item` it returns the index of the member's view, and `item` reads one piece of it: `note:<id>`, `skill:<id>`, `instructions` or `job_description`, as the index lists them; `404 harness_item_not_found`, `422 harness_item_invalid`. `409 contribution_unusable` with the reason when it stopped working."""
     principal, channel = seat
     tool = "channel_context_read"
-    r = _seat_item(principal, channel, contribution_id, tool)
+    arguments = {"item": item} if item else {}
+    r = _seat_item(principal, channel, contribution_id, tool, arguments)
     call = {
         "channel_id": channel["id"],
         "turn_id": principal.turn_id,
         "actor_user_id": principal.actor_user_id,
         "tool": tool,
-        "arguments": {},
+        "arguments": arguments,
     }
     try:
-        text = cc.read_content(r)
+        text = cc.read_content(r, item=item)
     except cc.ContributionError as exc:
         cc.record_call(r, **call, status="blocked", blocked_by=str(exc.detail.get("reason") or exc.code))
         raise _from(exc) from exc
@@ -782,12 +790,12 @@ def seat_read(contribution_id: str, seat: tuple[Any, dict] = Depends(_seat)) -> 
 
 @router.post("/channel-seat/context/{contribution_id}/call", response_model=SeatCallOut)
 async def seat_call(contribution_id: str, body: SeatCallBody, seat: tuple[Any, dict] = Depends(_seat)) -> dict:
-    """For the channel's agent only: call one tool of a contributed MCP connection, as its contributor (their grants, their sign-in, never an admin short-circuit). Only the tools the contributor picked, and only tools that do not change anything. `403 contribution_tool_not_shared`, `403 contribution_tool_refused` with the gate's reason, `409 contribution_unusable`."""
+    """For the channel's agent only: call one tool of a contributed connection or a lent harness, as its contributor (their grants, their sign-in, never an admin short-circuit). Only the tools the contributor picked, and only tools that do not change anything. `403 contribution_tool_not_shared`, `403 contribution_tool_refused` with the gate's reason, `409 contribution_unusable`."""
     import asyncio
 
     principal, channel = seat
     r = await asyncio.to_thread(_seat_item, principal, channel, contribution_id, body.tool, body.arguments)
-    if r.kind != cc.KIND_MCP:
+    if r.kind not in (cc.KIND_MCP, cc.KIND_HARNESS):
         raise _error(422, "contribution_not_a_connection", kind=r.kind)
     call = {
         "channel_id": channel["id"],

@@ -156,6 +156,18 @@ def _gate_chat_channels() -> bool:
     return _gate_agent_profiles() and channels_enabled()
 
 
+def _gate_channel_shared_context() -> bool:
+    from app.switches import switch_value
+
+    return _gate_chat_channels() and bool(switch_value("channel_shared_context"))
+
+
+def _gate_collaborative_sessions() -> bool:
+    from src.chat_channels.config import collaborative_sessions_enabled
+
+    return _gate_channel_shared_context() and collaborative_sessions_enabled()
+
+
 def _gate_agent_panel() -> bool:
     from app.instance_config import get_agent_profiles_enabled
     from app.switches import switch_value
@@ -277,6 +289,8 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "bigquery_passthrough": _gate_bigquery_passthrough,
     "notifications": _gate_notifications,
     "wallet": _gate_wallet,
+    "channel_shared_context": _gate_channel_shared_context,
+    "collaborative_sessions": _gate_collaborative_sessions,
     "chat_user_memory": _gate_chat_user_memory,
     "chat_data_overview": _gate_chat_data_overview,
     "agent_conversations": _gate_agent_conversations,

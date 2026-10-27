@@ -1,0 +1,615 @@
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from app.resource_types import ResourceType
+from src.chat_channels import config as channel_config
+from src.chat_channels import contributions as cc
+
+logger = logging.getLogger(__name__)
+
+GUARD_RAILS_MAX_CHARS = 10_000
+INVITEES_MAX = 20
+INVITE_MESSAGE_MAX_CHARS = 2000
+GOAL_MAX_CHARS = 2000
+NOTE_MEMBER_JOINED = "member_joined"
+SYSTEM_THREADS_MAX = 2**31 - 1
+PAGE = 500
+
+CONSENT_TEXT = (
+    "Accepting lends your whole Agnes harness to this session: the connections you are signed in to, the data "
+    "you can read, your Store skills, your memory notes, your standing instructions and your Job Description. "
+    "Every use runs as you, with your own access, and is checked against your guard rails first. Everyone who "
+    "is or later becomes a member reads the main session and every member session, so what the session's agent "
+    "gets through your harness can appear there. You can change your guard rails at any time and leave at any "
+    "time: your harness stops at once, what was already said stays."
+)
+
+
+class CollaborativeError(Exception):
+    def __init__(self, status: int, code: str, **detail: Any) -> None:
+        super().__init__(code)
+        self.status = status
+        self.code = code
+        self.detail = detail
+
+
+def _repo() -> Any:
+    from src.repositories import collaborative_sessions_repo
+
+    return collaborative_sessions_repo()
+
+
+def _channels() -> Any:
+    from src.repositories import chat_channel_repo
+
+    return chat_channel_repo()
+
+
+def _chat_allowed(user_id: str) -> bool:
+    from app.auth.access import can_access
+
+    return bool(can_access(user_id, ResourceType.CHAT.value, "chat", None))
+
+
+def clean_guard_rails(markdown: Any) -> str:
+    from src.store_guardrails.static_scan import secret_findings
+
+    if not isinstance(markdown, str) or not markdown.strip():
+        raise CollaborativeError(422, "guard_rails_required")
+    text = cc._clean(markdown)
+    if len(text) > GUARD_RAILS_MAX_CHARS:
+        raise CollaborativeError(422, "guard_rails_too_long", limit=GUARD_RAILS_MAX_CHARS)
+    if secret_findings(text):
+        raise CollaborativeError(422, "guard_rails_contains_secret")
+    return text
+
+
+def default_guard_rails(title: str) -> str:
+    return f"Only for work on this session's goal: «{title}»."
+
+
+def _clean_line(text: str | None, limit: int) -> str | None:
+    if not text:
+        return None
+    cleaned = " ".join(cc._clean(text).split())
+    return cleaned[:limit] or None
+
+
+def resolve_invitees(refs: list[str], *, caller: dict) -> list[dict]:
+    from src.repositories import users_repo
+
+    if len(refs) > INVITEES_MAX:
+        raise CollaborativeError(422, "too_many_invitees", limit=INVITEES_MAX)
+    users = users_repo()
+    out: list[dict] = []
+    seen: set[str] = set()
+    for ref in refs:
+        key = (ref or "").strip()
+        if not key:
+            continue
+        person = users.get_by_email(key) or users.get_by_email_ci(key) if "@" in key else users.get_by_id(key)
+        if person is None or not bool(person.get("active", True)):
+            raise CollaborativeError(422, "invitee_not_found", invitee=key)
+        if person["id"] == caller["id"]:
+            raise CollaborativeError(422, "invitee_is_you", invitee=key)
+        if not _chat_allowed(person["id"]):
+            raise CollaborativeError(422, "invitee_lacks_chat", invitee=key)
+        if person["id"] in seen:
+            continue
+        seen.add(person["id"])
+        out.append(person)
+    return out
+
+
+def _not_promotable(conversation: Any) -> str | None:
+    if getattr(conversation, "is_co_session", False):
+        return "co_session"
+    if getattr(conversation, "channel_thread_id", None):
+        return "channel_seat"
+    if getattr(conversation, "agent_thread", None):
+        return "agent_conversation"
+    if getattr(conversation, "delegated_from", None):
+        return "delegated"
+    if getattr(conversation, "ephemeral", False):
+        return "ephemeral"
+    return None
+
+
+def _conversation_messages(conversation_id: str) -> list[Any]:
+    from src.repositories import chat_message_repo
+
+    repo = chat_message_repo()
+    rows: list[Any] = []
+    after: str | None = None
+    while True:
+        page = repo.list_messages(conversation_id, after_id=after, limit=PAGE)
+        rows.extend(page)
+        if len(page) < PAGE:
+            return rows
+        after = page[-1].id
+
+
+def _import_rows(messages: list[Any], *, owner_id: str, agent_id: str) -> list[dict]:
+    from src.repositories.chat_channels_pg import AUTHOR_AGENT, AUTHOR_PERSON
+
+    rows: list[dict] = []
+    for message in messages:
+        body = cc._clean(str(getattr(message, "content", "") or ""))
+        if not body:
+            continue
+        role = getattr(message, "role", None)
+        if role == "user":
+            rows.append({"author_kind": AUTHOR_PERSON, "author_user_id": owner_id, "body": body})
+        elif role == "assistant":
+            rows.append({"author_kind": AUTHOR_AGENT, "agent_id": agent_id, "body": body})
+    return rows
+
+
+def _engine_tools() -> bool:
+    from app.chat.manager import get_current_chat_manager
+
+    manager = get_current_chat_manager()
+    provider = getattr(manager, "_provider", None)
+    return getattr(provider, "provides_own_credentials", False) is True
+
+
+def _session_agent(conversation: Any, user: dict) -> tuple[dict, bool]:
+    from src.chat_channels import rules
+    from src.repositories import agents_repo
+
+    agents = agents_repo()
+    agent_id = getattr(conversation, "agent_id", None)
+    agent = agents.get_by_id(agent_id) if agent_id else None
+    if (
+        agent is not None
+        and agent.get("deleted_at") is None
+        and rules.agent_unavailable_code(agent["id"]) is None
+        and rules.user_may_run_agent(user["id"], agent["id"])
+    ):
+        return agent, False
+    default = agents.get_or_create_default(user["id"])
+    allowed = False
+    if not bool(default.get("allow_in_channels")):
+        _channels().set_agent_allows_channels(default["id"], True)
+        default = agents.get_by_id(default["id"]) or default
+        allowed = True
+    rules.prime_agents({default["id"]: default})
+    if default.get("deleted_at") is not None or not rules.user_is_active(str(default.get("owner_user_id") or "")):
+        raise CollaborativeError(409, "collaborative_session_agent_unavailable")
+    return default, allowed
+
+
+def lend_harness(channel: dict, user: dict) -> dict:
+    from src.repositories import chat_channel_contributions_pg as cpg
+    from src.repositories import chat_channel_contributions_repo
+
+    repo = chat_channel_contributions_repo()
+    for row in repo.list_for_channel(channel["id"]):
+        if row["kind"] == cc.KIND_HARNESS and row["contributed_by_user_id"] == user["id"]:
+            return row
+    try:
+        return repo.add(
+            channel["id"],
+            kind=cc.KIND_HARNESS,
+            ref_id=None,
+            title=f"{cc.display_name(user)}'s harness"[: cc.TITLE_MAX_CHARS],
+            body=None,
+            options={},
+            contributed_by_user_id=user["id"],
+            status=cpg.STATUS_ACTIVE,
+            max_live=channel_config.max_contributions(),
+        )
+    except cpg.ContributionLimitReached as exc:
+        raise CollaborativeError(409, "contribution_limit_reached", limit=exc.limit) from exc
+
+
+def ensure_member_session(channel: dict, user: dict) -> dict:
+    channels = _channels()
+    for thread in channels.list_threads(channel["id"], include_closed=True):
+        if thread.get("member_session_user_id") == user["id"]:
+            return thread
+    title = channel_config.normalize_title(f"{cc.display_name(user)}'s session") or "Member session"
+    return channels.create_thread(
+        channel["id"],
+        title=title,
+        started_by_user_id=user["id"],
+        max_open=SYSTEM_THREADS_MAX,
+        member_session_user_id=user["id"],
+    )
+
+
+def _notify_invited(channel: dict, inviter: dict, person: dict, invitation: dict) -> None:
+    from app.notifications import clip_text, publish_notification
+    from src.artifacts.share_notify import send_user_chat
+
+    inviter_name = cc.display_name(inviter)
+    title = cc._clean(str(channel.get("name") or ""))
+    url = f"/chat?channel={channel['id']}&channel_thread={channel.get('main_thread_id') or ''}"
+    payload: dict[str, Any] = {
+        "kind": "collaborative_session_invitation",
+        "title": clip_text(f"{inviter_name} invites you to «{title}»", 200),
+        "url": url,
+        "event_key": f"collaborative_session_invitation:{invitation['id']}",
+        "target_type": "chat_channel",
+        "target_id": channel["id"],
+    }
+    if invitation.get("message"):
+        payload["body"] = clip_text(str(invitation["message"]), 500)
+    try:
+        publish_notification(person["id"], payload)
+    except Exception:
+        logger.warning("collaborative session invitation notice failed for %s", invitation["id"], exc_info=True)
+    send_user_chat(
+        person["id"],
+        f"{inviter_name} invites you to the Collaborative Session «{title}» in Agnes. "
+        "Open Agnes to read the invitation and accept it with your guard rails.",
+    )
+
+
+def invite(channel: dict, inviter: dict, people: list[dict], message: str | None) -> list[dict]:
+    from src.repositories.collaborative_sessions_pg import INVITATION_PENDING
+
+    repo = _repo()
+    members = {m["user_id"] for m in _channels().list_members(channel["id"])}
+    pending = {i["user_id"] for i in repo.list_invitations(channel["id"], pending_only=True)}
+    for person in people:
+        if person["id"] in members:
+            raise CollaborativeError(409, "already_member", invitee=person.get("email") or person["id"])
+        if person["id"] in pending:
+            raise CollaborativeError(409, "already_invited", invitee=person.get("email") or person["id"])
+    if not people:
+        return []
+    draft = default_guard_rails(cc._clean(str(channel.get("name") or "")))
+    rows = repo.create_invitations(
+        channel["id"],
+        [p["id"] for p in people],
+        invited_by_user_id=inviter["id"],
+        message=_clean_line(message, INVITE_MESSAGE_MAX_CHARS),
+        drafts={p["id"]: draft for p in people},
+    )
+    by_user = {row["user_id"]: row for row in rows if row["status"] == INVITATION_PENDING}
+    for person in people:
+        row = by_user.get(person["id"])
+        if row is not None:
+            _notify_invited(channel, inviter, person, row)
+    return rows
+
+
+def promote(
+    user: dict,
+    *,
+    conversation_id: str,
+    title: str,
+    goal: str | None,
+    invitees: list[str],
+    message: str | None,
+    guard_rails: str,
+    artifact_id: str | None,
+    consent: bool,
+) -> dict:
+    from src.repositories import chat_session_repo
+    from src.repositories.chat_channel_contributions_pg import MODE_CONTRIBUTED
+    from src.repositories.collaborative_sessions_pg import KIND_COLLABORATIVE
+
+    if not consent:
+        raise CollaborativeError(422, "contribution_consent_required")
+    conversation = chat_session_repo().get_session(conversation_id)
+    if conversation is None or str(conversation.user_email or "").lower() != str(user.get("email") or "").lower():
+        raise CollaborativeError(404, "conversation_not_found")
+    reason = _not_promotable(conversation)
+    if reason:
+        raise CollaborativeError(409, "conversation_not_promotable", reason=reason)
+    existing = _repo().get_by_conversation(conversation_id)
+    if existing is not None:
+        raise CollaborativeError(409, "conversation_already_promoted", collaborative_session_id=existing["id"])
+    rails = clean_guard_rails(guard_rails)
+    name = channel_config.normalize_name(title)
+    if not name:
+        raise CollaborativeError(422, "title_required")
+    goal_text = _clean_line(goal, GOAL_MAX_CHARS) or name
+    people = resolve_invitees(invitees, caller=user)
+    messages = _conversation_messages(conversation_id)
+    artifact = (artifact_id or "").strip() or None
+    if artifact:
+        from app.chat.artifact_state_notes import chat_artifact_ids
+
+        if artifact not in chat_artifact_ids(messages, engine=_engine_tools()):
+            raise CollaborativeError(422, "artifact_not_in_conversation", artifact_id=artifact)
+    agent, allowed = _session_agent(conversation, user)
+    channels = _channels()
+    channel = channels.create_channel(
+        name=name,
+        description=goal_text[: channel_config.DESCRIPTION_MAX_CHARS],
+        agent_id=agent["id"],
+        created_by_user_id=user["id"],
+        scope_items=[],
+        context_mode=MODE_CONTRIBUTED,
+        kind=KIND_COLLABORATIVE,
+        source_conversation_id=conversation_id,
+        artifact_id=artifact,
+    )
+    main = channels.create_thread(
+        channel["id"],
+        title=channel_config.normalize_title(name) or "Main session",
+        started_by_user_id=user["id"],
+        max_open=SYSTEM_THREADS_MAX,
+    )
+    channels.set_main_thread(channel["id"], main["id"])
+    imported = channels.import_messages(
+        main["id"], _import_rows(messages, owner_id=user["id"], agent_id=agent["id"]), conversation_id=conversation_id
+    )
+    _repo().put_member_guard_rails(channel["id"], user["id"], rails)
+    lend_harness(channel, user)
+    ensure_member_session(channel, user)
+    channel = channels.get_channel(channel["id"]) or channel
+    invitations = invite(channel, user, people, message)
+    return {"channel": channel, "imported": imported, "agent_allowed_in_channels": allowed, "invitations": invitations}
+
+
+def _invitation_for(invitation_id: str, user: dict, *, session_id: str) -> tuple[dict, dict]:
+    repo = _repo()
+    invitation = repo.get_invitation(invitation_id)
+    if invitation is None or invitation["user_id"] != user["id"] or invitation["channel_id"] != session_id:
+        raise CollaborativeError(404, "invitation_not_found")
+    channel = _channels().get_channel(invitation["channel_id"])
+    if channel is None or not cc.is_collaborative(channel):
+        raise CollaborativeError(404, "invitation_not_found")
+    return invitation, channel
+
+
+def accept(invitation_id: str, user: dict, *, session_id: str, guard_rails: str | None, consent: bool) -> dict:
+    from src.repositories import chat_channels_pg as pg
+    from src.repositories.collaborative_sessions_pg import INVITATION_ACCEPTED, INVITATION_PENDING
+
+    invitation, channel = _invitation_for(invitation_id, user, session_id=session_id)
+    if invitation["status"] != INVITATION_PENDING:
+        raise CollaborativeError(409, "invitation_not_pending", status=invitation["status"])
+    if not consent:
+        raise CollaborativeError(422, "contribution_consent_required")
+    if channel.get("archived_at") is not None:
+        raise CollaborativeError(409, "channel_archived")
+    draft = invitation.get("drafted_guard_rails") or default_guard_rails(cc._clean(str(channel.get("name") or "")))
+    rails = clean_guard_rails(guard_rails if guard_rails is not None else draft)
+    if not _chat_allowed(user["id"]):
+        raise CollaborativeError(422, "member_lacks_chat")
+    channels = _channels()
+    try:
+        channels.add_member(
+            channel["id"],
+            user["id"],
+            role=pg.ROLE_MEMBER,
+            added_by_user_id=invitation["invited_by_user_id"],
+            max_members=channel_config.max_members(),
+        )
+    except pg.MemberLimitReached as exc:
+        raise CollaborativeError(409, "member_limit_reached", limit=exc.limit) from exc
+    except pg.ChannelArchived as exc:
+        raise CollaborativeError(409, "channel_archived") from exc
+    _repo().put_member_guard_rails(channel["id"], user["id"], rails)
+    lend_harness(channel, user)
+    ensure_member_session(channel, user)
+    _repo().answer_invitation(invitation_id, status=INVITATION_ACCEPTED)
+    if channel.get("main_thread_id"):
+        try:
+            channels.post_system_message(channel["main_thread_id"], body=f"{NOTE_MEMBER_JOINED}:{user['id']}")
+        except Exception:
+            logger.warning("member joined note failed for %s", channel["id"], exc_info=True)
+    return channels.get_channel(channel["id"]) or channel
+
+
+def decline(invitation_id: str, user: dict, *, session_id: str) -> dict:
+    from src.repositories.collaborative_sessions_pg import INVITATION_DECLINED, INVITATION_PENDING
+
+    invitation, _channel = _invitation_for(invitation_id, user, session_id=session_id)
+    if invitation["status"] != INVITATION_PENDING:
+        raise CollaborativeError(409, "invitation_not_pending", status=invitation["status"])
+    answered = _repo().answer_invitation(invitation_id, status=INVITATION_DECLINED)
+    if answered is None:
+        raise CollaborativeError(409, "invitation_not_pending", status=invitation["status"])
+    return answered
+
+
+def cancel_invitation(channel: dict, invitation_id: str, user: dict, *, manager: bool) -> dict:
+    from src.repositories.collaborative_sessions_pg import INVITATION_CANCELLED, INVITATION_PENDING
+
+    repo = _repo()
+    invitation = repo.get_invitation(invitation_id)
+    if invitation is None or invitation["channel_id"] != channel["id"]:
+        raise CollaborativeError(404, "invitation_not_found")
+    if not manager and invitation["invited_by_user_id"] != user["id"]:
+        raise CollaborativeError(403, "channel_role_required", required=["owner", "manager"])
+    if invitation["status"] != INVITATION_PENDING:
+        raise CollaborativeError(409, "invitation_not_pending", status=invitation["status"])
+    answered = repo.answer_invitation(invitation_id, status=INVITATION_CANCELLED)
+    if answered is None:
+        raise CollaborativeError(409, "invitation_not_pending", status=invitation["status"])
+    return answered
+
+
+def my_guard_rails(channel: dict, user: dict) -> dict | None:
+    return _repo().get_member_guard_rails(channel["id"], user["id"])
+
+
+def put_guard_rails(channel: dict, user: dict, markdown: str) -> dict:
+    return _repo().put_member_guard_rails(channel["id"], user["id"], clean_guard_rails(markdown))
+
+
+def _person_view(user_id: str, info: dict) -> dict:
+    row = info.get(user_id) or {}
+    return {"user_id": user_id, "name": row.get("name"), "email": row.get("email")}
+
+
+def harness_view(r: cc.Resolved) -> dict:
+    a = r.asset
+    sources = a.get("sources") or {}
+    return {
+        "contribution_id": r.id,
+        "usable": r.usable,
+        "unusable_reason": r.reason,
+        "summary": cc.harness_summary(r) if r.usable else None,
+        "connections": [
+            {
+                "id": sid,
+                "name": str(source.get("name") or sid),
+                "tools": sum(1 for t in r.tools if t.get("source_id") == sid),
+            }
+            for sid, source in sources.items()
+        ],
+        "tables": len(r.tables),
+        "collections": len(r.collections),
+        "skills": len(a.get("skills") or []),
+        "memory_notes": len(a.get("notes") or []),
+        "instructions": len(a.get("instructions") or []),
+        "job_description": bool(a.get("job_description")),
+    }
+
+
+def invitation_views(channel: dict, rows: list[dict], info: dict | None = None) -> list[dict]:
+    from src.repositories import users_repo
+
+    if info is None:
+        ids = {r["user_id"] for r in rows} | {r["invited_by_user_id"] for r in rows}
+        info = users_repo().get_info_by_ids(sorted(ids)) if ids else {}
+    return [
+        {
+            "id": r["id"],
+            "session_id": channel["id"],
+            **_person_view(r["user_id"], info),
+            "invited_by": _person_view(r["invited_by_user_id"], info),
+            "message": r.get("message"),
+            "drafted_guard_rails": r.get("drafted_guard_rails"),
+            "status": r["status"],
+            "created_at": r["created_at"],
+            "answered_at": r.get("answered_at"),
+        }
+        for r in rows
+    ]
+
+
+def detail_view(
+    channel: dict, user: dict, *, agent_allowed_in_channels: bool = False, imported_messages: int | None = None
+) -> dict:
+    from src.repositories import agents_repo, users_repo
+    from src.repositories.chat_channel_contributions_pg import LIVE_STATUSES
+    from src.repositories.collaborative_sessions_pg import INVITATION_CANCELLED
+
+    channels = _channels()
+    members = channels.list_members(channel["id"])
+    invitations = [i for i in _repo().list_invitations(channel["id"]) if i["status"] != INVITATION_CANCELLED]
+    ids = {m["user_id"] for m in members} | {i["user_id"] for i in invitations}
+    ids |= {i["invited_by_user_id"] for i in invitations}
+    info = users_repo().get_info_by_ids(sorted(ids)) if ids else {}
+    docs = _repo().guard_rails_for_channel(channel["id"])
+    ctx = cc.effective_context(channel)
+    harnesses = {
+        r.contribution["contributed_by_user_id"]: r
+        for r in ctx.items
+        if r.kind == cc.KIND_HARNESS and r.contribution["status"] in LIVE_STATUSES
+    }
+    threads = channels.list_threads(channel["id"], include_closed=True)
+    member_threads = {t["member_session_user_id"]: t["id"] for t in threads if t.get("member_session_user_id")}
+    agent = agents_repo().get_by_id(channel["agent_id"]) or {}
+    member_views = []
+    for m in members:
+        doc = docs.get(m["user_id"])
+        r = harnesses.get(m["user_id"])
+        member_views.append(
+            {
+                **_person_view(m["user_id"], info),
+                "role": m["role"],
+                "joined_at": m["joined_at"],
+                "member_session_thread_id": member_threads.get(m["user_id"]),
+                "guard_rails": {"markdown": doc["markdown"], "updated_at": doc["updated_at"]} if doc else None,
+                "harness": harness_view(r) if r is not None else None,
+            }
+        )
+    return {
+        "id": channel["id"],
+        "title": channel["name"],
+        "goal": channel["description"],
+        "agent": {"id": channel["agent_id"], "slug": agent.get("slug"), "name": agent.get("name")},
+        "my_role": next((m["role"] for m in members if m["user_id"] == user["id"]), "member"),
+        "main_thread_id": channel.get("main_thread_id"),
+        "artifact_id": channel.get("artifact_id"),
+        "source_conversation_id": channel.get("source_conversation_id"),
+        "consent_text": CONSENT_TEXT,
+        "agent_allowed_in_channels": agent_allowed_in_channels,
+        "imported_messages": imported_messages,
+        "members": member_views,
+        "invitations": invitation_views(channel, invitations, info),
+        "created_at": channel["created_at"],
+        "archived": channel.get("archived_at") is not None,
+    }
+
+
+def list_view(user: dict, *, conversation_id: str | None) -> dict:
+    from src.repositories import users_repo
+    from src.repositories.chat_channels_pg import ROLE_OWNER
+
+    channels = _channels()
+    repo = _repo()
+    rows = repo.list_for_user(user["id"], conversation_id=(conversation_id or "").strip() or None)
+    ids = [c["id"] for c in rows]
+    pending = repo.pending_invitations_for_channels(ids)
+    last = repo.last_activity(ids)
+    unread: dict[str, int] = {}
+    for state in channels.read_state(user["id"], channel_ids=ids) if ids else []:
+        if not state["closed"]:
+            unread[state["channel_id"]] = unread.get(state["channel_id"], 0) + int(state["unread"])
+    owners: dict[str, str] = {}
+    counts: dict[str, int] = {}
+    my_threads: dict[str, str | None] = {}
+    for c in rows:
+        members = channels.list_members(c["id"])
+        counts[c["id"]] = len(members)
+        owner = next((m["user_id"] for m in members if m["role"] == ROLE_OWNER), None)
+        if owner:
+            owners[c["id"]] = owner
+        my_threads[c["id"]] = next(
+            (
+                t["id"]
+                for t in channels.list_threads(c["id"], include_closed=True)
+                if t.get("member_session_user_id") == user["id"]
+            ),
+            None,
+        )
+    invitations = repo.list_pending_for_user(user["id"])
+    people = set(owners.values()) | {i["invited_by_user_id"] for i in invitations}
+    info = users_repo().get_info_by_ids(sorted(people)) if people else {}
+    sessions = [
+        {
+            "id": c["id"],
+            "title": c["name"],
+            "goal": c["description"],
+            "owner": _person_view(owners[c["id"]], info) if c["id"] in owners else None,
+            "my_role": c.get("my_role") or "member",
+            "member_count": counts[c["id"]],
+            "pending_invitations": pending.get(c["id"], 0),
+            "main_thread_id": c.get("main_thread_id"),
+            "my_member_session_thread_id": my_threads.get(c["id"]),
+            "unread": unread.get(c["id"], 0),
+            "last_activity_at": last.get(c["id"]),
+            "artifact_id": c.get("artifact_id"),
+            "source_conversation_id": c.get("source_conversation_id"),
+            "created_at": c["created_at"],
+            "archived": c.get("archived_at") is not None,
+        }
+        for c in rows
+    ]
+    invites = [
+        {
+            "id": i["id"],
+            "session_id": i["channel_id"],
+            "title": i["channel_name"],
+            "goal": i["channel_description"],
+            "invited_by": _person_view(i["invited_by_user_id"], info),
+            "message": i.get("message"),
+            "drafted_guard_rails": i.get("drafted_guard_rails"),
+            "consent_text": CONSENT_TEXT,
+            "created_at": i["created_at"],
+        }
+        for i in invitations
+    ]
+    return {"source": "server", "sessions": sessions, "invitations": invites}

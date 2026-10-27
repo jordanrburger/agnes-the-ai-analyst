@@ -92,6 +92,32 @@ section to every channel agent; it holds regardless of the persona above.
   scheduling or posting elsewhere, and contributed connections are read-only.
 """
 
+COLLABORATIVE_RAILS = """
+
+---
+
+## Collaborative Session (Agnes platform)
+
+This channel is a Collaborative Session: several people working on one goal
+together. Agnes adds this section to every Collaborative Session; it holds
+regardless of the persona above.
+
+- Each member lent their whole harness: their connections, data, skills,
+  memory notes, standing instructions and Job Description. "Channel context"
+  lists each one as a `harness` from that member.
+- Use a member's harness as that member would, inside the guard rails document
+  that member wrote. It binds you for every member's request, the owner's
+  included: if a request would break it, refuse that part and name the rule.
+- Read a member's notes, skills, standing instructions or Job Description with
+  `channel_context_read` (`agnes channel context read <id> --item <value>`),
+  using the item values the harness listing shows (`note:<id>`, `skill:<id>`,
+  `instructions`, `job_description`).
+- The main session is where the shared work happens. A member session belongs
+  to one member; every member can read it, and you answer there from the same
+  shared context.
+- Say whose harness you used and which guard rails allowed it.
+"""
+
 _RUNNING: dict[str, asyncio.Task] = {}
 
 
@@ -121,12 +147,14 @@ def channel_claude_md(session: Any) -> str:
             logger.warning("channel persona unavailable for agent %s", session.agent_id, exc_info=True)
     thread = chat_channel_repo().get_thread(session.channel_thread_id)
     channel = chat_channel_repo().get_channel(thread["channel_id"]) if thread else None
-    from src.chat_channels.contributions import is_contributed
+    from src.chat_channels.contributions import is_collaborative, is_contributed
 
     header = "# Team channel\n"
     if channel is not None:
         header += f"\nChannel: {_display_name({'name': channel['name']})}\n"
     rails = CONTRIBUTED_RAILS if is_contributed(channel) else CHANNEL_RAILS
+    if is_collaborative(channel):
+        rails += COLLABORATIVE_RAILS
     body = persona + DATA_ACCESS_RAILS + PERIOD_BOUND_RAILS + rails
     return header + "\n" + body.lstrip("\n")
 
@@ -367,6 +395,7 @@ async def sweep_channel_turns(manager: Any) -> None:
 
 
 def _build_prompt(turn: dict) -> tuple[str, int]:
+    from src.chat_channels import contributions as cc
     from src.repositories import chat_channel_repo, users_repo
 
     repo = chat_channel_repo()
@@ -401,15 +430,31 @@ def _build_prompt(turn: dict) -> tuple[str, int]:
         history = history[-PROMPT_HISTORY_MAX_CHARS:]
     roster = ", ".join(sorted(set(names.values())))
     description = _clean_body(channel["description"]) if channel and channel["description"] else ""
-    parts = [f'[Team channel "{_display_name({"name": channel["name"]})}"] Members: {roster}.']
-    if description:
-        parts.append(f"About this channel: {description}")
+    channel_name = _display_name({"name": channel["name"]})
+    collaborative = cc.is_collaborative(channel)
+    if collaborative:
+        goal = description.rstrip(".") or channel_name
+        parts = [f'[Collaborative Session "{channel_name}"] Goal: {goal}. Members: {roster}.']
+    else:
+        parts = [f'[Team channel "{channel_name}"] Members: {roster}.']
+        if description:
+            parts.append(f"About this channel: {description}")
     parts.append(
         "Messages in this thread so far, including your earlier answers:"
         if fresh_seat
         else "Messages in this thread since your last answer:"
     )
     parts.append(history or "(none)")
+    if collaborative:
+        member_id = thread.get("member_session_user_id")
+        if member_id:
+            member_name = names.get(member_id) or _display_name(users_repo().get_by_id(member_id))
+            parts.append(
+                f"This is {member_name}'s member session; the other members can read it. "
+                f"Answer {member_name} from the shared context."
+            )
+        else:
+            parts.append("This is the main session of the Collaborative Session.")
     context = _contributed_context_block(channel)
     if context:
         parts.append(context)
