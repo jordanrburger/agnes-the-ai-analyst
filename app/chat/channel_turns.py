@@ -26,6 +26,7 @@ REVOKING_REASONS = frozenset(
         "chat_access_denied",
         "chat_channels_disabled",
         "context_epoch_changed",
+        "channel_shared_context_disabled",
     }
 )
 SESSION_LIMIT_CODES = {

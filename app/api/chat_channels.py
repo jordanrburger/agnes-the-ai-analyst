@@ -34,6 +34,7 @@ DISABLED_CODE = "chat_channels_disabled"
 
 ADMISSION_STATUS = {
     "chat_channels_disabled": 404,
+    "channel_shared_context_disabled": 404,
     "channel_not_found": 404,
     "not_a_member": 404,
     "mention_requires_agent_access": 403,
