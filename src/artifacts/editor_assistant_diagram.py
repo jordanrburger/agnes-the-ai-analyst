@@ -204,7 +204,7 @@ def generate(
 
     result, detail = turn(prompt)
     try:
-        reply, figure, _caption = _parse(result)
+        reply, figure, caption = _parse(result)
     except ProposalRejected as first:
         failure: ProposalRejected | None = first
         repair: tuple[Any, dict] | None = None
@@ -226,7 +226,7 @@ def generate(
         if repair is not None:
             result, detail = repair
             try:
-                reply, figure, _caption = _parse(result)
+                reply, figure, caption = _parse(result)
                 failure = None
             except ProposalRejected as second:
                 failure = second
@@ -252,6 +252,7 @@ def generate(
         "turn_id": detail["turn_id"],
         "reply": reply,
         "figure_html": figure,
+        "caption": diagram_svg.clean_caption(caption) if figure else "",
         "base_revision": int(row["revision"]) if not check_revision else int(base_revision),
         "charged": detail["charged"],
     }

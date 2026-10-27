@@ -429,12 +429,13 @@ SLIDE_BLOCKS = [
 ]
 
 
-def _split(env, *, who="owner", revision=None, blocks=None):
+def _split(env, *, who="owner", revision=None, blocks=None, **extra):
     return env["c"].post(
         f"{BASE}/{env['wc']['id']}/assist/slides",
         json={
             "blocks": SLIDE_BLOCKS if blocks is None else blocks,
             "base_revision": env["wc"]["revision"] if revision is None else revision,
+            **extra,
         },
         headers=env[who],
     )
@@ -2097,3 +2098,277 @@ def test_a_linkified_address_with_a_non_web_scheme_is_refused_even_when_the_pers
     refused = _insert(env, markdown, "fetch ftp://attacker.example/a and FTP://Attacker.com/a")
     assert refused.status_code == 422, refused.text
     assert _insert(env, "Open README.md and example.com.").status_code == 200
+
+
+def _chat_url(env):
+    return f"{BASE}/{env['wc']['id']}/assist/chat"
+
+
+def _stored(env):
+    return env["c"].get(_chat_url(env), headers=env["owner"]).json()
+
+
+def _chat_svc():
+    from types import SimpleNamespace
+
+    from src.repositories import artifact_working_copies_repo
+
+    return SimpleNamespace(repo=artifact_working_copies_repo())
+
+
+def _seed(env, asked, answered="Okay.", proposal="", *, n=1, generation=0, outcome=None, kind="rewrite"):
+    from src.artifacts import editor_assistant_chat as chat
+
+    turn = chat.make_turn(turn_id=f"seed{n}", kind=kind, asked=asked, answered=answered, proposal=proposal)
+    assert chat.record_turn(_chat_svc(), USER, env["wc"]["id"], generation, turn) == chat.SAVED
+    if outcome:
+        assert chat.set_outcome(_chat_svc(), USER, env["wc"]["id"], generation, f"seed{n}", outcome) == "recorded"
+
+
+def _outcome_in(env, turn_id, outcome, generation=None, *, who="owner"):
+    body = {"outcome": outcome}
+    if generation is not None:
+        body["conversation_generation"] = generation
+    return env["c"].post(f"{BASE}/{env['wc']['id']}/assist/{turn_id}/outcome", json=body, headers=env[who])
+
+
+def test_every_assistant_route_saves_its_turn_through_the_one_helper(env):
+    holder = env["holder"]
+    generation = _stored(env)["generation"]
+    holder["extractor"] = FakeExtractor({"reply": "Done.", "markdown": "A fast brown fox leaps over a sleepy dog."})
+    assert _ask(env, conversation_generation=generation).json()["saved"] is True
+    holder["extractor"] = FakeExtractor({"reply": "Two sections.", "breaks": [2]})
+    assert _split(env, conversation_generation=generation).json()["saved"] is True
+    holder["extractor"] = FakeExtractor({"reply": "Added a summary.", "summary": SUMMARY_OK})
+    assert _summarize(env, conversation_generation=generation).json()["saved"] is True
+    holder["extractor"] = FakeExtractor(DRAWN)
+    assert _draw(env, conversation_generation=generation).json()["saved"] is True
+    holder["extractor"] = FakeExtractor(_router("insert", markdown="An intro."))
+    assert _route(env, "add an intro", conversation_generation=generation).json()["saved"] is True
+    holder["extractor"] = FakeExtractor(_router("reply"))
+    assert _route(env, "what is this?", conversation_generation=generation).json()["saved"] is True
+
+    turns = _stored(env)["turns"]
+    assert [turn["kind"] for turn in turns] == ["rewrite", "slides", "summary", "diagram", "insert", "reply"]
+    assert [turn["outcome"] for turn in turns] == ["open"] * 5 + [None]
+    by_kind = {turn["kind"]: turn for turn in turns}
+    assert by_kind["rewrite"]["asked"] == "rewrite" and by_kind["insert"]["asked"] == "add an intro"
+    assert "Slide starts at block 2: Risks" in by_kind["slides"]["proposal"]
+    assert by_kind["summary"]["proposal"] == SUMMARY_OK
+    assert "Koloběh vody" in by_kind["diagram"]["proposal"] and "<svg" not in by_kind["diagram"]["proposal"]
+    assert by_kind["insert"]["proposal"] == "An intro."
+
+
+def test_a_turn_without_the_current_generation_is_answered_but_not_saved(env):
+    for extra in ({}, {"conversation_generation": 7}):
+        answer = _ask(env, **extra)
+        assert answer.status_code == 200 and answer.json()["saved"] is False
+        assert answer.json()["operation"] is not None
+    assert _stored(env) == {"generation": 0, "turns": []}
+
+
+def test_a_new_conversation_started_during_a_slow_call_keeps_the_late_turn_out_of_the_chat(env):
+    from src.repositories import artifact_working_copies_repo
+
+    extractor = FakeExtractor({"reply": "Done.", "markdown": "A fast brown fox leaps over a sleepy dog."})
+    extractor.during = lambda: artifact_working_copies_repo().mutate_chat(
+        env["wc"]["id"], USER, lambda raw: ({"generation": 1, "turns": []}, None)
+    )
+    env["holder"]["extractor"] = extractor
+    answer = _ask(env, conversation_generation=0)
+    assert answer.status_code == 200 and answer.json()["saved"] is False and answer.json()["operation"]
+    assert _stored(env) == {"generation": 1, "turns": []}
+    assert _outcome_in(env, answer.json()["turn_id"], "accepted", 0).status_code == 204
+    assert _stored(env) == {"generation": 1, "turns": []}
+
+
+def test_earlier_turns_reach_the_router_built_on_the_server_with_the_proposal_and_its_fate(env):
+    _seed(
+        env,
+        "make the intro shorter",
+        "Here is a shorter intro.",
+        "Short intro text.",
+        outcome="dismissed",
+    )
+    extractor = FakeExtractor(_router("reply"))
+    env["holder"]["extractor"] = extractor
+    assert _route(env, "make it even shorter", conversation_generation=0).status_code == 200
+    prompt = extractor.prompts[0]
+    assert "<conversation>" in prompt and "make the intro shorter" in prompt
+    assert "Short intro text." in prompt and "<outcome>dismissed</outcome>" in prompt
+    assert "A <conversation> may precede the request" in extractor.system_seen[0]
+
+    for extra in ({}, {"conversation_generation": 9}):
+        quiet = FakeExtractor(_router("reply"))
+        env["holder"]["extractor"] = quiet
+        assert _route(env, "make it even shorter", **extra).status_code == 200
+        assert "<conversation>" not in quiet.prompts[0]
+
+
+def test_a_drawing_request_after_earlier_turns_goes_through_the_router_so_it_sees_the_conversation(env):
+    _seed(env, "draw a locomotive", "Drew it.", "Diagram: Locomotive\nBrief: draw a locomotive", kind="diagram")
+    extractor = Sequence(_router("diagram", reply="Drawing it.", drawing_brief="The same locomotive, in blue."), DRAWN)
+    env["holder"]["extractor"] = extractor
+    answer = _route(env, "draw the same in blue", conversation_generation=0)
+    assert answer.status_code == 200, answer.text
+    assert extractor.calls == 2 and answer.json()["kind"] == "diagram" and answer.json()["routing_turn_id"]
+    assert "<conversation>" in extractor.prompts[0] and "draw a locomotive" in extractor.prompts[0]
+
+    fast = FakeExtractor(DRAWN)
+    env["holder"]["extractor"] = fast
+    assert _route(env, "draw the same in blue", conversation_generation=99).json()["routing_turn_id"] is None
+    assert fast.calls == 1
+
+
+def test_a_link_the_person_typed_earlier_counts_but_one_from_an_answer_or_proposal_does_not(env):
+    _seed(env, "I want a link to https://typed.example/a somewhere", "Noted.", "", n=1)
+    env["holder"]["extractor"] = FakeExtractor(_router("insert", markdown="See [it](https://typed.example/a)."))
+    assert _route(env, "add the line", conversation_generation=0).status_code == 200
+
+    _seed(
+        env,
+        "add a pointer",
+        "I linked https://assistant.example/b for you.",
+        "[pointer](https://assistant.example/b)",
+        n=2,
+    )
+    env["holder"]["extractor"] = FakeExtractor(_router("insert", markdown="See [it](https://assistant.example/b)."))
+    refused = _route(env, "add the line", conversation_generation=0)
+    assert refused.status_code == 422 and refused.json()["detail"]["error"] == "proposal_rejected"
+
+
+def test_the_conversation_shares_one_budget_with_the_thread_history_and_skips_turns_it_already_holds(env):
+    from src.artifacts import editor_assistant_chat as chat
+
+    for n in range(6):
+        _seed(env, f"ask {n} " + "a" * 90, f"answer {n} " + "b" * 90, "p" * 1000, n=n)
+    thread = [
+        {"instruction": "i" * 400, "reply": "r" * 500, "proposal_markdown": "m" * 18000},
+        {"instruction": "i" * 400, "reply": "r" * 500, "proposal_markdown": "m" * 18000},
+        {"instruction": "i" * 400, "reply": "r" * 500, "proposal_markdown": "m" * 18000},
+    ]
+    kept = chat.conversation(_chat_svc(), USER, env["wc"]["id"], 0, thread)
+    used = sum(len(t["instruction"]) + len(t["reply"]) + len(t["proposal_markdown"]) for t in thread)
+    used += sum(len(t["asked"]) + len(t["answered"]) + len(t["proposal"]) for t in kept)
+    assert used <= core.MAX_HISTORY_CHARS
+    assert [t["asked"][:5] for t in kept] == ["ask 4", "ask 5"]
+
+    duplicate = [{"instruction": "Rewrite", "reply": "Done.", "proposal_markdown": "p" * 1000, "turn_id": "seed5"}]
+    without = chat.conversation(_chat_svc(), USER, env["wc"]["id"], 0, duplicate)
+    assert [t["asked"][:5] for t in without] == ["ask 0", "ask 1", "ask 2", "ask 3", "ask 4"][-5:]
+    assert len(without) == 5 and all(not t["asked"].startswith("ask 5") for t in without)
+
+
+def test_the_outcome_of_a_proposal_is_written_to_the_conversation_once_and_only_for_the_right_generation(env):
+    env["holder"]["extractor"] = FakeExtractor(
+        {"reply": "Done.", "markdown": "A fast brown fox leaps over a sleepy dog."}
+    )
+    first = _ask(env, conversation_generation=0).json()["turn_id"]
+    second = _ask(env, conversation_generation=0).json()["turn_id"]
+    third = _ask(env, conversation_generation=0).json()["turn_id"]
+
+    assert _outcome_in(env, first, "accepted", 0).status_code == 204
+    assert _outcome_in(env, first, "rejected", 0).status_code == 204
+    assert _outcome_in(env, second, "rejected", 0).status_code == 204
+    assert _outcome_in(env, third, "superseded", 0).status_code == 204
+    outcomes = {turn["turn_id"]: turn["outcome"] for turn in _stored(env)["turns"]}
+    assert outcomes == {first: "accepted", second: "dismissed", third: "superseded"}
+
+    fourth = _ask(env, conversation_generation=0).json()["turn_id"]
+    assert _outcome_in(env, fourth, "accepted", 5).status_code == 204
+    assert {t["turn_id"]: t["outcome"] for t in _stored(env)["turns"]}[fourth] == "open"
+    assert _outcome_in(env, fourth, "superseded").status_code == 204
+    assert {t["turn_id"]: t["outcome"] for t in _stored(env)["turns"]}[fourth] == "open"
+
+
+def test_nobody_else_can_change_the_outcome_of_a_saved_turn(env):
+    env["holder"]["extractor"] = FakeExtractor(
+        {"reply": "Done.", "markdown": "A fast brown fox leaps over a sleepy dog."}
+    )
+    turn = _ask(env, conversation_generation=0).json()["turn_id"]
+    assert _outcome_in(env, turn, "accepted", 0, who="other").status_code == 404
+    assert _outcome_in(env, turn, "superseded", 0, who="other").status_code == 404
+    assert _stored(env)["turns"][0]["outcome"] == "open"
+
+
+def test_starting_a_new_conversation_writes_one_audit_row_with_the_new_generation(env):
+    from src.repositories import audit_repo
+
+    cleared = env["c"].delete(_chat_url(env), headers=env["owner"])
+    assert cleared.status_code == 200 and cleared.json() == {"generation": 1}
+    rows, _ = audit_repo().query(action="artifact.working_copy.assist_chat_clear", limit=10)
+    mine = [row for row in rows if row["resource"] == env["wc"]["id"]]
+    assert len(mine) == 1 and mine[0]["params"] == {"generation": 1}
+
+
+def test_a_failed_save_keeps_the_answer_and_says_it_was_not_saved_rather_than_stale(env, monkeypatch):
+    from src.repositories.artifact_working_copies_pg import ArtifactWorkingCopiesPgRepository as Repo
+
+    def broken(self, *args, **kwargs):
+        raise RuntimeError("connection lost")
+
+    real = Repo.mutate_chat
+    monkeypatch.setattr(Repo, "mutate_chat", broken)
+    answer = _ask(env, conversation_generation=0)
+    assert answer.status_code == 200
+    body = answer.json()
+    assert body["operation"] is not None and body["saved"] is False and body["save_failed"] is True
+    monkeypatch.setattr(Repo, "mutate_chat", real)
+    stale = _ask(env, conversation_generation=7).json()
+    assert stale["saved"] is False and stale["save_failed"] is False
+
+
+def test_a_chat_outcome_that_cannot_be_written_is_refused_so_the_client_retries(env, monkeypatch):
+    from src.repositories.artifact_working_copies_pg import ArtifactWorkingCopiesPgRepository as Repo
+
+    turn = _ask(env, conversation_generation=0).json()["turn_id"]
+    real = Repo.mutate_chat
+
+    def broken(self, *args, **kwargs):
+        raise RuntimeError("connection lost")
+
+    monkeypatch.setattr(Repo, "mutate_chat", broken)
+    failed = _outcome_in(env, turn, "accepted", 0)
+    assert failed.status_code == 503 and failed.json()["detail"]["error"] == "chat_outcome_not_saved"
+    monkeypatch.setattr(Repo, "mutate_chat", real)
+    assert _stored(env)["turns"][0]["outcome"] == "open"
+    assert _outcome_in(env, turn, "accepted", 0).status_code == 204
+    assert _stored(env)["turns"][0]["outcome"] == "accepted"
+
+
+def test_the_chat_gets_the_outcome_the_ledger_settled_on_whatever_arrives_second(env):
+    turn = _ask(env, conversation_generation=0).json()["turn_id"]
+    assert _outcome_in(env, turn, "accepted").status_code == 204
+    assert _stored(env)["turns"][0]["outcome"] == "open"
+    assert _outcome_in(env, turn, "rejected", 0).status_code == 204
+    assert _stored(env)["turns"][0]["outcome"] == "accepted"
+
+
+def test_a_quick_action_turn_is_not_repeated_in_the_prompt_when_the_thread_carries_it(env):
+    first = _ask(env, conversation_generation=0).json()
+    proposal = first["operation"]["markdown"]
+    extractor = FakeExtractor(_router("reply"))
+    env["holder"]["extractor"] = extractor
+    history = [
+        {
+            "instruction": "Rewrite",
+            "reply": first["reply"],
+            "proposal_markdown": proposal,
+            "turn_id": first["turn_id"],
+        }
+    ]
+    answer = _route(env, "shorter", selection=SELECTION, history=history, conversation_generation=0)
+    assert answer.status_code == 200, answer.text
+    assert extractor.prompts[0].count(proposal) == 1
+    assert "<conversation>" not in extractor.prompts[0]
+
+
+def test_superseded_never_beats_the_ledger_in_either_order(env):
+    first = _ask(env, conversation_generation=0).json()["turn_id"]
+    second = _ask(env, conversation_generation=0).json()["turn_id"]
+    assert _outcome_in(env, first, "superseded", 0).status_code == 204
+    assert _outcome_in(env, first, "accepted", 0).status_code == 204
+    assert _outcome_in(env, second, "accepted", 0).status_code == 204
+    assert _outcome_in(env, second, "superseded", 0).status_code == 204
+    outcomes = {turn["turn_id"]: turn["outcome"] for turn in _stored(env)["turns"]}
+    assert outcomes == {first: "accepted", second: "accepted"}

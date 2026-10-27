@@ -12,6 +12,7 @@ import {
   summaryShown,
 } from './summary'
 import { storeFor } from './store'
+import { chatMocks } from './chatMocks'
 
 const made: Editor[] = []
 
@@ -56,7 +57,7 @@ function harness(
       options.insert === 'refused'
         ? 'refused'
         : insertSummary(editor, position, markdown, editorExtensions),
-    api: { assistSummary, assistOutcome },
+    api: { assistSummary, assistOutcome, ...chatMocks() },
   } as unknown as EditorSlotContext
   return { ctx, store: storeFor(editor), assistSummary, assistOutcome }
 }
@@ -385,7 +386,7 @@ describe('proposing and accepting a summary', () => {
     expect(serializeBody(editor)).toBe(`# Plan\n\n${SUMMARY}\n\nWhy we do this.\n`)
     expect(summaryShown(editor)).toBe(false)
     expect(assistOutcome).toHaveBeenCalledTimes(1)
-    expect(assistOutcome).toHaveBeenCalledWith('wc', 't1', 'accepted')
+    expect(assistOutcome).toHaveBeenCalledWith('wc', 't1', 'accepted', 0)
 
     editor.commands.undo()
     expect(serializeBody(editor)).toBe(before)
@@ -401,7 +402,7 @@ describe('proposing and accepting a summary', () => {
     expect(store.get().phase).toBe('idle')
     expect(summaryShown(editor)).toBe(false)
     expect(serializeBody(editor)).toBe(before)
-    expect(assistOutcome).toHaveBeenCalledWith('wc', 't1', 'rejected')
+    expect(assistOutcome).toHaveBeenCalledWith('wc', 't1', 'rejected', 0)
   })
 
   it('refines the summary on a follow-up, sending the earlier turn as history', async () => {
@@ -427,6 +428,7 @@ describe('proposing and accepting a summary', () => {
         instruction: 'Add a summary at the top',
         reply: 'Added a summary.',
         proposal_markdown: SUMMARY,
+        turn_id: 't1',
       },
     ])
     expect(store.get().proposal).toBe('Costs stayed flat.')

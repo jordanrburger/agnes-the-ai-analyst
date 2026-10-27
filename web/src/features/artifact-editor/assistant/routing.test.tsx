@@ -10,6 +10,7 @@ import { applyRange, insertDiagram, insertMarkdown, type RangeChange } from '../
 import { storeFor } from './store'
 import { documentSnapshot } from './summary'
 import { AssistantPanel } from './AssistantPanel'
+import { chatMocks } from './chatMocks'
 
 const made: Editor[] = []
 
@@ -81,7 +82,12 @@ function mount(editor: Editor, api: Record<string, ReturnType<typeof vi.fn>>) {
       insertDiagram(editor, position, figure, editorExtensions),
     insertMarkdown: (position: number, markdown: string) =>
       insertMarkdown(editor, position, markdown, editorExtensions),
-    api: { assistOutcome: vi.fn(async () => undefined), ...api },
+    api: {
+      assistOutcome: vi.fn(async () => undefined),
+      assistChat: vi.fn(async () => ({ generation: 0, turns: [] })),
+      clearAssistChat: vi.fn(async () => ({ generation: 1 })),
+      ...api,
+    },
   } as unknown as EditorSlotContext
   return render(<AssistantPanel context={ctx} configured />)
 }
@@ -423,7 +429,7 @@ describe('a request lives on after the selection moves', () => {
     expect(serializeBody(editor)).toContain('A quick fox.')
   })
 
-  it('reports an open proposal as rejected when a new message supersedes it and keeps it as a past turn', async () => {
+  it('keeps an open proposal actionable and reports nothing when a new message only gets a reply', async () => {
     const editor = open()
     const assistOutcome = vi.fn(async () => undefined)
     const assistMessage = vi
@@ -437,8 +443,9 @@ describe('a request lives on after the selection moves', () => {
     await screen.findByRole('button', { name: 'Accept' })
     await send('and what else?')
     await screen.findByText('Reply for reply.')
-    expect(assistOutcome).toHaveBeenCalledWith('wc', 't-insert', 'rejected')
-    expect(screen.getByTestId('assistant-past-proposal')).toHaveTextContent('First.')
+    expect(assistOutcome).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Accept' })).toBeInTheDocument()
+    expect(screen.getByTestId('assistant-proposal')).toHaveTextContent('First.')
   })
 })
 
@@ -542,7 +549,7 @@ function storeCtx(
     applyRange: (change: RangeChange) => applyRange(editor, change, editorExtensions),
     insertMarkdown: (position: number, markdown: string) =>
       insertMarkdown(editor, position, markdown, editorExtensions),
-    api: { assistOutcome: vi.fn(async () => undefined), ...api },
+    api: { assistOutcome: vi.fn(async () => undefined), ...chatMocks(), ...api },
   } as unknown as EditorSlotContext
   return { ctx, store: storeFor(editor) }
 }
@@ -736,7 +743,7 @@ describe('a typed message while a proposal is open goes through the router', () 
     }
     expect(body.selection.markdown).toContain(SENTENCE)
     expect(body.history[0]?.proposal_markdown).toBe('A quick fox.')
-    expect(assistOutcome).toHaveBeenCalledWith('wc', 't-rewrite', 'rejected')
+    expect(assistOutcome).toHaveBeenCalledWith('wc', 't-rewrite', 'superseded', 0)
     expect(screen.getByTestId('assistant-past-proposal')).toHaveTextContent('A quick fox.')
     expect(serializeBody(editor)).toContain(SENTENCE)
   })

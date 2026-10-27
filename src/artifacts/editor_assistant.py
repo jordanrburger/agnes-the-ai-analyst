@@ -82,7 +82,7 @@ OUTPUT_SCHEMA: dict = {
 }
 
 _OWN_TAG = re.compile(
-    r"<(/?)(selection|context|request|comment|quote|outline|document|placement|history|turn|asked|answered|proposed)\b",
+    r"<(/?)(selection|context|request|comment|quote|outline|document|placement|history|conversation|turn|asked|answered|proposed|outcome)\b",
     re.IGNORECASE,
 )
 _DATA_DESTINATION = re.compile(r"\]\(\s*<?\s*data:|^\s*\[[^\]]*\]:\s*<?\s*data:", re.IGNORECASE | re.MULTILINE)
@@ -498,7 +498,7 @@ def record_proposal(
         log.warning("editor assistant: could not record the proposal of %s", turn_id, exc_info=True)
 
 
-def record_outcome(svc: Any, *, user_id: str, working_copy_id: str, turn_id: str, outcome: str) -> bool:
+def record_outcome(svc: Any, *, user_id: str, working_copy_id: str, turn_id: str, outcome: str) -> tuple[bool, str]:
     from src.repositories import artifact_editor_assist_spend_repo
 
     row = _authorize(svc, user_id, working_copy_id)
@@ -508,7 +508,8 @@ def record_outcome(svc: Any, *, user_id: str, working_copy_id: str, turn_id: str
         if turn is None:
             raise NotFound("no such assistant turn")
         if not repo.set_outcome(conn, turn_id, user_id, working_copy_id, outcome, datetime.now(UTC)):
-            return False
+            settled = repo.proposal_of(conn, turn_id, user_id, working_copy_id) or turn
+            return False, str(settled["outcome"] or outcome)
         _emit_assist(
             row,
             user_id,
@@ -520,7 +521,7 @@ def record_outcome(svc: Any, *, user_id: str, working_copy_id: str, turn_id: str
             conn=conn,
             strict=True,
         )
-    return True
+    return True, outcome
 
 
 def assist(

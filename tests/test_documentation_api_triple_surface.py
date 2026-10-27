@@ -4598,6 +4598,11 @@ _EXEMPT: dict[str, str] = {
         "sends what the person typed in the composer and lets the editor assistant answer, rewrite the selection, add text or draw, which the person accepts or rejects in the editor. "
         "Agents and scripts write the Markdown themselves and publish it with artifact_update, so there is nothing for a CLI or MCP tool to wrap"
     ),
+    "/api/artifacts/working-copies/{working_copy_id}/assist/chat": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "the assistant conversation saved with it is read when the editor opens and erased by New conversation, which only the editor panel does. "
+        "Agents and scripts have no conversation panel, so there is nothing for a CLI or MCP tool to wrap"
+    ),
     "/api/artifacts/working-copies/{working_copy_id}/assist/{turn_id}/outcome": (
         "web editor only: a private working copy is a browser draft saved as the person types, "
         "the editor reports whether the person accepted or rejected an assistant proposal, which only the browser knows. "

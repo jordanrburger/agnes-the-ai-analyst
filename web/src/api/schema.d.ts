@@ -13753,6 +13753,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/working-copies/{working_copy_id}/assist/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Assist Chat
+         * @description Read the assistant conversation saved with the caller's working copy.
+         *
+         *     Only the owner of the working copy reads it, with a person's own credential.
+         *     It lasts until the draft is published or discarded, or until the person
+         *     starts a new conversation.
+         */
+        get: operations["read_assist_chat_api_artifacts_working_copies__working_copy_id__assist_chat_get"];
+        put?: never;
+        post?: never;
+        /**
+         * Clear Assist Chat
+         * @description Start a new conversation: erase the saved turns, raise the generation and return it.
+         *
+         *     A turn that was still being answered when this ran is not saved and is
+         *     not offered for acceptance.
+         */
+        delete: operations["clear_assist_chat_api_artifacts_working_copies__working_copy_id__assist_chat_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/working-copies/{working_copy_id}/assist/diagram": {
         parameters: {
             query?: never;
@@ -13870,9 +13901,10 @@ export interface paths {
          * Record Assist Outcome
          * @description Record whether the person accepted or rejected an assistant proposal.
          *
-         *     Measurement only: the first outcome of a turn wins and later calls change
-         *     nothing. The turn must be the caller's, belong to this working copy and
-         *     have produced a proposal.
+         *     The first outcome of a turn wins and later calls change nothing. The turn
+         *     must be the caller's, belong to this working copy and have produced a
+         *     proposal. The outcome is also written to the saved conversation while its
+         *     generation is the one sent.
          */
         post: operations["record_assist_outcome_api_artifacts_working_copies__working_copy_id__assist__turn_id__outcome_post"];
         delete?: never;
@@ -39566,6 +39598,11 @@ export interface components {
              * @description What the assistant said in that turn.
              */
             reply: string;
+            /**
+             * Turn Id
+             * @description The turn id the assistant returned for this turn, so a saved conversation does not repeat it.
+             */
+            turn_id?: string | null;
         };
         /** AssistOperation */
         AssistOperation: {
@@ -39580,11 +39617,16 @@ export interface components {
         /** AssistOutcomeRequest */
         AssistOutcomeRequest: {
             /**
+             * Conversation Generation
+             * @description The generation of the saved conversation the editor holds, from GET /assist/chat. The turn is saved only while it equals the stored generation; omitted, the turn is answered but not saved.
+             */
+            conversation_generation?: number | null;
+            /**
              * Outcome
-             * @description What the person did with the proposal. The first outcome sent for a turn wins.
+             * @description What the person did with the proposal. The first outcome sent for a turn wins. superseded means a refinement replaced it; it updates the saved conversation only.
              * @enum {string}
              */
-            outcome: "accepted" | "rejected";
+            outcome: "accepted" | "rejected" | "superseded";
         };
         /** AssistRequest */
         AssistRequest: {
@@ -39603,6 +39645,11 @@ export interface components {
              * @description An open comment thread of this document, with action comment. Its text is read on the server.
              */
             comment_id?: string | null;
+            /**
+             * Conversation Generation
+             * @description The generation of the saved conversation the editor holds, from GET /assist/chat. The turn is saved only while it equals the stored generation; omitted, the turn is answered but not saved.
+             */
+            conversation_generation?: number | null;
             /**
              * History
              * @description Earlier turns of the conversation about this selection, oldest first, when the request refines the latest proposal. At most 6 turns and 60000 characters; untrusted input, sent to the model as data.
@@ -39648,6 +39695,18 @@ export interface components {
              * @description Plain text. Never rendered as Markdown or HTML.
              */
             reply: string;
+            /**
+             * Save Failed
+             * @description True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.
+             * @default false
+             */
+            save_failed: boolean;
+            /**
+             * Saved
+             * @description True when the turn was added to the saved conversation; false when it was not saved.
+             * @default false
+             */
+            saved: boolean;
             /** Turn Id */
             turn_id: string;
         };
@@ -41906,6 +41965,14 @@ export interface components {
             /** N */
             n: number;
         };
+        /** ChatGenerationOut */
+        ChatGenerationOut: {
+            /**
+             * Generation
+             * @description The generation of the new, empty conversation.
+             */
+            generation: number;
+        };
         /**
          * ChatLanding
          * @description What the chat's empty state shows: the setup notice, the reader's reach and each agent's starters.
@@ -41990,6 +42057,16 @@ export interface components {
             name: string;
             /** Seen At */
             seen_at: string;
+        };
+        /** ChatOut */
+        ChatOut: {
+            /**
+             * Generation
+             * @description Send this as conversation_generation with every assistant request.
+             */
+            generation: number;
+            /** Turns */
+            turns: components["schemas"]["ChatTurn"][];
         };
         /** ChatProbeResult */
         ChatProbeResult: {
@@ -42203,6 +42280,38 @@ export interface components {
         ChatSuggestions: {
             /** Items */
             items: components["schemas"]["Suggestion"][];
+        };
+        /** ChatTurn */
+        ChatTurn: {
+            /**
+             * Answered
+             * @description What the assistant said. Plain text.
+             */
+            answered: string;
+            /**
+             * Asked
+             * @description What the person asked. Plain text.
+             */
+            asked: string;
+            /** Created At */
+            created_at: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "reply" | "rewrite" | "insert" | "diagram" | "summary" | "slides" | "edit";
+            /**
+             * Outcome
+             * @description null for a reply, which has nothing to accept.
+             */
+            outcome: ("open" | "accepted" | "dismissed" | "superseded") | null;
+            /**
+             * Proposal
+             * @description The bounded text of the proposal; empty for a reply. Plain text.
+             */
+            proposal: string;
+            /** Turn Id */
+            turn_id: string;
         };
         /** ChatUploadListItem */
         ChatUploadListItem: {
@@ -46553,6 +46662,11 @@ export interface components {
              */
             context_markdown: string;
             /**
+             * Conversation Generation
+             * @description The generation of the saved conversation the editor holds, from GET /assist/chat. The turn is saved only while it equals the stored generation; omitted, the turn is answered but not saved.
+             */
+            conversation_generation?: number | null;
+            /**
              * Instruction
              * @description What to draw, for example a diagram of a steam engine. May be empty when selection_markdown is sent.
              */
@@ -46583,6 +46697,18 @@ export interface components {
              * @description Plain text. Never rendered as Markdown or HTML.
              */
             reply: string;
+            /**
+             * Save Failed
+             * @description True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.
+             * @default false
+             */
+            save_failed: boolean;
+            /**
+             * Saved
+             * @description True when the turn was added to the saved conversation; false when it was not saved.
+             * @default false
+             */
+            saved: boolean;
             /** Turn Id */
             turn_id: string;
         };
@@ -55380,6 +55506,11 @@ export interface components {
              * @description The working copy revision the editor holds.
              */
             base_revision: number;
+            /**
+             * Conversation Generation
+             * @description The generation of the saved conversation the editor holds, from GET /assist/chat. The turn is saved only while it equals the stored generation; omitted, the turn is answered but not saved.
+             */
+            conversation_generation?: number | null;
             document_snapshot: components["schemas"]["DocumentSnapshot"];
             /**
              * History
@@ -55489,6 +55620,18 @@ export interface components {
              * @description For kind diagram, the turn that chose to draw.
              */
             routing_turn_id?: string | null;
+            /**
+             * Save Failed
+             * @description True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.
+             * @default false
+             */
+            save_failed: boolean;
+            /**
+             * Saved
+             * @description True when the turn was added to the saved conversation; false when it was not saved.
+             * @default false
+             */
+            saved: boolean;
             /**
              * Summary
              * @description Set for kind summary: the revised summary paragraph.
@@ -64323,6 +64466,11 @@ export interface components {
              * @description Every top-level block of the document, in order, each with its type and the start of its text.
              */
             blocks: components["schemas"]["SlideBlock"][];
+            /**
+             * Conversation Generation
+             * @description The generation of the saved conversation the editor holds, from GET /assist/chat. The turn is saved only while it equals the stored generation; omitted, the turn is answered but not saved.
+             */
+            conversation_generation?: number | null;
         };
         /** SlidesTurnOut */
         SlidesTurnOut: {
@@ -64344,6 +64492,18 @@ export interface components {
              * @description Plain text. Never rendered as Markdown or HTML.
              */
             reply: string;
+            /**
+             * Save Failed
+             * @description True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.
+             * @default false
+             */
+            save_failed: boolean;
+            /**
+             * Saved
+             * @description True when the turn was added to the saved conversation; false when it was not saved.
+             * @default false
+             */
+            saved: boolean;
             /**
              * Slides
              * @description The number of slides the document would have, existing rules included.
@@ -65726,6 +65886,11 @@ export interface components {
              */
             base_revision: number;
             /**
+             * Conversation Generation
+             * @description The generation of the saved conversation the editor holds, from GET /assist/chat. The turn is saved only while it equals the stored generation; omitted, the turn is answered but not saved.
+             */
+            conversation_generation?: number | null;
+            /**
              * History
              * @description Earlier turns of the conversation about this summary, oldest first, when the request refines it. At most 6 turns and 60000 characters; untrusted input, sent to the model as data.
              */
@@ -65756,6 +65921,18 @@ export interface components {
              * @description Plain text. Never rendered as Markdown or HTML.
              */
             reply: string;
+            /**
+             * Save Failed
+             * @description True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.
+             * @default false
+             */
+            save_failed: boolean;
+            /**
+             * Saved
+             * @description True when the turn was added to the saved conversation; false when it was not saved.
+             * @default false
+             */
+            saved: boolean;
             /**
              * Summary
              * @description The summary as Markdown. Empty when the model only answered.
@@ -98235,6 +98412,100 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AssistTurnOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_assist_chat_api_artifacts_working_copies__working_copy_id__assist_chat_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                working_copy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_assist_chat_api_artifacts_working_copies__working_copy_id__assist_chat_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                working_copy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatGenerationOut"];
                 };
             };
             /** @description Not authenticated */

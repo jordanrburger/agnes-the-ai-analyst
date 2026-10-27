@@ -1115,6 +1115,7 @@ POSTURE: dict[str, str] = {
     "POST /api/artifacts/working-copies/{working_copy_id}/assist/diagram": "artifact.working_copy.assist",
     "POST /api/artifacts/working-copies/{working_copy_id}/assist/message": "artifact.working_copy.assist",
     "POST /api/artifacts/working-copies/{working_copy_id}/assist/{turn_id}/outcome": "artifact.working_copy.assist_outcome",
+    "DELETE /api/artifacts/working-copies/{working_copy_id}/assist/chat": "artifact.working_copy.assist_chat_clear",
     # Live data (Task 4, wave 2 spec §2.1/§2.3).
     "PUT /api/artifacts/{artifact_id}/data-settings": "artifact.data_settings.update",
     "POST /api/artifacts/{artifact_id}/data/refresh": "artifact.data.refresh",
@@ -2517,6 +2518,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/tags": "exempt:self",
     "GET /api/artifacts/working-copies": "exempt:self",
     "GET /api/artifacts/working-copies/{working_copy_id}": "exempt:self",
+    "GET /api/artifacts/working-copies/{working_copy_id}/assist/chat": "exempt:self",
     "GET /api/artifacts/people": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/versions": "artifact.read",

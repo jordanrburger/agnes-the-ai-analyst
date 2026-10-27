@@ -16202,6 +16202,19 @@
             "maxLength": 600,
             "title": "Reply",
             "type": "string"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The turn id the assistant returned for this turn, so a saved conversation does not repeat it.",
+            "title": "Turn Id"
           }
         },
         "required": [
@@ -16233,11 +16246,25 @@
       },
       "AssistOutcomeRequest": {
         "properties": {
+          "conversation_generation": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The generation of the saved conversation the editor holds, from GET /assist/chat. The turn is saved only while it equals the stored generation; omitted, the turn is answered but not saved.",
+            "title": "Conversation Generation"
+          },
           "outcome": {
-            "description": "What the person did with the proposal. The first outcome sent for a turn wins.",
+            "description": "What the person did with the proposal. The first outcome sent for a turn wins. superseded means a refinement replaced it; it updates the saved conversation only.",
             "enum": [
               "accepted",
-              "rejected"
+              "rejected",
+              "superseded"
             ],
             "title": "Outcome",
             "type": "string"
@@ -16288,6 +16315,19 @@
             ],
             "description": "An open comment thread of this document, with action comment. Its text is read on the server.",
             "title": "Comment Id"
+          },
+          "conversation_generation": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The generation of the saved conversation the editor holds, from GET /assist/chat. The turn is saved only while it equals the stored generation; omitted, the turn is answered but not saved.",
+            "title": "Conversation Generation"
           },
           "history": {
             "description": "Earlier turns of the conversation about this selection, oldest first, when the request refines the latest proposal. At most 6 turns and 60000 characters; untrusted input, sent to the model as data.",
@@ -16384,6 +16424,18 @@
             "description": "Plain text. Never rendered as Markdown or HTML.",
             "title": "Reply",
             "type": "string"
+          },
+          "save_failed": {
+            "default": false,
+            "description": "True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.",
+            "title": "Save Failed",
+            "type": "boolean"
+          },
+          "saved": {
+            "default": false,
+            "description": "True when the turn was added to the saved conversation; false when it was not saved.",
+            "title": "Saved",
+            "type": "boolean"
           },
           "turn_id": {
             "title": "Turn Id",
@@ -22722,6 +22774,20 @@
         "title": "ChatFacetOption",
         "type": "object"
       },
+      "ChatGenerationOut": {
+        "properties": {
+          "generation": {
+            "description": "The generation of the new, empty conversation.",
+            "title": "Generation",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "generation"
+        ],
+        "title": "ChatGenerationOut",
+        "type": "object"
+      },
       "ChatLanding": {
         "description": "What the chat's empty state shows: the setup notice, the reader's reach and each agent's starters.",
         "properties": {
@@ -23047,6 +23113,28 @@
           "seen_at"
         ],
         "title": "ChatModel",
+        "type": "object"
+      },
+      "ChatOut": {
+        "properties": {
+          "generation": {
+            "description": "Send this as conversation_generation with every assistant request.",
+            "title": "Generation",
+            "type": "integer"
+          },
+          "turns": {
+            "items": {
+              "$ref": "#/components/schemas/ChatTurn"
+            },
+            "title": "Turns",
+            "type": "array"
+          }
+        },
+        "required": [
+          "generation",
+          "turns"
+        ],
+        "title": "ChatOut",
         "type": "object"
       },
       "ChatProbeResult": {
@@ -23668,6 +23756,75 @@
           "items"
         ],
         "title": "ChatSuggestions",
+        "type": "object"
+      },
+      "ChatTurn": {
+        "properties": {
+          "answered": {
+            "description": "What the assistant said. Plain text.",
+            "title": "Answered",
+            "type": "string"
+          },
+          "asked": {
+            "description": "What the person asked. Plain text.",
+            "title": "Asked",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "reply",
+              "rewrite",
+              "insert",
+              "diagram",
+              "summary",
+              "slides",
+              "edit"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "enum": [
+                  "open",
+                  "accepted",
+                  "dismissed",
+                  "superseded"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null for a reply, which has nothing to accept.",
+            "title": "Outcome"
+          },
+          "proposal": {
+            "description": "The bounded text of the proposal; empty for a reply. Plain text.",
+            "title": "Proposal",
+            "type": "string"
+          },
+          "turn_id": {
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id",
+          "kind",
+          "asked",
+          "answered",
+          "proposal",
+          "outcome",
+          "created_at"
+        ],
+        "title": "ChatTurn",
         "type": "object"
       },
       "ChatUploadListItem": {
@@ -36987,6 +37144,19 @@
             "title": "Context Markdown",
             "type": "string"
           },
+          "conversation_generation": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The generation of the saved conversation the editor holds, from GET /assist/chat. The turn is saved only while it equals the stored generation; omitted, the turn is answered but not saved.",
+            "title": "Conversation Generation"
+          },
           "instruction": {
             "description": "What to draw, for example a diagram of a steam engine. May be empty when selection_markdown is sent.",
             "maxLength": 500,
@@ -37038,6 +37208,18 @@
             "description": "Plain text. Never rendered as Markdown or HTML.",
             "title": "Reply",
             "type": "string"
+          },
+          "save_failed": {
+            "default": false,
+            "description": "True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.",
+            "title": "Save Failed",
+            "type": "boolean"
+          },
+          "saved": {
+            "default": false,
+            "description": "True when the turn was added to the saved conversation; false when it was not saved.",
+            "title": "Saved",
+            "type": "boolean"
           },
           "turn_id": {
             "title": "Turn Id",
@@ -61102,6 +61284,19 @@
             "title": "Base Revision",
             "type": "integer"
           },
+          "conversation_generation": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The generation of the saved conversation the editor holds, from GET /assist/chat. The turn is saved only while it equals the stored generation; omitted, the turn is answered but not saved.",
+            "title": "Conversation Generation"
+          },
           "document_snapshot": {
             "$ref": "#/components/schemas/DocumentSnapshot"
           },
@@ -61341,6 +61536,18 @@
             ],
             "description": "For kind diagram, the turn that chose to draw.",
             "title": "Routing Turn Id"
+          },
+          "save_failed": {
+            "default": false,
+            "description": "True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.",
+            "title": "Save Failed",
+            "type": "boolean"
+          },
+          "saved": {
+            "default": false,
+            "description": "True when the turn was added to the saved conversation; false when it was not saved.",
+            "title": "Saved",
+            "type": "boolean"
           },
           "summary": {
             "anyOf": [
@@ -87431,6 +87638,19 @@
             "minItems": 2,
             "title": "Blocks",
             "type": "array"
+          },
+          "conversation_generation": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The generation of the saved conversation the editor holds, from GET /assist/chat. The turn is saved only while it equals the stored generation; omitted, the turn is answered but not saved.",
+            "title": "Conversation Generation"
           }
         },
         "required": [
@@ -87467,6 +87687,18 @@
             "description": "Plain text. Never rendered as Markdown or HTML.",
             "title": "Reply",
             "type": "string"
+          },
+          "save_failed": {
+            "default": false,
+            "description": "True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.",
+            "title": "Save Failed",
+            "type": "boolean"
+          },
+          "saved": {
+            "default": false,
+            "description": "True when the turn was added to the saved conversation; false when it was not saved.",
+            "title": "Saved",
+            "type": "boolean"
           },
           "slides": {
             "description": "The number of slides the document would have, existing rules included.",
@@ -91540,6 +91772,19 @@
             "title": "Base Revision",
             "type": "integer"
           },
+          "conversation_generation": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The generation of the saved conversation the editor holds, from GET /assist/chat. The turn is saved only while it equals the stored generation; omitted, the turn is answered but not saved.",
+            "title": "Conversation Generation"
+          },
           "history": {
             "description": "Earlier turns of the conversation about this summary, oldest first, when the request refines it. At most 6 turns and 60000 characters; untrusted input, sent to the model as data.",
             "items": {
@@ -91594,6 +91839,18 @@
             "description": "Plain text. Never rendered as Markdown or HTML.",
             "title": "Reply",
             "type": "string"
+          },
+          "save_failed": {
+            "default": false,
+            "description": "True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.",
+            "title": "Save Failed",
+            "type": "boolean"
+          },
+          "saved": {
+            "default": false,
+            "description": "True when the turn was added to the saved conversation; false when it was not saved.",
+            "title": "Saved",
+            "type": "boolean"
           },
           "summary": {
             "description": "The summary as Markdown. Empty when the model only answered.",
@@ -148158,6 +148415,134 @@
         ]
       }
     },
+    "/api/artifacts/working-copies/{working_copy_id}/assist/chat": {
+      "delete": {
+        "description": "Start a new conversation: erase the saved turns, raise the generation and return it.\n\nA turn that was still being answered when this ran is not saved and is\nnot offered for acceptance.",
+        "operationId": "clear_assist_chat_api_artifacts_working_copies__working_copy_id__assist_chat_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "working_copy_id",
+            "required": true,
+            "schema": {
+              "title": "Working Copy Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatGenerationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Assist Chat",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "get": {
+        "description": "Read the assistant conversation saved with the caller's working copy.\n\nOnly the owner of the working copy reads it, with a person's own credential.\nIt lasts until the draft is published or discarded, or until the person\nstarts a new conversation.",
+        "operationId": "read_assist_chat_api_artifacts_working_copies__working_copy_id__assist_chat_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "working_copy_id",
+            "required": true,
+            "schema": {
+              "title": "Working Copy Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Assist Chat",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/working-copies/{working_copy_id}/assist/diagram": {
       "post": {
         "description": "Ask the editor assistant to draw a diagram to insert into the document.\n\nThe request, the selected text if any, and up to 2000 characters of nearby\ntext are sent to the configured model. The drawing it returns is checked\non the server against a strict allowlist and rebuilt from the parsed tree,\nnever passed through. Nothing is written: the figure comes back for the\nperson to accept in the editor.\nThe request is held against the person's daily limit like any assistant turn.",
@@ -148460,7 +148845,7 @@
     },
     "/api/artifacts/working-copies/{working_copy_id}/assist/{turn_id}/outcome": {
       "post": {
-        "description": "Record whether the person accepted or rejected an assistant proposal.\n\nMeasurement only: the first outcome of a turn wins and later calls change\nnothing. The turn must be the caller's, belong to this working copy and\nhave produced a proposal.",
+        "description": "Record whether the person accepted or rejected an assistant proposal.\n\nThe first outcome of a turn wins and later calls change nothing. The turn\nmust be the caller's, belong to this working copy and have produced a\nproposal. The outcome is also written to the saved conversation while its\ngeneration is the one sent.",
         "operationId": "record_assist_outcome_api_artifacts_working_copies__working_copy_id__assist__turn_id__outcome_post",
         "parameters": [
           {
