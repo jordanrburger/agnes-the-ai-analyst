@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from collections.abc import Coroutine, Sequence
 from typing import Any
 
@@ -699,6 +700,63 @@ async def _wait_for_answer(sink: ChannelBufferSink, timeout_s: float) -> bool:
 
 
 async def run_channel_turn(manager: Any, turn_id: str) -> None:
+    await _run_channel_turn(manager, turn_id)
+    try:
+        await asyncio.to_thread(_pick_up_waiting_message, turn_id)
+    except Exception:
+        logger.warning("channel turn %s: picking up a waiting message failed", turn_id, exc_info=True)
+
+
+def _waiting_message(turn: dict) -> tuple[dict, dict, str] | None:
+    from src.chat_channels import contributions as cc
+    from src.repositories import chat_channel_repo
+
+    repo = chat_channel_repo()
+    channel = repo.get_channel(turn["channel_id"])
+    if channel is None or not cc.is_collaborative(channel) or channel.get("status") == "archived":
+        return None
+    thread = repo.get_thread(turn["thread_id"])
+    if thread is None or thread.get("closed_at") is not None:
+        return None
+    trigger = repo.get_message(turn["message_id"]) if turn.get("message_id") else None
+    after = max(int(thread["seat_fed_seq"]), int(trigger["seq"]) if trigger is not None else 0)
+    window = repo.list_messages_window(
+        thread["id"], after_seq=after, upto_seq=int(thread["message_seq"]), limit=PROMPT_HISTORY_MAX_MESSAGES
+    )
+    for message in reversed(window):
+        person_ask = message["author_kind"] == "person" and message.get("mentions_agent")
+        session_ask = message["author_kind"] == "agent" and message.get("from_thread_id")
+        if not (person_ask or session_ask):
+            continue
+        actor = (
+            thread.get("member_session_user_id") or message.get("on_behalf_of_user_id") or message.get("author_user_id")
+        )
+        return (channel, message, str(actor)) if actor else None
+    return None
+
+
+def _pick_up_waiting_message(turn_id: str) -> None:
+    from src.chat_channels.member_sessions import _admit
+    from src.repositories import chat_channel_repo
+
+    turn = chat_channel_repo().get_turn(turn_id)
+    if turn is None or turn["status"] == "running" or not turn.get("thread_id"):
+        return
+    waiting = _waiting_message(turn)
+    if waiting is None:
+        return
+    channel, message, actor = waiting
+    follow_up, reason = _admit(channel, turn["thread_id"], actor, message)
+    logger.info(
+        "channel turn %s ended with message %s waiting: follow-up %s (%s)",
+        turn_id,
+        message["id"],
+        follow_up["id"] if follow_up else None,
+        reason,
+    )
+
+
+async def _run_channel_turn(manager: Any, turn_id: str) -> None:
     from src.chat_channels import config as channel_config
     from src.chat_channels.rules import agent_gap_keys, reconcile_channel, turn_conditions
     from src.repositories import chat_channel_repo, users_repo
