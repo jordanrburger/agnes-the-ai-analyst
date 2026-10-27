@@ -3,6 +3,7 @@ import {
   buildElkGraph,
   labelOnPath,
   marksStatus,
+  narrowViewport,
   narrowZoom,
   nextVertical,
   orthogonal,
@@ -215,5 +216,28 @@ describe('marksStatus', () => {
     expect(marksStatus({ tone: 'failed', label: 'Failed' })).toBe(true)
     expect(marksStatus({ tone: 'needs-you', label: 'Needs you' })).toBe(true)
     expect(marksStatus({ tone: 'running', label: 'Running' })).toBe(true)
+  })
+})
+
+describe('narrowViewport', () => {
+  const placed = (id: string, x: number) => ({ id, x, y: 0, width: 200, height: 74, group: false })
+  const layout = (width: number) => ({
+    nodes: [placed('start', 300), placed('left', 0), placed('right', 340)],
+    edges: [],
+    width,
+    height: 400,
+    vertical: true,
+  })
+
+  it('keeps the first node fully inside the frame when the diagram is wider than the screen', () => {
+    const view = narrowViewport(layout(600), 350, 'start')
+    expect(view.zoom).toBe(0.85)
+    expect(view.x + 300 * view.zoom).toBeGreaterThanOrEqual(12)
+    expect(view.x + 500 * view.zoom).toBeLessThanOrEqual(350 - 12)
+  })
+
+  it('centres a diagram that fits', () => {
+    const view = narrowViewport(layout(200), 390, 'start')
+    expect(view.x).toBeCloseTo((390 - 200) / 2, 5)
   })
 })

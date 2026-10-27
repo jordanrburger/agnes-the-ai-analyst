@@ -38,7 +38,9 @@ import {
   NARROW_PX,
   layoutFlow,
   marksStatus,
+  narrowViewport,
   narrowZoom,
+  overflowsNarrow,
   nextVertical,
   roundedPath,
   type FlowEdgeSpec,
@@ -339,15 +341,12 @@ function Canvas({
     [layout, specs, statuses, selectedId, onOpen],
   )
   const { fitView, setViewport } = useReactFlow()
-  const zoom = narrowZoom(width, layout.width)
-  const overflowing = narrow && layout.width * zoom > width - 12
+  const overflowing = narrow && overflowsNarrow(width, layout.width)
+  const focusId = nodes[0]?.id
   useEffect(() => {
-    if (narrow) {
-      const left = Math.min(...layout.nodes.filter((n) => !n.parent).map((n) => n.x))
-      const x = overflowing ? 12 - left * zoom : Math.max(12, (width - layout.width * zoom) / 2)
-      void setViewport({ x, y: 24, zoom }, { duration: 0 })
-    } else void fitView({ padding: 0.1, maxZoom: 1, duration: 0 })
-  }, [fitView, setViewport, layout, height, narrow, width, zoom, overflowing])
+    if (narrow) void setViewport(narrowViewport(layout, width, focusId), { duration: 0 })
+    else void fitView({ padding: 0.1, maxZoom: 1, duration: 0 })
+  }, [fitView, setViewport, layout, height, narrow, width, focusId])
   return (
     <ReactFlow
       nodes={flow.nodes}
@@ -449,6 +448,7 @@ function Diagram({ label, nodes, edges, statuses, selectedId, onOpen }: FlowDiag
   }, [measured, tooBig, nodes, edges, vertical, narrow])
 
   let content: ReactNode
+  let hint = false
   if (tooBig) {
     content = (
       <StateView state="empty" message="This workflow is too large to draw. Use the list below." />
@@ -480,10 +480,12 @@ function Diagram({ label, nodes, edges, statuses, selectedId, onOpen }: FlowDiag
         />
       </Frame>
     )
+    hint = narrow && overflowsNarrow(width, layout.width)
   }
   return (
     <div ref={hostRef} className="flow-diagram" data-narrow={narrow || undefined}>
       {content}
+      {hint ? <p className="flow-diagram__hint">Drag to see the whole diagram</p> : null}
     </div>
   )
 }

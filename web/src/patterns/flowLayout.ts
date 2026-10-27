@@ -320,6 +320,27 @@ export function narrowZoom(availableWidth: number, layoutWidth: number): number 
   return Math.max(MIN_NARROW_ZOOM, Math.min(1, fit))
 }
 
+export function overflowsNarrow(availableWidth: number, layoutWidth: number): boolean {
+  return layoutWidth * narrowZoom(availableWidth, layoutWidth) > availableWidth - 12
+}
+
+export function narrowViewport(
+  layout: FlowLayout,
+  availableWidth: number,
+  focusId: string | undefined,
+): { x: number; y: number; zoom: number } {
+  const zoom = narrowZoom(availableWidth, layout.width)
+  const roots = layout.nodes.filter((n) => !n.parent)
+  const focus = roots.find((n) => n.id === focusId) ?? roots[0]
+  if (!overflowsNarrow(availableWidth, layout.width) || !focus) {
+    return { x: Math.max(12, (availableWidth - layout.width * zoom) / 2), y: 24, zoom }
+  }
+  const centred = availableWidth / 2 - (focus.x + focus.width / 2) * zoom
+  const lowest = 12 - focus.x * zoom
+  const highest = availableWidth - 12 - (focus.x + focus.width) * zoom
+  return { x: Math.min(highest, Math.max(lowest, centred)), y: 24, zoom }
+}
+
 export function marksStatus(status: FlowStatus): boolean {
   return !status.finished && !status.skipped
 }

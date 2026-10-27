@@ -290,3 +290,10 @@ button.flow-diagram__node:focus-visible {
 .flow-diagram[data-narrow] .react-flow__pane {
   touch-action: pan-y !important;
 }
+
+.flow-diagram__hint {
+  margin: 6px 0 0;
+  color: var(--ds-text-muted);
+  font-size: 12px;
+  text-align: center;
+}
