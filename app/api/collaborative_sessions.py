@@ -181,7 +181,7 @@ class CreateBody(BaseModel):
     consent: bool = False
 
 
-class InviteBody(BaseModel):
+class CollaborativeSessionInviteBody(BaseModel):
     invitees: list[str] = Field(min_length=1, max_length=cs.INVITEES_MAX)
     message: str | None = Field(default=None, max_length=cs.INVITE_MESSAGE_MAX_CHARS)
 
@@ -232,12 +232,12 @@ class QuestionListOut(BaseModel):
     data: list[QuestionOut]
 
 
-class AnswerBody(BaseModel):
+class GuardRailAnswerBody(BaseModel):
     decision: Literal["allow", "refuse"]
     note: str | None = Field(default=None, max_length=cs.INVITE_MESSAGE_MAX_CHARS)
 
 
-class AnswerOut(BaseModel):
+class GuardRailAnswerOut(BaseModel):
     question: QuestionOut
     retry_turn: dict[str, Any] | None = None
     retry_refusal: str | None = None
@@ -334,7 +334,9 @@ def get_collaborative_session(session_id: str, user: dict = Depends(_person)) ->
 
 
 @router.post("/collaborative-sessions/{session_id}/invitations", response_model=InvitationsOut, status_code=201)
-def invite_to_collaborative_session(session_id: str, body: InviteBody, user: dict = Depends(_person)) -> dict:
+def invite_to_collaborative_session(
+    session_id: str, body: CollaborativeSessionInviteBody, user: dict = Depends(_person)
+) -> dict:
     """Invite more people (owners and managers). Same invitee refusals as creation, plus `409 already_member` and `409 already_invited`, each naming the `invitee`."""
     channel, member = _session(session_id, user)
     _require_manager(member)
@@ -423,9 +425,11 @@ def list_guard_rail_questions(
     return {"source": "server", "data": cs.list_questions(channel, user, status=status, mine_only=mine)}
 
 
-@router.post("/collaborative-sessions/{session_id}/guard-rail-questions/{question_id}/answer", response_model=AnswerOut)
+@router.post(
+    "/collaborative-sessions/{session_id}/guard-rail-questions/{question_id}/answer", response_model=GuardRailAnswerOut
+)
 async def answer_guard_rail_question(
-    session_id: str, question_id: str, body: AnswerBody, user: dict = Depends(_person)
+    session_id: str, question_id: str, body: GuardRailAnswerBody, user: dict = Depends(_person)
 ) -> dict:
     """The lender answers an open question: `allow` or `refuse`, with an optional `note`. The answer is kept as a precedent for later decisions on that lender's harness, the waiting call is closed, and the lender's answer goes into the main session as a message from their member session (the same path as `post_to_main`), which starts a main-session turn where the agent retries the use when it was allowed. A question the decision function refused (`decided_by: classifier`, status `refused`) is overturned the same way with `allow`: the lender takes the responsibility, the answer says so in the main session and the agent retries; `refuse` on it answers `409 question_not_open`. `404 question_not_found` (not the caller's), `409 question_not_open`. `retry_refusal` names why no turn started (`channel_thread_busy`, `chat_disabled`, …) when that happened."""
     import asyncio
