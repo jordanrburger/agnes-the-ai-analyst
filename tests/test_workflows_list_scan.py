@@ -69,3 +69,10 @@ def test_everything_visible_is_returned_newest_first_without_truncation(monkeypa
     stamps = [r["updated_at"] for r in rows]
     assert stamps == sorted(stamps, reverse=True)
     assert len(batches) == TOTAL // 500 + 1
+
+
+def test_running_out_of_scan_budget_before_the_limit_is_filled_says_truncated(monkeypatch):
+    _install(monkeypatch)
+    monkeypatch.setattr(service, "_SCAN_CAP", INVISIBLE_NEWEST)
+    rows, truncated = service.list_visible_workflows({"id": "u"}, 1)
+    assert rows == [] and truncated is True

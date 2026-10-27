@@ -334,7 +334,7 @@ def list_visible_workflows(user: Any, cap: int = WORKFLOW_LIST_CAP) -> tuple[lis
     while scanned < _SCAN_CAP:
         batch = workflows_repo().list_workflows_after(_ARTIFACT_BATCH, after)
         if not batch:
-            break
+            return out, False
         scanned += len(batch)
         after = (batch[-1]["updated_at"], batch[-1]["artifact_id"])
         artifacts = artifacts_repo().get_many([row["artifact_id"] for row in batch])
@@ -359,8 +359,8 @@ def list_visible_workflows(user: Any, cap: int = WORKFLOW_LIST_CAP) -> tuple[lis
                 }
             )
         if len(batch) < _ARTIFACT_BATCH:
-            break
-    return out, False
+            return out, False
+    return out, True
 
 
 def start_seeded_test_run(
