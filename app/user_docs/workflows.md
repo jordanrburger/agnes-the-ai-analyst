@@ -69,6 +69,8 @@ The rules that matter most:
 - Loops need a limit, and a workflow may contain at most three levels of other
   workflows, never itself.
 
+A fuller starting point is the `campaign-with-partner-email` example in the workflow designer skill: two analyst agents fed by a query and a collection search, a compliance check that can end the run, a rework block with a reviewer or owner hand-off, a human step, a Jira issue and an email sent in the sender's name with a reply check. It needs the data, Jira, email, rework and shared-agent features to be turned on; the designer agent can start from it and you change the placeholders.
+
 ## Agent steps
 
 An agent step hands one piece of work to a named agent and takes back an answer

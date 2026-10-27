@@ -335,7 +335,21 @@ def test_a_loop_variable_is_lexical_so_a_later_step_may_reuse_its_name():
     assert validate_definition(raw).valid
 
 
-def test_every_shipped_example_validates_without_warnings():
+def test_every_shipped_example_validates_without_warnings(monkeypatch):
+    monkeypatch.setattr(
+        "app.switches.switch_value",
+        lambda name: (
+            name
+            in {
+                "agent_workflows",
+                "workflow_data_reads",
+                "workflow_jira_actions",
+                "workflow_email_send",
+                "workflow_rework_loops",
+                "workflow_shared_agents",
+            }
+        ),
+    )
     from src.marketplace import _BUILTIN_CONTENT_DIR
 
     examples = sorted(
