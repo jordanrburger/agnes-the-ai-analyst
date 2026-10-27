@@ -92,6 +92,7 @@ from typing import Any
 from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
+from starlette.concurrency import run_in_threadpool
 
 from app import support_config
 from src.models.issue_reports import (
@@ -566,9 +567,9 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
                 )
 
     if applied:
-        from app.services.admin_queue_notify import request_refresh
+        from app.services.admin_queue_notify import request_linked_report_refresh
 
-        request_refresh()
+        await run_in_threadpool(request_linked_report_refresh)
     if rejected:
         logger.warning(
             "support change push: %d change(s) rejected: %s",

@@ -43,13 +43,14 @@ from uuid import uuid4
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user
 from app.auth.super_admin import can_read_transcripts, holds_right
 from app.file_response import DisconnectAwareFileResponse
 from app.resource_types import ResourceType
-from app.services.admin_queue_notify import refreshes_admin_queue
+from app.services.admin_queue_notify import refreshes_admin_queue, request_linked_report_refresh
 from app.services.issue_file_links import (
     LINK_PATH_PREFIX,
     SCREENSHOT_LINK_PATH_PREFIX,
@@ -1893,7 +1894,6 @@ async def resolve_issue(
 
 
 @router.post("/api/admin/issues/{issue_id}/unlink-external")
-@refreshes_admin_queue
 async def unlink_external(
     issue_id: str,
     body: IssueUnlinkExternal,
@@ -1974,4 +1974,5 @@ async def unlink_external(
         resource=row["id"],
         params={"external_key": done["cleared_external_key"], "reason": reason},
     )
+    await run_in_threadpool(request_linked_report_refresh)
     return done

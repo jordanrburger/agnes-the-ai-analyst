@@ -807,9 +807,9 @@ def _deliver_report(issue_id: str) -> bool:
             resource=issue_id,
             params={"external_key": result.external_id},
         )
-        from app.services.admin_queue_notify import request_refresh
+        from app.services.admin_queue_notify import request_linked_report_refresh
 
-        request_refresh()
+        request_linked_report_refresh()
         return True
     if result.permanent_error:
         # Guarded, and the answer is read: a concurrent sender may already

@@ -711,6 +711,13 @@ def request_refresh() -> None:
         logger.warning("admin-queue-notifications: could not queue a refresh after a decision", exc_info=True)
 
 
+def request_linked_report_refresh() -> None:
+    from app.switches import switch_value
+
+    if switch_value("admin_queue_skips_linked_reports"):
+        request_refresh()
+
+
 def refreshes_admin_queue(func: _F) -> _F:
     if inspect.iscoroutinefunction(func):
 
