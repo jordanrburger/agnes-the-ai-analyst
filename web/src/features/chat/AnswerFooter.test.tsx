@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/errors'
 import { AnswerFooter } from './AnswerFooter'
-import type { PinCandidate, PinToHome } from './pinHome'
+import { PIN_COPY, pinFailureCopy, type PinCandidate, type PinToHome } from './pinHome'
 
 const toastMock = vi.hoisted(() => ({
   success: vi.fn(),
@@ -44,19 +44,19 @@ describe('Pin to Home action', () => {
   it('pins the candidate once, then reads Pinned to Home', async () => {
     const pin = vi.fn<PinToHome>(async () => ({ reused: false }))
     renderFooter(pin)
-    await openPin('Pin to Home')
+    await openPin(PIN_COPY.label)
     expect(pin).toHaveBeenCalledWith(candidate)
     await waitFor(() => expect(toastMock.success).toHaveBeenCalled())
-    expect(toastMock.success.mock.calls[0]?.[0]).toBe('Pinned to Home')
-    await openPin('Pinned to Home')
+    expect(toastMock.success.mock.calls[0]?.[0]).toBe(PIN_COPY.toast)
+    await openPin(PIN_COPY.pinned)
     expect(pin).toHaveBeenCalledTimes(1)
   })
 
   it('says Already on Home when the pin existed', async () => {
     renderFooter(async () => ({ reused: true }))
-    await openPin('Pin to Home')
+    await openPin(PIN_COPY.label)
     await waitFor(() => expect(toastMock.success).toHaveBeenCalled())
-    expect(toastMock.success.mock.calls[0]?.[0]).toBe('Already on Home')
+    expect(toastMock.success.mock.calls[0]?.[0]).toBe(PIN_COPY.already)
   })
 
   it('explains a failure and stays clickable for a retry', async () => {
@@ -65,12 +65,10 @@ describe('Pin to Home action', () => {
       .mockRejectedValueOnce(new ApiError('pin_limit', 409, [], { error: 'pin_limit' }))
       .mockResolvedValueOnce({ reused: false })
     renderFooter(pin)
-    await openPin('Pin to Home')
+    await openPin(PIN_COPY.label)
     await waitFor(() => expect(toastMock.warning).toHaveBeenCalled())
-    expect(toastMock.warning.mock.calls[0]?.[0]).toBe(
-      'Home is full. Remove a tile there to pin another.',
-    )
-    await openPin('Pin to Home')
+    expect(toastMock.warning.mock.calls[0]?.[0]).toBe(pinFailureCopy('pin_limit'))
+    await openPin(PIN_COPY.label)
     expect(pin).toHaveBeenCalledTimes(2)
   })
 })
