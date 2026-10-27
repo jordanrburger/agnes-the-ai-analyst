@@ -588,6 +588,7 @@ _TAB_LABELS = [(_TAB_KNOWLEDGE, "Knowledge"), (_TAB_CAPABILITIES, "Capabilities"
 #: tooltips above, for the same reason they are: the wording is asserted
 #: verbatim by tests and must not grow a second spelling at a second call site.
 LOCKED_LABEL = "Required by your admin"
+GRANTED_LABEL = "Granted to your group"
 
 #: The closed `actions.*.reason` vocabulary (spec 5.1). Constants, because the
 #: CLI renders a hint per reason and the desktop switches on them: a fifth
@@ -740,11 +741,13 @@ def _access_block(row: dict, auth: AuthContext, *, wire_kind: str) -> dict:
                 "label": row.get("stack_action") or None,
             }
         )
+        locked_reason = REASON_REQUIRED_BY_ADMIN if requirement == "required" else REASON_ADMIN_ONLY
+        locked_label = LOCKED_LABEL if requirement == "required" else GRANTED_LABEL
         remove = (
             {
                 "available": bool(row.get("stack_removable")),
-                "reason": None if row.get("stack_removable") else REASON_REQUIRED_BY_ADMIN,
-                "label": row.get("stack_undo") or (LOCKED_LABEL if row.get("stack_locked") else None),
+                "reason": None if row.get("stack_removable") else locked_reason,
+                "label": row.get("stack_undo") or (locked_label if row.get("stack_locked") else None),
             }
             if member
             else {"available": False, "reason": REASON_NOT_MEMBER, "label": None}
