@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0417_workflow_approval_decisions"
+    "0417_workflow_approval_decisions",
+    "0418_usage_turn_days_long_prompt"
   ],
-  "stamp": "0418_cant_answer_reports"
+  "stamp": "0419_cant_answer_reports"
 }
