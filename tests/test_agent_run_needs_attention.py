@@ -286,4 +286,5 @@ class TestARunnerRefusalInAWorkflowStepIsRecordedOnce:
                 pass
 
         asyncio.run(go())
-        assert seen_at_done == [True] and noted == ["runner_confinement"]
+        assert seen_at_done == [True]
+        assert noted == ["runner_confinement"]
