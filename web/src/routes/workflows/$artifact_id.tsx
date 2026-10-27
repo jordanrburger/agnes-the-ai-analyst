@@ -1,7 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
-import { DEPUTIES_KEY, SHOW_KEY } from '../../features/workflows/keys'
+import { DEPUTIES_KEY, RUNS_KEY, SHOW_KEY } from '../../features/workflows/keys'
+import { scheduleNote } from '../../features/workflows/runs'
+import { useRunNow } from '../../features/workflows/useRunNow'
 import { workflowsApi } from '../../features/workflows/api'
 import { ApprovalsTab } from '../../features/workflows/ApprovalsTab'
 import { TasksSection } from '../../features/workflows/TasksSection'
@@ -12,9 +14,29 @@ import { workflowState } from '../../features/workflows/present'
 import { ReadinessTab } from '../../features/workflows/ReadinessTab'
 import { RunsTab } from '../../features/workflows/RunsTab'
 import { SettingsTab } from '../../features/workflows/SettingsTab'
-import type { Viewer, WorkflowListItem, WorkflowShow } from '../../features/workflows/types'
+import type {
+  NextSchedule,
+  Viewer,
+  WorkflowListItem,
+  WorkflowShow,
+} from '../../features/workflows/types'
 import { pausedNote, useWorkflowControls, type Role } from '../../features/workflows/useControls'
-import { DetailPage, IconButton, Note, StateView, UrlTabs } from '../../patterns'
+import { DetailPage, IconButton, Note, StateView, Timestamp, UrlTabs } from '../../patterns'
+
+function scheduleFactOf(schedule: NextSchedule) {
+  const note = scheduleNote(schedule)
+  return {
+    label: 'Next scheduled opportunity',
+    value: schedule.next_at ? (
+      <>
+        <Timestamp value={schedule.next_at} />
+        {note ? ` · ${note}` : ''}
+      </>
+    ) : (
+      (note ?? '—')
+    ),
+  }
+}
 
 export const Route = createFileRoute('/workflows/$artifact_id')({
   component: WorkflowRoute,
@@ -46,8 +68,29 @@ function WorkflowRoute() {
       : show?.deputy_view || deputies.data?.deputies.some((row) => row.deputy_user_id === viewer.id)
         ? 'deputy'
         : 'none'
+  const runsPage = useQuery({
+    queryKey: RUNS_KEY(id),
+    queryFn: () => client.runsPage(id),
+    enabled: show !== undefined && show.deputy_view !== true,
+    retry: false,
+  })
+  const runNow = useRunNow(api, id)
   const state = workflowState(show ?? {})
   const controls = useWorkflowControls(api, show, state, role)
+  const runNowAvailable =
+    role === 'owner' && show?.active_version != null && state.kind === 'active'
+  const schedule = runsPage.data?.schedule
+  const scheduleFact = schedule ? scheduleFactOf(schedule) : null
+  const runNowButton = (
+    <IconButton
+      variant={controls.canActivate ? 'secondary' : 'primary'}
+      label="Start a live run with your authority"
+      disabled={runNow.busy}
+      onClick={runNow.start}
+    >
+      {runNow.busy ? 'Starting…' : 'Run now'}
+    </IconButton>
+  )
 
   useEffect(() => {
     if (show)
@@ -65,6 +108,7 @@ function WorkflowRoute() {
         back: { href: '/workflows', label: 'All workflows' },
         status: { label: state.label, tone: state.tone },
         facts: [
+          ...(scheduleFact ? [scheduleFact] : []),
           {
             label: 'Owner',
             value: ownerOf(
@@ -85,6 +129,7 @@ function WorkflowRoute() {
                 : 'None saved',
           },
         ],
+        secondaryAction: runNowAvailable && controls.canActivate ? runNowButton : undefined,
         primaryAction: controls.canActivate ? (
           <IconButton
             variant="primary"
@@ -94,6 +139,8 @@ function WorkflowRoute() {
           >
             {controls.activateLabel}
           </IconButton>
+        ) : runNowAvailable ? (
+          runNowButton
         ) : undefined,
         menu: [
           ...(controls.canPause
@@ -159,7 +206,11 @@ function WorkflowRoute() {
                   },
                 ]
               : [
-                  { id: 'diagram', title: 'Diagram', content: <DiagramTab show={show} /> },
+                  {
+                    id: 'diagram',
+                    title: 'Diagram',
+                    content: <DiagramTab show={show} api={api} />,
+                  },
                   {
                     id: 'readiness',
                     title: 'Readiness',

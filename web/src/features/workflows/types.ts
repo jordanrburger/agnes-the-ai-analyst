@@ -12,8 +12,12 @@ export type WorkflowDeputies = components['schemas']['WorkflowDeputiesOut']
 export type WorkflowPause = components['schemas']['WorkflowPauseOut']
 export type WorkflowHandover = components['schemas']['WorkflowHandoverOut']
 
-export type WorkflowRun = components['schemas']['RunOut']
-export type WorkflowRunDetail = components['schemas']['RunDetailOut']
+export type WorkflowRun = components['schemas']['RunConsoleOut']
+export type WorkflowRunDetail = components['schemas']['RunDetailConsoleOut']
+export type RunConsole = components['schemas']['RunConsoleDetailOut']
+export type RunBudget = components['schemas']['RunBudgetOut']
+export type RunActivity = components['schemas']['ActivityOut']
+export type NextSchedule = components['schemas']['RunNextScheduleOut']
 export type WorkflowRunCancel = components['schemas']['CancelOut']
 
 export interface RunStep {

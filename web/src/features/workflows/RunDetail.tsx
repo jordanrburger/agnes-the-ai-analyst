@@ -18,6 +18,7 @@ import { SectionCard } from '../../patterns/SectionCard'
 import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
 import { isForbidden, isNothingToSettle, workflowError } from './errors'
+import { RunConsoleView } from './RunConsole'
 import { ALL_OF, RUNS_KEY, RUN_KEY } from './keys'
 import {
   attemptWord,
@@ -451,6 +452,7 @@ export function RunDetail({
       >
         <FactList facts={runFacts(run, onOpen)} layout="properties" label="About this run" />
       </SectionCard>
+      {detail.console && <RunConsoleView data={detail.console} run={run} />}
       {run.mode === 'test' && (
         <SectionCard
           id="workflow-run-paths"

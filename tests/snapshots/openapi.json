@@ -2550,6 +2550,63 @@
         "title": "ActivityNextCursor",
         "type": "object"
       },
+      "ActivityOut": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "attempts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempts"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "step_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step Path"
+          }
+        },
+        "required": [
+          "at",
+          "kind",
+          "run_id"
+        ],
+        "title": "ActivityOut",
+        "type": "object"
+      },
       "ActivityPrompts": {
         "properties": {
           "per_session": {
@@ -71287,6 +71344,35 @@
         "title": "ProfileTelegram",
         "type": "object"
       },
+      "ProgressOut": {
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "current": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Current",
+            "type": "array"
+          },
+          "finished": {
+            "title": "Finished",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "finished",
+          "counts",
+          "current"
+        ],
+        "title": "ProgressOut",
+        "type": "object"
+      },
       "ProjectionMapRequest": {
         "description": "Which materialized columns carry a linked app's id / url / name.\n\nA separate endpoint from ``PUT /mcp-tools/{id}`` on purpose: the admin\npicks these AFTER a fetch, against the columns the tool actually emitted,\nand clearing the mapping has to be expressible \u2014 which the tool-update\npath cannot do (its upsert preserves the mapping precisely so a reclassify\ndoes not wipe it).",
         "properties": {
@@ -76781,6 +76867,34 @@
         "title": "RuleItem",
         "type": "object"
       },
+      "RunBudgetOut": {
+        "properties": {
+          "accounted_usd": {
+            "title": "Accounted Usd",
+            "type": "string"
+          },
+          "includes_reserved": {
+            "title": "Includes Reserved",
+            "type": "boolean"
+          },
+          "reserved_usd": {
+            "title": "Reserved Usd",
+            "type": "string"
+          },
+          "settled_usd": {
+            "title": "Settled Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accounted_usd",
+          "settled_usd",
+          "reserved_usd",
+          "includes_reserved"
+        ],
+        "title": "RunBudgetOut",
+        "type": "object"
+      },
       "RunCard": {
         "properties": {
           "body": {
@@ -77146,6 +77260,214 @@
         "title": "RunCardTask",
         "type": "object"
       },
+      "RunConsoleDetailOut": {
+        "properties": {
+          "activity": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityOut"
+            },
+            "title": "Activity",
+            "type": "array"
+          },
+          "budget": {
+            "$ref": "#/components/schemas/RunBudgetOut"
+          },
+          "definition": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition"
+          },
+          "definition_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition Version"
+          },
+          "initiator_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initiator Name"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/ProgressOut"
+          }
+        },
+        "required": [
+          "progress",
+          "activity",
+          "budget"
+        ],
+        "title": "RunConsoleDetailOut",
+        "type": "object"
+      },
+      "RunConsoleOut": {
+        "properties": {
+          "activation_id": {
+            "title": "Activation Id",
+            "type": "string"
+          },
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "budget": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunBudgetOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cancel_requested_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Requested At"
+          },
+          "created": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "initiator_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initiator Name"
+          },
+          "initiator_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initiator User Id"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "owner_user_id": {
+            "title": "Owner User Id",
+            "type": "string"
+          },
+          "seeded_from_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seeded From Run Id"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "trigger_kind": {
+            "title": "Trigger Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "artifact_id",
+          "activation_id",
+          "mode",
+          "state",
+          "trigger_kind",
+          "owner_user_id",
+          "created_at"
+        ],
+        "title": "RunConsoleOut",
+        "type": "object"
+      },
       "RunConversationResponse": {
         "properties": {
           "live": {
@@ -77200,8 +77522,18 @@
         "title": "RunCorpusDetail",
         "type": "object"
       },
-      "RunDetailOut": {
+      "RunDetailConsoleOut": {
         "properties": {
+          "console": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunConsoleDetailOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "invocations": {
             "items": {
               "additionalProperties": true,
@@ -77248,7 +77580,7 @@
           "invocations",
           "paths"
         ],
-        "title": "RunDetailOut",
+        "title": "RunDetailConsoleOut",
         "type": "object"
       },
       "RunFixOut": {
@@ -77288,20 +77620,61 @@
         "title": "RunFixOut",
         "type": "object"
       },
-      "RunListOut": {
+      "RunListConsoleOut": {
         "properties": {
           "data": {
             "items": {
-              "$ref": "#/components/schemas/RunOut"
+              "$ref": "#/components/schemas/RunConsoleOut"
             },
             "title": "Data",
             "type": "array"
+          },
+          "next_schedule": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunNextScheduleOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "data"
         ],
-        "title": "RunListOut",
+        "title": "RunListConsoleOut",
+        "type": "object"
+      },
+      "RunNextScheduleOut": {
+        "properties": {
+          "next_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next At"
+          },
+          "status": {
+            "enum": [
+              "scheduled",
+              "paused",
+              "inactive",
+              "previous_open"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "RunNextScheduleOut",
         "type": "object"
       },
       "RunNowOut": {
@@ -207686,7 +208059,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RunDetailOut"
+                  "$ref": "#/components/schemas/RunDetailConsoleOut"
                 }
               }
             },
@@ -209453,7 +209826,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RunListOut"
+                  "$ref": "#/components/schemas/RunListConsoleOut"
                 }
               }
             },

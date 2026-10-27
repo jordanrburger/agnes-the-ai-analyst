@@ -35512,6 +35512,24 @@ export interface components {
             /** Ts */
             ts: string;
         };
+        /** ActivityOut */
+        ActivityOut: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Attempts */
+            attempts?: number | null;
+            /** Kind */
+            kind: string;
+            /** Run Id */
+            run_id: string;
+            /** State */
+            state?: string | null;
+            /** Step Path */
+            step_path?: string | null;
+        };
         /** ActivityPrompts */
         ActivityPrompts: {
             /** Per Session */
@@ -59045,6 +59063,17 @@ export interface components {
             /** Linked */
             linked: boolean;
         };
+        /** ProgressOut */
+        ProgressOut: {
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /** Current */
+            current: string[];
+            /** Finished */
+            finished: number;
+        };
         /**
          * ProjectionMapRequest
          * @description Which materialized columns carry a linked app's id / url / name.
@@ -60982,6 +61011,17 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** RunBudgetOut */
+        RunBudgetOut: {
+            /** Accounted Usd */
+            accounted_usd: string;
+            /** Includes Reserved */
+            includes_reserved: boolean;
+            /** Reserved Usd */
+            reserved_usd: string;
+            /** Settled Usd */
+            settled_usd: string;
+        };
         /** RunCard */
         RunCard: {
             /** Body */
@@ -61079,6 +61119,60 @@ export interface components {
             /** Topic Title */
             topic_title?: string | null;
         };
+        /** RunConsoleDetailOut */
+        RunConsoleDetailOut: {
+            /** Activity */
+            activity: components["schemas"]["ActivityOut"][];
+            budget: components["schemas"]["RunBudgetOut"];
+            /** Definition */
+            definition?: {
+                [key: string]: unknown;
+            } | null;
+            /** Definition Version */
+            definition_version?: number | null;
+            /** Initiator Name */
+            initiator_name?: string | null;
+            progress: components["schemas"]["ProgressOut"];
+        };
+        /** RunConsoleOut */
+        RunConsoleOut: {
+            /** Activation Id */
+            activation_id: string;
+            /** Artifact Id */
+            artifact_id: string;
+            budget?: components["schemas"]["RunBudgetOut"] | null;
+            /** Cancel Requested At */
+            cancel_requested_at?: string | null;
+            /** Created */
+            created?: boolean | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error */
+            error?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Id */
+            id: string;
+            /** Initiator Name */
+            initiator_name?: string | null;
+            /** Initiator User Id */
+            initiator_user_id?: string | null;
+            /** Mode */
+            mode: string;
+            /** Owner User Id */
+            owner_user_id: string;
+            /** Seeded From Run Id */
+            seeded_from_run_id?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** State */
+            state: string;
+            /** Trigger Kind */
+            trigger_kind: string;
+        };
         /** RunConversationResponse */
         RunConversationResponse: {
             /** Live */
@@ -61097,8 +61191,9 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
-        /** RunDetailOut */
-        RunDetailOut: {
+        /** RunDetailConsoleOut */
+        RunDetailConsoleOut: {
+            console?: components["schemas"]["RunConsoleDetailOut"] | null;
             /** Invocations */
             invocations: {
                 [key: string]: unknown;
@@ -61138,10 +61233,21 @@ export interface components {
             /** Label */
             label: string;
         };
-        /** RunListOut */
-        RunListOut: {
+        /** RunListConsoleOut */
+        RunListConsoleOut: {
             /** Data */
-            data: components["schemas"]["RunOut"][];
+            data: components["schemas"]["RunConsoleOut"][];
+            next_schedule?: components["schemas"]["RunNextScheduleOut"] | null;
+        };
+        /** RunNextScheduleOut */
+        RunNextScheduleOut: {
+            /** Next At */
+            next_at?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "scheduled" | "paused" | "inactive" | "previous_open";
         };
         /**
          * RunNowOut
@@ -138656,7 +138762,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RunDetailOut"];
+                    "application/json": components["schemas"]["RunDetailConsoleOut"];
                 };
             };
             /** @description Not authenticated */
@@ -139825,7 +139931,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RunListOut"];
+                    "application/json": components["schemas"]["RunListConsoleOut"];
                 };
             };
             /** @description Not authenticated */

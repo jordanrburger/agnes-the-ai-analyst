@@ -1,7 +1,9 @@
 import { lazy, Suspense, useCallback, useMemo, useState } from 'react'
 import { FactList, StateView, type Fact } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
+import type { ApiClient } from '../../api/client'
 import { diagramModel, stepAnchor } from './diagram'
+import { RunOverlayDiagram } from './RunOverlay'
 import { countSteps, plural, summarizeSteps, triggerText } from './present'
 import type { Definition, WorkflowShow } from './types'
 
@@ -22,7 +24,7 @@ function reveal(anchor: string): void {
   row.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' })
 }
 
-export function DiagramTab({ show }: { show: WorkflowShow }) {
+export function DiagramTab({ show, api }: { show: WorkflowShow; api: ApiClient }) {
   const definition = show.version?.definition as Definition | null | undefined
   const model = useMemo(() => (definition ? diagramModel(definition) : null), [definition])
   const steps = useMemo(() => (definition ? summarizeSteps(definition) : []), [definition])
@@ -68,15 +70,25 @@ export function DiagramTab({ show }: { show: WorkflowShow }) {
         title="Workflow diagram"
         description={`Version ${show.version.version_number}, drawn from its definition. Select a step to jump to its description below.`}
       >
-        <Suspense fallback={<StateView state="loading" message="Drawing the workflow…" />}>
-          <FlowDiagram
-            label="Workflow diagram"
-            nodes={model.nodes}
-            edges={model.edges}
-            selectedId={selected}
-            onOpen={open}
+        {show.deputy_view !== true ? (
+          <RunOverlayDiagram
+            api={api}
+            show={show}
+            plain={model}
+            plainSelected={selected}
+            onPlainOpen={open}
           />
-        </Suspense>
+        ) : (
+          <Suspense fallback={<StateView state="loading" message="Drawing the workflow…" />}>
+            <FlowDiagram
+              label="Workflow diagram"
+              nodes={model.nodes}
+              edges={model.edges}
+              selectedId={selected}
+              onOpen={open}
+            />
+          </Suspense>
+        )}
       </SectionCard>
       <FactList
         facts={steps.map((step) => ({

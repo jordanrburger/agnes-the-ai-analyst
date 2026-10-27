@@ -11,6 +11,21 @@ from src.workflows.fence import Fence, assert_fence
 from src.workflows.locks import lock_root
 
 
+def budget_totals_in(conn: Any, root_run_ids: list[str]) -> dict[str, dict[str, Decimal]]:
+    if not root_run_ids:
+        return {}
+    statement = sa.text(
+        "SELECT root_run_id, "
+        "COALESCE(SUM(CASE WHEN state = 'settled' THEN COALESCE(actual_usd, reserved_usd) ELSE 0 END), 0) AS settled, "
+        "COALESCE(SUM(CASE WHEN state IN ('reserved', 'unknown') THEN reserved_usd ELSE 0 END), 0) AS reserved "
+        "FROM workflow_budget_reservations WHERE root_run_id IN :roots GROUP BY root_run_id"
+    ).bindparams(sa.bindparam("roots", expanding=True))
+    return {
+        row[0]: {"settled_usd": Decimal(row[1] or 0), "reserved_usd": Decimal(row[2] or 0)}
+        for row in conn.execute(statement, {"roots": list(root_run_ids)})
+    }
+
+
 class WorkflowBudgetPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -119,3 +134,7 @@ class WorkflowBudgetPgRepository:
     def committed(self, root_run_id: str) -> Decimal:
         with self._engine.connect() as conn:
             return self._committed(conn, root_run_id)
+
+    def totals(self, root_run_ids: list[str]) -> dict[str, dict[str, Decimal]]:
+        with self._engine.connect() as conn:
+            return budget_totals_in(conn, root_run_ids)

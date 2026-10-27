@@ -1,0 +1,185 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any
+
+from src.workflows.engine.jobs import next_slot
+
+ACTIVITY_CAP = 500
+CURRENT_STATES = ("running", "waiting_for_approval", "blocked", "outcome_unknown")
+FINISHED_STATES = ("succeeded", "skipped")
+
+
+def console_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("agent_workflows"))
+
+
+def initiator_names(user_ids: list[str | None]) -> dict[str, str]:
+    from src.repositories import users_repo
+
+    ids = sorted({str(u) for u in user_ids if u})
+    if not ids:
+        return {}
+    info = users_repo().get_info_by_ids(ids)
+    return {uid: name for uid, row in info.items() if (name := (row or {}).get("name"))}
+
+
+def _plain(value: Decimal) -> str:
+    return format(value.normalize(), "f") if value else "0"
+
+
+def budget_view(totals: dict[str, Decimal] | None) -> dict[str, Any]:
+    settled = (totals or {}).get("settled_usd", Decimal(0))
+    reserved = (totals or {}).get("reserved_usd", Decimal(0))
+    return {
+        "accounted_usd": _plain(settled + reserved),
+        "settled_usd": _plain(settled),
+        "reserved_usd": _plain(reserved),
+        "includes_reserved": reserved > 0,
+    }
+
+
+def enrich_list(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    from src.repositories import workflow_budget_repo
+
+    names = initiator_names([r.get("initiator_user_id") for r in runs])
+    totals = workflow_budget_repo().totals([r["id"] for r in runs])
+    return [
+        r
+        | {
+            "initiator_name": names.get(r.get("initiator_user_id") or ""),
+            "budget": budget_view(totals.get(r["id"])),
+        }
+        for r in runs
+    ]
+
+
+def next_schedule(artifact_id: str, now: datetime | None = None) -> dict[str, Any] | None:
+    from src.repositories import workflow_activations_repo, workflow_engine_repo, workflows_repo
+
+    moment = now or datetime.now(UTC)
+    activation = workflow_activations_repo().get_active(artifact_id)
+    workflow = workflows_repo().get(artifact_id)
+    if workflow is None:
+        return None
+    if activation is None:
+        return {"status": "inactive", "next_at": None}
+    version = workflows_repo().get_version(artifact_id, activation["version_number"])
+    trigger = ((version or {}).get("definition") or {}).get("trigger") or {}
+    schedule = trigger.get("schedule")
+    if not isinstance(schedule, str):
+        return None
+    if workflow.get("paused_at") is not None:
+        return {"status": "paused", "next_at": None}
+    slot = next_slot(schedule, activation["activated_at"], moment)
+    if slot is None:
+        return None
+    if workflow_engine_repo().has_open_run(activation["id"], "schedule"):
+        return {"status": "previous_open", "next_at": slot}
+    return {"status": "scheduled", "next_at": slot}
+
+
+def _progress(root_id: str, steps: list[dict[str, Any]]) -> dict[str, Any]:
+    mine = [s for s in steps if s["run_id"] == root_id]
+    counts: dict[str, int] = {}
+    for step in mine:
+        counts[step["state"]] = counts.get(step["state"], 0) + 1
+    return {
+        "finished": sum(1 for s in mine if s["state"] in FINISHED_STATES),
+        "counts": counts,
+        "current": sorted({s["step_path"] for s in mine if s["state"] in CURRENT_STATES}),
+    }
+
+
+def _activity(
+    tree: list[dict[str, Any]],
+    steps: list[dict[str, Any]],
+    invocations: list[dict[str, Any]],
+    approvals: list[dict[str, Any]],
+    tasks: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    path_of = {s["id"]: s["step_path"] for s in steps}
+    events: list[dict[str, Any]] = []
+
+    def add(at: Any, kind: str, run_id: str, step_run_id: str | None = None, **extra: Any) -> None:
+        if at is None:
+            return
+        events.append(
+            {
+                "at": at,
+                "kind": kind,
+                "run_id": run_id,
+                "step_path": path_of.get(step_run_id) if step_run_id else None,
+                "state": extra.get("state"),
+                "attempts": extra.get("attempts"),
+            }
+        )
+
+    for run in tree:
+        add(run["created_at"], "run_created", run["id"])
+        add(run["started_at"], "run_started", run["id"])
+        add(run["cancel_requested_at"], "cancel_requested", run["id"])
+        add(run["finished_at"], "run_finished", run["id"], state=run["state"])
+    for step in steps:
+        add(step["started_at"], "step_started", step["run_id"], step["id"])
+        add(
+            step["finished_at"],
+            "step_finished",
+            step["run_id"],
+            step["id"],
+            state=step["state"],
+            attempts=step["attempts"],
+        )
+    for approval in approvals:
+        add(approval["created_at"], "approval_requested", approval["run_id"], approval["step_run_id"])
+        add(
+            approval["decided_at"],
+            "approval_decided",
+            approval["run_id"],
+            approval["step_run_id"],
+            state=approval["state"],
+        )
+    for task in tasks:
+        add(task["created_at"], "task_opened", task["run_id"], task["step_run_id"])
+        add(task["answered_at"], "task_answered", task["run_id"], task["step_run_id"])
+    for invocation in invocations:
+        for attempt in invocation["attempts"]:
+            add(attempt.get("sent_at"), "action_sent", invocation["run_id"], invocation["step_run_id"])
+        for receipt in invocation["receipts"]:
+            for event in receipt.get("history", []):
+                add(
+                    event["at"],
+                    "receipt_event",
+                    invocation["run_id"],
+                    invocation["step_run_id"],
+                    state=event["to_state"],
+                )
+    events.sort(key=lambda e: (e["at"], e["kind"]))
+    return events[-ACTIVITY_CAP:]
+
+
+def detail_view(
+    snapshot: dict[str, Any], steps: list[dict[str, Any]], invocations: list[dict[str, Any]]
+) -> dict[str, Any]:
+    tree = snapshot["tree"]
+    root = tree[0]
+    seen = {r["id"] for r in tree}
+    names = initiator_names([root.get("initiator_user_id")])
+    definition = snapshot.get("definition") or {}
+    return {
+        "initiator_name": names.get(root.get("initiator_user_id") or ""),
+        "progress": _progress(root["id"], steps),
+        "activity": _activity(
+            tree,
+            steps,
+            invocations,
+            [a for a in snapshot.get("approvals", []) if a["run_id"] in seen],
+            [t for t in snapshot.get("tasks", []) if t["run_id"] in seen],
+        ),
+        "budget": budget_view(snapshot.get("budget")),
+        "definition_version": definition.get("version_number"),
+        "definition": definition.get("definition"),
+    }

@@ -1,5 +1,13 @@
 import { FINISHED_WORD, runStatus, STATUS_WORDS, type StatusTone } from '../../patterns'
-import type { RunInvocation, RunStep, WorkflowRun } from './types'
+import type {
+  NextSchedule,
+  RunActivity,
+  RunBudget,
+  RunConsole,
+  RunInvocation,
+  RunStep,
+  WorkflowRun,
+} from './types'
 
 const OPEN = new Set(['queued', 'running', 'waiting_for_approval', 'blocked', 'outcome_unknown'])
 const SETTLED = new Set(['rejected', 'failed', 'cancelled', 'succeeded'])
@@ -149,4 +157,106 @@ export const receiptWord = (state: string) => RECEIPT_WORDS[state] ?? state
 
 export function listOrNone(names: string[]): string {
   return names.length > 0 ? names.join(', ') : 'None'
+}
+
+const MINUTE_MS = 60_000
+const HOUR_MS = 60 * MINUTE_MS
+const DAY_MS = 24 * HOUR_MS
+
+export function spanText(ms: number): string {
+  if (ms < MINUTE_MS) return 'under a minute'
+  if (ms < HOUR_MS) return `${Math.floor(ms / MINUTE_MS)} min`
+  if (ms < DAY_MS) {
+    const minutes = Math.floor((ms % HOUR_MS) / MINUTE_MS)
+    return minutes > 0
+      ? `${Math.floor(ms / HOUR_MS)} h ${minutes} min`
+      : `${Math.floor(ms / HOUR_MS)} h`
+  }
+  const hours = Math.floor((ms % DAY_MS) / HOUR_MS)
+  return hours > 0 ? `${Math.floor(ms / DAY_MS)} d ${hours} h` : `${Math.floor(ms / DAY_MS)} d`
+}
+
+export function runElapsed(
+  run: Pick<WorkflowRun, 'started_at' | 'finished_at'>,
+  now: Date,
+): string {
+  if (!run.started_at) return 'not started'
+  const start = new Date(run.started_at).getTime()
+  if (run.finished_at) return `took ${spanText(new Date(run.finished_at).getTime() - start)}`
+  return `running for ${spanText(Math.max(0, now.getTime() - start))}`
+}
+
+export function startedBy(
+  run: Pick<WorkflowRun, 'trigger_kind' | 'initiator_name' | 'initiator_user_id'>,
+): string {
+  switch (run.trigger_kind) {
+    case 'schedule':
+      return 'Schedule'
+    case 'nested':
+      return 'Another workflow'
+    case 'rerun':
+      return 'Run again'
+    default:
+      return (
+        run.initiator_name ?? (run.initiator_user_id ? 'A person' : triggerLabel(run.trigger_kind))
+      )
+  }
+}
+
+export function budgetText(budget: RunBudget | null | undefined): string | null {
+  if (!budget) return null
+  const money = (value: string) => `$${Number(value).toFixed(Number(value) < 1 ? 4 : 2)}`
+  return budget.includes_reserved
+    ? `Budget accounted ${money(budget.accounted_usd)}, of which ${money(budget.reserved_usd)} is reserved and not yet final`
+    : `Budget accounted ${money(budget.accounted_usd)}`
+}
+
+export function scheduleNote(schedule: NextSchedule | null | undefined): string | null {
+  switch (schedule?.status) {
+    case 'paused':
+      return 'Paused, so nothing starts until it is resumed'
+    case 'inactive':
+      return 'No version is active'
+    case 'previous_open':
+      return 'The previous scheduled run is still open, so the next one waits'
+    default:
+      return null
+  }
+}
+
+export function progressText(progress: RunConsole['progress'], elapsed: string): string {
+  const finished =
+    progress.finished === 1 ? '1 step finished' : `${progress.finished} steps finished`
+  const now =
+    progress.current.length > 0
+      ? `, now: ${progress.current.map((name) => name.replace(/_/g, ' ')).join(', ')}`
+      : ''
+  return `${finished}${now}, ${elapsed}`
+}
+
+const MILESTONES: Record<string, string> = {
+  run_created: 'Run created',
+  run_started: 'Run started',
+  cancel_requested: 'Stop requested',
+  step_started: 'Step started',
+  approval_requested: 'Approval requested',
+  task_opened: 'Task opened',
+  task_answered: 'Task answered',
+  action_sent: 'Action sent',
+}
+
+export function milestoneText(item: RunActivity): string {
+  const where = item.step_path ? `: ${item.step_path}` : ''
+  switch (item.kind) {
+    case 'run_finished':
+      return `Run ${item.state === 'succeeded' ? FINISHED_WORD.toLowerCase() : runMark({ state: item.state ?? '', cancel_requested_at: null }).label.toLowerCase()}`
+    case 'step_finished':
+      return `Step ${stepMark({ state: item.state ?? '' }).label.toLowerCase()}${where}${item.attempts && item.attempts > 1 ? ` after ${item.attempts} attempts` : ''}`
+    case 'approval_decided':
+      return `Approval ${item.state === 'approved' ? 'approved' : item.state === 'rejected' ? 'refused' : (item.state ?? 'decided')}${where}`
+    case 'receipt_event':
+      return `Receipt: ${receiptWord(item.state ?? '')}${where}`
+    default:
+      return `${MILESTONES[item.kind] ?? item.kind}${where}`
+  }
 }
