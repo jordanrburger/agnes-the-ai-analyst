@@ -235,6 +235,8 @@ class _Walk:
             out["consents"] = self.consents(d["consents"])
         if "budget" in d:
             out["budget"] = copy.deepcopy(d["budget"])
+        if "watch" in d:
+            out["watch"] = copy.deepcopy(d["watch"])
         return out
 
     def trigger(self, raw: Any) -> dict[str, Any]:
@@ -1030,6 +1032,8 @@ def _validate(raw: Any, ctx: ValidationContext) -> ValidationResult:
     if _too_deep(raw):
         result.errors.append(Issue("too_deep", "(root)", f"a definition nests at most {MAX_DOCUMENT_DEPTH} levels"))
         return result
+    if raw.get("trigger") == "manual":
+        raw = {**raw, "trigger": {"manual": True}}
     bad = _first_non_json(raw)
     if bad is not None:
         result.errors.append(
@@ -1049,6 +1053,14 @@ def _validate(raw: Any, ctx: ValidationContext) -> ValidationResult:
     normalized["do"] = walk.steps(raw["do"], "do", scope, 0, 0)
     if "tests" in raw:
         normalized["tests"] = copy.deepcopy(raw["tests"])
+    for tool in walk.used_contracts:
+        contract = contract_registry.get_contract(tool)
+        if (
+            contract is not None
+            and contract.credential_source == "owner_connection"
+            and walk.bindings.get(contract.provider) == "connection"
+        ):
+            walk.used_bindings.add(contract.provider)
     for name in sorted(set(walk.bindings) - walk.used_bindings):
         walk.warn("binding_unused", f"bindings.{name}", f"the binding {name!r} is never used")
     result.errors = walk.errors

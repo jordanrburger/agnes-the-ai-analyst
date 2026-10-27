@@ -67,9 +67,11 @@ def handover_in(
 
     authority = workflow_authority_repo()
     roots = authority.lock_approval_roots_in(conn, artifact_id)
-    if not repo.handover_in(conn, artifact_id, new_owner_user_id, expected_owner):
+    epoch = repo.handover_in(conn, artifact_id, new_owner_user_id, expected_owner)
+    if not epoch:
         return {}
     return {
+        "authority_epoch": epoch,
         "approvals_voided": authority.void_open_approvals_in(conn, artifact_id, roots),
         "consents_lapsed": authority.lapse_consents_in(conn, artifact_id),
         "deputies_removed": authority.clear_deputies_in(conn, artifact_id),

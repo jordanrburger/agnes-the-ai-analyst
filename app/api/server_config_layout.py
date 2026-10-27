@@ -2177,6 +2177,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows the Discuss in Agnes menu item on a data app's detail page, "
         "opening a chat seeded with that app. Off by default.",
     },
+    "features.review_status_column": {
+        "label": "Review list worked out for each reviewer",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The Review list shows one Status per proposal, the next step for the person viewing, and lists "
+        "what they can decide now first. Off by default: separate Check and Next step columns, newest first.",
+        "control": "toggle",
+    },
     "features.issue_reply_follow_up": {
         "label": "Open a follow-up ticket on a reply to a closed report",
         "area": "integrations",

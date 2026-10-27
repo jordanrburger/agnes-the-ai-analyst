@@ -9,6 +9,7 @@ from typing import Any
 import sqlalchemy as sa
 
 from src.repositories.workflow_engine_pg import OPEN_RUN_STATES, OpenRunExists
+from src.workflows import watcher
 from src.workflows.engine.coordinator import Coordinator
 from src.workflows.errors import ActivationInactive, WorkflowPaused
 from src.workflows.fence import Fence, LeaseLost
@@ -126,6 +127,18 @@ def start_due_schedules(now: datetime) -> int:
     return started
 
 
+def reconcile_finished_runs() -> int:
+    from src.repositories import workflow_budget_repo
+    from src.workflows.agent_steps import reconcile_due_reservations
+
+    budgets = workflow_budget_repo()
+    try:
+        return reconcile_due_reservations(lambda reservation, actual: budgets.settle(reservation, actual))
+    except Exception:
+        logger.warning("workflow sweep: unknown agent costs could not be reconciled", exc_info=True)
+        return 0
+
+
 def run_sweep_job(payload: dict[str, Any]) -> dict[str, Any]:
     from app.instance_config import get_agent_workflows_enabled
     from src.repositories import use_pg, workflow_approvals_repo, workflow_engine_repo
@@ -134,14 +147,19 @@ def run_sweep_job(payload: dict[str, Any]) -> dict[str, Any]:
         return {"skipped": "the app-state backend is not Postgres"}
     now = datetime.now(UTC)
     engine = workflow_engine_repo()
-    summary = {"scheduled": 0, "expired": 0, "kicked": 0}
+    summary: dict[str, Any] = {"scheduled": 0, "expired": 0, "kicked": 0, "reconciled": 0}
     if get_agent_workflows_enabled():
         summary["scheduled"] = start_due_schedules(now)
         summary["expired"] = workflow_approvals_repo().expire_due(now)
         roots = engine.open_roots()
+        try:
+            summary["watch"] = watcher.sweep(now)
+        except Exception:
+            logger.warning("the workflow watcher sweep failed", exc_info=True)
     else:
         roots = engine.cancelling_roots()
     for root in roots:
         kick_run(root)
         summary["kicked"] += 1
+    summary["reconciled"] = reconcile_finished_runs()
     return summary

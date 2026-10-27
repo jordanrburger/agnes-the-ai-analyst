@@ -145,6 +145,7 @@ class WorkflowShow(BaseModel):
     paused: PausedOut | None = None
     active_version: int | None = None
     active_authority_epoch: int | None = None
+    active_activation_id: str | None = None
     needs_reactivation: bool = False
     deputy_view: bool = False
     versions: list[WorkflowVersionOut]
@@ -276,6 +277,7 @@ def show_workflow(
         "owner_name": owner.get("name"),
         "owner_email": owner.get("email"),
         "active_authority_epoch": active_epoch,
+        "active_activation_id": active["id"] if active else None,
         "needs_reactivation": active_epoch is not None and active_epoch != shown["authority_epoch"],
     }
     if level is None:

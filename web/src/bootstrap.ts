@@ -77,6 +77,7 @@ export const BootstrapSchema = z.object({
       curator: z.boolean(),
       metric_owner: z.boolean(),
       topic_findings: z.boolean().optional(),
+      review_status: z.boolean().optional(),
     })
     .optional(),
   agent_conversations: z.boolean().optional(),
@@ -96,6 +97,7 @@ export const BootstrapSchema = z.object({
       data_app_discuss_chat: z.boolean().optional(),
     })
     .optional(),
+  chat_pin_to_home: z.boolean().optional(),
   chat_media_upload: z.object({ accept: z.string(), hint: z.string() }).optional(),
   voice: z.object({ available: z.boolean(), ready: z.boolean() }).optional(),
   user_memory: z

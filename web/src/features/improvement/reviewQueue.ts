@@ -7,11 +7,22 @@ import { PROPOSAL_VIEWS, type ProposalView } from './proposal-columns'
 import { fetchKind, type Kind, queueOrder, type QueuePosition, reviewKinds } from './proposalList'
 import type { ProposalSummary } from './types'
 
-export type ReviewSearch = { view?: ProposalView } & ListSearch
+export interface ReviewDisplaySearch {
+  order?: 'newest'
+  group?: 'none'
+}
 
-export const viewSearch = (raw: Record<string, unknown>): { view?: ProposalView } => {
+export type ReviewSearch = { view?: ProposalView } & ReviewDisplaySearch & ListSearch
+
+export const viewSearch = (
+  raw: Record<string, unknown>,
+): { view?: ProposalView } & ReviewDisplaySearch => {
   const view = PROPOSAL_VIEWS.find((v) => v.id === raw.view)?.id
-  return view && view !== 'waiting' ? { view } : {}
+  return {
+    ...(view && view !== 'waiting' ? { view } : {}),
+    ...(raw.order === 'newest' ? { order: 'newest' } : {}),
+    ...(raw.group === 'none' ? { group: 'none' } : {}),
+  }
 }
 
 export const reviewListHref = (search: ReviewSearch): string =>

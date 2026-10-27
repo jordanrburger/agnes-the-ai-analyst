@@ -1061,6 +1061,52 @@ def test_a_lender_backed_connection_does_not_need_the_owners_own(world, monkeypa
     assert report.ready, [c.public() for c in report.checks if c.status != "ok"]
 
 
+def test_a_lender_owned_source_bound_by_id_is_borrowed_not_demanded_of_the_owner(world, monkeypatch):
+    from src.workflows import rights
+
+    raw = _definition(consent=True)
+    raw["bindings"]["slack"] = {"connection": "src-slack"}
+    aid = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=raw, artifacts_service=world.svc)[
+        "artifact_id"
+    ]
+    _grant(aid)
+    real = rights.connection_rights
+
+    def without_owner_slack(user_id, connection):
+        if user_id == OWNER and connection in ("src-slack", "slack"):
+            return rights.RightsResult(False, "connection_not_granted", "the owner has no Slack")
+        return real(user_id, connection)
+
+    monkeypatch.setattr(rights, "connection_rights", without_owner_slack)
+    report = readiness(aid, 1, acknowledged=_acks(aid, Prober()), prober=Prober())
+    assert report.ready, [c.public() for c in report.checks if c.status != "ok"]
+
+
+def test_a_second_provider_bound_to_a_lent_source_still_needs_the_owners_own_access(world, monkeypatch):
+    from src.workflows import rights
+
+    raw = _definition(consent=True)
+    raw["bindings"]["slack"] = {"connection": "src-slack"}
+    raw["bindings"]["linear"] = {"connection": "src-slack"}
+    aid = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=raw, artifacts_service=world.svc)[
+        "artifact_id"
+    ]
+    _grant(aid)
+    real = rights.connection_rights
+
+    def without_owner_slack(user_id, connection):
+        if user_id == OWNER and connection in ("src-slack", "slack"):
+            return rights.RightsResult(False, "connection_not_granted", "the owner has no Slack")
+        return real(user_id, connection)
+
+    monkeypatch.setattr(rights, "connection_rights", without_owner_slack)
+    report = readiness(aid, 1, acknowledged=_acks(aid, Prober()), prober=Prober())
+    assert not report.ready
+    assert any(c.status == "red" and c.subject == "linear" for c in report.checks), [
+        c.public() for c in report.checks if c.status != "ok"
+    ]
+
+
 def test_the_owner_is_only_marked_notified_when_delivery_worked(world, monkeypatch):
     from src.repositories import workflow_authority_repo
 

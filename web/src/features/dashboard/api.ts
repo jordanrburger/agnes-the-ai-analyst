@@ -1,6 +1,6 @@
 import type { ApiClient } from '../../api/client'
 import { apiErrorCode } from '../../api/errorMessages'
-import { ApiError, unwrap } from '../../api/errors'
+import { ApiError, errorDetail, fieldErrors, rawDetail, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentIndexRow } from '../agents-list/model'
@@ -9,6 +9,7 @@ import type { SavedLayout } from './homeLayout'
 
 export type Suggestion = components['schemas']['Suggestion']
 export type HomePin = components['schemas']['HomePin']
+export type HomePinFromQuery = components['schemas']['HomePinFromQuery']
 export type HomePinList = components['schemas']['HomePinList']
 export type TileCandidate = components['schemas']['TileCandidate']
 export type TileData = components['schemas']['ArtifactQueryResult']
@@ -136,6 +137,18 @@ export function homeDashboardApi(api: ApiClient, features: HomeFeatures = ALL_FE
       unwrap(
         api.POST('/api/me/home/pins', { body: { artifact_id: artifactId, query_name: queryName } }),
       ),
+    pinFromQuery: async (body: HomePinFromQuery): Promise<{ pin: HomePin; reused: boolean }> => {
+      const { data, error, response } = await api.POST('/api/me/home/pins/from-query', { body })
+      if (error !== undefined || !response.ok || data === undefined) {
+        throw new ApiError(
+          errorDetail(error, response),
+          response.status,
+          fieldErrors(error),
+          rawDetail(error),
+        )
+      }
+      return { pin: data, reused: response.status === 200 }
+    },
     unpin: (pinId: string) =>
       unwrap(api.DELETE('/api/me/home/pins/{pin_id}', { params: { path: { pin_id: pinId } } })),
     reorder: (ids: string[]): Promise<HomePinList> =>

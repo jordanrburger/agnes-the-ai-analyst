@@ -194,14 +194,19 @@ def workflow_json_schema() -> dict[str, Any]:
             "goal": _string(500),
             "description": _string(2000),
             "trigger": {
-                "type": "object",
-                "minProperties": 1,
-                "maxProperties": 1,
-                "propertyNames": {"enum": ["manual", "schedule"]},
-                "properties": {
-                    "manual": {"type": ["boolean", "object"]},
-                    "schedule": _string(100),
-                },
+                "oneOf": [
+                    {"const": "manual"},
+                    {
+                        "type": "object",
+                        "minProperties": 1,
+                        "maxProperties": 1,
+                        "propertyNames": {"enum": ["manual", "schedule"]},
+                        "properties": {
+                            "manual": {"type": ["boolean", "object"]},
+                            "schedule": _string(100),
+                        },
+                    },
+                ]
             },
             "bindings": {
                 "type": "object",
@@ -233,6 +238,11 @@ def workflow_json_schema() -> dict[str, Any]:
                     "tokens": {"type": "integer", "minimum": 1},
                     "minutes": {"type": "integer", "minimum": 1},
                 },
+            },
+            "watch": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {"max_failures": {"type": "integer", "minimum": 1, "maximum": 20}},
             },
             "do": step_list,
             "tests": {

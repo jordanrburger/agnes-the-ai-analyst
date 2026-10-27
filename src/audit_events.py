@@ -982,6 +982,11 @@ CATALOG: dict[str, AuditEvent] = {
         "system",
         "A sandbox in action mode asked the broker for a path outside the MCP passthrough tools and was refused.",
     ),
+    "broker_workflow_step_rejected": AuditEvent(
+        "broker_workflow_step_rejected",
+        "system",
+        "A workflow agent step asked the broker for a leg its step does not allow, or after its step had ended, and was refused.",
+    ),
     "mcp.passthrough_denied": AuditEvent(
         "mcp.passthrough_denied", "system", "A passthrough MCP tool call was denied by grant/mutating/rate-limit gate."
     ),
@@ -3660,7 +3665,7 @@ CATALOG: dict[str, AuditEvent] = {
         "workflow.deactivate", "mutation", "A workflow's owner retired its active activation."
     ),
     "workflow.pause": AuditEvent(
-        "workflow.pause", "mutation", "A workflow was paused by its owner or by an active deputy."
+        "workflow.pause", "mutation", "A workflow was paused by its owner, by an active deputy, or by the workflow watcher after repeated failed runs."
     ),
     "workflow.resume": AuditEvent(
         "workflow.resume", "mutation", "A paused workflow was resumed by its owner or by an active deputy."

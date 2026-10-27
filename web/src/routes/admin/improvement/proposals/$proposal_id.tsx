@@ -24,6 +24,7 @@ import {
   proposalPath,
   reviewCountsOn,
   reviewRoles,
+  reviewStatusOn,
 } from '../../../../features/improvement/paths'
 import { reviewKinds } from '../../../../features/improvement/proposalList'
 import { reviewFacets } from '../../../../features/improvement/review-facets'
@@ -102,6 +103,7 @@ function ProposalRoute() {
     enabled: dialog === 'merge',
   })
   const isAdmin = bootstrap.user.is_admin
+  const statusOn = reviewStatusOn(bootstrap)
   const reviewHref = reviewListHref(search)
 
   const nextInFilter = async (current: Proposal) => {
@@ -111,9 +113,10 @@ function ProposalRoute() {
       queryFn: client.domains,
     })
     const roles = reviewRoles(bootstrap)
+    const stateFacet = statusOn ? 'status' : 'check'
     const facets = reviewCountsOn(bootstrap)
-      ? reviewFacets(known, reviewKinds(roles), 'open')
-      : proposalFacets(known, isAdmin)
+      ? reviewFacets(known, reviewKinds(roles), 'open', undefined, stateFacet)
+      : proposalFacets(known, isAdmin, stateFacet)
     return nextWaitingProposal(client, roles, { search, facets }, current)
   }
 
@@ -244,6 +247,7 @@ function ProposalRoute() {
 
   const handlers: ProposalHandlers = {
     isAdmin,
+    readable: statusOn,
     approveLabel: proposal.data
       ? retiredTargetApproveLabel(proposal.data, current.data ?? null)
       : undefined,
@@ -273,6 +277,7 @@ function ProposalRoute() {
           client,
           current: current.data ?? null,
           isAdmin,
+          readable: statusOn,
         })
       }
       aside={(p) => proposalAside(p, domains.data ?? [])}

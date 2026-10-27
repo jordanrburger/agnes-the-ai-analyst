@@ -23,12 +23,13 @@ from src.workflows.engine.executors import (
 )
 from src.workflows.engine.walk import Ctx, Walk
 from src.workflows.errors import (
+    SWITCH_OFF_ERROR,
     ActivationInactive,
     NestingTooDeep,
     RunCancelled,
     WorkflowPaused,
 )
-from src.workflows.fence import Fence
+from src.workflows.fence import Fence, LeaseLost
 
 logger = logging.getLogger(__name__)
 
@@ -325,7 +326,7 @@ class Coordinator:
                 root_run_id,
                 OPEN_STATES,
                 "blocked",
-                error="workflows are switched off",
+                error=SWITCH_OFF_ERROR,
                 fence=self.fence,
             )
             return TickResult(False, self.after(S.SWITCH_OFF_RECHECK_SECONDS), "blocked")
@@ -407,12 +408,15 @@ class Coordinator:
             return TickResult(True, None, "cancelled")
         if result.kind in ("failed", "rejected"):
             self.stop_open_work(root_run_id, result.kind)
+            self.reconcile_agent_costs(root_run_id)
         applied = self.apply(root_run_id, root_run_id, result)
         fresh = self.engine.get_run(root_run_id) or run
         if fresh["cancel_requested_at"] is not None and fresh["state"] not in TERMINAL_STATES:
             self.finalize_cancel(root_run_id)
             return TickResult(True, None, "cancelled")
         if result.kind in ("failed", "rejected"):
+            if result.kind == "failed" and applied:
+                self.count_failure(run["artifact_id"])
             return TickResult(True, None, result.kind)
         if result.finished:
             self.release_leftovers(root_run_id, confirmed=True)
@@ -421,6 +425,15 @@ class Coordinator:
             return TickResult(True, None, "outcome_unknown")
         wake = result.wake or self.after(S.POLL_HUMAN_SECONDS)
         return TickResult(False, wake, "blocked" if result.kind == "blocked" else "running")
+
+    @staticmethod
+    def count_failure(artifact_id: str) -> None:
+        from src.workflows import watcher
+
+        try:
+            watcher.check_streak(artifact_id)
+        except Exception:
+            logger.warning("the failure counter of workflow %s will be retried by the sweep", artifact_id, exc_info=True)
 
     def resolve_orphans(self, root_run_id: str) -> None:
         for attempt in self.engine.inflight_attempts(root_run_id):
@@ -498,7 +511,20 @@ class Coordinator:
                     root_run_id, run["id"], OPEN_STATES, "failed", error=f"the root run {reason}", fence=self.fence
                 )
 
+    def reconcile_agent_costs(self, root_run_id: str) -> None:
+        try:
+            from src.workflows.agent_steps import reconcile_unknown_costs
+
+            reconcile_unknown_costs(
+                root_run_id, lambda reservation, actual: self.budgets.settle(reservation, actual, fence=self.fence)
+            )
+        except LeaseLost:
+            raise
+        except Exception:
+            logger.warning("workflow run %s: unknown agent costs could not be reconciled", root_run_id, exc_info=True)
+
     def release_leftovers(self, root_run_id: str, *, confirmed: bool) -> None:
+        self.reconcile_agent_costs(root_run_id)
         for reservation in self.engine.open_reservations(root_run_id):
             if confirmed:
                 self.budgets.release(reservation, fence=self.fence)

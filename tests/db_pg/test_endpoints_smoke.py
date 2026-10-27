@@ -1068,6 +1068,11 @@ class TestMeSmoke:
         assert r.status_code == 200
         assert "items" in r.json()
 
+    def test_me_super_admins(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/me/super-admins", headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200, r.text
+        assert r.json() == {"mode": "off", "super_admins": []}
+
     def test_me_onboarded(self, seeded_app_both):
         r = seeded_app_both["client"].post("/api/me/onboarded", headers=_admin_headers(seeded_app_both))
         assert r.status_code in (200, 204)

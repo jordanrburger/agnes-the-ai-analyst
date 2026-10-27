@@ -29,20 +29,20 @@ import {
   reviewCountsOn,
   topicFindingsOn,
   reviewRoles,
+  reviewStatusOn,
 } from '../../../features/improvement/paths'
 import {
+  decidedColumns,
+  decidedOrder,
   proposalTitle,
   proposalColumns,
   proposalFacets,
   PROPOSAL_VIEWS,
   type ProposalView,
+  waitingColumns,
 } from '../../../features/improvement/proposal-columns'
-import {
-  listSearch,
-  useListState,
-  viewHref,
-  type ListSearch,
-} from '../../../features/improvement/listState'
+import { waitingDisplay } from '../../../features/improvement/review-display'
+import { listSearch, useListState, viewHref } from '../../../features/improvement/listState'
 import {
   queuedProposalHref,
   type ReviewSearch,
@@ -85,7 +85,7 @@ function ReviewRoute() {
   const search = Route.useSearch()
   const view = search.view ?? 'waiting'
   const update = useCallback(
-    (patch: ListSearch) =>
+    (patch: ReviewSearch) =>
       void navigate({
         resetScroll: false,
         search: (prev) => ({ ...prev, ...patch }),
@@ -96,6 +96,7 @@ function ReviewRoute() {
   const { term, setTerm, selection, setSelection } = useListState(search, update)
   const isAdmin = bootstrap.user.is_admin
   const roles = reviewRoles(bootstrap)
+  const statusOn = reviewStatusOn(bootstrap)
 
   const serverFilters = reviewCountsOn(bootstrap)
   const status = VIEW_STATUS[view]
@@ -128,17 +129,26 @@ function ReviewRoute() {
   const [dialog, setDialog] = useState<Dialog>(null)
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
 
-  const rows = useMemo(
-    () => (proposals.data ? mergePages(proposals.data.pages) : undefined),
-    [proposals.data],
-  )
+  const waiting = view === 'waiting'
+  const rows = useMemo(() => {
+    if (!proposals.data) return undefined
+    const merged = mergePages(proposals.data.pages)
+    return statusOn && !waiting ? merged.sort(decidedOrder) : merged
+  }, [proposals.data, statusOn, waiting])
   const firstPage = proposals.data?.pages[0]
   const counts = firstPage?.counts
-  const total = serverFilters ? firstPage?.total : undefined
+  const stateFacet = !statusOn ? 'check' : waiting ? 'status' : 'none'
+  const filteredHere = (selection.status?.length ?? 0) > 0
+  const total = serverFilters && !filteredHere ? firstPage?.total : undefined
   const narrowed = Boolean(search.q) || Object.keys(selection).length > 0
   const linkFor = (row: ProposalSummary) => queuedProposalHref(row.id, search)
   const open = (row: ProposalSummary) => void navigate({ href: linkFor(row) })
-  const waiting = view === 'waiting'
+  const knownDomains = domains.data ?? []
+  const columns = !statusOn
+    ? proposalColumns(isAdmin, knownDomains, linkFor, topicFindingsOn(bootstrap))
+    : waiting
+      ? waitingColumns(isAdmin, knownDomains, linkFor, topicFindingsOn(bootstrap))
+      : decidedColumns(isAdmin, knownDomains, linkFor)
   const chosen = useMemo(() => rows?.filter((row) => selected.has(row.id)) ?? [], [rows, selected])
 
   const cancelDialog = () => {
@@ -202,25 +212,27 @@ function ReviewRoute() {
         label: 'Filter proposals',
         list: serverFilters
           ? reviewFacets(
-              domains.data ?? [],
+              knownDomains,
               reviewKinds(roles),
               status,
-              labelledFacetCounts(firstPage?.facetSources, domains.data ?? [], status),
+              labelledFacetCounts(firstPage?.facetSources, knownDomains, status),
+              stateFacet,
             )
-          : proposalFacets(domains.data ?? [], isAdmin),
+          : proposalFacets(knownDomains, isAdmin, stateFacet),
         selection,
         onChange: setSelection,
         noun: 'proposal',
       }}
+      display={statusOn && waiting ? waitingDisplay(search, update) : undefined}
       query={{
         data: rows,
         isPending: proposals.isPending,
         isError: proposals.isError,
         error: proposals.error,
-        ...(serverFilters ? { total, narrowed } : {}),
+        ...(total !== undefined ? { total, narrowed } : {}),
       }}
       body={{
-        columns: proposalColumns(isAdmin, domains.data ?? [], linkFor, topicFindingsOn(bootstrap)),
+        columns,
         rowKey: (row) => row.id,
         onRowActivate: open,
         ...(waiting
@@ -230,9 +242,10 @@ function ReviewRoute() {
                 quick: (row: ProposalSummary) => (
                   <ProposalQuickActions
                     proposal={row}
-                    domains={domains.data ?? []}
+                    domains={knownDomains}
                     onApprove={(proposal) => setDialog({ kind: 'approve-one', proposal })}
                     onReject={(proposal) => setDialog({ kind: 'reject-one', proposal })}
+                    statusShown={statusOn}
                   />
                 ),
               },
@@ -242,7 +255,7 @@ function ReviewRoute() {
           ? {
               selected,
               onChange: setSelected,
-              label: (row) => `Select ${proposalTitle(row)}`,
+              label: (row) => `Select ${proposalTitle(row, statusOn)}`,
               selectable: (row) => row.can_decide,
             }
           : undefined,

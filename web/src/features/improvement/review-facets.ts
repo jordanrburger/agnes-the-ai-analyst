@@ -1,4 +1,5 @@
 import type { Facet } from '../../patterns'
+import { STATUS_FACET, type StateFacet } from './proposal-columns'
 import { checkState } from './check-state'
 import { domainLabel, label, TARGET_LABELS } from './format'
 import type { Kind } from './proposalList'
@@ -17,11 +18,30 @@ const kindOf = (row: ProposalSummary): Kind =>
 
 const withCounts = (counts: Record<string, number> | undefined) => (counts ? { counts } : {})
 
+const stateFacets = (
+  state: StateFacet,
+  checks: readonly string[],
+  counts: FacetCounts,
+): Facet<ProposalSummary>[] => {
+  if (state === 'status') return [STATUS_FACET]
+  if (state === 'none') return []
+  return [
+    {
+      key: 'check',
+      label: 'Check',
+      values: (row) => [checkState(row).label],
+      order: checks,
+      ...withCounts(counts.check),
+    },
+  ]
+}
+
 export function reviewFacets(
   domains: readonly Domain[],
   kinds: readonly Kind[],
   status: string,
   counts: FacetCounts = {},
+  state: StateFacet = 'check',
 ): Facet<ProposalSummary>[] {
   const actions = actionOptions(kinds)
   const checks = checkOptions(kinds, status)
@@ -35,13 +55,7 @@ export function reviewFacets(
       order: actions,
       ...withCounts(counts.action),
     },
-    {
-      key: 'check',
-      label: 'Check',
-      values: (row) => [checkState(row).label],
-      order: checks,
-      ...withCounts(counts.check),
-    },
+    ...stateFacets(state, checks, counts),
     {
       key: 'domain',
       label: 'Domain',

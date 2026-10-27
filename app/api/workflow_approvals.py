@@ -61,10 +61,12 @@ def _refused(exc: WorkflowError) -> HTTPException:
 
 @router.get("/api/workflow-approvals", response_model=ApprovalList)
 def list_my_approvals(
-    limit: int = Query(100, ge=1, le=200), user: Any = Depends(get_current_user)
+    limit: int = Query(100, ge=1, le=200),
+    artifact_id: str | None = Query(default=None, max_length=100, description="Only this workflow's approvals."),
+    user: Any = Depends(get_current_user),
 ) -> dict[str, list[dict[str, Any]]]:
     """Workflow approvals waiting for you: the actions you are the named approver of, or may answer as the owner or an active deputy."""
-    return {"data": approvals.list_pending(require_person(user), limit)}
+    return {"data": approvals.list_pending(require_person(user), limit, artifact_id)}
 
 
 @router.post("/api/workflow-approvals/{approval_id}/decision", response_model=DecisionOut)
