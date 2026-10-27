@@ -10,6 +10,7 @@ from sqlalchemy.exc import NoResultFound, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from starlette.requests import ClientDisconnect
 
+from app.api.otlp_outcomes import REFUSAL_ATTRIBUTE, CountedRoute, request_timings, watch_client
 from app.auth.pat_resolver import PARENT_TOKEN_ID_CLAIM, TELEMETRY_SCOPE, resolve_token_to_user
 from app.worker.kinds_client_session_projection import enqueue_projections
 from src.observability.otlp_scrub import empty_export_response
@@ -24,11 +25,12 @@ from src.session_telemetry.inbox import (
     store_first_enabled,
 )
 from src.session_telemetry.ingest import SIGNALS, ingest
+from src.session_telemetry.ledger import RequestTimings
 from src.session_telemetry.otlp import UndecodableBatch
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/otlp/v1", tags=["otlp"])
+router = APIRouter(prefix="/api/otlp/v1", tags=["otlp"], route_class=CountedRoute)
 
 _MAX_BODY_BYTES = MAX_BODY_BYTES
 _MAX_CONCURRENT = 8
@@ -69,11 +71,12 @@ async def require_otlp_principal(request: Request) -> dict:
     if not token:
         raise HTTPException(status_code=401, detail={"code": "otlp_unauthorized"})
     try:
-        user, _reason = await run_in_threadpool(resolve_token_to_user, None, token, request, allow_telemetry_scope=True)
+        user, reason = await run_in_threadpool(resolve_token_to_user, None, token, request, allow_telemetry_scope=True)
     except _TRANSIENT as exc:
         raise _busy() from exc
     payload = getattr(request.state, "token_payload", None) or {}
     if user is None or not _is_account_credential(payload, user):
+        setattr(request.state, REFUSAL_ATTRIBUTE, reason)
         raise HTTPException(status_code=401, detail={"code": "otlp_unauthorized"})
     return {**user, "_token_id": payload.get("jti")}
 
@@ -116,13 +119,14 @@ def _inflate(data: bytes) -> bytes:
         raise HTTPException(status_code=400, detail={"code": "otlp_batch_undecodable"}) from exc
 
 
-async def _store_first(signal: str, request: Request, user: dict) -> None:
+async def _store_first(signal: str, request: Request, user: dict, timings: RequestTimings) -> None:
     body = await _read_body(request, inflate=False)
+    watch_client(request)
     if signal == "metrics":
         return
     try:
         await run_in_threadpool(
-            accept,
+            timings.timed(accept),
             signal,
             body,
             user_id=user["id"],
@@ -147,18 +151,22 @@ async def receive(signal: str, request: Request, user: dict = Depends(require_ot
         raise HTTPException(status_code=415, detail={"code": "otlp_protobuf_only"})
     client_sessions_repo()
     store_first = store_first_enabled()
+    timings = request_timings(request)
+    timings.queueing()
     try:
         await asyncio.wait_for(_slots.acquire(), timeout=_SLOT_WAIT_SECONDS)
     except TimeoutError as exc:
         raise _busy() from exc
+    timings.slot_held()
     try:
         if store_first:
-            await _store_first(signal, request, user)
+            await _store_first(signal, request, user, timings)
             return Response(content=empty_export_response(signal), media_type=_PROTOBUF)
         body = await _read_body(request)
+        watch_client(request)
         try:
             result = await run_in_threadpool(
-                ingest,
+                timings.timed(ingest),
                 signal,
                 body,
                 token_user=user,
@@ -171,6 +179,7 @@ async def receive(signal: str, request: Request, user: dict = Depends(require_ot
             raise _busy() from exc
     finally:
         _slots.release()
+        timings.slot_released()
     if result.changed_sessions:
         await run_in_threadpool(enqueue_projections, result.changed_sessions, paced=True)
     if result.conflicts:

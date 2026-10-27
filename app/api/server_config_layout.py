@@ -2080,6 +2080,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets people write, validate and list workflows: processes in a declarative language stored as "
         "Artifacts. Needs Artifacts. Off by default.",
     },
+    "features.workflow_jira_actions": {
+        "label": "Workflow Jira action",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets workflows create Jira issues through the Atlassian connection, in a project and issue type "
+        "fixed by the workflow. Needs agentic workflows. Off by default.",
+    },
     "features.desktop_app_download": {
         "label": "macOS app download",
         "area": "look",
@@ -2193,6 +2201,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The Review list shows one Status per proposal, the next step for the person viewing, and lists "
         "what they can decide now first. Off by default: separate Check and Next step columns, newest first.",
+        "control": "toggle",
+    },
+    "features.admin_queue_skips_linked_reports": {
+        "label": "Leave reports sent to the support tracker out of Needs you",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "A report that reached the support tracker is handled there, so it no longer waits in the "
+        "admins' Needs you or the Admin count. Clearing its tracker link brings it back. Off by default.",
         "control": "toggle",
     },
     "features.issue_reply_follow_up": {
@@ -2444,6 +2461,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lists people who uploaded sessions but sent no session telemetry within the quiet window on "
         "the Telemetry page, and shows each person when their telemetry last arrived.",
+        "control": "toggle",
+    },
+    "features.telemetry_health": {
+        "label": "Show session telemetry health",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Adds the Telemetry health page: whether the receiver refused requests, how close it is to "
+        "its limit, how far the reports are behind and who is covered. The receiver counts either way.",
         "control": "toggle",
     },
     "features.directory": {

@@ -1049,6 +1049,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_telemetry_identities",
     "admin_telemetry_required",
     "admin_telemetry_quiet",
+    "admin_telemetry_health",
     "telemetry_status",
     "admin_telemetry_identity_assign",
     "admin_telemetry_identity_unassign",
@@ -2031,6 +2032,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         quiet_on = False
     if not quiet_on:
         hidden.update(("admin_telemetry_quiet", "telemetry_status"))
+    try:
+        from src.session_telemetry.health import enabled as telemetry_health_enabled
+
+        health_on = telemetry_health_enabled()
+    except Exception:  # noqa: BLE001
+        health_on = False
+    if not health_on:
+        hidden.add("admin_telemetry_health")
     return frozenset(hidden)
 
 
@@ -6898,6 +6907,23 @@ def register_foundation_tools(
         """
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/admin/telemetry/quiet", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True, title="Read Session Telemetry Health")
+    async def admin_telemetry_health(window: str = "24h") -> dict:
+        """Session telemetry health (admin only): the verdict, requests the receiver refused, how close it is to its limit, how far the reports are behind and who is covered. `window` is 1h, 24h, 7d or 30d.
+
+        Missing events are not measured yet (`verdict.loss_measured` is false), so an `ok` verdict never means nothing was lost.
+        Mirrors ``GET /api/admin/telemetry/health`` and ``agnes admin telemetry health``.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/telemetry/health",
+                headers=headers_fn(),
+                params={"window": window},
+                timeout=30,
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 
