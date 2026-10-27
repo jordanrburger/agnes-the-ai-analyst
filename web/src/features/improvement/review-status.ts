@@ -33,7 +33,6 @@ export interface ReviewStatus {
   label: string
   note: string
   detail?: string
-  href?: string
 }
 
 type StatusSubject = Parameters<typeof nextStep>[0] &
@@ -92,7 +91,6 @@ export const reviewStatus = (
     label: step.label,
     note: check.note,
     detail: joined(step.detail, check.detail),
-    href: step.href,
   }
 }
 

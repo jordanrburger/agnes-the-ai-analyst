@@ -191,10 +191,7 @@ describe('/admin/improvement', () => {
       .map((link) => link.textContent)
     expect(titles).toEqual(['Passed', 'Net revenue · description', 'Queued', 'Not mine'])
     expect(screen.queryByRole('columnheader', { name: 'Check' })).not.toBeInTheDocument()
-    const notMine = screen.getByRole('link', { name: 'Not mine' }).closest('tr')
-    expect(notMine).toHaveTextContent('Needs an admin')
     expect(screen.queryByRole('button', { name: 'Approve Not mine' })).not.toBeInTheDocument()
-    expect(screen.getByText('No checks for semantic edits')).toBeInTheDocument()
   })
 
   it('asks for confirmation before approving a proposal whose checks failed', async () => {

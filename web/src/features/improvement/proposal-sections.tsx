@@ -245,7 +245,11 @@ function semanticSection(proposal: Proposal, readable: boolean): DetailSection |
   const edit = proposal.semantic
   if (!edit) return null
   if (readable)
-    return { id: 'semantic', title: 'Semantic layer edit', body: <SemanticEditChange edit={edit} /> }
+    return {
+      id: 'semantic',
+      title: 'Semantic layer edit',
+      body: <SemanticEditChange edit={edit} />,
+    }
   return {
     id: 'semantic',
     title: 'Semantic layer edit',
