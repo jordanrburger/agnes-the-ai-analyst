@@ -196,6 +196,13 @@ def _replace_schedules(agent: dict[str, Any], items: list[dict[str, Any]], now: 
             )
 
 
+CLEARABLE_FIELDS = ("instructions", "tone", "priorities")
+
+
+def _cleared(payload: OwnSettingsPatch, name: str) -> bool:
+    return name in payload.model_fields_set and getattr(payload, name) is None
+
+
 def _text_field(value: str | None, *, name: str, limit: int, required: bool) -> str | None:
     if value is None:
         return None
@@ -260,7 +267,7 @@ async def get_own_settings(principal: tuple[str, str, str] = Depends(require_pos
 async def patch_own_settings(
     payload: OwnSettingsPatch, principal: tuple[str, str, str] = Depends(require_posting_session)
 ):
-    """Change the setup of the agent the calling session belongs to, in one call: any of `instructions`, `tone`, `priorities` (a free text block the agent follows) and `schedules`, a full list of `{name, schedule_local, prompt, enabled}` that replaces the agent's schedules, clock times read in the owner's time zone (or `timezone`) and stored in UTC. Fields left out stay as they are. The previous version is kept for `POST /api/v1/own-settings/undo`. `400 invalid_instructions|invalid_tone|invalid_priorities|invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`, `400 nothing_to_change` for an empty patch. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`)."""
+    """Change the setup of the agent the calling session belongs to, in one call: any of `instructions`, `tone`, `priorities` (a free text block the agent follows) and `schedules`, a full list of `{name, schedule_local, prompt, enabled}` that replaces the agent's schedules, clock times read in the owner's time zone (or `timezone`) and stored in UTC. Fields left out stay as they are; `instructions`, `tone` or `priorities` sent as JSON `null` is cleared to empty (an empty tone reads as the default tone), and the clear is kept in the settings versions like any other change. The previous version is kept for `POST /api/v1/own-settings/undo`. `400 invalid_instructions|invalid_tone|invalid_priorities|invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`, `400 nothing_to_change` for an empty patch. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`)."""
     agent, owner_id = _own_agent(principal)
     now = datetime.now(UTC)
     fields: dict[str, Any] = {}
@@ -273,6 +280,9 @@ async def patch_own_settings(
     priorities = _text_field(payload.priorities, name="priorities", limit=PRIORITIES_MAX, required=False)
     if priorities is not None:
         fields["priorities"] = priorities
+    for name in CLEARABLE_FIELDS:
+        if _cleared(payload, name):
+            fields["system_prompt" if name == "instructions" else name] = ""
     schedules = _validated_schedules(payload, owner_id, now)
     if not fields and schedules is None:
         raise _err(400, "nothing_to_change", "give at least one of instructions, tone, priorities or schedules")
