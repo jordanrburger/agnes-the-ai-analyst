@@ -107,7 +107,9 @@ class WorkflowListItem(BaseModel):
 
 class WorkflowListResponse(BaseModel):
     data: list[WorkflowListItem]
-    truncated: bool = False
+    truncated: bool = Field(
+        default=False, description="True when the list may be incomplete: the limit or the scan budget was reached."
+    )
 
 
 class DriftOut(BaseModel):
@@ -207,7 +209,7 @@ def list_workflows(
     limit: int = Query(default=workflows.WORKFLOW_LIST_CAP, ge=1, le=workflows.WORKFLOW_LIST_CAP),
     user: Any = Depends(get_current_user),
 ) -> dict:
-    """The workflows you can open, newest change first; `truncated` is true when more than `limit` exist."""
+    """The workflows you can open, newest change first; `truncated` is true when the list may be incomplete."""
     rows, truncated = workflows.list_visible_workflows(user, limit)
     people = people_info([row["owner_user_id"] for row in rows])
     return {

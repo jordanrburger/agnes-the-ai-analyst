@@ -31677,7 +31677,7 @@ export interface paths {
         };
         /**
          * List Workflows
-         * @description The workflows you can open, newest change first; `truncated` is true when more than `limit` exist.
+         * @description The workflows you can open, newest change first; `truncated` is true when the list may be incomplete.
          */
         get: operations["list_workflows_api_workflows_get"];
         put?: never;
@@ -69032,6 +69032,7 @@ export interface components {
             data: components["schemas"]["WorkflowListItem"][];
             /**
              * Truncated
+             * @description True when the list may be incomplete: the limit or the scan budget was reached.
              * @default false
              */
             truncated: boolean;

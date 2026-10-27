@@ -103390,6 +103390,7 @@
           },
           "truncated": {
             "default": false,
+            "description": "True when the list may be incomplete: the limit or the scan budget was reached.",
             "title": "Truncated",
             "type": "boolean"
           }
@@ -203976,7 +203977,7 @@
     },
     "/api/workflows": {
       "get": {
-        "description": "The workflows you can open, newest change first; `truncated` is true when more than `limit` exist.",
+        "description": "The workflows you can open, newest change first; `truncated` is true when the list may be incomplete.",
         "operationId": "list_workflows_api_workflows_get",
         "parameters": [
           {

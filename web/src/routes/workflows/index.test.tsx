@@ -30,9 +30,7 @@ describe('Workflows list', () => {
       'GET /api/workflows': () => json({ data: LIST, truncated: true }),
     })
     await screen.findByText('Weekly digest')
-    expect(
-      screen.getByText(/Only the most recently changed workflows are shown/),
-    ).toBeInTheDocument()
+    expect(screen.getByText(/the list may be incomplete/)).toBeInTheDocument()
     expect(requestsTo('GET', '/api/workflows')).toHaveLength(1)
   })
 })

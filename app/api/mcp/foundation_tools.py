@@ -13995,8 +13995,8 @@ def register_foundation_tools(
             limit: At most this many (1 to 10000).
 
         Returns ``{"data": [{"artifact_id", "title", "owner_user_id", "latest_version", "active_version",
-        "paused_reason", "updated_at"}], "truncated": bool}``; ``truncated`` is true when more workflows
-        than ``limit`` are visible to you. Mirrors ``GET /api/workflows`` and ``agnes workflow list``.
+        "paused_reason", "updated_at"}], "truncated": bool}``; ``truncated`` is true when the list may be
+        incomplete (the limit or the scan budget was reached). Mirrors ``GET /api/workflows`` and ``agnes workflow list``.
         """
         return await _artifact_call("get", f"/api/workflows?limit={int(limit)}")
 

@@ -110,8 +110,8 @@ function WorkflowsRoute() {
       notice={
         workflows.data?.truncated ? (
           <Note tone="warn">
-            Only the most recently changed workflows are shown. Narrow the list with the search or
-            ask an admin if you cannot find one.
+            Showing the most recently changed workflows; the list may be incomplete. Narrow it with
+            the search and filters.
           </Note>
         ) : undefined
       }

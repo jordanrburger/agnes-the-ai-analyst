@@ -180,7 +180,7 @@ def workflow_list(
         active = f"active v{row['active_version']}" if row.get("active_version") else "not activated"
         typer.echo(f"[{row['artifact_id']}] {row.get('title')}  latest v{row.get('latest_version')}, {active}{paused}")
     if body.get("truncated"):
-        typer.echo(f"More workflows exist than the {limit} shown; raise --limit to see more.")
+        typer.echo(f"The list may be incomplete (newest {limit} shown); raise --limit or look a workflow up by id.")
 
 
 @workflow_app.command("show", rich_help_panel="Read")
