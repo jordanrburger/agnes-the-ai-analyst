@@ -11,7 +11,7 @@ from src.workflows import service as workflows
 from src.workflows.actions import connected
 from src.workflows.canonical import parse_definition_text
 from src.workflows.engine.executors import ExecutorRegistry, use_registry
-from tests.db_pg.test_workflows_authority_pg import (  # noqa: F401
+from tests.db_pg.test_workflows_authority_pg import (  # noqa: F401, F811
     LENDER,
     OWNER,
     Prober,

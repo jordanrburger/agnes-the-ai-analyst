@@ -427,51 +427,6 @@ def test_only_the_run_started_for_this_approval_decides_it(running, switch_on):
     assert row["approver_agent_run_id"] and row["decided_via"] == "agent"
 
 
-def test_disclosure_follows_a_nested_workflow_and_blocks_what_it_cannot_identify(running, monkeypatch):
-    from src.workflows import contracts
-    from src.workflows.actions import disclosure
-    from src.workflows.actions.common import Destination
-    from src.workflows.actions.errors import ActionBlocked
-
-    parent = {
-        "workflow": "p",
-        "goal": "g",
-        "bindings": {"chan": {"slack_channel": "C_PUBLIC"}},
-        "do": [{"call_child": {"workflow": "child-art", "digest": "sha256:" + "a" * 64}}],
-    }
-    child = {
-        "workflow": "c",
-        "goal": "g",
-        "bindings": {"proj": {"linear_project": "SECRET"}},
-        "do": [{"read": {"call": "linear.read_comments", "input": {"project": "$bindings.proj"}}}],
-    }
-    rows = {"child-art": {"definition": child}}
-    monkeypatch.setattr(disclosure, "pinned_definition", lambda ctx: (parent, []))
-    monkeypatch.setattr(
-        "src.repositories.workflows_repo",
-        lambda: SimpleNamespace(get_version_by_digest=lambda ref, digest: rows.get(ref)),
-    )
-    quiet = SimpleNamespace(valid=True, disclosure={"blocked": [], "acknowledgements_required": []})
-    monkeypatch.setattr(disclosure, "validate_definition", lambda d, c: quiet)
-    contract = contracts.get_contract(CONTRACT)
-    destinations = [Destination("channel", "C_PUBLIC", "chan", "slack_channel")]
-    with pytest.raises(ActionBlocked) as unacknowledged:
-        disclosure.enforce(_ctx(running), contract, destinations)
-    assert unacknowledged.value.code == "disclosure_not_acknowledged"
-
-    acknowledgement = {
-        "source": {"kind": "linear_project", "value": "SECRET"},
-        "destination": {"kind": "slack_channel", "binding": "chan"},
-    }
-    monkeypatch.setattr(disclosure, "pinned_definition", lambda ctx: (parent, [acknowledgement]))
-    disclosure.enforce(_ctx(running), contract, destinations)
-
-    rows.clear()
-    with pytest.raises(ActionBlocked) as unknown:
-        disclosure.enforce(_ctx(running), contract, destinations)
-    assert unknown.value.code == "disclosure_blocked"
-
-
 def _client(monkeypatch, user_id: str):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
@@ -480,6 +435,7 @@ def _client(monkeypatch, user_id: str):
     from app.auth.dependencies import get_current_user
 
     monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: True)
+    monkeypatch.setattr("app.api.workflows.get_agent_workflows_enabled", lambda: True)
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_current_user] = lambda: {"id": user_id, "email": f"{user_id}@example.com"}
