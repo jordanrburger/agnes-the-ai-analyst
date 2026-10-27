@@ -5,12 +5,12 @@ from collections.abc import Mapping
 from typing import Any
 
 from src.workflows import contracts as contract_registry
+from src.workflows import data_sources
 from src.workflows import definition_view as view
 from src.workflows.actions.common import Destination
 from src.workflows.actions.errors import ActionBlocked
 from src.workflows.engine.executors import StepContext
 from src.workflows.validator import (
-    SUPPORTED_DISCLOSURE_PAIRS,
     ValidationContext,
     iter_steps,
     nested_references,
@@ -109,6 +109,10 @@ def read_sources_of(definition: Mapping[str, Any]) -> list[dict[str, Any]]:
                 continue
             if contract.effect != "read" or contract.source_label is None:
                 continue
+            if contract.name == data_sources.QUERY:
+                sql = (body.get("input") or {}).get("sql")
+                out.extend({"kind": src["kind"], "value": src["value"]} for src in data_sources.query_sources(sql))
+                continue
             raw = (body.get("input") or {}).get(contract.destinations[0].path) if contract.destinations else None
             match = _REF.match(raw) if isinstance(raw, str) else None
             value = None
@@ -155,9 +159,10 @@ def enforce(ctx: StepContext, contract: contract_registry.ActionContract, destin
                 code="disclosure_not_acknowledged",
             )
     acknowledged_children = acknowledged
+    supported = data_sources.supported_disclosure_pairs()
     for source in extra:
         for target in targets:
-            allowed = (source["kind"], target[0]) in SUPPORTED_DISCLOSURE_PAIRS
+            allowed = (source["kind"], target[0]) in supported
             if not allowed:
                 raise ActionBlocked(
                     "a nested workflow reads a source whose data this destination may not see",

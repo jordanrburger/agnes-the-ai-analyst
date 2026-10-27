@@ -622,6 +622,7 @@ POST /api/query (SELECT and WITH only, per-view RBAC, access-policy substitution
 - Used by:
   - ← `apiRemoteEngines` Remote engines — Reuses the query guard's SQL masking and catalog-metadata checks [in-process]
   - ← `apiCatalog` Catalog and table metadata API — Reuses the query guards and quota for sample and scan [in-process]
+  - ← `apiWorkflows` Workflows API — Runs a workflow's fixed agnes.query statement as the workflow owner through the same catalog query path as POST /api/query, after comparing the tables it reads with the identities pinned at activation [in-process]
   - ← `apiArtifactsLiveData` Artifacts live data — run_catalog_query with RBAC, policies and engine caps [in-process]
   - ← `cliQuery` Query, catalog and snapshots — Server-side execution: POST /api/query [HTTPS]
   - ← `cliMcp` Stdio MCP server — Query tool [HTTPS]
@@ -939,6 +940,7 @@ Hybrid retrieval over the caller's granted Collection chunks (lexical overlap pl
 - Used by:
   - ← `apiRepositories` App-state repositories — BM25 indexes on the DuckDB backend [in-process]
   - ← `apiKnowledgeApi` Corporate memory and knowledge API — Fans one query over collections, knowledge and tables [in-process]
+  - ← `apiWorkflows` Workflows API — Searches one pinned collection as the workflow owner for agnes.search_collection, under the owner's read scope [in-process]
   - ← `cliQuery` Query, catalog and snapshots — Reuses the server's retrieval scoring [in-process]
 
 ##### SharePoint read scope — `apiSharepointAccess`
@@ -1182,7 +1184,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
 
 *Component · FastAPI*
 
-/api/workflows: the declarative workflow language (JSON Schema, bounded expressions, agent, call, human, nested-workflow and dedupe steps joined by do, switch, fork and for), its pure validator, a BPMN 2.0 importer that turns an uploaded file into a draft and a mapping report without saving, the action contract registry (reviewed outside actions with destination fields, retry class and a schema fingerprint, checked for drift) and the workflow artifact kind: a validated definition and its digest are stored in the same transaction as the Artifact version through ArtifactsService, so saving a version never activates it. Owns the data model for activations, authority epochs, consents, deputies, runs, invocations, approvals, receipts, budget reservations and cross-run event keys. Behind the agent_workflows switch; Postgres-only.
+/api/workflows: the declarative workflow language (JSON Schema, bounded expressions, agent, call, human, nested-workflow and dedupe steps joined by do, switch, fork and for), its pure validator, a BPMN 2.0 importer that turns an uploaded file into a draft and a mapping report without saving, the action contract registry (reviewed outside actions with destination fields, retry class and a schema fingerprint, checked for drift) and the workflow artifact kind: a validated definition and its digest are stored in the same transaction as the Artifact version through ArtifactsService, so saving a version never activates it. Owns the data model for activations, authority epochs, consents, deputies, runs, invocations, approvals, receipts, budget reservations and cross-run event keys. With the workflow_data_reads switch it also holds the agnes.query and agnes.search_collection read actions, whose results reach an agent step as input. Behind the agent_workflows switch; Postgres-only.
 
 - Uses:
   - → `apiArtifactsService` Artifacts service — Creates the workflow Artifact and its versions; the version row is written in the publish transaction [in-process]
@@ -1191,6 +1193,8 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
   - → `apiNotify` Notifications and operator mirrors — Tells owners, deputies and new owners about consents, deputy actions and handovers [in-process]
   - → `apiMcpSources` MCP sources — Reads whether a connection is enabled, granted and connected, and probes it before activation [in-process]
   - → `apiMcpConnector` Universal MCP connector — Sends workflow call actions (Linear, Slack) through the connected MCP source with the credential subject the authority check names [in-process]
+  - → `apiQuery` Query API — Runs a workflow's fixed agnes.query statement as the workflow owner through the same catalog query path as POST /api/query, after comparing the tables it reads with the identities pinned at activation [in-process]
+  - → `apiKnowledgeSearch` Knowledge search — Searches one pinned collection as the workflow owner for agnes.search_collection, under the owner's read scope [in-process]
 - Used by:
   - ← `apiArtifactsService` Artifacts service — Pauses a trashed workflow and refuses to delete or purge what an activation pins [in-process]
   - ← `wkWorkflowWatcher` Workflow watcher — Validates and saves an inert draft version through the normal update path [in-process]

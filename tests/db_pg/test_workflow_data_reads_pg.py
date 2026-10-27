@@ -153,7 +153,7 @@ def running(world):
 
 
 def test_a_query_runs_as_the_owner_over_the_tables_pinned_at_activation(running, ran):
-    run, artifact_id = running
+    run, _ = running
     from src.repositories import workflow_activations_repo
 
     pins = workflow_activations_repo().get(run["activation_id"])["pins"]

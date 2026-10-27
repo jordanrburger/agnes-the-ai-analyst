@@ -36,6 +36,7 @@ BINDING_KINDS = (
     "email",
     "phone",
     "artifact",
+    "collection",
     "connection",
 )
 
