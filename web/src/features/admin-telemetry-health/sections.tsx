@@ -319,7 +319,7 @@ function RequiredBlock({ report }: { report: TelemetryHealth }) {
     {
       label: 'New senders',
       value: count.format(senders.new_senders),
-      footnote: 'first session arrived in the period',
+      footnote: 'first session of any kind, telemetry or upload, arrived in the period',
     },
     ...(required.people > 0
       ? [
@@ -438,9 +438,10 @@ export function healthSections(report: TelemetryHealth, context: HealthContext):
       frame: false,
       meta: (
         <>
-          Every section below covers the same minutes:{' '}
+          The sections below cover these minutes:{' '}
           <Timestamp value={report.period.since} mode="absolute" /> to{' '}
-          <Timestamp value={report.period.until} mode="absolute" />.
+          <Timestamp value={report.period.until} mode="absolute" />. Report freshness shows the
+          state now, and the “In all” count of sessions without an account covers all time.
         </>
       ),
       actions: <TimeRange value={window} options={WINDOW_OPTIONS} onChange={onWindowChange} />,

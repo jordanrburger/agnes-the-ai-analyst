@@ -4,9 +4,10 @@ import asyncio
 import logging
 import threading
 import time
+import uuid
 from bisect import bisect_left
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -164,10 +165,13 @@ def record_rejected_token(token_id: str | None, user_id: str | None, reason: str
         logger.debug("otlp outcome ledger: could not count a rejected token", exc_info=True)
 
 
+_LIFETIME = uuid.uuid4().hex[:8]
+
+
 def _replica() -> str:
     from app.observability.metrics import replica_id
 
-    return replica_id()
+    return f"{replica_id()}:{_LIFETIME}"
 
 
 def _rows(
@@ -197,6 +201,7 @@ def _rows(
     tokens = [
         {
             "minute": datetime.fromtimestamp(minute, UTC),
+            "replica": replica,
             "token_id": token_id,
             "user_id": user_id,
             "reason": reason,
@@ -214,26 +219,6 @@ def _rows(
         for minute, (waiters, longest_ms) in lock_waits.items()
     ]
     return outcomes, tokens, locks
-
-
-def _restore(
-    cells: dict[tuple[int, str, str], _Cell],
-    rejected: dict[tuple[int, str, str, str], int],
-    lock_waits: dict[int, tuple[int, int]],
-) -> None:
-    with _lock:
-        for minute, (waiters, longest_ms) in lock_waits.items():
-            held = _lock_waits.get(minute, (0, 0))
-            _lock_waits[minute] = (max(held[0], waiters), max(held[1], longest_ms))
-        for key, cell in cells.items():
-            existing = _cells.get(key)
-            if existing is not None:
-                existing.add(cell)
-            elif len(_cells) < MAX_CELLS:
-                _cells[key] = cell
-        for key, count in rejected.items():
-            if key in _rejected or len(_rejected) < MAX_REJECTED_CELLS:
-                _rejected[key] = _rejected.get(key, 0) + count
 
 
 def _should_warn() -> bool:
@@ -260,30 +245,48 @@ def sample_lock_waits() -> None:
             _lock_waits[minute] = (max(held[0], sample["waiters"]), max(held[1], sample["longest_ms"]))
 
 
+def _key_minute(key: Any) -> int:
+    return key if isinstance(key, int) else key[0]
+
+
+def _forget_closed(taken_at: float) -> None:
+    with _lock:
+        for store in (_cells, _rejected, _lock_waits):
+            for key in [k for k in store if _key_minute(k) + 60 <= taken_at]:
+                del store[key]
+
+
 def flush() -> bool:
     global _cells, _rejected, _lock_waits
     sample_lock_waits()
     with _lock:
-        cells, rejected, lock_waits = _cells, _rejected, _lock_waits
-        _cells, _rejected, _lock_waits = {}, {}, {}
+        taken_at = time.time()
+        cells = {
+            key: replace(cell, wait_histogram=list(cell.wait_histogram), ingest_histogram=list(cell.ingest_histogram))
+            for key, cell in _cells.items()
+        }
+        rejected = dict(_rejected)
+        lock_waits = dict(_lock_waits)
     if not cells and not rejected and not lock_waits:
         return True
     try:
         outcomes, tokens, locks = _rows(cells, rejected, lock_waits)
         repositories.telemetry_health_repo().add(outcomes, tokens, locks)
-        return True
     except repositories.RequiresPostgresBackend:
+        with _lock:
+            _cells, _rejected, _lock_waits = {}, {}, {}
         return False
     except Exception:
-        _restore(cells, rejected, lock_waits)
         if _should_warn():
             logger.warning("otlp outcome ledger: flush failed; the counts are kept for the next one", exc_info=True)
         return False
+    _forget_closed(taken_at)
+    return True
 
 
 def prune(now: datetime | None = None) -> int:
     try:
-        cutoff = (now or datetime.now(UTC)) - timedelta(days=RETENTION_DAYS)
+        cutoff = (now or datetime.now(UTC)).replace(second=0, microsecond=0) - timedelta(days=RETENTION_DAYS)
         return repositories.telemetry_health_repo().prune_before(cutoff)
     except repositories.RequiresPostgresBackend:
         return 0

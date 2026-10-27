@@ -284,8 +284,18 @@ def _freshness(now: datetime, backlog: dict, jobs: dict) -> dict[str, Any]:
         "overdue_seconds": overdue,
         "failed_jobs_in_period": jobs["failed_in_period"],
         "thresholds": {"overdue_seconds": BEHIND_JOBS_SECONDS},
-        "behind": overdue >= BEHIND_JOBS_SECONDS,
+        "behind": bool(_behind_reason(int(backlog["sessions"]), lag, overdue, jobs)),
     }
+
+
+def _behind_reason(sessions_behind: int, lag: int, overdue: int, jobs: dict) -> str | None:
+    if overdue >= BEHIND_JOBS_SECONDS:
+        return f"Usage reports are more than {BEHIND_JOBS_SECONDS // 60} minutes behind their schedule"
+    if sessions_behind and jobs["failed_in_period"]:
+        return "Projection jobs failed in this period while sessions are still missing from the usage reports"
+    if sessions_behind > jobs["queued"] + jobs["running"] and lag >= BEHIND_JOBS_SECONDS:
+        return "Sessions are missing from the usage reports and no projection job is queued to add them"
+    return None
 
 
 def _required_people(since: datetime) -> dict[str, Any]:
@@ -423,7 +433,16 @@ def verdict(
             {
                 "code": "reports_behind",
                 "count": freshness["sessions_behind"],
-                "text": f"Usage reports are more than {BEHIND_JOBS_SECONDS // 60} minutes behind their schedule",
+                "text": _behind_reason(
+                    freshness["sessions_behind"],
+                    freshness["lag_seconds"],
+                    freshness["overdue_seconds"],
+                    {
+                        "failed_in_period": freshness["failed_jobs_in_period"],
+                        "queued": freshness["queued_jobs"],
+                        "running": freshness["running_jobs"],
+                    },
+                ),
             }
         )
     if not total:

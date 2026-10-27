@@ -44,11 +44,12 @@ def upgrade() -> None:
     op.create_table(
         "otlp_rejected_token_minutes",
         sa.Column("minute", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("replica", sa.String(), nullable=False),
         sa.Column("token_id", sa.String(), nullable=False),
         sa.Column("user_id", sa.String(), nullable=False),
         sa.Column("reason", sa.String(), nullable=False),
         _counter("requests", big=True),
-        sa.PrimaryKeyConstraint("minute", "token_id", "user_id", "reason"),
+        sa.PrimaryKeyConstraint("minute", "replica", "token_id", "user_id", "reason"),
     )
     op.create_table(
         "otlp_lock_wait_minutes",

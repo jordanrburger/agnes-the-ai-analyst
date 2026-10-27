@@ -47,6 +47,7 @@ class OtlpRejectedTokenMinute(Base):
     __tablename__ = "otlp_rejected_token_minutes"
 
     minute: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    replica: Mapped[str] = mapped_column(String, primary_key=True)
     token_id: Mapped[str] = mapped_column(String, primary_key=True)
     user_id: Mapped[str] = mapped_column(String, primary_key=True)
     reason: Mapped[str] = mapped_column(String, primary_key=True)

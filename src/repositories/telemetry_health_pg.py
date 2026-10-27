@@ -20,8 +20,7 @@ _COLUMNS = (*_KEYS, *_SUMMED, *_MAXED)
 
 def _upsert_outcomes() -> sa.TextClause:
     table = "otlp_outcome_minutes"
-    updates = [f"{c} = {table}.{c} + excluded.{c}" for c in _SUMMED]
-    updates += [f"{c} = greatest({table}.{c}, excluded.{c})" for c in _MAXED]
+    updates = [f"{c} = excluded.{c}" for c in (*_SUMMED, *_MAXED)]
     return sa.text(
         f"insert into {table} ({', '.join(_COLUMNS)}) values ({', '.join(':' + c for c in _COLUMNS)}) "
         f"on conflict ({', '.join(_KEYS)}) do update set {', '.join(updates)}"
@@ -30,10 +29,9 @@ def _upsert_outcomes() -> sa.TextClause:
 
 _UPSERT_OUTCOMES = _upsert_outcomes()
 _UPSERT_REJECTED = sa.text(
-    "insert into otlp_rejected_token_minutes (minute, token_id, user_id, reason, requests) "
-    "values (:minute, :token_id, :user_id, :reason, :requests) "
-    "on conflict (minute, token_id, user_id, reason) do update set "
-    "requests = otlp_rejected_token_minutes.requests + excluded.requests"
+    "insert into otlp_rejected_token_minutes (minute, replica, token_id, user_id, reason, requests) "
+    "values (:minute, :replica, :token_id, :user_id, :reason, :requests) "
+    "on conflict (minute, replica, token_id, user_id, reason) do update set requests = excluded.requests"
 )
 _UPSERT_LOCK_WAITS = sa.text(
     "insert into otlp_lock_wait_minutes (minute, replica, waiters_max, longest_ms_max) "
@@ -67,13 +65,16 @@ class TelemetryHealthPgRepository:
 
     def sample_lock_waits(self) -> dict[str, int]:
         with self._engine.connect() as conn:
+            waits_since = "query_start"
+            if int(conn.execute(sa.text("select current_setting('server_version_num')")).scalar_one()) >= 140000:
+                waits_since = "coalesce((select min(l.waitstart) from pg_locks l where l.pid = a.pid and not l.granted), a.query_start)"
             row = (
                 conn.execute(
                     sa.text(
                         "select count(*) as waiters, "
-                        "coalesce(max(extract(epoch from (now() - query_start)) * 1000), 0)::bigint as longest_ms "
-                        "from pg_stat_activity where datname = current_database() "
-                        "and wait_event_type = 'Lock' and pid <> pg_backend_pid()"
+                        f"coalesce(max(extract(epoch from (now() - {waits_since})) * 1000), 0)::bigint as longest_ms "
+                        "from pg_stat_activity a where a.datname = current_database() "
+                        "and a.wait_event_type = 'Lock' and a.pid <> pg_backend_pid()"
                     )
                 )
                 .mappings()

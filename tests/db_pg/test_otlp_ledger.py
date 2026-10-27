@@ -133,6 +133,17 @@ def test_a_failed_flush_keeps_the_counts_and_never_reaches_the_request(env, tele
     assert ledger.flush() is True
     assert _rows(engine) == {("logs", "accepted"): 2}
 
+    class CommittedThenFailed:
+        def add(self, *args, **kwargs):
+            real().add(*args, **kwargs)
+            raise OSError("connection dropped after COMMIT")
+
+    monkeypatch.setattr(repositories, "telemetry_health_repo", CommittedThenFailed)
+    assert ledger.flush() is False
+    monkeypatch.setattr(repositories, "telemetry_health_repo", real)
+    assert ledger.flush() is True
+    assert _rows(engine) == {("logs", "accepted"): 2}
+
 
 def test_backends_waiting_on_a_lock_are_sampled_by_the_flush(env, monkeypatch):
     import threading
