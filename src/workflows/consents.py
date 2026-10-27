@@ -59,7 +59,7 @@ def required_consents(definition: dict[str, Any]) -> list[ConsentRequirement]:
             ConsentRequirement(
                 person_label=label,
                 person_user_id=user["id"] if user else None,
-                connection=entry["connection"],
+                connection=rights.norm_connection(entry["connection"]),
                 operations=tuple(entry["operations"]),
                 outputs=outputs,
                 expires_at=_expiry(entry.get("expires")),
@@ -155,6 +155,9 @@ def grant_consent(
     workflow = workflows_repo().get(artifact_id)
     if workflow is None:
         raise WorkflowError("no such workflow")
+    if workflow["owner_user_id"] is None:
+        raise WorkflowError("the workflow has no owner; an administrator has to assign one first")
+    connection = rights.norm_connection(connection)
     if not operations:
         raise ConsentInvalid("name at least one operation")
     if resources is not None and len(resources) > MAX_RESOURCES:
@@ -162,7 +165,7 @@ def grant_consent(
     match: ConsentRequirement | None = None
     for definition in _candidate_definitions(artifact_id):
         for req in required_consents(definition):
-            if req.person_user_id == person_user_id and req.connection.lower() == connection.lower():
+            if req.person_user_id == person_user_id and req.connection == connection:
                 match = req
                 break
         if match is not None:

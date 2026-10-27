@@ -246,6 +246,9 @@ def _evaluate(
     connection_sources = _connection_checks(run, definition, owner)
     consent_pins = _consent_checks(run, report, definition, owner, connection_sources)
     report.pins["consents"] = consent_pins
+    report.pins["connections"] = {
+        rights.norm_connection(name): source["id"] for (_who, name), source in connection_sources.items()
+    }
     _nested_checks(run, report, definition, owner, probe, prober, depth, visited | {run.artifact_id})
     _disclosure_checks(run, report, validated.disclosure, acknowledged, definition)
     report.pins["agents"] = {slug: data["agent_id"] for slug, data in agents.items()}
@@ -289,7 +292,7 @@ def _budget_check(run: _Run, definition: dict[str, Any]) -> None:
 def _borrowed_connections(definition: dict[str, Any]) -> set[str]:
     from src.workflows.consents import required_consents
 
-    return {req.connection.lower() for req in required_consents(definition)}
+    return {req.connection for req in required_consents(definition)}
 
 
 def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed: set[str]) -> None:
@@ -309,7 +312,7 @@ def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed:
                 run.ok("binding_artifact", "the owner can change the artifact", path=path)
             else:
                 run.red("binding_artifact", result.message, path=path)
-        elif kind == "connection" and value.lower() in borrowed:
+        elif kind == "connection" and rights.norm_connection(value) in borrowed:
             run.ok("binding_connection", f"connection {value} is lent by a consenter", path=path)
         elif kind == "connection":
             result = rights.connection_rights(owner, value)
@@ -431,7 +434,7 @@ def _connection_checks(run: _Run, definition: dict[str, Any], owner: str) -> dic
     borrowed = {req.connection.lower() for req in required_consents(definition)}
     sources: dict[tuple[str, str], dict[str, Any]] = {}
     for connection in sorted(view.owner_connections(definition)):
-        if connection.lower() in borrowed:
+        if rights.norm_connection(connection) in borrowed:
             run.ok("connection_borrowed", f"connection {connection} is lent by a consenter", subject=connection)
             continue
         result = rights.connection_rights(owner, connection)
@@ -482,7 +485,7 @@ def _consent_checks(
                 row
                 for row in live
                 if row["person_user_id"] == req.person_user_id
-                and row["connection_ref"].lower() == req.connection.lower()
+                and rights.norm_connection(row["connection_ref"]) == req.connection
                 and row_covers(row, req)
             ),
             None,
@@ -525,8 +528,8 @@ def _consent_checks(
             }
         )
     for provider, used in view.used_operations_by_provider(definition).items():
-        provider_pins = [p for p in pins if p["connection"].lower() == provider]
-        if not any(r.connection.lower() == provider for r in required_consents(definition)):
+        provider_pins = [p for p in pins if rights.norm_connection(p["connection"]) == provider]
+        if not any(r.connection == provider for r in required_consents(definition)):
             continue
         for operation in sorted(used):
             if not any(consent_rules_matches(p["operations"], operation) for p in provider_pins):

@@ -534,6 +534,7 @@ def test_handover_pauses_voids_approvals_lapses_consents_and_clears_deputies(wor
         retry="once",
         payload_hash="h",
         destination_digest="d",
+        credential_subject_user_id=OWNER,
         approvals_required=1,
         evidence_digest="e",
         policy_digest="p",
@@ -768,7 +769,23 @@ def test_a_consent_that_lapses_after_authorization_stops_the_claim_itself(world)
     assert workflow_dispatch_repo().claim_attempt(invocation["id"], worker="w1")
 
 
-def test_a_claim_with_no_subject_or_revoked_group_access_is_refused(world):
+def _plan_slack(run, key, **kwargs):
+    from src.repositories import workflow_dispatch_repo
+
+    return workflow_dispatch_repo().plan_invocation(
+        root_run_id=run["root_run_id"],
+        run_id=run["id"],
+        invocation_key=key,
+        contract_name=kwargs.pop("contract_name", "slack.post_message"),
+        effect="write",
+        retry="once",
+        payload_hash="h",
+        destination_digest="d",
+        **kwargs,
+    )[0]
+
+
+def test_a_claim_only_accepts_the_subject_the_activation_allows_and_current_group_access(world):
     from src.repositories import (
         resource_grants_repo,
         user_group_members_repo,
@@ -780,28 +797,104 @@ def test_a_claim_with_no_subject_or_revoked_group_access_is_refused(world):
     run = _run(_activate(aid))
     dispatch = workflow_dispatch_repo()
 
-    def plan(key, **kwargs):
-        return dispatch.plan_invocation(
-            root_run_id=run["root_run_id"],
-            run_id=run["id"],
-            invocation_key=key,
-            contract_name="slack.post_message",
-            effect="write",
-            retry="once",
-            payload_hash="h",
-            destination_digest="d",
-            **kwargs,
-        )[0]
-
     with pytest.raises(E.AuthorityRevoked):
-        dispatch.claim_attempt(plan("a")["id"], worker="w1")
+        dispatch.claim_attempt(_plan_slack(run, "a")["id"], worker="w1")
+    with pytest.raises(E.AuthorityRevoked):
+        dispatch.claim_attempt(_plan_slack(run, "b", credential_subject_user_id=STRANGER)["id"], worker="w1")
 
     group = user_groups_repo().create("slackers")
     user_group_members_repo().add_member(STRANGER, group["id"], source="system_seed")
     resource_grants_repo().create(group["id"], "mcp_source", "src-slack")
     with pytest.raises(E.AuthorityRevoked):
-        dispatch.claim_attempt(plan("b", credential_subject_user_id=OWNER)["id"], worker="w1")
-    assert dispatch.claim_attempt(plan("c", credential_subject_user_id=STRANGER)["id"], worker="w1")
+        dispatch.claim_attempt(_plan_slack(run, "c", credential_subject_user_id=OWNER)["id"], worker="w1")
+    user_group_members_repo().add_member(OWNER, group["id"], source="system_seed")
+    assert dispatch.claim_attempt(_plan_slack(run, "d", credential_subject_user_id=OWNER)["id"], worker="w1")
+
+
+def test_the_claim_checks_the_pinned_connection_not_a_namesake(world):
+    from src.repositories import mcp_sources_repo, workflow_dispatch_repo
+
+    aid = _save(world)
+    run = _run(_activate(aid))
+    op = Operation(run["id"], **SLACK_OP)
+    assert authorize_operation(op).allowed
+    _sql(world, "UPDATE mcp_sources SET name = 'Old Slack', enabled = FALSE WHERE id = 'src-slack'")
+    mcp_sources_repo().upsert(id="src-other", name="Slack", transport="http", url="https://other.example.com/mcp")
+    assert authorize_operation(op).code == "connection_disabled"
+    with pytest.raises(E.AuthorityRevoked):
+        workflow_dispatch_repo().claim_attempt(
+            _plan_slack(run, "a", credential_subject_user_id=OWNER)["id"], worker="w1"
+        )
+
+
+def test_service_contracts_are_rechecked_at_the_claim(world):
+    from src.repositories import workflow_dispatch_repo
+
+    target = _save(world)
+    raw = _definition()
+    raw["bindings"]["doc"] = {"artifact": target}
+    raw["do"].append(
+        {
+            "publish": {
+                "call": "artifact.update",
+                "input": {"artifact": "$bindings.doc", "markdown": "x"},
+                "approval": "none",
+            }
+        }
+    )
+    aid = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=raw, artifacts_service=world.svc)[
+        "artifact_id"
+    ]
+    run = _run(_activate(aid))
+    dispatch = workflow_dispatch_repo()
+    assert dispatch.claim_attempt(_plan_slack(run, "ok", contract_name="artifact.update")["id"], worker="w1")
+
+    _sql(world, "UPDATE artifacts SET owner_user_id = :o WHERE id = :a", o=STRANGER, a=target)
+    with pytest.raises(E.AuthorityRevoked):
+        dispatch.claim_attempt(_plan_slack(run, "denied", contract_name="artifact.update")["id"], worker="w1")
+
+    _sql(world, "UPDATE agents SET system_prompt = 'edited' WHERE id = 'wfa-agent'")
+    with pytest.raises(E.AuthorityRevoked):
+        dispatch.claim_attempt(_plan_slack(run, "agent", contract_name="agent.start")["id"], worker="w1")
+
+
+def test_a_grant_on_an_ownerless_workflow_is_refused_and_connection_names_are_normalized(world):
+    from src.repositories import workflow_authority_repo, workflows_repo
+
+    raw = _definition(consent=True)
+    raw["consents"][0]["connection"] = " Slack "
+    aid = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=raw, artifacts_service=world.svc)[
+        "artifact_id"
+    ]
+    granted = _grant(aid, connection="SLACK ")
+    assert granted["connection_ref"] == "slack"
+    assert readiness(aid, 1, acknowledged=_acks(aid, Prober()), prober=Prober()).ready
+    run = _run(_activate(aid))
+    assert authorize_operation(Operation(run["id"], **SLACK_OP)).credential_subject_user_id == LENDER
+
+    _sql(world, "UPDATE workflows SET owner_user_id = NULL WHERE artifact_id = :a", a=aid)
+    with pytest.raises(E.WorkflowError):
+        cons.grant_consent(
+            person_user_id=LENDER,
+            artifact_id=aid,
+            connection="slack",
+            operations=["slack.post_message"],
+            resources=None,
+            outputs=None,
+            expires_at=None,
+            succession_allowed=False,
+        )
+    assert workflows_repo().get(aid)["owner_user_id"] is None
+    with pytest.raises(E.NotEligible):
+        workflow_authority_repo().grant_consent(
+            artifact_id=aid,
+            person_user_id=STRANGER,
+            connection_ref="slack",
+            scope={"operations": ["x"]},
+            expires_at=None,
+            succession_allowed=False,
+            expected_owner=None,
+        )
 
 
 def test_a_deputy_request_that_waits_behind_a_handover_does_not_recreate_the_grant(world, monkeypatch):

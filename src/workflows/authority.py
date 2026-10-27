@@ -144,7 +144,7 @@ def _authorize(op: Operation, now: datetime) -> AuthorityDecision:
 
     if op.operation not in (None, contract.name):
         gate.refuse("operation_mismatch", f"{contract.name} is the only operation this contract performs")
-    if op.connection is not None and not _names_connection(op.connection, contract.provider):
+    if op.connection is not None and not _names_connection(op.connection, contract.provider, activation):
         gate.refuse("connection_mismatch", f"{contract.name} runs on the {contract.provider} connection")
     operation = contract.name
     connection = contract.provider
@@ -154,7 +154,9 @@ def _authorize(op: Operation, now: datetime) -> AuthorityDecision:
     consent_id: str | None = None
     if contract.credential_source != "owner_service":
         pins = [
-            p for p in (activation["pins"] or {}).get("consents") or [] if p["connection"].lower() == connection.lower()
+            p
+            for p in (activation["pins"] or {}).get("consents") or []
+            if rights.norm_connection(p["connection"]) == rights.norm_connection(connection)
         ]
         if pins:
             pin = next((p for p in pins if consent_rules.operation_matches(p["operations"], operation)), None)
@@ -171,7 +173,7 @@ def _authorize(op: Operation, now: datetime) -> AuthorityDecision:
                 problem = _scope_problem(row, operation, op)
                 if problem:
                     gate.refuse("consent_scope", problem)
-    _check_subject(gate, subject, contract, connection, op)
+    _check_subject(gate, subject, contract, connection, op, activation)
     _check_destinations(gate, definition, contract, op)
     limits: dict[str, Any] = {}
     if contract.name == "agent.start" or op.agent_slug:
@@ -233,16 +235,22 @@ def _scope_problem(row: dict[str, Any], operation: str, op: Operation) -> str | 
     return consent_rules.scope_allows(row.get("scope") or {}, operation, op.resources, op.outputs)
 
 
-def _check_subject(gate: _Gate, subject: str, contract: Any, connection: str, op: Operation) -> str | None:
+def _check_subject(
+    gate: _Gate, subject: str, contract: Any, connection: str, op: Operation, activation: dict[str, Any]
+) -> str | None:
     source_id: str | None = None
     if not rights.user_is_active(subject):
         gate.refuse("subject_inactive", "the person whose connection this uses is not an active account")
         return None
     if contract.credential_source != "owner_service":
-        access = rights.connection_rights(subject, connection)
-        source_id = access.source_id
-        if not access.ok:
-            gate.refuse(access.code, access.message)
+        pinned = _pinned_source(activation, contract.provider)
+        if pinned is None:
+            gate.refuse("connection_not_pinned", f"{contract.provider} was not pinned by the activation")
+        else:
+            access = rights.source_rights(subject, pinned)
+            source_id = access.source_id
+            if not access.ok:
+                gate.refuse(access.code, access.message)
     if contract.audience_kind == "artifact" and contract.effect == "write":
         for resource in op.resources:
             access = rights.artifact_rights(subject, resource, "manage")
@@ -298,16 +306,73 @@ def _check_agent(
     return limits
 
 
-def _names_connection(given: str, provider: str) -> bool:
-    if given.lower() == provider.lower():
+def _pinned_source(activation: dict[str, Any], provider: str) -> str | None:
+    return ((activation["pins"] or {}).get("connections") or {}).get(rights.norm_connection(provider))
+
+
+def _names_connection(given: str, provider: str, activation: dict[str, Any]) -> bool:
+    if rights.norm_connection(given) == rights.norm_connection(provider):
         return True
+    pinned = _pinned_source(activation, provider)
+    if pinned is None:
+        return False
     source = rights.find_connection(provider)
-    return source is not None and given in (source["id"], source["name"])
+    return given == pinned or (source is not None and given == source["name"])
+
+
+def _permitted(pins: dict[str, Any], contract: Any, owner: str) -> tuple[str, dict[str, Any] | None]:
+    from src.workflows.errors import AuthorityRevoked
+
+    if contract.credential_source == "owner_service":
+        return owner, None
+    wanted = rights.norm_connection(contract.provider)
+    lent = [p for p in pins.get("consents") or [] if rights.norm_connection(p["connection"]) == wanted]
+    if not lent:
+        return owner, None
+    pin = next((p for p in lent if consent_rules.operation_matches(p["operations"], contract.name)), None)
+    if pin is None:
+        raise AuthorityRevoked(f"no consent covers {contract.name}")
+    return pin["person_user_id"], pin
+
+
+def claim_precheck(inv: Any) -> None:
+    from src.repositories import workflow_activations_repo, workflow_runs_repo, workflows_repo
+    from src.workflows.errors import AuthorityRevoked
+
+    contract = contract_registry.get_contract(inv["contract_name"])
+    run = workflow_runs_repo().get(inv["run_id"])
+    if contract is None or run is None:
+        raise AuthorityRevoked("the invocation's contract or run is gone")
+    activation = workflow_activations_repo().get(run["activation_id"])
+    workflow = workflows_repo().get(run["artifact_id"])
+    version = (
+        workflows_repo().get_version(activation["artifact_id"], activation["version_number"]) if activation else None
+    )
+    if activation is None or workflow is None or version is None:
+        raise AuthorityRevoked("the run's activation is gone")
+    subject, _pin = _permitted(activation["pins"] or {}, contract, workflow["owner_user_id"])
+    if contract.credential_source == "owner_service":
+        if contract.name == "artifact.update":
+            for step, name, _input in view.call_steps(version["definition"]):
+                if name != "artifact.update":
+                    continue
+                for artifact in view.step_destinations(version["definition"], step, name) or ():
+                    access = rights.artifact_rights(workflow["owner_user_id"], artifact, "manage")
+                    if not access.ok:
+                        raise AuthorityRevoked(access.message)
+        return
+    source_id = _pinned_source(activation, contract.provider)
+    if source_id is None:
+        raise AuthorityRevoked(f"{contract.provider} was not pinned by the activation")
+    access = rights.source_rights(subject, source_id)
+    if not access.ok:
+        raise AuthorityRevoked(access.message)
 
 
 def claim_check(conn: Any, inv: Any) -> None:
     from sqlalchemy import text
 
+    from src.grant_scopes import EVERYONE
     from src.workflows.errors import AuthorityRevoked
 
     contract = contract_registry.get_contract(inv["contract_name"])
@@ -316,7 +381,8 @@ def claim_check(conn: Any, inv: Any) -> None:
     head = (
         conn.execute(
             text(
-                "SELECT w.owner_user_id, a.pins FROM workflow_runs r JOIN workflows w ON w.artifact_id = r.artifact_id "
+                "SELECT w.owner_user_id, a.pins, a.execution_snapshot FROM workflow_runs r "
+                "JOIN workflows w ON w.artifact_id = r.artifact_id "
                 "JOIN workflow_activations a ON a.id = r.activation_id WHERE r.id = :run"
             ),
             {"run": inv["run_id"]},
@@ -324,36 +390,77 @@ def claim_check(conn: Any, inv: Any) -> None:
         .mappings()
         .first()
     )
-    if head is None:
-        raise AuthorityRevoked("the run's workflow is gone")
+    if head is None or head["owner_user_id"] is None:
+        raise AuthorityRevoked("the run's workflow is gone or has no owner")
+    pins = head["pins"] or {}
+    if (pins.get("contracts") or {}).get(contract.name) != contract.fingerprint():
+        raise AuthorityRevoked(f"{contract.name} is not part of the activation as it is now")
+    permitted, pin = _permitted(pins, contract, head["owner_user_id"])
     subject = inv["credential_subject_user_id"]
     if subject is None and contract.credential_source == "owner_service":
-        subject = head["owner_user_id"]
-    if subject is None:
-        raise AuthorityRevoked("the invocation names no credential subject")
+        subject = permitted
+    if subject != permitted:
+        raise AuthorityRevoked("the invocation names a credential subject the activation does not allow")
     active = conn.execute(text("SELECT active FROM users WHERE id = :u"), {"u": subject}).scalar()
     if active is False or active is None:
         raise AuthorityRevoked("the person whose credentials this uses is no longer active")
-    if contract.credential_source == "owner_service":
-        return
-    pinned = [
-        p
-        for p in (head["pins"] or {}).get("consents") or []
-        if p["connection"].lower() == contract.provider.lower()
-        and consent_rules.operation_matches(p["operations"], contract.name)
-    ]
-    if pinned and inv["consent_id"] not in {p["consent_id"] for p in pinned}:
-        raise AuthorityRevoked("this connection is lent under a consent the invocation does not carry")
-    if inv["consent_id"] is not None:
+    if pin is None and inv["consent_id"] is not None:
+        raise AuthorityRevoked("the invocation carries a consent the activation does not pin")
+    if pin is not None:
+        if inv["consent_id"] != pin["consent_id"]:
+            raise AuthorityRevoked("this connection is lent under a consent the invocation does not carry")
         live = conn.execute(
             text(
                 "SELECT 1 FROM workflow_consents WHERE id = :id AND revoked_at IS NULL "
                 "AND (expires_at IS NULL OR expires_at > clock_timestamp())"
             ),
-            {"id": inv["consent_id"]},
+            {"id": pin["consent_id"]},
         ).first()
         if live is None:
             raise AuthorityRevoked("the consent was revoked or has expired")
-    access = rights.connection_rights(subject, contract.provider)
-    if not access.ok:
-        raise AuthorityRevoked(access.message)
+    if contract.credential_source != "owner_service":
+        source_id = (pins.get("connections") or {}).get(rights.norm_connection(contract.provider))
+        source = (
+            conn.execute(text("SELECT enabled, scope FROM mcp_sources WHERE id = :s"), {"s": source_id})
+            .mappings()
+            .first()
+            if source_id
+            else None
+        )
+        if source is None or source["enabled"] is False:
+            raise AuthorityRevoked("the connection is gone or turned off")
+        if (
+            str(source["scope"] or "shared") == "per_user"
+            and not conn.execute(
+                text("SELECT 1 FROM mcp_user_oauth_tokens WHERE source_id = :s AND user_id = :u"),
+                {"s": source_id, "u": subject},
+            ).first()
+        ):
+            raise AuthorityRevoked("the person disconnected their account")
+        visible = conn.execute(
+            text(
+                "SELECT NOT EXISTS (SELECT 1 FROM resource_grants WHERE resource_type = 'mcp_source' "
+                "AND resource_id = :s) OR EXISTS (SELECT 1 FROM resource_grants g WHERE g.resource_type = "
+                "'mcp_source' AND g.resource_id = :s AND (g.scope = :everyone OR g.group_id IN "
+                "(SELECT group_id FROM user_group_members WHERE user_id = :u)))"
+            ),
+            {"s": source_id, "u": subject, "everyone": EVERYONE},
+        ).scalar()
+        if not visible:
+            raise AuthorityRevoked("the connection is no longer granted to this person")
+    if contract.name == "agent.start":
+        for snap in ((head["execution_snapshot"] or {}).get("agents") or {}).values():
+            agent = (
+                conn.execute(text("SELECT * FROM agents WHERE id = :id"), {"id": snap["agent_id"]}).mappings().first()
+            )
+            paused = conn.execute(
+                text("SELECT 1 FROM agent_pauses WHERE agent_id = :id"), {"id": snap["agent_id"]}
+            ).first()
+            if (
+                agent is None
+                or agent["deleted_at"] is not None
+                or str(agent["status"] or "draft") != "ready"
+                or paused is not None
+                or rights.agent_digest(dict(agent)) != snap["agent_digest"]
+            ):
+                raise AuthorityRevoked(f"agent {snap.get('slug')} changed, was paused or is gone")

@@ -132,6 +132,12 @@ class WorkflowDispatchPgRepository:
 
     def claim_attempt(self, invocation_id: str, *, worker: str, approval_ids: tuple[str, ...] = ()) -> dict[str, Any]:
         attempt_id = new_id("wfp")
+        from src.workflows.authority import claim_precheck
+
+        first = self.get_invocation(invocation_id)
+        if first is None:
+            raise WorkflowError("no such invocation")
+        claim_precheck(first)
         with self._engine.begin() as conn:
             head = (
                 conn.execute(

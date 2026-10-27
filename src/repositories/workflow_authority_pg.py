@@ -33,7 +33,7 @@ class WorkflowAuthorityPgRepository:
         scope: dict[str, Any],
         expires_at: datetime | None,
         succession_allowed: bool,
-        expected_owner: str | None = None,
+        expected_owner: str | None,
     ) -> dict[str, Any]:
         consent_id = new_id("wfc")
         try:
@@ -45,7 +45,7 @@ class WorkflowAuthorityPgRepository:
                 ).first()
                 if locked is None:
                     raise WorkflowError("no such workflow")
-                if expected_owner is not None and locked[0] != expected_owner:
+                if expected_owner is None or locked[0] != expected_owner:
                     raise NotEligible("the workflow changed hands while the consent was being given")
                 conn.execute(
                     sa.text(

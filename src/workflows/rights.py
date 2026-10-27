@@ -34,12 +34,16 @@ def user_by_email(email: str) -> dict[str, Any] | None:
     return users_repo().get_by_email_ci(email)
 
 
+def norm_connection(name: str) -> str:
+    return str(name).strip().casefold()
+
+
 def find_connection(name: str) -> dict[str, Any] | None:
     from src.repositories import mcp_sources_repo
 
-    wanted = name.strip().lower()
+    wanted = norm_connection(name)
     for row in mcp_sources_repo().list_all():
-        if str(row.get("name") or "").strip().lower() == wanted:
+        if norm_connection(row.get("name") or "") == wanted:
             return row
     return None
 
@@ -48,6 +52,16 @@ def connection_rights(user_id: str, connection: str) -> RightsResult:
     source = find_connection(connection)
     if source is None:
         return RightsResult(False, "connection_unknown", f"no connection named {connection!r} is set up")
+    return source_rights(user_id, source["id"], connection)
+
+
+def source_rights(user_id: str, source_id: str, label: str | None = None) -> RightsResult:
+    from src.repositories import mcp_sources_repo
+
+    source = mcp_sources_repo().get(source_id)
+    connection = label or (source or {}).get("name") or source_id
+    if source is None:
+        return RightsResult(False, "connection_unknown", f"connection {connection!r} no longer exists")
     if source.get("enabled") is False:
         return RightsResult(False, "connection_disabled", f"connection {connection!r} is turned off", source["id"])
     from app.api.mcp_policy import visible_mcp_source_ids

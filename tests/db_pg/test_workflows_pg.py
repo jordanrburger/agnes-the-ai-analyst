@@ -15,6 +15,7 @@ from src.repositories.workflow_approvals_pg import consume_in
 from src.workflows import errors as E
 from src.workflows import service as workflows
 from src.workflows.canonical import parse_definition_text
+from src.workflows.contracts import fingerprints_for
 from tests.artifacts.fakes import FakeObjectStore
 from tests.db_pg.test_artifacts_api_pg import _skip_unless_pg
 
@@ -74,7 +75,7 @@ def _activate(
         activated_by=by,
         expected_epoch=epoch,
         expect_current=expect_current,
-        pins={},
+        pins={"contracts": fingerprints_for({"artifact.update"})},
         execution_snapshot={},
         acknowledgements=[],
     )
