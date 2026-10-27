@@ -1,7 +1,8 @@
 {
   "apply": [
     "0413_workflow_human_tasks",
-    "0414_agents_runtime"
+    "0414_agents_runtime",
+    "0415_artifact_working_copy_chat"
   ],
-  "stamp": "0415_mcp_source_instructions"
+  "stamp": "0416_mcp_source_instructions"
 }
