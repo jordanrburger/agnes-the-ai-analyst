@@ -192,6 +192,26 @@ export function diagramModel(definition: Definition): DiagramModel {
         current = [{ id: group, label: 'when done' }]
         continue
       }
+      if (kind === 'rework') {
+        const block = isObj(body.rework) ? body.rework : {}
+        const max = typeof block.max_repeats === 'number' ? block.max_repeats : '?'
+        const group = add(
+          {
+            shape: 'group',
+            tone: 'flow',
+            glyph: 'repeat',
+            title,
+            detail: `rework up to ${max} times when rejected`,
+            parent,
+          },
+          name,
+          { path, stepKey: name },
+        )
+        join(current, group)
+        walk(items(block.do), [], group, path)
+        current = [{ id: group, label: 'when done' }]
+        continue
+      }
       const meta: DiagramInfo = { path, stepKey: name }
       let id: string
       if (kind === 'agent') {

@@ -177,6 +177,8 @@ linked app (below) has no tabs because nothing runs here.
 
 An admin's list shows every app on the instance, with owner and state; the ones
 the admin sees only because they are an admin carry a "Visible as admin" mark.
+`agnes app list` shows the same mark in its **VISIBILITY** column; apps you
+own, collaborate on or were granted access to have no mark.
 `agnes app list --view mine` and `--view shared` narrow it to the apps the admin
 owns, collaborates on or was given access to.
 

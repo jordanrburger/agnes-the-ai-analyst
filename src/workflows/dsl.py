@@ -15,6 +15,7 @@ MAX_FORK_BRANCHES = 8
 MAX_SWITCH_CASES = 16
 MAX_LOOP_ITERATIONS = 20
 MAX_LOOP_NESTING = 2
+MAX_REWORK_REPEATS = 5
 MAX_BINDINGS = 32
 MAX_CHECKS = 10
 MAX_NESTING_DEPTH = 3
@@ -45,7 +46,7 @@ BINDING_KINDS = (
 RUN_VARIABLES = ("previous_success", "id", "trigger_kind", "started_at", "input")
 
 STEP_KIND_KEYS = ("agent", "call", "action", "human", "workflow", "by")
-CONTROL_KEYS = ("switch", "fork", "for", "do")
+CONTROL_KEYS = ("switch", "fork", "for", "rework", "do")
 
 _STEP_BODY_KEYS = (
     "agent",
@@ -57,6 +58,7 @@ _STEP_BODY_KEYS = (
     "switch",
     "fork",
     "for",
+    "rework",
     "do",
     "scope",
     "source",
@@ -122,6 +124,12 @@ def workflow_json_schema() -> dict[str, Any]:
                 "type": "object",
                 "additionalProperties": False,
                 "properties": {
+                    "usd": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "maximum": 100000,
+                        "description": "the most this step may spend; without it a step is bounded at 5 USD, which must fit the workflow budget.usd",
+                    },
                     "tokens": {"type": "integer", "minimum": 1},
                     "minutes": {"type": "integer", "minimum": 1},
                 },
@@ -166,6 +174,14 @@ def workflow_json_schema() -> dict[str, Any]:
                     "in": _string(300),
                     "while": {"type": ["string", "boolean"], "maxLength": MAX_EXPRESSION_CHARS},
                     "as": {"type": "string", "pattern": NAME_PATTERN},
+                    "do": step_list,
+                },
+            },
+            "rework": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "max_repeats": {"type": "integer"},
                     "do": step_list,
                 },
             },

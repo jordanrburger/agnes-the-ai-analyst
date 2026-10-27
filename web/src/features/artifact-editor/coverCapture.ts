@@ -1,5 +1,9 @@
+import type { Editor } from '@tiptap/core'
 import type { Options } from 'modern-screenshot'
 import { ApiError } from '../../api/errors'
+import { editShown } from './assistant/editPreview'
+import { currentTarget } from './assistant/proposal'
+import { quoteHighlightKey } from './highlight'
 import spec from './typography.json'
 import { faceUrl, type Family } from './typography'
 
@@ -21,6 +25,12 @@ const CHROME =
   'button, .ProseMirror-widget, .ProseMirror-gapcursor, .ProseMirror-separator, .collaboration-cursor__caret, [data-cover-skip]'
 const RENDERABLE = 'img, table, hr, svg, canvas'
 const QUALITIES = [0.85, 0.7, 0.55, 0.4]
+
+export function coverBlocked(editor: Editor): boolean {
+  return Boolean(
+    currentTarget(editor) || quoteHighlightKey.getState(editor.state) || editShown(editor),
+  )
+}
 
 export type CoverRender = (node: HTMLElement, options: Options) => Promise<HTMLCanvasElement>
 

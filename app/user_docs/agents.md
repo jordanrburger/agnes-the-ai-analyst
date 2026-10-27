@@ -628,6 +628,9 @@ them.
   reaches everyone who runs the agent, like its instructions.
   `agnes agent memory unshare` takes it back. Agent notebooks need a
   Postgres-backed instance.
+- Only an agent's notes can be shared. Notes about you, kept by your default
+  assistant, stay yours, and a note that came from your knowledge repository or
+  from a private note is never shared with anyone.
 - A note from before this rule counts as written by whoever had the
   conversation it came from, and a note with no conversation counts as yours.
 - A scheduled run runs as you, so it uses the notes you shared and your own.

@@ -8716,6 +8716,12 @@
             "title": "Policy Digest",
             "type": "string"
           },
+          "reason_required": {
+            "default": false,
+            "description": "True when rejecting needs a reason, because the action sits inside a rework block that repeats with it.",
+            "title": "Reason Required",
+            "type": "boolean"
+          },
           "run_id": {
             "anyOf": [
               {
@@ -34921,13 +34927,14 @@
           "reason": {
             "anyOf": [
               {
-                "maxLength": 500,
+                "maxLength": 2000,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
+            "description": "Why you reject it. Required when the item says reason_required; a rework block repeats with it.",
             "title": "Reason"
           }
         },
@@ -38771,6 +38778,61 @@
           }
         },
         "title": "EditAgentTemplateRequest",
+        "type": "object"
+      },
+      "EditOperation": {
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For move and insert, the block to place the content after; -1 is the top. Null otherwise.",
+            "title": "After"
+          },
+          "block": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The block moved, deleted or replaced; null for insert.",
+            "title": "Block"
+          },
+          "kind": {
+            "enum": [
+              "move",
+              "delete",
+              "replace",
+              "insert"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "markdown": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new Markdown for replace and insert.",
+            "title": "Markdown"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "EditOperation",
         "type": "object"
       },
       "EffectiveAccessItem": {
@@ -61408,6 +61470,23 @@
         "title": "MergeRequest",
         "type": "object"
       },
+      "MessageEdit": {
+        "properties": {
+          "operations": {
+            "description": "Changes addressed by block index in the request's blocks, checked on the server.",
+            "items": {
+              "$ref": "#/components/schemas/EditOperation"
+            },
+            "title": "Operations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "operations"
+        ],
+        "title": "MessageEdit",
+        "type": "object"
+      },
       "MessageFile": {
         "properties": {
           "name": {
@@ -61472,6 +61551,22 @@
             "title": "Base Revision",
             "type": "integer"
           },
+          "blocks": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/OutlineBlock"
+                },
+                "maxItems": 1000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Every top-level block of the document in order, position = index, empty paragraphs included. Over 16000 characters of text it is refused before any model call. Link and image addresses are part of the Markdown and are sent to the model. Send this or document_snapshot.",
+            "title": "Blocks"
+          },
           "conversation_generation": {
             "anyOf": [
               {
@@ -61486,7 +61581,15 @@
             "title": "Conversation Generation"
           },
           "document_snapshot": {
-            "$ref": "#/components/schemas/DocumentSnapshot"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DocumentSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The document as flat text. Send this or blocks; blocks allows edits to any part."
           },
           "history": {
             "description": "Earlier turns about this selection when a rewrite proposal is open, oldest first; needs selection, which must be the original text. At most 6 turns and 60000 characters; untrusted input.",
@@ -61532,7 +61635,6 @@
         },
         "required": [
           "message",
-          "document_snapshot",
           "anchor_kind",
           "base_revision"
         ],
@@ -61663,6 +61765,17 @@
             "title": "Charged",
             "type": "string"
           },
+          "edit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessageEdit"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set for kind edit: the changes to the document."
+          },
           "figure_html": {
             "anyOf": [
               {
@@ -61692,7 +61805,8 @@
               "rewrite",
               "insert",
               "diagram",
-              "summary"
+              "summary",
+              "edit"
             ],
             "title": "Kind",
             "type": "string"
@@ -66776,6 +66890,53 @@
           "share"
         ],
         "title": "OutcomeCount",
+        "type": "object"
+      },
+      "OutlineBlock": {
+        "properties": {
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 100000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A label with a short excerpt of what the block holds. Required when not replaceable.",
+            "title": "Label"
+          },
+          "markdown": {
+            "anyOf": [
+              {
+                "maxLength": 100000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The block as Markdown. Required when replaceable.",
+            "title": "Markdown"
+          },
+          "replaceable": {
+            "description": "True when the editor can rewrite the block from Markdown; false for drawings, embedded HTML, rules and anything holding an inline image.",
+            "title": "Replaceable",
+            "type": "boolean"
+          },
+          "type": {
+            "description": "The kind of block: paragraph, heading, list, table, drawing, and so on.",
+            "maxLength": 30,
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "replaceable"
+        ],
+        "title": "OutlineBlock",
         "type": "object"
       },
       "OverviewDelivery": {
@@ -108038,7 +108199,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.6.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -149302,7 +149463,7 @@
     },
     "/api/artifacts/working-copies/{working_copy_id}/assist/message": {
       "post": {
-        "description": "Send what the person typed in the composer and let Agnes decide what to do with it.\n\nThe message, the text of the whole document without code, diagrams, link\ntargets and image contents, and the selection if any are sent to the\nconfigured model. The answer is a reply, a rewrite of the selection, new\ntext to insert, or a diagram. Nothing is written: the proposal comes back\nfor the person to accept in the editor. A diagram costs a second turn.\nHeld against the person's daily limit like any assistant turn.",
+        "description": "Send what the person typed in the composer and let Agnes decide what to do with it.\n\nThe message, the document and the selection if any are sent to the\nconfigured model. With document_snapshot the document is flat text without\ncode, diagrams, link targets and image contents; with blocks it is every\ntop-level block as Markdown, link and image addresses included, and the\nanswer can also be an edit that moves, deletes, replaces or inserts blocks.\nThe answer is a reply, a rewrite of the selection, new text to insert, a\ndiagram or an edit. Nothing is written: the proposal comes back for the\nperson to accept in the editor. A diagram costs a second turn. Held\nagainst the person's daily limit like any assistant turn.",
         "operationId": "assist_message_api_artifacts_working_copies__working_copy_id__assist_message_post",
         "parameters": [
           {

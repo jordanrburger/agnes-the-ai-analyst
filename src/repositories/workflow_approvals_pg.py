@@ -75,9 +75,24 @@ class WorkflowApprovalsPgRepository:
         owner_routed: bool,
         approver_agent_id: str | None,
         expires_at: datetime,
+        escalated_from: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
         with self._engine.begin() as conn:
             lock_root(conn, root_of_invocation(conn, invocation_id))
+            if escalated_from is not None:
+                settled = (
+                    conn.execute(
+                        sa.text(
+                            "SELECT * FROM workflow_approvals WHERE escalated_from = :f "
+                            "ORDER BY created_at DESC LIMIT 1"
+                        ),
+                        {"f": escalated_from},
+                    )
+                    .mappings()
+                    .first()
+                )
+                if settled is not None:
+                    return dict(settled), False
             invocation = (
                 conn.execute(
                     sa.text(
@@ -99,8 +114,9 @@ class WorkflowApprovalsPgRepository:
                 sa.text(
                     "INSERT INTO workflow_approvals (id, root_run_id, invocation_id, policy, stage, payload_hash, "
                     "evidence_digest, policy_digest, authority_epoch, assignee_user_id, owner_routed, "
-                    "approver_agent_id, expires_at) VALUES (:id, :root, :inv, :policy, :stage, :payload, :evidence, "
-                    ":policy_digest, :epoch, :assignee, :routed, :agent, :expires) ON CONFLICT (invocation_id, stage) "
+                    "approver_agent_id, expires_at, escalated_from) VALUES (:id, :root, :inv, :policy, :stage, "
+                    ":payload, :evidence, :policy_digest, :epoch, :assignee, :routed, :agent, :expires, :escalated) "
+                    "ON CONFLICT (invocation_id, stage) "
                     "WHERE state IN ('pending', 'approved', 'consumed') DO NOTHING RETURNING id"
                 ),
                 {
@@ -117,6 +133,7 @@ class WorkflowApprovalsPgRepository:
                     "routed": owner_routed,
                     "agent": approver_agent_id,
                     "expires": expires_at,
+                    "escalated": escalated_from,
                 },
             ).first()
             row = (
@@ -173,6 +190,8 @@ class WorkflowApprovalsPgRepository:
         now: datetime,
         agent_run_id: str | None = None,
         in_txn: Callable[[Connection, dict[str, Any]], None] | None = None,
+        reason: str | None = None,
+        code: str | None = None,
     ) -> dict[str, Any]:
         with self._engine.begin() as conn:
             root = conn.execute(
@@ -213,7 +232,8 @@ class WorkflowApprovalsPgRepository:
                 conn.execute(
                     sa.text(
                         "UPDATE workflow_approvals SET state = :state, decided_by_user_id = :by, decided_via = :via, "
-                        "approver_agent_run_id = :agent_run, decided_at = :now WHERE id = :id RETURNING *"
+                        "approver_agent_run_id = :agent_run, decided_at = :now, decision_reason = :reason, "
+                        "decision_code = :code WHERE id = :id RETURNING *"
                     ),
                     {
                         "id": approval_id,
@@ -222,6 +242,8 @@ class WorkflowApprovalsPgRepository:
                         "via": via,
                         "agent_run": agent_run_id,
                         "now": now,
+                        "reason": reason,
+                        "code": code,
                     },
                 )
                 .mappings()
@@ -230,6 +252,51 @@ class WorkflowApprovalsPgRepository:
             if in_txn is not None:
                 in_txn(conn, dict(updated))
         return dict(updated)
+
+    def escalate(self, approval_id: str, *, agent_run_id: str, reason: str | None, now: datetime) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            root = conn.execute(
+                sa.text("SELECT root_run_id FROM workflow_approvals WHERE id = :id"), {"id": approval_id}
+            ).scalar()
+            if root is None:
+                raise ApprovalClosed("no such approval")
+            lock_root(conn, root)
+            row = (
+                conn.execute(sa.text("SELECT * FROM workflow_approvals WHERE id = :id FOR UPDATE"), {"id": approval_id})
+                .mappings()
+                .first()
+            )
+            if row is None or row["state"] != "pending" or row["expires_at"] <= now:
+                raise ApprovalClosed("the approval is no longer open")
+            if row["policy"] != "agent" or not self._agent_run_belongs(conn, agent_run_id, row["approver_agent_id"]):
+                raise NotEligible("the answer does not come from the run started for this approval")
+            if row["approver_agent_run_id"] != agent_run_id:
+                raise NotEligible("the answer does not come from the run started for this approval")
+            updated = (
+                conn.execute(
+                    sa.text(
+                        "UPDATE workflow_approvals SET state = 'escalated', decided_via = 'agent', "
+                        "decided_at = :now, decision_reason = :reason, decision_code = 'escalated' "
+                        "WHERE id = :id RETURNING *"
+                    ),
+                    {"id": approval_id, "now": now, "reason": reason},
+                )
+                .mappings()
+                .one()
+            )
+        return dict(updated)
+
+    def cancel_agent_rows(self, invocation_id: str) -> int:
+        with self._engine.begin() as conn:
+            lock_root(conn, root_of_invocation(conn, invocation_id))
+            result = conn.execute(
+                sa.text(
+                    "UPDATE workflow_approvals SET state = 'cancelled' WHERE invocation_id = :id "
+                    "AND policy = 'agent' AND state IN ('pending', 'approved')"
+                ),
+                {"id": invocation_id},
+            )
+        return int(result.rowcount or 0)
 
     def bind_agent_run(self, approval_id: str, agent_run_id: str) -> bool:
         with self._engine.begin() as conn:
@@ -264,7 +331,7 @@ class WorkflowApprovalsPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT a.id, i.contract_name, i.invocation_key, i.run_id, r.artifact_id, "
-                    "s.step_path, s.decision FROM workflow_approvals a "
+                    "s.step_path, s.branch, s.decision FROM workflow_approvals a "
                     "JOIN workflow_invocations i ON i.id = a.invocation_id "
                     "JOIN workflow_runs r ON r.id = i.run_id "
                     "LEFT JOIN workflow_step_runs s ON s.id = i.step_run_id "

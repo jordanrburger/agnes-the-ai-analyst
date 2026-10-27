@@ -137,6 +137,16 @@ installed with pip or pipx comes first on your `PATH`. Remove it with
 `pipx uninstall agnes-the-ai-analyst` or `pip uninstall agnes-the-ai-analyst`
 and check again. From then on the CLI upgrades itself.
 
+## An update says "nothing installed"
+
+The CLI upgrades itself with the tool that installed it: uv for a uv tool
+install, pip for any other Python environment. When that tool is missing, the
+update stops before it changes anything and says which tool it could not find.
+
+- "uv was not found": install uv from [docs.astral.sh/uv](https://docs.astral.sh/uv/)
+  or put it on your `PATH`, then run `agnes self-upgrade`.
+- "has no pip": reinstall the CLI once, as in the section above.
+
 ## An update failed and agnes is gone
 
 When an update can't be installed, the CLI checks that the version you had

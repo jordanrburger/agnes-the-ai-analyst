@@ -138,8 +138,8 @@ def check_text(
     permitted = known | written_urls(person)
     rules = 0
     tokens, definitions = _parse_with_references(text)
-    for href in definitions:
-        _check_destination(href, "link_open", permitted)
+    if definitions:
+        raise ProposalRejected("the text contained a reference-style link, which the editor cannot keep")
     for token in walk(tokens):
         for index, child in enumerate(token.children or []):
             if child.type == "link_open" and child.markup == "linkify":
@@ -161,6 +161,8 @@ def check_text(
             rules += 1
         if token.type == "link_open" and token.markup == "linkify":
             continue
+        if token.type == "link_open" and token.markup == "autolink":
+            raise ProposalRejected("the text contained an address in angle brackets, which the editor cannot keep")
         if token.type in ("link_open", "image"):
             _check_destination(
                 str(token.attrGet("href" if token.type == "link_open" else "src") or ""), token.type, permitted

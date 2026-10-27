@@ -71,6 +71,10 @@ class ApprovalClosed(WorkflowError):
     code = "approval_closed"
 
 
+class ReasonRequired(WorkflowError):
+    code = "reason_required"
+
+
 class TaskClosed(WorkflowError):
     code = "task_closed"
 
@@ -96,3 +100,11 @@ class AuthorityRevoked(WorkflowError):
 
 
 SWITCH_OFF_ERROR = "workflows are switched off"
+
+
+class IterationRetired(WorkflowError):
+    code = "iteration_retired"
+
+
+class ReworkSwitchedOff(WorkflowError):
+    code = "rework_switched_off"

@@ -223,6 +223,7 @@ def build_plan(
     destination: Mapping[str, Any],
 ) -> EffectPlan:
     from src.workflows.approvals import approval_policy_descriptor
+    from src.workflows.rework import in_rework_branch
 
     payload = {"contract": contract.name, "input": dict(content)}
     return EffectPlan(
@@ -232,5 +233,5 @@ def build_plan(
         payload=payload,
         destination=dict(destination),
         evidence=evidence_for(ctx, contract, content, destination),
-        policy=approval_policy_descriptor(ctx.body.get("approval")),
+        policy=approval_policy_descriptor(ctx.body.get("approval"), in_rework_branch(ctx.branch)),
     )

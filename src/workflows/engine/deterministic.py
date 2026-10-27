@@ -97,11 +97,13 @@ class Scripted:
 @dataclass
 class ScriptedGate:
     states: dict[str, ApprovalState] = field(default_factory=dict)
+    by_iteration: dict[tuple[str, int], ApprovalState] = field(default_factory=dict)
 
     def evaluate(self, ctx: StepContext, invocation: Mapping[str, Any], plan: EffectPlan) -> ApprovalState:
         if not plan.approvals:
             return ApprovalState("not_required")
-        return self.states.get(ctx.step_name, ApprovalState("pending"))
+        keyed = self.by_iteration.get((ctx.step_name, ctx.iteration))
+        return keyed or self.states.get(ctx.step_name, ApprovalState("pending"))
 
 
 def scripted_registry(executor: Scripted, gate: ScriptedGate | None = None) -> ExecutorRegistry:

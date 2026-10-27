@@ -1,4 +1,4 @@
-import { Button, Label, MessageBubble, ThinkingIndicator } from '@keboola/design'
+import { Button, ButtonInline, Label, MessageBubble, ThinkingIndicator } from '@keboola/design'
 import type { Editor } from '@tiptap/core'
 import { useEditorState } from '@tiptap/react'
 import {
@@ -12,6 +12,15 @@ import {
 } from 'react'
 import { parseEmphasis } from './emphasis'
 import {
+  DIFF_ADDED_STYLE as ADDED_STYLE,
+  DIFF_REMOVED_STYLE as REMOVED_STYLE,
+  wordDiff,
+  type DiffLine,
+} from '../../../patterns/lineDiff'
+import type { EditRow } from './blockEdit'
+import { editShown, focusEditBlock } from './editPreview'
+import {
+  CollapsibleList,
   Composer,
   ConfirmAction,
   InfoTip,
@@ -250,16 +259,121 @@ const OUTCOME_TEXT: Record<string, string> = {
   superseded: 'Replaced by a newer proposal',
 }
 
+const BODY_STYLE = {
+  fontSize: 13,
+  whiteSpace: 'pre-wrap',
+  overflowWrap: 'anywhere',
+} as const
+
+function Marked({ parts, side }: { parts: DiffLine[]; side: 'added' | 'removed' }) {
+  return (
+    <>
+      {parts.map((part, index) => {
+        if (part.kind === 'same') return <Fragment key={index}>{part.text}</Fragment>
+        if (part.kind !== side) return null
+        return side === 'added' ? (
+          <ins key={index} style={ADDED_STYLE}>
+            {part.text}
+          </ins>
+        ) : (
+          <del key={index} style={REMOVED_STYLE}>
+            {part.text}
+          </del>
+        )
+      })}
+    </>
+  )
+}
+
+function DiffText({ before, after }: { before: string; after: string }) {
+  const parts = wordDiff(before, after)
+  return (
+    <div
+      data-testid="assistant-edit-diff"
+      style={{ ...BODY_STYLE, display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}
+    >
+      <div>
+        <Label>Before</Label>
+        <div>{parts ? <Marked parts={parts} side="removed" /> : before}</div>
+      </div>
+      <div>
+        <Label>After</Label>
+        <div>{parts ? <Marked parts={parts} side="added" /> : after}</div>
+      </div>
+    </div>
+  )
+}
+
+function RowDetail({ row, editor }: { row: EditRow; editor: Editor }) {
+  const where = (label: string, value: string | null) =>
+    value === null ? null : (
+      <span style={{ fontSize: 13 }}>
+        <strong>{label}:</strong> {value}
+      </span>
+    )
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+      {row.kind === 'replace' && <DiffText before={row.before ?? ''} after={row.added ?? ''} />}
+      {row.kind === 'delete' && (
+        <del
+          data-testid="assistant-edit-removed"
+          style={{ ...BODY_STYLE, ...REMOVED_STYLE, display: 'block' }}
+        >
+          {row.removed}
+        </del>
+      )}
+      {row.kind === 'insert' && (
+        <div data-testid="assistant-edit-added" style={{ ...BODY_STYLE, ...ADDED_STYLE }}>
+          {row.added}
+        </div>
+      )}
+      {row.kind === 'move' && (
+        <>
+          {where('From', row.from)}
+          {where('To', row.to)}
+        </>
+      )}
+      <div>
+        <ButtonInline color="link" onClick={() => focusEditBlock(editor, row.index ?? 0)}>
+          Show in the document
+        </ButtonInline>
+      </div>
+    </div>
+  )
+}
+
+const OPEN_ROWS = 3
+
+function EditChanges({ rows, editor }: { rows: EditRow[]; editor: Editor }) {
+  return (
+    <div data-testid="assistant-edit-changes">
+      <CollapsibleList
+        label="Proposed changes"
+        initialCount={rows.length}
+        wrap
+        items={rows.map((row) => ({
+          id: row.id,
+          summary: row.title,
+          detail: <RowDetail row={row} editor={editor} />,
+          defaultOpen: rows.length <= OPEN_ROWS,
+        }))}
+      />
+    </div>
+  )
+}
+
 function Turn({
   entry,
   live,
   editor,
   onAskAgain,
+  changes,
 }: {
   entry: TranscriptEntry
   live: boolean
   editor: Editor
   onAskAgain: () => void
+  changes?: ReactNode
 }) {
   const settled = entry.proposal !== null && entry.outcome ? OUTCOME_TEXT[entry.outcome] : undefined
   return (
@@ -273,7 +387,9 @@ function Turn({
       {entry.placement && (
         <span style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>{entry.placement}</span>
       )}
-      {entry.diagram ? (
+      {changes ? (
+        changes
+      ) : entry.diagram ? (
         <DiagramCard diagram={entry.diagram} live={live} />
       ) : (
         entry.proposal !== null && (
@@ -336,6 +452,10 @@ export function AssistantPanel({
   const diagramLive = useEditorState({
     editor: context.editor,
     selector: () => store.diagramLive(context),
+  })
+  const editOpen = useEditorState({
+    editor: context.editor,
+    selector: ({ editor }) => editShown(editor),
   })
   const rewriteState = useEditorState({
     editor: context.editor,
@@ -573,6 +693,11 @@ export function AssistantPanel({
                 setHistoryHint(true)
                 focusInput()
               }}
+              changes={
+                index === state.liveEntry && state.phase === 'edit' && state.edit ? (
+                  <EditChanges rows={state.edit.rows} editor={context.editor} />
+                ) : undefined
+              }
             />
           ))}
 
@@ -745,6 +870,52 @@ export function AssistantPanel({
             </>
           )}
 
+          {!pending && state.phase === 'edit' && state.edit !== null && (
+            <>
+              {!editOpen && !state.applyNote && (
+                <Note tone="warn">The document changed, so these changes no longer fit.</Note>
+              )}
+              {state.applyNote && <Note tone="warn">{state.applyNote}</Note>}
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {state.canApply && editOpen ? (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="small"
+                    onClick={() => {
+                      store.accept(context)
+                      if (store.get().phase !== 'applied') focusInput()
+                    }}
+                  >
+                    {state.edit.rows.length === 1
+                      ? 'Accept the change'
+                      : `Accept all ${state.edit.rows.length} changes`}
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="small"
+                    onClick={() => store.askAgain(context)}
+                  >
+                    Ask again
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="small"
+                  onClick={() => {
+                    store.reject(context)
+                    focusInput()
+                  }}
+                >
+                  Dismiss
+                </Button>
+              </div>
+            </>
+          )}
+
           {state.phase === 'slides' && state.slides && (
             <>
               <span style={{ fontSize: 13 }}>
@@ -805,6 +976,12 @@ export function AssistantPanel({
             </span>
           )}
 
+          {state.phase === 'applied' && state.appliedEdit && (
+            <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
+              Changes applied. Undo reverts all of them at once.
+            </span>
+          )}
+
           {state.phase === 'applied' && state.appliedSlides && (
             <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
               Split into slides. Undo removes the page breaks. The page stays in Slides mode: use
@@ -816,6 +993,7 @@ export function AssistantPanel({
             !state.appliedSlides &&
             !state.appliedSummary &&
             !state.appliedInsert &&
+            !state.appliedEdit &&
             !state.appliedDiagram && (
               <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
                 Applied. Undo brings the original text back.
@@ -907,9 +1085,10 @@ export function AssistantPanel({
                 or embedded blocks. You accept the text before it is added.
               </span>
               <span>
-                A message you type: Agnes reads it with your selection and the text of the whole
-                document, without code, diagrams, link targets and image contents. You accept what
-                she proposes before it is added.
+                A message you type: Agnes reads it with your selection and the whole document as
+                text, including the addresses of links and images but not the contents of embedded
+                drawings and images. She can propose to move, delete or change any part of it. You
+                see every change and accept it before anything in the document changes.
               </span>
               <span>
                 Diagram: Agnes draws it from what you type or from the selected text, and also reads
