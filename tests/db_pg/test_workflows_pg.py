@@ -789,6 +789,30 @@ def test_the_list_fills_its_limit_with_workflows_the_caller_can_open(svc):
     assert [row["artifact_id"] for row in listed] == [mine["artifact_id"]]
 
 
+def test_the_list_pages_newest_first_without_skipping_or_repeating_ties(svc, pg_engine):
+    from src.repositories import workflows_repo
+
+    ids = sorted(_save(svc)["artifact_id"] for _ in range(5))
+    base = datetime(2026, 10, 1, tzinfo=UTC)
+    stamps = {ids[0]: base + timedelta(hours=2), ids[1]: base + timedelta(hours=1)}
+    for artifact_id in ids[2:]:
+        stamps[artifact_id] = base
+    with pg_engine.begin() as conn:
+        for artifact_id, stamp in stamps.items():
+            conn.execute(
+                sa.text("UPDATE workflows SET updated_at = :t WHERE artifact_id = :a"),
+                {"t": stamp, "a": artifact_id},
+            )
+    seen: list[str] = []
+    cursor = None
+    while batch := workflows_repo().list_workflows_after(2, cursor):
+        seen.extend(row["artifact_id"] for row in batch)
+        cursor = (batch[-1]["updated_at"], batch[-1]["artifact_id"])
+    assert seen == [ids[0], ids[1], *sorted(ids[2:], reverse=True)]
+    newest, truncated = workflows.list_visible_workflows(OWNER_ACTOR, 2)
+    assert [row["artifact_id"] for row in newest] == [ids[0], ids[1]] and truncated is True
+
+
 def test_the_version_list_pages_and_an_unknown_version_is_not_found(svc):
     saved = _save(svc)
     for goal in ("two", "three"):

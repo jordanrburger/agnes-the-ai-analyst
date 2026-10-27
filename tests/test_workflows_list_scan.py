@@ -5,13 +5,13 @@ from types import SimpleNamespace
 
 from src.workflows import service
 
-VISIBLE_FROM = 1000
+INVISIBLE_NEWEST = 1000
 TOTAL = 3000
 
 
 def _rows():
     base = datetime(2026, 1, 1, tzinfo=UTC)
-    return [
+    rows = [
         {
             "artifact_id": f"wf-{n:05d}",
             "owner_user_id": "o",
@@ -22,6 +22,7 @@ def _rows():
         }
         for n in range(TOTAL)
     ]
+    return sorted(rows, key=lambda r: (r["updated_at"], r["artifact_id"]), reverse=True)
 
 
 def _install(monkeypatch):
@@ -32,7 +33,7 @@ def _install(monkeypatch):
         batches.append(limit)
         start = 0
         if cursor is not None:
-            start = next(i for i, r in enumerate(rows) if r["artifact_id"] == cursor) + 1
+            start = next(i for i, r in enumerate(rows) if (r["updated_at"], r["artifact_id"]) == cursor) + 1
         return rows[start : start + limit]
 
     fake = SimpleNamespace(
@@ -46,22 +47,25 @@ def _install(monkeypatch):
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: fake.artifacts)
     monkeypatch.setattr("src.repositories.workflow_authority_repo", lambda: fake.authority)
     monkeypatch.setattr(
-        "app.artifacts.access.effective_level", lambda user, artifact: "read" if artifact["n"] >= VISIBLE_FROM else None
+        "app.artifacts.access.effective_level",
+        lambda user, artifact: "read" if artifact["n"] < TOTAL - INVISIBLE_NEWEST else None,
     )
     return batches
 
 
-def test_a_small_limit_stops_scanning_as_soon_as_it_knows_the_answer(monkeypatch):
+def test_a_small_limit_returns_the_newest_visible_and_stops_scanning(monkeypatch):
     batches = _install(monkeypatch)
-    rows, truncated = service.list_visible_workflows({"id": "u"}, 1)
-    assert [r["artifact_id"] for r in rows] == [f"wf-{VISIBLE_FROM:05d}"] and truncated is True
-    assert len(batches) == VISIBLE_FROM // 500 + 1
+    rows, truncated = service.list_visible_workflows({"id": "u"}, 2)
+    newest_visible = TOTAL - INVISIBLE_NEWEST - 1
+    assert [r["artifact_id"] for r in rows] == [f"wf-{newest_visible:05d}", f"wf-{newest_visible - 1:05d}"]
+    assert truncated is True
+    assert len(batches) == INVISIBLE_NEWEST // 500 + 1
 
 
-def test_everything_visible_is_returned_in_order_without_truncation(monkeypatch):
+def test_everything_visible_is_returned_newest_first_without_truncation(monkeypatch):
     batches = _install(monkeypatch)
     rows, truncated = service.list_visible_workflows({"id": "u"}, 5000)
-    assert len(rows) == TOTAL - VISIBLE_FROM and truncated is False
+    assert len(rows) == TOTAL - INVISIBLE_NEWEST and truncated is False
     stamps = [r["updated_at"] for r in rows]
     assert stamps == sorted(stamps, reverse=True)
     assert len(batches) == TOTAL // 500 + 1
