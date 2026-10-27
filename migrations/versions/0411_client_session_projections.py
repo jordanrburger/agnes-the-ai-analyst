@@ -1,7 +1,7 @@
 """client session projection: dirty marks and the incremental projection checkpoint
 
-Revision ID: 0410_client_session_projections
-Revises: 0409_usage_turn_days_model
+Revision ID: 0411_client_session_projections
+Revises: 0410_otlp_outcome_ledger
 Create Date: 2026-10-26
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0410_client_session_projections"
-down_revision: str | Sequence[str] | None = "0409_usage_turn_days_model"
+revision: str = "0411_client_session_projections"
+down_revision: str | Sequence[str] | None = "0410_otlp_outcome_ledger"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

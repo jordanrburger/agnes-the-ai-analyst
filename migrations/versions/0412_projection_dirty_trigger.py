@@ -1,7 +1,7 @@
 """client session events: every write marks the earliest event time it changed on its session
 
-Revision ID: 0411_projection_dirty_trigger
-Revises: 0410_client_session_projections
+Revision ID: 0412_projection_dirty_trigger
+Revises: 0411_client_session_projections
 Create Date: 2026-10-27
 """
 
@@ -11,8 +11,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0411_projection_dirty_trigger"
-down_revision: str | Sequence[str] | None = "0410_client_session_projections"
+revision: str = "0412_projection_dirty_trigger"
+down_revision: str | Sequence[str] | None = "0411_client_session_projections"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
