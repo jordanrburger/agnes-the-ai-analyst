@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0414_agents_runtime"
+    "0414_agents_runtime",
+    "0415_artifact_working_copy_chat"
   ],
-  "stamp": "0415_otlp_inbox"
+  "stamp": "0416_otlp_inbox"
 }

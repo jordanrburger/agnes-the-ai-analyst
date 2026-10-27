@@ -13,6 +13,7 @@ import {
 import { parseEmphasis } from './emphasis'
 import {
   Composer,
+  ConfirmAction,
   InfoTip,
   Note,
   StateView,
@@ -244,7 +245,23 @@ function FailureNote({ failure }: { failure: AssistantFailure }) {
   )
 }
 
-function Turn({ entry, live, editor }: { entry: TranscriptEntry; live: boolean; editor: Editor }) {
+const OUTCOME_TEXT: Record<string, string> = {
+  dismissed: 'Dismissed',
+  superseded: 'Replaced by a newer proposal',
+}
+
+function Turn({
+  entry,
+  live,
+  editor,
+  onAskAgain,
+}: {
+  entry: TranscriptEntry
+  live: boolean
+  editor: Editor
+  onAskAgain: () => void
+}) {
+  const settled = entry.proposal !== null && entry.outcome ? OUTCOME_TEXT[entry.outcome] : undefined
   return (
     <div
       data-testid="assistant-turn"
@@ -264,6 +281,19 @@ function Turn({ entry, live, editor }: { entry: TranscriptEntry; live: boolean; 
             {entry.proposal}
           </ProposalText>
         )
+      )}
+      {settled && <Note tone="neutral">{settled}</Note>}
+      {entry.stored === true && entry.proposal !== null && entry.outcome === 'open' && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <Note tone="neutral">
+            Not applied. The proposal cannot be accepted after the editor was closed.
+          </Note>
+          {entry.kind !== 'slides' && entry.kind !== 'summary' && (
+            <Button type="button" variant="secondary" size="small" onClick={onAskAgain}>
+              Ask again
+            </Button>
+          )}
+        </div>
       )}
       {entry.failure && <FailureNote failure={entry.failure} />}
     </div>
@@ -312,6 +342,9 @@ export function AssistantPanel({
     selector: ({ editor }) => store.rewriteStatus(editor),
   })
   const [message, setMessage] = useState('')
+  const [confirmNew, setConfirmNew] = useState(false)
+  const [historyHint, setHistoryHint] = useState(false)
+  const [clearing, setClearing] = useState(false)
   const composer = useRef<ComposerHandle | null>(null)
   const root = useRef<HTMLDivElement | null>(null)
   const scroller = useRef<HTMLDivElement | null>(null)
@@ -326,6 +359,14 @@ export function AssistantPanel({
   }, [store, editor, reading])
 
   useEffect(() => () => store.endThread(editor), [store, editor])
+
+  const latest = useRef(context)
+  useEffect(() => {
+    latest.current = context
+  })
+  useEffect(() => {
+    store.loadChat(latest.current)
+  }, [store, context.workingCopyId])
 
   useEffect(() => {
     store.syncThread(context)
@@ -386,6 +427,7 @@ export function AssistantPanel({
     if (!canAsk || !text.trim()) return
     stuck.current = true
     setMessage('')
+    setHistoryHint(false)
     store.sendRouted(context, {
       message: text,
       onRefused: () => setMessage((current) => (current.trim() === '' ? text : current)),
@@ -470,6 +512,46 @@ export function AssistantPanel({
             gap: 'var(--space-3)',
           }}
         >
+          {(state.transcript.length > 0 || pending) && (
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <Button
+                type="button"
+                variant="invisible"
+                size="small"
+                onClick={() => setConfirmNew(true)}
+              >
+                New conversation
+              </Button>
+            </div>
+          )}
+          {state.chatStatus === 'loading' && state.transcript.length === 0 && (
+            <ThinkingIndicator label="Loading the conversation" />
+          )}
+          {state.chatStatus === 'failed' && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <Note tone="warn">Could not load the conversation.</Note>
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                onClick={() => store.loadChat(context)}
+              >
+                Try again
+              </Button>
+            </div>
+          )}
+          {historyHint && (
+            <Note tone="neutral">
+              Edit the request if needed and send it. Select text first if it should apply to a
+              selection.
+            </Note>
+          )}
+          {state.saveNotice && (
+            <Note tone="warn">
+              This answer could not be saved to the conversation. It will be missing after you
+              reload.
+            </Note>
+          )}
           {empty && (
             <span style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
               Tell Agnes what you want: ask about the document, ask her to add something, or select
@@ -480,10 +562,17 @@ export function AssistantPanel({
 
           {state.transcript.map((entry, index) => (
             <Turn
-              key={index}
+              key={entry.turnId ?? index}
               entry={entry}
               live={index === state.liveEntry}
               editor={context.editor}
+              onAskAgain={() => {
+                const text = store.askFromHistory(index)
+                if (text === null) return
+                setMessage(text)
+                setHistoryHint(true)
+                focusInput()
+              }}
             />
           ))}
 
@@ -505,7 +594,7 @@ export function AssistantPanel({
                 variant="secondary"
                 size="small"
                 onClick={() => {
-                  store.reset(context.editor)
+                  store.reject(context)
                   focusInput()
                 }}
               >
@@ -835,6 +924,28 @@ export function AssistantPanel({
           </span>
         )}
       </div>
+      <ConfirmAction
+        open={confirmNew}
+        title="Start a new conversation?"
+        body="This erases the conversation saved with your working copy. Your document is not changed."
+        confirmLabel="Start a new conversation"
+        busyLabel="Starting"
+        tone="primary"
+        busy={clearing}
+        onCancel={() => {
+          if (!clearing) setConfirmNew(false)
+        }}
+        onConfirm={() => {
+          setClearing(true)
+          void store.newConversation(context).then((ok) => {
+            setClearing(false)
+            if (ok) {
+              setConfirmNew(false)
+              focusInput()
+            }
+          })
+        }}
+      />
       <div style={{ flex: 'none', padding: '0 var(--space-3) var(--space-5)' }}>
         <Composer
           ref={composer}

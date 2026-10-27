@@ -56,6 +56,11 @@ The token never expires, so `agnes telemetry enable` sends it only to an
 `http://localhost:8000`). For any other plain `http://` address it refuses
 before contacting the server and changes nothing.
 
+The token stops working when you revoke it, or when you revoke the personal
+access token `agnes` used to create it or any token that one was created from
+(for `agnes init --as-admin`, the token `agnes init` signed in with). To send
+telemetry again, sign in again and run `agnes telemetry enable`.
+
 Codex has a single configuration file shared by every `agnes` profile, so
 Codex is set up only while the default profile is active; other profiles skip
 it.

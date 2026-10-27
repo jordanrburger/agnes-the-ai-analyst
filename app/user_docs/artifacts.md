@@ -238,6 +238,18 @@ goes away when you publish or discard the working copy.
   text-direction characters, which can make text say something other than what it shows; and
   a horizontal rule on a Slides page, where it would start a new slide. An answer of more than
   about 20,000 characters is refused as too long.
+  The **{{ brand }}** tab keeps the conversation. What you asked and what {{ brand }}
+  answered stays in the tab when you send the next message, select other text, dismiss an
+  answer or close and reopen the editor. It is saved with your working copy, only you can see it, and
+  it is erased when you publish the working copy or discard it. A proposal that was still open when
+  you left is shown as history, marked as not applied, with **Ask again**, which sends the same
+  request again. Each message also carries the last few turns of the conversation, with the
+  proposals and whether you accepted or dismissed them, so "make it blue" or "shorter than the
+  last one" works; they go to the AI model your administrator configured, like the rest of the
+  request. The conversation keeps the last 50 turns, and a drawing is saved as its caption, not
+  as the picture. **New conversation** in the tab erases it after you confirm; your document is
+  not changed. An answer that arrives after you started a new conversation, or after you
+  published, is dropped and the tab says so.
 - **Page.** **Page** sets how the document looks when it is read: the font of the
   headings and of the body text and the width of the page (**Normal**, **Wide**
   or **Full**). Each font menu offers **Default** (it names the font it resolves to:

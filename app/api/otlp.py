@@ -11,7 +11,7 @@ from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from starlette.requests import ClientDisconnect
 
 from app.api.otlp_outcomes import REFUSAL_ATTRIBUTE, CountedRoute, request_timings, watch_client
-from app.auth.pat_resolver import PARENT_TOKEN_ID_CLAIM, TELEMETRY_SCOPE, resolve_token_to_user
+from app.auth.pat_resolver import TELEMETRY_SCOPE, resolve_token_to_user
 from app.worker.kinds_client_session_projection import enqueue_projections
 from src.observability.otlp_scrub import empty_export_response
 from src.repositories import client_sessions_repo
@@ -43,7 +43,7 @@ _TRANSIENT = (OSError, OperationalError, PoolTimeoutError, NoResultFound)
 
 _RESTRICTED_PAT_SCOPE_PREFIXES = ("data-app",)
 _RESTRICTED_PAT_SCOPES = frozenset({"chat", "mcp-oauth"})
-_SUB_CREDENTIAL_CLAIMS = ("chat_session_id", "agent_id", PARENT_TOKEN_ID_CLAIM)
+_SUB_CREDENTIAL_CLAIMS = ("chat_session_id", "agent_id")
 
 
 def _is_account_credential(payload: dict, user: object) -> bool:

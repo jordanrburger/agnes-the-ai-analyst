@@ -7,6 +7,7 @@ import type { EditorSlotContext } from '../slots'
 import { insertDiagram } from '../transaction'
 import { diagramAnchor } from './diagram'
 import { storeFor } from './store'
+import { chatMocks } from './chatMocks'
 
 const made: Editor[] = []
 
@@ -57,7 +58,7 @@ function harness(editor: Editor, answer = turn(), options: { revision?: () => nu
     getFrontMatter: () => '',
     insertDiagram: (position: number, figure: string) =>
       insertDiagram(editor, position, figure, editorExtensions),
-    api: { assistDiagram, assistOutcome },
+    api: { assistDiagram, assistOutcome, ...chatMocks() },
   } as unknown as EditorSlotContext
   return { ctx, store: storeFor(editor), assistDiagram, assistOutcome }
 }
@@ -278,6 +279,73 @@ describe('the node view', () => {
   })
 })
 
+describe('replacing an open diagram', () => {
+  it('reports the first drawing superseded only once the second one arrives', async () => {
+    const editor = open('# Plan\n\nFirst.\n')
+    const { ctx, store, assistDiagram, assistOutcome } = harness(editor)
+    store.sendDiagram(ctx, { message: 'a locomotive' })
+    await settle()
+    expect(store.get().turnId).toBe('t1')
+    let release!: (value: ReturnType<typeof turn>) => void
+    assistDiagram.mockImplementationOnce(
+      () =>
+        new Promise<ReturnType<typeof turn>>((resolve) => {
+          release = resolve
+        }),
+    )
+    store.sendDiagram(ctx, { message: 'the same in blue' })
+    await settle()
+    expect(store.get().phase).toBe('pending')
+    expect(assistOutcome).not.toHaveBeenCalled()
+    release({ ...turn(), turn_id: 't2' })
+    await settle()
+    expect(store.get().turnId).toBe('t2')
+    expect(assistOutcome).toHaveBeenCalledTimes(1)
+    expect(assistOutcome).toHaveBeenCalledWith('wc', 't1', 'superseded', 0)
+    expect(store.get().transcript.map((entry) => entry.outcome)).toEqual(['superseded', 'open'])
+  })
+
+  it('keeps the first drawing actionable and reports nothing when the second one fails', async () => {
+    const editor = open('# Plan\n\nFirst.\n')
+    const { ctx, store, assistDiagram, assistOutcome } = harness(editor)
+    store.sendDiagram(ctx, { message: 'a locomotive' })
+    await settle()
+    assistDiagram.mockRejectedValueOnce(new Error('boom'))
+    store.sendDiagram(ctx, { message: 'the same in blue' })
+    await settle()
+    expect(store.get().phase).toBe('diagram')
+    expect(store.get().canApply).toBe(true)
+    expect(store.get().failure).not.toBeNull()
+    expect(assistOutcome).not.toHaveBeenCalled()
+    store.accept(ctx)
+    expect(serializeBody(editor)).toContain(FIGURE)
+    expect(assistOutcome).toHaveBeenCalledWith('wc', 't1', 'accepted', 0)
+  })
+
+  it('keeps the first drawing and reports nothing when the follow-up is only a question', async () => {
+    const editor = open('# Plan\n\nFirst.\n')
+    const { ctx, store, assistDiagram, assistOutcome } = harness(editor)
+    store.sendDiagram(ctx, { message: 'a locomotive' })
+    await settle()
+    assistDiagram.mockResolvedValueOnce({
+      turn_id: 't2',
+      reply: 'Which shade of blue?',
+      figure_html: '',
+      base_revision: 1,
+      charged: 'settled' as const,
+    })
+    store.sendDiagram(ctx, { message: 'the same in blue' })
+    await settle()
+    expect(store.get().phase).toBe('diagram')
+    expect(store.get().canApply).toBe(true)
+    expect(store.get().answer).toBe('Which shade of blue?')
+    expect(assistOutcome).not.toHaveBeenCalled()
+    store.accept(ctx)
+    expect(serializeBody(editor)).toContain(FIGURE)
+    expect(assistOutcome).toHaveBeenCalledWith('wc', 't1', 'accepted', 0)
+  })
+})
+
 describe('the diagram proposal', () => {
   it('previews first, inserts once on accept, then reports the outcome', async () => {
     const editor = open('# Plan\n\nFirst.\n')
@@ -293,7 +361,7 @@ describe('the diagram proposal', () => {
     expect(serializeBody(editor)).toContain(FIGURE)
     expect(serializeBody(editor).split('agnes-diagram').length - 1).toBe(2)
     expect(assistOutcome).toHaveBeenCalledTimes(1)
-    expect(assistOutcome).toHaveBeenCalledWith('wc', 't1', 'accepted')
+    expect(assistOutcome).toHaveBeenCalledWith('wc', 't1', 'accepted', 0)
     editor.commands.undo()
     expect(serializeBody(editor)).toBe('# Plan\n\nFirst.\n')
   })
@@ -368,6 +436,6 @@ describe('the diagram proposal', () => {
     await settle()
     store.reject(ctx)
     expect(store.get().phase).toBe('idle')
-    expect(assistOutcome).toHaveBeenCalledWith('wc', 't1', 'rejected')
+    expect(assistOutcome).toHaveBeenCalledWith('wc', 't1', 'rejected', 0)
   })
 })
