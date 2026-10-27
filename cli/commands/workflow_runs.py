@@ -124,7 +124,10 @@ def workflow_reconcile(
     note: str | None = typer.Option(None, "--note", help="What you checked, kept with the receipt."),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Say whether an action whose outcome is unknown was sent (owner, active deputy, or the lender of the connection). Check the outside service first."""
+    """Say whether an action of unknown outcome was sent.
+
+    Check the outside service first. The workflow's owner, an active deputy, or the person whose connection made the send can settle it; the run then carries on.
+    """
     if sent == not_sent:
         typer.echo("Give exactly one of --sent or --not-sent.", err=True)
         raise typer.Exit(2)
