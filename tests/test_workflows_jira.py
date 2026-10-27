@@ -197,3 +197,29 @@ def test_a_test_run_simulates_without_calling_jira():
 
     out = jira.JiraCreateIssue().simulate(SimpleNamespace(), _plan())
     assert out["ref"].startswith("simulated:")
+
+
+def _readiness_run(monkeypatch, outcome):
+    from datetime import UTC, datetime
+
+    from src.workflows import readiness, rights
+    from src.workflows.actions import jira
+
+    monkeypatch.setattr(rights, "find_connection", lambda name: {"id": "jira", "name": "jira"})
+
+    def fetch(source, subject, site, project, issue_type):
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(jira, "fetch_required_fields", fetch)
+    run = readiness._Run("wf", datetime.now(UTC))
+    readiness._jira_checks(run, _definition(), "owner", True)
+    return [(c.code, c.status) for c in run.checks]
+
+
+def test_readiness_refuses_an_issue_type_with_extra_required_fields(jira_on, monkeypatch):
+    assert _readiness_run(monkeypatch, ["Customer"]) == [("jira_required_fields", "red")]
+    assert _readiness_run(monkeypatch, []) == [("jira_issue_type_simple", "ok")]
+    assert _readiness_run(monkeypatch, None) == [("jira_issue_type_unchecked", "unknown")]
+    assert _readiness_run(monkeypatch, LookupError("no such type")) == [("jira_issue_type_unchecked", "unknown")]

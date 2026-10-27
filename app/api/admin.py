@@ -6936,6 +6936,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "default. Off: every workflow surface answers 404. Read on every request."
             ),
         },
+        "workflow_jira_actions": {
+            "kind": "bool",
+            "default": _flag_default("features", "workflow_jira_actions", False),
+            "hint": (
+                "Workflow Jira action: `jira.create_issue` creates an issue in a Jira project through the "
+                "Atlassian connection, with site, project and issue type fixed by a `jira_project` binding. "
+                "Needs agent_workflows. OFF by default. Off: the action does not exist. Read on every call."
+            ),
+        },
         "keboola_exact_decimals": {
             "kind": "bool",
             "default": _flag_default("features", "keboola_exact_decimals", False),

@@ -261,6 +261,7 @@ def _evaluate(
         rights.norm_connection(name): source["id"] for (_who, name), source in connection_sources.items()
     }
     _mutation_checks(run, definition, owner)
+    _jira_checks(run, definition, owner, probe)
     _nested_checks(run, report, definition, owner, probe, prober, depth, visited | {run.artifact_id})
     _disclosure_checks(run, report, validated.disclosure, acknowledged, definition)
     report.pins["agents"] = {slug: data["agent_id"] for slug, data in agents.items()}
@@ -608,6 +609,61 @@ def _mutation_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
                 gap = rights.mutating_tool_gap(conn, source["id"], lender or owner, contract)
             if gap:
                 run.red("mutating_tool_not_granted", gap, subject=operation)
+
+
+def _jira_projects(definition: dict[str, Any]) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for step, contract, call_input in view.call_steps(definition):
+        if contract != "jira.create_issue":
+            continue
+        value = view.resolve_value(definition, call_input.get("project") if isinstance(call_input, dict) else None)
+        if isinstance(value, str):
+            found.setdefault(value, step)
+    return found
+
+
+def _jira_checks(run: _Run, definition: dict[str, Any], owner: str, probe: bool) -> None:
+    from src.workflows.actions import jira
+
+    projects = _jira_projects(definition)
+    if not projects:
+        return
+    source = rights.find_connection(view.connection_ref(definition, "jira"))
+    for project, step in sorted(projects.items()):
+        try:
+            site, key, issue_type = jira.parse_project(project)
+        except ValueError as exc:
+            run.red("jira_project_invalid", str(exc), subject=step)
+            continue
+        if not probe or source is None:
+            continue
+        try:
+            extra = jira.fetch_required_fields(source, owner, site, key, issue_type)
+        except Exception as exc:  # noqa: BLE001
+            run.unknown(
+                "jira_issue_type_unchecked",
+                f"could not read the fields of {issue_type} in {key} ({probe_failure_reason(exc)})",
+                subject=step,
+            )
+            continue
+        if extra is None:
+            run.unknown(
+                "jira_issue_type_unchecked", f"the fields of {issue_type} in {key} were not understood", subject=step
+            )
+        elif extra:
+            run.red(
+                "jira_required_fields",
+                f"issue type {issue_type} in {key} also requires {', '.join(extra)}; pick an issue type that needs "
+                "only a summary and a description",
+                subject=step,
+            )
+        else:
+            run.ok(
+                "jira_issue_type_simple",
+                f"{issue_type} in {key} needs only a summary and a description",
+                kind="probe",
+                subject=step,
+            )
 
 
 def _nested_checks(
