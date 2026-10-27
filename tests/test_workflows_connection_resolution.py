@@ -87,6 +87,27 @@ def test_a_consent_keeps_the_source_the_bound_connection_resolves_to(monkeypatch
     assert rights.find_connection(req.connection)["id"] == "s-B"
 
 
+def test_an_explicit_binding_equal_to_the_lowercased_provider_still_wins_over_the_consent_name(monkeypatch):
+    from src.workflows.consents import required_consents
+
+    rows = {
+        "s-A": {"id": "s-A", "name": "Linear", "enabled": True},
+        "s-B": {"id": "s-B", "name": "linear", "enabled": True},
+    }
+    repo = SimpleNamespace(
+        get=lambda v: rows.get(v),
+        get_by_name=lambda v: next((r for r in rows.values() if r["name"] == v), None),
+        list_all=lambda: list(rows.values()),
+    )
+    monkeypatch.setattr("src.repositories.mcp_sources_repo", lambda: repo)
+    definition = {
+        "bindings": {"linear": {"connection": "linear"}},
+        "consents": [{"person": "someone", "connection": "Linear", "operations": ["linear.read_comments"]}],
+    }
+    [req] = required_consents(definition)
+    assert rights.find_connection(req.connection_ref)["id"] == "s-B"
+
+
 def test_a_probe_failure_names_only_the_error_class_never_the_message():
     from src.workflows.readiness import probe_failure_reason
 

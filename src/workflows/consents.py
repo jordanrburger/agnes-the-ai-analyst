@@ -49,8 +49,11 @@ def _expiry(value: Any) -> datetime | None:
 
 
 def _consent_ref(definition: dict[str, Any], connection: str) -> str:
-    bound = view.connection_ref(definition, rights.norm_connection(connection))
-    return bound if bound != rights.norm_connection(connection) else str(connection).strip()
+    key = rights.norm_connection(connection)
+    entry = (definition.get("bindings") or {}).get(key)
+    if isinstance(entry, dict) and isinstance(entry.get("connection"), str) and entry["connection"]:
+        return entry["connection"]
+    return str(connection).strip()
 
 
 def required_consents(definition: dict[str, Any]) -> list[ConsentRequirement]:
