@@ -788,7 +788,7 @@ def test_a_shared_agent_of_another_person_runs_only_while_it_is_shared_with_the_
     ctx = _ctx(execution_snapshot=_shared_snapshot())
     assert isinstance(world.executor().run(ctx), StepWaiting) and len(world.created) == 1
     claim = StepClaim.from_context(world.created[0]["payload"]["workflow_step"])
-    assert claim.owner_user_id == "u1"
+    assert claim.owner_user_id == "u1" and claim.agent_owner_user_id == "u2"
     assert world.created[0]["run"]["owner_user_id"] == "u2" and world.created[0]["run"]["triggered_by_user_id"] == "u1"
 
     world.created.clear()
