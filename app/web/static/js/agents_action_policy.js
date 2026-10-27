@@ -146,6 +146,7 @@
       var policy = (res[0] && res[0].action_policy) || {};
       S.policy = policy;
       S.view = buildState(policy, (res[1] && res[1].tools) || []);
+      S.baseline = viewShape(S.view);
       S.state = 'ready';
       refresh();
     }).catch(function (e) {
@@ -163,18 +164,24 @@
     try { pending = compose(); } catch (_e) { pending = null; }
     S.busy = true;
     refresh();
-    return api(agentUrl('/action-tools')).then(function (res) {
+    var wasClean = viewShape(S.view) === S.baseline;
+    S.reloading = api(agentUrl('/action-tools')).then(function (res) {
       if (g !== gen || !S) return;
-      var next = buildState(pending || S.policy, (res && res.tools) || []);
+      var tools = (res && res.tools) || [];
+      var next = buildState(pending || S.policy, tools);
       if (!pending) carryDrafts(S.view, next);
       S.view = next;
+      S.baseline = wasClean ? viewShape(next) : viewShape(buildState(S.policy, tools));
       S.busy = false;
+      S.reloading = null;
       refresh();
     }).catch(function () {
       if (g !== gen || !S) return;
       S.busy = false;
+      S.reloading = null;
       refresh();
     });
+    return S.reloading;
   }
 
   function carryDrafts(prev, next) {
@@ -349,11 +356,10 @@
     var warnings = S.warnings.length
       ? '<div class="ag-note ag-note--warn">' + S.warnings.map(esc).join('<br>') + '</div>' : '';
     return intro + list + orphans + warnings +
-      '<div class="ag-sch-foot">' +
-        '<button type="button" class="cc-btn cc-btn--primary" data-ap-save' + dis() + '>' +
-          (S.busy ? 'Saving…' : 'Save action policy') + '</button>' +
-        '<span class="ag-hint" data-ap-msg' + (S.msg ? '' : ' hidden') + '>' + esc(S.msg) + '</span>' +
-      '</div>' +
+      (pending().length
+        ? '<div class="ag-sch-foot"><span class="ag-hint">Not saved yet. Use Save at the top.</span>' +
+          '<button type="button" class="cc-btn" data-ap-revert' + dis() + '>Revert</button></div>'
+        : '') +
       '<div class="ag-sch-err" data-ap-err' + (S.err ? '' : ' hidden') + '>' + esc(S.err) + '</div>';
   }
 
@@ -432,24 +438,62 @@
     return policy;
   }
 
+  function stable(v) {
+    if (Array.isArray(v)) return '[' + v.map(stable).join(',') + ']';
+    if (v && typeof v === 'object') {
+      return '{' + Object.keys(v).sort().map(function (k) { return JSON.stringify(k) + ':' + stable(v[k]); }).join(',') + '}';
+    }
+    return JSON.stringify(v);
+  }
+
+  function viewShape(view) {
+    return stable({
+      on: Object.keys(view.on).filter(function (id) { return view.on[id]; }).sort(),
+      models: view.models.map(function (m) { return { id: m.tool.tool_id, drafts: m.drafts, kept: m.kept }; })
+    });
+  }
+
+  function pending() {
+    if (!S || S.state !== 'ready' || !S.view) return [];
+    return viewShape(S.view) !== S.baseline ? [{ key: KEY, title: 'Action policy' }] : [];
+  }
+
+  function revert() {
+    var tools = S.view.models.map(function (m) { return m.tool; });
+    S.view = buildState(S.policy || {}, tools);
+    S.baseline = viewShape(S.view);
+    S.err = ''; S.msg = '';
+    refresh();
+  }
+
   function save() {
     var policy;
-    try { policy = compose(); } catch (e) { S.err = e.message; S.msg = ''; refresh(); return; }
+    try { policy = compose(); } catch (e) { S.err = e.message; S.msg = ''; refresh(); return Promise.resolve(false); }
     var g = gen;
     S.busy = true; S.err = ''; S.msg = ''; S.warnings = []; refresh();
-    api(agentUrl(''), { method: 'PUT', body: { action_policy: policy } }).then(function (res) {
-      if (g !== gen || !S) return;
+    return api(agentUrl(''), { method: 'PUT', body: { action_policy: policy } }).then(function (res) {
+      if (g !== gen || !S) return false;
       var saved = (res && res.action_policy) || {};
       var tools = S.view.models.map(function (m) { return m.tool; });
       S.policy = saved;
       S.view = buildState(saved, tools);
+      S.baseline = viewShape(S.view);
       S.warnings = (res && res.action_policy_warnings) || [];
       S.busy = false;
-      S.msg = 'Saved.';
       refresh();
+      return true;
     }).catch(function (e) {
-      if (g !== gen || !S) return;
+      if (g !== gen || !S) return false;
       S.busy = false; S.err = errMsg(e); refresh();
+      return false;
+    });
+  }
+
+  function commit() {
+    var g = gen;
+    return (S && S.reloading ? S.reloading : Promise.resolve()).then(function () {
+      if (g !== gen || !pending().length) return [];
+      return save().then(function (ok) { return ok ? [] : [KEY]; });
     });
   }
 
@@ -466,8 +510,8 @@
     if (!S || !ev.target.closest) return;
     var drop = ev.target.closest('[data-ap-drop]');
     if (drop && !drop.disabled && !S.busy) { onDrop(drop); return; }
-    var t = ev.target.closest('[data-ap-save]');
-    if (t && !t.disabled) save();
+    var t = ev.target.closest('[data-ap-revert]');
+    if (t && !t.disabled) revert();
   });
 
   function onDrop(el) {
@@ -532,6 +576,8 @@
     open: open,
     close: close,
     reloadTools: reloadTools,
-    sectionsHtml: sectionsHtml
+    sectionsHtml: sectionsHtml,
+    pending: pending,
+    commit: commit
   };
 })(window, document);
