@@ -47,6 +47,7 @@ from src.workflows.errors import (
     AlreadyInFlight,
     ApprovalNotValid,
     AttemptsExhausted,
+    AuthorityRevoked,
     DryRunWrite,
     OutcomeUnknown,
     PayloadConflict,
@@ -789,6 +790,8 @@ class Walk:
             return self.fail_step(sr, decision.get("last_error") or "no attempts are left")
         except ApprovalNotValid as exc:
             return self.fail_step(sr, f"the approval is no longer valid: {exc.message}")
+        except AuthorityRevoked as exc:
+            return S.blocked(f"not authorized: {exc.message}", self.co.after(S.BLOCKED_RECHECK_SECONDS))
         bumped = self.repo.update_step(
             self.root_id, sr["id"], fence=self.co.fence, state="running", keep_decision=True, attempts_delta=1
         )

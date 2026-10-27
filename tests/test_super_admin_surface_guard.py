@@ -177,6 +177,7 @@ ADMIN_CHECKS_WITHOUT_PRIVATE_CONTENT: dict[str, str] = {
     "app/api/artifact_watches.py:list_watches": "who watches an artifact the caller can already read",
     "app/api/artifacts.py:rerun_code_review": "re-runs a review on an artifact the caller manages",
     "app/api/artifacts_admin.py:transfer_ownership": "re-check under the lock; the route needs a super admin",
+    "app/api/artifacts_admin.py:precheck": "the same re-check under the lock, moved into the shared transfer helper",
     "app/api/collections.py:_maybe_auto_share_admin_upload": "the admin's own upload",
     "app/api/collections.py:update_collection": "rename or describe, no content returned",
     "app/api/collections.py:delete_collection": "delete, no content returned",

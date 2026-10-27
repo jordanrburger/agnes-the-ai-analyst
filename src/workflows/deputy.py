@@ -11,8 +11,8 @@ def record_deputy_operation(
     run_id: str | None = None,
     detail: dict[str, Any] | None = None,
 ) -> str:
-    from app.notifications import publish_notification
     from src.repositories import workflow_authority_repo, workflows_repo
+    from src.workflows.notify import deliver
 
     authority = workflow_authority_repo()
     event_id = authority.record_deputy_event(
@@ -24,18 +24,17 @@ def record_deputy_operation(
     )
     workflow = workflows_repo().get(artifact_id)
     owner = workflow["owner_user_id"] if workflow else None
-    if owner:
-        publish_notification(
-            owner,
-            {
-                "kind": "workflow_deputy_action",
-                "title": "A deputy acted on your workflow",
-                "body": f"{action}",
-                "event_key": f"workflow-deputy:{event_id}",
-                "url": f"/artifacts/{artifact_id}",
-                "target_type": "artifact",
-                "target_id": artifact_id,
-            },
-        )
+    if owner and deliver(
+        owner,
+        {
+            "kind": "workflow_deputy_action",
+            "title": "A deputy acted on your workflow",
+            "body": f"{action}",
+            "event_key": f"workflow-deputy:{event_id}",
+            "url": f"/artifacts/{artifact_id}",
+            "target_type": "artifact",
+            "target_id": artifact_id,
+        },
+    ):
         authority.mark_owner_notified(event_id)
     return event_id

@@ -20,7 +20,15 @@ from src.workflows.errors import (
 )
 from src.workflows.fence import Fence, assert_fence
 from src.workflows.grants import SeedGrant
-from src.workflows.locks import lock_root, lock_workflow, require_root_of_run, root_of_run
+from src.workflows.locks import (
+    chain_gates,
+    chain_problem,
+    lock_root,
+    lock_workflow,
+    require_root_of_run,
+    root_of_run,
+    run_chain_ids,
+)
 
 _TERMINAL = ("rejected", "failed", "cancelled", "succeeded")
 
@@ -186,6 +194,11 @@ class WorkflowRunsPgRepository:
                     raise ActivationInactive("no such parent run")
                 lock_root(conn, parent_root)
                 assert_fence(conn, fence)
+                ancestors = chain_problem(chain_gates(conn, run_chain_ids(conn, parent_run_id)))
+                if ancestors == "paused":
+                    raise WorkflowPaused("the parent workflow or one of its parents is paused")
+                if ancestors == "authority":
+                    raise ActivationInactive("the parent run's authority epoch is no longer current")
                 parent = (
                     conn.execute(
                         sa.text(

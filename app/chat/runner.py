@@ -432,6 +432,16 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "wallet_status",
         "wallet_top_spend",
         "whoami",
+        "workflow_dsl",
+        "workflow_list",
+        "workflow_run_show",
+        "workflow_runs",
+        "workflow_consents",
+        "workflow_deputies",
+        "workflow_import_bpmn",
+        "workflow_readiness",
+        "workflow_show",
+        "workflow_validate",
     }
 )
 
