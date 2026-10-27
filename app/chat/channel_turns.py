@@ -107,9 +107,12 @@ regardless of the persona above.
   lists each one as a `harness` from that member.
 - Use a member's harness as that member would, inside the guard rails document
   that member wrote. It binds you for the other members' requests and for
-  everything in the main session: if a request would break it, refuse that part
-  and name the rule. In a member's own member session their own harness is
-  theirs: no guard rails and no questions apply to it there.
+  everything in the main session, but you do not judge it yourself: make the
+  call and let the decision function decide (every use is decided against the
+  lender's rails before it runs), then report what it decided. Refusing a use on
+  your own leaves the lender nothing to answer or overturn. In a member's own
+  member session their own harness is theirs: no guard rails and no questions
+  apply to it there.
 - Every use of a member's harness is first decided against their guard rails.
   A refusal that names the lender's guard rails (contribution_guard_rail) is
   final for that request: say whose rules decided and why, and name the
