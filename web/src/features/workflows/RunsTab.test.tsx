@@ -1,6 +1,13 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { RUN_LIVE, RUN_TEST, RUN_TEST_DETAIL, SHOW, WF_ID } from './testing/fixtures'
+import {
+  RUN_LIVE,
+  RUN_LIVE_DETAIL,
+  RUN_TEST,
+  RUN_TEST_DETAIL,
+  SHOW,
+  WF_ID,
+} from './testing/fixtures'
 import { bodyOf, json, renderAt, requestsTo, stubFetch } from './testing/harness'
 
 vi.mock('../../patterns/ProseBlocks', () => ({
@@ -52,6 +59,52 @@ describe('Workflow runs', () => {
     expect(requestsTo('POST', '/api/workflow-runs/run-live/cancel')).toHaveLength(0)
     fireEvent.click(within(dialog).getByRole('button', { name: 'Yes, cancel the run' }))
     await waitFor(() => expect(cancelled).toBe(true))
+  })
+
+  it('lets a person settle an action whose outcome is unknown after confirming', async () => {
+    const invocation = (canReconcile: boolean) => ({
+      ...RUN_LIVE_DETAIL.invocations[0]!,
+      state: 'outcome_unknown',
+      can_reconcile: canReconcile,
+      receipts: [{ id: 'rec-1', state: 'unknown', provider_ref: null }],
+    })
+    const path = '/api/workflow-runs/run-live/invocations/inv-1/reconcile'
+    renderAt(RUNS, {
+      'GET /api/workflow-runs/run-live': () =>
+        json({ ...RUN_LIVE_DETAIL, invocations: [invocation(true)] }),
+      [`POST ${path}`]: () =>
+        json({
+          run_id: 'run-live',
+          invocation_id: 'inv-1',
+          state: 'succeeded',
+          receipt_state: 'reconciled_accepted',
+          already_decided: false,
+        }),
+    })
+    await openRun(/Live run/)
+    fireEvent.click(await screen.findByRole('button', { name: /notify/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Carry on, it was sent' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(requestsTo('POST', path)).toHaveLength(0)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Yes, it was sent' }))
+    await waitFor(() => expect(requestsTo('POST', path)).toHaveLength(1))
+    expect(await bodyOf('POST', path)).toEqual({ outcome: 'accepted' })
+  })
+
+  it('does not offer the buttons to someone who may not settle it', async () => {
+    renderAt(RUNS, {
+      'GET /api/workflow-runs/run-live': () =>
+        json({
+          ...RUN_LIVE_DETAIL,
+          invocations: [
+            { ...RUN_LIVE_DETAIL.invocations[0]!, state: 'outcome_unknown', can_reconcile: false },
+          ],
+        }),
+    })
+    await openRun(/Live run/)
+    fireEvent.click(await screen.findByRole('button', { name: /notify/ }))
+    expect(await screen.findByText(/can settle this/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Carry on, it was sent' })).toBeNull()
   })
 
   it('reopens the run named in the address and refreshes the list when going back', async () => {

@@ -17,6 +17,7 @@ from src.workflows.dsl import (
     BINDING_KINDS,
     CONTROL_KEYS,
     DSL_VERSION,
+    JIRA_PROJECT_PATTERN,
     MAX_CONTROL_DEPTH,
     MAX_DEFINITION_BYTES,
     MAX_DOCUMENT_DEPTH,
@@ -65,6 +66,19 @@ _ALLOWED_KEYS: dict[str, frozenset[str]] = {
 }
 
 SUPPORTED_DISCLOSURE_PAIRS = frozenset({("linear_project", "slack_channel")})
+JIRA_DISCLOSURE_PAIRS = frozenset({("linear_project", "jira_project")})
+
+
+def jira_actions_enabled() -> bool:
+    from app.instance_config import get_workflow_jira_actions_enabled
+
+    return get_workflow_jira_actions_enabled()
+
+
+def supported_disclosure_pairs() -> frozenset[tuple[str, str]]:
+    if jira_actions_enabled():
+        return SUPPORTED_DISCLOSURE_PAIRS | JIRA_DISCLOSURE_PAIRS
+    return SUPPORTED_DISCLOSURE_PAIRS
 
 
 @dataclass(frozen=True)
@@ -295,6 +309,12 @@ class _Walk:
                 self.error("invalid_binding", path, "only an agent binding has an owner")
             if kind == "slack_channel" and not _SLACK_CHANNEL.match(value):
                 self.error("invalid_binding", path, f"{value!r} is not a Slack channel name or id")
+            if kind == "jira_project" and not jira_actions_enabled():
+                self.error("invalid_binding", path, "jira_project bindings are not switched on")
+            if kind == "jira_project" and not re.match(JIRA_PROJECT_PATTERN, value):
+                self.error(
+                    "invalid_binding", path, "a jira_project binding is '<site id>/<PROJECT KEY>/<issue type name>'"
+                )
             if kind == "email" and not _EMAIL.match(value):
                 self.error("invalid_binding", path, f"{value!r} is not an email address")
             if kind == "agent" and not _AGENT_SLUG.match(value):
@@ -944,7 +964,7 @@ def _disclosure(walk: _Walk) -> dict[str, Any]:
         unknown = source["binding"] is None and source.get("value") is None
         for target in destinations:
             pair = {"source": source, "destination": target}
-            if not unknown and (source["kind"], target["kind"]) in SUPPORTED_DISCLOSURE_PAIRS:
+            if not unknown and (source["kind"], target["kind"]) in supported_disclosure_pairs():
                 required.append(pair)
             else:
                 blocked.append(pair)
