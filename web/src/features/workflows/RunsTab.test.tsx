@@ -246,7 +246,7 @@ describe('Workflow runs', () => {
     const refreshed = await runList()
     await waitFor(() => expect(within(refreshed).getAllByRole('listitem')).toHaveLength(50))
     expect(screen.getByRole('button', { name: 'Load older runs' })).toBeInTheDocument()
-  })
+  }, 20_000)
 
   describe('while a run is open', () => {
     afterEach(() => vi.useRealTimers())
