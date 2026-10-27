@@ -40,7 +40,7 @@ from src.corporate_memory.check_scoring import (
     Verdict,
     score_evaluation,
 )
-from src.llm_pricing import cost_usd
+from src.llm_pricing import aggregate_cost_usd, call_cost_usd
 from src.tool_call_capture import ToolCall
 
 TIER_PROPOSAL = "proposal"
@@ -636,7 +636,7 @@ def settings_from(lock: Lock) -> Settings:
 
 def answer_estimate(settings: Settings) -> float:
     e = settings.estimate
-    return cost_usd(
+    return aggregate_cost_usd(
         model=settings.answer_model,
         input_tokens=e["answer_input_tokens"],
         cache_read_tokens=e["answer_cache_read_tokens"],
@@ -646,7 +646,7 @@ def answer_estimate(settings: Settings) -> float:
 
 def improve_estimate(settings: Settings) -> float:
     e = settings.estimate
-    return cost_usd(
+    return aggregate_cost_usd(
         model=settings.answer_model,
         input_tokens=e["improve_input_tokens"],
         output_tokens=e["improve_output_tokens"],
@@ -655,7 +655,7 @@ def improve_estimate(settings: Settings) -> float:
 
 def judge_estimate(settings: Settings, model: str | None = None) -> float:
     e = settings.estimate
-    return cost_usd(
+    return call_cost_usd(
         model=model or settings.judge_model,
         input_tokens=e["judge_input_tokens"],
         output_tokens=e["judge_output_tokens"],

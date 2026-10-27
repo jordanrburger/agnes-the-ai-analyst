@@ -6,7 +6,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import uuid4
 
-from src.llm_pricing import cost_usd
+from src.llm_pricing import call_cost_usd
 from src.personal_agent.settings import setting
 
 log = logging.getLogger(__name__)
@@ -29,8 +29,8 @@ def current_period(now: datetime | None = None) -> str:
 
 
 def upper_bound_usd(model: str, max_input: int, max_output: int) -> Decimal:
-    as_input = cost_usd(model=model, input_tokens=max_input, output_tokens=max_output, external_rates=True)
-    as_cache_write = cost_usd(
+    as_input = call_cost_usd(model=model, input_tokens=max_input, output_tokens=max_output, external_rates=True)
+    as_cache_write = call_cost_usd(
         model=model, cache_creation_tokens=max_input, output_tokens=max_output, external_rates=True
     )
     return _money(max(as_input, as_cache_write))
@@ -67,7 +67,7 @@ def reserve(user_id: str, batch_id: str | None, model: str, max_input: int, max_
 
 def actual_usd(model: str, usage: dict[str, Any]) -> Decimal:
     return _money(
-        cost_usd(
+        call_cost_usd(
             model=model,
             input_tokens=int(usage.get("input_tokens") or 0),
             output_tokens=int(usage.get("output_tokens") or 0),

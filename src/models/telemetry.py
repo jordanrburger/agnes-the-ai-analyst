@@ -202,6 +202,7 @@ class UsageTurn(Base):
     occurred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     processor_version: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
     agent: Mapped[str | None] = mapped_column(String, nullable=True)
+    long_prompt: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), nullable=False)
     extracted_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -227,6 +228,10 @@ class UsageTurnDay(Base):
     output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
     cache_read_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
     cache_creation_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    long_prompt_input_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    long_prompt_output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    long_prompt_cache_read_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    long_prompt_cache_creation_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
 
     __table_args__ = (
         UniqueConstraint(
