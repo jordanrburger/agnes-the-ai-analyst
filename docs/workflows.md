@@ -2,8 +2,8 @@
 
 A workflow is a process written down as data: a goal, a trigger, bindings (the
 agents, people, channels and projects it uses) and steps. Agnes checks it before
-it can run, stores it as an [Artifact](artifacts.md) and, in later releases,
-runs it with the rights of one named person. Agents decide freely inside a step;
+it can run, stores it as an [Artifact](artifacts.md) and, in later
+releases, runs it with the rights of one named person. Agents decide freely inside a step;
 the shape of the process, the goal and everything the workflow may do outside
 are written in the definition.
 
@@ -16,8 +16,9 @@ Needs Artifacts and the Postgres app-state backend. The decision record is
 The foundation: the language and its validator, the workflow Artifact kind, the
 action contracts and the data model that later releases fill in. A person or an
 agent can write, check, save, list and read workflows through REST, `agnes
-workflow` and the `workflow_*` MCP tools. Nothing can be activated or run yet;
-saving a version never makes it run.
+workflow` and the `workflow_*` MCP tools. The owner can check readiness and activate
+a version (see Authority below); nothing runs yet, and saving a version never
+makes it run or activates it.
 
 | Surface | What it does |
 |---|---|

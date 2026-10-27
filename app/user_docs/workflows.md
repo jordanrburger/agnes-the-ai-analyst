@@ -17,9 +17,9 @@ A workflow is a kind of [Artifact](/artifacts). It has versions, sharing and
 comments like any other. Agents decide freely inside a step; the shape of the
 process and everything it may do outside {{ brand }} are written in it.
 
-This release lets you write, check, save and read workflows. Saving a version
-does not run anything: turning a version on and running it come in later
-releases.
+This release lets you write, check, save and read workflows, and lets the owner
+check readiness and activate a version. Saving a version does not run or
+activate anything, and running comes in a later release.
 
 ## Write one
 

@@ -136,7 +136,9 @@ Before a version can be activated, the readiness check must be green: the agents
 exist and are active, the connections (Linear, Slack) belong to the owner and
 answer, and the actions it uses still match their reviewed contracts
 (`workflow_show` reports a version whose contract changed as drift). When the
-user is the owner, offer to run `workflow_readiness` on the saved draft, read
+user is the owner, offer to run `workflow_readiness` on the saved draft, always
+passing the `version` (the `version_number` you saved; without it the check runs
+against the active version, not your draft), read
 each red or unknown check aloud and help fix it; it costs no model tokens and
 changes nothing. Otherwise tell the user what they will need in place (the named
 agent, access to the project, a Slack connection) from the bindings you wrote.
