@@ -11,7 +11,8 @@
 - **One waiting number for Review.** With the same switch on, the Review tab,
   the admin Overview, the Memory review Inbox item and the Improvement badge
   count memory proposals and semantic-layer edits the same way; the badge's
-  label names each part. Improvement and metric-owner Inbox items are titled
+  label names each part; the separate Semantic findings row and Inbox items
+  close, since Memory review counts those edits. Improvement and metric-owner Inbox items are titled
   by name with the count on the second line, and the Memory review item opens
   a short list of what waits instead of the whole Review page.
 
