@@ -23951,7 +23951,7 @@ export interface paths {
          * Preview Memory Reach
          * @description Who an item with this scope and these domains would reach, as `shared_with` says it on proposals and items.
          *
-         *     Admins, or a domain curator. Used by the Approve dialog before a decision while memory decision effects are on;
+         *     Admins, or a curator of every domain asked about (`403 not_a_curator` otherwise). Used by the Approve dialog before a decision while memory decision effects are on;
          *     `404` while they are off. `reaches_almost_no_one` is true when the scope names a group that cannot read the
          *     domains.
          */
