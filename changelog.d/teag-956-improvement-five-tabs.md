@@ -7,5 +7,5 @@
   Health & impact page, with an "Is it running" and an "Is it helping"
   section under one 7, 14 or 30 day window (14 by default). Old Conflicts and
   Impact links redirect there. Off by default; off keeps the seven tabs.
-  `GET /api/memory/proposals` now names the items a conflict involves
-  (`conflict_items`).
+  With the switch on, `GET /api/memory/proposals` also names the items a
+  conflict involves (`conflict_items`; empty while it is off).
