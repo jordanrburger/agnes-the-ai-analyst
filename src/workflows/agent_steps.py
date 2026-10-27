@@ -295,7 +295,13 @@ class AgentStepExecutor:
         schema = ctx.body.get("output_schema")
         if not isinstance(schema, dict):
             return StepBlocked("an agent step needs an output_schema to run")
-        response_format = {"type": "json_schema", "schema": schema}
+        from src.workflows.shorthand import ShorthandError, compile_shorthand
+
+        try:
+            json_schema = compile_shorthand(schema)
+        except ShorthandError as exc:
+            return StepBlocked(f"the step's output_schema is not valid: {exc}")
+        response_format = {"type": "json_schema", "schema": json_schema}
         claim = StepClaim(
             agent_id=str(agent["id"]),
             run_id=ctx.run_id,

@@ -320,7 +320,7 @@ def _ctx(budget=None, **over) -> StepContext:
             "agent": "reviewer",
             "task": "judge",
             "tools": ["linear.read_issues"],
-            "output_schema": {"type": "object", "properties": {"problem": {"type": "boolean"}}},
+            "output_schema": {"problem": "bool"},
         },
         "resolved": {"task": "judge", "input": {"issues": []}, "limits": {"max_turns": 5, "sandbox_template": None}},
         "bindings": {},
@@ -1031,3 +1031,26 @@ def test_editing_the_instruction_artifact_blocks_the_launch_until_reactivation(w
     ctx.execution_snapshot["agents"]["assess"]["agent_digest"] = rights.agent_digest(world.agent)
     outcome = world.executor().run(ctx)
     assert isinstance(outcome, StepWaiting)
+
+
+@pytest.mark.parametrize(
+    ("shorthand", "good", "bad"),
+    [
+        ({"ok": "bool", "summary": "string"}, {"ok": True, "summary": "x"}, {"ok": "yes", "summary": "x"}),
+        ({"n": "number"}, {"n": 1.5}, {"n": "1.5"}),
+        ({"tags": ["string"]}, {"tags": ["a", "b"]}, {"tags": "a"}),
+        ({"level": ["low", "high"]}, {"level": "low"}, {"level": "mid"}),
+        ({"item": {"id": "int", "note?": "string"}}, {"item": {"id": 3}}, {"item": {"note": "x"}}),
+    ],
+)
+def test_the_response_format_is_real_json_schema_compiled_from_the_shorthand(world, shorthand, good, bad):
+    from jsonschema import Draft202012Validator
+
+    ctx = _ctx(body={**_ctx().body, "output_schema": shorthand})
+    prepared = world.executor().prepare(ctx)
+    assert isinstance(prepared, agent_steps.Prepared)
+    schema = prepared.response_format["schema"]
+    Draft202012Validator.check_schema(schema)
+    validator = Draft202012Validator(schema)
+    assert validator.is_valid(good)
+    assert not validator.is_valid(bad)
