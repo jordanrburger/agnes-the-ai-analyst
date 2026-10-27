@@ -350,7 +350,9 @@ class WorkflowApprovalsPgRepository:
             )
         return int(result.rowcount or 0)
 
-    def pending_for_user(self, user_id: str, now: datetime, limit: int = 100) -> list[dict[str, Any]]:
+    def pending_for_user(
+        self, user_id: str, now: datetime, limit: int = 100, artifact_id: str | None = None
+    ) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
@@ -359,8 +361,11 @@ class WorkflowApprovalsPgRepository:
                     "AND a.policy = 'person' AND a.expires_at > :now AND (a.assignee_user_id = :user OR "
                     "(a.owner_routed AND (w.owner_user_id = :user OR EXISTS (SELECT 1 FROM workflow_deputies d "
                     "WHERE d.artifact_id = w.artifact_id AND d.deputy_user_id = :user "
-                    "AND d.ends_at > :now)))) ORDER BY a.created_at LIMIT :limit"
+                    "AND d.ends_at > :now)))) AND (CAST(:artifact AS VARCHAR) IS NULL OR EXISTS (SELECT 1 FROM "
+                    "workflow_invocations i JOIN workflow_runs ir ON ir.id = i.run_id WHERE i.id = a.invocation_id "
+                    "AND ir.artifact_id = :artifact)) "
+                    "ORDER BY a.created_at LIMIT :limit"
                 ),
-                {"user": user_id, "now": now, "limit": limit},
+                {"user": user_id, "now": now, "limit": limit, "artifact": artifact_id},
             ).mappings()
             return [dict(r) for r in rows]

@@ -17,9 +17,9 @@ A workflow is a kind of [Artifact](/artifacts). It has versions, sharing and
 comments like any other. Agents decide freely inside a step; the shape of the
 process and everything it may do outside {{ brand }} are written in it.
 
-This release lets you write, check, save and read workflows, and lets the owner
-check readiness and activate a version. Saving a version does not run or
-activate anything, and running comes in a later release.
+You write, check, save and read workflows, and the owner checks readiness,
+activates a version and runs it. Saving a version does not run or activate
+anything.
 
 ## Write one
 
@@ -68,6 +68,37 @@ The rules that matter most:
 - Loops need a limit, and a workflow may contain at most three levels of other
   workflows, never itself.
 
+## Agent steps
+
+An agent step hands one piece of work to a named agent and takes back an answer
+in the shape the step declares (`output_schema`, for example
+`{ok: bool, summary: string}`). The answer is checked against that shape before
+the next step starts; a wrong answer counts as a failed attempt and the step's
+`retry` setting decides whether it is tried again. A tool the step is not
+allowed to use also counts as a failed attempt even when the agent still returns
+a valid answer; the run names the tool. A tool error the agent recovers from
+does not.
+
+What an agent step may and may not do:
+
+- It can only read, and only through the tools the step lists. Each tool is a
+  read-only tool on a connection that was pinned when the workflow was activated
+  and that uses your own sign-in. A tool that can write is never available.
+- Where a tool looks (a Linear project, for example) is fixed by the step's
+  input, not chosen by the agent. If the agent has its own limits on a tool,
+  those still apply.
+- It has no shell, files, web, delegation or wallet tools, and cannot reach other
+  data than the listed tools.
+- It costs at most the step's budget. {{ brand }} sets that amount aside
+  before the agent starts and settles it when the agent has finished; if a run is
+  cancelled while the agent works, the settling follows once the agent has
+  stopped. In rare cases one answer already under way when the budget is reached
+  can finish and be charged at its real cost.
+- Its instructions are fixed at activation. If you edit the agent or the
+  artifact its instructions come from, the step is blocked with a notice to
+  activate the workflow again. Pausing or handing over the workflow, or
+  cancelling the run, stops the agent at its next call.
+
 ## Check, save, read
 
 From the command line:
@@ -93,7 +124,7 @@ The same actions are in the `workflow_*` tools of the MCP server and in the
 
 `agnes workflow run WORKFLOW` starts a run of the active version with the owner's rights; only the owner can. `agnes workflow test-run WORKFLOW` runs it in test mode: reads happen for real, every write is replaced by a labelled simulated receipt. To rework one step, `agnes workflow test-run WORKFLOW --from-step STEP --seed-run RUN` starts at that step and takes the earlier steps' saved results from RUN (the same version).
 
-`agnes workflow runs WORKFLOW` lists runs, `agnes workflow run-show RUN` shows every step, attempt and receipt and which paths ran, and `agnes workflow cancel RUN` stops a run and everything nested in it. A restart of Agnes in the middle of a run loses and repeats nothing. If the outcome of a send is unknown, the run stops and says so; it never sends again by itself.
+`agnes workflow runs WORKFLOW` lists runs, `agnes workflow run-show RUN` shows every step, attempt and receipt and which paths ran, and `agnes workflow cancel RUN` stops a run and everything nested in it. A restart of Agnes in the middle of a run loses and repeats nothing. If the outcome of a send is unknown, the run stops and says so; it never sends again by itself. You settle it yourself: check the outside service (for example the Slack channel), then tell {{ brand }} whether it was sent. `agnes workflow reconcile RUN ACTION --sent` (or `--not-sent`, with an optional `--note`) records your answer, and the run carries on as if the send had succeeded or failed. The workflow's owner, an active deputy, or the person whose connection made the send can settle it, in the Runs tab of the workflow or with the command; the action's id is in `run-show`. "Not sent" is final for that action: the step fails and the run never sends it again (if it actually went out, a later run may send it again). Answering twice the same way does nothing more; the opposite answer is refused. Someone who may settle an action but cannot open the workflow's runs sees just that action, with nothing else of the run. They find it through the notice in their inbox, which links straight to it, not through the Runs list.
 
 ## When a run fails
 
@@ -126,6 +157,8 @@ agnes workflow activate <workflow> --acknowledge <pair-id>
 
 `readiness` checks, without calling a model, that the agents, people, connections, consents and permissions the workflow depends on exist and may be used, and that its dollar cap is set. Anything that is not green blocks activation; a connection that did not answer in time shows as unknown. Where information from one place would be visible in a wider one (a Linear project posted to a Slack channel) the check lists the pair with an id; you acknowledge it when you activate, and the acknowledgement is tied to those exact places.
 
+A workflow reaches a connection such as Linear or Slack through a binding named after it, for example `linear: {connection: "your-linear-connection"}`. The value is the connection's id or its name. {{ brand }} tries the id first, then the exact name, and a name that differs only in capital letters works when exactly one connection matches. The readiness check and the running workflow pick the connection the same way.
+
 Only the owner activates, using their own session or token. Nothing runs without it, and every new version is activated again.
 
 ## Consents
@@ -146,6 +179,8 @@ Pausing, deactivating and withdrawing a consent keep working even when Workflows
 
 - **Diagram**: the steps drawn in lanes for people, agents, checks and actions, and a plain sentence for each step.
 - **Readiness**: the readiness check with the reason for every item. **Check connections** asks each connection whether it still answers.
+- **Runs**: every run of the workflow, labelled live or test, with its result and when it started. Open a run to see each step with its attempts, receipts and output, and, for a test run, which steps ran and which did not. A receipt from a test run says it is simulated: nothing was sent. An Editor or the person who started a run can cancel it while it is open. An action marked "Not sure it was sent" has buttons for the people allowed to settle it: "Carry on, it was sent" and "Mark as not sent". The owner can start a test run, and from a finished run can start another one from any step, which reuses the earlier steps' saved results.
+- **Approvals**: the actions of this workflow that wait for your answer, each with where it goes and exactly what is sent. Approve or reject after a confirmation; approving covers only what is shown. If the content cannot be checked, you can only reject.
 - **Definition**: the saved text of a version, the list of versions, and a comparison of two versions line by line.
 - **Settings**: the owner activates, deactivates, pauses and resumes the workflow; a person the workflow asks lends their own connection here and can withdraw it; the owner names deputies, always with an end date, and can hand the workflow over.
 

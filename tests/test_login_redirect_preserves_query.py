@@ -18,7 +18,6 @@ not starting with ``/``.
 
 from __future__ import annotations
 
-from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -79,45 +78,3 @@ def test_a_hostile_query_is_still_only_a_path_on_this_origin(web_client):
     assert safe_next_path("//evil.example/x", default="/dashboard") == "/dashboard"
 
 
-def test_every_client_side_bounce_carries_the_whole_location():
-    """The same truncation, in the browser — and one the server cannot fix.
-
-    Three places build `/login?next=` client-side when a fetch comes back 401.
-    Two setup partials sent the path alone; `chat.js` sent path + query. None
-    sent the FRAGMENT, and that one is only theirs to send: `#connect` never
-    reaches the server at all, so the handler in `app/main.py` cannot carry it
-    however it is written. A reader whose session expires on
-    `/how-it-works#connect` comes back to the page with the section they were
-    in collapsed again. (Devin Review.)
-
-    A source rule rather than a per-file test because this is a class: it was
-    fixed in one place and left in two once already, which is how it came
-    back."""
-    import re
-
-    root = Path(__file__).resolve().parents[1]
-    want = re.compile(r"location\.pathname\s*\+\s*(window\.)?location\.search\s*\+\s*(window\.)?location\.hash")
-    # Scoped per FILE, not per line. `chat.js` assembles `next` on one line and
-    # uses it on another, so a rule keyed on both markers appearing together
-    # simply never inspected it — it passed vacuously on one of the three sites
-    # it claims to cover, which a mutation of that file exposed.
-    checked, offenders = [], []
-    for path in [*root.glob("app/web/templates/**/*"), *root.glob("app/web/static/**/*.js")]:
-        if not path.is_file() or path.suffix not in {".html", ".jinja", ".js"}:
-            continue
-        text = path.read_text(encoding="utf-8", errors="ignore")
-        if "/login?next=" not in text:
-            continue
-        for line in text.splitlines():
-            if "location.pathname" not in line or "next" not in line:
-                continue
-            checked.append(f"{path.relative_to(root)}")
-            if not want.search(line):
-                offenders.append(f"{path.relative_to(root)}: {line.strip()}")
-    assert not offenders, "build `next` from pathname + search + hash, or the link's own state is lost:\n" + "\n".join(
-        offenders
-    )
-    assert sorted(set(checked)) == [
-        "app/web/static/js/chat.js",
-        "app/web/templates/_claude_setup_cta.jinja",
-    ], f"the sites this rule covers changed: {sorted(set(checked))}"

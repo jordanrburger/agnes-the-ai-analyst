@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -9,8 +9,9 @@ from pydantic import BaseModel, Field
 from app.api.workflows import require_workflows_enabled
 from app.artifacts import access as pub_access
 from app.artifacts.access import human_id, require_artifact_level
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_user, require_person_credential
 from src.audit_helpers import log_safe
+from src.workflows import reconcile as reconcile_rules
 from src.workflows.engine import runs as engine_runs
 from src.workflows.engine.runs import RunRefused
 
@@ -69,6 +70,25 @@ class RunDetailOut(BaseModel):
     steps: list[dict[str, Any]]
     invocations: list[dict[str, Any]]
     paths: dict[str, Any]
+    reduced: bool = Field(
+        default=False,
+        description="True when you may only settle actions of unknown outcome: nothing else of the run is shown.",
+    )
+
+
+class ReconcileBody(BaseModel):
+    outcome: Literal["accepted", "not_sent"] = Field(
+        description="accepted: the outside service did take it. not_sent: nothing was sent."
+    )
+    note: str | None = Field(default=None, max_length=500, description="What you checked, kept with the receipt.")
+
+
+class ReconcileOut(BaseModel):
+    run_id: str
+    invocation_id: str
+    state: str
+    receipt_state: str
+    already_decided: bool
 
 
 class CancelOut(BaseModel):
@@ -143,10 +163,14 @@ def start_test_run(
 
 
 @router.get("/api/workflows/{artifact_id}/runs", response_model=RunListOut)
-def list_runs(limit: int = Query(default=50, ge=1, le=200), ctx: Any = Depends(_require_manage)) -> dict:
+def list_runs(
+    limit: int = Query(default=50, ge=1, le=200),
+    before: str | None = Query(default=None, max_length=100, description="A run id: only runs older than it."),
+    ctx: Any = Depends(_require_manage),
+) -> dict:
     """The workflow's runs, newest first. An Editor sees them; stays available when workflows are turned off."""
     _user, pub, _level = ctx
-    return {"data": engine_runs.list_runs(artifact_id=pub["id"], limit=limit)}
+    return {"data": engine_runs.list_runs(artifact_id=pub["id"], limit=limit, before=before)}
 
 
 @router.get("/api/workflow-runs/{run_id}", response_model=RunDetailOut)
@@ -172,6 +196,32 @@ def cancel_run(run_id: str, user: Any = Depends(get_current_user)) -> dict:
         params={"already_finished": result["already_finished"]},
     )
     return result
+
+
+@router.post("/api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile", response_model=ReconcileOut)
+def reconcile_invocation(
+    run_id: str, invocation_id: str, body: ReconcileBody, user: Any = Depends(require_person_credential)
+) -> dict:
+    """Say whether an action whose outcome is unknown was sent. The owner, an active deputy or the person whose connection made the send. The run then carries on; sending the same answer again is harmless."""
+    person = human_id(user)
+    try:
+        result = reconcile_rules.reconcile_invocation(
+            user_id=person, run_id=run_id, invocation_id=invocation_id, outcome=body.outcome, note=body.note
+        )
+    except reconcile_rules.ReconcileRefused as exc:
+        raise HTTPException(status_code=exc.status, detail={"error": exc.code, "message": exc.message}) from exc
+    log_safe(
+        user_id=person,
+        action="workflow.invocation.reconcile",
+        resource=invocation_id,
+        params={
+            "run_id": run_id,
+            "root_run_id": result["root_run_id"],
+            "outcome": body.outcome,
+            "already_decided": result["already_decided"],
+        },
+    )
+    return {k: result[k] for k in ReconcileOut.model_fields}
 
 
 __all__ = ["router"]

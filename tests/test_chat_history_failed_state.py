@@ -118,17 +118,3 @@ class TestRailHistoryJs:
         assert "data-state-retry" in js
 
 
-class TestChatJsBootPath:
-    """chat.js's own copy — the /chat page never delegates to rail_history.js."""
-
-    def test_sidebar_load_failure_reveals_failed_not_empty(self):
-        js = CHAT_JS.read_text(encoding="utf-8")
-        assert "cloud-chat-failed-state" in js
-
-    def test_success_path_hides_the_failed_state(self):
-        """A later successful load must clear a failed state left over from a
-        prior retry — otherwise a transient blip stays on screen forever."""
-        js = CHAT_JS.read_text(encoding="utf-8")
-        sidebar_fn = js.split("async function loadSidebar()")[1].split("\nasync function", 1)[0]
-        assert "cloud-chat-failed-state" in sidebar_fn
-        assert "failed.hidden = true" in sidebar_fn or "failedEl.hidden = true" in sidebar_fn

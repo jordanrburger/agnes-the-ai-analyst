@@ -68,6 +68,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/workflows/{artifact_id}/test-runs": ("workflow test-run", "workflow_test_run"),
     "/api/workflow-runs/{run_id}": ("workflow run-show", "workflow_run_show"),
     "/api/workflow-runs/{run_id}/cancel": ("workflow cancel", "workflow_cancel_run"),
+    "/api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile": ("workflow reconcile", "workflow_reconcile"),
     "/api/workflows/{artifact_id}/readiness": ("workflow readiness", "workflow_readiness"),
     "/api/workflows/{artifact_id}/activation": ("workflow activate", "workflow_activate"),
     "/api/workflows/{artifact_id}/pause": ("workflow pause", "workflow_pause"),
@@ -1413,6 +1414,10 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/super-admins": (
         "authority changes stay interactive: who is a super admin is read and changed with "
         "`agnes admin super-admin list|add`, never by an agent tool"
+    ),
+    "/api/me/super-admins": (
+        "who the super admins are is for a person a super admin gate refused, reached with `agnes super-admins`; "
+        "the route refuses agents and chat or MCP credentials, so no agent tool could call it"
     ),
     "/api/admin/super-admins/{user_id}": (
         "authority changes stay interactive: a super admin is removed with `agnes admin super-admin remove`, "
@@ -3779,6 +3784,10 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/items/{item_id}": "same item store as /api/memory/items; CLI only, never MCP",
     "/api/memory/items/{item_id}/retire": "a reviewer retires an item; CLI only, never MCP",
     "/api/memory/items/{item_id}/usage": "a reviewer reads which conversations used an item; CLI only, never MCP",
+    "/api/memory/reach": (
+        "the Approve dialog's reach preview before a decision; REST only, since the CLI and MCP never "
+        "approve with a picked scope and proposals already carry shared_with"
+    ),
     "/api/memory/checks": "agents never run or read memory checks (spec §7)",
     "/api/memory/checks/{check_id}": "agents never run or read memory checks (spec §7)",
     "/api/memory/proposals/{proposal_id}/evaluations": "agents never run or read memory checks (spec §7)",

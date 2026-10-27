@@ -2063,6 +2063,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Pages that explain what Agnes can do and what is new, reached from the Help menu. Off by default.",
         "control": "toggle",
     },
+    "features.keboola_exact_decimals": {
+        "label": "Exact Keboola decimals",
+        "area": "data",
+        "group": "Keboola",
+        "tier": "advanced",
+        "help": "Stores Keboola NUMBER, NUMERIC and DECIMAL columns that declare a precision and scale as exact "
+        "decimals, so long numeric keys keep every digit. Re-extracts each Keboola table once when changed. "
+        "Off by default.",
+    },
     "features.agent_workflows": {
         "label": "Agentic workflows",
         "area": "server",
@@ -2176,6 +2185,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Shows the Discuss in Agnes menu item on a data app's detail page, "
         "opening a chat seeded with that app. Off by default.",
+    },
+    "features.review_status_column": {
+        "label": "Review list worked out for each reviewer",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The Review list shows one Status per proposal, the next step for the person viewing, and lists "
+        "what they can decide now first. Off by default: separate Check and Next step columns, newest first.",
+        "control": "toggle",
     },
     "features.issue_reply_follow_up": {
         "label": "Open a follow-up ticket on a reply to a closed report",
@@ -2841,6 +2859,15 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 28,
     },
+    "features.improvement_five_tabs": {
+        "label": "Show Improvement in five tabs",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Conflicts becomes a view of Review, and Loop health and Impact become one Health & impact "
+        "page. Off by default: the seven tabs.",
+        "control": "toggle",
+    },
     "memory.rules_budget_tokens": {
         "label": "Memory budget per conversation",
         "area": "knowledge",
@@ -3249,8 +3276,19 @@ FIELDS: dict[str, _Field] = {
             "anthropic": ["Anthropic", "Claude models, direct"],
             "vertex": ["Google Cloud (Vertex AI)", "Claude through your Google Cloud account"],
             "openai_compat": ["Other compatible service", "A gateway that speaks the OpenAI format"],
+            "google": ["Google Gemini", "Gemini models with the AI key"],
+            "openai": ["OpenAI", "GPT models with the AI key"],
         },
         "essential": 4,
+    },
+    "features.inprocess_llm_runtime_enabled": {
+        "label": "Run AI calls on any provider",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Runs the server's own AI calls and the personal agent on one runtime inside Agnes, and adds Google "
+        "Gemini and OpenAI as AI companies. Chat is unchanged. Off by default.",
+        "control": "toggle",
     },
     "ai.model": {
         "label": "AI model",
@@ -4374,6 +4412,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Keep one piece of knowledge in one proposal: combine a caveat into the open proposal on the same "
         "task, and let reviewers merge two waiting proposals of one domain.",
+        "control": "toggle",
+    },
+    "features.memory_decision_effects": {
+        "label": "Show what memory decisions do",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The approve dialog shows who an item will reach and what it retires, edited text is approved "
+        "as Approve without checks, and retired items say who retired them and why. Off by default.",
         "control": "toggle",
     },
     "corporate_memory_v2.check_daily_budget_usd": {

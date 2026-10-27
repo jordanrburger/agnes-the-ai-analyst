@@ -1102,6 +1102,9 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   Session analysis need Transcript access, like every other way of reading
   other people's conversations.
 - [Adoption](/admin/adoption): who is using {{ brand }}, and how often.
+  Its windows are calendar days in UTC: Today, the last 7 and the last 30.
+  Tokens and cost are the ones each person sees on their own Activity page;
+  sessions, hours and prompts count sessions that started in the window.
   The Connector activity tile, column and trend count tool calls people make
   through Claude connectors, from a public address or a Claude web or desktop
   client. People who only use a connector appear in the user table with no
@@ -1150,7 +1153,12 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   before each one's outcome was recorded, which together add up to the number
   found. It also lists the open memory proposals whose conversation evidence no stored
   signal backs any more; review them before you set the memory approval policy
-  to `auto` (`agnes admin memory pipeline`). Memory domains are shared with groups on
+  to `auto` (`agnes admin memory pipeline`). With the `improvement_five_tabs`
+  switch on, Improvement has five tabs instead: conflicts are a view of Review
+  (Filter → Action → Resolve conflict, which adds an Items involved column;
+  settled ones are under Applied and Rejected), and Loop health and Impact are
+  one [Health & impact](/admin/improvement/health) tab with an "Is it running"
+  and an "Is it helping" section under one 7, 14 or 30 day window. Memory domains are shared with groups on
   [Access](/admin/access) and created, renamed, deleted and restored with
   `agnes admin memory-domain`. See
   [Knowledge and memory](/documentation/corporate-memory).
@@ -1260,6 +1268,10 @@ the member conversations.
 - **Finish the chain before inviting people.** A person who signs in to an
   empty Library rarely comes back. Check the setup checklist on the
   [admin overview](/admin) first.
+- **Settle the address before people share links.** If the instance should
+  answer on your organization's own domain, move it there before anyone
+  shares an artifact or data app link; see [Admin guide: serving your
+  instance on your own domain](/documentation/admin-custom-domain).
 - **Start small.** Register the tables for one team's real questions, ship
   one well-described package, and grow from what people ask for.
 - **Prefer remote or server-only for very large or sensitive tables.** Only

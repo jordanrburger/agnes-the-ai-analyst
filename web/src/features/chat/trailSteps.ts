@@ -140,7 +140,7 @@ export const filtersInSql = (sql: string) => {
   return text.length > MAX_FILTER_CHARS ? `${text.slice(0, MAX_FILTER_CHARS - 1).trimEnd()}…` : text
 }
 
-const parsedResult = (result: JsonValue | undefined): JsonRecord | null => {
+export const parsedResult = (result: JsonValue | undefined): JsonRecord | null => {
   if (result === undefined) return null
   const value = unwrapped(result)
   return isRecord(value) ? value : null

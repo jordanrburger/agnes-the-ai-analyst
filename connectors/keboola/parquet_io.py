@@ -15,7 +15,9 @@ for any feature that forces the SDK path (incremental, where_filters).
 
 from __future__ import annotations
 
+import decimal
 import logging
+import re
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -208,6 +210,9 @@ def _try_pandas_fallback(
             )
             return None
 
+    if is_string_src and pa.types.is_decimal(target):
+        return _cast_strings_to_decimal(col, name, target)
+
     logger.warning(
         "Column %r: cannot cast %s to %s, keeping original. Error: %s",
         name,
@@ -216,6 +221,44 @@ def _try_pandas_fallback(
         cast_err,
     )
     return None
+
+
+_DECIMAL_CONTEXT = decimal.Context(prec=76, rounding=decimal.ROUND_HALF_UP)
+_DIGITS = r"[0-9]+(?:_[0-9]+)*"
+_DECIMAL_TEXT = re.compile(rf"[+-]?(?:{_DIGITS}(?:\.(?:{_DIGITS})?)?|\.{_DIGITS})(?:[eE][+-]?[0-9]+)?")
+_ASCII_WHITESPACE = " \t\n\r\v\f"
+
+
+def _cast_strings_to_decimal(col: pa.ChunkedArray, name: str, target: pa.DataType) -> pa.Array:
+    quantum = decimal.Decimal(1).scaleb(-target.scale)
+    values: list = []
+    invalid: list = []
+    for raw in col.to_pylist():
+        text = None if raw is None else raw.strip(_ASCII_WHITESPACE)
+        if not text:
+            values.append(None)
+            continue
+        try:
+            if _DECIMAL_TEXT.fullmatch(text) is None:
+                raise decimal.InvalidOperation
+            parsed = decimal.Decimal(text)
+            rounded = _DECIMAL_CONTEXT.quantize(parsed, quantum)
+            if len(rounded.as_tuple().digits) > target.precision:
+                raise decimal.InvalidOperation
+        except decimal.DecimalException:
+            invalid.append(raw)
+            values.append(None)
+            continue
+        values.append(rounded)
+    if invalid:
+        logger.warning(
+            "Column %r: %d value(s) not representable as %s → NULL. Examples: %s",
+            name,
+            len(invalid),
+            target,
+            invalid[:3],
+        )
+    return pa.array(values, type=target)
 
 
 # ───────────────────────────── per-column conversion ──────────────────────────

@@ -87,6 +87,7 @@ from app.web.router import (
     _artifacts_enabled,
     _artifacts_nav_enabled,
     _build_context,
+    _chat_pin_to_home_enabled,
     _company_decisions_available,
     _data_apps_nav_enabled,
     _detail_back,
@@ -802,6 +803,21 @@ def _workflow_readable(artifact_id: str, user: dict[str, Any]) -> bool:
     return workflow_authority_repo().is_active_deputy(artifact_id, str(user["id"]), datetime.now(UTC))
 
 
+def _workflow_run_settleable(run_id: str, user: dict[str, Any]) -> bool:
+    from src.workflows.engine import runs as engine_runs
+
+    try:
+        run = engine_runs.run_for(run_id)
+    except engine_runs.RunRefused:
+        return False
+    person = str(user["id"])
+    try:
+        engine_runs.authorize_run(user, run, person)
+        return True
+    except engine_runs.RunRefused:
+        return engine_runs.can_settle_any(user, person, run)
+
+
 def _chat_channel_member(channel_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import RequiresPostgresBackend, chat_channel_repo
 
@@ -1017,6 +1033,7 @@ ENTITIES: dict[str, EntityLookup] = {
     "decision_request": EntityLookup(exists=_decision_request_readable, not_found="request_not_found"),
     "schedule_proposal": EntityLookup(exists=_schedule_proposal_owned, not_found="proposal_not_found"),
     "workflow": EntityLookup(exists=_workflow_readable, not_found="workflow_not_found"),
+    "workflow_run": EntityLookup(exists=_workflow_run_settleable, not_found="workflow_run_not_found"),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found", denied=_data_app_denied),
     "chat_channel": EntityLookup(exists=_chat_channel_member, not_found="channel_not_found"),
     "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),
@@ -1571,6 +1588,8 @@ def build_bootstrap(
         bootstrap["user_memory"] = _chat_user_memory(user)
     if route.guard == "chat":
         bootstrap["chat_media_upload"] = _chat_media_upload()
+        if uid is not None and _chat_pin_to_home_enabled() and not _is_view_as(user):
+            bootstrap["chat_pin_to_home"] = True
         bootstrap["voice"] = _voice_page_state() if _voice_enabled() else {"available": False, "ready": False}
     if get_news_enabled():
         bootstrap["news"] = True
@@ -1582,7 +1601,15 @@ def build_bootstrap(
         bootstrap["memory_review"] = _memory_review_roles(user)
     if route.guard == "password_change" and uid is not None:
         bootstrap["password"] = {"has_password": has_password(str(uid))}
+    if request is not None and _framed(request):
+        bootstrap["framed"] = True
     return bootstrap
+
+
+def _framed(request: Request) -> bool:
+    from app.middleware.frame_embedding import embedded_page
+
+    return embedded_page(request.scope) is not None
 
 
 def _home_features() -> dict[str, bool]:
@@ -1596,6 +1623,7 @@ def _home_features() -> dict[str, bool]:
 
 
 def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
+    from app.switches import switch_value
     from src.corporate_memory.curation import (
         curated_domain_ids,
         curator_tools_on,
@@ -1604,6 +1632,10 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
     )
 
     roles: dict[str, Any] = {"curator": memory_reviewer_visible(user), "metric_owner": bool(metric_owner_scope(user))}
+    if switch_value("improvement_five_tabs"):
+        roles["five_tabs"] = True
+    if switch_value("review_status_column"):
+        roles["review_status"] = True
     if curator_tools_on():
         curated = curated_domain_ids(user)
         roles = {**roles, "curator_tools": True, "curated_domain_ids": sorted(curated or [])}
@@ -1625,6 +1657,12 @@ def _chat_user_memory(user: dict) -> dict[str, Any]:
     from src.source_access.principal import is_view_as
 
     return composer_state(str(user["id"]), user.get("email"), viewing_as=is_view_as(user))
+
+
+def _is_view_as(user: dict) -> bool:
+    from src.source_access.principal import is_view_as
+
+    return is_view_as(user)
 
 
 def _chat_media_upload() -> dict[str, str]:

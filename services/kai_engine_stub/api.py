@@ -349,6 +349,13 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("\n\n400 rows, capped in the preview."),
         {"type": "finish"},
     ],
+    "onenumber": [
+        _text("Counting the sessions.\n\n"),
+        _tool_call("call_n", "Bash", {"command": 'agnes query "SELECT count(*) AS sessions FROM chat_sessions"'}),
+        _tool_output("call_n", {"columns": ["sessions"], "rows": [[42]]}),
+        _text("\n\nThere are 42 sessions."),
+        {"type": "finish"},
+    ],
     "notconnected": [
         _text("Let me look in Linear.\n\n"),
         _tool_call("call_nc", "linear_search_issues", {"query": "hackathon"}),
@@ -826,7 +833,7 @@ SCENARIOS: dict[str, list[dict]] = {
         _tool_output("call_d", _mcp_envelope({"authenticated": True, "health": {"status": "ok"}})),
         _text(
             "\n\nTry `interleaved`, `wall`, `table`, `fail`, `approval`, `askuser`, `error`, `markdown`, "
-            "`tabular`, `nextactions`, `builder`, `propose`, `preview`, `deliverable`, `longanswer`, `manysteps`, "
+            "`tabular`, `onenumber`, `nextactions`, `builder`, `propose`, `preview`, `deliverable`, `longanswer`, `manysteps`, "
             "`remember`, `remember-replace` or `remember-observed`."
         ),
         {"type": "finish"},
@@ -975,13 +982,20 @@ async def chat(request: Request, authorization: str | None = Header(default=None
             }
         )
 
+    stop = asyncio.Event()
+    _stops[chat_id] = stop
+
     async def _stream() -> AsyncIterator[bytes]:
-        await asyncio.sleep(_STEP_DELAY_SECONDS)
+        if await _stopped_within(stop, _STEP_DELAY_SECONDS):
+            yield _record(_INTERRUPTED)
+            return
         yield _record({"type": "start"})
         announced: set[str] = set()
         for event in events:
             if event.get("type") == "stub-pause":
-                await asyncio.sleep(_STEP_DELAY_SECONDS * int(event.get("steps", 1)))
+                if await _stopped_within(stop, _STEP_DELAY_SECONDS * int(event.get("steps", 1))):
+                    yield _record(_INTERRUPTED)
+                    return
                 continue
             if event.get("type") == "tool-input-start":
                 announced.add(event["toolCallId"])
@@ -1005,9 +1019,19 @@ async def chat(request: Request, authorization: str | None = Header(default=None
                 continue
             yield b": ping\n\n"
             yield _record(event)
-            await asyncio.sleep(_STEP_DELAY_SECONDS)
+            if await _stopped_within(stop, _STEP_DELAY_SECONDS):
+                yield _record(_INTERRUPTED)
+                return
 
     return StreamingResponse(_stream(), media_type="text/event-stream")
+
+
+async def _stopped_within(stop: asyncio.Event, seconds: float) -> bool:
+    try:
+        await asyncio.wait_for(stop.wait(), timeout=seconds)
+    except TimeoutError:
+        return False
+    return True
 
 
 # ------------------------------------------------------------- approvals
@@ -1017,6 +1041,8 @@ _pending: dict[str, dict[str, asyncio.Future]] = {}
 #: A decision that arrives BEFORE its request is awaited (fast client, or a
 #: replayed card) must not be lost — park it here and let the wait drain it.
 _decided: dict[str, dict[str, str]] = {}
+_stops: dict[str, asyncio.Event] = {}
+_INTERRUPTED = {"type": "error", "errorText": "The turn was stopped."}
 _APPROVAL_TIMEOUT_SECONDS = float(os.environ.get("KAI_STUB_APPROVAL_TIMEOUT", "300"))
 
 
@@ -1057,6 +1083,9 @@ async def stop(chat_id: str, authorization: str | None = Header(default=None)):
     for future in list(_pending.get(chat_id, {}).values()):
         if not future.done():
             future.set_result("deny")
+    running = _stops.get(chat_id)
+    if running is not None:
+        running.set()
     return {"stopped": True}
 
 

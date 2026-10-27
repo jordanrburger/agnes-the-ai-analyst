@@ -87,6 +87,17 @@ class ProbeResult:
 Prober = Callable[[dict[str, Any], str], Awaitable[ProbeResult]]
 
 
+def probe_failure_reason(exc: BaseException) -> str:
+    from src.mcp_source_health import diagnose, failure_leaf
+
+    diag = diagnose(exc)
+    if diag is not None:
+        status = f", HTTP {diag.http_status}" if diag.http_status else ""
+        return f"{diag.error_class}{status}"
+    leaf = failure_leaf(exc)
+    return type(leaf).__name__ if leaf is not None else "Error"
+
+
 async def default_prober(source: dict[str, Any], user_id: str) -> ProbeResult:
     from src.mcp_source_health import is_auth_failure
 
@@ -99,7 +110,7 @@ async def default_prober(source: dict[str, Any], user_id: str) -> ProbeResult:
     except Exception as exc:  # noqa: BLE001
         if is_auth_failure(exc):
             return ProbeResult("red", "rejected the credentials")
-        return ProbeResult("red", f"could not be reached ({type(exc).__name__})")
+        return ProbeResult("red", f"could not be reached ({probe_failure_reason(exc)})")
     return ProbeResult("ok")
 
 
@@ -290,13 +301,28 @@ def _budget_check(run: _Run, definition: dict[str, Any]) -> None:
         run.ok("budget_cap", f"the run is capped at {cap} USD", path="budget")
 
 
-def _borrowed_connections(definition: dict[str, Any]) -> set[str]:
+def _borrowed_connections(definition: dict[str, Any]) -> set[tuple[str, str]]:
     from src.workflows.consents import required_consents
 
-    return {req.connection for req in required_consents(definition)}
+    out: set[tuple[str, str]] = set()
+    for req in required_consents(definition):
+        source = rights.find_connection(req.connection_ref or req.connection)
+        out.add((req.connection, str(source["id"]) if source is not None else ""))
+    return out
 
 
-def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed: set[str]) -> None:
+def _is_borrowed(name: str, ref: str, borrowed: set[tuple[str, str]]) -> bool:
+    wanted = rights.norm_connection(name)
+    source = rights.find_connection(ref)
+    sid = str(source["id"]) if source is not None else None
+    if any(p == wanted and (s == "" or s == sid) for p, s in borrowed):
+        return True
+    if wanted in rights.PROVIDER_CONNECTIONS:
+        return False
+    return any(p == rights.norm_connection(ref) for p, _s in borrowed)
+
+
+def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed: set[tuple[str, str]]) -> None:
     for name, entry in (definition.get("bindings") or {}).items():
         kind = next((k for k in entry if k != "owner"), None)
         value = str(entry.get(kind)) if kind else ""
@@ -313,7 +339,7 @@ def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed:
                 run.ok("binding_artifact", "the owner can change the artifact", path=path)
             else:
                 run.red("binding_artifact", result.message, path=path)
-        elif kind == "connection" and rights.norm_connection(value) in borrowed:
+        elif kind == "connection" and _is_borrowed(name, value, borrowed):
             run.ok("binding_connection", f"connection {value} is lent by a consenter", path=path)
         elif kind == "connection":
             result = rights.connection_rights(owner, value)
@@ -430,22 +456,20 @@ def _sandbox_checks(run: _Run, definition: dict[str, Any]) -> None:
 
 
 def _connection_checks(run: _Run, definition: dict[str, Any], owner: str) -> dict[tuple[str, str], dict[str, Any]]:
-    from src.workflows.consents import required_consents
-
-    borrowed = {req.connection.lower() for req in required_consents(definition)}
+    borrowed = _borrowed_connections(definition)
     sources: dict[tuple[str, str], dict[str, Any]] = {}
-    for connection in sorted(view.owner_connections(definition)):
-        if rights.norm_connection(connection) in borrowed:
-            run.ok("connection_borrowed", f"connection {connection} is lent by a consenter", subject=connection)
+    for key, ref in sorted(view.owner_connections(definition).items()):
+        if _is_borrowed(key, ref, borrowed):
+            run.ok("connection_borrowed", f"connection {key} is lent by a consenter", subject=key)
             continue
-        result = rights.connection_rights(owner, connection)
+        result = rights.connection_rights(owner, ref)
         if result.ok:
-            run.ok("connection_available", f"connection {connection} is available to the owner", subject=connection)
-            source = rights.find_connection(connection)
+            run.ok("connection_available", f"connection {ref} is available to the owner", subject=key)
+            source = rights.find_connection(ref)
             if source is not None:
-                sources[(owner, connection)] = source
+                sources[(owner, key)] = source
         else:
-            run.red(result.code, result.message, subject=connection)
+            run.red(result.code, result.message, subject=key)
     return sources
 
 
@@ -528,12 +552,12 @@ def _consent_checks(
                     subject=req.person_label,
                 )
                 continue
-        access = rights.connection_rights(req.person_user_id, req.connection)
+        access = rights.connection_rights(req.person_user_id, req.connection_ref or req.connection)
         if not access.ok:
             run.red(access.code, f"{req.person_label}: {access.message}", path=path, subject=req.person_label)
             continue
         run.ok("consent_given", f"{req.person_label} agreed to lend {req.connection}", path=path)
-        source = rights.find_connection(req.connection)
+        source = rights.find_connection(req.connection_ref or req.connection)
         if source is not None:
             sources[(req.person_user_id, req.connection)] = source
         pins.append(
@@ -565,7 +589,7 @@ def _mutation_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
 
     requirements = required_consents(definition)
     for provider, used in view.used_operations_by_provider(definition).items():
-        source = rights.find_connection(provider)
+        source = rights.find_connection(view.connection_ref(definition, provider))
         if source is None:
             continue
         for operation in sorted(used):
@@ -748,7 +772,7 @@ async def _run_probes(
             except TimeoutError:
                 return key, ProbeResult("unknown", f"did not answer within {int(PROBE_TIMEOUT_S)} seconds")
             except Exception as exc:  # noqa: BLE001
-                return key, ProbeResult("red", f"could not be checked ({type(exc).__name__})")
+                return key, ProbeResult("red", f"could not be checked ({probe_failure_reason(exc)})")
 
     tasks = [asyncio.ensure_future(one(key, source)) for key, source in live]
     done, pending = await asyncio.wait(tasks, timeout=PROBE_BUDGET_S)

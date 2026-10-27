@@ -11,7 +11,12 @@ import {
   LIST,
   OWNER_ID,
   READINESS_PROBED,
+  APPROVAL,
   READINESS_RED,
+  RUN_LIVE,
+  RUN_LIVE_DETAIL,
+  RUN_TEST,
+  RUN_TEST_DETAIL,
   SHOW,
   VERSION_1,
   WF_ID,
@@ -55,6 +60,10 @@ function defaults() {
   )
   handlers.set(`GET /api/workflows/${WF_ID}/consents`, () => json({ data: [CONSENT] }))
   handlers.set(`GET /api/workflows/${WF_ID}/deputies`, () => json(DEPUTIES))
+  handlers.set(`GET /api/workflows/${WF_ID}/runs`, () => json({ data: [RUN_LIVE, RUN_TEST] }))
+  handlers.set(`GET /api/workflow-runs/${RUN_LIVE.id}`, () => json(RUN_LIVE_DETAIL))
+  handlers.set(`GET /api/workflow-runs/${RUN_TEST.id}`, () => json(RUN_TEST_DETAIL))
+  handlers.set('GET /api/workflow-approvals', () => json({ data: [APPROVAL] }))
   handlers.set('GET /api/artifacts/people', () =>
     json({ data: [{ user_id: 'u-new', email: 'new@example.com', name: 'Nina New' }] }),
   )
@@ -98,6 +107,7 @@ export function renderAt(
     routes: [
       { path: '/workflows', spa: true },
       { path: '/workflows/{artifact_id}', spa: true },
+      { path: '/workflow-runs/{run_id}/settle', spa: true },
     ],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))

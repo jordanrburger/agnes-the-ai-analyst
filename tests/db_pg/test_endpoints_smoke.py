@@ -574,6 +574,12 @@ class TestMemoryReviewSmoke:
         assert r.status_code == 404, r.text
         assert r.json()["detail"] == {"error": "proposal_merge_disabled"}
 
+    def test_reach_preview_is_off_until_switched_on(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        r = c.get("/api/memory/reach", params={"scope": "all"}, headers=h)
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"] == {"error": "memory_decision_effects_disabled"}
+
     def test_requires_a_curator(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
         r = c.get("/api/memory/proposals", headers=h)
@@ -1076,6 +1082,11 @@ class TestMeSmoke:
         r = seeded_app_both["client"].get("/api/me/effective-access", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200
         assert "items" in r.json()
+
+    def test_me_super_admins(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/me/super-admins", headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200, r.text
+        assert r.json() == {"mode": "off", "super_admins": []}
 
     def test_me_onboarded(self, seeded_app_both):
         r = seeded_app_both["client"].post("/api/me/onboarded", headers=_admin_headers(seeded_app_both))

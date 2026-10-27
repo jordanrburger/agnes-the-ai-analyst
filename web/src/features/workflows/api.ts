@@ -1,14 +1,22 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
+import { APPROVALS_CAP, RUNS_PAGE } from './keys'
 import type {
   WorkflowActivation,
   WorkflowConsent,
   WorkflowDeputies,
   WorkflowDeputy,
   WorkflowHandover,
+  WorkflowApproval,
+  WorkflowApprovalDecision,
   WorkflowListItem,
   WorkflowPause,
+  WorkflowRun,
+  WorkflowRunCancel,
+  WorkflowRunDetail,
   WorkflowReadiness,
+  WorkflowReconcile,
+  WorkflowReconcileOutcome,
   WorkflowShow,
 } from './types'
 
@@ -126,6 +134,64 @@ export function workflowsApi(api: ApiClient) {
         api.POST('/api/workflows/{artifact_id}/handover', {
           params: { path: { artifact_id: id } },
           body: { new_owner_user_id: newOwner },
+        }),
+      ),
+    runs: async (id: string, before?: string): Promise<WorkflowRun[]> =>
+      (
+        await unwrap(
+          api.GET('/api/workflows/{artifact_id}/runs', {
+            params: {
+              path: { artifact_id: id } as never,
+              query: { limit: RUNS_PAGE, ...(before ? { before } : {}) },
+            },
+          }),
+        )
+      ).data,
+    run: (runId: string): Promise<WorkflowRunDetail> =>
+      unwrap(api.GET('/api/workflow-runs/{run_id}', { params: { path: { run_id: runId } } })),
+    cancelRun: (runId: string): Promise<WorkflowRunCancel> =>
+      unwrap(
+        api.POST('/api/workflow-runs/{run_id}/cancel', { params: { path: { run_id: runId } } }),
+      ),
+    reconcileInvocation: (
+      runId: string,
+      invocationId: string,
+      outcome: WorkflowReconcileOutcome,
+    ): Promise<WorkflowReconcile> =>
+      unwrap(
+        api.POST('/api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile', {
+          params: { path: { run_id: runId, invocation_id: invocationId } },
+          body: { outcome },
+        }),
+      ),
+    startTestRun: (
+      id: string,
+      from?: { fromStep: string; seedRunId: string },
+    ): Promise<WorkflowRun> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/test-runs', {
+          params: { path: { artifact_id: id } as never },
+          body: from ? { from_step: from.fromStep, seed_run_id: from.seedRunId } : {},
+        }),
+      ),
+    approvals: async (id: string): Promise<WorkflowApproval[]> =>
+      (
+        await unwrap(
+          api.GET('/api/workflow-approvals', {
+            params: { query: { limit: APPROVALS_CAP, artifact_id: id } },
+          }),
+        )
+      ).data,
+    decideApproval: (
+      approvalId: string,
+      decision: 'approve' | 'reject',
+      payloadHash: string,
+      reason?: string,
+    ): Promise<WorkflowApprovalDecision> =>
+      unwrap(
+        api.POST('/api/workflow-approvals/{approval_id}/decision', {
+          params: { path: { approval_id: approvalId } },
+          body: { decision, payload_hash: payloadHash, ...(reason ? { reason } : {}) },
         }),
       ),
     people: async (term: string): Promise<PersonMatch[]> =>

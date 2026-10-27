@@ -63,6 +63,7 @@ export const SHOW: WorkflowShow = {
   paused: null,
   active_version: 1,
   active_authority_epoch: 1,
+  active_activation_id: 'a-1',
   needs_reactivation: false,
   deputy_view: false,
   versions: [
@@ -223,3 +224,135 @@ export const DEPUTIES: WorkflowDeputies = {
   ],
   events: [],
 }
+
+export const RUN_LIVE = {
+  id: 'run-live',
+  artifact_id: WF_ID,
+  activation_id: 'a-1',
+  mode: 'live',
+  state: 'running',
+  trigger_kind: 'schedule',
+  owner_user_id: OWNER_ID,
+  initiator_user_id: null,
+  seeded_from_run_id: null,
+  error: null,
+  cancel_requested_at: null,
+  created_at: '2026-10-27T08:00:00Z',
+  started_at: '2026-10-27T08:00:01Z',
+  finished_at: null,
+}
+
+export const RUN_TEST = {
+  ...RUN_LIVE,
+  id: 'run-test',
+  mode: 'test',
+  state: 'succeeded',
+  trigger_kind: 'manual',
+  initiator_user_id: OWNER_ID,
+  finished_at: '2026-10-27T08:05:00Z',
+}
+
+const STEP_BASE = {
+  run_id: 'run-test',
+  branch: '',
+  iteration: 0,
+  attempts: 1,
+  max_attempts: 3,
+  output: null,
+  started_at: '2026-10-27T08:00:02Z',
+  finished_at: '2026-10-27T08:00:03Z',
+}
+
+export const RUN_TEST_DETAIL = {
+  run: RUN_TEST,
+  runs: [],
+  steps: [
+    {
+      ...STEP_BASE,
+      id: 'sr-read',
+      step_path: 'read',
+      state: 'succeeded',
+      decision: null,
+      output: { problem: true, count: 2 },
+    },
+    {
+      ...STEP_BASE,
+      id: 'sr-notify',
+      step_path: 'notify',
+      state: 'succeeded',
+      decision: {
+        simulated: true,
+        receipt: { label: 'simulated', contract: 'slack.post_message' },
+      },
+      output: { ref: 'simulated-notify', simulated: true },
+    },
+  ],
+  invocations: [],
+  paths: {
+    mode: 'test',
+    exercised: ['read', 'notify'],
+    not_exercised: ['escalate'],
+    simulated_writes: ['notify'],
+    seeded: [],
+    deduped: [],
+  },
+}
+
+export const RUN_LIVE_DETAIL = {
+  run: RUN_LIVE,
+  runs: [],
+  steps: [
+    {
+      ...STEP_BASE,
+      run_id: 'run-live',
+      id: 'sr-live-notify',
+      step_path: 'notify',
+      state: 'succeeded',
+      decision: null,
+      output: { ref: 'slack-123' },
+    },
+  ],
+  invocations: [
+    {
+      id: 'inv-1',
+      run_id: 'run-live',
+      step_run_id: 'sr-live-notify',
+      contract_name: 'slack.post_message',
+      effect: 'write',
+      state: 'succeeded',
+      attempts: [{ id: 'att-1', attempt_no: 1, state: 'accepted', error: null }],
+      receipts: [{ id: 'rec-1', state: 'accepted', provider_ref: 'slack-123' }],
+    },
+  ],
+  paths: {
+    mode: 'live',
+    exercised: ['notify'],
+    not_exercised: [],
+    simulated_writes: [],
+    seeded: [],
+    deduped: [],
+  },
+}
+
+export const APPROVAL = {
+  id: 'ap-1',
+  artifact_id: WF_ID,
+  run_id: 'run-live',
+  step: 'notify',
+  contract: 'slack.post_message',
+  stage: 1,
+  policy: 'person',
+  owner_routed: false,
+  payload_hash: 'sha256:payload1',
+  evidence_digest: 'sha256:e',
+  policy_digest: 'sha256:p',
+  expires_at: '2026-10-28T08:00:00Z',
+  created_at: '2026-10-27T08:00:00Z',
+  content: {
+    destination: { channel: '#support-alerts' },
+    payload: { text: 'Two customers cannot log in' },
+    evidence: {},
+  },
+}
+
+export const APPROVAL_UNVERIFIED = { ...APPROVAL, id: 'ap-3', content: null }

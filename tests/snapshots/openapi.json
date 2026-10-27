@@ -26601,6 +26601,31 @@
         "title": "ConfirmScopeBody",
         "type": "object"
       },
+      "ConflictItemOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "ConflictItemOut",
+        "type": "object"
+      },
       "ConnectionAccessStatus": {
         "properties": {
           "connection_id": {
@@ -56607,6 +56632,64 @@
         "title": "MemoryCreateRequest",
         "type": "object"
       },
+      "MemoryDecisionEffectsOut": {
+        "properties": {
+          "moved_to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The memory proposal it was moved to, when the reader may open it (admins).",
+            "title": "Moved To"
+          },
+          "moved_to_memory": {
+            "default": false,
+            "description": "A semantic-layer finding an admin moved to corporate memory, closed by that move.",
+            "title": "Moved To Memory",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a retire proposal was made.",
+            "title": "Reason"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryDecisionResultOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For an applied memory proposal: the item and revision it produced."
+          },
+          "retires": {
+            "description": "The items approving retires: a retire proposal's item, or the items a conflict resolution replaces.",
+            "items": {
+              "$ref": "#/components/schemas/MemoryRetiredItemOut"
+            },
+            "title": "Retires",
+            "type": "array"
+          }
+        },
+        "required": [
+          "retires"
+        ],
+        "title": "MemoryDecisionEffectsOut",
+        "type": "object"
+      },
       "MemoryDecisionOut": {
         "properties": {
           "annotation": {
@@ -56638,6 +56721,32 @@
           "item"
         ],
         "title": "MemoryDecisionOut",
+        "type": "object"
+      },
+      "MemoryDecisionResultOut": {
+        "properties": {
+          "item_id": {
+            "title": "Item Id",
+            "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The revision the approval wrote; null for a retirement.",
+            "title": "Revision"
+          }
+        },
+        "required": [
+          "item_id",
+          "revision"
+        ],
+        "title": "MemoryDecisionResultOut",
         "type": "object"
       },
       "MemoryDomainDetailResponse": {
@@ -57258,6 +57367,17 @@
               }
             ],
             "title": "Retired At"
+          },
+          "retirement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryRetirementOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who retired the item, why and through which proposal, while memory decision effects are on and the item is retired."
           },
           "revision": {
             "title": "Revision",
@@ -58177,6 +58297,14 @@
             "title": "Conflict Item Ids",
             "type": "array"
           },
+          "conflict_items": {
+            "description": "For a `resolve_conflict` proposal, the items involved: its target first, then the items it retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other action, and while the `improvement_five_tabs` switch is off.",
+            "items": {
+              "$ref": "#/components/schemas/ConflictItemOut"
+            },
+            "title": "Conflict Items",
+            "type": "array"
+          },
           "cosigns": {
             "description": "Curators who co-signed this proposal for one of its domains (\"Looks right for Sales\"), one per domain, while curator review tools are on. Only co-signs of the current statement and domains are listed. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.",
             "items": {
@@ -58254,6 +58382,17 @@
             },
             "title": "Domain Ids",
             "type": "array"
+          },
+          "effects": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryDecisionEffectsOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What deciding it does and what it did, while memory decision effects are on; null otherwise."
           },
           "evaluation": {
             "anyOf": [
@@ -58592,6 +58731,14 @@
             "title": "Conflict Item Ids",
             "type": "array"
           },
+          "conflict_items": {
+            "description": "For a `resolve_conflict` proposal, the items involved: its target first, then the items it retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other action, and while the `improvement_five_tabs` switch is off.",
+            "items": {
+              "$ref": "#/components/schemas/ConflictItemOut"
+            },
+            "title": "Conflict Items",
+            "type": "array"
+          },
           "cosigns": {
             "description": "Curators who co-signed this proposal for one of its domains (\"Looks right for Sales\"), one per domain, while curator review tools are on. Only co-signs of the current statement and domains are listed. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.",
             "items": {
@@ -58669,6 +58816,17 @@
             },
             "title": "Domain Ids",
             "type": "array"
+          },
+          "effects": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryDecisionEffectsOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What deciding it does and what it did, while memory decision effects are on; null otherwise."
           },
           "evaluation": {
             "anyOf": [
@@ -58992,6 +59150,24 @@
         "title": "MemoryProposalTopicOut",
         "type": "object"
       },
+      "MemoryReachPreviewOut": {
+        "properties": {
+          "reaches_almost_no_one": {
+            "description": "The chosen group cannot read the chosen domains, so the item would reach almost no one.",
+            "title": "Reaches Almost No One",
+            "type": "boolean"
+          },
+          "shared_with": {
+            "$ref": "#/components/schemas/MemorySharedWithOut"
+          }
+        },
+        "required": [
+          "shared_with",
+          "reaches_almost_no_one"
+        ],
+        "title": "MemoryReachPreviewOut",
+        "type": "object"
+      },
       "MemoryRetargetIn": {
         "additionalProperties": false,
         "properties": {
@@ -59041,10 +59217,104 @@
                 "type": "null"
               }
             ],
+            "description": "Why the item is retired; kept on the item.",
             "title": "Note"
           }
         },
         "title": "MemoryRetireIn",
+        "type": "object"
+      },
+      "MemoryRetiredItemOut": {
+        "properties": {
+          "active": {
+            "description": "Whether the item is still active, so approving would retire it now.",
+            "title": "Active",
+            "type": "boolean"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The item's id; null when it sits in a domain the reader cannot see.",
+            "title": "Id"
+          },
+          "retired_by_this": {
+            "description": "Whether this proposal's approval is what retired the item; true for an item retired before retirements were recorded, which names no proposal.",
+            "title": "Retired By This",
+            "type": "boolean"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The item's title; null when it sits in a domain the reader cannot see.",
+            "title": "Title"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "active",
+          "retired_by_this"
+        ],
+        "title": "MemoryRetiredItemOut",
+        "type": "object"
+      },
+      "MemoryRetirementOut": {
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it was retired, from the retire note or the retire proposal.",
+            "title": "Note"
+          },
+          "proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The proposal whose approval retired it, when the reader may open that proposal.",
+            "title": "Proposal Id"
+          },
+          "retired_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who retired it; null when no person is recorded.",
+            "title": "Retired By Name"
+          }
+        },
+        "required": [
+          "retired_by_name",
+          "note",
+          "proposal_id"
+        ],
+        "title": "MemoryRetirementOut",
         "type": "object"
       },
       "MemoryRevisionOut": {
@@ -72099,6 +72369,70 @@
         "title": "RecipeRelatedTable",
         "type": "object"
       },
+      "ReconcileBody": {
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What you checked, kept with the receipt.",
+            "title": "Note"
+          },
+          "outcome": {
+            "description": "accepted: the outside service did take it. not_sent: nothing was sent.",
+            "enum": [
+              "accepted",
+              "not_sent"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "title": "ReconcileBody",
+        "type": "object"
+      },
+      "ReconcileOut": {
+        "properties": {
+          "already_decided": {
+            "title": "Already Decided",
+            "type": "boolean"
+          },
+          "invocation_id": {
+            "title": "Invocation Id",
+            "type": "string"
+          },
+          "receipt_state": {
+            "title": "Receipt State",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "invocation_id",
+          "state",
+          "receipt_state",
+          "already_decided"
+        ],
+        "title": "ReconcileOut",
+        "type": "object"
+      },
       "ReconciliationBridge": {
         "properties": {
           "reserved_before_settled_in_usd": {
@@ -75503,6 +75837,12 @@
             "additionalProperties": true,
             "title": "Paths",
             "type": "object"
+          },
+          "reduced": {
+            "default": false,
+            "description": "True when you may only settle actions of unknown outcome: nothing else of the run is shown.",
+            "title": "Reduced",
+            "type": "boolean"
           },
           "run": {
             "$ref": "#/components/schemas/RunOut"
@@ -83455,7 +83795,10 @@
         "description": "What a profiled conversation is about, for its \"Discussing: <title> (vN)\" line.",
         "properties": {
           "kind": {
-            "const": "artifact",
+            "enum": [
+              "artifact",
+              "data_app"
+            ],
             "title": "Kind",
             "type": "string"
           },
@@ -90342,6 +90685,55 @@
           }
         },
         "title": "SummaryUpdate",
+        "type": "object"
+      },
+      "SuperAdminContact": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "SuperAdminContact",
+        "type": "object"
+      },
+      "SuperAdminContactsResponse": {
+        "properties": {
+          "mode": {
+            "enum": [
+              "on",
+              "off"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "super_admins": {
+            "items": {
+              "$ref": "#/components/schemas/SuperAdminContact"
+            },
+            "title": "Super Admins",
+            "type": "array"
+          }
+        },
+        "required": [
+          "mode",
+          "super_admins"
+        ],
+        "title": "SuperAdminContactsResponse",
         "type": "object"
       },
       "SuperAdminResponse": {
@@ -103926,6 +104318,17 @@
       },
       "WorkflowShow": {
         "properties": {
+          "active_activation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Activation Id"
+          },
           "active_authority_epoch": {
             "anyOf": [
               {
@@ -107685,7 +108088,7 @@
     },
     "/api/admin/adoption/kpis": {
       "get": {
-        "description": "Headline adoption numbers for the selected window.\n\n``cost_usd`` prices the window's tokens through the shared read model\n(``app.services.usage_stats``), so the figure here is the same one\n/me/activity shows its owner. It is ``null`` \u2014 not zero \u2014 when it cannot be\ncomputed: an instance-wide per-model split needs the Postgres-only\n``usage_turns`` table, and a DuckDB-backed instance has no equivalent.",
+        "description": "Headline adoption numbers for the selected window.\n\n``cost_usd`` prices the window's tokens through the shared read model\n(``app.services.usage_stats``), so the figure here is the same one\n/me/activity shows its owner.",
         "operationId": "adoption_kpis_api_admin_adoption_kpis_get",
         "parameters": [
           {
@@ -107884,7 +108287,7 @@
     },
     "/api/admin/adoption/top-users": {
       "get": {
-        "description": "Most active users in the window, ranked by active time.\n\n``cost_usd`` prices each row's tokens through the SAME read model the KPI\ncards use, rather than a second pricing\npath that could disagree with the card above the table. It is `None` when\nthe cost cannot be computed \u2014 which the UI must render as \"unknown\", never\nas zero.\n\nThe whole page is priced in ONE read per grain\n(`usage_stats.costs_for_users`). It used to call `cost_usd_for_user` per\nrow, and each of those did three reads \u2014 one a Python fold over that\nuser's entire session list \u2014 so a `limit=100` page issued hundreds of\nsequential queries.\n\nThe bulk path keeps the drill-down's GRAIN as well as its arithmetic: a\nuser whose `usage_turns` rows account for exactly the tokens the\nsummaries report is priced from the finer turn split, and only a user\nwhose ledger does not reconcile falls back to the summaries' single\n`primary_model` per session. Without that the two surfaces would disagree\nfor any session spanning two models, which is what the cross-check test\nbeside this endpoint exists to catch. The reconciliation is the\ndrill-down's, warts and all \u2014 it compares aggregates windowed on\ndifferent columns \u2014 because making this side stricter on its own is what\nwould put the two figures back out of step.",
+        "description": "Most active users in the window, ranked by active time.\n\n``cost_usd`` prices each row's tokens through the SAME read model the KPI\ncards use, rather than a second pricing\npath that could disagree with the card above the table. It is `None` when\nthe cost cannot be computed \u2014 which the UI must render as \"unknown\", never\nas zero.",
         "operationId": "adoption_top_users_api_admin_adoption_top_users_get",
         "parameters": [
           {
@@ -144898,7 +145301,7 @@
     },
     "/api/artifacts": {
       "get": {
-        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, ``403``\notherwise). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``); ``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it; with the\n``open_counts`` switch on, set on every row for every caller),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``report=true`` keeps only reports: artifacts whose\ncurrent version holds at least one query bound to an approved metric or\na certified query; each row's ``verifiable_numbers`` counts those bound\nqueries (0 when the metric governance switch is off, in which case\n``report`` is ignored). ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``.",
+        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, or super\nadmins while super admin mode is on: ``403 super_admin_required`` for a\nContent admin, ``403 admin_required`` for anyone else). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``); ``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it; with the\n``open_counts`` switch on, set on every row for every caller),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``report=true`` keeps only reports: artifacts whose\ncurrent version holds at least one query bound to an approved metric or\na certified query; each row's ``verifiable_numbers`` counts those bound\nqueries (0 when the metric governance switch is off, in which case\n``report`` is ignored). ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``.",
         "operationId": "list_artifacts_api_artifacts_get",
         "parameters": [
           {
@@ -175158,7 +175561,7 @@
             }
           },
           {
-            "description": "Only sessions started in the last N days",
+            "description": "Only sessions started or ended in the last N calendar days (UTC)",
             "in": "query",
             "name": "days",
             "required": false,
@@ -175173,7 +175576,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Only sessions started in the last N days",
+              "description": "Only sessions started or ended in the last N calendar days (UTC)",
               "title": "Days"
             }
           },
@@ -175486,6 +175889,62 @@
           }
         },
         "summary": "Get Tokens",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/me/super-admins": {
+      "get": {
+        "description": "Who the super admins are, so a person refused with ``super_admin_required`` knows whom to ask.\n\nEach super admin's name and email and nothing else: the addresses listed in\n``access.super_admins`` and the active members of the Super Admin group.\n``mode`` is ``off`` with an empty list while super admin mode is off. Open\nto any signed-in person with their own session or personal access token;\nan agent, a service account or a chat or MCP credential gets ``403``.",
+        "operationId": "get_super_admins_api_me_super_admins_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuperAdminContactsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Super Admins",
         "tags": [
           "me"
         ]
@@ -178140,6 +178599,93 @@
           }
         },
         "summary": "Edit Memory Proposal Statement",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/reach": {
+      "get": {
+        "description": "Who an item with this scope and these domains would reach, as `shared_with` says it on proposals and items.\n\nAdmins, or a curator of every domain asked about (`403 not_a_curator` otherwise). Used by the Approve dialog before a decision while memory decision effects are on;\n`404` while they are off. `reaches_almost_no_one` is true when the scope names a group that cannot read the\ndomains.",
+        "operationId": "preview_memory_reach_api_memory_reach_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "maxLength": 200,
+              "title": "Scope",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "domain_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 50,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Domain Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryReachPreviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Memory Reach",
         "tags": [
           "memory"
         ]
@@ -204711,6 +205257,25 @@
             }
           },
           {
+            "description": "Only this workflow's approvals.",
+            "in": "query",
+            "name": "artifact_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this workflow's approvals.",
+              "title": "Artifact Id"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -204961,6 +205526,90 @@
           }
         },
         "summary": "Cancel Run",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile": {
+      "post": {
+        "description": "Say whether an action whose outcome is unknown was sent. The owner, an active deputy or the person whose connection made the send. The run then carries on; sending the same answer again is harmless.",
+        "operationId": "reconcile_invocation_api_workflow_runs__run_id__invocations__invocation_id__reconcile_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "invocation_id",
+            "required": true,
+            "schema": {
+              "title": "Invocation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReconcileBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReconcileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reconcile Invocation",
         "tags": [
           "workflows"
         ]
@@ -206266,6 +206915,25 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "A run id: only runs older than it.",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A run id: only runs older than it.",
+              "title": "Before"
             }
           },
           {
@@ -208377,56 +209045,6 @@
           }
         },
         "summary": "Catalog Semantics",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/chat": {
-      "get": {
-        "description": "Web chat UI \u2014 streams Claude Code sessions over WebSocket.\n\nGoes through ``_build_context`` so the page inherits the standard\nAgnes chrome from ``base_ds.html``: ``_app_rail.html`` (nav),\n``static_url(...)``-resolved CSS, ``config.INSTANCE_NAME``,\n``session.user.is_admin`` for the admin dropdown, footer copyright.\nWithout this, the head's four ``<link rel=\"stylesheet\" href=\"\">``\ntags render with empty href and the nav block short-circuits on\n``{% if session.user %}``.",
-        "operationId": "chat_page_chat_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Chat Page",
         "tags": [
           "web"
         ]

@@ -11,9 +11,7 @@ DuckDB-backed instance raises
 feature (post-A3)". Reach it only through
 ``src.repositories.usage_turns_repo()``, never by instantiating this class.
 
-This repository is deliberately narrow: it stores turns and answers four
-questions about them (one session's rows, one session's cache totals, one
-user's per-model totals, and a whole page of users' per-model totals). Cost is NOT computed here — pricing is a read-time
+Cost is NOT computed here: pricing is a read-time
 concern (``src/pricing.py``), so a price change re-prices history instead of
 freezing yesterday's rate into a stored column.
 
@@ -94,14 +92,20 @@ TURN_DAY_AGGREGATES = (
 )
 
 _TURN_DAYS_INSERT_SQL = sa.text(
-    f"INSERT INTO usage_turn_days (session_file, user_id, day, turns, placed, {', '.join(_TOKEN_COLUMNS)}) "
-    f"SELECT session_file, user_id, {TURN_DAY_AGGREGATES} "
-    "FROM usage_turns WHERE session_file = ANY(CAST(:files AS text[])) GROUP BY 1, 2, 3"
+    f"INSERT INTO usage_turn_days (session_file, user_id, model, day, turns, placed, {', '.join(_TOKEN_COLUMNS)}) "
+    f"SELECT session_file, user_id, COALESCE(model, ''), {TURN_DAY_AGGREGATES} "
+    "FROM usage_turns WHERE session_file = ANY(CAST(:files AS text[])) GROUP BY 1, 2, 3, 4"
 )
 
 _TURN_DAYS_NEXT_FILES_SQL = sa.text(
     "SELECT DISTINCT session_file FROM usage_turns WHERE session_file > :after ORDER BY session_file LIMIT :limit"
 )
+
+_TURN_DAYS_UNMODELLED_FILES_SQL = sa.text(
+    "SELECT DISTINCT session_file FROM usage_turn_days WHERE model IS NULL ORDER BY session_file LIMIT :limit"
+)
+
+_TURN_DAYS_HEAL_BATCH = 100
 
 _TURN_DAYS_ORPHAN_FILES_SQL = sa.text(
     "SELECT DISTINCT d.session_file FROM usage_turn_days d "
@@ -110,9 +114,11 @@ _TURN_DAYS_ORPHAN_FILES_SQL = sa.text(
 
 
 def refresh_turn_days_in(conn: sa.Connection, session_files: Iterable[str]) -> None:
-    files = list({f for f in session_files if f})
-    if not files:
+    wanted = {f for f in session_files if f}
+    if not wanted:
         return
+    wanted.update(conn.execute(_TURN_DAYS_UNMODELLED_FILES_SQL, {"limit": _TURN_DAYS_HEAL_BATCH}).scalars())
+    files = list(wanted)
     for key in conn.execute(_TURN_DAYS_LOCK_KEYS_SQL, {"files": files}).scalars().all():
         conn.execute(sa.text("SELECT pg_advisory_xact_lock(:ns, :key)"), {"ns": _TURN_DAYS_LOCK_NAMESPACE, "key": key})
     conn.execute(_TURN_DAYS_DELETE_SQL, {"files": files})
@@ -465,57 +471,3 @@ class UsageTurnsPgRepository:
         totals["turns"] = sum(m["turns"] for m in by_model)
         totals["by_model"] = by_model
         return totals
-
-    def totals_by_model_for_users(self, since: datetime, user_ids: Sequence[str]) -> list[dict[str, Any]]:
-        """Per-``(user, model)`` token sums for a whole page of users, in ONE
-        query.
-
-        The bulk twin of :meth:`totals_for_user`'s ``by_model``, and it exists
-        for the same reason the summary side grew
-        ``tokens_by_model_for_users``: the adoption leaderboard prices up to
-        100 rows at a time, and one read per row is what made that page slow
-        enough to be a review finding. Same window semantics as
-        :meth:`totals_for_user` — ``occurred_at``, so a turn with no timestamp
-        cannot be placed in the window and is dropped rather than counted as
-        "now" — and the same ``model=None`` grouping for a turn whose model was
-        never recorded.
-
-        Takes an absolute ``since`` rather than ``since_days`` because the
-        caller (``app/services/usage_stats.costs_for_users``) already holds
-        one, and re-deriving it here would let the two reads it reconciles
-        disagree about where the window starts by however long the page took.
-
-        Returns one row per ``(user_id, model)`` pair::
-
-            [{"user_id": …, "model": …, "input_tokens": …, "output_tokens": …,
-              "cache_read_tokens": …, "cache_creation_tokens": …, "turns": …}]
-
-        Unordered: the caller groups by user and prices each model group, so
-        row order carries no meaning. An empty ``user_ids`` returns ``[]``
-        without querying — an empty page must never become an unfiltered scan.
-        """
-        if not user_ids:
-            return []
-        sums = ", ".join(f"COALESCE(SUM({c}), 0) AS {c}" for c in _TOKEN_COLUMNS)
-        with self._engine.connect() as conn:
-            rows = (
-                conn.execute(
-                    sa.text(
-                        f"SELECT user_id, model, {sums}, COUNT(*) AS turns FROM usage_turns "
-                        "WHERE occurred_at >= :since AND user_id IN :uids "
-                        "GROUP BY user_id, model"
-                    ).bindparams(sa.bindparam("uids", expanding=True)),
-                    {"since": since, "uids": list(user_ids)},
-                )
-                .mappings()
-                .all()
-            )
-        return [
-            {
-                "user_id": r["user_id"],
-                "model": r["model"],
-                **{c: int(r[c]) for c in _TOKEN_COLUMNS},
-                "turns": int(r["turns"]),
-            }
-            for r in rows
-        ]
