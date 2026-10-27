@@ -2884,6 +2884,11 @@ scheduling mechanism). Scheduler row `extraction-run-due` in
 is configured (absent/empty = off). A clean, typed no-op (`{"dispatched":
 [], "count": 0, "skipped": true, "reason": ...}`), never an error, when the
 feature isn't usable or no schedule is configured.
+With `sharepoint.read_model: document`, a connection whose every scope sits on a
+content-managed drive is not crawled: the response names it under
+`skipped_connections` as `{"connection_id": ..., "reason": "content_managed"}`,
+because the content delta already follows those drives. A connection with at
+least one drive that is not content-managed is crawled as before.
 
 `GET …/changes` (2026-08-30) is the observed-changes feed — "what changed
 between two timestamps" for this connection — derived from the append-only

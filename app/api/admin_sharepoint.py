@@ -196,6 +196,7 @@ from app.auth.public_url import public_base_url
 from app.resource_types import ResourceType
 from src.collection_sources import SPLIT_PART_NAME_RE
 from src.audit_helpers import log_safe
+from connectors.sharepoint.access.gates import CONTENT_MANAGED_SKIP, all_drives_content_managed
 from connectors.sharepoint.acl_sync import ACL_SYNC_SENTINEL, acl_snapshot_kind, aggregate_acl_snapshot, zone_rows
 from connectors.sharepoint.graph_client import (
     SharePointGraphError,
@@ -1322,7 +1323,7 @@ def _extraction_schedule_config() -> Optional[str]:
     return raw or None
 
 
-def _dispatch_extraction_if_due(row: Dict[str, Any], schedule: str, now: datetime) -> bool:
+def _dispatch_extraction_if_due(row: Dict[str, Any], schedule: str, now: datetime) -> str | None:
     """Evaluate one SharePoint connection against the extraction cadence
     and, if due, enqueue ``corpus-extraction`` for it.
 
@@ -1340,25 +1341,23 @@ def _dispatch_extraction_if_due(row: Dict[str, Any], schedule: str, now: datetim
     (:func:`src.scheduler.is_table_due`) against THIS connection's own
     ``config.extraction.last_run_at`` — no second scheduling mechanism.
 
-    Returns ``True`` iff this call actually consumed the tick (a fresh
-    enqueue OR a dedup against an already in-flight job for this connection
-    — the "backlog" case, mirroring ``app/api/agent_schedules.py::
-    _dispatch_if_due``'s same-shape guard so a stuck previous run doesn't
-    get re-logged every tick); ``False`` when off, or not due yet.
     """
     from connectors.sharepoint.crawler import CRAWL_SCHEDULE_INSTANCE, CRAWL_SCHEDULE_OFF, resolve_crawl_schedule
     from src.scheduler import is_table_due
 
     own_schedule, _source = resolve_crawl_schedule(row)
     if own_schedule == CRAWL_SCHEDULE_OFF:
-        return False
+        return None
     if own_schedule != CRAWL_SCHEDULE_INSTANCE:
         schedule = own_schedule
 
     extraction_state = (row.get("config") or {}).get("extraction") or {}
     last_run_at = extraction_state.get("last_run_at")
     if not is_table_due(schedule, last_run_at, now=now):
-        return False
+        return None
+
+    if all_drives_content_managed(row):
+        return CONTENT_MANAGED_SKIP
 
     from app.worker.registry import job_max_attempts
     from src.repositories import jobs_repo
@@ -1377,7 +1376,7 @@ def _dispatch_extraction_if_due(row: Dict[str, Any], schedule: str, now: datetim
             job["id"],
         )
     _record_extraction_dispatch(row, job["id"])
-    return True
+    return "dispatched"
 
 
 # ---------------------------------------------------------------------------
@@ -5091,13 +5090,10 @@ async def run_due_extraction(
     ``extraction.schedule`` is configured (absent/empty = off, same
     default posture as ``sharepoint.enabled``).
 
-    A clean, typed no-op (never an error) when the feature isn't usable —
-    ``sharepoint.enabled`` is false, the ``extraction`` extra is missing, or
-    no schedule is configured — since this endpoint, once registered, fires
-    UNCONDITIONALLY on its own cadence; the JOB HANDLER
-    (``_run_corpus_extraction``) raises on the same conditions because a
-    ``corpus-extraction`` job only ever exists because something explicitly
-    enqueued it, but this sweep is what decides whether to enqueue at all.
+    A clean, typed no-op (never an error) when the feature isn't usable or
+    no schedule is configured. With ``read_model: document``, a due
+    connection whose drives the content delta all manages is listed under
+    ``skipped_connections`` instead of being crawled.
     """
     usable, error = _extraction_readiness()
     schedule = _extraction_schedule_config()
@@ -5111,16 +5107,20 @@ async def run_due_extraction(
 
     now = datetime.now(timezone.utc)
     dispatched: List[str] = []
+    skipped: list[dict[str, str]] = []
     for row in source_connections_repo().list(source_type="sharepoint"):
         try:
-            if _dispatch_extraction_if_due(row, schedule, now):
+            outcome = _dispatch_extraction_if_due(row, schedule, now)
+            if outcome == "dispatched":
                 dispatched.append(row["id"])
+            elif outcome == CONTENT_MANAGED_SKIP:
+                skipped.append({"connection_id": row["id"], "reason": outcome})
         except Exception:
             # Never let one bad connection abort the sweep — mirrors
             # app/api/agent_schedules.py::run_due_agent_schedules.
             logger.exception("extraction:run-due — connection %s failed; continuing sweep", row.get("id"))
 
-    return {"dispatched": dispatched, "count": len(dispatched)}
+    return {"dispatched": dispatched, "count": len(dispatched), "skipped_connections": skipped}
 
 
 # ---------------------------------------------------------------------------
