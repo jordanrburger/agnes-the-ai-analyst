@@ -1669,6 +1669,7 @@ class ChatManager:
         # which bounds worst-case memory instead of chasing full
         # eviction-time safety with no clean way to prove it.
         self._session_locks: OrderedDict[str, asyncio.Lock] = OrderedDict()
+        self._reclaim_lock = asyncio.Lock()
         # TEAG-214 Devin finding ("Concurrent resumes exceed conversation
         # cap"): _enforce_concurrency_cap_on_resume's own check-then-act was
         # racy across two DIFFERENT chat_ids of the same user — a per-chat_id
@@ -11453,6 +11454,10 @@ class ChatManager:
 
         Returns True when a slot was actually freed. Never raises.
         """
+        async with self._reclaim_lock:
+            return await self._reclaim_oldest_paused_sandbox()
+
+    async def _reclaim_oldest_paused_sandbox(self) -> bool:
         try:
             paused = self._repo.list_paused_sessions(paused_before=datetime.now(UTC))
         except Exception:
