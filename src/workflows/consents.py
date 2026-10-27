@@ -292,13 +292,13 @@ def _grant_lent_agent(
         raise ConsentNotRequested("this workflow does not ask you to lend that agent")
     for op in operations:
         if not shared_agents.covers(asked, op):
-            raise ConsentInvalid(f"the workflow does not ask the agent to approve {op}")
+            raise ConsentInvalid(f"the workflow does not ask to use the agent for {op}")
     result, agent = rights.agent_rights(person_user_id, slug)
     if not result.ok or agent is None:
         raise ConsentConnectionUnavailable(result.message)
     try:
-        snapshot = shared_agents.approver_snapshot(agent)
-    except shared_agents.ApproverUnavailable as exc:
+        shared_agents.build_spec(agent, person_user_id)
+    except shared_agents.SpecRefused as exc:
         raise ConsentConnectionUnavailable(str(exc)) from exc
     expiry = expires_at
     if expiry is not None and expiry.tzinfo is None:
@@ -309,7 +309,8 @@ def _grant_lent_agent(
         "kind": shared_agents.CONSENT_KIND,
         "operations": list(operations),
         "agent_id": agent["id"],
-        "agent_digest": snapshot.digest,
+        "discloses_instructions": True,
+        "disclosure": shared_agents.DISCLOSURE,
     }
     row = workflow_authority_repo().grant_consent(
         artifact_id=artifact_id,

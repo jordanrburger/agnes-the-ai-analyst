@@ -1378,12 +1378,8 @@ def _run_webhook_deliver(payload: dict) -> None:
         return
 
     from app.chat.webhook_delivery import deliver
-    from src.workflows.shared_agents import job_event_blocked
 
     notification = payload.get("notification") or {}
-    if job_event_blocked(notification.get("job_id")):
-        logger.info("webhook-deliver: webhook %s skipped, the run belongs to a workflow its agent's owner cannot read", webhook_id)
-        return
     if not deliver(webhook, notification):
         raise RuntimeError(f"webhook-deliver: POST to webhook {webhook_id} failed")
 

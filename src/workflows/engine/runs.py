@@ -175,29 +175,6 @@ def authorize_run(user: Any, run: dict[str, Any], caller_user_id: str, *, whole_
     return root
 
 
-def authorize_agent_run(user: Any, caller_user_id: str, ref: str) -> None:
-    from app.artifacts.access import PRINCIPAL_TYPES, at_least
-
-    root_id, _, run_id = ref.partition(":")
-    if not run_id:
-        authorize_run(user, run_for(root_id), caller_user_id, whole_tree=True)
-        return
-    run = run_for(run_id)
-    if run["root_run_id"] != root_id:
-        raise RunRefused("run_not_found", "no such run", 404)
-    root = run_for(run["root_run_id"])
-    authorize_run(user, root, caller_user_id)
-    if run["id"] == root["id"]:
-        return
-    is_person = not isinstance(user, PRINCIPAL_TYPES)
-    if at_least(_level(user, run["artifact_id"]), "manage"):
-        return
-    if is_person and root["initiator_user_id"] is not None and caller_user_id == root["initiator_user_id"]:
-        if _level(user, run["artifact_id"]) is not None:
-            return
-    raise RunRefused("insufficient_level", "this run includes a workflow you may not open as an Editor", 403)
-
-
 def cancel_run(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, Any]:
     from src.repositories import workflow_runs_repo
 

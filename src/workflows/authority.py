@@ -320,15 +320,15 @@ def _check_agent(
     if snapshot is None or step is None or snapshot.get("slug") != op.agent_slug or step.slug != op.agent_slug:
         gate.refuse("agent_not_activated", f"agent {op.agent_slug} was not activated for step {op.step}")
         return {}
-    agent_owner = str(snapshot.get("agent_owner_user_id") or owner)
-    result, agent = rights.agent_rights(agent_owner, op.agent_slug)
+    result, agent = rights.agent_rights(owner, snapshot.get("exec_slug") or op.agent_slug)
     if not result.ok or agent is None:
         gate.refuse(result.code, result.message)
         return {}
-    if agent_owner != owner:
-        gap = shared_agents.shared_agent_problem(owner, agent)
-        if gap:
-            gate.refuse("agent_not_shared", gap)
+    borrowed = snapshot.get("borrowed")
+    if borrowed:
+        problem = shared_agents.borrow_problem(borrowed["consent_id"], borrowed["lender_user_id"])
+        if problem:
+            gate.refuse("agent_loan_ended", problem)
             return {}
     if agent["id"] != snapshot.get("agent_id") or rights.agent_digest(agent) != snapshot.get("agent_digest"):
         gate.refuse(
@@ -376,7 +376,7 @@ def _permitted(pins: dict[str, Any], contract: Any, owner: str) -> tuple[str, di
     return pin["person_user_id"], pin
 
 
-def claim_precheck(inv: Any) -> dict[str, dict[str, Any]]:
+def claim_precheck(inv: Any) -> None:
     from src.repositories import workflow_activations_repo, workflow_runs_repo, workflows_repo
     from src.workflows.errors import AuthorityRevoked
 
@@ -391,20 +391,18 @@ def claim_precheck(inv: Any) -> dict[str, dict[str, Any]]:
     )
     if activation is None or workflow is None or version is None:
         raise AuthorityRevoked("the run's activation is gone")
-    verified = shared_agents.verify_lent_approvals(inv)
     subject, _pin = _permitted(activation["pins"] or {}, contract, workflow["owner_user_id"])
     if contract.credential_source == "owner_service":
-        return verified
+        return
     source_id = _pinned_source(activation, contract.provider)
     if source_id is None:
         raise AuthorityRevoked(f"{contract.provider} was not pinned by the activation")
     access = rights.source_rights(subject, source_id)
     if not access.ok:
         raise AuthorityRevoked(access.message)
-    return verified
 
 
-def claim_check(conn: Any, inv: Any, verified: dict[str, dict[str, Any]] | None = None) -> None:
+def claim_check(conn: Any, inv: Any) -> None:
     from sqlalchemy import text
 
     from src.grant_scopes import EVERYONE
@@ -476,7 +474,7 @@ def claim_check(conn: Any, inv: Any, verified: dict[str, dict[str, Any]] | None 
         ).first()
         if live is None:
             raise AuthorityRevoked("the consent was revoked or has expired")
-    _lent_approvals_check(conn, inv, head, pins, verified or {})
+    _borrowed_approvers_check(conn, inv, pins)
     if contract.credential_source != "owner_service":
         source_id = (pins.get("connections") or {}).get(rights.norm_connection(contract.provider))
         source = (
@@ -542,23 +540,26 @@ def claim_check(conn: Any, inv: Any, verified: dict[str, dict[str, Any]] | None 
                 or agent["deleted_at"] is not None
                 or str(agent["status"] or "draft") != "ready"
                 or paused is not None
-                or agent["owner_user_id"] != (snap.get("agent_owner_user_id") or head["owner_user_id"])
-                or agent["slug"] != snap.get("slug")
+                or agent["owner_user_id"] != head["owner_user_id"]
+                or agent["slug"] != (snap.get("exec_slug") or snap.get("slug"))
                 or rights.agent_digest(dict(agent)) != snap["agent_digest"]
             ):
                 raise AuthorityRevoked(f"agent {snap.get('slug')} changed, was paused or is gone")
-            if snap.get("agent_owner_user_id") and snap["agent_owner_user_id"] != head["owner_user_id"]:
-                if not shared_agents.enabled() or not _agent_shared_in(conn, snap["agent_id"], head["owner_user_id"]):
-                    raise AuthorityRevoked(f"agent {snap.get('slug')} is no longer shared with the workflow's owner")
+            borrowed = snap.get("borrowed")
+            if borrowed:
+                problem = shared_agents.borrow_problem(borrowed["consent_id"], borrowed["lender_user_id"], conn)
+                if problem:
+                    raise AuthorityRevoked(problem)
 
 
-def _lent_approvals_check(
-    conn: Any, inv: Any, head: Any, pins: dict[str, Any], verified: dict[str, dict[str, Any]]
-) -> None:
+def _borrowed_approvers_check(conn: Any, inv: Any, pins: dict[str, Any]) -> None:
     from sqlalchemy import text
 
     from src.workflows.errors import AuthorityRevoked
 
+    borrowed = {p["agent_id"]: p for p in (pins.get("borrowed_agents") or {}).values()}
+    if not borrowed:
+        return
     agent_ids = (
         conn.execute(
             text(
@@ -571,58 +572,9 @@ def _lent_approvals_check(
         .all()
     )
     for agent_id in agent_ids:
-        pin = next(
-            (p for p in (pins.get("approver_agents") or {}).values() if p.get("agent_id") == agent_id),
-            None,
-        )
-        agent = conn.execute(text("SELECT * FROM agents WHERE id = :id"), {"id": agent_id}).mappings().first()
+        pin = borrowed.get(agent_id)
         if pin is None:
-            if agent is not None and agent["owner_user_id"] == head["owner_user_id"]:
-                continue
-            raise AuthorityRevoked("the lent approver agent is not part of the activation")
-        checked = verified.get(agent_id)
-        if checked is None or shared_agents.agent_fingerprint_in(conn, agent_id) != checked["fingerprint"]:
-            raise AuthorityRevoked("the lent approver agent changed while the claim was prepared; try again")
-        consent = (
-            conn.execute(
-                text(
-                    "SELECT id, person_user_id, scope FROM workflow_consents WHERE id = :id AND revoked_at IS NULL "
-                    "AND (expires_at IS NULL OR expires_at > clock_timestamp())"
-                ),
-                {"id": pin["consent_id"]},
-            )
-            .mappings()
-            .first()
-        )
-        paused = conn.execute(text("SELECT 1 FROM agent_pauses WHERE agent_id = :id"), {"id": agent_id}).first()
-        lender = conn.execute(text("SELECT active FROM users WHERE id = :u"), {"u": pin["owner_user_id"]}).scalar()
-        problem = shared_agents.pin_problem(
-            pin=pin,
-            agent=dict(agent) if agent is not None else None,
-            paused=paused is not None,
-            lender_active=lender is True,
-            consent=dict(consent) if consent is not None else None,
-            steps=list(pin.get("steps") or []),
-            digest=checked["digest"],
-        )
+            continue
+        problem = shared_agents.borrow_problem(pin["consent_id"], pin["lender_user_id"], conn)
         if problem:
             raise AuthorityRevoked(problem)
-
-
-def _agent_shared_in(conn: Any, agent_id: str, user_id: str) -> bool:
-    from sqlalchemy import text
-
-    from src.grant_scopes import EVERYONE
-    from src.service_accounts import HUMAN_KIND
-
-    return bool(
-        conn.execute(
-            text(
-                "SELECT EXISTS (SELECT 1 FROM resource_grants g JOIN user_group_members m ON m.group_id = g.group_id "
-                "WHERE g.resource_type = 'agent' AND g.resource_id = :a AND m.user_id = :u) "
-                "OR EXISTS (SELECT 1 FROM resource_grants g WHERE g.resource_type = 'agent' AND g.resource_id = :a "
-                "AND g.scope = :everyone AND EXISTS (SELECT 1 FROM users x WHERE x.id = :u AND x.kind = :human))"
-            ),
-            {"a": agent_id, "u": user_id, "everyone": EVERYONE, "human": HUMAN_KIND},
-        ).scalar()
-    )

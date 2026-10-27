@@ -27,7 +27,7 @@ CLAIM_SCOPE = "workflow_step_scope_forbidden"
 CLAIM_SWITCH = "workflow_step_switched_off"
 CLAIM_ACTIVATION = "workflow_step_activation_inactive"
 CLAIM_RESTRICTED = "workflow_step_restricted"
-CLAIM_SHARED = "workflow_step_shared_agent_revoked"
+CLAIM_LOAN = "workflow_step_loan_ended"
 
 
 _UNSET: Any = object()
@@ -73,7 +73,8 @@ class StepClaim:
     agent_digest: str | None = None
     tool_constraints: dict[str, dict[str, Any]] = field(default_factory=dict)
     tool_forbidden: dict[str, list[str]] = field(default_factory=dict)
-    agent_owner_user_id: str | None = None
+    loan_consent_id: str | None = None
+    lender_user_id: str | None = None
 
     def to_context(self) -> dict[str, Any]:
         return {
@@ -95,7 +96,8 @@ class StepClaim:
                 "agent_digest": self.agent_digest,
                 "tool_constraints": self.tool_constraints,
                 "tool_forbidden": self.tool_forbidden,
-                "agent_owner_user_id": self.agent_owner_user_id,
+                "loan_consent_id": self.loan_consent_id,
+                "lender_user_id": self.lender_user_id,
             },
         }
 
@@ -139,9 +141,8 @@ class StepClaim:
                 agent_digest=body.get("agent_digest") if isinstance(body.get("agent_digest"), str) else None,
                 tool_constraints=constraints,
                 tool_forbidden={str(k): [str(x) for x in v] for k, v in forbidden.items()},
-                agent_owner_user_id=body.get("agent_owner_user_id")
-                if isinstance(body.get("agent_owner_user_id"), str)
-                else None,
+                loan_consent_id=body.get("loan_consent_id") if isinstance(body.get("loan_consent_id"), str) else None,
+                lender_user_id=body.get("lender_user_id") if isinstance(body.get("lender_user_id"), str) else None,
             )
         except (KeyError, TypeError, ValueError):
             return None
@@ -231,14 +232,14 @@ def live_refusal(
         return CLAIM_ENDED
     if state["open_attempt"] is None or int(state["open_attempt"]) != claim.attempt:
         return CLAIM_ENDED
-    if claim.agent_owner_user_id and claim.agent_owner_user_id != claim.owner_user_id:
+    if claim.loan_consent_id and claim.lender_user_id:
         try:
-            from src.workflows.shared_agents import live_shared_problem
+            from src.workflows.shared_agents import borrow_problem
 
-            if live_shared_problem(claim.owner_user_id, claim.agent_id):
-                return CLAIM_SHARED
+            if borrow_problem(claim.loan_consent_id, claim.lender_user_id):
+                return CLAIM_LOAN
         except Exception:
-            logger.warning("workflow step claim of run %s: sharing could not be read", claim.run_id, exc_info=True)
+            logger.warning("workflow step claim of run %s: the loan could not be read", claim.run_id, exc_info=True)
             return CLAIM_UNAVAILABLE
     return None
 

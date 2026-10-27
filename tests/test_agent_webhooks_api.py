@@ -278,9 +278,6 @@ class _FakeJobsRepo:
     def __init__(self) -> None:
         self.enqueued: list[tuple[str, dict]] = []
 
-    def get(self, job_id):
-        return None
-
     def enqueue(self, kind, payload, **kwargs):
         self.enqueued.append((kind, payload))
         return {"id": "fake-job-id", "kind": kind, "payload_json": payload, "deduped": False}

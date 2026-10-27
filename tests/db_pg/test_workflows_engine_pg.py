@@ -35,7 +35,7 @@ def _artifacts_env(monkeypatch):
 def _claim_authority_is_not_under_test(request, monkeypatch):
     monkeypatch.setattr("src.workflows.authority.claim_precheck", lambda inv: None)
     if "real_claim_check" not in request.fixturenames:
-        monkeypatch.setattr("src.workflows.authority.claim_check", lambda conn, inv, verified=None: None)
+        monkeypatch.setattr("src.workflows.authority.claim_check", lambda conn, inv: None)
 
 
 @pytest.fixture
@@ -45,9 +45,9 @@ def real_claim_check(monkeypatch):
     original = authority.claim_check
     calls: list[tuple[str, str]] = []
 
-    def spy(conn, inv, verified=None):
+    def spy(conn, inv):
         calls.append((inv["contract_name"], inv["id"]))
-        return original(conn, inv, verified)
+        return original(conn, inv)
 
     monkeypatch.setattr(authority, "claim_check", spy)
     return calls

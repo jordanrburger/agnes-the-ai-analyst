@@ -178,9 +178,3 @@ def agent_digest(agent: dict[str, Any]) -> str:
         fields["instructions"] = source
     payload = json.dumps(fields, sort_keys=True, separators=(",", ":"), default=str)
     return "sha256:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
-
-
-def agent_shared_with(user_id: str, agent_id: str) -> bool:
-    from src.repositories import resource_grants_repo
-
-    return agent_id in resource_grants_repo().list_resource_ids_for_user(user_id, "agent")

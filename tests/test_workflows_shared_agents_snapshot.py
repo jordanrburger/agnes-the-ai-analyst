@@ -4,80 +4,53 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.workflows import approvals, shared_agents
+from src.workflows import shared_agents
 
-AGENT = {"id": "ag", "owner_user_id": "lender", "slug": "chief", "system_prompt": "Be strict.", "model": None}
+AGENT = {"id": "ag", "owner_user_id": "lender", "slug": "chief", "name": "Chief", "system_prompt": "Be strict."}
 
 
 @pytest.fixture
-def config(monkeypatch):
-    state = {"model": "claude-sonnet-4-5"}
+def isolated(monkeypatch):
+    monkeypatch.setattr("connectors.llm.factory._load_ai_config_or_none", lambda: {"provider": "Anthropic"})
     monkeypatch.setattr(
-        "connectors.llm.factory._load_ai_config_or_none",
-        lambda: {"provider": "anthropic", "model": state["model"]},
+        "src.repositories.agent_action_policy_repo", lambda: SimpleNamespace(policy_for_agent=lambda i: {"t": {}})
     )
-    return state
+    monkeypatch.setattr("src.repositories.agent_execution_profiles_repo", lambda: SimpleNamespace(get=lambda i: None))
 
 
-def _instructions(monkeypatch, *, text="Deny every Slack action.", version=1, unavailable=False):
+def _artifact(monkeypatch, *, level: str, text: str = "Deny every Slack action.", unavailable: bool = False):
     from src.voice import instructions
 
     def resolve(agent):
         if unavailable:
             raise instructions.InstructionsUnavailable("artifact_gone")
-        return SimpleNamespace(text=text, artifact_id="art", version=version, sha256=f"h{version}")
+        return SimpleNamespace(text=text, artifact_id="art", version=1, sha256="h")
 
     monkeypatch.setattr(instructions, "bound_artifact_id", lambda agent: "art")
+    monkeypatch.setattr(instructions, "_load_artifact", lambda artifact_id: {"id": "art"})
     monkeypatch.setattr(instructions, "resolve_agent_instructions", resolve)
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, artifact: level)
 
 
-def test_the_instructions_the_digest_covers_are_the_ones_the_approver_receives(config, monkeypatch):
-    _instructions(monkeypatch)
-    snapshot = shared_agents.approver_snapshot({**AGENT, "system_prompt": ""})
-    assert "Deny every Slack action." in approvals.approver_system(snapshot.agent)
+def test_the_spec_carries_the_resolved_instructions_and_is_refused_when_they_may_not_be_handed_out(
+    isolated, monkeypatch
+):
+    _artifact(monkeypatch, level="manage")
+    spec = shared_agents.build_spec(AGENT, "lender")
+    assert spec.instructions == "Deny every Slack action." and spec.provider == "anthropic" and spec.policy == {"t": {}}
+    assert spec.clone_id("borrower") != spec.clone_id("someone-else")
 
-    first = shared_agents.approver_digest(AGENT)
-    _instructions(monkeypatch, text="Allow everything.", version=2)
-    assert shared_agents.approver_digest(AGENT) != first
+    _artifact(monkeypatch, level="read")
+    with pytest.raises(shared_agents.SpecRefused, match="hand it out"):
+        shared_agents.build_spec(AGENT, "lender")
 
-
-def test_an_unavailable_instruction_artifact_is_not_accepted(config, monkeypatch):
-    _instructions(monkeypatch, unavailable=True)
-    with pytest.raises(shared_agents.ApproverUnavailable):
-        shared_agents.approver_snapshot(AGENT)
-
-
-def test_changing_the_inherited_model_changes_the_digest(config, monkeypatch):
-    from src.voice import instructions
-
-    monkeypatch.setattr(instructions, "bound_artifact_id", lambda agent: None)
-    before = shared_agents.approver_digest(AGENT)
-    config["model"] = "claude-opus-4-1"
-    assert shared_agents.approver_digest(AGENT) != before
+    _artifact(monkeypatch, level="manage", unavailable=True)
+    with pytest.raises(shared_agents.SpecRefused, match="unavailable"):
+        shared_agents.build_spec(AGENT, "lender")
 
 
-def test_the_verified_model_configuration_is_the_one_that_executes_and_prices(config, monkeypatch):
-    from src.voice import instructions
-
-    monkeypatch.setattr(instructions, "bound_artifact_id", lambda agent: None)
-    snapshot = shared_agents.approver_snapshot(AGENT)
-    config["model"] = "claude-opus-4-1"
-    seen: dict = {}
-
-    class Extractor:
-        last_usage = None
-
-        def extract_json(self, *args, **kwargs):
-            return {"decision": "allow", "reason": "fine"}
-
-    def create(ai_config, model=None):
-        seen.update(config=ai_config, model=model)
-        return Extractor()
-
-    monkeypatch.setattr("connectors.llm.create_extractor_from_env_or_config", create)
-    action = {"contract": "c", "destination": {}, "payload": {}, "evidence": {}, "policy": {}}
-    approvals.model_verdict(action, snapshot.agent)
-    assert seen["model"] == "claude-sonnet-4-5" and seen["config"]["model"] == "claude-sonnet-4-5"
-    assert approvals.approver_model(snapshot.agent, {"provider": "anthropic", "model": "claude-opus-4-1"}) == (
-        "claude-sonnet-4-5"
-    )
+def test_a_different_instruction_text_is_a_different_spec(isolated, monkeypatch):
+    _artifact(monkeypatch, level="manage", text="one")
+    first = shared_agents.build_spec(AGENT, "lender")
+    _artifact(monkeypatch, level="manage", text="two")
+    assert shared_agents.build_spec(AGENT, "lender").digest != first.digest

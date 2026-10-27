@@ -254,7 +254,8 @@ def _evaluate(
     _binding_checks(run, definition, owner, borrowed)
     _data_read_checks(run, report, definition, owner)
     agents = _agent_checks(run, report, definition, owner)
-    approvers = _approver_checks(run, definition, owner)
+    borrowed, borrowed_agents = _borrowed_checks(run, definition, owner)
+    agents.update(borrowed_agents)
     _sandbox_checks(run, definition)
     connection_sources = _connection_checks(run, definition, owner)
     consent_pins = _consent_checks(run, report, definition, owner, connection_sources)
@@ -268,8 +269,8 @@ def _evaluate(
     _nested_checks(run, report, definition, owner, probe, prober, depth, visited | {run.artifact_id})
     _disclosure_checks(run, report, validated.disclosure, acknowledged, definition)
     report.pins["agents"] = {slug: data["agent_id"] for slug, data in agents.items()}
-    if approvers:
-        report.pins["approver_agents"] = approvers
+    if borrowed:
+        report.pins["borrowed_agents"] = borrowed
     report.execution_snapshot["agents"] = _snapshot_agents(definition, agents, owner)
     if probe:
         _probe_checks(run, report, connection_sources, prober)
@@ -434,31 +435,21 @@ def _agent_checks(
         if problem or agent_owner is None:
             run.red("agent_owner", problem or "unknown agent owner", path=path, subject=step.slug)
             continue
-        other = agent_owner != owner
-        if other and not shared_agents.enabled():
-            run.red(
-                "agent_other_owner",
-                "an agent that belongs to someone else cannot run in a workflow yet; use one of the owner's agents",
-                path=path,
-                subject=step.slug,
-            )
-            continue
-        result, agent = rights.agent_rights(agent_owner, step.slug)
-        if not result.ok or agent is None:
-            run.red(result.code, result.message, path=path, subject=step.slug)
-            continue
-        if other:
-            gap = shared_agents.shared_agent_problem(owner, agent)
-            if gap or not rights.user_is_active(agent_owner):
+        if agent_owner != owner:
+            if not shared_agents.enabled():
                 run.red(
-                    "agent_not_shared",
-                    gap or "the agent's owner is not an active account",
+                    "agent_other_owner",
+                    "an agent that belongs to someone else cannot run in a workflow yet; use one of the owner's agents",
                     path=path,
                     subject=step.slug,
                 )
-                continue
+            continue
+        result, agent = rights.agent_rights(owner, step.slug)
+        if not result.ok or agent is None:
+            run.red(result.code, result.message, path=path, subject=step.slug)
+            continue
         run.ok("agent_ready", f"agent {step.slug} is ready", path=path, subject=step.slug)
-        found[_agent_key(step.slug, agent_owner, owner)] = {
+        found[step.slug] = {
             "agent_id": agent["id"],
             "digest": rights.agent_digest(agent),
             "profile": load_effective_profile(agent["id"]),
@@ -466,44 +457,34 @@ def _agent_checks(
     return found
 
 
-def _agent_key(slug: str, agent_owner: str, owner: str) -> str:
-    return slug if agent_owner == owner else f"{agent_owner}/{slug}"
-
-
-def _approver_checks(run: _Run, definition: dict[str, Any], owner: str) -> dict[str, dict[str, Any]]:
+def _borrowed_checks(
+    run: _Run, definition: dict[str, Any], owner: str
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    from app.agent_execution_policy import load_effective_profile
     from src.repositories import workflow_authority_repo
 
     pins: dict[str, dict[str, Any]] = {}
+    found: dict[str, dict[str, Any]] = {}
     requirements = shared_agents.lent_requirements(definition, owner)
     if not requirements:
-        return pins
+        return pins, found
     live = workflow_authority_repo().live_consents(run.artifact_id, run.now)
     for req in requirements:
         path = f"bindings.{req.binding}"
         if not shared_agents.enabled():
             run.red(
                 "shared_agents_off",
-                "another person's agent as an approver is switched off on this server",
+                "another person's agent is switched off on this server",
                 path=path,
                 subject=req.slug,
             )
             continue
         if req.person_user_id is None or not rights.user_is_active(req.person_user_id):
-            run.red(
-                "approver_owner_unknown",
-                f"{req.person_label} is not an active person",
-                path=path,
-                subject=req.slug,
-            )
+            run.red("agent_lender_unknown", f"{req.person_label} is not an active person", path=path, subject=req.slug)
             continue
         result, agent = rights.agent_rights(req.person_user_id, req.slug)
         if not result.ok or agent is None:
             run.red(result.code, f"{req.person_label}: {result.message}", path=path, subject=req.slug)
-            continue
-        try:
-            snapshot = shared_agents.approver_snapshot(agent)
-        except shared_agents.ApproverUnavailable as exc:
-            run.red("approver_agent_unusable", str(exc), path=path, subject=req.slug)
             continue
         row = next(
             (
@@ -511,34 +492,50 @@ def _approver_checks(run: _Run, definition: dict[str, Any], owner: str) -> dict[
                 for r in live
                 if r["person_user_id"] == req.person_user_id
                 and r["connection_ref"] == shared_agents.agent_connection(req.slug)
+                and (r.get("scope") or {}).get("kind") == shared_agents.CONSENT_KIND
+                and (r.get("scope") or {}).get("agent_id") == agent["id"]
+                and all(shared_agents.covers((r.get("scope") or {}).get("operations"), op) for op in req.operations)
             ),
             None,
         )
-        code = "approver_consent_missing" if row is None else shared_agents.consent_problem(row, agent, req, snapshot.digest)
-        if row is None or code == "approver_consent_missing":
+        if row is None:
             run.red(
-                "approver_consent_missing",
-                f"{req.person_label} has not agreed to lend agent {req.slug} to approve {', '.join(req.steps)}",
+                "agent_loan_missing",
+                f"{req.person_label} has not agreed to lend agent {req.slug} for {', '.join(req.operations)}",
                 path=path,
                 subject=req.slug,
             )
-        elif code == "approver_agent_changed":
-            run.red(
-                code,
-                f"agent {req.slug} was changed after {req.person_label} agreed to lend it; they have to agree again",
-                path=path,
-                subject=req.slug,
-            )
-        else:
-            run.ok("approver_agent_lent", f"{req.person_label} lent agent {req.slug} as an approver", path=path)
-            pins[req.binding] = {
-                "agent_id": agent["id"],
-                "agent_digest": snapshot.digest,
-                "owner_user_id": req.person_user_id,
-                "consent_id": row["id"],
-                "steps": list(req.steps),
-            }
-    return pins
+            continue
+        try:
+            spec = shared_agents.build_spec(agent, req.person_user_id)
+        except shared_agents.SpecRefused as exc:
+            run.red("agent_not_lendable", str(exc), path=path, subject=req.slug)
+            continue
+        run.ok("agent_lent", f"{req.person_label} lent agent {req.slug}", path=path)
+        borrowed = {
+            "consent_id": row["id"],
+            "lender_user_id": req.person_user_id,
+            "source_agent_id": agent["id"],
+            "spec_digest": spec.digest,
+        }
+        pins[req.binding] = {
+            **borrowed,
+            "agent_id": spec.clone_id(owner),
+            "slug": spec.clone_slug(owner),
+            "operations": list(req.operations),
+        }
+        found[f"{req.person_user_id}/{req.slug}"] = {
+            "agent_id": spec.clone_id(owner),
+            "digest": spec.clone_digest(owner),
+            "profile": load_effective_profile(agent["id"]),
+            "exec_slug": spec.clone_slug(owner),
+            "borrowed": borrowed,
+        }
+    return pins, found
+
+
+def _agent_key(slug: str, agent_owner: str, owner: str) -> str:
+    return slug if agent_owner == owner else f"{agent_owner}/{slug}"
 
 
 def _snapshot_agents(
@@ -559,8 +556,9 @@ def _snapshot_agents(
             "profile": compose_step_profile(data["profile"], step.profile),
             "sandbox": step.sandbox,
         }
-        if agent_owner and agent_owner != owner:
-            out[step.name]["agent_owner_user_id"] = agent_owner
+        if data.get("borrowed"):
+            out[step.name]["exec_slug"] = data["exec_slug"]
+            out[step.name]["borrowed"] = data["borrowed"]
     return out
 
 

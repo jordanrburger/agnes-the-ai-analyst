@@ -73,6 +73,7 @@ def activate(
         raise NotReady(report)
     if not get_agent_workflows_enabled():
         raise FeatureOff("workflows were turned off while the check ran")
+    _materialize_borrowed(report.pins.get("borrowed_agents") or {}, user_id)
     stamp = (now or datetime.now(UTC)).isoformat()
     acknowledgements = [
         {
@@ -96,7 +97,7 @@ def activate(
         execution_snapshot=_json_safe(report.execution_snapshot),
         acknowledgements=_json_safe(acknowledgements),
     )
-    _tell_agent_owners(activation, user_id, artifact_id)
+    _tell_lenders(report.pins.get("borrowed_agents") or {}, activation["id"], artifact_id)
     logger.info(
         "workflow activated artifact=%s version=%s activation=%s epoch=%s",
         artifact_id,
@@ -107,21 +108,34 @@ def activate(
     return activation
 
 
-def _tell_agent_owners(activation: dict[str, Any], activator: str, artifact_id: str) -> None:
+def _materialize_borrowed(pins: dict[str, Any], borrower_user_id: str) -> None:
+    from src.repositories import agents_repo
+    from src.workflows import shared_agents
+
+    for pin in pins.values():
+        source = agents_repo().get_by_id(pin["source_agent_id"])
+        if source is None:
+            raise WorkflowError("a lent agent no longer exists; check readiness again")
+        try:
+            spec = shared_agents.build_spec(source, pin["lender_user_id"])
+            if spec.digest != pin["spec_digest"]:
+                raise WorkflowError("a lent agent changed while the workflow was being activated; try again")
+            shared_agents.materialize(spec, borrower_user_id)
+        except shared_agents.SpecRefused as exc:
+            raise WorkflowError(str(exc)) from exc
+
+
+def _tell_lenders(pins: dict[str, Any], activation_id: str, artifact_id: str) -> None:
     from src.workflows.notify import deliver
 
-    snapshot = (activation.get("execution_snapshot") or {}).get("agents") or {}
-    for step, entry in snapshot.items():
-        owner = entry.get("agent_owner_user_id")
-        if not owner or owner == activator:
-            continue
+    for binding, pin in pins.items():
         deliver(
-            owner,
+            pin["lender_user_id"],
             {
-                "kind": "workflow_shared_agent",
-                "title": "Your agent is used in a workflow",
-                "body": f"Agent {entry.get('slug')} runs step {step} of a workflow whose owner you shared it with",
-                "event_key": f"workflow-shared-agent:{activation['id']}:{entry.get('agent_id')}:{step}",
+                "kind": "workflow_agent_borrowed",
+                "title": "Your agent was copied into a workflow",
+                "body": "A workflow you lent an agent to was activated; its runs use a copy of the agent's instructions.",
+                "event_key": f"workflow-agent-borrowed:{activation_id}:{binding}",
                 "url": f"/artifacts/{artifact_id}",
                 "target_type": "artifact",
                 "target_id": artifact_id,

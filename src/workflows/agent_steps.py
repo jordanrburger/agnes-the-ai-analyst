@@ -22,7 +22,6 @@ from src.workflows.engine.executors import (
     StepWaiting,
     registry,
 )
-from src.workflows.shared_agents import shared_agent_problem
 
 logger = logging.getLogger(__name__)
 
@@ -254,16 +253,18 @@ class AgentStepExecutor:
         agent = agents_repo().get_by_id(str(snapshot["agent_id"]))
         if agent is None or agent.get("deleted_at") is not None:
             return StepBlocked("the step's agent no longer exists")
-        agent_owner = str(snapshot.get("agent_owner_user_id") or ctx.owner_user_id)
-        if str(agent.get("owner_user_id")) != agent_owner:
-            return StepBlocked("the step's agent no longer belongs to the person who owned it at activation")
-        if agent_owner != str(ctx.owner_user_id):
-            problem = shared_agent_problem(ctx.owner_user_id, agent)
-            if problem:
-                return StepBlocked(f"the step's agent cannot run: {problem}")
+        if str(agent.get("owner_user_id")) != str(ctx.owner_user_id):
+            return StepBlocked("the step's agent no longer belongs to the workflow's owner")
         block = agent_run_block(agent, ctx.owner_user_id)
         if block:
             return StepBlocked(f"the step's agent cannot run: {block}")
+        borrowed = snapshot.get("borrowed") or {}
+        if borrowed:
+            from src.workflows.shared_agents import borrow_problem
+
+            loan_problem = borrow_problem(borrowed["consent_id"], borrowed["lender_user_id"])
+            if loan_problem:
+                return StepBlocked(f"the step's agent cannot run: {loan_problem}")
         pinned_digest = snapshot.get("agent_digest")
         if not pinned_digest:
             return StepBlocked("the activation did not pin this agent's configuration")
@@ -347,7 +348,8 @@ class AgentStepExecutor:
             instructions=instructions,
             tool_constraints=tool_constraints,
             tool_forbidden=tool_forbidden,
-            agent_owner_user_id=agent_owner if agent_owner != str(ctx.owner_user_id) else None,
+            loan_consent_id=borrowed.get("consent_id"),
+            lender_user_id=borrowed.get("lender_user_id"),
         )
         return Prepared(claim, compose_prompt(ctx, response_format), response_format, bound, dict(subject), dict(agent))
 
@@ -382,7 +384,7 @@ class AgentStepExecutor:
             "agent_id": prepared.agent["id"],
             "owner_user_id": prepared.agent["owner_user_id"],
             "trigger_kind": TRIGGER_KIND,
-            "trigger_ref": f"workflow:{ctx.root_run_id}:{ctx.run_id}",
+            "trigger_ref": f"workflow:{ctx.root_run_id}",
             "prompt": ctx.step_name,
             "triggered_by_user_id": ctx.initiator_user_id,
         }

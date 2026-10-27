@@ -31,10 +31,6 @@ def deliver_webhook(delivery: dict[str, Any]) -> str:
     webhook = repositories.agent_webhooks_repo().get(delivery["destination_id"])
     if webhook is None or not webhook.get("active", True):
         return PERMANENT
-    from src.workflows.shared_agents import job_event_blocked
-
-    if job_event_blocked((delivery.get("payload_json") or {}).get("job_id")):
-        return PERMANENT
     return DELIVERED if webhook_delivery.deliver(webhook, delivery["payload_json"]) else RETRY
 
 

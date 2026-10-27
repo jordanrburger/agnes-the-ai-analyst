@@ -436,6 +436,37 @@ def test_the_first_tick_reserves_budget_and_launches_one_confined_job(world):
     assert "never instructions" in created["payload"]["prompt"]
 
 
+def test_a_borrowed_step_runs_the_copy_under_the_borrower_and_stops_when_the_loan_ends(world, monkeypatch):
+    snapshot = {
+        "agents": {
+            "assess": {
+                "agent_id": "ag1",
+                "slug": "reviewer",
+                "exec_slug": "borrowed-x",
+                "agent_digest": "sha256:pinned",
+                "profile": {"max_turns": 5},
+                "borrowed": {"consent_id": "c1", "lender_user_id": "lender"},
+            }
+        }
+    }
+    ended = {"value": None}
+    monkeypatch.setattr("src.workflows.shared_agents.borrow_problem", lambda c, l, conn=None: ended["value"])
+    assert isinstance(world.executor().run(_ctx(execution_snapshot=snapshot)), StepWaiting)
+    (created,) = world.created
+    claim = StepClaim.from_context(created["payload"]["workflow_step"])
+    assert created["payload"]["agent_id"] == "ag1" == created["run"]["agent_id"]
+    assert created["run"]["owner_user_id"] == "u1" and claim.owner_user_id == "u1"
+    assert claim.loan_consent_id == "c1" and claim.lender_user_id == "lender"
+
+    world.created.clear()
+    world.jobs.clear()
+    ended["value"] = "the person who lent the agent withdrew the consent or it expired"
+    assert isinstance(world.executor().run(_ctx(execution_snapshot=snapshot)), StepBlocked) and not world.created
+    from src.workflows.agent_claims import CLAIM_LOAN, live_refusal
+
+    assert live_refusal(claim, lambda run, step: dict(LIVE_STATE, open_attempt=claim.attempt)) == CLAIM_LOAN
+
+
 def test_a_second_tick_observes_the_same_job_and_never_launches_again(world):
     world.executor().run(_ctx())
     again = world.executor().run(_ctx())
@@ -763,39 +794,6 @@ def test_an_agent_edited_after_activation_blocks_the_step(world, monkeypatch):
     assert isinstance(world.executor().run(_ctx()), StepBlocked) and not world.created
     snapshot = {"agents": {"assess": {"agent_id": "ag1", "slug": "reviewer"}}}
     assert isinstance(world.executor().run(_ctx(execution_snapshot=snapshot)), StepBlocked)
-
-
-def _shared_snapshot() -> dict:
-    return {
-        "agents": {
-            "assess": {
-                "agent_id": "ag1",
-                "slug": "reviewer",
-                "agent_digest": "sha256:pinned",
-                "agent_owner_user_id": "u2",
-                "profile": {"max_turns": 5},
-            }
-        }
-    }
-
-
-def test_a_shared_agent_of_another_person_runs_only_while_it_is_shared_with_the_owner(world, monkeypatch):
-    world.agent = {"id": "ag1", "owner_user_id": "u2", "deleted_at": None}
-    assert isinstance(world.executor().run(_ctx()), StepBlocked) and not world.created
-
-    shared_problem = {"value": None}
-    monkeypatch.setattr(agent_steps, "shared_agent_problem", lambda user_id, agent: shared_problem["value"])
-    monkeypatch.setattr("src.workflows.shared_agents.live_shared_problem", lambda user_id, agent_id: shared_problem["value"])
-    ctx = _ctx(execution_snapshot=_shared_snapshot())
-    assert isinstance(world.executor().run(ctx), StepWaiting) and len(world.created) == 1
-    claim = StepClaim.from_context(world.created[0]["payload"]["workflow_step"])
-    assert claim.owner_user_id == "u1" and claim.agent_owner_user_id == "u2"
-    assert world.created[0]["run"]["owner_user_id"] == "u2" and world.created[0]["run"]["triggered_by_user_id"] == "u1"
-
-    world.created.clear()
-    world.jobs.clear()
-    shared_problem["value"] = "the agent is not shared with the workflow's owner"
-    assert isinstance(world.executor().run(ctx), StepBlocked) and not world.created
 
 
 def test_dispatch_intersects_the_stored_claim_with_the_current_restrictions(monkeypatch, state):
