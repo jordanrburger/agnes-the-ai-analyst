@@ -61,19 +61,19 @@ export const AnswerFooter = ({
   return (
     <AnswerActions
       copyText={copyText}
-      extraActions={
-        copyText
+      extraActions={[
+        ...(pinToHome
           ? [
-              ...(pinToHome
-                ? [
-                    {
-                      id: 'pin-home',
-                      label: pinned ? PIN_COPY.pinned : PIN_COPY.label,
-                      icon: <Pin />,
-                      onSelect: () => pinNow(pinToHome),
-                    },
-                  ]
-                : []),
+              {
+                id: 'pin-home',
+                label: pinned ? PIN_COPY.pinned : PIN_COPY.label,
+                icon: <Pin />,
+                onSelect: () => pinNow(pinToHome),
+              },
+            ]
+          : []),
+        ...(copyText
+          ? [
               {
                 id: 'artifact',
                 label: 'Save as artifact',
@@ -95,8 +95,8 @@ export const AnswerFooter = ({
                 },
               },
             ]
-          : undefined
-      }
+          : []),
+      ]}
       onCopy={() => toast.success('Message copied')}
       vote={vote}
       onVote={rate}
