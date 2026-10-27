@@ -3,9 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RUN_LIVE, RUN_TEST, RUN_TEST_DETAIL, SHOW, WF_ID } from './testing/fixtures'
 import { bodyOf, json, renderAt, requestsTo, stubFetch } from './testing/harness'
 
-vi.mock('../../patterns/ProseBlocks', () => ({
-  DiagramFigure: ({ source }: { source: string }) => <pre>{source}</pre>,
-}))
+vi.mock('../../patterns/FlowDiagram', () => ({ FlowDiagram: () => null }))
 
 stubFetch()
 

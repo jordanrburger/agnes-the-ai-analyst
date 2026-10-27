@@ -16,8 +16,28 @@ import {
   stubFetch,
 } from '../../features/workflows/testing/harness'
 
-vi.mock('../../patterns/ProseBlocks', () => ({
-  DiagramFigure: ({ source }: { source: string }) => <pre data-testid="diagram">{source}</pre>,
+vi.mock('../../patterns/FlowDiagram', () => ({
+  FlowDiagram: ({
+    nodes,
+    onOpen,
+  }: {
+    nodes: { id: string; title: string; openable?: boolean }[]
+    onOpen: (id: string) => void
+  }) => (
+    <ul data-testid="diagram">
+      {nodes.map((node) => (
+        <li key={node.id}>
+          {node.openable ? (
+            <button type="button" onClick={() => onOpen(node.id)}>
+              {`Diagram step ${node.title}`}
+            </button>
+          ) : (
+            node.title
+          )}
+        </li>
+      ))}
+    </ul>
+  ),
 }))
 
 stubFetch()
@@ -30,9 +50,20 @@ describe('Workflow detail', () => {
     renderAt(PAGE)
     expect(await screen.findByRole('heading', { name: 'Support watch' })).toBeInTheDocument()
     const source = (await screen.findByTestId('diagram')).textContent ?? ''
-    for (const step of ['Read', 'Decide', 'Ask', 'Notify']) expect(source).toContain(step)
+    for (const step of ['Read', 'Decide?', 'Ask', 'Notify']) expect(source).toContain(step)
     for (const path of ['Read', 'Decide', 'Decide › Ask', 'Notify'])
       expect(screen.getAllByText(path).length).toBeGreaterThan(0)
+  })
+
+  it('takes a step picked in the diagram to its description below', async () => {
+    const scrolled = vi.fn()
+    Element.prototype.scrollIntoView = scrolled
+    window.matchMedia = vi.fn().mockReturnValue({ matches: false }) as unknown as typeof matchMedia
+    renderAt(PAGE)
+    fireEvent.click(await screen.findByRole('button', { name: 'Diagram step Ask' }))
+    const row = document.getElementById('workflow-step-decide-ask')!
+    expect(row).toHaveFocus()
+    expect(scrolled).toHaveBeenCalled()
   })
 
   it('checks the shown version, and asks the connections only on request', async () => {
