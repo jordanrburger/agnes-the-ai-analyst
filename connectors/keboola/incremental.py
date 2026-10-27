@@ -153,9 +153,7 @@ def merge_parquet(
                     logger.warning("merge: failed to apply dtype %s to %r: %s", dtype, col, e)
 
     decimal_targets = {
-        f.name: f.type
-        for f in (pyarrow_schema or [])
-        if pa.types.is_decimal(f.type) and f.name in delta_df.columns
+        f.name: f.type for f in (pyarrow_schema or []) if pa.types.is_decimal(f.type) and f.name in delta_df.columns
     }
     if decimal_targets:
         delta_df = _reread_decimal_columns(new_csv, delta_df, list(decimal_targets))
