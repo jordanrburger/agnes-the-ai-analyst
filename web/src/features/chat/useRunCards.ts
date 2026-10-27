@@ -218,6 +218,11 @@ export const useRunCards = ({
   }, [pendingRun, onMissing])
 
   useEffect(() => {
+    if (pendingRun && agentRef && query.isError) {
+      setPendingRun(null)
+      onMissing(pendingRun)
+      return
+    }
     if (!pendingRun || !agentRef || !query.isSuccess || query.isFetching) return
     const entry = entryHolding(entries, pendingRun)
     if (entry) {
@@ -265,6 +270,7 @@ export const useRunCards = ({
     pendingRun,
     agentRef,
     query.isSuccess,
+    query.isError,
     query.isFetching,
     entries,
     sessionId,

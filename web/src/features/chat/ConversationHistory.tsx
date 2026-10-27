@@ -24,7 +24,7 @@ export function ConversationHistory({
   onPick: (item: ConversationListItem) => void
 }) {
   const list = useQuery({
-    queryKey: [CONVERSATION_HISTORY_KEY, agentId],
+    queryKey: [CONVERSATION_HISTORY_KEY, agentId, currentId],
     queryFn: () => conversationApi.list(agentId),
     retry: false,
   })
