@@ -65,20 +65,34 @@ def _switch_on() -> bool:
     return get_agent_workflows_enabled()
 
 
+def _source_matches(source: Mapping[str, Any] | None, provider: str) -> bool:
+    if not source:
+        return False
+    haystack = " ".join(str(source.get(k) or "") for k in ("id", "name", "url")).lower()
+    return provider.lower() in haystack
+
+
 def resolve_tool_ids(tools: list[str]) -> tuple[list[str], str | None]:
-    from src.repositories import tool_registry_repo
+    from src.repositories import mcp_sources_repo, tool_registry_repo
 
     rows = tool_registry_repo().list_by_mode("passthrough", enabled_only=True)
+    sources: dict[str, Any] = {}
     ids: list[str] = []
     for name in tools:
         contract = contract_registry.get_contract(name)
         if contract is None or contract.effect != "read":
             return [], f"{name} is not a read action contract"
-        match = [
-            r
-            for r in rows
-            if name in (r.get("tool_id"), r.get("exposed_name"), r.get("original_name")) and not r.get("mutating")
-        ]
+        if not contract.mcp_tool:
+            return [], f"{name} has no upstream tool declared"
+        match = []
+        for row in rows:
+            if row.get("original_name") != contract.mcp_tool or row.get("mutating"):
+                continue
+            source_id = str(row.get("source_id") or "")
+            if source_id not in sources:
+                sources[source_id] = mcp_sources_repo().get(source_id)
+            if _source_matches(sources[source_id], contract.provider):
+                match.append(row)
         if not match:
             return [], f"no read-only connected tool is registered for {name}"
         ids.extend(str(r["tool_id"]) for r in match)
@@ -196,7 +210,7 @@ class AgentStepExecutor:
         tool_ids, problem = resolve_tool_ids(tools)
         if problem:
             return StepBlocked(problem)
-        subject = users_repo().get_by_id(ctx.owner_user_id)
+        subject = users_repo().get_by_id(ctx.credential_subject_user_id or ctx.owner_user_id)
         if subject is None or not subject.get("email"):
             return StepBlocked("the credential subject has no active account")
         candidates = [

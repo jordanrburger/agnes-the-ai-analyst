@@ -518,14 +518,18 @@ def test_the_worker_hands_the_session_its_claim_and_refuses_a_dead_one(monkeypat
         agent_steps.step_launch_kwargs({"agent_id": "ag1"})
 
 
-def test_resolving_tools_needs_a_read_contract_and_a_non_mutating_registered_tool(monkeypatch):
+def test_resolving_tools_goes_through_the_contract_upstream_name_and_provider(monkeypatch):
     rows = [
-        {"tool_id": "t_read", "exposed_name": "linear.read_issues", "mutating": False},
-        {"tool_id": "t_write", "exposed_name": "linear.create_comment", "mutating": True},
+        {"tool_id": "t_read", "original_name": "list_issues", "source_id": "s_linear", "mutating": False},
+        {"tool_id": "t_other", "original_name": "list_issues", "source_id": "s_other", "mutating": False},
+        {"tool_id": "t_write", "original_name": "list_issues", "source_id": "s_linear", "mutating": True},
+        {"tool_id": "t_comment", "original_name": "save_comment", "source_id": "s_linear", "mutating": True},
     ]
+    sources = {"s_linear": {"id": "s_linear", "name": "Linear"}, "s_other": {"id": "s_other", "name": "Wiki"}}
     monkeypatch.setattr(
         "src.repositories.tool_registry_repo", lambda: types.SimpleNamespace(list_by_mode=lambda *a, **k: rows)
     )
+    monkeypatch.setattr("src.repositories.mcp_sources_repo", lambda: types.SimpleNamespace(get=sources.get))
     assert agent_steps.resolve_tool_ids(["linear.read_issues"]) == (["t_read"], None)
     assert agent_steps.resolve_tool_ids(["linear.create_comment"])[1]
     assert agent_steps.resolve_tool_ids(["linear.read_comments"])[1]
@@ -559,3 +563,13 @@ def test_cancel_asks_the_agent_run_to_stop_and_keeps_the_charge_uncertain(world,
     budget = Budget()
     world.executor().cancel(_ctx(budget))
     assert stopped == [(world.created[0]["run"]["id"], "u1")] and budget.unknown == ["res1"]
+
+
+def test_the_credential_subject_comes_from_the_engine_context(world, monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        "src.repositories.users_repo",
+        lambda: types.SimpleNamespace(get_by_id=lambda i: seen.append(i) or {"id": i, "email": "c@x"}),
+    )
+    world.executor().run(_ctx(credential_subject_user_id="consenter"))
+    assert seen == ["consenter"] and world.created[0]["payload"]["owner_email"] == "c@x"

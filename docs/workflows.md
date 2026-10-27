@@ -201,7 +201,7 @@ An `agent` step is run by the agent executor (`src/workflows/agent_steps.py`). E
 
 The session runs with the profile `workflow-step`, a stricter form of the action-mode confinement: no shell, files, web, delegation or wallet tools, and no `data_apps`, `git` or `foundation_mcp` tickets. The claim lives on the session row, written by the server; the broker never takes a client flag. On every broker call (`require_broker_ticket`) and every connected-tool call the claim is checked against the database: the run and root run are running and not cancelled, the workflow is not paused, the authority epoch is unchanged, and the step still has this attempt open. Only the `main` and `mcp` legs are served, `/agnes-api` replays and `/agnes-foundation` are refused as in action mode, and a connected tool is allowed only if its registry id is in the claim and it is not mutating. The model budget of the session is the reservation bound. A dry run is launched the same way.
 
-A read contract named in a step's `tools` reaches a connected MCP tool when a registered, enabled, non-mutating passthrough tool has the contract name as its id, exposed name or original name; a tool that cannot be matched blocks the step.
+A read contract named in a step's `tools` reaches a connected MCP tool through the contract registry: each read contract declares its upstream tool name (`linear.read_issues` is `list_issues`, `linear.read_comments` is `list_comments`), and the step may call a registered, enabled, non-mutating passthrough tool of that name whose source belongs to the contract's provider. A tool that cannot be matched blocks the step. The credential subject of the session is the one the engine's authority decision names, the owner when none is given.
 
 ## Not built yet
 

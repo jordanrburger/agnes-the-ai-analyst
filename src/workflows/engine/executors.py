@@ -58,6 +58,7 @@ class StepContext:
     budget: BudgetPort
     agent_run_id: str | None = None
     deadline_at: datetime | None = None
+    credential_subject_user_id: str | None = None
 
     @property
     def dry_run(self) -> bool:
