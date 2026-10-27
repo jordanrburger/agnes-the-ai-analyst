@@ -1551,6 +1551,7 @@ flowchart LR
   e_apiMcpConnector -->|"Runs keboola-mcp-server with the connection's token in its environment [MCP…"| e_keboola
   e_apiMcpConnector -->|"uv fetches the pinned keboola-mcp-server on first use [HTTPS]"| e_packageIndex
   e_apiWorkflows -->|"Reads whether a connection is enabled, granted and connected, and probes it…"| e_apiMcpSources
+  e_apiWorkflows -->|"Sends workflow call actions (Linear, Slack) through the connected MCP source…"| e_apiMcpConnector
   e_apiMarketplaceServer -->|"Narrows an agent caller to its scope [in-process]"| e_apiAgentAuthority
   e_apiChatClient -->|"Runnable agents and agent memories [HTTPS]"| e_apiAgentsApi
   e_apiMcp -->|"Scopes the graph tools [in-process]"| e_apiSharepointAccess
@@ -1605,6 +1606,7 @@ flowchart LR
   e_apiSourceAccess["BigQuery enforcement modes<br/>[Component in role: api: Python]"]
   e_apiCollectionsApi["Collections and fact graph API<br/>[Component in role: api: FastAPI]"]
   e_apiMcpSources["MCP sources<br/>[Component in role: api: FastAPI, MCP]"]
+  e_apiMcpConnector["Universal MCP connector<br/>[Component in role: api: Python, MCP]"]
   e_apiStackApi["Stack and library API<br/>[Component in role: api: FastAPI]"]
   e_apiMarketplaceApi["Marketplace and Store API<br/>[Component in role: api: FastAPI]"]
   e_apiStore["Store guardrails<br/>[Component in role: api: Python]"]
@@ -1650,6 +1652,7 @@ flowchart LR
   e_apiWorkflows -->|"Tells owners, deputies and new owners about consents, deputy actions and…"| e_apiNotify
   e_apiWorkflows -->|"Reads whether a connection is enabled, granted and connected, and probes it…"| e_apiMcpSources
   e_apiArtifactsService -->|"Pauses a trashed workflow and refuses to delete or purge what an activation…"| e_apiWorkflows
+  e_apiWorkflows -->|"Sends workflow call actions (Linear, Slack) through the connected MCP source…"| e_apiMcpConnector
   e_apiArtifacts -->|"Queues an admin-triggered GC [job queue]"| e_wkArtifactsJobs
   e_apiArtifacts -->|"Usage telemetry test send [HTTPS]"| e_otlpCollector
   e_apiArtifacts -->|"Artifacts tables, and the editor assistant's per-day spend reservations [SQL]"| e_appState
@@ -1726,7 +1729,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaArtifacts,e_spaWorkflows,e_spaPersonal,e_apiConfig,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiQuery,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCollectionsApi,e_apiMcpSources,e_apiArtifacts,e_apiWorkflows,e_apiArtifactsReader,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiArtifactsBlobStore,e_apiContentSystems,e_apiStackApi,e_apiMarketplaceApi,e_apiStore,e_apiProductEvents,e_apiNotify,e_apiVoice,e_apiWeb,e_apiChatClient,e_gwChatApi,e_gwArtifactChat,e_wkRuntime,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkMirror,e_wkLlmClient,e_wkArtifactsJobs,e_cliPublish,e_cliAdminContent component
+  class e_spaArtifacts,e_spaWorkflows,e_spaPersonal,e_apiConfig,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiQuery,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCollectionsApi,e_apiMcpSources,e_apiMcpConnector,e_apiArtifacts,e_apiWorkflows,e_apiArtifactsReader,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiArtifactsBlobStore,e_apiContentSystems,e_apiStackApi,e_apiMarketplaceApi,e_apiStore,e_apiProductEvents,e_apiNotify,e_apiVoice,e_apiWeb,e_apiChatClient,e_gwChatApi,e_gwArtifactChat,e_wkRuntime,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkMirror,e_wkLlmClient,e_wkArtifactsJobs,e_cliPublish,e_cliAdminContent component
   class e_appState,e_stateDisk datastore
   class e_gcp,e_objectStore,e_smtpRelay,e_webhookReceivers,e_otlpCollector external
   class e_coordination infra

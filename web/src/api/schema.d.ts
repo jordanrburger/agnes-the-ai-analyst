@@ -31668,6 +31668,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflow-approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List My Approvals
+         * @description Workflow approvals waiting for you: the actions you are the named approver of, or may answer as the owner or an active deputy.
+         */
+        get: operations["list_my_approvals_api_workflow_approvals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflow-approvals/{approval_id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide Approval
+         * @description Approve or reject one workflow action. Only a person in an interactive session may; tokens and agents are refused.
+         */
+        post: operations["decide_approval_api_workflow_approvals__approval_id__decision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflow-runs/{run_id}": {
         parameters: {
             query?: never;
@@ -37412,6 +37452,53 @@ export interface components {
             message: string;
             /** Path */
             path: string;
+        };
+        /** ApprovalItem */
+        ApprovalItem: {
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /**
+             * Content
+             * @description The exact destination, payload and evidence digests; null when the content cannot be verified.
+             */
+            content?: {
+                [key: string]: unknown;
+            } | null;
+            /** Contract */
+            contract?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Evidence Digest */
+            evidence_digest: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Id */
+            id: string;
+            /** Owner Routed */
+            owner_routed: boolean;
+            /** Payload Hash */
+            payload_hash: string;
+            /** Policy */
+            policy: string;
+            /** Policy Digest */
+            policy_digest: string;
+            /** Run Id */
+            run_id?: string | null;
+            /** Stage */
+            stage: number;
+            /** Step */
+            step?: string | null;
+        };
+        /** ApprovalList */
+        ApprovalList: {
+            /** Data */
+            data: components["schemas"]["ApprovalItem"][];
         };
         /** ApprovalPreview */
         ApprovalPreview: {
@@ -45594,6 +45681,21 @@ export interface components {
             /** Url Redacted */
             url_redacted?: string | null;
         };
+        /** DecisionBody */
+        DecisionBody: {
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "approve" | "reject";
+            /**
+             * Payload Hash
+             * @description The payload_hash of the content you reviewed; a mismatch is refused.
+             */
+            payload_hash: string;
+            /** Reason */
+            reason?: string | null;
+        };
         /** DecisionCreate */
         DecisionCreate: {
             /**
@@ -45672,57 +45774,6 @@ export interface components {
             statement: string;
             /** Title */
             title: string;
-        };
-        /** DecisionOut */
-        DecisionOut: {
-            /** Artifact Id */
-            artifact_id: string;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /**
-             * Decided At
-             * Format: date-time
-             */
-            decided_at: string;
-            /** Decided By Name */
-            decided_by_name?: string | null;
-            /** Decided By User Id */
-            decided_by_user_id?: string | null;
-            /** Id */
-            id: string;
-            /**
-             * Outcome
-             * @enum {string}
-             */
-            outcome: "accepted" | "rejected" | "deferred";
-            /** Rationale */
-            rationale: string;
-            /** Recorded By */
-            recorded_by?: string | null;
-            /** Recorded By Name */
-            recorded_by_name?: string | null;
-            /** Source Threads */
-            source_threads: components["schemas"]["DecisionSource"][];
-            /** Statement */
-            statement: string;
-            /** Superseded */
-            superseded: boolean;
-            /** Superseded By Id */
-            superseded_by_id?: string | null;
-            /** Supersedes Id */
-            supersedes_id?: string | null;
-            /** Title */
-            title: string;
-            /**
-             * Updated At
-             * Format: date-time
-             */
-            updated_at: string;
-            /** Version Number */
-            version_number?: number | null;
         };
         /** DecisionReading */
         DecisionReading: {
@@ -45918,7 +45969,7 @@ export interface components {
             /** Artifact Status */
             artifact_status?: string | null;
             /** Data */
-            data: components["schemas"]["DecisionOut"][];
+            data: components["schemas"]["app__api__artifact_decisions__DecisionOut"][];
             /** May Manage */
             may_manage: boolean;
         };
@@ -69705,6 +69756,57 @@ export interface components {
              */
             version?: number | null;
         };
+        /** DecisionOut */
+        app__api__artifact_decisions__DecisionOut: {
+            /** Artifact Id */
+            artifact_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Decided At
+             * Format: date-time
+             */
+            decided_at: string;
+            /** Decided By Name */
+            decided_by_name?: string | null;
+            /** Decided By User Id */
+            decided_by_user_id?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "accepted" | "rejected" | "deferred";
+            /** Rationale */
+            rationale: string;
+            /** Recorded By */
+            recorded_by?: string | null;
+            /** Recorded By Name */
+            recorded_by_name?: string | null;
+            /** Source Threads */
+            source_threads: components["schemas"]["DecisionSource"][];
+            /** Statement */
+            statement: string;
+            /** Superseded */
+            superseded: boolean;
+            /** Superseded By Id */
+            superseded_by_id?: string | null;
+            /** Supersedes Id */
+            supersedes_id?: string | null;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Version Number */
+            version_number?: number | null;
+        };
         /** TemplateGetResponse */
         app__api__claude_md__TemplateGetResponse: {
             /** Content */
@@ -69860,6 +69962,17 @@ export interface components {
             updated_at?: string | null;
             /** Updated By */
             updated_by?: string | null;
+        };
+        /** DecisionOut */
+        app__api__workflow_approvals__DecisionOut: {
+            /** Decided At */
+            decided_at?: string | null;
+            /** Decided Via */
+            decided_via?: string | null;
+            /** Id */
+            id: string;
+            /** State */
+            state: string;
         };
     };
     responses: never;
@@ -99217,7 +99330,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DecisionOut"];
+                    "application/json": components["schemas"]["app__api__artifact_decisions__DecisionOut"];
                 };
             };
             /** @description Not authenticated */
@@ -99264,7 +99377,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DecisionOut"];
+                    "application/json": components["schemas"]["app__api__artifact_decisions__DecisionOut"];
                 };
             };
             /** @description Not authenticated */
@@ -99360,7 +99473,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DecisionOut"];
+                    "application/json": components["schemas"]["app__api__artifact_decisions__DecisionOut"];
                 };
             };
             /** @description Not authenticated */
@@ -136758,6 +136871,104 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WhatsNewResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_my_approvals_api_workflow_approvals_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_approval_api_workflow_approvals__approval_id__decision_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["app__api__workflow_approvals__DecisionOut"];
                 };
             };
             /** @description Not authenticated */

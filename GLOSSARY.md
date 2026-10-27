@@ -1316,7 +1316,7 @@ A Workflow Run that sends nothing and shows what would have been sent. _(not bui
 _Avoid_: Dry run, simulation
 
 **Workflow Approval**:
-A decision by a named person, or by an approver agent, on the exact content of one outside action; it is used once and expires. A timeout never counts as approval. _(not built yet)_
+A decision by a named person, or by an approver agent, on the exact content of one outside action; it is used once and expires. A timeout never counts as approval. It can only be approved or rejected, never edited: to change the content, reject it and fix the Workflow.
 _Avoid_: Sign-off, confirmation
 
 **Workflow Consent**:
