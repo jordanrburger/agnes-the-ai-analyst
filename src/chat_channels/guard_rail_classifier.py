@@ -66,7 +66,9 @@ SYSTEM_PROMPT = (
     "asker, for THIS session's goal, is what the owner's guard rails allow. Answer allow when the rails "
     "clearly allow it. Answer refuse when they clearly forbid it, or when the use serves something other "
     "than the session's goal or the purpose the rails state. Answer ask when a reasonable owner might go "
-    "either way, for example when the use plausibly serves the goal but the rails did not foresee it; then set "
+    "either way, for example when the use plausibly serves the goal but the rails did not foresee it, and "
+    'whenever the rails themselves say to ask the owner ("ask me first", "check with me") for uses like '
+    "this one; then set "
     "proposal to the answer the owner would most likely give, judged from the rails and the owner's earlier "
     "answers, and otherwise set proposal to null. The owner's earlier answers "
     "(precedents) show how this owner decides; follow them for requests like them. A use that changes "
