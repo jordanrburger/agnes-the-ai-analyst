@@ -147,12 +147,16 @@ export function withoutAutolinks(node: JSONContent, source: string): JSONContent
   const explicit = new Set([
     ...Array.from(source.matchAll(/\]\(\s*<?([^)\s>]+)/g), (match) => match[1] as string),
     ...Array.from(
-      source.matchAll(/^[ \t]{0,3}\[[^\]\n]+\]:[ \t]*<?([^\s>]+)/gm),
+      source.matchAll(/^[ \t]{0,3}\[[^\]\n]+\]:\s*<?([^\s>]+)/gm),
       (match) => match[1] as string,
     ),
     ...Array.from(
       source.matchAll(/<((?:https?:\/\/|mailto:)[^\s<>]+)>/gi),
       (match) => match[1] as string,
+    ),
+    ...Array.from(
+      source.matchAll(/<([^\s@<>:]+@[^\s@<>]+)>/g),
+      (match) => `mailto:${match[1] as string}`,
     ),
   ])
   const clean = (item: JSONContent): JSONContent => ({

@@ -18,7 +18,7 @@ export const editPreviewKey = new PluginKey<PreviewState | null>('artifactAssist
 const MARK_STYLE: Record<EditMark['kind'], string> = {
   replace: 'background:var(--ds-primary-tint)',
   delete: 'background:var(--ds-accent-danger-bg);text-decoration:line-through',
-  move: 'background:var(--ds-surface-sunken);opacity:var(--ds-disabled-opacity)',
+  move: 'background:var(--ds-surface-sunken)',
 }
 
 const FOCUS_STYLE = 'outline:2px solid var(--ds-primary);outline-offset:2px'

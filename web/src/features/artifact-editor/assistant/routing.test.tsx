@@ -14,9 +14,9 @@ import {
   insertMarkdown,
   type RangeChange,
 } from '../transaction'
-import { focusEditBlock } from './editPreview'
+import { focusEditBlock, showEdit } from './editPreview'
 import { applyEdit, blockParser } from './applyEdit'
-import { buildCandidate, type EditOperation } from './blockEdit'
+import { buildCandidate, changeSummary, type EditOperation } from './blockEdit'
 import { storeFor } from './store'
 import { documentSnapshot } from './summary'
 import { AssistantPanel } from './AssistantPanel'
@@ -958,7 +958,7 @@ describe('edits to any part of the document', () => {
     store.accept(live)
     expect(JSON.stringify(editor.getJSON())).toBe(original)
     expect(store.get().canApply).toBe(false)
-    expect(store.get().applyNote).toMatch(/changed since Agnes looked/)
+    expect(store.get().applyNote).toMatch(/document changed/)
   })
 
   it('refuses a proposal the editor cannot apply cleanly and reports it dismissed', async () => {
@@ -1079,7 +1079,7 @@ describe('block edit fixes', () => {
     if (!candidate.ok) return
     const move = candidate.rows[1]
     expect(move?.to).toBe('after the paragraph “Alpha two”')
-    expect(move?.from).toBe('after the paragraph “Alpha two”')
+    expect(move?.from).toBe('after the paragraph “Bravo”')
     expect(candidate.rows[0]?.added).toBe('Alpha two')
   })
 
@@ -1109,5 +1109,110 @@ describe('block edit fixes', () => {
     await vi.waitFor(() => expect(store.get().phase).toBe('edit'))
     focusEditBlock(editor, 1)
     expect(scroll).toHaveBeenCalledWith({ block: 'center', behavior: 'auto' })
+  })
+})
+
+describe('block edit fixes, second round', () => {
+  it('keeps the over-cap refusal while a summary is open', async () => {
+    const editor = open(`# Plan\n\n\`\`\`\n${'x'.repeat(16001)}\n\`\`\`\n\nShort prose here.\n`)
+    const assistSummary = vi.fn(async () => ({
+      turn_id: 's1',
+      reply: 'Here.',
+      summary: 'A summary.',
+      base_revision: 1,
+      charged: 'settled' as const,
+    }))
+    const assistMessage = vi.fn()
+    const { ctx, store } = storeCtx(editor, { assistSummary, assistMessage })
+    store.sendSummary(ctx)
+    await vi.waitFor(() => expect(store.get().phase).toBe('summary'))
+    store.sendRouted(ctx, { message: 'fix typos everywhere' })
+    expect(assistMessage).not.toHaveBeenCalled()
+    expect(store.get().failure?.message).toMatch(/too long for Agnes to read in one go/)
+  })
+
+  it('says what changes in a collapsed title even above the word diff limit', () => {
+    const before = `${'a '.repeat(1600)}must not ship`
+    const after = `${'a '.repeat(1600)}must ship`
+    expect(changeSummary(before, after)).toBe('remove “not”')
+  })
+
+  it('does not fade a block that only moves', () => {
+    const editor = open(paragraphs(3))
+    showEdit(editor, [{ kind: 'move', index: 1 }], [])
+    const style = (editor.view.dom.children[1] as HTMLElement).getAttribute('style') ?? ''
+    expect(style).toContain('--ds-surface-sunken')
+    expect(style).not.toContain('opacity')
+  })
+
+  it('leaves the held proposal alone when the edit arrives for a document that changed meanwhile', async () => {
+    const editor = open('Alpha\n\nBravo\n\nCharlie\n')
+    const assistOutcome = vi.fn(async () => undefined)
+    const pending = deferred<unknown>()
+    const assistMessage = vi
+      .fn()
+      .mockImplementationOnce(async () =>
+        turn('insert', {
+          turn_id: 't-insert',
+          insertion: { markdown: 'Extra.', anchor_kind: 'end' },
+        }),
+      )
+      .mockImplementationOnce(() => pending.promise)
+    const { ctx, store } = storeCtx(editor, { assistMessage, assistOutcome })
+    store.sendRouted(ctx, { message: 'add a line' })
+    await vi.waitFor(() => expect(store.get().phase).toBe('insert'))
+    store.sendRouted(ctx, { message: 'delete Bravo' })
+    act(() => {
+      editor.commands.insertContentAt(2, 'typed ')
+    })
+    pending.resolve(editTurn([{ kind: 'delete', block: 1 }], 't-stale'))
+    await vi.waitFor(() =>
+      expect(assistOutcome).toHaveBeenCalledWith('wc', 't-stale', 'rejected', 0),
+    )
+    expect(store.get().phase).toBe('insert')
+    expect(store.get().turnId).toBe('t-insert')
+    expect(store.get().failure?.message).toMatch(/document changed/)
+    expect(assistOutcome).not.toHaveBeenCalledWith('wc', 't-insert', expect.anything(), 0)
+  })
+
+  it('explains a refused edit on a selection request instead of showing its reply as done', async () => {
+    const editor = open('- a\n- b\n\nBetween.\n\n- c\n- d\n')
+    const assistOutcome = vi.fn(async () => undefined)
+    const assistMessage = vi.fn(async () =>
+      editTurn([{ kind: 'delete', block: 1 }], 't-edit', 'Done.'),
+    )
+    mount(editor, { assistMessage, assistOutcome })
+    select(editor, 'Between.')
+    await send('delete this paragraph')
+    expect(await screen.findByText(/Nothing was changed/)).toBeInTheDocument()
+    expect(screen.queryByText('Done.')).not.toBeInTheDocument()
+    expect(screen.getByText('Dismissed')).toBeInTheDocument()
+    await waitFor(() => expect(assistOutcome).toHaveBeenCalledWith('wc', 't-edit', 'rejected', 0))
+  })
+
+  it('labels where a block moves from by the original document and where it goes by the candidate', () => {
+    const editor = open('Alpha\n\nBravo\n\nCharlie\n')
+    const candidate = buildCandidate(
+      editor.state.doc,
+      [
+        { kind: 'replace', block: 1, markdown: 'Beta' },
+        { kind: 'move', block: 2, after: 1 },
+      ],
+      { parse: blockParser(editor) },
+    )
+    expect(candidate.ok).toBe(true)
+    if (!candidate.ok) return
+    expect(candidate.rows[1]?.from).toBe('after the paragraph “Bravo”')
+    expect(candidate.rows[1]?.to).toBe('after the paragraph “Beta”')
+  })
+
+  it('shows the content of a deleted block struck through', async () => {
+    const editor = open('One\n\nTwo\n')
+    const assistMessage = vi.fn(async () => editTurn([{ kind: 'delete', block: 1 }]))
+    mount(editor, { assistMessage })
+    await send('delete the second one')
+    const removed = await screen.findByTestId('assistant-edit-removed')
+    expect(removed.tagName).toBe('DEL')
+    expect(removed).toHaveTextContent('Two')
   })
 })

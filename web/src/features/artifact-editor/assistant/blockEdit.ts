@@ -50,10 +50,28 @@ export interface CandidateSource {
 const CHANGE_CHARS = 30
 const CHANGE_RUNS = 3
 
+function trimmedChange(before: string, after: string, quote: (text: string) => string): string {
+  let start = 0
+  while (start < before.length && start < after.length && before[start] === after[start]) start += 1
+  let end = 0
+  while (
+    end < before.length - start &&
+    end < after.length - start &&
+    before[before.length - 1 - end] === after[after.length - 1 - end]
+  ) {
+    end += 1
+  }
+  const gone = before.slice(start, before.length - end).trim()
+  const come = after.slice(start, after.length - end).trim()
+  if (gone && come) return `${quote(gone)} → ${quote(come)}`
+  if (gone) return `remove ${quote(gone)}`
+  return come ? `add ${quote(come)}` : ''
+}
+
 export function changeSummary(before: string, after: string): string {
-  const parts = wordDiff(before, after)
-  if (!parts) return ''
   const quote = (text: string) => `“${clip(text, CHANGE_CHARS)}”`
+  const parts = wordDiff(before, after)
+  if (!parts) return trimmedChange(before, after, quote)
   const runs: string[] = []
   let removed = ''
   let added = ''
@@ -198,12 +216,6 @@ export function buildCandidate(
   }
   const serialize = source.serialize ?? ((nodes: PmNode[]) => nodes.map(plainOf).join('\n'))
 
-  const previousKept = (block: number): number => {
-    let index = block - 1
-    while (index >= 0 && gone.has(index)) index -= 1
-    return index
-  }
-
   for (const [index] of operations.entries()) {
     const item = staged[index]
     if (!item) continue
@@ -255,7 +267,8 @@ export function buildCandidate(
         removed: null,
         before: null,
         added: null,
-        from: place(previousKept(item.block)),
+        from:
+          item.block === 0 ? 'the top' : `after ${describeBlock(original.child(item.block - 1))}`,
         to: place(item.after),
       })
     } else if (item.kind === 'insert' && item.after !== null) {

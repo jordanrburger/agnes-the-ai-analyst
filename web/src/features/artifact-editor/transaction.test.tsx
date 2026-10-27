@@ -365,4 +365,13 @@ describe('the block outline and edits to any part of the document', () => {
     expect(hrefs).toContain('"href":"https://example.com/x"')
     expect(hrefs).toContain('"href":"https://example.com/a"')
   })
+
+  it('keeps a reference link whose address is on the next line and an email address', () => {
+    const editor = open('One\n\nTwo\n')
+    const markdown = 'See [site][r] or <someone@example.com>.\n\n[r]:\n  https://example.com/x'
+    expect(edit(editor, [{ kind: 'replace', block: 0, markdown }])).toBe('applied')
+    const json = JSON.stringify(editor.getJSON())
+    expect(json).toContain('"href":"https://example.com/x"')
+    expect(json).toContain('"href":"mailto:someone@example.com"')
+  })
 })

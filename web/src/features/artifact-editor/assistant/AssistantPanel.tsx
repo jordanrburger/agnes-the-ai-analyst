@@ -315,9 +315,12 @@ function RowDetail({ row, editor }: { row: EditRow; editor: Editor }) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
       {row.kind === 'replace' && <DiffText before={row.before ?? ''} after={row.added ?? ''} />}
       {row.kind === 'delete' && (
-        <div data-testid="assistant-edit-removed" style={{ ...BODY_STYLE, ...REMOVED_STYLE }}>
+        <del
+          data-testid="assistant-edit-removed"
+          style={{ ...BODY_STYLE, ...REMOVED_STYLE, display: 'block' }}
+        >
           {row.removed}
-        </div>
+        </del>
       )}
       {row.kind === 'insert' && (
         <div data-testid="assistant-edit-added" style={{ ...BODY_STYLE, ...ADDED_STYLE }}>
