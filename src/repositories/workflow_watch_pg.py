@@ -39,7 +39,7 @@ class WorkflowWatchPgRepository:
             lock_workflow(conn, artifact_id)
             workflow = (
                 conn.execute(
-                    sa.text("SELECT paused_at, failure_streak_reset_at FROM workflows WHERE artifact_id = :id"),
+                    sa.text("SELECT paused_at, failure_streak_reset_at, owner_user_id FROM workflows WHERE artifact_id = :id"),
                     {"id": artifact_id},
                 )
                 .mappings()
@@ -70,14 +70,17 @@ class WorkflowWatchPgRepository:
             threshold = self._threshold(conn, runs[0]["activation_id"], default_max)
             if streak < threshold:
                 return None
-            conn.execute(
-                sa.text(
-                    "UPDATE workflows SET paused_at = CURRENT_TIMESTAMP, paused_reason = 'failure_threshold', "
-                    "failure_streak_reset_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP "
-                    "WHERE artifact_id = :id AND paused_at IS NULL"
-                ),
-                {"id": artifact_id},
+            from src.repositories import workflow_authority_repo
+
+            paused = workflow_authority_repo().pause_workflow_in(
+                conn,
+                artifact_id,
+                "failure_threshold",
+                actor_user_id=workflow["owner_user_id"],
+                reset_failure_streak=True,
             )
+            if not paused["changed"]:
+                return None
             return {"streak": streak, "threshold": threshold}
 
     @staticmethod

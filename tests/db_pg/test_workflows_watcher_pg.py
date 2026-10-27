@@ -143,6 +143,21 @@ def test_the_third_failed_run_in_a_row_pauses_the_workflow(svc):
     assert _paused(saved["artifact_id"]) == "failure_threshold"
 
 
+def test_the_automatic_pause_blocks_the_next_run_like_a_human_pause(svc):
+    from src.workflows import operators
+    from src.workflows.errors import WorkflowPaused
+
+    saved, activation = _workflow(svc)
+    queued = _root(activation, trigger_key=uuid.uuid4().hex)
+    _count_runs(activation, 3)
+    assert _paused(saved["artifact_id"]) == "failure_threshold"
+    with pytest.raises(WorkflowPaused):
+        _root(activation, trigger_key=uuid.uuid4().hex)
+    assert _drive(queued, Scripted(outputs={"assess": {"ok": True}})).state != "succeeded"
+    assert operators.resume(user_id=OWNER, artifact_id=saved["artifact_id"])["changed"] is True
+    assert _succeed(activation) == "succeeded"
+
+
 def test_the_definition_sets_the_limit(svc):
     saved, activation = _workflow(svc, LIMITED)
     _count_runs(activation, 2)
