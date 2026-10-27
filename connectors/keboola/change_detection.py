@@ -110,6 +110,8 @@ FINGERPRINT_FIELDS: tuple[str, ...] = (
     "initial_load_chunk_days",
 )
 
+NUMERIC_TYPES_REVISION = 2
+
 FINGERPRINT_FILE = "change_detection.json"
 
 
@@ -271,7 +273,7 @@ def local_data_present(extract_dir: Path, table_name: str) -> bool:
     return partition_dir.is_dir() and any(partition_dir.glob("*.parquet"))
 
 
-def extraction_fingerprint(row: dict, connection_identity: str | None = None, exact_decimals: bool = False) -> str:
+def extraction_fingerprint(row: dict, connection_identity: str | None = None) -> str:
     """Hash of the row's extraction-shaping fields (:data:`FINGERPRINT_FIELDS`)
     plus, when given, the identity of the connection the data came THROUGH.
     Stable across dict ordering and value types; ``None`` and a missing key
@@ -287,8 +289,7 @@ def extraction_fingerprint(row: dict, connection_identity: str | None = None, ex
     payload: dict[str, Any] = {k: row.get(k) for k in FINGERPRINT_FIELDS if row.get(k) is not None}
     if connection_identity:
         payload["__connection__"] = connection_identity
-    if exact_decimals:
-        payload["__exact_decimals__"] = True
+    payload["__numeric_types__"] = NUMERIC_TYPES_REVISION
     text = json.dumps(payload, sort_keys=True, default=str, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -424,7 +425,6 @@ def write_extraction_fingerprints(
     rows: Iterable[dict],
     connection_identity: str | None = None,
     extracted_at: datetime | None = None,
-    exact_decimals: bool = False,
 ) -> None:
     """Record the current fingerprint of every row in ``rows`` — the tables
     an extraction just produced through the connection ``connection_identity``
@@ -456,7 +456,7 @@ def write_extraction_fingerprints(
                     if name:
                         existing = merged.get(str(name), dict(_EMPTY_STATUS_FIELDS, fp=None))
                         merged[str(name)] = {
-                            "fp": extraction_fingerprint(row, connection_identity, exact_decimals),
+                            "fp": extraction_fingerprint(row, connection_identity),
                             "checked_at": existing.get("checked_at"),
                             "upstream_changed_at": existing.get("upstream_changed_at"),
                             "last_outcome": "extracted",
@@ -524,7 +524,6 @@ def select_unchanged(
     data_present: Callable[[str], bool] | None = None,
     fingerprints: dict[str, str] | None = None,
     connection_identity: str | None = None,
-    exact_decimals: bool = False,
 ) -> list[dict]:
     """The subset of ``rows`` that may be skipped, each as a skip record
     ``{"table", "row_id", "reason", "table_id", "upstream_changed_at",
@@ -551,9 +550,7 @@ def select_unchanged(
             continue
         if data_present is not None and not data_present(name):
             continue
-        if fingerprints is not None and fingerprints.get(name) != extraction_fingerprint(
-            row, connection_identity, exact_decimals
-        ):
+        if fingerprints is not None and fingerprints.get(name) != extraction_fingerprint(row, connection_identity):
             continue
         table_id = keboola_table_id(row)
         if table_id is None:

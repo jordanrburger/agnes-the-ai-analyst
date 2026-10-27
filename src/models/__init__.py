@@ -83,6 +83,7 @@ from src.models.client_sessions import (
     ClientIdentity,
     ClientSession,
     ClientSessionEvent,
+    ClientSessionProjection,
     OtlpInboxRow,
     TelemetryBatch,
 )
@@ -411,6 +412,7 @@ __all__ = [
     "ClientIdentity",
     "ClientSession",
     "ClientSessionEvent",
+    "ClientSessionProjection",
     "ColumnMetadata",
     "CompanyDecision",
     "ConnectionSecret",

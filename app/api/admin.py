@@ -6975,16 +6975,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Needs agent_workflows. OFF by default. Off: the action does not exist. Read on every call."
             ),
         },
-        "keboola_exact_decimals": {
-            "kind": "bool",
-            "default": _flag_default("features", "keboola_exact_decimals", False),
-            "hint": (
-                "Exact Keboola decimals: NUMBER, NUMERIC and DECIMAL columns with a declared precision "
-                "and scale are stored as exact decimals instead of floating-point numbers, for tables "
-                "that are fully re-extracted each sync. OFF by default. Changing it re-extracts each "
-                "Keboola table once. Read on every extraction."
-            ),
-        },
         "desktop_app_download": {
             "kind": "bool",
             "default": _flag_default("features", "desktop_app_download", False),
@@ -7266,6 +7256,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "slides from front matter and page settings (fonts, width, Inter by default), plus the Agnes "
                 "assistant, diagrams and the message box, which send text to the AI model. OFF by default. "
                 "Takes effect on the next request."
+            ),
+        },
+        "session_projection_incremental": {
+            "kind": "bool",
+            "default": _flag_default("features", "session_projection_incremental", False),
+            "hint": (
+                "Project live Claude Code and Codex telemetry sessions incrementally: each projection job re-reads "
+                "only the last 15 minutes of events instead of the whole session, with the same usage rows, and "
+                "falls back to a full projection whenever it cannot prove them equal. Each job result names the "
+                "path it took. OFF by default. Takes effect on the next job. Needs a Postgres-backed instance."
             ),
         },
         "usage_visible_to_everyone": {
@@ -9548,6 +9548,10 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("features", "artifact_editor_message_routing"): (
         "it is ignored; the message box in the browser editor is covered by features.artifact_web_editor. "
         "Send null to remove a leftover value."
+    ),
+    ("features", "keboola_exact_decimals"): (
+        "it is ignored; Keboola numeric columns with a declared precision and scale are always stored as exact "
+        "decimals. Send null to remove a leftover value."
     ),
     ("data_source", "bigquery", "enforcement_mode"): (
         "it is ignored; BigQuery enforcement is set on each BigQuery source connection and, per table, "
