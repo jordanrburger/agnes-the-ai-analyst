@@ -617,3 +617,66 @@ def test_a_rebinding_of_the_instructions_during_precheck_is_not_accepted(world, 
     monkeypatch.setattr(shared_agents, "approver_snapshot", snapshot)
     with pytest.raises(E.AuthorityRevoked, match="lent"):
         workflow_dispatch_repo().claim_attempt(invocation_id, worker="w1", approval_ids=approval_ids)
+
+
+def test_a_deleted_lent_approver_denies_and_tells_the_owner(lent_run, monkeypatch):
+    from src.repositories import notifications_inbox_repo
+
+    gate, invocation, plan = _approve_once(lent_run, "x1")
+    monkeypatch.setattr(A, "_agent_row", lambda agent_id: None)
+    state = gate.evaluate(_ctx(lent_run, BINDINGS, _Budget()), invocation, plan)
+    assert state.status == "denied"
+    assert "workflow_lent_agent_changed" in [n["kind"] for n in notifications_inbox_repo().list_for_user(OWNER)]
+
+
+def test_a_step_profile_is_checked_against_the_shared_agent_of_the_binding_owner(world, monkeypatch):  # noqa: F811
+    from src.repositories import agents_repo
+
+    agents_repo().create(id="wfa-own-analyst", owner_user_id=OWNER, name="a", slug="analyst", status="ready")
+    _lender_agent(slug="analyst", agent_id="wfa-analyst")
+    held = {"wfa-own-analyst": {"max_turns": 50}, "wfa-analyst": {"max_turns": 5}}
+    monkeypatch.setattr(
+        "app.agent_execution_policy.load_effective_profile", lambda agent_id, strict=False: held[agent_id]
+    )
+    raw = _lent_definition(approver=False, step_agent=True)
+    for name, body in iter_steps(raw["do"]):
+        if name == "assess":
+            body["profile"] = {"max_turns": 10}
+    result = workflows.validate(raw, owner_user_id=OWNER)
+    assert "profile_widens_agent" in {issue.code for issue in result.errors}
+
+    raw["bindings"]["analyst"] = {"agent": "analyst"}
+    result = workflows.validate(raw, owner_user_id=OWNER)
+    assert "profile_widens_agent" not in {issue.code for issue in result.errors}
+
+
+def test_the_content_of_a_workflow_run_of_a_shared_agent_is_not_readable_by_the_agents_owner(lent_run, world):  # noqa: F811
+    from types import SimpleNamespace
+
+    from app.api import agent_runtime
+    from src.repositories import agent_runs_repo
+
+    _lender_agent(slug="analyst", agent_id="wfa-analyst")
+    agent_runs_repo().open_run(
+        "wfa-run-1",
+        "wfa-analyst",
+        LENDER,
+        "workflow",
+        "assess",
+        status="running",
+        trigger_ref=f"workflow:{lent_run['root_run_id']}",
+        triggered_by_user_id=OWNER,
+    )
+    row = agent_runs_repo().get("wfa-run-1")
+    agent = {"id": "wfa-analyst", "owner_user_id": LENDER}
+
+    def readable(user_id):
+        principal = SimpleNamespace(agent=agent, user={"id": user_id})
+        return agent_runtime._run_content_readable(
+            row, principal, {}, sees_all=user_id == LENDER, touched=False, by_agent_pat=False
+        )
+
+    assert readable(OWNER) is True
+    assert readable(LENDER) is False
+    assert agent_runtime._workflow_content_blocked(row, {"id": LENDER}) is True
+    assert agent_runtime._workflow_content_blocked(row, {"id": OWNER}) is False
