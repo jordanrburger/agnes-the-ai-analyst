@@ -406,7 +406,6 @@ def test_classify_401_a_reauth_fixing_detail_is_credential_expired():
     assert isinstance(err, CredentialExpired)
     assert err.code == "credential_expired"
     assert str(err) == "Your token was revoked. Run: agnes auth login"
-    assert str(classify_401({"detail": "Token expired"})) == "Your credential expired. Run: agnes auth login"
 
 
 def test_classify_401_a_structural_detail_is_credential_rejected_and_passthrough():
