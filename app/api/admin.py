@@ -6690,6 +6690,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Postgres-backed instance."
             ),
         },
+        "telemetry_health": {
+            "kind": "bool",
+            "default": _flag_default("features", "telemetry_health", False),
+            "hint": (
+                "Session telemetry health: the Telemetry health admin page, CLI command and MCP tool show whether "
+                "the OTLP receiver refused requests, how close its slots are to the limit, how far the reports are "
+                "behind and who is covered. The receiver counts either way. OFF closes the route and hides the "
+                "page, command and tool. Needs a Postgres-backed instance."
+            ),
+        },
         "activity_skills": {
             "kind": "bool",
             "default": _flag_default("features", "activity_skills", False),
@@ -6947,6 +6957,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "default. Off: every workflow surface answers 404. Read on every request."
             ),
         },
+        "workflow_jira_actions": {
+            "kind": "bool",
+            "default": _flag_default("features", "workflow_jira_actions", False),
+            "hint": (
+                "Workflow Jira action: `jira.create_issue` creates an issue in a Jira project through the "
+                "Atlassian connection, with site, project and issue type fixed by a `jira_project` binding. "
+                "Needs agent_workflows. OFF by default. Off: the action does not exist. Read on every call."
+            ),
+        },
         "keboola_exact_decimals": {
             "kind": "bool",
             "default": _flag_default("features", "keboola_exact_decimals", False),
@@ -7104,6 +7123,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 'The "Discuss in Agnes" header menu item on a data app\'s detail '
                 "page and the matching data-app-discuss chat profile. OFF by "
                 "default: new agent behavior on an existing managed surface."
+            ),
+        },
+        "admin_queue_skips_linked_reports": {
+            "kind": "bool",
+            "default": _flag_default("features", "admin_queue_skips_linked_reports", False),
+            "hint": (
+                "A report that reached the support tracker no longer waits in the admins' Needs you or the "
+                "Admin count. OFF by default. Takes effect on the next queue check."
             ),
         },
         "issue_reply_follow_up": {

@@ -3977,6 +3977,9 @@ CATALOG: dict[str, AuditEvent] = {
     "telemetry.quiet.read": AuditEvent(
         "telemetry.quiet.read", "read", "An admin listed the people whose session telemetry went quiet."
     ),
+    "telemetry.health.read": AuditEvent(
+        "telemetry.health.read", "read", "An admin read the session telemetry health: refused requests, headroom, report freshness and coverage."
+    ),
     "telemetry.identity.assign": AuditEvent(
         "telemetry.identity.assign", "mutation", "An admin assigned a client identity to an account."
     ),

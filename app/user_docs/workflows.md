@@ -62,6 +62,7 @@ The rules that matter most:
 
 - A step that writes outside {{ brand }} (a Slack message, a Linear comment)
   must say how it is approved: `none`, `agent` or `person`.
+- A Jira issue (when your administrator has turned on the Jira action) is created with `call: jira.create_issue`. The site, project and issue type come from a binding such as `ticket: {jira_project: "<site id>/SUP/Task"}`, and the step gives a `summary` and, optionally, a `description`. Readiness refuses an issue type that asks for other required fields, because the workflow could not fill them in. The Jira connection is the binding named `jira` of kind `connection`.
 - Where a message goes is always fixed in the workflow or taken from a binding.
   It is never decided by an agent's answer.
 - An agent step may only read. Writing goes through a `call` step.

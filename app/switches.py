@@ -241,6 +241,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="admin_queue_skips_linked_reports",
+        purpose="rollout",
+        issue=5736,
+        introduced="2026-10-27",
+        config_keys=("features", "admin_queue_skips_linked_reports"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An issue report that reached the support tracker no longer waits in the admins' Needs you: it gets "
+            "no admin item, an item already open for it is marked handled with 'Sent to the support tracker', "
+            "and the /admin count leaves it out. Clearing its tracker link while it is open brings it back as "
+            "new, which is also how a report with a stale link returns. It stays listed on /admin/issues. Off: "
+            "every report that is not resolved waits for the admins, as before."
+        ),
+    ),
+    Switch(
         name="issue_reply_follow_up",
         purpose="rollout",
         issue=5629,
@@ -2337,6 +2357,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="workflow_jira_actions",
+        purpose="rollout",
+        issue=5670,
+        introduced="2026-10-27",
+        config_keys=("features", "workflow_jira_actions"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Workflow Jira action: the `jira.create_issue` action creates an issue in a Jira project "
+            "through the Atlassian connection, with the site, project and issue type fixed by a "
+            "`jira_project` binding. Needs `agent_workflows`. Off by default. Off: the action does "
+            "not exist, a definition that uses it does not validate, and an activated workflow that "
+            "uses it fails readiness. Read on every call."
+        ),
+    ),
+    Switch(
         name="keboola_exact_decimals",
         purpose="rollout",
         issue=5723,
@@ -2663,6 +2703,28 @@ SWITCHES: tuple[Switch, ...] = (
             "`agnes telemetry status` and the MCP tool `telemetry_status`. Off: `GET /api/admin/telemetry/quiet` "
             "and `GET /api/me/telemetry` answer 404, the section and both MCP tools are hidden. Postgres "
             "only. Read on every request."
+        ),
+    ),
+    Switch(
+        name="telemetry_health",
+        purpose="rollout",
+        issue=5705,
+        introduced="2026-10-27",
+        config_keys=("features", "telemetry_health"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Session telemetry health: the Telemetry health admin page, `GET /api/admin/telemetry/health`, "
+            "`agnes admin telemetry health` and the MCP tool `admin_telemetry_health` show whether the OTLP "
+            "receiver refused requests in a period, how close its slots are to the limit, how far the usage "
+            "reports are behind what was received, and who is covered (required people, new senders, sessions "
+            "without an account, tokens the server refuses). The receiver counts every answer whatever this "
+            "switch says, so the history exists when it is turned on. Off: the route answers 404 and the page, "
+            "the command and the tool are hidden. Postgres only. Read on every request."
         ),
     ),
     Switch(

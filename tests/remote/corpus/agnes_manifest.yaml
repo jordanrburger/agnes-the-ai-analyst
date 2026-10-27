@@ -657,7 +657,7 @@ agnes:
     - Write
     tool_errors: 0
     primary_model: claude-sonnet-4-5-20250929
-    user_messages: 6
+    user_messages: 2
     assistant_messages: 6
     skill_invocations: 0
     subagent_dispatches: 1
@@ -689,7 +689,7 @@ agnes:
     - Skill
     tool_errors: 0
     primary_model: claude-sonnet-4-5-20250929
-    user_messages: 7
+    user_messages: 3
     assistant_messages: 7
     skill_invocations: 1
     subagent_dispatches: 0
@@ -718,7 +718,7 @@ agnes:
     - mcp__agnes__knowledge_search
     tool_errors: 1
     primary_model: claude-sonnet-4-5-20250929
-    user_messages: 5
+    user_messages: 2
     assistant_messages: 5
     skill_invocations: 0
     subagent_dispatches: 0
