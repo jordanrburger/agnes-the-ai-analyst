@@ -125,14 +125,19 @@ Google account, connect yours once. See
   and when it expires. You can also revoke any token you no longer need.
 - **Revoke right away if a token might have leaked.** Then generate a new
   one and update your tools.
-- **A Cowork setup bundle that was already used** created a token named
+- **A Cowork setup bundle, once used,** creates a token named
   "Agnes Cowork (bundle a1b2c3d4)", where `a1b2c3d4` is the prefix of the
   bundle's "Agnes Cowork Setup (auto-generated)" token. Revoking the
-  "Agnes Cowork Setup (auto-generated)" token does not revoke it: if the
-  bundle leaked, revoke both under **Personal access tokens**. A bundle used
-  before this naming was introduced created a token named "Agnes Cowork
-  (auto-generated)" instead; if such a bundle leaked, revoke every token with
-  that name.
+  "Agnes Cowork Setup (auto-generated)" token does not revoke that token,
+  and it does not stop a bundle that has not been used yet: the bundle can
+  still be used until it expires, 24 hours after it was generated. If a
+  bundle leaked, revoke both tokens under **Personal access tokens**, and if
+  the bundle had not been used yet, check the list again until it expires
+  and revoke the "Agnes Cowork (bundle a1b2c3d4)" token if it appears. A
+  bundle used before this naming was introduced created a token named
+  "Agnes Cowork (auto-generated)" instead; if such a bundle leaked, revoke
+  every token with that name, then set up Cowork again on your other
+  computers, because their tokens have the same name.
 - **Removing a connector** from your AI tool disconnects that tool. When the
   tool signed in through Agnes and revokes its sign-in as it disconnects,
   every credential Agnes gave that tool for your account stops working at
