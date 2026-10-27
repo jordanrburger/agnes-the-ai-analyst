@@ -1260,7 +1260,7 @@ A person's own words for what a Collaborative Session may use of their Agnes set
 _Avoid_: Permissions, grants (those are access control), policy, Sharing Rules (what an answering agent may share)
 
 **Harness**:
-What a member lends to a Collaborative Session when they accept: the connections they are signed in to with their read-only tools, the data they can read, their Store skills, and their view (memory notes, standing instructions). It is one contribution of kind `harness`, resolved live at every use, and every use runs as the lender.
+What a member lends to a Collaborative Session when they accept, as they pick it: connections they are signed in to (only their read-only tools), the data they can read, their Store skills. Nothing unpicked is lent. It is one contribution of kind `harness`, resolved live at every use, and every use runs as the lender.
 _Avoid_: Context, toolbox, credentials, account
 
 **Decision Function**:

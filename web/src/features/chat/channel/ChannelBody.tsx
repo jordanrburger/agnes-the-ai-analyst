@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Note, StateView } from '../../../patterns'
-import { channelViewApi } from './channelApi'
+import { MAIN_SESSION_NOTE, otherSessionNote } from '../collab/collabCopy'
+import { InvitationView } from '../collab/InvitationView'
+import { SessionHeaderActions } from '../collab/SessionHeaderActions'
+import { SessionsAside, sessionComposerNote, sessionThreadLabel } from '../collab/SessionsAside'
+import { channelViewApi, type ChannelThread } from './channelApi'
 import { ChannelBanner } from './ChannelBanner'
 import {
   LOAD_CHANNEL_FAILED,
@@ -20,6 +24,7 @@ import { useChannelData } from './useChannelData'
 import { useThread, useThreadFeed } from './useThreadFeed'
 
 const HIDDEN_SETTINGS = new Set(['channel_not_found', 'not_a_member'])
+const COLLABORATIVE = 'collaborative_session'
 
 export const ChannelBody = ({
   api,
@@ -56,9 +61,23 @@ export const ChannelBody = ({
 
   const channel = data.channel
   const banner = channel && !lock ? statusBannerOf(channel) : null
+  const collaborative = channel?.kind === COLLABORATIVE
+  const noteFor = (open: ChannelThread): string | null => {
+    if (!channel || !collaborative) return null
+    const note = sessionComposerNote(channel, open, data.members)
+    if (note === 'main') return MAIN_SESSION_NOTE
+    return note ? otherSessionNote(note.other) : null
+  }
 
   const main = () => {
-    if (lock) return <LockedView code={lock} onLeave={onLeave} />
+    if (lock) {
+      const locked = <LockedView code={lock} onLeave={onLeave} />
+      return HIDDEN_SETTINGS.has(lock) ? (
+        <InvitationView api={api} channelId={channelId} fallback={locked} onLeave={onLeave} />
+      ) : (
+        locked
+      )
+    }
     if (!channel) {
       return data.channelError ? (
         <Note tone="danger">{failureText(data.channelError, LOAD_CHANNEL_FAILED)}</Note>
@@ -68,20 +87,33 @@ export const ChannelBody = ({
     }
     return (
       <div className="tw:flex tw:min-h-0 tw:flex-1 tw:gap-4">
-        <TopicsAside
-          client={client}
-          channelId={channelId}
-          threads={data.threads ?? []}
-          doneThreads={data.doneThreads}
-          doneOpen={doneOpen}
-          loadError={data.threadsError && !data.threads ? LOAD_TOPICS_FAILED : null}
-          doneError={
-            doneOpen && data.doneThreadsError && !data.doneThreads ? LOAD_DONE_TOPICS_FAILED : null
-          }
-          selectedId={threadId}
-          onSelect={setPicked}
-          onToggleDone={() => setDoneOpen((open) => !open)}
-        />
+        {collaborative ? (
+          <SessionsAside
+            channel={channel}
+            threads={data.threads ?? []}
+            members={data.members}
+            loadError={data.threadsError && !data.threads ? LOAD_TOPICS_FAILED : null}
+            selectedId={threadId}
+            onSelect={setPicked}
+          />
+        ) : (
+          <TopicsAside
+            client={client}
+            channelId={channelId}
+            threads={data.threads ?? []}
+            doneThreads={data.doneThreads}
+            doneOpen={doneOpen}
+            loadError={data.threadsError && !data.threads ? LOAD_TOPICS_FAILED : null}
+            doneError={
+              doneOpen && data.doneThreadsError && !data.doneThreads
+                ? LOAD_DONE_TOPICS_FAILED
+                : null
+            }
+            selectedId={threadId}
+            onSelect={setPicked}
+            onToggleDone={() => setDoneOpen((open) => !open)}
+          />
+        )}
         {thread.data ? (
           <ThreadPane
             key={thread.data.id}
@@ -94,6 +126,10 @@ export const ChannelBody = ({
             viewerEmail={viewerEmail}
             deepLink={initialThread !== null && thread.data.id === initialThread}
             onRailChange={onRailChange}
+            label={
+              collaborative ? sessionThreadLabel(channel, thread.data, data.members) : undefined
+            }
+            composerNote={noteFor(thread.data)}
           />
         ) : thread.error ? (
           <Note tone="danger">{failureText(thread.error, LOAD_CHANNEL_FAILED)}</Note>
@@ -116,8 +152,14 @@ export const ChannelBody = ({
           channel={channel}
           members={data.members}
           panelAllowed={data.panelAllowed}
-          showSettings={!lock || !HIDDEN_SETTINGS.has(lock)}
+          showSettings={!collaborative && (!lock || !HIDDEN_SETTINGS.has(lock))}
           onMembersOpen={data.refetchMembers}
+          kindLabel={collaborative ? 'Collaborative Session with ' : undefined}
+          actions={
+            collaborative && !lock ? (
+              <SessionHeaderActions api={api} channel={channel} />
+            ) : undefined
+          }
         />
       )}
       {banner && <ChannelBanner banner={banner} />}

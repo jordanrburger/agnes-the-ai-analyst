@@ -8,11 +8,11 @@ requires: collaborative_sessions
 
 ## What a Collaborative Session is
 
-Collaborative Sessions have no web page yet: you use them from the command line (`agnes collab`, `agnes channel`) and the API.
+In a chat, open **⋯** and choose **Make collaborative** to start one, or **Collaborative Sessions** to see yours and the invitations waiting for you. A session opens in the chat page with the main session and every member session listed beside it. Everything also works from the command line (`agnes collab`, `agnes channel`).
 
 A **Collaborative Session** is one session that several people work in with one agent. You start it by promoting a conversation of yours and inviting people; the conversation itself stays as it is.
 
-Everyone who accepts **lends their whole harness**: the connections they are signed in to, the data they can read, their Store skills, their memory notes and their standing instructions. The session's agent can use all of it for the whole session. Every use runs **as that person**, with their own access, and is checked against **their guard rails** first. For now only tools that read are lent: nothing in a harness can create, send or delete anything.
+Everyone who accepts **lends what they pick**: connections they are signed in to, the tables and collections they can read, their Store skills. Nothing they leave unticked is lent, and memory notes and standing instructions are never lent. Every use runs **as that person**, with their own access, and is checked against **their guard rails** first. Only tools that read are lent: nothing in a harness can create, send or delete anything.
 
 It is built on [channels where everyone brings their own things](/documentation/channel-contributions): instead of sharing items one by one, each member lends everything at once and sets the rules in one document.
 
@@ -37,7 +37,9 @@ Your guard rails are **one Markdown document per person and session**: plain wor
 
 Never put a password, token or key in your guard rails; text that looks like one is refused.
 
-Before every use of your harness a decision function reads your guard rails and answers allow, refuse or **ask**. When it asks, you get a question in your inbox and in `agnes collab questions`, with the use, who asked and the answer it proposes; your answer is kept, so the same use is not asked again, and the agent goes on by itself. When it refuses, the refusal is final for the agent, but not for you: the refused use is in your questions too, and you can **allow it anyway** — you take the responsibility, your answer goes into the main session in your name, and the agent retries. Nobody else can overturn a refusal on your harness.
+Before the guard rails are read, fixed rules refuse any call that would change something and any tool named for deleting, granting, sending or administering. Then a decision function reads your guard rails and answers allow, refuse or **ask**. When it asks, you get a question in your inbox and in `agnes collab questions`, with the use, who asked and the answer it proposes; your answer is kept, so the same use is not asked again, and the agent goes on by itself. When it refuses, the refusal is final for the agent, but not for you: the refused use is in your questions too, and you can **allow it anyway** — you take the responsibility, your answer goes into the main session in your name, and the agent retries. Nobody else can overturn a refusal on your harness. When the decision function cannot answer at all, a read inside what you picked goes ahead and everything else is refused.
+
+**Uses of what you lend.** In the session, **Uses of what you lend** lists every use of your things, newest first: the call, who asked, and the decision with its reason (`agnes collab uses <session id>`). **Your guard rails** changes what you lend and your rules (`agnes collab scope`, `agnes collab guard-rails`).
 
 ## The main session and member sessions
 
@@ -74,7 +76,7 @@ When the work is done, the owner or a manager can archive the session with `agne
 
 When you promote a conversation or accept an invitation, you confirm this:
 
-> Accepting lends your whole Agnes harness to this session: the connections you are signed in to, the data you can read, your Store skills, your memory notes and your standing instructions. Every use runs as you, with your own access, and is checked against your guard rails first. Everyone who is or later becomes a member reads the main session and every member session, so what the session's agent gets through your harness can appear there. You can change your guard rails at any time and leave at any time: your harness stops at once, what was already said stays.
+> Accepting lends what you pick to this session: the connections, data and Store skills you tick. Every use runs as you, with your own access, and is checked against your guard rails first. Everyone who is or later becomes a member reads the main session and every member session, so what the session's agent gets through your harness can appear there. You can change your guard rails at any time and leave at any time: your harness stops at once, what was already said stays.
 
 ## From the command line
 
@@ -90,6 +92,9 @@ agnes collab decline <session id> <invitation id>
 agnes collab cancel-invitation <session id> <invitation id>
 agnes collab guard-rails <session id>                # print yours
 agnes collab guard-rails <session id> --file rails.md   # replace them
+agnes collab options                                 # what you could lend
+agnes collab scope <session id> --lend-connection <id> --lend-data   # what you lend now
+agnes collab uses <session id>                       # every use of what you lend
 agnes collab archive <session id>                    # owners and managers; asks first, --yes skips
 ```
 

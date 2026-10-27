@@ -7,6 +7,7 @@ export const ThreadHead = ({
   closed,
   archived,
   busy,
+  fixed = false,
   onRename,
   onSetClosed,
 }: {
@@ -14,6 +15,7 @@ export const ThreadHead = ({
   closed: boolean
   archived: boolean
   busy: boolean
+  fixed?: boolean
   onRename: (title: string) => Promise<boolean>
   onSetClosed: (closed: boolean) => Promise<boolean>
 }) => {
@@ -52,29 +54,31 @@ export const ThreadHead = ({
           </Button>
         </form>
       )}
-      <div className="tw:flex tw:items-center tw:gap-2">
-        {!renaming && (
+      {!fixed && (
+        <div className="tw:flex tw:items-center tw:gap-2">
+          {!renaming && (
+            <Button
+              variant="invisible"
+              size="small"
+              disabled={archived}
+              onClick={() => {
+                setDraft(title)
+                setRenaming(true)
+              }}
+            >
+              Rename
+            </Button>
+          )}
           <Button
-            variant="invisible"
+            variant="secondary"
             size="small"
-            disabled={archived}
-            onClick={() => {
-              setDraft(title)
-              setRenaming(true)
-            }}
+            disabled={archived || busy}
+            onClick={() => (closed ? void onSetClosed(false) : setConfirming(true))}
           >
-            Rename
+            {closed ? 'Reopen' : 'Mark done'}
           </Button>
-        )}
-        <Button
-          variant="secondary"
-          size="small"
-          disabled={archived || busy}
-          onClick={() => (closed ? void onSetClosed(false) : setConfirming(true))}
-        >
-          {closed ? 'Reopen' : 'Mark done'}
-        </Button>
-      </div>
+        </div>
+      )}
       <ConfirmAction
         open={confirming}
         title="Mark this team topic done?"

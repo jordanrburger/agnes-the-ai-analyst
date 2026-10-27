@@ -29,8 +29,8 @@ PAGE = 500
 ARTIFACT_EDITOR_LEVEL = "manage"
 
 CONSENT_TEXT = (
-    "Accepting lends your whole Agnes harness to this session: the connections you are signed in to, the data "
-    "you can read, your Store skills, your memory notes and your standing instructions. "
+    "Accepting lends what you pick to this session: the connections you tick (only their tools that read), the "
+    "data you can read if you tick it, and your Store skills if you tick them. "
     "Every use runs as you, with your own access, and is checked against your guard rails first. Everyone who "
     "is or later becomes a member reads the main session and every member session, so what the session's agent "
     "gets through your harness can appear there. You can change your guard rails at any time and leave at any "

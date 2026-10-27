@@ -34,6 +34,7 @@ import { useAgentConversation } from './useAgentConversation'
 import { useAppPreview } from './useAppPreview'
 import { CallButton } from './CallButton'
 import { CoPresence } from './CoPresence'
+import { useCollabMenu } from './collab/useCollabMenu'
 import { useParticipants } from './useParticipants'
 import { useVoiceCall } from './useVoiceCall'
 import { useVoiceFrames } from './useVoiceFrames'
@@ -801,8 +802,10 @@ export const ChatPage = ({
   const lastQuestion = history[history.length - 1]
   const askAgain = lastQuestion && !readOnly ? () => session.send(lastQuestion) : null
 
+  const collab = useCollabMenu({ api, chatId: readOnly ? null : chatId, title })
   const menu: OverflowMenuItem[] = chatId
     ? [
+        ...collab.items,
         ...(isTopic && !topicClosed
           ? [
               { label: 'Rename topic', onSelect: () => setRenaming(true), keepFocus: true },
@@ -961,6 +964,7 @@ export const ChatPage = ({
             </>
           }
         >
+          {collab.dialogs}
           {(chatId || embeddedProfile) && (
             <div className="tw:px-4 tw:pt-4">
               <ThreadHeader
