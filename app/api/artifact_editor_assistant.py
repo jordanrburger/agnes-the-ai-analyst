@@ -4,7 +4,7 @@ import logging
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.api.artifact_working_copies import _person, _run, _wc
 from app.artifacts import access as pub_access
@@ -12,6 +12,7 @@ from src.artifacts import (
     editor_assistant,
     editor_assistant_chat,
     editor_assistant_diagram,
+    editor_assistant_edit,
     editor_assistant_message,
     editor_assistant_slides,
     editor_assistant_summary,
@@ -265,6 +266,23 @@ class DocumentSnapshot(BaseModel):
     )
 
 
+class OutlineBlock(BaseModel):
+    type: str = Field(
+        max_length=30, description="The kind of block: paragraph, heading, list, table, drawing, and so on."
+    )
+    replaceable: bool = Field(
+        description="True when the editor can rewrite the block from Markdown; false for drawings, embedded HTML, rules and anything holding an inline image."
+    )
+    markdown: str | None = Field(
+        default=None, max_length=100000, description="The block as Markdown. Required when replaceable."
+    )
+    label: str | None = Field(
+        default=None,
+        max_length=100000,
+        description="A label with a short excerpt of what the block holds. Required when not replaceable.",
+    )
+
+
 class MessageRequest(BaseModel):
     message: str = Field(
         min_length=1,
@@ -274,7 +292,19 @@ class MessageRequest(BaseModel):
     selection: AssistSelection | None = Field(
         default=None, description="The selected text, when the person marked some. Untrusted input."
     )
-    document_snapshot: DocumentSnapshot
+    document_snapshot: DocumentSnapshot | None = Field(
+        default=None, description="The document as flat text. Send this or blocks; blocks allows edits to any part."
+    )
+    blocks: list[OutlineBlock] | None = Field(
+        default=None,
+        max_length=editor_assistant_edit.MAX_BLOCKS,
+        description=(
+            "Every top-level block of the document in order, position = index, empty paragraphs included. "
+            f"Over {editor_assistant_message.MAX_DOCUMENT_CHARS} characters of text it is refused before any model "
+            "call. Link and image addresses are part of the Markdown and are sent to the model. Send this or "
+            "document_snapshot."
+        ),
+    )
     anchor_kind: Literal["after_selection", "after_cursor", "end"] = Field(
         description="Where new content would go: after the selection, after the paragraph with the cursor, or at the end."
     )
@@ -303,20 +333,43 @@ class MessageRequest(BaseModel):
         ),
     )
 
+    @model_validator(mode="after")
+    def _one_document(self) -> MessageRequest:
+        if (self.document_snapshot is None) == (self.blocks is None):
+            raise ValueError("send either document_snapshot or blocks")
+        return self
+
 
 class MessageInsertion(BaseModel):
     markdown: str
     anchor_kind: Literal["after_selection", "after_cursor", "end"]
 
 
+class EditOperation(BaseModel):
+    kind: Literal["move", "delete", "replace", "insert"]
+    block: int | None = Field(default=None, description="The block moved, deleted or replaced; null for insert.")
+    after: int | None = Field(
+        default=None,
+        description="For move and insert, the block to place the content after; -1 is the top. Null otherwise.",
+    )
+    markdown: str | None = Field(default=None, description="The new Markdown for replace and insert.")
+
+
+class MessageEdit(BaseModel):
+    operations: list[EditOperation] = Field(
+        description="Changes addressed by block index in the request's blocks, checked on the server."
+    )
+
+
 class MessageTurnOut(BaseModel):
-    kind: Literal["reply", "rewrite", "insert", "diagram", "summary"]
+    kind: Literal["reply", "rewrite", "insert", "diagram", "summary", "edit"]
     turn_id: str = Field(description="The turn that carries the proposal; for a diagram, the drawing turn.")
     reply: str = Field(description="Plain text. Never rendered as Markdown or HTML.")
     operation: AssistOperation | None = Field(default=None, description="Set for kind rewrite.")
     insertion: MessageInsertion | None = Field(default=None, description="Set for kind insert.")
     figure_html: str | None = Field(default=None, description="Set for kind diagram: the sanitised figure.")
     summary: str | None = Field(default=None, description="Set for kind summary: the revised summary paragraph.")
+    edit: MessageEdit | None = Field(default=None, description="Set for kind edit: the changes to the document.")
     routing_turn_id: str | None = Field(default=None, description="For kind diagram, the turn that chose to draw.")
     base_revision: int
     saved: bool = _saved_field()
@@ -330,8 +383,10 @@ def _diagram_proposal(caption: str, brief: str) -> str:
     return f"Diagram: {caption}\nBrief: {brief}".strip()
 
 
-def _message_proposal(result: dict) -> str:
+def _message_proposal(result: dict, blocks: list[dict] | None = None) -> str:
     kind = result["kind"]
+    if kind == "edit" and blocks is not None:
+        return "\n".join(editor_assistant_edit.labels(result["edit"]["operations"], blocks))
     if kind == "rewrite":
         return result["operation"]["markdown"]
     if kind == "insert":
@@ -625,14 +680,18 @@ def assist_message(
 ) -> dict:
     """Send what the person typed in the composer and let Agnes decide what to do with it.
 
-    The message, the text of the whole document without code, diagrams, link
-    targets and image contents, and the selection if any are sent to the
-    configured model. The answer is a reply, a rewrite of the selection, new
-    text to insert, or a diagram. Nothing is written: the proposal comes back
-    for the person to accept in the editor. A diagram costs a second turn.
-    Held against the person's daily limit like any assistant turn.
+    The message, the document and the selection if any are sent to the
+    configured model. With document_snapshot the document is flat text without
+    code, diagrams, link targets and image contents; with blocks it is every
+    top-level block as Markdown, link and image addresses included, and the
+    answer can also be an edit that moves, deletes, replaces or inserts blocks.
+    The answer is a reply, a rewrite of the selection, new text to insert, a
+    diagram or an edit. Nothing is written: the proposal comes back for the
+    person to accept in the editor. A diagram costs a second turn. Held
+    against the person's daily limit like any assistant turn.
     """
     _user, user_id = who
+    outline = [block.model_dump() for block in body.blocks] if body.blocks is not None else None
     try:
         result = editor_assistant_message.route(
             svc,
@@ -642,8 +701,9 @@ def assist_message(
             message=body.message,
             selection_markdown=body.selection.markdown if body.selection else None,
             selection_context=body.selection.context if body.selection else "",
-            document_markdown=body.document_snapshot.markdown,
-            excluded=list(body.document_snapshot.excluded),
+            document_markdown=body.document_snapshot.markdown if body.document_snapshot else None,
+            excluded=list(body.document_snapshot.excluded) if body.document_snapshot else [],
+            blocks=outline,
             anchor_kind=body.anchor_kind,
             history=[turn.model_dump() for turn in body.history],
             summary_history=[turn.model_dump() for turn in body.summary_history],
@@ -728,7 +788,7 @@ def assist_message(
                 kind=kind,
                 asked=body.message,
                 answered=result["reply"],
-                proposal=_message_proposal(result),
+                proposal=_message_proposal(result, outline),
             ),
         ),
     )

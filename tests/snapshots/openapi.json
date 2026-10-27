@@ -16203,19 +16203,6 @@
             "maxLength": 600,
             "title": "Reply",
             "type": "string"
-          },
-          "turn_id": {
-            "anyOf": [
-              {
-                "maxLength": 100,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The turn id the assistant returned for this turn, so a saved conversation does not repeat it.",
-            "title": "Turn Id"
           }
         },
         "required": [
@@ -16425,12 +16412,6 @@
             "description": "Plain text. Never rendered as Markdown or HTML.",
             "title": "Reply",
             "type": "string"
-          },
-          "save_failed": {
-            "default": false,
-            "description": "True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.",
-            "title": "Save Failed",
-            "type": "boolean"
           },
           "saved": {
             "default": false,
@@ -17364,24 +17345,6 @@
           "ok"
         ],
         "title": "BindResult",
-        "type": "object"
-      },
-      "BlindSpot": {
-        "properties": {
-          "text": {
-            "title": "Text",
-            "type": "string"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "title",
-          "text"
-        ],
-        "title": "BlindSpot",
         "type": "object"
       },
       "Body_chat_upload_api_chat_uploads_post": {
@@ -22773,20 +22736,6 @@
           "n"
         ],
         "title": "ChatFacetOption",
-        "type": "object"
-      },
-      "ChatGenerationOut": {
-        "properties": {
-          "generation": {
-            "description": "The generation of the new, empty conversation.",
-            "title": "Generation",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "generation"
-        ],
-        "title": "ChatGenerationOut",
         "type": "object"
       },
       "ChatLanding": {
@@ -37229,12 +37178,6 @@
             "title": "Reply",
             "type": "string"
           },
-          "save_failed": {
-            "default": false,
-            "description": "True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.",
-            "title": "Save Failed",
-            "type": "boolean"
-          },
           "saved": {
             "default": false,
             "description": "True when the turn was added to the saved conversation; false when it was not saved.",
@@ -38756,6 +38699,61 @@
           }
         },
         "title": "EditAgentTemplateRequest",
+        "type": "object"
+      },
+      "EditOperation": {
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For move and insert, the block to place the content after; -1 is the top. Null otherwise.",
+            "title": "After"
+          },
+          "block": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The block moved, deleted or replaced; null for insert.",
+            "title": "Block"
+          },
+          "kind": {
+            "enum": [
+              "move",
+              "delete",
+              "replace",
+              "insert"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "markdown": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new Markdown for replace and insert.",
+            "title": "Markdown"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "EditOperation",
         "type": "object"
       },
       "EffectiveAccessItem": {
@@ -44903,19 +44901,6 @@
         "title": "FreezeStatus",
         "type": "object"
       },
-      "FreshnessThresholds": {
-        "properties": {
-          "overdue_seconds": {
-            "title": "Overdue Seconds",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "overdue_seconds"
-        ],
-        "title": "FreshnessThresholds",
-        "type": "object"
-      },
       "FullPermissionRefresh": {
         "properties": {
           "ancestor_folders": {
@@ -46168,431 +46153,6 @@
           "mode"
         ],
         "title": "HeadUpdate",
-        "type": "object"
-      },
-      "HeadroomThresholds": {
-        "properties": {
-          "minutes": {
-            "title": "Minutes",
-            "type": "integer"
-          },
-          "utilisation": {
-            "title": "Utilisation",
-            "type": "number"
-          },
-          "wait_ms": {
-            "title": "Wait Ms",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "utilisation",
-          "wait_ms",
-          "minutes"
-        ],
-        "title": "HeadroomThresholds",
-        "type": "object"
-      },
-      "HeadroomTiming": {
-        "properties": {
-          "max_ms": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Ms"
-          },
-          "mean_ms": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Mean Ms"
-          },
-          "measured": {
-            "title": "Measured",
-            "type": "integer"
-          },
-          "p95_ms": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "P95 Ms"
-          },
-          "p95_over": {
-            "title": "P95 Over",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "measured",
-          "mean_ms",
-          "p95_ms",
-          "p95_over",
-          "max_ms"
-        ],
-        "title": "HeadroomTiming",
-        "type": "object"
-      },
-      "HeadroomWeek": {
-        "properties": {
-          "ingest_ms_max": {
-            "title": "Ingest Ms Max",
-            "type": "integer"
-          },
-          "requests_per_minute_peak": {
-            "title": "Requests Per Minute Peak",
-            "type": "integer"
-          },
-          "utilisation_peak": {
-            "title": "Utilisation Peak",
-            "type": "number"
-          },
-          "wait_ms_max": {
-            "title": "Wait Ms Max",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "utilisation_peak",
-          "wait_ms_max",
-          "ingest_ms_max",
-          "requests_per_minute_peak"
-        ],
-        "title": "HeadroomWeek",
-        "type": "object"
-      },
-      "HealthCoverage": {
-        "properties": {
-          "rejected": {
-            "$ref": "#/components/schemas/RejectedTokens"
-          },
-          "required": {
-            "$ref": "#/components/schemas/RequiredCoverage"
-          },
-          "senders": {
-            "$ref": "#/components/schemas/SenderCounts"
-          },
-          "sessions_without_account": {
-            "$ref": "#/components/schemas/SessionsWithoutAccount"
-          }
-        },
-        "required": [
-          "required",
-          "senders",
-          "sessions_without_account",
-          "rejected"
-        ],
-        "title": "HealthCoverage",
-        "type": "object"
-      },
-      "HealthFreshness": {
-        "properties": {
-          "behind": {
-            "title": "Behind",
-            "type": "boolean"
-          },
-          "failed_jobs_in_period": {
-            "title": "Failed Jobs In Period",
-            "type": "integer"
-          },
-          "lag_seconds": {
-            "title": "Lag Seconds",
-            "type": "integer"
-          },
-          "oldest_behind_received_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Oldest Behind Received At"
-          },
-          "overdue_seconds": {
-            "title": "Overdue Seconds",
-            "type": "integer"
-          },
-          "queued_jobs": {
-            "title": "Queued Jobs",
-            "type": "integer"
-          },
-          "reports_current_until": {
-            "format": "date-time",
-            "title": "Reports Current Until",
-            "type": "string"
-          },
-          "running_jobs": {
-            "title": "Running Jobs",
-            "type": "integer"
-          },
-          "sessions_behind": {
-            "title": "Sessions Behind",
-            "type": "integer"
-          },
-          "thresholds": {
-            "$ref": "#/components/schemas/FreshnessThresholds"
-          }
-        },
-        "required": [
-          "sessions_behind",
-          "oldest_behind_received_at",
-          "reports_current_until",
-          "lag_seconds",
-          "queued_jobs",
-          "running_jobs",
-          "overdue_seconds",
-          "failed_jobs_in_period",
-          "thresholds",
-          "behind"
-        ],
-        "title": "HealthFreshness",
-        "type": "object"
-      },
-      "HealthHeadroom": {
-        "properties": {
-          "busy_share": {
-            "title": "Busy Share",
-            "type": "number"
-          },
-          "hot_minutes": {
-            "title": "Hot Minutes",
-            "type": "integer"
-          },
-          "ingest": {
-            "$ref": "#/components/schemas/HeadroomTiming"
-          },
-          "lock_waits": {
-            "$ref": "#/components/schemas/LockWaits"
-          },
-          "requests_per_minute": {
-            "$ref": "#/components/schemas/RequestRate"
-          },
-          "slots_per_process": {
-            "title": "Slots Per Process",
-            "type": "integer"
-          },
-          "thresholds": {
-            "$ref": "#/components/schemas/HeadroomThresholds"
-          },
-          "utilisation": {
-            "$ref": "#/components/schemas/SlotUtilisation"
-          },
-          "wait": {
-            "$ref": "#/components/schemas/HeadroomTiming"
-          },
-          "wait_limit_ms": {
-            "title": "Wait Limit Ms",
-            "type": "integer"
-          },
-          "week": {
-            "$ref": "#/components/schemas/HeadroomWeek"
-          }
-        },
-        "required": [
-          "slots_per_process",
-          "wait_limit_ms",
-          "thresholds",
-          "requests_per_minute",
-          "utilisation",
-          "hot_minutes",
-          "busy_share",
-          "lock_waits",
-          "wait",
-          "ingest",
-          "week"
-        ],
-        "title": "HealthHeadroom",
-        "type": "object"
-      },
-      "HealthLedger": {
-        "properties": {
-          "counting_since": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Counting Since"
-          },
-          "covers_period": {
-            "title": "Covers Period",
-            "type": "boolean"
-          },
-          "flush_interval_seconds": {
-            "title": "Flush Interval Seconds",
-            "type": "integer"
-          },
-          "retention_days": {
-            "title": "Retention Days",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "counting_since",
-          "covers_period",
-          "flush_interval_seconds",
-          "retention_days"
-        ],
-        "title": "HealthLedger",
-        "type": "object"
-      },
-      "HealthPeriod": {
-        "properties": {
-          "minutes": {
-            "title": "Minutes",
-            "type": "integer"
-          },
-          "since": {
-            "format": "date-time",
-            "title": "Since",
-            "type": "string"
-          },
-          "until": {
-            "format": "date-time",
-            "title": "Until",
-            "type": "string"
-          }
-        },
-        "required": [
-          "since",
-          "until",
-          "minutes"
-        ],
-        "title": "HealthPeriod",
-        "type": "object"
-      },
-      "HealthPoint": {
-        "properties": {
-          "bucket": {
-            "format": "date-time",
-            "title": "Bucket",
-            "type": "string"
-          },
-          "lock_waiters": {
-            "title": "Lock Waiters",
-            "type": "integer"
-          },
-          "outcomes": {
-            "additionalProperties": {
-              "type": "integer"
-            },
-            "title": "Outcomes",
-            "type": "object"
-          },
-          "utilisation": {
-            "title": "Utilisation",
-            "type": "number"
-          },
-          "wait_ms_max": {
-            "title": "Wait Ms Max",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "bucket",
-          "outcomes",
-          "utilisation",
-          "wait_ms_max",
-          "lock_waiters"
-        ],
-        "title": "HealthPoint",
-        "type": "object"
-      },
-      "HealthRequests": {
-        "properties": {
-          "by_outcome": {
-            "items": {
-              "$ref": "#/components/schemas/OutcomeCount"
-            },
-            "title": "By Outcome",
-            "type": "array"
-          },
-          "by_signal": {
-            "items": {
-              "$ref": "#/components/schemas/SignalCount"
-            },
-            "title": "By Signal",
-            "type": "array"
-          },
-          "refused": {
-            "title": "Refused",
-            "type": "integer"
-          },
-          "total": {
-            "title": "Total",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "total",
-          "refused",
-          "by_outcome",
-          "by_signal"
-        ],
-        "title": "HealthRequests",
-        "type": "object"
-      },
-      "HealthVerdict": {
-        "properties": {
-          "detail": {
-            "title": "Detail",
-            "type": "string"
-          },
-          "evidence": {
-            "items": {
-              "$ref": "#/components/schemas/VerdictEvidence"
-            },
-            "title": "Evidence",
-            "type": "array"
-          },
-          "headline": {
-            "title": "Headline",
-            "type": "string"
-          },
-          "loss_measured": {
-            "title": "Loss Measured",
-            "type": "boolean"
-          },
-          "state": {
-            "enum": [
-              "refusing",
-              "missing_events",
-              "near_limit",
-              "ok"
-            ],
-            "title": "State",
-            "type": "string"
-          }
-        },
-        "required": [
-          "state",
-          "loss_measured",
-          "headline",
-          "detail",
-          "evidence"
-        ],
-        "title": "HealthVerdict",
         "type": "object"
       },
       "HistoryChange": {
@@ -52963,42 +52523,6 @@
           "removed_from_head"
         ],
         "title": "LocalOnlyPathsResponse",
-        "type": "object"
-      },
-      "LockWaits": {
-        "properties": {
-          "longest_ms": {
-            "title": "Longest Ms",
-            "type": "integer"
-          },
-          "minutes": {
-            "title": "Minutes",
-            "type": "integer"
-          },
-          "peak_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Peak At"
-          },
-          "peak_waiters": {
-            "title": "Peak Waiters",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "peak_waiters",
-          "longest_ms",
-          "minutes",
-          "peak_at"
-        ],
-        "title": "LockWaits",
         "type": "object"
       },
       "LockedGroupOut": {
@@ -61270,6 +60794,23 @@
         "title": "MergeRequest",
         "type": "object"
       },
+      "MessageEdit": {
+        "properties": {
+          "operations": {
+            "description": "Changes addressed by block index in the request's blocks, checked on the server.",
+            "items": {
+              "$ref": "#/components/schemas/EditOperation"
+            },
+            "title": "Operations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "operations"
+        ],
+        "title": "MessageEdit",
+        "type": "object"
+      },
       "MessageFile": {
         "properties": {
           "name": {
@@ -61334,6 +60875,22 @@
             "title": "Base Revision",
             "type": "integer"
           },
+          "blocks": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/OutlineBlock"
+                },
+                "maxItems": 1000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Every top-level block of the document in order, position = index, empty paragraphs included. Over 16000 characters of text it is refused before any model call. Link and image addresses are part of the Markdown and are sent to the model. Send this or document_snapshot.",
+            "title": "Blocks"
+          },
           "conversation_generation": {
             "anyOf": [
               {
@@ -61348,7 +60905,15 @@
             "title": "Conversation Generation"
           },
           "document_snapshot": {
-            "$ref": "#/components/schemas/DocumentSnapshot"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DocumentSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The document as flat text. Send this or blocks; blocks allows edits to any part."
           },
           "history": {
             "description": "Earlier turns about this selection when a rewrite proposal is open, oldest first; needs selection, which must be the original text. At most 6 turns and 60000 characters; untrusted input.",
@@ -61394,7 +60959,6 @@
         },
         "required": [
           "message",
-          "document_snapshot",
           "anchor_kind",
           "base_revision"
         ],
@@ -61525,6 +61089,17 @@
             "title": "Charged",
             "type": "string"
           },
+          "edit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessageEdit"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set for kind edit: the changes to the document."
+          },
           "figure_html": {
             "anyOf": [
               {
@@ -61554,7 +61129,8 @@
               "rewrite",
               "insert",
               "diagram",
-              "summary"
+              "summary",
+              "edit"
             ],
             "title": "Kind",
             "type": "string"
@@ -61586,12 +61162,6 @@
             ],
             "description": "For kind diagram, the turn that chose to draw.",
             "title": "Routing Turn Id"
-          },
-          "save_failed": {
-            "default": false,
-            "description": "True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.",
-            "title": "Save Failed",
-            "type": "boolean"
           },
           "saved": {
             "default": false,
@@ -66617,27 +66187,51 @@
         "title": "OtlpTestResult",
         "type": "object"
       },
-      "OutcomeCount": {
+      "OutlineBlock": {
         "properties": {
-          "outcome": {
-            "title": "Outcome",
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 100000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A label with a short excerpt of what the block holds. Required when not replaceable.",
+            "title": "Label"
+          },
+          "markdown": {
+            "anyOf": [
+              {
+                "maxLength": 100000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The block as Markdown. Required when replaceable.",
+            "title": "Markdown"
+          },
+          "replaceable": {
+            "description": "True when the editor can rewrite the block from Markdown; false for drawings, embedded HTML, rules and anything holding an inline image.",
+            "title": "Replaceable",
+            "type": "boolean"
+          },
+          "type": {
+            "description": "The kind of block: paragraph, heading, list, table, drawing, and so on.",
+            "maxLength": 30,
+            "title": "Type",
             "type": "string"
-          },
-          "requests": {
-            "title": "Requests",
-            "type": "integer"
-          },
-          "share": {
-            "title": "Share",
-            "type": "number"
           }
         },
         "required": [
-          "outcome",
-          "requests",
-          "share"
+          "type",
+          "replaceable"
         ],
-        "title": "OutcomeCount",
+        "title": "OutlineBlock",
         "type": "object"
       },
       "OverviewDelivery": {
@@ -74506,115 +74100,6 @@
         "title": "ReissuedTicket",
         "type": "object"
       },
-      "RejectedToken": {
-        "properties": {
-          "first_seen_at": {
-            "format": "date-time",
-            "title": "First Seen At",
-            "type": "string"
-          },
-          "last_seen_at": {
-            "format": "date-time",
-            "title": "Last Seen At",
-            "type": "string"
-          },
-          "reason": {
-            "title": "Reason",
-            "type": "string"
-          },
-          "reason_text": {
-            "title": "Reason Text",
-            "type": "string"
-          },
-          "requests": {
-            "title": "Requests",
-            "type": "integer"
-          },
-          "token_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Token Id"
-          },
-          "token_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Token Name"
-          },
-          "user_email": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "User Email"
-          },
-          "user_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "User Id"
-          }
-        },
-        "required": [
-          "token_id",
-          "token_name",
-          "user_id",
-          "user_email",
-          "reason",
-          "reason_text",
-          "requests",
-          "first_seen_at",
-          "last_seen_at"
-        ],
-        "title": "RejectedToken",
-        "type": "object"
-      },
-      "RejectedTokens": {
-        "properties": {
-          "anonymous_requests": {
-            "title": "Anonymous Requests",
-            "type": "integer"
-          },
-          "identified_requests": {
-            "title": "Identified Requests",
-            "type": "integer"
-          },
-          "tokens": {
-            "items": {
-              "$ref": "#/components/schemas/RejectedToken"
-            },
-            "title": "Tokens",
-            "type": "array"
-          }
-        },
-        "required": [
-          "tokens",
-          "identified_requests",
-          "anonymous_requests"
-        ],
-        "title": "RejectedTokens",
-        "type": "object"
-      },
       "RejectionDoc": {
         "properties": {
           "collection": {
@@ -75460,109 +74945,6 @@
         "title": "RepositoryStatus",
         "type": "object"
       },
-      "RequestRate": {
-        "properties": {
-          "mean": {
-            "title": "Mean",
-            "type": "number"
-          },
-          "peak": {
-            "title": "Peak",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "mean",
-          "peak"
-        ],
-        "title": "RequestRate",
-        "type": "object"
-      },
-      "RequiredCoverage": {
-        "properties": {
-          "configured": {
-            "title": "Configured",
-            "type": "boolean"
-          },
-          "groups": {
-            "items": {
-              "$ref": "#/components/schemas/RequiredGroup"
-            },
-            "title": "Groups",
-            "type": "array"
-          },
-          "never_sent": {
-            "title": "Never Sent",
-            "type": "integer"
-          },
-          "never_sent_people": {
-            "items": {
-              "$ref": "#/components/schemas/RequiredPerson"
-            },
-            "title": "Never Sent People",
-            "type": "array"
-          },
-          "people": {
-            "title": "People",
-            "type": "integer"
-          },
-          "quiet": {
-            "title": "Quiet",
-            "type": "integer"
-          },
-          "quiet_people": {
-            "items": {
-              "$ref": "#/components/schemas/RequiredPerson"
-            },
-            "title": "Quiet People",
-            "type": "array"
-          },
-          "sent": {
-            "title": "Sent",
-            "type": "integer"
-          },
-          "setting": {
-            "title": "Setting",
-            "type": "string"
-          }
-        },
-        "required": [
-          "setting",
-          "configured",
-          "groups",
-          "people",
-          "sent",
-          "never_sent",
-          "quiet",
-          "never_sent_people",
-          "quiet_people"
-        ],
-        "title": "RequiredCoverage",
-        "type": "object"
-      },
-      "RequiredGroup": {
-        "properties": {
-          "found": {
-            "title": "Found",
-            "type": "boolean"
-          },
-          "members": {
-            "title": "Members",
-            "type": "integer"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "found",
-          "members"
-        ],
-        "title": "RequiredGroup",
-        "type": "object"
-      },
       "RequiredGroupRow": {
         "properties": {
           "found": {
@@ -75645,47 +75027,6 @@
           "stale"
         ],
         "title": "RequiredMemberRow",
-        "type": "object"
-      },
-      "RequiredPerson": {
-        "properties": {
-          "email": {
-            "title": "Email",
-            "type": "string"
-          },
-          "last_telemetry_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Telemetry At"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          },
-          "user_id": {
-            "title": "User Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "user_id",
-          "email"
-        ],
-        "title": "RequiredPerson",
         "type": "object"
       },
       "RequiredTelemetryResponse": {
@@ -82713,24 +82054,6 @@
         "title": "SendSessionMessageBody",
         "type": "object"
       },
-      "SenderCounts": {
-        "properties": {
-          "new_senders": {
-            "title": "New Senders",
-            "type": "integer"
-          },
-          "sent": {
-            "title": "Sent",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "sent",
-          "new_senders"
-        ],
-        "title": "SenderCounts",
-        "type": "object"
-      },
       "SentimentRow": {
         "properties": {
           "total": {
@@ -85173,37 +84496,6 @@
         "title": "SessionTrendPoint",
         "type": "object"
       },
-      "SessionsWithoutAccount": {
-        "properties": {
-          "identities": {
-            "items": {
-              "$ref": "#/components/schemas/UnassignedIdentity"
-            },
-            "title": "Identities",
-            "type": "array"
-          },
-          "sessions_in_period": {
-            "title": "Sessions In Period",
-            "type": "integer"
-          },
-          "sessions_in_period_without_identity": {
-            "title": "Sessions In Period Without Identity",
-            "type": "integer"
-          },
-          "sessions_total": {
-            "title": "Sessions Total",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "sessions_in_period",
-          "sessions_total",
-          "sessions_in_period_without_identity",
-          "identities"
-        ],
-        "title": "SessionsWithoutAccount",
-        "type": "object"
-      },
       "SetCollaboratorsRequest": {
         "properties": {
           "confirm_owner_data_access": {
@@ -87365,24 +86657,6 @@
         "title": "SheetPreview",
         "type": "object"
       },
-      "SignalCount": {
-        "properties": {
-          "requests": {
-            "title": "Requests",
-            "type": "integer"
-          },
-          "signal": {
-            "title": "Signal",
-            "type": "string"
-          }
-        },
-        "required": [
-          "signal",
-          "requests"
-        ],
-        "title": "SignalCount",
-        "type": "object"
-      },
       "SignalVolumeOut": {
         "properties": {
           "by_kind": {
@@ -87816,12 +87090,6 @@
             "title": "Reply",
             "type": "string"
           },
-          "save_failed": {
-            "default": false,
-            "description": "True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.",
-            "title": "Save Failed",
-            "type": "boolean"
-          },
           "saved": {
             "default": false,
             "description": "True when the turn was added to the saved conversation; false when it was not saved.",
@@ -87847,32 +87115,6 @@
           "charged"
         ],
         "title": "SlidesTurnOut",
-        "type": "object"
-      },
-      "SlotUtilisation": {
-        "properties": {
-          "peak": {
-            "title": "Peak",
-            "type": "number"
-          },
-          "peak_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Peak At"
-          }
-        },
-        "required": [
-          "peak",
-          "peak_at"
-        ],
-        "title": "SlotUtilisation",
         "type": "object"
       },
       "SourceCertificate": {
@@ -91968,12 +91210,6 @@
             "title": "Reply",
             "type": "string"
           },
-          "save_failed": {
-            "default": false,
-            "description": "True when saving the turn failed on the server (the answer is still valid, and the conversation may lack this turn); false when it was saved or the generation was stale.",
-            "title": "Save Failed",
-            "type": "boolean"
-          },
           "saved": {
             "default": false,
             "description": "True when the turn was added to the saved conversation; false when it was not saved.",
@@ -94668,75 +93904,6 @@
           "has_value"
         ],
         "title": "TelemetryHeadersStatus",
-        "type": "object"
-      },
-      "TelemetryHealthResponse": {
-        "properties": {
-          "blind_spots": {
-            "items": {
-              "$ref": "#/components/schemas/BlindSpot"
-            },
-            "title": "Blind Spots",
-            "type": "array"
-          },
-          "coverage": {
-            "$ref": "#/components/schemas/HealthCoverage"
-          },
-          "freshness": {
-            "$ref": "#/components/schemas/HealthFreshness"
-          },
-          "generated_at": {
-            "format": "date-time",
-            "title": "Generated At",
-            "type": "string"
-          },
-          "headroom": {
-            "$ref": "#/components/schemas/HealthHeadroom"
-          },
-          "ledger": {
-            "$ref": "#/components/schemas/HealthLedger"
-          },
-          "period": {
-            "$ref": "#/components/schemas/HealthPeriod"
-          },
-          "requests": {
-            "$ref": "#/components/schemas/HealthRequests"
-          },
-          "series": {
-            "items": {
-              "$ref": "#/components/schemas/HealthPoint"
-            },
-            "title": "Series",
-            "type": "array"
-          },
-          "verdict": {
-            "$ref": "#/components/schemas/HealthVerdict"
-          },
-          "window": {
-            "enum": [
-              "1h",
-              "24h",
-              "7d",
-              "30d"
-            ],
-            "title": "Window",
-            "type": "string"
-          }
-        },
-        "required": [
-          "window",
-          "generated_at",
-          "period",
-          "ledger",
-          "verdict",
-          "requests",
-          "series",
-          "headroom",
-          "freshness",
-          "coverage",
-          "blind_spots"
-        ],
-        "title": "TelemetryHealthResponse",
         "type": "object"
       },
       "TelemetryStatus": {
@@ -98753,40 +97920,6 @@
         "title": "UiPreviewSummary",
         "type": "object"
       },
-      "UnassignedIdentity": {
-        "properties": {
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "kind": {
-            "title": "Kind",
-            "type": "string"
-          },
-          "last_seen_at": {
-            "format": "date-time",
-            "title": "Last Seen At",
-            "type": "string"
-          },
-          "sessions": {
-            "title": "Sessions",
-            "type": "integer"
-          },
-          "value": {
-            "title": "Value",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "kind",
-          "value",
-          "last_seen_at",
-          "sessions"
-        ],
-        "title": "UnassignedIdentity",
-        "type": "object"
-      },
       "UnbackedEvidenceOut": {
         "properties": {
           "count": {
@@ -102025,29 +101158,6 @@
           "disclosure"
         ],
         "title": "ValidationOut",
-        "type": "object"
-      },
-      "VerdictEvidence": {
-        "properties": {
-          "code": {
-            "title": "Code",
-            "type": "string"
-          },
-          "count": {
-            "title": "Count",
-            "type": "integer"
-          },
-          "text": {
-            "title": "Text",
-            "type": "string"
-          }
-        },
-        "required": [
-          "code",
-          "count",
-          "text"
-        ],
-        "title": "VerdictEvidence",
         "type": "object"
       },
       "VerificationUpdateRequest": {
@@ -142887,78 +141997,6 @@
         ]
       }
     },
-    "/api/admin/telemetry/health": {
-      "get": {
-        "description": "Session telemetry health for one period: whether the OTLP receiver refused requests, how close its slots are to the limit, how far the usage reports are behind what was received, and who is covered. Every figure covers the same minutes (`period`) except `freshness`, which is the state now. `verdict.loss_measured` is false until event completeness is measured, so `ok` never means nothing was lost. Answers 404 while the telemetry health switch is off.",
-        "operationId": "telemetry_health_api_admin_telemetry_health_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "window",
-            "required": false,
-            "schema": {
-              "default": "24h",
-              "enum": [
-                "1h",
-                "24h",
-                "7d",
-                "30d"
-              ],
-              "title": "Window",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TelemetryHealthResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Telemetry Health",
-        "tags": [
-          "admin-telemetry-health"
-        ]
-      }
-    },
     "/api/admin/telemetry/identities": {
       "get": {
         "description": "Client identities seen through shared tokens, with the account each is assigned to.",
@@ -148755,7 +147793,7 @@
     },
     "/api/artifacts/working-copies/{working_copy_id}/assist/chat": {
       "delete": {
-        "description": "Start a new conversation: erase the saved turns, raise the generation and return it.\n\nA turn that was still being answered when this ran is not saved and is\nnot offered for acceptance.",
+        "description": "Start a new conversation: erase the saved turns and raise the generation.\n\nRead the new generation with GET. A turn that was still being answered\nwhen this ran is not saved and is not offered for acceptance.",
         "operationId": "clear_assist_chat_api_artifacts_working_copies__working_copy_id__assist_chat_delete",
         "parameters": [
           {
@@ -148785,14 +147823,7 @@
           }
         ],
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChatGenerationOut"
-                }
-              }
-            },
+          "204": {
             "description": "Successful Response"
           },
           "401": {
@@ -148958,7 +147989,7 @@
     },
     "/api/artifacts/working-copies/{working_copy_id}/assist/message": {
       "post": {
-        "description": "Send what the person typed in the composer and let Agnes decide what to do with it.\n\nThe message, the text of the whole document without code, diagrams, link\ntargets and image contents, and the selection if any are sent to the\nconfigured model. The answer is a reply, a rewrite of the selection, new\ntext to insert, or a diagram. Nothing is written: the proposal comes back\nfor the person to accept in the editor. A diagram costs a second turn.\nHeld against the person's daily limit like any assistant turn.",
+        "description": "Send what the person typed in the composer and let Agnes decide what to do with it.\n\nThe message, the document and the selection if any are sent to the\nconfigured model. With document_snapshot the document is flat text without\ncode, diagrams, link targets and image contents; with blocks it is every\ntop-level block as Markdown, link and image addresses included, and the\nanswer can also be an edit that moves, deletes, replaces or inserts blocks.\nThe answer is a reply, a rewrite of the selection, new text to insert, a\ndiagram or an edit. Nothing is written: the proposal comes back for the\nperson to accept in the editor. A diagram costs a second turn. Held\nagainst the person's daily limit like any assistant turn.",
         "operationId": "assist_message_api_artifacts_working_copies__working_copy_id__assist_message_post",
         "parameters": [
           {
