@@ -1225,9 +1225,11 @@ def data_apps_list(
         query: Optional words to find in an app's name, slug, description or
               owner (case and accent insensitive, every word must match);
               empty lists all.
-        view: ``"all"`` (default: apps you own, collaborate on, or were
-              granted), ``"mine"``, ``"shared"`` or ``"instance"`` (every app,
-              admins only).
+        view: ``"all"`` (default: everything you can see; for an admin
+              every app, with ``visible_as_admin`` on the ones only
+              an admin sees), ``"mine"`` (you own or collaborate on),
+              ``"shared"`` (reachable through a grant only) or
+              ``"instance"`` (every app, admins only; same as ``all`` for an admin).
 
     Mirrors ``GET /api/data-apps[?kind=&q=&view=]`` and ``agnes app list [SEARCH] [--linked] [--view]``.
     Returns a friendly ``data_apps_disabled`` payload (not an error) if data

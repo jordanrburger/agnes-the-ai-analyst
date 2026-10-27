@@ -538,11 +538,12 @@ def list_apps(
         )
         return
 
-    typer.echo(f"{'SLUG':20s} {'NAME':20s} {'KIND':8s} {'STATE':13s} URL")
+    typer.echo(f"{'SLUG':20s} {'NAME':20s} {'KIND':8s} {'STATE':13s} {'VISIBILITY':16s} URL")
     for a in apps:
         typer.echo(
             f"{a.get('slug', ''):20s} {a.get('name', ''):20s} "
-            f"{a.get('kind', ''):8s} {_state_word(a):13s} {a.get('url', '')}"
+            f"{a.get('kind', ''):8s} {_state_word(a):13s} "
+            f"{'Visible as admin' if a.get('visible_as_admin') else '':16s} {a.get('url', '')}"
         )
 
 
