@@ -2063,6 +2063,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Pages that explain what Agnes can do and what is new, reached from the Help menu. Off by default.",
         "control": "toggle",
     },
+    "features.keboola_exact_decimals": {
+        "label": "Exact Keboola decimals",
+        "area": "data",
+        "group": "Keboola",
+        "tier": "advanced",
+        "help": "Stores Keboola NUMBER, NUMERIC and DECIMAL columns that declare a precision and scale as exact "
+        "decimals, so long numeric keys keep every digit. Re-extracts each Keboola table once when changed. "
+        "Off by default.",
+    },
     "features.agent_workflows": {
         "label": "Agentic workflows",
         "area": "server",
@@ -2858,6 +2867,15 @@ FIELDS: dict[str, _Field] = {
         "re-analyzes past history once when turned on.",
         "control": "toggle",
         "essential": 28,
+    },
+    "features.improvement_five_tabs": {
+        "label": "Show Improvement in five tabs",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Conflicts becomes a view of Review, and Loop health and Impact become one Health & impact "
+        "page. Off by default: the seven tabs.",
+        "control": "toggle",
     },
     "memory.rules_budget_tokens": {
         "label": "Memory budget per conversation",
@@ -4392,6 +4410,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Keep one piece of knowledge in one proposal: combine a caveat into the open proposal on the same "
         "task, and let reviewers merge two waiting proposals of one domain.",
+        "control": "toggle",
+    },
+    "features.memory_decision_effects": {
+        "label": "Show what memory decisions do",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The approve dialog shows who an item will reach and what it retires, edited text is approved "
+        "as Approve without checks, and retired items say who retired them and why. Off by default.",
         "control": "toggle",
     },
     "corporate_memory_v2.check_daily_budget_usd": {

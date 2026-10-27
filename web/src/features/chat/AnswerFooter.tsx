@@ -1,6 +1,7 @@
 import { AnswerActions, type AnswerVote } from '@keboola/design'
 import { FilePlus, Pin, Zap } from '@keboola/design/icons'
 import { useState } from 'react'
+import { ChatAnswerActions, Timestamp } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { apiErrorCode } from '../../api/errorMessages'
 import { handAnswerToArtifact, handQuestionToAgentBuilder } from './answerHandoff'
@@ -14,6 +15,7 @@ export interface AnswerPin {
 }
 
 export const AnswerFooter = ({
+  createdAt,
   copyText,
   question,
   turnId,
@@ -21,6 +23,7 @@ export const AnswerFooter = ({
   onAskAgain,
   pinToHome,
 }: {
+  createdAt?: string
   copyText: string
   question: string
   turnId: string | undefined
@@ -59,54 +62,56 @@ export const AnswerFooter = ({
     })
   }
   return (
-    <AnswerActions
-      copyText={copyText}
-      extraActions={[
-        ...(pinToHome
-          ? [
-              {
-                id: 'pin-home',
-                label: pinned ? PIN_COPY.pinned : PIN_COPY.label,
-                icon: <Pin />,
-                onSelect: () => pinNow(pinToHome),
-              },
-            ]
-          : []),
-        ...(copyText
-          ? [
-              {
-                id: 'artifact',
-                label: 'Save as artifact',
-                icon: <FilePlus />,
-                onSelect: () => {
-                  if (!handAnswerToArtifact(copyText, question)) {
-                    toast.warning("Couldn't hand the answer to the new artifact form.")
-                  }
+    <ChatAnswerActions time={createdAt ? <Timestamp value={createdAt} /> : undefined}>
+      <AnswerActions
+        copyText={copyText}
+        extraActions={[
+          ...(pinToHome
+            ? [
+                {
+                  id: 'pin-home',
+                  label: pinned ? PIN_COPY.pinned : PIN_COPY.label,
+                  icon: <Pin />,
+                  onSelect: () => pinNow(pinToHome),
                 },
-              },
-              {
-                id: 'agent',
-                label: 'Make it an agent',
-                icon: <Zap />,
-                onSelect: () => {
-                  if (!handQuestionToAgentBuilder(question)) {
-                    toast.warning("Couldn't hand the question to the agent builder.")
-                  }
+              ]
+            : []),
+          ...(copyText
+            ? [
+                {
+                  id: 'artifact',
+                  label: 'Save as artifact',
+                  icon: <FilePlus />,
+                  onSelect: () => {
+                    if (!handAnswerToArtifact(copyText, question)) {
+                      toast.warning("Couldn't hand the answer to the new artifact form.")
+                    }
+                  },
                 },
-              },
-            ]
-          : []),
-      ]}
-      onCopy={() => toast.success('Message copied')}
-      vote={vote}
-      onVote={rate}
-      labels={{ up: 'Good answer', down: 'Bad answer' }}
-      onDownComment={(text) => {
-        if (turnId && text.trim()) void onFeedback(turnId, 'down', text.trim())
-      }}
-      commentPlaceholder="What was wrong? (optional)"
-      onRegenerate={onAskAgain}
-      regenerateLabel="Ask the same question again"
-    />
+                {
+                  id: 'agent',
+                  label: 'Make it an agent',
+                  icon: <Zap />,
+                  onSelect: () => {
+                    if (!handQuestionToAgentBuilder(question)) {
+                      toast.warning("Couldn't hand the question to the agent builder.")
+                    }
+                  },
+                },
+              ]
+            : []),
+        ]}
+        onCopy={() => toast.success('Message copied')}
+        vote={vote}
+        onVote={rate}
+        labels={{ up: 'Good answer', down: 'Bad answer' }}
+        onDownComment={(text) => {
+          if (turnId && text.trim()) void onFeedback(turnId, 'down', text.trim())
+        }}
+        commentPlaceholder="What was wrong? (optional)"
+        onRegenerate={onAskAgain}
+        regenerateLabel="Ask the same question again"
+      />
+    </ChatAnswerActions>
   )
 }

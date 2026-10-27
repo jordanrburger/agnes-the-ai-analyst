@@ -1,12 +1,12 @@
 import { MessageBubble } from '@keboola/design'
-import { Fragment } from 'react'
-import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { ChatAnswerFrame, ChatProcess, ChatSuggestions } from '../../patterns'
 import { AgentQuestionCard } from './AgentQuestionCard'
 import { notesOf } from './userNotes'
 import { UserNoteLine } from './UserNoteLine'
 import { AnswerFooter, type SendFeedback } from './AnswerFooter'
 import { lastPinCandidate, type PinToHome } from './pinHome'
 import { AnswerProvenance } from './AnswerProvenance'
+import { answerShows } from './answerShows'
 import type { Citations } from './citation'
 import { DataAppNotes } from './DataAppNotes'
 import { linkArtifactIds } from './sources'
@@ -17,7 +17,6 @@ import { artifactResultOf } from './artifactResult'
 import type { ArtifactsApi } from './artifactsApi'
 import { DecisionView, type DecisionHandlers } from './DecisionView'
 import type { ChatMessage, DecisionCard } from './model'
-import { SuggestedActions } from './SuggestedActions'
 import { nextActionsOf } from './nextActions'
 import { messageText, segmentsOf } from './segments'
 import { StepRun } from './StepRun'
@@ -42,7 +41,8 @@ export interface Suggest {
 
 export const AssistantMessage = ({
   message,
-  identity,
+  latest = false,
+  failed = false,
   onFeedback,
   onAskAgain,
   question,
@@ -57,6 +57,8 @@ export const AssistantMessage = ({
 }: {
   message: ChatMessage
   identity: AssistantIdentity
+  latest?: boolean
+  failed?: boolean
   onFeedback: SendFeedback
   onAskAgain: (() => void) | undefined
   question: string
@@ -71,6 +73,14 @@ export const AssistantMessage = ({
 }) => {
   const live = message.streaming === true
   const segments = segmentsOf(message.parts)
+  const steps = segments.flatMap((segment) => (segment.kind === 'steps' ? segment.parts : []))
+  const recovered = segments.every(
+    (segment, index) =>
+      segment.kind !== 'steps' ||
+      !segment.parts.some((part) => part.state === 'output-error') ||
+      segments.slice(index + 1).some((later) => later.kind === 'text'),
+  )
+  const shows = answerShows(message, segments, decisions, paneErrored)
   const actions = suggest ? nextActionsOf(messageText(message.parts)) : []
   const chipFiles =
     fileChips && !live ? chipFilesOf(message.files, fileChips.delivered[message.id]) : []
@@ -83,92 +93,86 @@ export const AssistantMessage = ({
         )
       : null
   const copyText = live ? '' : stripTrailerFences(messageText(message.parts)).trim()
+  const suggestions =
+    suggest && actions.length > 0 ? (
+      <ChatSuggestions
+        items={actions}
+        disabled={suggest.disabled || live}
+        onPick={(text) => suggest.onPick(text, message.turnId ?? null)}
+      />
+    ) : null
+  if (!shows) return null
   return (
-    <MessageBubble
-      variant="assistant"
-      createdAt={message.createdAt}
-      timestamp="visible"
-      collapseAfterPx={live ? undefined : COLLAPSE_AFTER_PX}
-      actions={
-        live || message.id.startsWith('local-') ? undefined : (
-          <AnswerFooter
-            copyText={copyText}
-            question={question}
-            turnId={message.turnId}
-            onFeedback={onFeedback}
-            onAskAgain={onAskAgain}
-            pinToHome={
-              pinToHome && pinCandidate ? { candidate: pinCandidate, pin: pinToHome } : undefined
-            }
-          />
-        )
-      }
-      avatar={
-        <AgentAvatar
-          seed={identity.seed}
-          size={24}
-          kind={identity.isDefault ? 'default' : 'named'}
-          state={live ? 'responding' : 'idle'}
-        />
-      }
-    >
-      <div className="tw:flex tw:flex-col tw:gap-3">
-        {segments.map((segment, index) => {
-          if (segment.kind === 'decision') {
-            const card = decisions[segment.requestId]
-            return card ? (
-              <DecisionView key={segment.key} card={card} handlers={decisionHandlers} />
-            ) : null
-          }
-          return segment.kind === 'steps' ? (
-            <Fragment key={segment.key}>
-              <StepRun
-                parts={segment.parts}
-                live={live}
-                recovered={segments.slice(index + 1).some((later) => later.kind === 'text')}
-              />
-              {artifactCards &&
-                segment.parts.flatMap((part) => {
-                  const artifact = artifactResultOf(part, artifactCards.origin)
-                  return artifact
-                    ? [
-                        <ArtifactCard
-                          key={part.tool_use_id}
-                          artifact={artifact}
-                          artifacts={artifactCards.artifacts}
-                          undoable={message.persistedId === undefined}
-                        />,
-                      ]
-                    : []
-                })}
-            </Fragment>
-          ) : (
-            <AnswerMarkdown
-              key={segment.key}
-              text={live ? segment.text : linkArtifactIds(segment.text, claims)}
-              streaming={live && index === segments.length - 1}
+    <ChatAnswerFrame latest={latest} after={suggestions}>
+      <MessageBubble
+        variant="assistant"
+        createdAt={message.createdAt}
+        collapseAfterPx={live ? undefined : COLLAPSE_AFTER_PX}
+        actions={
+          live || failed || message.id.startsWith('local-') ? undefined : (
+            <AnswerFooter
+              createdAt={message.createdAt}
+              copyText={copyText}
+              question={question}
+              turnId={message.turnId}
+              onFeedback={onFeedback}
+              onAskAgain={onAskAgain}
+              pinToHome={
+                pinToHome && pinCandidate ? { candidate: pinCandidate, pin: pinToHome } : undefined
+              }
             />
           )
-        })}
-        {fileChips && chipFiles.length > 0 && <FileChips files={chipFiles} context={fileChips} />}
-        {!live && <DataAppNotes parts={message.parts} paneErrored={paneErrored} />}
-        {!live && <AnswerProvenance message={message} citations={citations} />}
-        {decisionHandlers.memory &&
-          !live &&
-          notesOf(message).map((note) => (
-            <UserNoteLine key={note.id} note={note} client={decisionHandlers.client} />
-          ))}
-        {message.agentQuestion && (
-          <AgentQuestionCard question={message.agentQuestion} client={decisionHandlers.client} />
-        )}
-        {suggest && actions.length > 0 && (
-          <SuggestedActions
-            actions={actions}
-            disabled={suggest.disabled || live}
-            onPick={(text) => suggest.onPick(text, message.turnId ?? null)}
-          />
-        )}
-      </div>
-    </MessageBubble>
+        }
+      >
+        <div className="tw:flex tw:flex-col tw:gap-3">
+          {steps.length > 0 && (
+            <ChatProcess>
+              <StepRun parts={steps} live={live} recovered={recovered} />
+            </ChatProcess>
+          )}
+          {segments.map((segment, index) => {
+            if (segment.kind === 'decision') {
+              const card = decisions[segment.requestId]
+              return card && card.decision !== null ? (
+                <DecisionView key={segment.key} card={card} handlers={decisionHandlers} />
+              ) : null
+            }
+            if (segment.kind === 'steps') return null
+            return (
+              <AnswerMarkdown
+                key={segment.key}
+                text={live ? segment.text : linkArtifactIds(segment.text, claims)}
+                streaming={live && index === segments.length - 1}
+              />
+            )
+          })}
+          {artifactCards &&
+            steps.flatMap((part) => {
+              const artifact = artifactResultOf(part, artifactCards.origin)
+              return artifact
+                ? [
+                    <ArtifactCard
+                      key={part.tool_use_id}
+                      artifact={artifact}
+                      artifacts={artifactCards.artifacts}
+                      undoable={message.persistedId === undefined}
+                    />,
+                  ]
+                : []
+            })}
+          {fileChips && chipFiles.length > 0 && <FileChips files={chipFiles} context={fileChips} />}
+          {!live && <DataAppNotes parts={message.parts} paneErrored={paneErrored} />}
+          {!live && <AnswerProvenance message={message} citations={citations} />}
+          {decisionHandlers.memory &&
+            !live &&
+            notesOf(message).map((note) => (
+              <UserNoteLine key={note.id} note={note} client={decisionHandlers.client} />
+            ))}
+          {message.agentQuestion && (
+            <AgentQuestionCard question={message.agentQuestion} client={decisionHandlers.client} />
+          )}
+        </div>
+      </MessageBubble>
+    </ChatAnswerFrame>
   )
 }
