@@ -255,6 +255,37 @@ Two transaction-scoped advisory locks decide every ordering question; row locks 
 
 An operation that needs both takes the workflow lock first and the root-run lock second. After its lock an operation may take row locks freely: a claim shares the workflow rows of its parent chain so a pause or an epoch bump either happens before it or waits for it, and it consumes only the approvals named for the invocation being claimed, in sorted id order. Expiry processes one root per transaction in sorted order. Reads take no locks.
 
+## The engine
+
+A run is one root run (plus nested runs sharing its root) driven by the durable job queue: the job kind `workflow-run` holds the run's coordinator, `workflow-sweep` (every minute, from the scheduler) starts due schedule slots, expires approvals and wakes open runs. Neither uses the legacy scheduler path. A coordinator pass (a tick) walks the saved definition from the top; every finished step is read back from its saved row, every control decision (the chosen switch case, a loop's list, a while check) is saved before its successors are scheduled, so a restarted pass repeats nothing.
+
+| Part | Rule |
+|---|---|
+| Fence | Every write of a tick (steps, run states, invocation planning, child runs, claims, send marks, receipts, event observation, budget reservations and approval cancellation) checks, in the same transaction, after the root-run lock and against the wall clock, that its job's lease is still held. A worker whose lease expired gets `lease_lost` and stops. |
+| Orphans | At the start of a tick, an attempt left `claimed` by a lost worker is closed as rejected (nothing was sent); one left `sent` is closed as unknown for a write (never retried, reconcile it) and as rejected for a read. |
+| Effects | A `call` step goes plan, claim, mark sent, send, receipt through the dispatch API. The claim re-checks cancel, pause, epoch and approvals; the receipt and the step's result are written in one transaction. A send that raises is unknown for a write and rejected for a read. A keyed write may resend after a definite refusal with the same key and never consumes its approval again. |
+| Authority | The executor builds the authority operation (it knows the contract) and answers `authorize(plan, ctx)`; the engine asks right before planning and again before every claim, and before an agent starts. A missing, empty or failing answer blocks the step as `authority_unavailable`; a denial or `ActionBlocked` blocks it with the reason. The credential subject and consent are stored on the invocation. |
+| Retry | `retry` on an agent step or a read call: a failed attempt is an attempt of the same step, with `backoff_seconds` between attempts. Executors must treat `run` and `send` as idempotent for one invocation key and attempt. |
+| Deadlines | A step `budget.minutes` and the run's `budget.minutes` are durable: they are checked on every tick, so a restart does not extend them. |
+| Wake | A waiting run returns a wake time to the queue; the sweep also wakes every open run each minute, so a lost wake delays a run by at most a minute. |
+| Switch off | A running run becomes `blocked` and sends nothing; turning the switch on resumes it. Cancel and inspect keep working. |
+| Cancel | `request_cancel` marks the whole tree. The next tick asks agent executors to stop, cancels open approvals and settles reservations (released only when every executor confirmed it stopped, otherwise kept as unknown and counted), and only then finishes every run, step and planned invocation. A crash in between repeats the cleanup. A cancel that arrives while a step finishes wins: no step or run reaches `succeeded` or `failed` once a cancel is pending. A failed run stops its other open steps the same way. An attempt in flight is unknown. |
+| Resume | A run in `waiting_for_approval`, `blocked` or `outcome_unknown` returns to `running` when ticked again, nested runs included. The sweep wakes an `outcome_unknown` run only after one of its actions was reconciled. |
+| Event dedup | `dedupe_by` claims the notification of every key inside the claim transaction, before the send, so two runs cannot both send; a definite refusal gives the claim back, a lost reply keeps it and the step unknown. |
+
+Step kinds: `switch` takes the first case whose `when` holds, else `default`; `default: end` or no match ends the workflow successfully. `fork` runs its branches and joins only when all succeeded; a failed branch stops further steps in the others. `for` takes a list (more items than `max_iterations` fails the loop) or a `while` check (stops at the limit). A `workflow` step runs the pinned child as a nested run of the same root and returns the child's top-level step outputs; its input is read as `$run.input`. `by` records business-event keys; `dedupe_by` on a call skips it once every key was notified, and the notification is claimed in the same transaction as the receipt. `checks` that are expressions are evaluated; other check text is recorded as unverified.
+
+A test run reads live and never writes: a write step gets a simulated receipt (`label: simulated`, payload and destination digests) saved in the step, and no invocation. `from_step` with `seed_run_id` seeds every step before it from the saved run's outputs (same version only); the start step is kept in the run's trigger key. Seeding is checked again on each tick (the starter must still be an Editor).
+
+The executor protocol lives in `src/workflows/engine/executors.py`: `StepExecutor` (agent, human), `ActionExecutor` (plan, send, simulate for `call`), `ApprovalGate`, and a registry. With nothing installed the engine blocks the step instead of guessing; with no approval gate a step that needs approval waits.
+
+Runs end `succeeded`, `failed`, `rejected` (an approval was refused or expired), `cancelled`, or stop in `blocked`, `waiting_for_approval` or `outcome_unknown` until someone acts.
+
+## Not built yet
+
+Approval, agent and call executors (the next release plugs into the protocol above), the approval surfaces, the workflow watcher and the web pages. They land one release at a time behind the
+same switch.
+
 ## Authority: readiness, activation, consents, deputies, handover
 
 | Surface | What it does |
@@ -281,7 +312,3 @@ Deactivating, pausing and withdrawing a consent only reduce authority and keep w
 **Deputies.** Owner-managed, end date required (at most 366 days). A deputy may view, pause, resume, rerun a failed run, resolve an unknown outcome and answer approvals routed to the owner. Each operation is stored with the deputy's identity in the same transaction as the change and the owner is notified (`owner_notified_at` is set only when delivery worked). The deputy grant and the owner are re-checked under the workflow lock.
 
 **Handover.** In one transaction: ownership moves, the workflow is paused, the epoch moves, pending approvals are cancelled, consents that do not allow succession lapse and deputies are removed. Root-run locks are taken after the workflow lock and before the workflow row is updated, so a concurrent claim cannot deadlock with it.
-
-## Not built yet
-
-Runs and test runs, the engine, approvals and their surfaces, the workflow watcher and the web pages. They land one release at a time behind the same switch.
