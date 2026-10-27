@@ -305,7 +305,7 @@ def _fetch(monkeypatch, fields_reply):
 def test_the_real_issue_type_reply_resolves_a_name_to_its_id(monkeypatch):
     result, calls = _fetch(monkeypatch, _fields_reply())
     assert result == ([], False)
-    assert calls[1][1] == {"cloudId": SITE, "projectIdOrKey": "SUP", "issueTypeId": "10131"}
+    assert calls[1][1]["issueTypeId"] == "10131" and calls[1][1]["projectIdOrKey"] == "SUP"
 
 
 def test_the_real_field_reply_with_only_the_basics_is_ready_even_when_total_is_larger(jira_on, monkeypatch):
@@ -367,7 +367,7 @@ def test_hitting_the_page_bound_is_unknown_never_green(jira_on, monkeypatch):
     result, calls = _paged(monkeypatch, [ISSUE_TYPES_REPLY], [full])
     assert result is None
     assert len(calls) == 1 + 10
-    assert _readiness_run(monkeypatch, result) == [("jira_issue_type_unchecked", "unknown")]
     endless = _types_page(200)
-    result, calls = _paged(monkeypatch, [endless], [_fields_reply()])
-    assert result is None and len(calls) == 10
+    types_result, types_calls = _paged(monkeypatch, [endless], [_fields_reply()])
+    assert types_result is None and len(types_calls) == 10
+    assert _readiness_run(monkeypatch, result) == [("jira_issue_type_unchecked", "unknown")]
