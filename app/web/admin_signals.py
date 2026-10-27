@@ -339,21 +339,13 @@ def _resolve_memory_review() -> Optional[Signal]:
     )
 
 
-def _conflicts_href() -> str:
-    from app.switches import switch_value
-
-    if not switch_value("improvement_five_tabs"):
-        return "/admin/improvement/conflicts"
-    return "/admin/improvement?f=" + quote(json.dumps({"action": ["Resolve conflict"]}, separators=(",", ":")))
-
-
 def _resolve_memory_conflicts() -> Optional[Signal]:
     total = _memory_conflict_count()
     if not total:
         return None
     return Signal(
         count=total,
-        href=_conflicts_href(),
+        href="/admin/improvement/conflicts",
         blurb="Memory items that contradict each other. Also counted under proposals to review.",
     )
 

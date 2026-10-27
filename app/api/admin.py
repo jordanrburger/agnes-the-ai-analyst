@@ -7033,6 +7033,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "agnes update."
             ),
         },
+        "improvement_five_tabs": {
+            "kind": "bool",
+            "default": _flag_default("features", "improvement_five_tabs", False),
+            "hint": (
+                "Show Improvement in five tabs: Conflicts becomes a view of Review and Loop "
+                "health and Impact become one Health & impact page. OFF by default: the seven tabs."
+            ),
+        },
         "agnes_private_everywhere": {
             "kind": "bool",
             "default": _flag_default("features", "agnes_private_everywhere", False),
