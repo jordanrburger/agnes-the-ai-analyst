@@ -40,7 +40,7 @@ import { useVoiceFrames } from './useVoiceFrames'
 import { useVoiceRefresh } from './useVoiceRefresh'
 import { VoiceCallBar } from './VoiceCallBar'
 import { callTarget } from './voiceAgent'
-import { useParentPanel } from './useParentPanel'
+import { useAgentPage } from './useAgentPage'
 import { useRunCards } from './useRunCards'
 import { useShowRunRequests } from './useShowRunRequests'
 import { useCitationPane } from './useCitationPane'
@@ -397,7 +397,7 @@ export const ChatPage = ({
   const panelAgent =
     agentId && !isDefault && !row?.agent_deleted && !isArtifactBound(row) ? agentId : null
   const conversationAgent = panelAgent && !isTopic && threadKnown ? agentRef : null
-  const parentPanel = useParentPanel(embeddedAgent !== null && window.parent !== window)
+  const parentPanel = useAgentPage(embeddedAgent !== null && window.parent !== window)
   const panelInParent = embeddedAgent !== null && window.parent !== window
   const conversation = useAgentConversation(client, conversationAgent, chatId, true)
   const earlier = conversation.readOnly
@@ -853,12 +853,22 @@ export const ChatPage = ({
             ]
           : []),
         ...(personal
-          ? [{ label: 'Agent settings', href: '/me/personal-agent' }]
-          : panelAgent
+          ? [
+              panelInParent
+                ? {
+                    label: 'Agent settings',
+                    onSelect: () => window.parent.location.assign('/me/personal-agent'),
+                  }
+                : { label: 'Agent settings', href: '/me/personal-agent' },
+            ]
+          : panelAgent && !panelInParent
             ? [{ label: 'Agent panel', onSelect: () => sidePane.open('agent') }]
             : []),
+        ...(panelInParent ? parentPanel.menu : []),
       ]
-    : []
+    : panelInParent
+      ? parentPanel.menu
+      : []
 
   const decisionHandlers: DecisionHandlers = {
     brand,

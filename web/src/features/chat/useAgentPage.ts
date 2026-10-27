@@ -1,0 +1,72 @@
+import { useCallback, useEffect, useState } from 'react'
+import type { OverflowMenuItem } from '../../patterns'
+import { canChangeLook } from '../agents-list/AgentLookDialog'
+import { builderHref, isRecipient, type AgentIndexRow } from '../agents-list/model'
+import {
+  AGENT_CONTEXT_MESSAGE,
+  DELETE_MESSAGE,
+  DUPLICATE_MESSAGE,
+  LOOK_MESSAGE,
+  PANEL_MESSAGE,
+  PANEL_READY_MESSAGE,
+  PANEL_STATE_MESSAGE,
+  SAVE_TEMPLATE_MESSAGE,
+  SHARE_MESSAGE,
+} from '../agent-conversation/model'
+
+const tellParent = (message: Record<string, unknown>) =>
+  window.parent.postMessage(message, window.location.origin)
+
+export function agentPageMenu(
+  agent: AgentIndexRow,
+  tell: (message: Record<string, unknown>) => void,
+  goTo: (href: string) => void,
+): OverflowMenuItem[] {
+  const owner = !isRecipient(agent) && agent.mine && agent.ownership.kind === 'mine'
+  const named = !agent.is_default
+  const say = (type: string) => () => tell({ type, agentId: agent.id })
+  return [
+    ...(owner && named ? [{ label: 'Share…', onSelect: say(SHARE_MESSAGE) }] : []),
+    ...(owner && named && agent.editable
+      ? [{ label: 'Edit agent', onSelect: () => goTo(builderHref(agent)) }]
+      : []),
+    ...(owner && canChangeLook(agent)
+      ? [{ label: 'Change look…', onSelect: say(LOOK_MESSAGE) }]
+      : []),
+    ...(owner && named
+      ? [{ label: 'Save as template…', onSelect: say(SAVE_TEMPLATE_MESSAGE) }]
+      : []),
+    ...(named ? [{ label: 'Duplicate', onSelect: say(DUPLICATE_MESSAGE) }] : []),
+    ...(owner && named && agent.deletable
+      ? [{ label: 'Delete…', danger: true, onSelect: say(DELETE_MESSAGE) }]
+      : []),
+  ]
+}
+
+export function useAgentPage(enabled: boolean) {
+  const [open, setOpen] = useState(false)
+  const [agent, setAgent] = useState<AgentIndexRow | null>(null)
+  useEffect(() => {
+    if (!enabled) return
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin || event.source !== window.parent) return
+      const data: unknown = event.data
+      if (typeof data !== 'object' || data === null) return
+      const type = Reflect.get(data, 'type')
+      if (type === PANEL_STATE_MESSAGE) setOpen(Reflect.get(data, 'open') === true)
+      else if (type === AGENT_CONTEXT_MESSAGE) {
+        const row: unknown = Reflect.get(data, 'agent')
+        if (row && typeof row === 'object' && typeof Reflect.get(row, 'id') === 'string')
+          setAgent(row as AgentIndexRow)
+      }
+    }
+    window.addEventListener('message', onMessage)
+    tellParent({ type: PANEL_READY_MESSAGE })
+    return () => window.removeEventListener('message', onMessage)
+  }, [enabled])
+  const toggle = useCallback(() => tellParent({ type: PANEL_MESSAGE, open: 'toggle' }), [])
+  const show = useCallback(() => tellParent({ type: PANEL_MESSAGE, open: true }), [])
+  const goTo = useCallback((href: string) => window.parent.location.assign(href), [])
+  const menu = agent && enabled ? agentPageMenu(agent, tellParent, goTo) : []
+  return { open, toggle, show, menu }
+}
