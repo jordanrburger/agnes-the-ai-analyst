@@ -124,12 +124,12 @@ certificate authority allows only a few failed attempts per name per hour.
 
 On a self-hosted deployment the switch is `DOMAIN=<new name>` and
 `SERVER_URL=https://<new name>` (and `AGNES_BASE_URL`, if set) in the
-instance's environment, followed by restarting the stack. Also set
-`DOMAIN_ALIAS=<old name>`: the old address keeps answering only while it is
-set. With public certificates, the default, the old name gets a certificate of
-its own. On a deployment with certificates from your own certificate
-authority, the old name has to be covered by your certificate, so read the
-deployment guide's corporate-certificate notes before the switch. The deployment guide
+instance's environment, followed by restarting the stack. With public
+certificates, the default, also set `DOMAIN_ALIAS=<old name>`: the old name
+gets a certificate of its own and keeps answering while it is set. On a
+deployment with certificates from your own certificate authority, keeping the
+old address works differently; follow the deployment guide for that case
+before the switch. The deployment guide
 in the {{ brand }} repository, under *Custom domain: when someone else holds
 the DNS zone*, covers the details, including the data-app cookie scope.
 
