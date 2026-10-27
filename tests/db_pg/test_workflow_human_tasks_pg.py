@@ -37,10 +37,10 @@ do:
   - ask:
       human: $bindings.checker
       task: "Is the plan fine?"
-      output_schema: {verdict: [yes, no], note?: string}
+      output_schema: {verdict: [agree, disagree], "note?": string}
 """
 
-PLAIN = ASK.replace("      output_schema: {verdict: [yes, no], note?: string}\n", "")
+PLAIN = ASK.replace('      output_schema: {verdict: [agree, disagree], "note?": string}\n', "")
 
 
 @pytest.fixture(autouse=True)
@@ -125,11 +125,11 @@ def test_a_person_step_asks_the_named_person_and_the_run_goes_on_after_the_answe
     assert [t["id"] for t in shown] == [task["id"]] and shown[0]["step"] == "ask"
     assert human_tasks.list_pending(OWNER) == []
 
-    answered = human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"verdict": "yes"})
+    answered = human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"verdict": "agree"})
     assert answered["state"] == "answered"
     result = _tick(root)
     assert result.state == "succeeded" and _state(root) == "succeeded"
-    assert _steps(root)["ask"]["output"] == {"verdict": "yes"}
+    assert _steps(root)["ask"]["output"] == {"verdict": "agree"}
     assert human_tasks.list_pending(OTHER) == []
     assert _notices(OTHER)[0]["resolved_at"] is not None
 
@@ -151,15 +151,15 @@ def test_only_the_named_person_answers_and_a_bad_answer_leaves_the_task_open(svc
     _tick(root)
     task = _task(root)
     with pytest.raises(NotEligible):
-        human_tasks.answer_task(task_id=task["id"], user_id=OWNER, answer={"verdict": "yes"})
-    for bad in ({"verdict": "maybe"}, {}, {"verdict": "yes", "extra": 1}, {"verdict": "yes", "note": float("nan")}):
+        human_tasks.answer_task(task_id=task["id"], user_id=OWNER, answer={"verdict": "agree"})
+    for bad in ({"verdict": "maybe"}, {}, {"verdict": "agree", "extra": 1}, {"verdict": "agree", "note": float("nan")}):
         with pytest.raises(InvalidAnswer):
             human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer=bad)
     assert _task(root)["state"] == "open"
-    human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"verdict": "no"})
+    human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"verdict": "disagree"})
     with pytest.raises(TaskClosed):
-        human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"verdict": "yes"})
-    assert _task(root)["answer"] == {"verdict": "no"}
+        human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"verdict": "agree"})
+    assert _task(root)["answer"] == {"verdict": "disagree"}
 
 
 def test_two_answers_at_once_let_exactly_one_win(svc, pg_engine):
@@ -178,7 +178,7 @@ def test_two_answers_at_once_let_exactly_one_win(svc, pg_engine):
 
     with pg_engine.begin() as holder:
         lock_root(holder, root)
-        threads = [threading.Thread(target=answer, args=(v,)) for v in ("yes", "no")]
+        threads = [threading.Thread(target=answer, args=(v,)) for v in ("agree", "disagree")]
         for thread in threads:
             thread.start()
         _wait_until_blocked(pg_engine, 2)
@@ -201,7 +201,7 @@ def test_an_unanswered_task_expires_and_ends_the_step(svc):
             {"t": datetime.now(UTC) - timedelta(minutes=1), "id": task["id"]},
         )
     with pytest.raises(TaskClosed):
-        human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"verdict": "yes"})
+        human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"verdict": "agree"})
     assert human_tasks.list_pending(OTHER) == []
     assert workflow_human_tasks_repo().expire_due(datetime.now(UTC)) == 1
     result = _tick(root)
@@ -222,7 +222,7 @@ def test_cancelling_the_run_voids_the_open_task(svc):
     assert _tick(root).state == "cancelled"
     assert _task(root)["state"] == "cancelled"
     with pytest.raises(TaskClosed):
-        human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"verdict": "yes"})
+        human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"verdict": "agree"})
 
 
 def test_handing_the_workflow_over_voids_the_open_task(svc):
@@ -238,7 +238,7 @@ def test_handing_the_workflow_over_voids_the_open_task(svc):
     assert result["tasks_voided"] == 1
     assert _task(root)["state"] == "cancelled"
     with pytest.raises(TaskClosed):
-        human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"verdict": "yes"})
+        human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"verdict": "agree"})
 
 
 def test_a_test_run_asks_the_person_who_started_it_and_never_the_named_person(svc):
@@ -259,12 +259,14 @@ def test_a_binding_that_names_nobody_fails_the_step_instead_of_waiting(svc):
     assert "names nobody" in _steps(root)["ask"]["decision"]["error"]
 
 
-def test_a_task_is_only_reachable_through_the_signed_in_session(state_backend, seeded_app_both, switch):
+def test_the_task_routes_list_answer_and_follow_the_switch(state_backend, seeded_app_both, switch):
     from tests.db_pg.test_artifacts_api_pg import _auth
 
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     assert c.get("/api/workflow-tasks", headers=tok).json() == {"data": []}
-    refused = c.post("/api/workflow-tasks/wht-none/answer", json={"answer": {"answer": "x"}}, headers=tok)
-    assert refused.status_code == 403
+    unknown = c.post("/api/workflow-tasks/wht-none/answer", json={"answer": {"answer": "x"}}, headers=tok)
+    assert (unknown.status_code, unknown.json()["detail"]["error"]) == (409, "task_closed")
+    assert c.post("/api/workflow-tasks/wht-none/answer", json={"answer": "x"}, headers=tok).status_code == 422
     switch["on"] = False
     assert c.get("/api/workflow-tasks", headers=tok).status_code == 404
+    assert c.post("/api/workflow-tasks/wht-none/answer", json={"answer": {}}, headers=tok).status_code == 404
