@@ -4,6 +4,8 @@ import type { ApiClient } from '../../api/client'
 import {
   CollapsibleList,
   DebouncedSearchInput,
+  matchesAllTerms,
+  QUICK_FILTER_THRESHOLD,
   Note,
   StateView,
   type CollapsibleListItem,
@@ -16,8 +18,6 @@ import { humanise } from './taskAnswer'
 import { TaskAnswerForm } from './TaskAnswerForm'
 import { useAnswerTask } from './useAnswerTask'
 import type { WorkflowShow } from './types'
-
-const QUICK_FILTER_FROM = 6
 
 export function TasksSection({ api, show }: { api: ApiClient; show: WorkflowShow }) {
   const client = useMemo(() => workflowsApi(api), [api])
@@ -33,12 +33,9 @@ export function TasksSection({ api, show }: { api: ApiClient; show: WorkflowShow
   if (query.isPending) return null
   if (query.isError) return <StateView state="failed" message={workflowError(query.error)} />
 
-  const needle = filter.trim().toLowerCase()
-  const shown = needle
-    ? query.data.filter((task) =>
-        `${humanise(task.step)} ${task.task}`.toLowerCase().includes(needle),
-      )
-    : query.data
+  const shown = query.data.filter((task) =>
+    matchesAllTerms([humanise(task.step), task.task], filter),
+  )
   const items: CollapsibleListItem[] = shown.map((task) => ({
     id: task.id,
     summary: <>{humanise(task.step)}</>,
@@ -61,7 +58,7 @@ export function TasksSection({ api, show }: { api: ApiClient; show: WorkflowShow
       title="Questions for you"
       description="Steps of this workflow that wait for your answer. The run continues as soon as you send it."
     >
-      {query.data.length > QUICK_FILTER_FROM && (
+      {(query.data.length > QUICK_FILTER_THRESHOLD || filter !== '') && (
         <DebouncedSearchInput
           q={filter}
           label="Filter questions"
