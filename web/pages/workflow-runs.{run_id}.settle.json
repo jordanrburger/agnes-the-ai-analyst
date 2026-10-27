@@ -8,7 +8,6 @@
     "legacy": false,
     "title": "Settle an action",
     "chrome": "app",
-    "guard": "agent_workflows",
     "admin": false,
     "entity": "workflow_run"
   }

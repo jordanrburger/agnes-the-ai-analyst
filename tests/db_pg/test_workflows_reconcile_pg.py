@@ -552,3 +552,10 @@ def test_settling_in_a_cancelled_run_records_the_decision_and_leaves_the_run_can
     assert workflow_runs_repo().get(root)["state"] == "cancelled"
     assert len(workflow_dispatch_repo().list_attempts(notify["id"])) == attempts_before
     assert _tick(root, scripted).state == "cancelled"
+
+
+def test_the_settle_page_has_no_switch_guard_so_a_notice_link_works_with_workflows_off():
+    from app.web.spa import load_spa_routes
+
+    route = next(r for r in load_spa_routes() if r.path == "/workflow-runs/{run_id}/settle")
+    assert route.guard is None and route.entity == "workflow_run"
