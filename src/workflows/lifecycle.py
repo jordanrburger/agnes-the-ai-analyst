@@ -73,6 +73,7 @@ def handover_in(
     return {
         "authority_epoch": epoch,
         "approvals_voided": authority.void_open_approvals_in(conn, artifact_id, roots),
+        "tasks_voided": authority.void_open_tasks_in(conn, artifact_id, roots),
         "consents_lapsed": authority.lapse_consents_in(conn, artifact_id),
         "deputies_removed": authority.clear_deputies_in(conn, artifact_id),
     }

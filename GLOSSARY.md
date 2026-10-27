@@ -1323,6 +1323,10 @@ _Avoid_: Dry run, simulation
 A decision by a named person, or by an approver agent, on the exact content of one outside action; it is used once and expires. A timeout never counts as approval. It can only be approved or rejected, never edited: to change the content, reject it and fix the Workflow.
 _Avoid_: Sign-off, confirmation
 
+**Workflow Task**:
+A question a human step of a Workflow asks one named person. Only that person answers it, in their own signed-in session, in the shape the step declares; the run goes on with the answer. It expires if unanswered and is closed by a cancel or a handover. It is not a Workflow Approval, which decides one outside action.
+_Avoid_: To-do, assignment, ticket
+
 **Workflow Consent**:
 Permission a person gives one Workflow to use their own connection for named operations and outputs. It is visible on the Workflow, expires and can be revoked by the person who gave it, and it ends at a handover unless succession was allowed.
 _Avoid_: Delegation, grant, impersonation
@@ -1332,7 +1336,7 @@ A person the owner names, optionally until a date, to look after the Workflow's 
 _Avoid_: Delegate, substitute, backup owner
 
 **Workflow Handover**:
-The owner giving a Workflow to another person. It is paused, its authority moves on, approvals waiting are cancelled, consents that do not allow succession end and deputies are removed; the new owner activates it again.
+The owner giving a Workflow to another person. It is paused, its authority moves on, approvals and tasks waiting are cancelled, consents that do not allow succession end and deputies are removed; the new owner activates it again.
 _Avoid_: Transfer, reassignment
 
 **Workflow Watcher**:

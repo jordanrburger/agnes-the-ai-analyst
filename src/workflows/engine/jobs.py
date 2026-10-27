@@ -139,9 +139,19 @@ def reconcile_finished_runs() -> int:
         return 0
 
 
+def close_task_notices() -> int:
+    from src.workflows.human_tasks import close_stale_notices
+
+    try:
+        return close_stale_notices()
+    except Exception:
+        logger.warning("workflow sweep: the notices of closed tasks could not be resolved", exc_info=True)
+        return 0
+
+
 def run_sweep_job(payload: dict[str, Any]) -> dict[str, Any]:
     from app.instance_config import get_agent_workflows_enabled
-    from src.repositories import use_pg, workflow_approvals_repo, workflow_engine_repo
+    from src.repositories import use_pg, workflow_approvals_repo, workflow_engine_repo, workflow_human_tasks_repo
 
     if not use_pg():
         return {"skipped": "the app-state backend is not Postgres"}
@@ -151,6 +161,7 @@ def run_sweep_job(payload: dict[str, Any]) -> dict[str, Any]:
     if get_agent_workflows_enabled():
         summary["scheduled"] = start_due_schedules(now)
         summary["expired"] = workflow_approvals_repo().expire_due(now)
+        summary["tasks_expired"] = workflow_human_tasks_repo().expire_due(now)
         roots = engine.open_roots()
         try:
             summary["watch"] = watcher.sweep(now)
@@ -162,4 +173,5 @@ def run_sweep_job(payload: dict[str, Any]) -> dict[str, Any]:
         kick_run(root)
         summary["kicked"] += 1
     summary["reconciled"] = reconcile_finished_runs()
+    summary["task_notices"] = close_task_notices()
     return summary

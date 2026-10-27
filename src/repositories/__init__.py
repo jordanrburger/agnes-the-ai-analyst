@@ -320,6 +320,7 @@ __all__ = [
     "workflow_runs_repo",
     "workflow_dispatch_repo",
     "workflow_approvals_repo",
+    "workflow_human_tasks_repo",
     "workflow_budget_repo",
     "workflow_events_repo",
     "workflow_engine_repo",
@@ -1208,6 +1209,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "workflow_approvals": {
         PG: ("src.repositories.workflow_approvals_pg", "WorkflowApprovalsPgRepository"),
+    },
+    "workflow_human_tasks": {
+        PG: ("src.repositories.workflow_human_tasks_pg", "WorkflowHumanTasksPgRepository"),
     },
     "workflow_budget": {
         PG: ("src.repositories.workflow_budget_pg", "WorkflowBudgetPgRepository"),
@@ -2343,6 +2347,10 @@ def workflow_dispatch_repo() -> Any:
 
 def workflow_approvals_repo() -> Any:
     return _build("workflow_approvals")
+
+
+def workflow_human_tasks_repo() -> Any:
+    return _build("workflow_human_tasks")
 
 
 def workflow_budget_repo() -> Any:

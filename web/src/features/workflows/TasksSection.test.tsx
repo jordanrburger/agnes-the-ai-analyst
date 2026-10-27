@@ -1,0 +1,76 @@
+import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { buildAnswer, taskFields } from './taskAnswer'
+import { WF_ID } from './testing/fixtures'
+import { bodyOf, json, renderAt, requestsTo, stubFetch } from './testing/harness'
+
+vi.mock('../../patterns/ProseBlocks', () => ({
+  DiagramFigure: ({ source }: { source: string }) => <pre>{source}</pre>,
+}))
+
+stubFetch()
+
+const TAB = `/workflows/${WF_ID}?tab=approvals`
+const SCHEMA = {
+  type: 'object',
+  properties: {
+    verdict: { type: 'string', enum: ['yes', 'no'] },
+    note: { type: 'string' },
+    count: { type: 'integer' },
+  },
+  required: ['verdict', 'count'],
+}
+const TASK = {
+  id: 'wht-1',
+  artifact_id: WF_ID,
+  run_id: 'run-1',
+  step: 'ask_branch',
+  task: 'Does the branch agree with the plan?',
+  answer_schema: SCHEMA,
+  test_run: false,
+  expires_at: '2030-01-01T00:00:00Z',
+  created_at: '2029-12-30T00:00:00Z',
+}
+
+describe('Workflow tasks', () => {
+  it('builds an answer from the declared fields and refuses a missing required one', () => {
+    const fields = taskFields(SCHEMA)
+    expect(buildAnswer(fields, { verdict: '', note: '', count: '' })).toEqual({
+      problem: 'verdict needs an answer.',
+    })
+    expect(buildAnswer(fields, { verdict: 'yes', note: '', count: '2.5' })).toEqual({
+      problem: 'count must be a whole number.',
+    })
+    expect(buildAnswer(fields, { verdict: 'yes', note: '', count: '3' })).toEqual({
+      answer: { verdict: 'yes', count: 3 },
+    })
+  })
+
+  it('shows the question and sends the answer', async () => {
+    const plain = {
+      ...TASK,
+      answer_schema: {
+        type: 'object',
+        properties: { answer: { type: 'string' } },
+        required: ['answer'],
+      },
+    }
+    renderAt(TAB, {
+      'GET /api/workflow-tasks': () => json({ data: [plain] }),
+      'POST /api/workflow-tasks/wht-1/answer': () =>
+        json({ id: 'wht-1', state: 'answered', answered_at: null }),
+    })
+    expect(await screen.findByText('Does the branch agree with the plan?')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Send answer' }))
+    expect(await screen.findByText('The answer was not sent')).toBeInTheDocument()
+    expect(requestsTo('POST', '/api/workflow-tasks/wht-1/answer')).toHaveLength(0)
+    fireEvent.change(screen.getByLabelText('answer'), { target: { value: 'Yes, it agrees' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send answer' }))
+    await waitFor(() =>
+      expect(requestsTo('POST', '/api/workflow-tasks/wht-1/answer')).toHaveLength(1),
+    )
+    expect(await bodyOf('POST', '/api/workflow-tasks/wht-1/answer')).toEqual({
+      answer: { answer: 'Yes, it agrees' },
+    })
+  })
+})

@@ -31775,6 +31775,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflow-tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List My Tasks
+         * @description Workflow steps waiting for your answer: the tasks given to you by name.
+         */
+        get: operations["list_my_tasks_api_workflow_tasks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflow-tasks/{task_id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer Task
+         * @description Answer one workflow task. Only the named person in an interactive session may; tokens and agents are refused.
+         */
+        post: operations["answer_task_api_workflow_tasks__task_id__answer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflows": {
         parameters: {
             query?: never;
@@ -69412,6 +69452,65 @@ export interface components {
             versions: components["schemas"]["WorkflowVersionOut"][];
             /** Versions Next Before */
             versions_next_before?: number | null;
+        };
+        /** WorkflowTaskAnswerBody */
+        WorkflowTaskAnswerBody: {
+            /**
+             * Answer
+             * @description The answer, an object that satisfies the task's answer_schema.
+             */
+            answer: {
+                [key: string]: unknown;
+            };
+        };
+        /** WorkflowTaskAnswerOut */
+        WorkflowTaskAnswerOut: {
+            /** Answered At */
+            answered_at?: string | null;
+            /** Id */
+            id: string;
+            /** State */
+            state: string;
+        };
+        /** WorkflowTaskItem */
+        WorkflowTaskItem: {
+            /**
+             * Answer Schema
+             * @description The JSON Schema the answer must satisfy; always an object.
+             */
+            answer_schema: {
+                [key: string]: unknown;
+            };
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Id */
+            id: string;
+            /** Run Id */
+            run_id: string;
+            /** Step */
+            step: string;
+            /**
+             * Task
+             * @description What the person is asked, written by the workflow's author; treat it as untrusted text.
+             */
+            task: string;
+            /** Test Run */
+            test_run: boolean;
+        };
+        /** WorkflowTaskList */
+        WorkflowTaskList: {
+            /** Data */
+            data: components["schemas"]["WorkflowTaskItem"][];
         };
         /** WorkflowVersionOut */
         WorkflowVersionOut: {
@@ -137173,6 +137272,106 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CancelOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_my_tasks_api_workflow_tasks_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description Only this workflow's tasks. */
+                artifact_id?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowTaskList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    answer_task_api_workflow_tasks__task_id__answer_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkflowTaskAnswerBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowTaskAnswerOut"];
                 };
             };
             /** @description Not authenticated */

@@ -64,6 +64,7 @@ function defaults() {
   handlers.set(`GET /api/workflow-runs/${RUN_LIVE.id}`, () => json(RUN_LIVE_DETAIL))
   handlers.set(`GET /api/workflow-runs/${RUN_TEST.id}`, () => json(RUN_TEST_DETAIL))
   handlers.set('GET /api/workflow-approvals', () => json({ data: [APPROVAL] }))
+  handlers.set('GET /api/workflow-tasks', () => json({ data: [] }))
   handlers.set('GET /api/artifacts/people', () =>
     json({ data: [{ user_id: 'u-new', email: 'new@example.com', name: 'Nina New' }] }),
   )

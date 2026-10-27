@@ -1,0 +1,254 @@
+from __future__ import annotations
+
+import json
+import logging
+import re
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from typing import Any
+
+from src.workflows.actions.common import digest_of
+from src.workflows.approvals import approval_ttl, person_user_id
+from src.workflows.engine.evaluate import output_problems, reject_unstorable
+from src.workflows.engine.executors import (
+    AuthorityVerdict,
+    StepBlocked,
+    StepContext,
+    StepDone,
+    StepFailed,
+    StepOutcome,
+    StepWaiting,
+    registry,
+)
+from src.workflows.errors import InvalidAnswer
+from src.workflows.shorthand import ShorthandError, compile_shorthand
+
+logger = logging.getLogger(__name__)
+
+TASK_KIND = "workflow_task"
+TASK_TARGET = "workflow_task"
+DEFAULT_ANSWER_SCHEMA: dict[str, Any] = {"answer": "string"}
+MAX_TASK_CHARS = 10_000
+MAX_ANSWER_CHARS = 50_000
+_HUMAN_REF = re.compile(r"^\$bindings\.([a-z][a-z0-9_]*)$")
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _switch_on() -> bool:
+    from app.instance_config import get_agent_workflows_enabled
+
+    return get_agent_workflows_enabled()
+
+
+def task_text(ctx: StepContext) -> str | None:
+    task = ctx.resolved.get("task")
+    if task is None:
+        text = f"The step {ctx.step_name!r} of the workflow needs your answer."
+    elif isinstance(task, str):
+        text = task
+    else:
+        text = json.dumps(task, sort_keys=True, default=str, ensure_ascii=False)
+    if len(text) > MAX_TASK_CHARS or "\x00" in text:
+        return None
+    return text
+
+
+def answer_schema_of(body: Mapping[str, Any]) -> dict[str, Any] | None:
+    declared = body.get("output_schema")
+    if declared is None:
+        return dict(DEFAULT_ANSWER_SCHEMA)
+    return dict(declared) if isinstance(declared, Mapping) else None
+
+
+def assignee_for(ctx: StepContext) -> tuple[str | None, str | None]:
+    if ctx.mode == "test":
+        return (ctx.initiator_user_id or ctx.owner_user_id), None
+    match = _HUMAN_REF.match(str(ctx.body.get("human") or ""))
+    if match is None:
+        return None, "the human step does not name a person binding"
+    user_id = person_user_id(ctx, match.group(1))
+    if user_id is None:
+        return None, f"the person binding {match.group(1)!r} names nobody Agnes knows"
+    return user_id, None
+
+
+def _person_is_active(user_id: str) -> bool:
+    from src.repositories import users_repo
+
+    user = users_repo().get_by_id(user_id)
+    return bool(user) and (user or {}).get("active") is not False
+
+
+class HumanStepExecutor:
+    def authorize(self, ctx: StepContext) -> AuthorityVerdict:
+        return AuthorityVerdict(True)
+
+    def run(self, ctx: StepContext) -> StepOutcome:
+        from src.repositories import workflow_human_tasks_repo
+
+        if ctx.kind != "human":
+            return StepFailed(error=f"the human executor cannot run a {ctx.kind} step")
+        if not _switch_on():
+            return StepBlocked("workflows are switched off")
+        repo = workflow_human_tasks_repo()
+        task = repo.for_step(ctx.step_run_id)
+        if task is None:
+            opened = self._open(ctx, repo)
+            if isinstance(opened, StepFailed):
+                return opened
+            task = opened
+        return self._outcome(repo, task, ctx)
+
+    def _open(self, ctx: StepContext, repo: Any) -> dict[str, Any] | StepFailed:
+        assignee, problem = assignee_for(ctx)
+        if assignee is None:
+            return StepFailed(error=problem or "no person can answer this step")
+        if not _person_is_active(assignee):
+            return StepFailed(error="the person this step is for is no longer active in Agnes")
+        text = task_text(ctx)
+        if text is None:
+            return StepFailed(error=f"the task text is longer than {MAX_TASK_CHARS} characters or holds a NUL")
+        schema = answer_schema_of(ctx.body)
+        if schema is None:
+            return StepFailed(error="a human step's output_schema must describe an object")
+        try:
+            compile_shorthand(schema)
+        except ShorthandError as exc:
+            return StepFailed(error=f"the output schema is not valid: {exc}")
+        expires = _now() + approval_ttl()
+        if ctx.deadline_at is not None and ctx.deadline_at < expires:
+            expires = ctx.deadline_at
+        row, _ = repo.open(
+            root_run_id=ctx.root_run_id,
+            run_id=ctx.run_id,
+            step_run_id=ctx.step_run_id,
+            step_name=ctx.step_name,
+            assignee_user_id=assignee,
+            authority_epoch=ctx.authority_epoch,
+            task=text,
+            output_schema=schema,
+            schema_digest=digest_of(schema),
+            expires_at=expires,
+        )
+        return row
+
+    def _outcome(self, repo: Any, task: dict[str, Any], ctx: StepContext) -> StepOutcome:
+        state = task["state"]
+        if state == "answered":
+            return StepDone(output=dict(task["answer"]))
+        if state == "open" and task["expires_at"] <= _now():
+            repo.expire_one(task["id"], _now())
+            state = "expired"
+        if state == "open":
+            notify_assignee(ctx, task)
+            return StepWaiting("human", detail={"task_id": task["id"], "expires_at": task["expires_at"].isoformat()})
+        return StepFailed(error=f"the task was {state} before anyone answered it")
+
+    def cancel(self, ctx: StepContext) -> None:
+        from src.repositories import workflow_human_tasks_repo
+
+        workflow_human_tasks_repo().cancel_for_step(ctx.root_run_id, ctx.step_run_id)
+
+
+def notify_assignee(ctx: StepContext, task: Mapping[str, Any]) -> None:
+    try:
+        from src.repositories import notifications_inbox_repo
+
+        label = " (test run)" if ctx.mode == "test" else ""
+        notifications_inbox_repo().add(
+            user_id=task["assignee_user_id"],
+            kind=TASK_KIND,
+            title=f"A workflow step waits for your answer{label}",
+            body=f"Step {task['step_name']}",
+            url=f"/workflows/{ctx.artifact_id}?tab=approvals",
+            event_key=f"workflow-task:{task['id']}:open",
+            target_type=TASK_TARGET,
+            target_id=str(task["id"]),
+        )
+    except Exception:
+        logger.warning("the person could not be told about a workflow task", exc_info=True)
+
+
+def install_human_executor() -> None:
+    current = registry()
+    if not isinstance(current.step_executor("human"), HumanStepExecutor):
+        current.register_step("human", HumanStepExecutor())
+
+
+def item_view(row: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "artifact_id": row.get("artifact_id"),
+        "run_id": row["run_id"],
+        "step": row["step_name"],
+        "task": row["task"],
+        "answer_schema": compile_shorthand(row["output_schema"]),
+        "test_run": row.get("run_mode") == "test",
+        "expires_at": row["expires_at"],
+        "created_at": row["created_at"],
+    }
+
+
+def list_pending(user_id: str, limit: int = 100, artifact_id: str | None = None) -> list[dict[str, Any]]:
+    from src.repositories import workflow_human_tasks_repo
+
+    rows = workflow_human_tasks_repo().pending_for_user(user_id, _now(), limit, artifact_id)
+    return [item_view(r) for r in rows]
+
+
+def answer_problems(task: Mapping[str, Any], answer: Any) -> list[str]:
+    problem = reject_unstorable(answer)
+    if problem:
+        return [problem]
+    if not isinstance(answer, dict):
+        return ["the answer must be an object"]
+    dumped = json.dumps(answer, ensure_ascii=False)
+    if len(dumped) > MAX_ANSWER_CHARS:
+        return [f"the answer is longer than {MAX_ANSWER_CHARS} characters"]
+    if "\\u0000" in json.dumps(answer):
+        return ["the answer holds a NUL character"]
+    return output_problems(task["output_schema"], answer)
+
+
+def answer_task(*, task_id: str, user_id: str, answer: Any) -> dict[str, Any]:
+    from src.repositories import workflow_human_tasks_repo
+
+    repo = workflow_human_tasks_repo()
+
+    def check(row: dict[str, Any]) -> None:
+        problems = answer_problems(row, answer)
+        if problems:
+            raise InvalidAnswer("the answer does not fit: " + "; ".join(problems[:3]))
+
+    row = repo.answer(task_id, user_id=user_id, answer=answer, now=_now(), check=check)
+    wake_run(row["root_run_id"])
+    resolve_notices([row["id"]], "Answered")
+    return row
+
+
+def wake_run(root_run_id: str) -> None:
+    try:
+        from src.workflows.engine.jobs import kick_run
+
+        kick_run(root_run_id)
+    except Exception:
+        logger.warning("the run %s could not be woken after a task was answered", root_run_id, exc_info=True)
+
+
+def resolve_notices(task_ids: list[str], resolution: str) -> None:
+    from app.notifications import resolve_target_notifications
+
+    for task_id in task_ids:
+        resolve_target_notifications(TASK_KIND, TASK_TARGET, task_id, resolution)
+
+
+def close_stale_notices(limit: int = 200) -> int:
+    from src.repositories import workflow_human_tasks_repo
+
+    closed = workflow_human_tasks_repo().closed_with_open_notice(limit)
+    for state, ids in closed.items():
+        resolve_notices(ids, state.capitalize())
+    return sum(len(ids) for ids in closed.values())
