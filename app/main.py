@@ -1324,9 +1324,10 @@ async def _reconcile_slack_bot_identity(app) -> None:
                 resolved_for = token
                 resolved_generation = generation
         if bot_token is not None and (bot_token != resolved_for or generation != resolved_generation):
-            app.state.slack_bot_user_id = None
-            resolved_for = None
-            resolved_generation = None
+            if bot_token != resolved_for:
+                app.state.slack_bot_user_id = None
+                resolved_for = None
+                resolved_generation = None
             if not bot_token:
                 resolved_for = bot_token
                 resolved_generation = generation
@@ -1336,7 +1337,7 @@ async def _reconcile_slack_bot_identity(app) -> None:
                     pending_identity = (bot_token, generation, resolved)
                     continue
                 else:
-                    logger.warning("Slack bot user id could not be refreshed; mentions remain unavailable")
+                    logger.warning("Slack bot user id could not be refreshed")
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(wake.wait(), _slack_recheck_s())
         wake.clear()
