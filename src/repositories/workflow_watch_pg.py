@@ -129,7 +129,7 @@ class WorkflowWatchPgRepository:
             return [str(r[0]) for r in rows]
 
     _ITEMS = (
-        "SELECT i.run_id, i.artifact_id, i.outcome, i.created_at, i.batch_key, r.state AS run_state, r.error, "
+        "SELECT i.run_id, i.artifact_id, i.outcome, i.created_at, i.batch_key, i.generation, r.state AS run_state, r.error, "
         "w.paused_reason, a.title FROM workflow_watch_items i "
         "JOIN workflows w ON w.artifact_id = i.artifact_id "
         "JOIN workflow_runs r ON r.id = i.run_id "
@@ -211,18 +211,22 @@ class WorkflowWatchPgRepository:
                 out.setdefault(str(row["run_id"]), []).append(dict(row))
             return out
 
-    def mark_handled(self, run_ids: list[str], cutoff: datetime) -> int:
-        if not run_ids:
+    def mark_handled(self, delivered: list[tuple[str, int]], cutoff: datetime) -> int:
+        if not delivered:
             return 0
         with self._engine.begin() as conn:
-            result = conn.execute(
-                sa.text(
-                    "UPDATE workflow_watch_items SET handled_at = CURRENT_TIMESTAMP "
-                    "WHERE run_id = ANY(CAST(:ids AS VARCHAR[])) AND handled_at IS NULL AND created_at <= :cutoff"
-                ),
-                {"ids": run_ids, "cutoff": cutoff},
-            )
-            return int(result.rowcount)
+            total = 0
+            for run_id, generation in delivered:
+                result = conn.execute(
+                    sa.text(
+                        "UPDATE workflow_watch_items SET handled_at = CURRENT_TIMESTAMP "
+                        "WHERE run_id = :id AND generation = :generation AND handled_at IS NULL "
+                        "AND created_at <= :cutoff"
+                    ),
+                    {"id": run_id, "generation": generation, "cutoff": cutoff},
+                )
+                total += int(result.rowcount)
+            return total
 
     def drop_stale(self, older_than: datetime) -> int:
         with self._engine.begin() as conn:

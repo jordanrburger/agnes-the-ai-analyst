@@ -33,6 +33,7 @@ def upgrade() -> None:
             "last_seen_at", sa.DateTime(timezone=True), server_default=sa.text("CURRENT_TIMESTAMP"), nullable=False
         ),
         sa.Column("seen_error", sa.String(), server_default="", nullable=False),
+        sa.Column("generation", sa.Integer(), server_default="1", nullable=False),
         sa.CheckConstraint(
             "outcome IN ('failed', 'blocked', 'outcome_unknown')", name="ck_workflow_watch_items_outcome"
         ),

@@ -901,3 +901,78 @@ def test_a_switch_off_block_does_not_deliver_an_older_alert(svc, pg_engine, mode
     _age_items(pg_engine)
     assert watcher.run_watch_job({"owner_user_id": OWNER}) == {"items": 1, "notified": 0}
     assert _inbox(pg_engine, OWNER) == []
+
+
+TASKLESS = """
+workflow: taskless-demo
+goal: "Every problem is judged"
+trigger: {manual: true}
+bindings:
+  reviewer: {agent: reviewer}
+do:
+  - assess: {agent: $bindings.reviewer, input: {context: "Monday"}, output_schema: {ok: bool}}
+"""
+
+NAMED_LIKE_FIELDS = """
+workflow: named-demo
+goal: "Every problem reaches the channel once"
+trigger: {manual: true}
+bindings:
+  reviewer: {agent: reviewer}
+  description: {slack_channel: "#alerts"}
+  task: {slack_channel: "#other"}
+do:
+  - assess:
+      agent: $bindings.reviewer
+      task: "judge"
+      output_schema: {problem: bool}
+  - description:
+      call: slack.post_message
+      input: {channel: $bindings.description, text: "a problem"}
+      approval: none
+"""
+
+
+def test_free_text_is_set_aside_only_at_its_own_positions(svc, pg_engine, model):
+    def taskless(draft):
+        draft["do"][0]["assess"]["input"]["context"] = "Tuesday"
+
+    def step_named_description(draft):
+        draft["do"][1]["description"]["input"]["text"] = "something else"
+
+    def binding_named_description(draft):
+        draft["bindings"]["description"]["slack_channel"] = "#elsewhere"
+
+    def binding_named_task(draft):
+        draft["bindings"]["task"]["slack_channel"] = "#elsewhere"
+
+    assert _offer(svc, pg_engine, model, TASKLESS, taskless) == 2
+    assert _offer(svc, pg_engine, model, NAMED_LIKE_FIELDS, step_named_description) == 1
+    assert _offer(svc, pg_engine, model, NAMED_LIKE_FIELDS, binding_named_description) == 1
+    assert _offer(svc, pg_engine, model, NAMED_LIKE_FIELDS, binding_named_task) == 1
+
+
+def test_a_reason_written_while_the_earlier_one_is_being_delivered_is_not_lost(svc, pg_engine, model, monkeypatch):
+    from src.repositories import workflow_engine_repo
+
+    _, activation = _workflow(svc)
+    root = _root(activation, trigger_key=uuid.uuid4().hex)
+    engine = workflow_engine_repo()
+    open_states = ("queued", "running", "blocked")
+    model.replies = [_reply({"explanations": {}, "draft": None})] * 4
+    engine.set_run_state(root, root, open_states, "blocked", error="reason A", fence=None)
+    _age_items(pg_engine)
+    real = watcher._deliver
+
+    def racing(*args, **kwargs):
+        result = real(*args, **kwargs)
+        engine.set_run_state(root, root, open_states, "blocked", error="reason B", fence=None)
+        return result
+
+    monkeypatch.setattr(watcher, "_deliver", racing)
+    assert watcher.run_watch_job({"owner_user_id": OWNER})["notified"] == 1
+    assert [i["handled_at"] for i in _rows(pg_engine, "SELECT * FROM workflow_watch_items")] == [None]
+    monkeypatch.setattr(watcher, "_deliver", real)
+    assert watcher.run_watch_job({"owner_user_id": OWNER})["notified"] == 1
+    bodies = [n["body"] for n in _inbox(pg_engine, OWNER)]
+    assert len(bodies) == 2 and any("reason B" in b for b in bodies)

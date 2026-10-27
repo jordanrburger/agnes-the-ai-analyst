@@ -153,7 +153,7 @@ def run_watch_job(payload: dict[str, Any]) -> dict[str, Any]:
     pending = False
     for batch_key, items in batches:
         total += len(items)
-        handled = [str(i["run_id"]) for i in items]
+        handled = [(str(i["run_id"]), int(i["generation"])) for i in items]
         live = [i for i in items if _actionable(i)]
         if not live:
             repo.mark_handled(handled, now)
@@ -305,20 +305,51 @@ def _parse(response: Any) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
-FREE_TEXT_AGENT_KEYS = ("task", "input")
+def _strip_steps(steps: Any) -> Any:
+    if not isinstance(steps, list):
+        return steps
+    out = []
+    for item in steps:
+        if isinstance(item, dict) and len(item) == 1:
+            name, body = next(iter(item.items()))
+            out.append({name: _strip_body(body)})
+        else:
+            out.append(item)
+    return out
 
 
-def _without_free_text(node: Any) -> Any:
-    if isinstance(node, dict):
-        agent_step = "agent" in node and "task" in node
-        return {
-            key: _without_free_text(value)
-            for key, value in node.items()
-            if key != "description" and not (agent_step and key in FREE_TEXT_AGENT_KEYS)
-        }
-    if isinstance(node, list):
-        return [_without_free_text(value) for value in node]
-    return node
+def _strip_body(body: Any) -> Any:
+    if not isinstance(body, dict):
+        return body
+    out = {key: value for key, value in body.items() if key != "description"}
+    if "agent" in out:
+        out.pop("task", None)
+        out.pop("input", None)
+    if "do" in out:
+        out["do"] = _strip_steps(out["do"])
+    if isinstance(out.get("switch"), list):
+        cases = []
+        for case in out["switch"]:
+            if isinstance(case, dict):
+                case = {
+                    key: _strip_steps(value) if key in ("do", "default") else value for key, value in case.items()
+                }
+            cases.append(case)
+        out["switch"] = cases
+    if isinstance(out.get("fork"), dict):
+        out["fork"] = {name: _strip_body(branch) for name, branch in out["fork"].items()}
+    if isinstance(out.get("for"), dict):
+        out["for"] = {**out["for"], "do": _strip_steps(out["for"].get("do"))} if "do" in out["for"] else out["for"]
+    return out
+
+
+def _without_free_text(definition: Any) -> Any:
+    if not isinstance(definition, dict):
+        return definition
+    out = {key: value for key, value in definition.items() if key != "description"}
+    if "do" in out:
+        out["do"] = _strip_steps(out["do"])
+    return out
 
 
 def propose_draft(owner: str, item: dict[str, Any], head: dict[str, Any], draft: dict[str, Any]) -> str | None:
@@ -402,7 +433,7 @@ def _deliver(
             chunk = mine[index : index + PER_NOTICE]
             body = "\n".join(_line(i, explanations.get(str(i["run_id"])), budget) for i in chunk)
             title = "A workflow needs a look" if len(chunk) == 1 else f"{len(chunk)} workflows need a look"
-            ids = ",".join(sorted(str(i["run_id"]) for i in chunk))
+            ids = ",".join(sorted(f"{i['run_id']}:{i['generation']}" for i in chunk))
             key = f"workflow-watch:{batch_key}:{person}:{hashlib.sha256(ids.encode()).hexdigest()[:20]}"
             if not _send(person, key, title, body, str(chunk[0]["artifact_id"])):
                 return None

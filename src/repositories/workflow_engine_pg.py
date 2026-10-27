@@ -17,6 +17,11 @@ from src.workflows.locks import chain_gates, chain_problem, lock_root, run_chain
 TERMINAL = ("rejected", "failed", "cancelled", "succeeded")
 OPEN_RUN_STATES = ("queued", "running", "waiting_for_approval", "blocked", "outcome_unknown")
 WATCHED_STATES = ("failed", "blocked", "outcome_unknown")
+CHANGED_WATCH_ITEM = (
+    "(workflow_watch_items.outcome <> EXCLUDED.outcome OR workflow_watch_items.seen_error <> EXCLUDED.seen_error "
+    "OR (workflow_watch_items.handled_at IS NOT NULL "
+    "AND workflow_watch_items.last_seen_at < CURRENT_TIMESTAMP - interval '10 minutes'))"
+)
 REOPEN_WATCH_ITEM = (
     "(workflow_watch_items.outcome <> EXCLUDED.outcome OR (workflow_watch_items.handled_at IS NOT NULL AND "
     "(workflow_watch_items.last_seen_at < CURRENT_TIMESTAMP - interval '10 minutes' "
@@ -631,8 +636,9 @@ class WorkflowEnginePgRepository:
                             "batch_key = CASE WHEN {reopen} THEN NULL ELSE workflow_watch_items.batch_key END, "
                             "created_at = CASE WHEN {reopen} THEN CURRENT_TIMESTAMP "
                             "ELSE workflow_watch_items.created_at END, "
+                            "generation = workflow_watch_items.generation + CASE WHEN {changed} THEN 1 ELSE 0 END, "
                             "last_seen_at = CURRENT_TIMESTAMP, seen_error = EXCLUDED.seen_error"
-                        ).replace("{reopen}", REOPEN_WATCH_ITEM)
+                        ).replace("{reopen}", REOPEN_WATCH_ITEM).replace("{changed}", CHANGED_WATCH_ITEM)
                     ),
                     {"id": run_id, "outcome": to_state},
                 )

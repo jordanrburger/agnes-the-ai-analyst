@@ -613,6 +613,7 @@ class WorkflowWatchItem(Base):
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
     seen_error: Mapped[str] = mapped_column(String, nullable=False, server_default="")
+    generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
 
     __table_args__ = (
         CheckConstraint(_in("outcome", WATCH_OUTCOMES), name="ck_workflow_watch_items_outcome"),
