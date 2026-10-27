@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import json
 import re
 import unicodedata
 from collections import deque
@@ -152,6 +153,10 @@ def _clean(text: str | None, limit: int) -> str:
 def _slug(text: str | None, separator: str = "_") -> str:
     folded = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode("ascii").lower()
     return re.sub(r"[^a-z0-9]+", separator, folded).strip(separator)
+
+
+def _choice_is(step: str, label: str) -> str:
+    return "$" + step + ".output.choice == " + json.dumps(label)
 
 
 def _bounded_int(text: str | None) -> int | None:
@@ -655,7 +660,7 @@ class _Converter:
             f"Choose '{label}' if this holds, otherwise 'otherwise': {flow.condition}",
             3900,
         )
-        case: dict[str, Any] = {"when": f'${decide}.output.choice == "{label}"'}
+        case: dict[str, Any] = {"when": _choice_is(decide, label)}
         reason = (
             "the condition is copied into the agent's task text, not evaluated; when no case matches the workflow ends"
         )
@@ -1032,13 +1037,13 @@ class _Converter:
                 default = steps
                 default_label = label
             else:
-                cases.append({"when": f'${decide}.output.choice == "{label}"', "do": steps})
+                cases.append({"when": _choice_is(decide, label), "do": steps})
         for flow in end_only:
             if default is None:
                 ends = True
                 default = "end"
             elif isinstance(default, list) and default_label is not None:
-                cases.append({"when": f'${decide}.output.choice == "{default_label}"', "do": default})
+                cases.append({"when": _choice_is(decide, default_label), "do": default})
                 ends = True
                 default = "end"
                 reasons.append(
