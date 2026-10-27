@@ -292,6 +292,33 @@ class WorkflowEnginePgRepository:
                 .all()
             )
 
+    def unknown_step_reservations_due(self, limit: int) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            return _rows(
+                conn.execute(
+                    sa.text(
+                        "SELECT b.id, b.root_run_id, b.invocation_id, b.reserved_usd, b.created_at "
+                        "FROM workflow_budget_reservations b JOIN workflow_runs r ON r.id = b.root_run_id "
+                        "WHERE b.kind = 'step' AND b.state = 'unknown' AND b.invocation_id IS NOT NULL "
+                        "AND r.state <> ALL(CAST(:open AS VARCHAR[])) "
+                        "ORDER BY b.checked_at ASC NULLS FIRST, b.created_at LIMIT :limit"
+                    ),
+                    {"open": list(OPEN_RUN_STATES), "limit": limit},
+                )
+            )
+
+    def mark_reservations_checked(self, ids: list[str]) -> None:
+        if not ids:
+            return
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE workflow_budget_reservations SET checked_at = CURRENT_TIMESTAMP "
+                    "WHERE id = ANY(CAST(:ids AS VARCHAR[]))"
+                ),
+                {"ids": ids},
+            )
+
     def wake_job(self, idempotency_key: str) -> bool:
         with self._engine.begin() as conn:
             result = conn.execute(
@@ -438,6 +465,65 @@ class WorkflowEnginePgRepository:
                 )
                 .scalars()
                 .all()
+            )
+
+    def step_claim_state(self, run_id: str, step_run_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            return _row(
+                conn.execute(
+                    sa.text(
+                        "WITH RECURSIVE chain AS ("
+                        "SELECT id, parent_run_id, artifact_id, activation_id, authority_epoch, state, cancel_requested_at "
+                        "FROM workflow_runs WHERE id = :run "
+                        "UNION ALL SELECT p.id, p.parent_run_id, p.artifact_id, p.activation_id, p.authority_epoch, "
+                        "p.state, p.cancel_requested_at "
+                        "FROM workflow_runs p JOIN chain c ON p.id = c.parent_run_id) "
+                        "SELECT r.state AS run_state, r.cancel_requested_at AS run_cancel, "
+                        "r.authority_epoch AS run_epoch, r.mode AS mode, root.state AS root_state, "
+                        "root.cancel_requested_at AS root_cancel, "
+                        "(SELECT COALESCE(bool_or(w.paused_at IS NOT NULL), FALSE) FROM chain c "
+                        "JOIN workflows w ON w.artifact_id = c.artifact_id) AS workflow_paused, "
+                        "(SELECT COALESCE(bool_or(w.authority_epoch <> c.authority_epoch), FALSE) FROM chain c "
+                        "JOIN workflows w ON w.artifact_id = c.artifact_id) AS epoch_moved, "
+                        "(SELECT COALESCE(bool_or(a.state <> 'active' OR a.authority_epoch <> c.authority_epoch), FALSE) "
+                        "FROM chain c JOIN workflow_activations a ON a.id = c.activation_id) AS activation_inactive, "
+                        "(SELECT COALESCE(bool_or(c.cancel_requested_at IS NOT NULL OR c.state = 'cancelled'), FALSE) "
+                        "FROM chain c) AS chain_cancelled, "
+                        "s.state AS step_state, s.decision ->> 'open_attempt' AS open_attempt, "
+                        "s.finished_at AS step_finished "
+                        "FROM workflow_runs r JOIN workflow_runs root ON root.id = r.root_run_id "
+                        "JOIN workflow_step_runs s ON s.run_id = r.id AND s.id = :step WHERE r.id = :run"
+                    ),
+                    {"run": run_id, "step": step_run_id},
+                )
+                .mappings()
+                .first()
+            )
+
+    def unknown_step_reservations(self, root_run_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            return _rows(
+                conn.execute(
+                    sa.text(
+                        "SELECT id, invocation_id, reserved_usd FROM workflow_budget_reservations WHERE root_run_id = :root "
+                        "AND kind = 'step' AND state = 'unknown' AND invocation_id IS NOT NULL ORDER BY created_at"
+                    ),
+                    {"root": root_run_id},
+                )
+            )
+
+    def find_reservation(self, root_run_id: str, kind: str, invocation_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            return _row(
+                conn.execute(
+                    sa.text(
+                        "SELECT id, state, reserved_usd FROM workflow_budget_reservations WHERE root_run_id = :root "
+                        "AND kind = :kind AND invocation_id = :inv ORDER BY created_at DESC LIMIT 1"
+                    ),
+                    {"root": root_run_id, "kind": kind, "inv": invocation_id},
+                )
+                .mappings()
+                .first()
             )
 
     def reservation_state(self, reservation_id: str) -> str | None:

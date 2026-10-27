@@ -25,6 +25,12 @@ describe('intentOf', () => {
     expect(intentOf({ action_preview: 'p', artifact: 'a' })).toEqual({ kind: 'conflict' })
   })
 
+  it('reads a data app link unless a session, artifact or action preview wins', () => {
+    expect(intentOf({ data_app: 'sales' })).toEqual({ kind: 'data_app', slug: 'sales' })
+    expect(intentOf({ data_app: 'sales', session: 's1' })).toEqual({ kind: 'none' })
+    expect(intentOf({ data_app: 'sales', artifact: 'a1' }).kind).toBe('artifact')
+  })
+
   it('leaves an open conversation alone', () => {
     expect(intentOf({ artifact: 'a1', session: 's1' })).toEqual({ kind: 'none' })
   })
@@ -43,6 +49,7 @@ describe('intentKey', () => {
     expect(intentKey(intentOf({ artifact: 'a' }))).toBe(a)
     expect(intentKey(intentOf({ artifact: 'b' }))).not.toBe(a)
     expect(intentKey(intentOf({ artifact: 'a', ask: '1' }))).not.toBe(a)
+    expect(intentKey(intentOf({ data_app: 'x' }))).not.toBe(intentKey(intentOf({ data_app: 'y' })))
     expect(intentKey(intentOf({}))).toBeNull()
   })
 })

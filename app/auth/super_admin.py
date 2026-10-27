@@ -222,6 +222,16 @@ def _refuse(detail: str) -> NoReturn:
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
 
 
+SUPER_ADMINS_HINT = "Run `agnes super-admins`, or GET /api/me/super-admins, to see who the super admins are."
+
+
+def super_admin_refusal(message: str, **extra: Any) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail={"error": SUPER_ADMIN_REQUIRED, **extra, "message": message, "hint": SUPER_ADMINS_HINT},
+    )
+
+
 def _require_right(user: Any, conn: Any, right: ResourceType, detail: str) -> Any:
     if not super_admin_mode():
         return require_admin(user, conn)
@@ -420,6 +430,20 @@ def list_super_admin_members() -> list[dict]:
 
     rows = user_group_members_repo().list_members_for_group(group["id"])
     return [row for row in rows if row.get("source") in _SUPER_ADMIN_MEMBERSHIP_SOURCES]
+
+
+def super_admin_contacts() -> list[dict]:
+    if not super_admin_mode():
+        return []
+    from src.repositories import users_repo
+
+    contacts = {str(row["email"]).strip().lower(): row for row in list_super_admin_members() if row.get("active", True)}
+    repo = users_repo()
+    for email in listed_super_admin_emails() - contacts.keys():
+        account = repo.get_by_email_ci(email)
+        if account is None or account.get("active", True):
+            contacts[email] = account or {"email": email}
+    return [{"name": row.get("name") or None, "email": row["email"]} for _, row in sorted(contacts.items())]
 
 
 def super_admin_count() -> int:

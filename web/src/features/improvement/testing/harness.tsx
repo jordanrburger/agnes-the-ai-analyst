@@ -48,7 +48,7 @@ export function renderAt(
   options: {
     isAdmin?: boolean
     canChat?: boolean
-    memoryReview?: { curator: boolean; metric_owner: boolean; five_tabs?: boolean }
+    memoryReview?: Bootstrap['memory_review']
   } = {},
 ) {
   handlers.set('GET /api/memory/domains', () =>

@@ -13,6 +13,7 @@ import type { DecisionHandlers } from './DecisionView'
 import type { FileChipsContext } from './FileChips'
 import type { ChatNotice, TranscriptItem, TranscriptState } from './model'
 import { questionBefore } from './answerHandoff'
+import type { PinToHome } from './pinHome'
 import { NoticeRow } from './NoticeRow'
 import type { NotesContext } from './notesContext'
 import { END, placeRuns } from './runCards'
@@ -49,6 +50,7 @@ export interface TranscriptProps {
   fileChips: FileChipsContext | null
   citations: Citations | null
   paneErrored: ReadonlySet<string>
+  pinToHome?: PinToHome
   runCards?: readonly RunCardView[]
 }
 
@@ -95,6 +97,7 @@ export const Transcript = ({
   fileChips,
   citations,
   paneErrored,
+  pinToHome,
   runCards = [],
 }: TranscriptProps) => {
   const standing = useMemo(
@@ -200,6 +203,7 @@ export const Transcript = ({
         fileChips={fileChips ?? undefined}
         citations={citations ?? undefined}
         paneErrored={paneErrored}
+        pinToHome={pinToHome}
       />
     )
   }

@@ -88,6 +88,10 @@ export function isConflictFilter(filter: Record<string, string[]> | undefined): 
   return actions.length === 1 && actions[0] === RESOLVE_CONFLICT
 }
 
+export function reviewStatusOn(bootstrap: Bootstrap): boolean {
+  return bootstrap.memory_review?.review_status === true
+}
+
 export function questionLink(origin: string, questionId: string): string {
   return `${origin}${QUESTIONS_PATH}?open=${encodeURIComponent(questionId)}`
 }

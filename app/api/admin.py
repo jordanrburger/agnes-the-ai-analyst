@@ -7094,6 +7094,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "answers op rebind. Takes effect on the next reply."
             ),
         },
+        "review_status_column": {
+            "kind": "bool",
+            "default": _flag_default("features", "review_status_column", False),
+            "hint": (
+                "The Review list shows one Status per proposal, worked out for the person viewing, and lists "
+                "what they can decide now first. OFF by default: separate Check and Next step columns, newest "
+                "first. Takes effect on the next page load."
+            ),
+        },
         "knowledge_search_relevance_floor": {
             "kind": "bool",
             "default": _flag_default("features", "knowledge_search_relevance_floor", False),

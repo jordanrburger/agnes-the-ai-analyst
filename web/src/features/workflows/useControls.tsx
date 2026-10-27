@@ -27,6 +27,8 @@ export function disclosuresOf(readiness: WorkflowReadiness | undefined): Disclos
 export interface WorkflowControls {
   canActivate: boolean
   activateLabel: string
+  activateBlockedReason: string | undefined
+  activateChecking: boolean
   canDeactivate: boolean
   canPause: boolean
   canResume: boolean
@@ -56,9 +58,21 @@ export function useWorkflowControls(
   const readiness = useQuery({
     queryKey: READINESS_KEY(id, false, latest),
     queryFn: () => client.readiness(id, false, latest),
-    enabled: activating && id !== '' && latest !== null,
+    enabled: (activating || role === 'owner') && id !== '' && latest !== null,
   })
   const required = disclosuresOf(readiness.data)
+  const blocking = readiness.data?.checks.find(
+    (c) => (c.status === 'red' || c.status === 'unknown') && c.code !== 'disclosure_unacknowledged',
+  )
+  const watching = role === 'owner' && latest !== null
+  const activateChecking = watching && readiness.isPending
+  const activateBlockedReason = !watching
+    ? undefined
+    : readiness.isError
+      ? 'Readiness could not be checked. Open the Readiness tab to try again.'
+      : blocking
+        ? `Not ready to activate: ${blocking.message}. See the Readiness tab.`
+        : undefined
 
   const refresh = () =>
     Promise.all([
@@ -187,6 +201,8 @@ export function useWorkflowControls(
       show?.active_version === latest
         ? `Activate version ${latest} again`
         : `Activate version ${latest}`,
+    activateBlockedReason,
+    activateChecking,
     canDeactivate,
     canPause,
     canResume: canResumeNow,
