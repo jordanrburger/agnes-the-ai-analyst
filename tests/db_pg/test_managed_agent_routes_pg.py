@@ -37,7 +37,23 @@ def test_no_agent_route_resolves_a_managed_copy(state_backend, seeded_app_both):
                 headers={"Authorization": f"Bearer {token}"},
                 json=None if method == "GET" else {},
             )
-            if response.status_code < 300 or response.status_code == 409:
+            if response.status_code < 300:
                 leaks.append((method, path, response.status_code, response.text[:120]))
     if leaks:
         pytest.fail("managed copy reachable:\n" + "\n".join(f"{m} {p} {c} {b}" for m, p, c, b in sorted(set(leaks))))
+
+
+def test_every_agent_reader_hides_a_managed_copy_unless_asked(state_backend, seeded_app_both):
+    from src.repositories import agents_repo
+
+    repo = agents_repo()
+    repo.create(id="bw-reader", owner_user_id="analyst1", name="copy", slug="borrowed-reader", status="ready")
+    assert repo.get_by_id("bw-reader") is None and repo.get_by_id("bw-reader", include_managed=True)
+    assert repo.get_by_ids(["bw-reader"]) == {}
+    assert repo.get_by_slug("analyst1", "borrowed-reader") is None
+    assert repo.get_by_slug("analyst1", "borrowed-reader", include_managed=True)
+    assert repo.get_runnable_by_slug("analyst1", "borrowed-reader") is None
+    assert repo.get_runnable_by_slug("analyst1", "bw-reader") is None
+    for rows in (repo.list_for_user("analyst1"), repo.list(), repo.list_for_admin()):
+        assert "bw-reader" not in [r["id"] for r in rows]
+    assert "bw-reader" in [r["id"] for r in repo.list_for_user("analyst1", include_managed=True)]

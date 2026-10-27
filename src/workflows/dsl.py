@@ -122,6 +122,12 @@ def workflow_json_schema() -> dict[str, Any]:
                 "type": "object",
                 "additionalProperties": False,
                 "properties": {
+                    "usd": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "maximum": 100000,
+                        "description": "the most this step may spend; without it a step is bounded at 5 USD, which must fit the workflow budget.usd",
+                    },
                     "tokens": {"type": "integer", "minimum": 1},
                     "minutes": {"type": "integer", "minimum": 1},
                 },

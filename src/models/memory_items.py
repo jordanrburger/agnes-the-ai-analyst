@@ -51,6 +51,9 @@ class MemoryItem(Base):
     activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     shared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     auto_applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    source_kind: Mapped[str | None] = mapped_column(String, nullable=True)
+    source_ref: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    private_source_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         Index("idx_memory_items_status", "status"),

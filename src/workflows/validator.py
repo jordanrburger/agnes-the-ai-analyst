@@ -1061,7 +1061,18 @@ def _schema_issues(definition: Any) -> list[Issue]:
         parts: list[str] = []
         for part in error.absolute_path:
             parts.append(f"[{part}]" if isinstance(part, int) else (f".{part}" if parts else str(part)))
-        issues.append(Issue("schema", "".join(parts) or "(root)", error.message[:300]))
+        message = error.message[:300]
+        if (
+            error.validator == "additionalProperties"
+            and isinstance(error.instance, dict)
+            and "switch" in error.instance
+            and "default" in error.instance
+        ):
+            message = (
+                "'default' is not a sibling of 'switch'; put it inside the switch list as its last item: "
+                "- default: <step list or end>"
+            )
+        issues.append(Issue("schema", "".join(parts) or "(root)", message))
     return issues
 
 

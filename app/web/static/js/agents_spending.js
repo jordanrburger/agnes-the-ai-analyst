@@ -327,9 +327,9 @@
         '<input type="text" inputmode="decimal" data-sp-edit-field="cap" value="' + esc(f.cap) + '" placeholder="No cap" autocomplete="off"></label>' +
       '<label class="ag-field"><span>What it is for</span>' +
         '<input type="text" data-sp-edit-field="task" value="' + esc(f.task) + '" maxlength="2000" autocomplete="off"></label>' +
-      '<span class="ag-hint">Name what is bought and from whom or why. Purchases already being paid are not affected; a purchase the agent started before you save is refused and the agent retries it.</span>' +
+      '<span class="ag-hint">Name what is bought and from whom or why. Purchases already being paid are not affected; a purchase the agent started before you update is refused and the agent retries it. Updating applies right away.</span>' +
       '<div class="ag-sch-foot">' +
-        '<button type="button" class="cc-btn cc-btn--primary" data-sp-edit-save' + (S.busy ? ' disabled' : '') + '>' + (S.busy ? 'Saving…' : 'Save changes') + '</button>' +
+        '<button type="button" class="cc-btn cc-btn--primary" data-sp-edit-save' + (S.busy ? ' disabled' : '') + '>' + (S.busy ? 'Updating…' : 'Update budget') + '</button>' +
         '<button type="button" class="cc-btn" data-sp-edit-cancel' + (S.busy ? ' disabled' : '') + '>Cancel</button>' +
       '</div>';
   }

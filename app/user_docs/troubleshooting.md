@@ -84,7 +84,13 @@ your token is about to expire.
 
 Your tokens are listed under **Personal access tokens** on your
 [Settings](/settings/api), where you can create new ones and revoke old
-ones.
+ones. Revoking a token also ends the tokens the command line created with it,
+even though the list still shows them: the token `agnes init --as-admin`
+saved, which replaces the one `agnes init` signed in with, and the telemetry
+token from `agnes telemetry enable`. So while you use an
+`agnes init --as-admin` workspace, keep the token `agnes init` signed in with.
+After revoking it, run `agnes auth login`, then `agnes init --as-admin` and
+`agnes telemetry enable` again.
 
 If the sign-in page in your browser says the sign-in came from an older Agnes
 CLI, press Ctrl-C in the terminal, run `agnes self-upgrade`, then

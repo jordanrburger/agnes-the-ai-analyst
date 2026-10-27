@@ -93,7 +93,7 @@ What an agent step may and may not do:
   before it can read {{ brand }} tables or a collection and pass the result in as
   input; see [Data for workflow agents](/documentation/workflow-data). BigQuery
   tables there need full dataset paths, and CTEs are not supported.
-- It costs at most the step's budget. {{ brand }} sets that amount aside
+- It costs at most the step's budget. Without its own `budget: {usd: …}` a step is bounded at 5 USD, which must fit the workflow's `budget.usd`; the readiness check is red when it does not. {{ brand }} sets that amount aside
   before the agent starts and settles it when the agent has finished; if a run is
   cancelled while the agent works, the settling follows once the agent has
   stopped. In rare cases one answer already under way when the budget is reached
@@ -229,7 +229,7 @@ and tools say workflows are not turned on.
 ## Steps for a person
 
 A `human` step hands one piece of work to a named person: `human: $bindings.reviewer`, a `task` that says what
-to decide, and the shape of the answer in `output_schema` (for example `{verdict: [yes, no], note?: string}`).
+to decide, and the shape of the answer in `output_schema` (for example `{verdict: ["yes", "no"], "note?": string}`).
 When a run reaches it, that person gets a question in their {{ brand }} Inbox under "Needs you" and under
 **Waiting for you** on the workflow page; the Inbox item opens a page of its own for the question, which you can answer even if the workflow is not shared with you. They fill in the fields and send the answer; the run goes on with it.
 A step that declares no `output_schema` asks for one piece of text and returns it as `answer`.

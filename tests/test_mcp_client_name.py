@@ -81,6 +81,32 @@ def mcp_client(seeded_app_fresh):
         yield client
 
 
+@pytest.fixture
+def chat_token(seeded_app_fresh):
+    from app.auth.jwt import create_access_token
+    from app.auth.mcp_oauth import NATIVE_SANDBOX_BROKER_CLIENT_ID
+    from app.auth.public_url import mcp_issuer_url
+    from src.repositories import oauth_clients_repo
+
+    token = create_access_token(
+        user_id="analyst1",
+        email="analyst@test.com",
+        expires_delta=timedelta(hours=1),
+        token_id=uuid.uuid4().hex,
+        typ="session",
+        extra_claims={"scope": "mcp-oauth", "chat_session_id": "chat-turn-probe"},
+    )
+    oauth_clients_repo().save_access_token(
+        token=token,
+        client_id=NATIVE_SANDBOX_BROKER_CLIENT_ID,
+        scopes=["read"],
+        expires_at=int((datetime.now(UTC) + timedelta(hours=1)).timestamp()),
+        subject="analyst1",
+        resource=mcp_issuer_url(),
+    )
+    return token
+
+
 def _rpc(client, token, method, params):
     return client.post(
         MCP_MOUNT,
@@ -144,3 +170,17 @@ def test_register_with_an_initialize_body_stores_nothing(mcp_client, store):
     )
     assert r.status_code in (200, 201, 400, 401, 404, 422)
     assert store == {}
+
+
+def test_tool_call_from_chat_carries_the_executing_turn(mcp_client, chat_token, pat_token, events):
+    from app.chat.session_status import publish_executing_turn
+
+    call = {"name": "probe_ok", "arguments": {}}
+    publish_executing_turn("chat-turn-probe", "turn-77")
+    try:
+        assert _rpc(mcp_client, chat_token, "tools/call", call).status_code == 200
+        assert _rpc(mcp_client, pat_token, "tools/call", call).status_code == 200
+    finally:
+        publish_executing_turn("chat-turn-probe", None)
+    assert _rpc(mcp_client, chat_token, "tools/call", call).status_code == 200
+    assert [e["attrs"]["turn_id"] for e in events.rows if e["event"] == "tool.called"] == ["turn-77", None, None]

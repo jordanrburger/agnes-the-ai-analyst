@@ -238,6 +238,18 @@ goes away when you publish or discard the working copy.
   text-direction characters, which can make text say something other than what it shows; and
   a horizontal rule on a Slides page, where it would start a new slide. An answer of more than
   about 20,000 characters is refused as too long.
+  The **{{ brand }}** tab keeps the conversation. What you asked and what {{ brand }}
+  answered stays in the tab when you send the next message, select other text, dismiss an
+  answer or close and reopen the editor. It is saved with your working copy, only you can see it, and
+  it is erased when you publish the working copy or discard it. A proposal that was still open when
+  you left is shown as history, marked as not applied, with **Ask again**, which sends the same
+  request again. Each message also carries the last few turns of the conversation, with the
+  proposals and whether you accepted or dismissed them, so "make it blue" or "shorter than the
+  last one" works; they go to the AI model your administrator configured, like the rest of the
+  request. The conversation keeps the last 50 turns, and a drawing is saved as its caption, not
+  as the picture. **New conversation** in the tab erases it after you confirm; your document is
+  not changed. An answer that arrives after you started a new conversation, or after you
+  published, is dropped and the tab says so.
 - **Page.** **Page** sets how the document looks when it is read: the font of the
   headings and of the body text and the width of the page (**Normal**, **Wide**
   or **Full**). Each font menu offers **Default** (it names the font it resolves to:
@@ -615,6 +627,12 @@ ways they can run:
   The queries that run are always the current version's, so an older
   version shows per-reader data only while the current version's author is
   approved and its check has passed too.
+
+The **Data** section header reflects the saved settings: **No live data**
+when live data is off, **Same for everyone** with the refresh status for
+shared data, or **Each reader sees their own** with data held or released
+for per-reader data. Selecting another mode does not change the saved
+settings until you choose **Save data settings**.
 
 Live data is easiest to set up with an assistant: ask it to add live
 queries to your artifact, or use the `agnes artifact data-settings` command.
