@@ -45,25 +45,12 @@ export type TopicFinding = Schemas['TopicFinding']
 export type TopicFindings = Schemas['TopicFindings']
 export type ProposalTopicFinding = Schemas['MemoryProposalTopicFindingOut']
 
+export type ProposalListParams = NonNullable<
+  operations['list_memory_proposals_api_memory_proposals_get']['parameters']['query']
+>
 export type ProposalStatus = NonNullable<ProposalListParams['status']>
-export type ProposalAction = NonNullable<ProposalListParams['action']>
-
-export interface ProposalListParams {
-  status?:
-    | 'open'
-    | 'drafted'
-    | 'evaluating'
-    | 'unverified'
-    | 'verified'
-    | 'rejected'
-    | 'applied'
-    | 'merged'
-  target_kind?: 'memory' | 'semantic_model' | 'source_gap'
-  action?: 'create' | 'update' | 'retire' | 'resolve_conflict'
-  limit?: number
-  cursor?: string
-  q?: string
-}
+export type ProposalAction = NonNullable<ProposalListParams['action']>[number]
+export type ProposalCheck = NonNullable<ProposalListParams['check']>[number]
 
 export type ItemListParams = NonNullable<
   operations['list_memory_items_api_memory_items_get']['parameters']['query']

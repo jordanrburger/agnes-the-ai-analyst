@@ -150,6 +150,15 @@ def _topic_findings_available() -> bool:
     return _corporate_memory_available() and bool(switch_value("session_analysis_topic_findings"))
 
 
+def _review_counts_enabled() -> bool:
+    from app.services.improvement_waiting import one_count_on
+
+    try:
+        return _corporate_memory_available() and one_count_on()
+    except Exception:
+        return False
+
+
 def _memory_reviewer_visible(user: dict[str, Any]) -> bool:
     from src.corporate_memory.curation import memory_reviewer_visible
 
@@ -1570,6 +1579,8 @@ def build_bootstrap(
         bootstrap["graph"] = True
     if _quiet_telemetry_enabled():
         bootstrap["quiet_telemetry"] = True
+    if _review_counts_enabled():
+        bootstrap["review_counts"] = True
     if route.path.startswith("/admin/improvement") and uid is not None:
         bootstrap["memory_review"] = _memory_review_roles(user)
     if route.guard == "password_change" and uid is not None:

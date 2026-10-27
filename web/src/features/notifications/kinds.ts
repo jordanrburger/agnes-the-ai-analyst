@@ -133,8 +133,8 @@ export function isRolledUp(item: { kind: string; target_type?: string | null }):
   return item.kind === 'admin_queue' && ROLLED_UP_QUEUES.has(item.target_type ?? '')
 }
 
-export function rolledUpCount(item: { title: string }): number | null {
-  const match = /\d+/.exec(item.title)
+export function rolledUpCount(item: { title: string; body?: string | null }): number | null {
+  const match = /\d+/.exec(item.title) ?? /^\d+/.exec(item.body ?? '')
   return match ? Number(match[0]) : null
 }
 

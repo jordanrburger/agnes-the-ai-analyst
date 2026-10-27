@@ -60,7 +60,7 @@ function ConflictsRoute() {
 
   const conflicts = useQuery({
     queryKey: ['improvement', 'proposals', 'conflicts'],
-    queryFn: () => client.proposals({ target_kind: 'memory', action: 'resolve_conflict' }),
+    queryFn: () => client.proposals({ target_kind: 'memory', action: ['resolve_conflict'] }),
   })
   const itemIds = useMemo(
     () =>

@@ -12,16 +12,20 @@ import { RejectDialog } from '../../../features/improvement/RejectDialog'
 import { UnsharedDomainsNote } from '../../../features/improvement/UnsharedDomainsNote'
 import { useProposalDecisions } from '../../../features/improvement/useProposalDecisions'
 import {
+  fetchFilteredPage,
   fetchProposalsPage,
   firstCursors,
   mergePages,
+  reviewKinds,
   statusTotal,
 } from '../../../features/improvement/proposalList'
+import { reviewFacets } from '../../../features/improvement/review-facets'
 import { ProposalQuickActions } from '../../../features/improvement/ProposalQuickActions'
 import {
   IMPROVEMENT_PATH,
   improvementTabs,
   REVIEW_GUIDE_MENU,
+  reviewCountsOn,
   topicFindingsOn,
   reviewRoles,
 } from '../../../features/improvement/paths'
@@ -92,13 +96,32 @@ function ReviewRoute() {
   const isAdmin = bootstrap.user.is_admin
   const roles = reviewRoles(bootstrap)
 
+  const serverFilters = reviewCountsOn(bootstrap)
+  const status = VIEW_STATUS[view]
+  const domains = useQuery({ queryKey: ['improvement', 'domains'], queryFn: client.domains })
+  const awaitsDomainNames = serverFilters && (selection.domain?.length ?? 0) > 0 && !domains.data
   const proposals = useInfiniteQuery({
-    queryKey: ['improvement', 'proposals', 'review', roles, view, search.q ?? ''],
-    queryFn: ({ pageParam }) => fetchProposalsPage(client, VIEW_STATUS[view], pageParam, search.q),
+    queryKey: [
+      'improvement',
+      'proposals',
+      'review',
+      roles,
+      view,
+      search.q ?? '',
+      serverFilters ? selection : null,
+    ],
+    queryFn: ({ pageParam }) =>
+      serverFilters
+        ? fetchFilteredPage(client, roles, status, pageParam, {
+            selection,
+            domains: domains.data ?? [],
+            query: search.q,
+          })
+        : fetchProposalsPage(client, status, pageParam, search.q),
     initialPageParam: firstCursors(roles),
     getNextPageParam: (last) => last.next ?? undefined,
+    enabled: !awaitsDomainNames,
   })
-  const domains = useQuery({ queryKey: ['improvement', 'domains'], queryFn: client.domains })
   const audiences = useQuery({ queryKey: ['improvement', 'audiences'], queryFn: client.audiences })
   const decisions = useProposalDecisions(client)
   const [dialog, setDialog] = useState<Dialog>(null)
@@ -108,7 +131,10 @@ function ReviewRoute() {
     () => (proposals.data ? mergePages(proposals.data.pages) : undefined),
     [proposals.data],
   )
-  const counts = proposals.data?.pages[0]?.counts
+  const firstPage = proposals.data?.pages[0]
+  const counts = firstPage?.counts
+  const total = serverFilters ? firstPage?.total : undefined
+  const narrowed = Boolean(search.q) || Object.keys(selection).length > 0
   const linkFor = (row: ProposalSummary) => queuedProposalHref(row.id, search)
   const open = (row: ProposalSummary) => void navigate({ href: linkFor(row) })
   const waiting = view === 'waiting'
@@ -173,7 +199,9 @@ function ReviewRoute() {
       }}
       facets={{
         label: 'Filter proposals',
-        list: proposalFacets(domains.data ?? [], isAdmin),
+        list: serverFilters
+          ? reviewFacets(domains.data ?? [], reviewKinds(roles), status, firstPage?.facets)
+          : proposalFacets(domains.data ?? [], isAdmin),
         selection,
         onChange: setSelection,
         noun: 'proposal',
@@ -183,6 +211,7 @@ function ReviewRoute() {
         isPending: proposals.isPending,
         isError: proposals.isError,
         error: proposals.error,
+        ...(serverFilters ? { total, narrowed } : {}),
       }}
       body={{
         columns: proposalColumns(isAdmin, domains.data ?? [], linkFor, topicFindingsOn(bootstrap)),
@@ -217,14 +246,14 @@ function ReviewRoute() {
           failed: proposals.error ? 'Failed to load: ' + proposals.error.message : undefined,
         },
         footer:
-          counts && rows ? (
+          counts && rows && (!serverFilters || proposals.hasNextPage) ? (
             <LoadMore
               hasMore={proposals.hasNextPage}
               busy={proposals.isFetchingNextPage}
               onLoad={() => void proposals.fetchNextPage()}
               shown={{
                 count: rows.length,
-                noun: `of ${statusTotal(counts, VIEW_STATUS[view])} proposals`,
+                noun: `of ${total ?? statusTotal(counts, status)} proposals`,
               }}
             />
           ) : undefined,

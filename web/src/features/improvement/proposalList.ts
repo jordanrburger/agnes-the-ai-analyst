@@ -1,7 +1,15 @@
 import type { ImprovementApi } from './api'
 import { WAITING_STATUSES } from './format'
+import type { FacetSelection } from '../../patterns'
 import type { ReviewRoles } from './paths'
-import type { ProposalListParams, ProposalSummary } from './types'
+import {
+  kindFacetCounts,
+  kindRequest,
+  mergeFacetCounts,
+  requestFilters,
+  type FacetCounts,
+} from './reviewFilters'
+import type { Domain, ProposalListParams, ProposalSummary } from './types'
 
 export const PROPOSAL_PAGE_SIZE = 100
 const MAX_QUERY_LENGTH = 200
@@ -16,6 +24,8 @@ export interface ProposalsPage {
   rows: ProposalSummary[]
   counts: StatusCounts
   next: KindCursors | null
+  total?: number
+  facets?: FacetCounts
 }
 
 export const reviewKinds = (roles: ReviewRoles): Kind[] =>
@@ -48,22 +58,28 @@ export const queueOrder = (a: QueuePosition, b: QueuePosition): number =>
   kindRank(a) - kindRank(b) ||
   byId(a.id, b.id)
 
+type KindFilters = Pick<ProposalListParams, 'action' | 'check' | 'domain_id'>
+
 export async function fetchKind(
   client: ImprovementApi,
   kind: Kind,
   status: Status,
   cursor: string | null,
   query: string | undefined,
+  filters: KindFilters = {},
+  limit: number = PROPOSAL_PAGE_SIZE,
 ) {
   const page = await client.proposalPage({
     target_kind: kind,
     status,
-    limit: PROPOSAL_PAGE_SIZE,
+    limit,
+    ...filters,
     ...(cursor ? { cursor } : {}),
     ...(query ? { q: query.slice(0, MAX_QUERY_LENGTH) } : {}),
   })
   return {
     kind,
+    page,
     rows: page.proposals,
     counts: page.status_counts ?? {},
     next: page.next_cursor ?? null,
@@ -95,4 +111,85 @@ export function mergePages(pages: readonly ProposalsPage[] | undefined): Proposa
   const byId = new Map<string, ProposalSummary>()
   for (const page of pages ?? []) for (const row of page.rows) byId.set(row.id, row)
   return [...byId.values()]
+}
+
+export interface ReviewFilter {
+  selection: FacetSelection
+  domains: readonly Domain[]
+  query?: string
+}
+
+const excludedCounts = async (
+  client: ImprovementApi,
+  kind: Kind,
+  status: Status,
+  filter: ReviewFilter,
+): Promise<FacetCounts> => {
+  const plan = kindRequest(kind, filter.selection, filter.domains, status)
+  const only = plan.excludedBy.length === 1 ? plan.excludedBy[0] : undefined
+  if (!only) return {}
+  const fetched = await fetchKind(client, kind, status, null, filter.query, requestFilters(plan), 1)
+  return kindFacetCounts(kind, fetched.page, filter.domains, status, only)
+}
+
+export async function fetchFilteredPage(
+  client: ImprovementApi,
+  roles: ReviewRoles,
+  status: Status,
+  cursors: KindCursors,
+  filter: ReviewFilter,
+): Promise<ProposalsPage> {
+  const plans = reviewKinds(roles).map((kind) =>
+    kindRequest(kind, filter.selection, filter.domains, status),
+  )
+  const included = plans.filter(
+    (plan) => plan.excludedBy.length === 0 && cursors[plan.kind] !== undefined,
+  )
+  const excluded = plans.filter((plan) => plan.excludedBy.length > 0)
+  const first = Object.values(cursors).every((cursor) => cursor === null)
+  const [pages, others] = await Promise.all([
+    Promise.all(
+      included.map((plan) =>
+        fetchKind(
+          client,
+          plan.kind,
+          status,
+          cursors[plan.kind] ?? null,
+          filter.query,
+          requestFilters(plan),
+        ),
+      ),
+    ),
+    first
+      ? Promise.all(excluded.map((plan) => excludedCounts(client, plan.kind, status, filter)))
+      : [],
+  ])
+  const next: KindCursors = {}
+  for (const page of pages) if (page.next !== null) next[page.kind] = page.next
+  return {
+    rows: pages.flatMap((page) => page.rows).sort(queueOrder),
+    counts: sumCounts(pages.map((page) => page.counts)),
+    next: Object.keys(next).length > 0 ? next : null,
+    total: pages.reduce((sum, page) => sum + (page.page.total ?? 0), 0),
+    facets: mergeFacetCounts([
+      ...pages.map((page) => kindFacetCounts(page.kind, page.page, filter.domains, status)),
+      ...others,
+    ]),
+  }
+}
+
+export async function reviewQueueSummary(
+  client: ImprovementApi,
+  shown: number,
+): Promise<{ total: number; rows: ProposalSummary[] }> {
+  const pages = await Promise.all(
+    KINDS.map((kind) => fetchKind(client, kind, 'open', null, undefined, {}, shown)),
+  )
+  return {
+    total: pages.reduce((sum, page) => sum + statusTotal(page.counts, 'open'), 0),
+    rows: pages
+      .flatMap((page) => page.rows)
+      .sort(queueOrder)
+      .slice(0, shown),
+  }
 }

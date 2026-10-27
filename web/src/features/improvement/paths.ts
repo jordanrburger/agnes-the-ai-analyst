@@ -63,6 +63,10 @@ export function topicFindingsOn(bootstrap: Bootstrap): boolean {
   return bootstrap.memory_review?.topic_findings === true
 }
 
+export function reviewCountsOn(bootstrap: Bootstrap): boolean {
+  return bootstrap.review_counts === true
+}
+
 export function questionLink(origin: string, questionId: string): string {
   return `${origin}${QUESTIONS_PATH}?open=${encodeURIComponent(questionId)}`
 }

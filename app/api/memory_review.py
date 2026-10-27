@@ -375,7 +375,9 @@ class MemoryProposalListResponse(BaseModel):
         description="How many proposals the reviewer can list in each status, for the same target kind, `q`, "
         "`action`, `domain_id` and `check`; unaffected by `status`, `limit` and `cursor`.",
     )
-    total: int = Field(0, description="How many proposals match every filter and `status`; unaffected by `limit` and `cursor`.")
+    total: int = Field(
+        0, description="How many proposals match every filter and `status`; unaffected by `limit` and `cursor`."
+    )
     action_counts: dict[str, int] = Field(
         default_factory=dict,
         description="How many proposals have each action for the same status, `q`, `domain_id` and `check`.",
@@ -1311,7 +1313,8 @@ def _owner_page(
         domain={"none": len(in_status)} if in_status else {},
         check={"not_checked": len(in_status)} if in_status else {},
     )
-    return _ProposalPage(page, counts, len(in_status), facets, _encode_cursor(page[-1]) if len(wanted) > limit else None)
+    next_cursor = _encode_cursor(page[-1]) if len(wanted) > limit else None
+    return _ProposalPage(page, counts, len(in_status), facets, next_cursor)
 
 
 def _proposal_page(

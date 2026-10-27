@@ -329,13 +329,24 @@ def _memory_couldnt_check_count() -> Optional[int]:
 
 
 def _resolve_memory_review() -> Optional[Signal]:
-    total = _memory_queue("memory_review")
-    if not total:
+    from app.services.improvement_waiting import one_count_on, review_waiting
+
+    if not one_count_on():
+        total = _memory_queue("memory_review")
+        if not total:
+            return None
+        return Signal(
+            count=total,
+            href="/admin/improvement",
+            blurb="Changes to corporate memory that wait for your decision.",
+        )
+    waiting = review_waiting()
+    if waiting is None or not waiting.total:
         return None
     return Signal(
-        count=total,
+        count=waiting.total,
         href="/admin/improvement",
-        blurb="Changes to corporate memory that wait for your decision.",
+        blurb=waiting.decision_blurb(),
     )
 
 

@@ -2070,6 +2070,10 @@ async def lifespan(app):
         except Exception as e:
             logger.warning("Could not seed memory-check-runner user: %s", e)
 
+        from app.services.admin_queue_notify import request_refresh
+
+        request_refresh()
+
         # The DuckDB half of migration 0098 — "everyone" becoming a scope on
         # the grant instead of a group, and `marketplace_plugins.is_system`
         # becoming an ordinary required grant. Alembic runs on Postgres only
