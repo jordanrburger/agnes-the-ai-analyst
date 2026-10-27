@@ -82,7 +82,7 @@ def test_the_project_binding_splits_into_site_project_and_issue_type():
     from src.workflows.actions import jira
 
     assert jira.parse_project(PROJECT) == (SITE, "SUP", "Task")
-    assert jira.parse_project("a/B/Sub-task") == ("a", "B", "Sub-task")
+    assert jira.parse_project("a/BC/Sub-task") == ("a", "BC", "Sub-task")
     for bad in ("x", "a/b", "a/B/", "/B/T", "a/B/T/x"):
         with pytest.raises(ValueError):
             jira.parse_project(bad)
