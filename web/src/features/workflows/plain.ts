@@ -64,31 +64,10 @@ function words(parts: string[]): string {
   return parts.map((part) => humanize(part).toLowerCase()).join(' ')
 }
 
-function stepNamesIn(value: unknown, into: Set<string>): Set<string> {
-  if (Array.isArray(value)) value.forEach((entry) => stepNamesIn(entry, into))
-  else if (isObj(value)) {
-    for (const [key, inner] of Object.entries(value)) {
-      if ((key === 'do' || key === 'default') && Array.isArray(inner))
-        inner.filter(isObj).forEach((entry) => Object.keys(entry).forEach((n) => into.add(n)))
-      else if (key === 'fork' && isObj(inner)) Object.keys(inner).forEach((n) => into.add(n))
-      stepNamesIn(inner, into)
-    }
-  }
-  return into
-}
-
-export function stepNames(definition: unknown): Set<string> {
-  return stepNamesIn(definition, new Set())
-}
-
-export function loopScope(
-  outer: ReadonlySet<string>,
-  loop: unknown,
-  steps: ReadonlySet<string>,
-): Set<string> {
+export function loopScope(outer: ReadonlySet<string>, loop: unknown): Set<string> {
   const inner = new Set(outer)
   const alias = isObj(loop) && typeof loop.as === 'string' ? loop.as : 'item'
-  if (!steps.has(alias)) inner.add(alias)
+  inner.add(alias)
   return inner
 }
 

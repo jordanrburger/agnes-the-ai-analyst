@@ -62,9 +62,10 @@ describe('describeReferences', () => {
       'title of the current item and the result of Row',
     )
     expect(describeReferences('$item.title')).toBe('title from Item')
-    const scoped = loopScope(new Set(), { as: 'item' }, new Set(['item']))
-    expect(describeReferences('$item.title', scoped)).toBe('title from Item')
-    expect(loopScope(new Set(), {}, new Set()).has('item')).toBe(true)
+    const scoped = loopScope(new Set(), { as: 'draft' })
+    expect(describeReferences('$draft.title', scoped)).toBe('title of the current draft')
+    expect(describeReferences('$draft.title')).toBe('title from Draft')
+    expect(loopScope(new Set(), {}).has('item')).toBe(true)
   })
 
   it('leaves text without references alone', () => {

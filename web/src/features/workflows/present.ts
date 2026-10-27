@@ -1,4 +1,4 @@
-import { describeApproval, describeReferences, loopScope, stepNames } from './plain'
+import { describeApproval, describeReferences, loopScope } from './plain'
 import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
 import type { Definition, WorkflowCheck, WorkflowConsent, WorkflowStateKind, Viewer } from './types'
 
@@ -191,7 +191,6 @@ function children(body: Obj): [string, [string, Obj][]][] {
 
 export function summarizeSteps(definition: Definition): StepSummary[] {
   const out: StepSummary[] = []
-  const steps = stepNames(definition)
   const visit = (entries: [string, Obj][], prefix: string, loops: ReadonlySet<string>) => {
     for (const [name, body] of entries) {
       const kind = stepKind(body)
@@ -202,7 +201,7 @@ export function summarizeSteps(definition: Definition): StepSummary[] {
           .join(' | ')
         out.push({ path, kind, text: describe(definition, kind, body, loops), exact })
       }
-      const inner = isObj(body.for) ? loopScope(loops, body.for, steps) : loops
+      const inner = isObj(body.for) ? loopScope(loops, body.for) : loops
       for (const [, nested] of children(body)) visit(nested, path, inner)
     }
   }
