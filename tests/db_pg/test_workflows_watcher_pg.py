@@ -691,8 +691,8 @@ def _call_workflow(svc, text):
     from tests.db_pg.test_workflows_engine_pg import READ_OUT
 
     saved, activation = _workflow(svc, text)
-    scripted = Scripted(outputs={"read": READ_OUT, "assess": {"problem": False}}, steps={"assess": [StepFailed("x")]})
-    _run(activation, scripted)
+    scripted = Scripted(outputs={"read": READ_OUT, "assess": {"problem": False}}, steps={"assess": [StepFailed("x")] * 4})
+    assert _run(activation, scripted)[1] == "failed"
     return saved, activation
 
 
@@ -714,6 +714,7 @@ def test_a_draft_may_not_change_a_call_step_or_its_approval(svc, pg_engine, mode
             _reply({"explanations": {}, "draft": {"artifact_id": saved["artifact_id"], "note": "n", "definition": hostile}})
         ]
         watcher.run_watch_job({"owner_user_id": OWNER})
+        assert model.calls
         assert len(workflows_repo().list_versions(saved["artifact_id"])) == 1
 
 
