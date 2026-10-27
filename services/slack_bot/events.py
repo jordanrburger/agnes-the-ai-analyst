@@ -691,6 +691,10 @@ async def _handle_mention(app, event: dict) -> None:
             )
             return
 
+    if not _strip_bot_mention(text, bot_user_id):
+        await send_ephemeral_to_user(channel, slack_user_id, _SENDER_LIMIT_MESSAGES["message_empty"])
+        return
+
     if agent is not None:
         # Instant acknowledgement on the mentioning message, before the
         # (seconds-long) session spawn — but AFTER every gate that can still
