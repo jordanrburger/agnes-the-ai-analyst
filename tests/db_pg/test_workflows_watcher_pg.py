@@ -880,8 +880,7 @@ def test_a_draft_is_kept_only_when_nothing_but_free_text_changed(svc, pg_engine,
         draft["do"][0]["assess"]["input"]["context"]["call"] = "x"
 
     def describe(draft):
-        draft["goal"] = draft["goal"]
-        draft["do"][0]["assess"]["description"] = "a note"
+        draft["description"] = "a note"
 
     assert _offer(svc, pg_engine, model, MOVABLE, move) == 1
     assert _offer(svc, pg_engine, model, MOVABLE, channel) == 1
