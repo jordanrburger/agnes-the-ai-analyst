@@ -38,21 +38,16 @@ def _claim_authority_is_not_under_test(request, monkeypatch):
         monkeypatch.setattr("src.workflows.authority.claim_check", lambda conn, inv: None)
 
 
-REAL = False
-
-
 @pytest.fixture
 def real_claim_check(monkeypatch):
-    import src.workflows.authority as authority
+    from src.workflows import authority
 
     original = authority.claim_check
     calls: list[tuple[str, str]] = []
 
     def spy(conn, inv):
         calls.append((inv["contract_name"], inv["id"]))
-        if REAL:
-            return original(conn, inv)
-        return None
+        return original(conn, inv)
 
     monkeypatch.setattr(authority, "claim_check", spy)
     return calls
