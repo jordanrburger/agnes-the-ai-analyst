@@ -360,6 +360,82 @@ def test_many_attributes_on_one_element_long_names_and_non_utf8_files_are_refuse
         convert_bpmn(f"<bpmn:definitions {NS}/>".encode("utf-16"))
 
 
+def test_a_file_with_a_megabyte_of_whitespace_inside_a_tag_is_scanned_in_linear_time():
+    for padding in (" ", "\n", "\t"):
+        xml = f'<bpmn:definitions {NS}{padding * 1_000_000}><bpmn:process id="p"/></bpmn:definitions>'
+        started = time.perf_counter()
+        with pytest.raises(BpmnImportError):
+            convert_bpmn(xml)
+        assert time.perf_counter() - started < 0.5
+
+
+def test_a_path_dropped_because_it_ends_the_process_is_reported_not_carried_with_its_bindings_released():
+    imported = _convert(
+        '<bpmn:startEvent id="S"/><bpmn:exclusiveGateway id="G"/><bpmn:exclusiveGateway id="H"/><bpmn:task id="B" name="B"/>'
+        '<bpmn:task id="C" name="C"/><bpmn:serviceTask id="Abort" name="Abort"/><bpmn:exclusiveGateway id="J"/>'
+        '<bpmn:task id="Pay" name="Pay"/><bpmn:endEvent id="E1"/><bpmn:endEvent id="E2"/>'
+        + _flows(
+            ("S", "G"),
+            ("G", "H"),
+            ("G", "B"),
+            ("H", "C"),
+            ("H", "Abort"),
+            ("C", "J"),
+            ("B", "J"),
+            ("J", "Pay"),
+            ("Pay", "E2"),
+            ("Abort", "E1"),
+        )
+    )
+    abort = _entry(imported, "Abort")
+    assert abort["outcome"] == "not_carried" and abort["became"] is None and abort["needs_binding"] == []
+    assert "abort" not in _names(imported)
+    for binding in imported.report["bindings_to_fill"]:
+        assert "abort" not in binding["used_by"]
+    assert all(name in imported.draft["bindings"] for name in (b["name"] for b in imported.report["bindings_to_fill"]))
+
+
+def test_a_condition_flow_named_stop_or_otherwise_gets_distinct_choices():
+    for label in ("Stop", "Otherwise", "stop"):
+        imported = _convert(
+            '<bpmn:startEvent id="S"/><bpmn:task id="R" name="Review"/><bpmn:task id="Pay" name="Pay"/><bpmn:endEvent id="E"/>'
+            '<bpmn:sequenceFlow id="a" sourceRef="S" targetRef="R"/>'
+            f'<bpmn:sequenceFlow id="b" name="{label}" sourceRef="R" targetRef="Pay"><bpmn:conditionExpression>false</bpmn:conditionExpression></bpmn:sequenceFlow>'
+            '<bpmn:sequenceFlow id="c" sourceRef="Pay" targetRef="E"/>'
+        )
+        choices = imported.draft["do"][1]["decide_" + label.lower()]["output_schema"]["choice"]
+        assert len(set(choices)) == 2
+
+
+def test_zero_padded_loop_numbers_keep_their_value():
+    imported = _convert(
+        '<bpmn:startEvent id="s"/><bpmn:serviceTask id="t" name="T"><bpmn:standardLoopCharacteristics loopMaximum="0000003"/></bpmn:serviceTask>'
+        '<bpmn:endEvent id="e"/>' + _flows(("s", "t"), ("t", "e"))
+    )
+    assert imported.draft["do"][0]["repeat_t"]["for"]["max_iterations"] == 3
+    zero = _convert(
+        '<bpmn:startEvent id="s"/><bpmn:serviceTask id="t" name="T"><bpmn:standardLoopCharacteristics loopMaximum="000"/></bpmn:serviceTask>'
+        '<bpmn:endEvent id="e"/>' + _flows(("s", "t"), ("t", "e"))
+    )
+    assert "for" not in zero.draft["do"][0]["t"]
+
+
+def test_a_condition_on_a_flow_into_the_enclosing_join_is_reported_truthfully():
+    imported = _convert(
+        '<bpmn:startEvent id="S"/><bpmn:exclusiveGateway id="G"/><bpmn:task id="Review" name="Review"/><bpmn:task id="Other" name="Other"/>'
+        '<bpmn:exclusiveGateway id="J"/><bpmn:task id="Pay" name="Pay"/><bpmn:endEvent id="E"/>'
+        '<bpmn:sequenceFlow id="s1" sourceRef="S" targetRef="G"/><bpmn:sequenceFlow id="g1" name="a" sourceRef="G" targetRef="Review"/>'
+        '<bpmn:sequenceFlow id="g2" name="b" sourceRef="G" targetRef="Other"/>'
+        '<bpmn:sequenceFlow id="r1" sourceRef="Review" targetRef="J"><bpmn:conditionExpression>false</bpmn:conditionExpression></bpmn:sequenceFlow>'
+        '<bpmn:sequenceFlow id="o1" sourceRef="Other" targetRef="J"/><bpmn:sequenceFlow id="j1" sourceRef="J" targetRef="Pay"/>'
+        '<bpmn:sequenceFlow id="p1" sourceRef="Pay" targetRef="E"/>'
+    )
+    flow = _entry(imported, "r1")
+    assert flow["outcome"] == "not_carried" and "runs whether or not the condition holds" in flow["reason"]
+    assert "guards nothing" not in flow["reason"]
+    assert _entry(imported, "Review")["outcome"] == "approximated"
+
+
 HOSTILE = {
     "external_entity": '<?xml version="1.0"?><!DOCTYPE d [<!ENTITY x SYSTEM "file:///etc/passwd">]>'
     f'<bpmn:definitions {NS}><bpmn:process id="p" name="&x;"/></bpmn:definitions>',

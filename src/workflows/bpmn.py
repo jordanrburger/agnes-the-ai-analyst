@@ -93,7 +93,7 @@ _SILENT = frozenset(
 )
 _TYPE_TOKENS = frozenset({"string", "int", "integer", "number", "bool", "boolean", "any"})
 _TAG_END = re.compile(r"""[^>"']*(?:(?:"[^"]*"|'[^']*')[^>"']*)*>""")
-_ATTRIBUTE = re.compile(r"\s+([^\s=/>]+)\s*=\s*(?:\"([^\"]*)\"|'([^']*)')")
+_ATTRIBUTE = re.compile(r"\s*([^\s=/>]+)\s*=\s*(?:\"([^\"]*)\"|'([^']*)')")
 _BIGNUM = 10**6
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -159,7 +159,8 @@ def _bounded_int(text: str | None) -> int | None:
     digits = text.strip()
     if not re.fullmatch(r"[0-9]+", digits):
         return None
-    return int(digits) if len(digits) <= 6 else _BIGNUM
+    significant = digits.lstrip("0") or "0"
+    return int(significant) if len(significant) <= 6 else _BIGNUM
 
 
 _HINT_ATTRIBUTES = frozenset({"assignee", "candidateUsers", "candidateGroups", "candidateStarterUsers", "owner"})
@@ -248,7 +249,12 @@ def _prescan(text: str) -> None:
             if name is not None and len(name.group(0)) > MAX_NAME_CHARS:
                 raise BpmnImportError(f"an element name is longer than {MAX_NAME_CHARS} characters")
             count = 0
-            for attribute in _ATTRIBUTE.finditer(span):
+            offset = len(name.group(0)) if name is not None else 0
+            while True:
+                attribute = _ATTRIBUTE.match(span, offset)
+                if attribute is None:
+                    break
+                offset = attribute.end()
                 count += 1
                 attr_name = attribute.group(1)
                 value = attribute.group(2) if attribute.group(2) is not None else attribute.group(3)
@@ -454,6 +460,22 @@ class _Converter:
         if entry["outcome"] == "mapped":
             entry["outcome"] = "approximated"
 
+    def discard(self, steps: list[dict[str, Any]], why: str) -> None:
+        names = {name for name, _ in iter_steps(steps)}
+        for entry in self.entries.values():
+            if entry["step"] in names:
+                entry["outcome"] = "not_carried"
+                entry["became"] = None
+                entry["reason"] = "; ".join(filter(None, [why, entry["reason"]]))
+                entry["needs_binding"] = []
+        for binding in list(self.binding_info):
+            info = self.binding_info[binding]
+            info["used_by"] = [u for u in info["used_by"] if u not in names]
+            if not info["used_by"]:
+                del self.binding_info[binding]
+                self.bindings.pop(binding, None)
+                self.binding_keys = {k: v for k, v in self.binding_keys.items() if v != binding}
+
     def note_extra(self, ident: str, type_: str, name: str, outcome: str, became: str | None, reason: str | None):
         self.extra_entries.append(
             {
@@ -573,7 +595,7 @@ class _Converter:
                 flow = flows[0]
                 if flow.condition and cur not in self.cut_back and tag != "parallelGateway":
                     inner, halt = self.walk(ctx, flow.target, stop)
-                    steps += self.guard_flow(ctx, node, flow, inner)
+                    steps += self.guard_flow(ctx, node, flow, inner, halt)
                     break
                 cur = flow.target
                 continue
@@ -588,22 +610,22 @@ class _Converter:
         return steps, halt
 
     def guard_flow(
-        self, ctx: _Container, node: Element, flow: _Flow, inner: list[dict[str, Any]]
+        self, ctx: _Container, node: Element, flow: _Flow, inner: list[dict[str, Any]], halt: str
     ) -> list[dict[str, Any]]:
         ident = node.get("id") or ""
         if not inner:
-            self.note_extra(
-                flow.id,
-                "sequenceFlow",
-                flow.name,
-                "not_carried",
-                None,
-                f"the condition {flow.condition!r} guards nothing the workflow carries, so it is dropped",
-            )
-            self.annotate(ident, f"the condition on the flow {flow.id!r} is dropped because nothing follows it")
+            if halt == "stop":
+                why = (
+                    f"the condition {flow.condition!r} is not carried: the flow leads straight to a point where paths "
+                    "meet, so the work after that point runs whether or not the condition holds"
+                )
+            else:
+                why = f"the condition {flow.condition!r} is dropped because no step follows it"
+            self.note_extra(flow.id, "sequenceFlow", flow.name, "not_carried", None, why)
+            self.annotate(ident, why)
             return []
         label = _slug(flow.name)[:40] or "pass"
-        if label in _TYPE_TOKENS:
+        if label in _TYPE_TOKENS or label == "otherwise":
             label += "_"
         title = flow.name or node.get("name") or ""
         decide = self.step_name(f"decide {title}", flow.id, "decide", use_id=False)
@@ -611,7 +633,7 @@ class _Converter:
         binding = self.binding("agent", self.lane_for(ctx, ident), decide)
         task = _clean(
             f"Decide whether the process goes on after '{node.get('name') or ident}'. "
-            f"Choose '{label}' if this holds, otherwise 'stop': {flow.condition}",
+            f"Choose '{label}' if this holds, otherwise 'otherwise': {flow.condition}",
             3900,
         )
         self.note_extra(
@@ -624,7 +646,13 @@ class _Converter:
         )
         self.annotate(ident, f"the condition on the flow {flow.id!r} is carried as a switch")
         return [
-            {decide: {"agent": f"$bindings.{binding}", "task": task, "output_schema": {"choice": [label, "stop"]}}},
+            {
+                decide: {
+                    "agent": f"$bindings.{binding}",
+                    "task": task,
+                    "output_schema": {"choice": [label, "otherwise"]},
+                }
+            },
             {switch: {"switch": [{"when": f'${decide}.output.choice == "{label}"', "do": inner}]}},
         ]
 
@@ -920,10 +948,12 @@ class _Converter:
                 lost = len(list(iter_steps(steps)))
                 if is_default:
                     default = "end"
+                    self.discard(steps, "its path ends the process and a case cannot end it after steps")
                     reasons.append(
                         f"the default path '{label}' ends the process after {lost} step(s); only 'end' can end it, so those steps are not carried"
                     )
                 elif not other_default and default is None:
+                    self.discard(steps, "its path ends the process and a case cannot end it after steps")
                     reasons.append(
                         f"the path '{label}' ends the process after {lost} step(s); it is left out of the switch (no case matching ends the workflow) and those steps are not carried"
                     )
