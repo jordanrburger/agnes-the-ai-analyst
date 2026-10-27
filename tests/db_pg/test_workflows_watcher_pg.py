@@ -657,3 +657,20 @@ def test_a_sixth_unfinished_batch_is_retried_instead_of_starving(svc, pg_engine,
     for _ in range(3):
         watcher.run_watch_job({"owner_user_id": OWNER})
     assert any("Recovering" in n["body"] for n in _inbox(pg_engine, OWNER))
+
+
+def test_a_delayed_handover_notice_keeps_the_epoch_of_its_own_transfer(svc, pg_engine, monkeypatch):
+    from src.workflows import handover
+
+    saved, _ = _workflow(svc)
+    aid = saved["artifact_id"]
+    real = handover._notify
+    delayed = []
+    monkeypatch.setattr(handover, "_notify", lambda *args: delayed.append(args))
+    handover.hand_over(user_id=OWNER, artifact_id=aid, new_owner_user_id=OTHER)
+    monkeypatch.setattr(handover, "_notify", real)
+    handover.hand_over(user_id=OTHER, artifact_id=aid, new_owner_user_id=OWNER)
+    handover.hand_over(user_id=OWNER, artifact_id=aid, new_owner_user_id=OTHER)
+    real(*delayed[0])
+    told = _rows(pg_engine, "SELECT * FROM notifications WHERE kind = 'workflow_handover' AND user_id = :u", u=OTHER)
+    assert len(told) == 2

@@ -37,7 +37,8 @@ def hand_over(*, user_id: str, artifact_id: str, new_owner_user_id: str) -> dict
         check=check,
         expected_workflow_owner=user_id,
     )
-    _notify(new_owner_user_id, user_id, artifact_id)
+    epoch = outcome.pop("authority_epoch", None)
+    _notify(new_owner_user_id, user_id, artifact_id, epoch)
     return {
         "artifact_id": artifact_id,
         "new_owner_user_id": new_owner_user_id,
@@ -46,11 +47,9 @@ def hand_over(*, user_id: str, artifact_id: str, new_owner_user_id: str) -> dict
     }
 
 
-def _notify(new_owner: str, previous: str, artifact_id: str) -> None:
-    from src.repositories import workflows_repo
+def _notify(new_owner: str, previous: str, artifact_id: str, epoch: int | None) -> None:
     from src.workflows.notify import deliver
 
-    epoch = (workflows_repo().get(artifact_id) or {}).get("authority_epoch")
     deliver(
         new_owner,
         {
