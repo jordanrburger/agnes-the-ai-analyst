@@ -6987,6 +6987,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "configured mail relay. OFF by default. Off: the email actions do not exist."
             ),
         },
+        "workflow_data_reads": {
+            "kind": "bool",
+            "default": _flag_default("features", "workflow_data_reads", False),
+            "hint": (
+                "Data for workflow agents: the agnes.query and agnes.search_collection actions, whose "
+                "results reach an agent step as input. Needs agentic workflows. OFF by default. Off: "
+                "workflows cannot use them. Read on every call."
+            ),
+        },
         "workflow_jira_actions": {
             "kind": "bool",
             "default": _flag_default("features", "workflow_jira_actions", False),
@@ -7306,6 +7315,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "reads everyone's sessions there, except sessions their owner marked private. agnes_sessions, "
                 "telemetry events, turns, LLM calls, the audit log, issue reports and transcripts stay each "
                 "person's own. OFF by default. Takes effect on the next query."
+            ),
+        },
+        "improvement_review_counts": {
+            "kind": "bool",
+            "default": _flag_default("features", "improvement_review_counts", False),
+            "hint": (
+                "Review filters and counts cover every proposal, not only the loaded page, and the Review tab, "
+                "Overview, Inbox and Improvement badge show one waiting count. OFF by default. Takes effect on "
+                "the next request."
             ),
         },
         "admin_pause_covers_reads": {

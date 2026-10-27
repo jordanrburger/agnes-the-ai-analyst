@@ -58,8 +58,6 @@ class ActionContract:
             body["sender_binding"] = self.sender_binding
         if self.requires_person_approval:
             body["requires_person_approval"] = True
-        if self.switch is not None:
-            body["switch"] = self.switch
         if self.derived_sources:
             body["derived_sources"] = True
         return body
@@ -135,6 +133,38 @@ _LINEAR_ISSUES = {
         }
     },
     "required": ["issues"],
+}
+
+_QUERY_RESULT = {
+    "type": "object",
+    "properties": {
+        "columns": {"type": "array", "items": {"type": "string"}},
+        "rows": {"type": "array", "items": {"type": "array"}},
+        "row_count": {"type": "integer"},
+        "truncated": {"type": "boolean"},
+        "sources": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["columns", "rows", "row_count", "truncated", "sources"],
+}
+
+_SEARCH_RESULT = {
+    "type": "object",
+    "properties": {
+        "results": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string"},
+                    "filename": {"type": ["string", "null"]},
+                    "score": {"type": "number"},
+                },
+                "required": ["text"],
+            },
+        },
+        "sources": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["results", "sources"],
 }
 
 _ACK = {
@@ -248,6 +278,36 @@ _CONTRACTS: tuple[ActionContract, ...] = (
         audience_kind="artifact",
     ),
     ActionContract(
+        name="agnes.query",
+        title="Agnes data: run a fixed query",
+        provider="agnes",
+        effect="read",
+        credential_source="owner_service",
+        retry="safe",
+        destinations=(),
+        inputs=(InputField("sql"),),
+        output_schema=_QUERY_RESULT,
+        source_label="agnes_table",
+        switch="workflow_data_reads",
+    ),
+    ActionContract(
+        name="agnes.search_collection",
+        title="Agnes data: search a collection",
+        provider="agnes",
+        effect="read",
+        credential_source="owner_service",
+        retry="safe",
+        destinations=(DestinationField("collection", ("collection",), allow_literal=False),),
+        inputs=(
+            InputField("collection", destination=True),
+            InputField("query"),
+            InputField("top_k", required=False, schema="integer"),
+        ),
+        output_schema=_SEARCH_RESULT,
+        source_label="collection",
+        switch="workflow_data_reads",
+    ),
+    ActionContract(
         name="agent.start",
         title="Agent: start a run",
         provider="agnes",
@@ -338,11 +398,8 @@ REGISTRY: dict[str, ActionContract] = {c.name: c for c in (*_CONTRACTS, *_SWITCH
 
 
 def switch_on(contract: ActionContract) -> bool:
-    if contract.switch is None:
-        return True
-    from app.switches import switch_value
+    return _available(contract.name)
 
-    return bool(switch_value(contract.switch))
 
 _GATED_BY_JIRA = frozenset({"jira.create_issue"})
 
@@ -352,6 +409,11 @@ def _available(name: str) -> bool:
         from app.instance_config import get_workflow_jira_actions_enabled
 
         return get_workflow_jira_actions_enabled()
+    contract = REGISTRY.get(name)
+    if contract is not None and contract.switch is not None:
+        from app.switches import switch_value
+
+        return bool(switch_value(contract.switch))
     return True
 
 
@@ -360,12 +422,11 @@ def get_contract(name: str) -> ActionContract | None:
 
 
 def available_contract(name: str) -> ActionContract | None:
-    contract = get_contract(name)
-    return contract if contract is not None and switch_on(contract) else None
+    return get_contract(name)
 
 
 def list_contracts() -> list[ActionContract]:
-    return [c for c in (*_CONTRACTS, *_SWITCHED_CONTRACTS) if _available(c.name) and switch_on(c)]
+    return [c for c in (*_CONTRACTS, *_SWITCHED_CONTRACTS) if _available(c.name)]
 
 
 def fingerprints_for(names: set[str] | list[str]) -> dict[str, str]:

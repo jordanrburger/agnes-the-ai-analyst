@@ -557,6 +557,10 @@ _Avoid_: Curator (a person), memory bot, extractor
 How Agnes learns from use: conversations yield memory signals, the improvement agent turns them into improvement proposals, memory checks test them, a person or an explicit policy decides, and what is approved is delivered to agents. Reviewers, including memory curators, work the whole loop on one page, Improvement, whose Corporate memory tab is the approved knowledge itself; the loop also carries proposed semantic-layer edits, so the page is named for the loop, not for memory.
 _Avoid_: Learning pipeline, memory pipeline, feedback loop (alone)
 
+**Waiting Count**:
+How many improvement proposals wait for a decision on Review: the open memory proposals plus the open semantic-layer edits, which Review shows with the action *Edit*. The Review tab, the admin Overview, the Memory review Inbox item and the Improvement badge show this one number; the badge adds open questions and source gaps, and its label names each part. Review's filters and the counts beside them cover every proposal, not the page loaded so far, and a proposal with no domain is filtered as *No domain*.
+_Avoid_: Queue size, backlog (alone), pending count
+
 **Source Gap**:
 Something a conversation showed to be wrong or missing in the data or in what is written down about it. It is either a fix to make, something someone must correct in the data or the documents, which goes to the owner of what it names when there is one and to the admins otherwise and never becomes memory; or knowledge, a rule a later answer must follow, which an admin may promote into a memory proposal.
 _Avoid_: Data gap, documentation bug, knowledge gap
@@ -1326,6 +1330,10 @@ _Avoid_: Task, node, stage
 **Action Contract**:
 The reviewed description of one outside action a call step may use: whether it reads or writes, whose credentials it uses, which fields choose its destination, what it accepts and returns, and how it may be retried. A call to anything without a contract is refused, and a changed contract is reported as drift.
 _Avoid_: Connector, integration, tool schema
+
+**Workflow Data Read**:
+A call step that gives a Workflow Step Agnes's own data: one fixed query over catalog tables, or a search over one bound Collection. It runs with the Workflow's owner's access, the tables and the Collection are fixed at activation, and the result reaches an agent step only as its input. An agent step never calls it as a tool.
+_Avoid_: Data tool, data access step
 
 **Validation Check**:
 The deterministic check of a Workflow definition before it is saved: its structure, references, destinations, approvals, loops, nesting and step profiles. Every problem comes back with a code and a place. Distinct from a rule inside a step that checks that step's output.

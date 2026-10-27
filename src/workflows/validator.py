@@ -12,6 +12,7 @@ from jsonschema import Draft202012Validator
 
 from app.agent_execution_policy import ExecutionPolicy, ProfileValidationError
 from src.workflows import contracts as contract_registry
+from src.workflows import data_sources
 from src.workflows.canonical import canonical_json, definition_digest
 from src.workflows.dsl import (
     BINDING_KINDS,
@@ -81,9 +82,10 @@ def jira_actions_enabled() -> bool:
 
 
 def supported_disclosure_pairs() -> frozenset[tuple[str, str]]:
+    pairs = SUPPORTED_DISCLOSURE_PAIRS
     if jira_actions_enabled():
-        return SUPPORTED_DISCLOSURE_PAIRS | JIRA_DISCLOSURE_PAIRS
-    return SUPPORTED_DISCLOSURE_PAIRS
+        pairs = pairs | JIRA_DISCLOSURE_PAIRS
+    return pairs | data_sources.data_disclosure_pairs()
 
 
 @dataclass(frozen=True)
@@ -327,6 +329,8 @@ class _Walk:
                 self.error("invalid_binding", path, f"{value!r} is not an agent slug")
             if kind == "person" and value.startswith("$"):
                 self.error("invalid_binding", path, "a person binding names a person, not a reference")
+            if kind == "collection" and not data_sources.enabled():
+                self.error("invalid_binding", path, "collection bindings are not turned on for this instance")
             self.bindings[name] = kind
             self.binding_values[name] = value
             out[name] = dict(binding)
@@ -467,6 +471,12 @@ class _Walk:
                     f"{path}.tools",
                     f"{tool!r} writes outside; an agent step may only read, writes go through a call step",
                 )
+            elif not contract.mcp_tool:
+                self.error(
+                    "tool_not_agent_readable",
+                    f"{path}.tools",
+                    f"{tool!r} is not a tool an agent can call; run it in a call step and pass the result as input",
+                )
             else:
                 self.used_contracts.add(tool)
                 self.read_contracts.add(tool)
@@ -525,6 +535,7 @@ class _Walk:
         else:
             self.check_destinations(contract, input_value, path)
         self.step_calls[name] = (tool, out["input"])
+        self.check_data_read(contract, input_value, path)
         if contract.effect == "write":
             for ref in references_in(input_value):
                 if ref.root in self.untyped_agents:
@@ -604,6 +615,22 @@ class _Walk:
             return {"from": []}
         sent = self.step_calls[name][1]
         return {"from": [*(sent.get("to") or []), *(sent.get("cc") or [])]}
+
+    def check_data_read(self, contract, input_value: dict[str, Any], path: str) -> None:
+        if contract.name != data_sources.QUERY:
+            return
+        sql = input_value.get("sql")
+        where = f"{path}.input.sql"
+        if not isinstance(sql, str):
+            return
+        if references_in(sql):
+            self.error(
+                "sql_not_literal", where, "the query is written in the definition and takes no values from steps"
+            )
+            return
+        problem = data_sources.static_sql_problem(sql)
+        if problem is not None:
+            self.error("sql_not_select", where, problem)
 
     def check_destinations(self, contract, input_value: dict[str, Any], path: str) -> None:
         for destination in contract.destinations:
@@ -1027,6 +1054,11 @@ def _disclosure(walk: _Walk) -> dict[str, Any]:
     for tool, read_input in walk.read_sources:
         contract = contract_registry.get_contract(tool)
         if contract is None or contract.source_label is None:
+            continue
+        if contract.name == data_sources.QUERY:
+            for entry in data_sources.query_sources(read_input.get("sql")):
+                if entry not in sources:
+                    sources.append(entry)
             continue
         found = False
         for field_ in contract.destinations:

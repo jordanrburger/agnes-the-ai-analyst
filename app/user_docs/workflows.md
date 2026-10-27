@@ -89,7 +89,10 @@ What an agent step may and may not do:
   input, not chosen by the agent. If the agent has its own limits on a tool,
   those still apply.
 - It has no shell, files, web, delegation or wallet tools, and cannot reach other
-  data than the listed tools.
+  data than the listed tools. Where your administrator has turned it on, a step
+  before it can read {{ brand }} tables or a collection and pass the result in as
+  input; see [Data for workflow agents](/documentation/workflow-data). BigQuery
+  tables there need full dataset paths, and CTEs are not supported.
 - It costs at most the step's budget. {{ brand }} sets that amount aside
   before the agent starts and settles it when the agent has finished; if a run is
   cancelled while the agent works, the settling follows once the agent has
@@ -200,7 +203,7 @@ Pausing, deactivating and withdrawing a consent keep working even when Workflows
 
 {{ brand }} shows workflows under **Workflows** in the left menu: the ones you can open, with their owner, state and saved version. Open one to see:
 
-- **Diagram**: the steps drawn in lanes for people, agents, checks and actions, and a plain sentence for each step.
+- **Diagram**: the steps drawn as cards with their kind, service and a short description, a decision with a labelled line for each outcome, an approval as its own card before the action it guards, and parallel and repeated steps inside titled boxes. Zoom, drag and fit with the buttons; on a phone the diagram stacks top to bottom. Select a step to jump to its sentence in the list below the diagram.
 - **Readiness**: the readiness check with the reason for every item. **Check connections** asks each connection whether it still answers.
 - **Runs**: every run of the workflow, labelled live or test, with its result and when it started. Open a run to see each step with its attempts, receipts and output, and, for a test run, which steps ran and which did not. A receipt from a test run says it is simulated: nothing was sent. An Editor or the person who started a run can cancel it while it is open. An action marked "Not sure it was sent" has buttons for the people allowed to settle it: "Carry on, it was sent" and "Mark as not sent". The owner can start a test run, and from a finished run can start another one from any step, which reuses the earlier steps' saved results.
 - **Waiting for you**: the questions a step of this workflow asks you by name, with a field for each part of the answer, and the actions that wait for your approval, each with where it goes and exactly what is sent. Approve or reject after a confirmation; approving covers only what is shown. If the content cannot be checked, you can only reject.
