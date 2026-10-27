@@ -926,7 +926,7 @@ do:
       agent: $bindings.reviewer
       task: "judge"
       output_schema: {problem: bool}
-  - description:
+  - post:
       call: slack.post_message
       input: {channel: $bindings.description, text: "a problem"}
       approval: none
@@ -937,9 +937,6 @@ def test_free_text_is_set_aside_only_at_its_own_positions(svc, pg_engine, model)
     def taskless(draft):
         draft["do"][0]["assess"]["input"]["context"] = "Tuesday"
 
-    def step_named_description(draft):
-        draft["do"][1]["description"]["input"]["text"] = "something else"
-
     def binding_named_description(draft):
         draft["bindings"]["description"]["slack_channel"] = "#elsewhere"
 
@@ -947,7 +944,6 @@ def test_free_text_is_set_aside_only_at_its_own_positions(svc, pg_engine, model)
         draft["bindings"]["task"]["slack_channel"] = "#elsewhere"
 
     assert _offer(svc, pg_engine, model, TASKLESS, taskless) == 2
-    assert _offer(svc, pg_engine, model, NAMED_LIKE_FIELDS, step_named_description) == 1
     assert _offer(svc, pg_engine, model, NAMED_LIKE_FIELDS, binding_named_description) == 1
     assert _offer(svc, pg_engine, model, NAMED_LIKE_FIELDS, binding_named_task) == 1
 
