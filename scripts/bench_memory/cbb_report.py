@@ -300,9 +300,12 @@ def _stated_lines(stated: list[dict[str, Any]]) -> list[str]:
     ]
     for row in stated:
         proposal = f"{row['proposal_id']} ({row.get('proposal_action')})" if row.get("proposal_id") else "—"
+        status = row.get("proposal_status") or "—"
+        if row.get("check_verdict"):
+            status = f"{status} (check: {row['check_verdict']})"
         lines.append(
             f"| {row['lesson']} | {row['author']} | {row['channel']} | {_yes(row['confirmed_by_author'])} | {proposal} | "
-            f"{row.get('proposal_status') or '—'} | {_yes(row['word_for_word'])} | {_yes(row['owner_resolved'])} |"
+            f"{status} | {_yes(row['word_for_word'])} | {_yes(row['owner_resolved'])} |"
         )
     return lines
 

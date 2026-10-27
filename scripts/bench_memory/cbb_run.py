@@ -186,6 +186,7 @@ def _stated_outcomes(driver: Any, state: RunState) -> None:
                 proposal_statement=proposal.get("statement"),
                 decided_by=proposal.get("decided_by"),
                 policy_decision=proposal.get("policy_decision"),
+                check_verdict=(proposal.get("verification") or {}).get("reason"),
             )
 
 
